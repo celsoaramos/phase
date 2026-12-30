@@ -3443,6 +3443,105 @@ fn the_master_multiplied_keeps_its_legendary_myriad_tokens() {
 }
 
 // ---------------------------------------------------------------------------
+// Saheeli, the Gifted
+// ---------------------------------------------------------------------------
+
+const SAHEELI_THE_GIFTED: &str = "+1: Create a 1/1 colorless Servo artifact creature token.\n\
++1: The next spell you cast this turn has affinity for artifacts. (It costs {1} less to cast for each artifact you control as you cast it.)\n\
+−7: For each artifact you control, create a token that's a copy of it. Those tokens gain haste. Exile those tokens at the beginning of the next end step.\n\
+Saheeli, the Gifted can be your commander.";
+
+/// CR 702.41a + CR 601.2f: the second +1 gives the next spell affinity for
+/// artifacts, so with two artifacts a {3} spell costs {1}.
+#[test]
+fn saheeli_gives_the_next_spell_affinity_for_artifacts() {
+    let mut sc = GameScenario::new_n_player(3, 821);
+    sc.at_phase(Phase::PreCombatMain);
+    let saheeli = sc
+        .add_planeswalker_from_oracle(P0, "Saheeli, the Gifted", "Saheeli", 4, SAHEELI_THE_GIFTED)
+        .id();
+    sc.add_artifact_from_oracle(P0, "Artefato A", "");
+    sc.add_artifact_from_oracle(P0, "Artefato B", "");
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Feitico", false, "You gain 4 life.")
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let mut runner = sc.build();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: saheeli,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    add_mana(&mut runner, P0, &[(ManaType::Colorless, 1)]);
+    cast(&mut runner, spell, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let state = runner.state();
+    assert_eq!(
+        state.players[0].life, 24,
+        "cast for {{1}} with two artifacts"
+    );
+}
+
+/// CR 707.2 + CR 603.7a: the −7 copies each artifact P0 controls (not P1's),
+/// the copies have haste, and they are exiled at the next end step.
+#[test]
+fn saheeli_ultimate_copies_each_artifact_and_exiles_the_copies_at_end_step() {
+    use engine::types::keywords::Keyword;
+    let mut sc = GameScenario::new_n_player(3, 822);
+    sc.at_phase(Phase::PreCombatMain);
+    let saheeli = sc
+        .add_planeswalker_from_oracle(P0, "Saheeli, the Gifted", "Saheeli", 7, SAHEELI_THE_GIFTED)
+        .id();
+    sc.add_creature(P0, "Golem de Metal", 3, 3)
+        .as_artifact_creature();
+    sc.add_artifact_from_oracle(P0, "Relogio", "");
+    sc.add_artifact_from_oracle(P1, "Relogio de P1", "");
+    let mut runner = sc.build();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: saheeli,
+            ability_index: 2,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let tokens = |state: &GameState| -> Vec<ObjectId> {
+        state
+            .battlefield
+            .iter()
+            .copied()
+            .filter(|id| state.objects[id].is_token)
+            .collect()
+    };
+    {
+        let state = runner.state();
+        let copies = tokens(state);
+        let mut names: Vec<&str> = copies
+            .iter()
+            .map(|id| state.objects[id].name.as_str())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["Golem de Metal", "Relogio"],
+            "only P0's artifacts"
+        );
+        assert!(copies
+            .iter()
+            .all(|id| state.objects[id].keywords.contains(&Keyword::Haste)));
+    }
+    drive(&mut runner, &[], no_prompts, |state| {
+        state.phase == Phase::Cleanup || state.active_player != P0
+    });
+    assert!(tokens(runner.state()).is_empty(), "exiled at the end step");
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
