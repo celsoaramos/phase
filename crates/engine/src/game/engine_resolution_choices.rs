@@ -11232,7 +11232,7 @@ pub(super) fn handle_resolution_choice(
             effects::choose::record_player_chosen_answer(state, player, &choice_type, &choice);
             if let Some(context) = updated_context {
                 if let Some(frame) = state.active_ability_continuation_frame_mut() {
-                    if matches!(choice_type, ChoiceType::CardName { .. }) {
+                    if choice_type.reaches_every_later_instruction() {
                         frame
                             .pending
                             .chain

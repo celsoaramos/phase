@@ -376,7 +376,7 @@ pub(crate) fn resolve_random_in_chain(
         persist_player,
         Some(ability),
     ) {
-        if matches!(choice_type, ChoiceType::CardName { .. }) {
+        if choice_type.reaches_every_later_instruction() {
             ability.update_trigger_source_context_through_chain(context);
         } else {
             ability.update_trigger_source_context_in_resolution_segment(context);

@@ -1077,3 +1077,119 @@ fn blaster_hulk_without_eight_energy_deals_nothing() {
     assert_eq!([0, 1, 2].map(|seat| state.players[seat].life), [20, 20, 20]);
     assert_eq!(state.objects[&ogre].zone, Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Oona, Queen of the Fae
+// ---------------------------------------------------------------------------
+
+const OONA: &str = "Flying\n\
+{X}{U/B}: Choose a color. Target opponent exiles the top X cards of their library. For each card of the chosen color exiled this way, create a 1/1 blue and black Faerie Rogue creature token with flying.";
+
+/// Activates Oona for X = 3 naming `color`, targeting P2, whose top three
+/// cards are blue, red, blue (a fourth, blue, lies below). Returns the runner
+/// and the opponents Oona could target.
+fn activate_oona(color: &str) -> (GameRunner, Vec<TargetRef>) {
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let mut sc = GameScenario::new_n_player(3, 131);
+    sc.at_phase(Phase::PreCombatMain);
+    let oona = sc
+        .add_creature_from_oracle(P0, "Oona, Queen of the Fae", 5, 5, OONA)
+        .id();
+    // CR 202.2: each card's color comes from the colored symbol in its cost.
+    for (name, color, shard) in [
+        ("Fundo Azul", ManaColor::Blue, ManaCostShard::Blue),
+        ("Azul Um", ManaColor::Blue, ManaCostShard::Blue),
+        ("Vermelho", ManaColor::Red, ManaCostShard::Red),
+        ("Azul Dois", ManaColor::Blue, ManaCostShard::Blue),
+    ] {
+        sc.add_spell_to_library_top(P2, name, true)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![shard],
+                generic: 1,
+            })
+            .with_color(vec![color]);
+    }
+    for seat in [P0, P1] {
+        sc.with_library_top(seat, &["Island", "Island", "Island"]);
+    }
+    let mut pool = colorless(3);
+    pool.push(ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]));
+    sc.with_mana_pool(P0, pool);
+    let mut runner = sc.build();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: oona,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut legal = Vec::new();
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::ChooseXValue { .. } => act(&mut runner, GameAction::ChooseX { value: 3 }),
+            WaitingFor::TargetSelection { target_slots, .. } => {
+                legal = target_slots[0].legal_targets.clone();
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Player(P2)],
+                    },
+                );
+            }
+            WaitingFor::NamedChoice { .. } => act(
+                &mut runner,
+                GameAction::ChooseOption {
+                    choice: color.to_string(),
+                },
+            ),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    (runner, legal)
+}
+
+fn faerie_rogues(runner: &GameRunner) -> usize {
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let object = &state.objects[id];
+            object.name == "Faerie Rogue" && object.controller == P0
+        })
+        .count()
+}
+
+/// CR 115.1 + CR 105.1: only an opponent is a legal target; that opponent exiles
+/// exactly the top X cards, and one Faerie Rogue is made per exiled card of the
+/// chosen color.
+#[test]
+fn oona_makes_a_faerie_per_exiled_card_of_the_chosen_color() {
+    let (runner, legal) = activate_oona("Blue");
+    let mut legal_sorted = legal.clone();
+    legal_sorted.sort_by_key(|target| format!("{target:?}"));
+    assert_eq!(
+        legal_sorted,
+        vec![TargetRef::Player(P1), TargetRef::Player(P2)]
+    );
+    let state = runner.state();
+    let exiled: Vec<&str> = state
+        .exile
+        .iter()
+        .map(|id| state.objects[id].name.as_str())
+        .collect();
+    assert_eq!(exiled.len(), 3, "the top three: {exiled:?}");
+    assert!(!exiled.contains(&"Fundo Azul"));
+    assert_eq!(faerie_rogues(&runner), 2);
+    assert_eq!(state.players[1].library.len(), 3, "P1 is untouched");
+}
+
+/// Control: naming red counts only the one red card.
+#[test]
+fn oona_naming_red_makes_one_faerie() {
+    let (runner, _) = activate_oona("Red");
+    assert_eq!(faerie_rogues(&runner), 1);
+}

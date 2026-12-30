@@ -1908,11 +1908,21 @@ impl ChoiceType {
     /// CR 608.2d: a named card is announced while applying the effect, so a
     /// dependent instruction ("discards a card with that name") reads it from
     /// the resolution's owned source context rather than the source's history.
+    /// A color announced by a printed "Choose a color." is read the same way
+    /// ("for each card of the chosen color exiled this way" — Oona, Queen of
+    /// the Fae).
     pub fn needs_choice_source_context(&self) -> bool {
         matches!(
             self,
-            Self::CardPredicateGuess { .. } | Self::CardName { .. }
+            Self::CardPredicateGuess { .. } | Self::CardName { .. } | Self::Color { .. }
         )
+    }
+
+    /// CR 608.2c + CR 608.2d: an answer that every later instruction of the
+    /// same resolution reads, including independent sequential siblings
+    /// ("Choose a color. … of the chosen color …").
+    pub fn reaches_every_later_instruction(&self) -> bool {
+        matches!(self, Self::CardName { .. } | Self::Color { .. })
     }
 
     pub fn card_predicate_labels(options: &[CardPredicateChoice]) -> Vec<String> {
