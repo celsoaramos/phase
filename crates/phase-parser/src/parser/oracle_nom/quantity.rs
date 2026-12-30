@@ -4524,6 +4524,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::PowerGTSource
         | FilterProp::CardTypeCount { .. }
@@ -4547,6 +4548,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerExceedsBase
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::Not { .. }
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified

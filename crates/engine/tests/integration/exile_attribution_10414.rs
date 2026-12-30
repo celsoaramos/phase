@@ -2423,15 +2423,13 @@ fn skullwinder_dandan_single_candidate_ownership_ignores_the_performer() {
     assert_eq!(runner.state().objects[&cards[1]].owner, P0);
 }
 
-/// Two cards are left, so the return reaches the zone prompt. Its chooser is
-/// still the prompt's existing chooser, P0 (who should choose under CR 608.2d
-/// is a separate question this change does not decide), while P1 performs the
-/// move (CR 608.2c). The interactive
-/// resume keeps reading the chooser for Dandân ownership, as before this
-/// change, so the P0-owned pick goes to P0's hand and stays P0's. Feeding the
-/// performer to that input instead sends it to P1's hand, owned by P1.
+/// Two cards are left, so the return reaches the zone prompt. The player the
+/// instruction names, P1, both chooses (CR 608.2d: "That player returns a card")
+/// and performs the move (CR 608.2c). The interactive resume reads the chooser
+/// for Dandân ownership, so the pick goes to P1's hand — "their hand" — and is
+/// P1's.
 #[test]
-fn skullwinder_dandan_selected_candidate_ownership_ignores_the_performer() {
+fn skullwinder_dandan_selected_candidate_goes_to_the_choosers_hand() {
     let (runner, cards, prompts) = skullwinder_dandan_run(
         &[
             (P1, "P1 Grave Spell"),
@@ -2441,12 +2439,12 @@ fn skullwinder_dandan_selected_candidate_ownership_ignores_the_performer() {
         0,
         1,
     );
-    assert_eq!(prompts, vec![(P0, Some(P1))], "P0 chooses, P1 performs");
+    assert_eq!(prompts, vec![(P1, Some(P1))], "P1 chooses and performs");
     assert_eq!(zone(&runner, cards[0]), Zone::Hand);
     assert_eq!(zone(&runner, cards[1]), Zone::Hand, "the opponent's pick");
     assert_eq!(zone(&runner, cards[2]), Zone::Graveyard);
-    assert_eq!(hand_holder(&runner, cards[1]), Some(P0));
-    assert_eq!(runner.state().objects[&cards[1]].owner, P0);
+    assert_eq!(hand_holder(&runner, cards[1]), Some(P1));
+    assert_eq!(runner.state().objects[&cards[1]].owner, P1);
 }
 
 // ---------------------------------------------------------------------------

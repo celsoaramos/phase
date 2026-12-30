@@ -1439,17 +1439,20 @@ pub struct GameObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast_cost_paid_object: Option<CostPaidObjectSnapshot>,
 
-    /// CR 603.6a + CR 400.7: When this permanent was put onto the battlefield as
-    /// part of resolving an ability's effect, this is the `ObjectId` of that
-    /// ability's source permanent. Set by `deliver_replaced_zone_change` on
-    /// battlefield entry; `None` for entries that are not ability-effect-driven
-    /// (normal land plays, spell resolution to battlefield, combat, etc.).
+    /// CR 603.6a + CR 607.2c + CR 400.7: When this permanent was put onto the
+    /// battlefield as part of resolving an effect, this is the exact incarnation
+    /// of that effect's source — a token the effect created counts, since
+    /// creating a token puts it onto the battlefield (CR 701.7a). Set by
+    /// `zones::stamp_battlefield_entry_provenance`; `None` for entries that are
+    /// not effect-driven (normal land plays, spell resolution to battlefield,
+    /// combat, etc.). The incarnation keeps "created with [this object]" to the
+    /// object that did it: a source that left and returned is a new object.
     /// Read by `TriggerCondition::PlacedByAbilitySource` to implement
     /// anti-recursion intervening-ifs ("if it wasn't put onto the battlefield
     /// with this ability"). Cleared on battlefield exit/entry per CR 400.7 —
     /// a re-entering permanent is a new object with no memory of how it arrived.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entered_via_ability_source: Option<ObjectId>,
+    pub entered_via_ability_source: Option<ObjectIncarnationRef>,
 
     /// CR 613.7m: the simultaneous battlefield entry this permanent took part in, named by the
     /// lowest timestamp among the permanents that entered together. Written only when the

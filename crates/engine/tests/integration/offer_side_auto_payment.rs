@@ -52,6 +52,7 @@ fn interactive_graveyard_mana_ability(color: ManaColor) -> AbilityDefinition {
                     zone: Zone::Graveyard,
                 }]),
         )),
+        constraint: None,
     })
 }
 

@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "ObjectSelectionCardinality::UpTo: choose up to N of the objects in a set (Vault 21: House Gambit)"
+}

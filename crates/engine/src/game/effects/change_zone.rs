@@ -696,7 +696,13 @@ pub(crate) fn resolve_enters_under_player(
 /// Death's "exile two cards from your graveyard. If you can't, …" is a
 /// resolution cost (CR 118.12 + CR 118.3) whose "if you can't" rider reads the
 /// outcome, so it is not this class.
+///
+/// A player's resolution-time pick of permanents they control is the same
+/// instruction over the battlefield: "defending player exiles two permanents
+/// they control" with one permanent exiles that one (Bane of Bala Ged).
 fn hand_pick_takes_what_exists(ability: &ResolvedAbility) -> bool {
+    let picked_at_resolution =
+        matches!(ability.target_choice_timing, TargetChoiceTiming::Resolution);
     if !matches!(
         &ability.effect,
         Effect::ChangeZone {
@@ -704,7 +710,16 @@ fn hand_pick_takes_what_exists(ability: &ResolvedAbility) -> bool {
             destination: Zone::Exile,
             ..
         }
-    ) || ability.optional
+    ) && !(picked_at_resolution
+        && matches!(
+            &ability.effect,
+            Effect::ChangeZone {
+                origin: None | Some(Zone::Battlefield),
+                destination: Zone::Exile,
+                ..
+            }
+        ))
+        || ability.optional
         || ability.optional_for.is_some()
     {
         return false;
@@ -737,6 +752,7 @@ fn resolution_choice_cardinality(
     ability: &ResolvedAbility,
     eligible_count: usize,
     up_to: bool,
+    from_public_tracked_set: bool,
 ) -> (usize, usize, bool) {
     // CR 609.3: a mandatory, rider-free hand pick resolves its count against
     // the hand's own population, so a short hand takes what exists instead of
@@ -762,7 +778,13 @@ fn resolution_choice_cardinality(
     let Some(spec) = ability.multi_target.as_ref() else {
         // CR 608.2d: the singular return from a settled instruction result
         // requires choosing one card when a legal card is available.
-        let min_count = usize::from(ability.reads_return_result.is_some() && !up_to);
+        // CR 400.2 + CR 608.2c: so does a singular pick from the cards an
+        // earlier instruction put into a public zone ("put a land card from
+        // among the milled cards into your hand" — Patient Naturalist, Free
+        // the Fae): every player sees that set, so a qualifying card is taken
+        // whenever one is there.
+        let settled = ability.reads_return_result.is_some() || from_public_tracked_set;
+        let min_count = usize::from(settled && !up_to);
         return (1, min_count, up_to);
     };
 
@@ -1276,6 +1298,39 @@ pub(crate) fn until_event_already_occurred(
                 event,
             )
         })
+}
+
+/// The host of an "until <object> leaves the battlefield" duration, as the
+/// zone change is carried out.
+enum UntilObjectHost {
+    /// The instruction's duration names no other object.
+    NotHosted,
+    /// The duration bound to the object it names.
+    Bound(Box<ResolvedAbility>),
+    /// CR 610.3a: the named object is no longer on the battlefield.
+    Gone,
+}
+
+/// CR 610.3 + CR 610.3a: bind `Duration::UntilObjectLeavesPlay`'s host to the
+/// battlefield object it names (a declared target of the resolving ability), so
+/// the exile link the delivery records returns the moved object when THAT
+/// object leaves.
+fn until_object_leaves_host(state: &GameState, ability: &ResolvedAbility) -> UntilObjectHost {
+    let Some(Duration::UntilObjectLeavesPlay { object, host: None }) = &ability.duration else {
+        return UntilObjectHost::NotHosted;
+    };
+    let Some(host) = crate::game::targeting::resolved_object_ids_for_filter(state, ability, object)
+        .into_iter()
+        .find(|id| state.battlefield.contains(id))
+    else {
+        return UntilObjectHost::Gone;
+    };
+    let mut bound = Box::new(ability.clone());
+    bound.duration = Some(Duration::UntilObjectLeavesPlay {
+        object: object.clone(),
+        host: Some(host),
+    });
+    UntilObjectHost::Bound(bound)
 }
 
 /// CR 400.7 + CR 603.2: the zone a move expects its object to be in — the
@@ -1966,6 +2021,28 @@ pub(super) fn resolve_with_arrivals(
         }
     }
 
+    // CR 610.3 + CR 610.3a: an "until <object> leaves the battlefield" host is
+    // bound to the object it names before anything moves. When that object is
+    // already gone (an illegal target, or off the battlefield), the specified
+    // event has occurred and the object doesn't move.
+    let host_bound_ability;
+    let ability = match until_object_leaves_host(state, ability) {
+        UntilObjectHost::NotHosted => ability,
+        UntilObjectHost::Bound(bound) => {
+            host_bound_ability = bound;
+            &*host_bound_ability
+        }
+        UntilObjectHost::Gone => {
+            state.last_effect_count = Some(0);
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::from(&ability.effect),
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(completed_result(0));
+        }
+    };
+
     // CR 610.3a / CR 610.3b: If the specified event occurred after this ability
     // was put onto the stack (activated) or triggered (triggered) but before its
     // initial one-shot zone change, the object does not move.
@@ -2302,8 +2379,17 @@ pub(super) fn resolve_with_arrivals(
         // the source zone supplies zero eligible cards.
         publish_finalized_owner_library_subjects(state, ability, &[]);
 
-        let (choice_count, min_count, choice_up_to) =
-            resolution_choice_cardinality(state, ability, eligible.len(), up_to);
+        let from_public_tracked_set = matches!(
+            target_filter,
+            TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+        ) && scan_zone.is_public();
+        let (choice_count, min_count, choice_up_to) = resolution_choice_cardinality(
+            state,
+            ability,
+            eligible.len(),
+            up_to,
+            from_public_tracked_set,
+        );
 
         // CR 115.6 + CR 107.3: an exact-X zone choice with X = 0 affects no
         // cards and must complete without surfacing a one-card choice (Shigeki,
@@ -2330,6 +2416,28 @@ pub(super) fn resolve_with_arrivals(
                 subject: None,
             });
             return Ok(completed_result(0));
+        }
+
+        // CR 608.2d: several cards "at random" ("return two creature cards at
+        // random from your graveyard" — Moldgraf Monstrosity) are selected by
+        // the game as the effect is applied, each equally likely; they then
+        // move together as the instruction's objects.
+        if matches!(ability.target_selection_mode, TargetSelectionMode::Random)
+            && !choice_up_to
+            && choice_count > 1
+        {
+            let mut pool = eligible.clone();
+            let mut picked = Vec::with_capacity(choice_count);
+            while picked.len() < choice_count && !pool.is_empty() {
+                let index = state
+                    .rng
+                    .draw(RandomDraw::Outcome)
+                    .random_range(0..pool.len());
+                picked.push(pool.swap_remove(index));
+            }
+            let mut chosen = ability.clone();
+            chosen.targets = picked.into_iter().map(TargetRef::Object).collect();
+            return resolve_with_arrivals(state, &chosen, events, arrivals, parked_group);
         }
 
         if matches!(ability.target_selection_mode, TargetSelectionMode::Random)
@@ -2556,8 +2664,19 @@ pub(super) fn resolve_with_arrivals(
         // offered here; X is fixed now, as the choice is made.
         state.zone_choice_selection_constraints =
             resolved_selection_budget(state, ability, &ability.target_constraints).into();
+        // CR 608.2d: the player the instruction names ("defending player
+        // exiles two permanents they control") makes the choice while the
+        // effect is applied; with no named player it is the controller of the
+        // filter's zone, as before.
+        let chooser = match &ability.effect {
+            Effect::ChangeZone {
+                actor: crate::types::ability::LibraryInstructionActor::Player { .. },
+                ..
+            } => performer,
+            _ => filter_controller,
+        };
         state.waiting_for = WaitingFor::EffectZoneChoice {
-            player: filter_controller,
+            player: chooser,
             cards: eligible,
             count: choice_count,
             min_count,
@@ -10936,7 +11055,8 @@ mod tests {
         let obj = &state.objects[&moved];
         assert_eq!(obj.zone, Zone::Battlefield);
         assert_eq!(
-            obj.entered_via_ability_source,
+            obj.entered_via_ability_source
+                .map(|source| source.object_id),
             Some(source_id),
             "an ability-effect-driven entry must record the placing ability's source",
         );

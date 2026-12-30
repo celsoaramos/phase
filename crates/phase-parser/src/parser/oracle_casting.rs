@@ -2435,6 +2435,7 @@ Trample";
                 count: crate::types::ability::EXILE_COST_X,
                 zone: Some(crate::types::zones::Zone::Graveyard),
                 filter: None,
+                constraint: None,
             }))
         );
     }
@@ -2450,6 +2451,7 @@ Trample";
                 count,
                 zone,
                 filter,
+                ..
             })) => {
                 assert_eq!(count, crate::types::ability::EXILE_COST_X);
                 assert_eq!(zone, Some(Zone::Graveyard));
@@ -2511,6 +2513,7 @@ Trample";
                         count,
                         zone,
                         filter,
+                        ..
                     },
                 printed_additional_cost_ordinal: None,
                 repeatability: AdditionalCostRepeatability::Once,
@@ -2535,6 +2538,7 @@ Trample";
                         count,
                         zone,
                         filter,
+                        ..
                     },
                 printed_additional_cost_ordinal: None,
                 repeatability: AdditionalCostRepeatability::Once,

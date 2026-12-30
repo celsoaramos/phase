@@ -1118,6 +1118,7 @@ function ChooseFromZoneModal({ data }: { data: ChooseFromZoneChoice["data"] }) {
         case "MatchEachFilter":
         case "TotalManaValue":
         case "SharesQualities":
+        case "SameOwner":
           // The engine validates the selected set on submission.
           return true;
         default: {

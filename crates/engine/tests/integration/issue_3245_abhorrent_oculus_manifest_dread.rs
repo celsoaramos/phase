@@ -118,7 +118,9 @@ fn abhorrent_oculus_manifest_dread_manifests_choice_and_graves_other() {
         "graveyard card must be face up in the public zone"
     );
     assert_eq!(
-        runner.state().objects[&top].entered_via_ability_source,
+        runner.state().objects[&top]
+            .entered_via_ability_source
+            .map(|source| source.object_id),
         Some(oculus),
         "manifest dread entry must be attributed to the resolving ability source"
     );

@@ -8907,6 +8907,7 @@ fn cast_this_way_rider_duration(duration: Duration) -> Option<Duration> {
         | Duration::UntilSourceExilesAnotherCard
         | Duration::UntilOpponentBecomesMonarch
         | Duration::UntilEvent { .. }
+        | Duration::UntilObjectLeavesPlay { .. }
         | Duration::Permanent => None,
     }
 }
@@ -13016,31 +13017,44 @@ fn try_parse_tap_or_untap_choice(
         value((), alt((tag("tap or untap "), tag("untap or tap ")))).parse(i)
     })?;
     let (target_text, multi_target) = strip_optional_target_prefix(rest.trim_start());
-    let (target, _rem) = parse_target_with_ctx(target_text, ctx);
+    let (target, _rem, syntax) =
+        crate::parser::oracle_target::parse_target_with_syntax(target_text, ctx);
     if matches!(target, TargetFilter::Any) {
         return None;
     }
     #[cfg(debug_assertions)]
     assert_no_compound_remainder(_rem, tp.original);
 
-    let mut tap_branch = AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::SetTapState {
-            target: TargetFilter::ParentTarget,
-            scope: EffectScope::Single,
-            state: TapStateChange::Tap,
-        },
+    // CR 115.1 + CR 115.10a: only the word "target" makes the object a target.
+    // A descriptor ("tap or untap equipped creature" — Sword of the Paruns)
+    // names its object as the chosen instruction resolves: no target is
+    // declared, so shroud, hexproof and protection don't stop it.
+    let descriptor = matches!(
+        syntax,
+        crate::parser::oracle_target::TargetSyntax::Descriptor
     );
-    tap_branch.description = Some("tap".to_string());
-    let mut untap_branch = AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::SetTapState {
-            target: TargetFilter::ParentTarget,
-            scope: EffectScope::Single,
-            state: TapStateChange::Untap,
-        },
-    );
-    untap_branch.description = Some("untap".to_string());
+    let branch_target = if descriptor {
+        target.clone()
+    } else {
+        TargetFilter::ParentTarget
+    };
+    let branch = |state: TapStateChange, description: &str| {
+        let mut branch = AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::SetTapState {
+                target: branch_target.clone(),
+                scope: EffectScope::Single,
+                state,
+            },
+        );
+        branch.description = Some(description.to_string());
+        if descriptor {
+            branch.target_choice_timing = TargetChoiceTiming::Resolution;
+        }
+        branch
+    };
+    let tap_branch = branch(TapStateChange::Tap, "tap");
+    let untap_branch = branch(TapStateChange::Untap, "untap");
 
     let mut choice = AbilityDefinition::new(
         AbilityKind::Spell,
@@ -13052,6 +13066,23 @@ fn try_parse_tap_or_untap_choice(
     );
     choice.description = Some("tap or untap".to_string());
 
+    if descriptor {
+        let Effect::ChooseOneOf {
+            chooser,
+            branches,
+            kind,
+        } = *choice.effect
+        else {
+            unreachable!("built as ChooseOneOf above");
+        };
+        let mut clause = parsed_clause(Effect::ChooseOneOf {
+            chooser,
+            branches,
+            kind,
+        });
+        clause.multi_target = multi_target;
+        return Some(clause);
+    }
     let mut clause = parsed_clause(Effect::TargetOnly { target });
     clause.multi_target = multi_target;
     clause.sub_ability = Some(Box::new(choice));
@@ -13899,6 +13930,43 @@ fn retarget_put_counter_to_parent(effect: &mut Effect) {
     }
 }
 
+/// CR 115.1 + CR 608.2c: whether `before` (the left half of an inline " or "
+/// split of `lower`) ends in "that <noun>" and the right half opens with
+/// "<noun>" — "that permanent or player", "that creature or planeswalker" is
+/// one anaphoric recipient, so the " or " inside it is not a choice between
+/// two instructions.
+fn anaphoric_noun_disjunction_spans_split(lower: &str, before: &str) -> bool {
+    fn referent_noun(i: &str) -> OracleResult<'_, ()> {
+        value(
+            (),
+            alt((
+                tag("permanent"),
+                tag("creature"),
+                tag("planeswalker"),
+                tag("battle"),
+                tag("player"),
+            )),
+        )
+        .parse(i)
+    }
+    let Some((offset, (), _)) =
+        nom_primitives::scan_last_at_word_boundaries_with_offset(before, |i| {
+            value((), tag::<_, _, OracleError<'_>>("that ")).parse(i)
+        })
+    else {
+        return false;
+    };
+    (
+        tag::<_, _, OracleError<'_>>("that "),
+        referent_noun,
+        tag(" or "),
+        referent_noun,
+        nom::combinator::peek(alt((nom::combinator::eof, tag(" "), tag("."), tag(",")))),
+    )
+        .parse(&lower[offset..])
+        .is_ok_and(|(rest, _)| lower.len() - rest.len() > before.len())
+}
+
 /// CR 608.2d: the boundary between the two instructions of an inline "A or B"
 /// choice. A comma-qualified ", or " is the clearer boundary, unless the text
 /// before it still holds an " or " — then that comma closes an "or" list
@@ -14083,6 +14151,13 @@ fn try_parse_choose_one_of_inline(
         {
             return None;
         }
+    }
+
+    // CR 115.1 + CR 608.2c: an anaphoric noun phrase that names its referent
+    // as a disjunction ("that permanent or player", "that creature or
+    // planeswalker" — Urza's Rage) is one recipient, not a clause boundary.
+    if anaphoric_noun_disjunction_spans_split(tp.lower, before_lower) {
+        return None;
     }
 
     // CR 119.7 + CR 119.8 + CR 104.2 + CR 104.3: When the left half contains a
@@ -15425,6 +15500,100 @@ fn try_parse_choose_discarded_per_mana_value(tp: TextPair<'_>) -> Option<ParsedE
     })
 }
 
+/// CR 608.2c + CR 608.2d: "[you may] put a <A> card and/or a <B> card from your
+/// hand onto the battlefield" (Yuna's Decision, Michelangelo, Improviser) — up
+/// to one card for each description, each chosen card filling a different one
+/// (`ChooseFromZoneConstraint::MatchEachFilter`), so a creature card and a land
+/// card may both enter. "and/or" lets either or both go unchosen (`up_to`).
+/// The choice publishes the chosen cards for the move that follows.
+#[inline(never)]
+fn try_parse_put_each_description_from_hand(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+    type E<'a> = OracleError<'a>;
+
+    let (rest, _) = (
+        opt(tag::<_, _, E>("you may ")),
+        tag("put "),
+        nom_primitives::parse_article,
+    )
+        .parse(tp.lower)
+        .ok()?;
+    let (rest, (first, _, _, second)) = (
+        take_until::<_, _, E>(" and/or "),
+        tag(" and/or "),
+        nom_primitives::parse_article,
+        take_until(" from your hand onto the battlefield"),
+    )
+        .parse(rest)
+        .ok()?;
+    let (rest, _) = tag::<_, _, E>(" from your hand onto the battlefield")
+        .parse(rest)
+        .ok()?;
+    if !rest.trim_end_matches('.').trim().is_empty() {
+        return None;
+    }
+    let description = |phrase: &str| {
+        let (filter, rest) = super::oracle_target::parse_type_phrase_folding(phrase);
+        (rest.trim().is_empty() && !matches!(filter, TargetFilter::Any)).then_some(filter)
+    };
+    let filters = vec![description(first)?, description(second)?];
+    // CR 608.2d: only a card matching one of the descriptions can be chosen.
+    let candidates = TargetFilter::Or {
+        filters: filters.clone(),
+    };
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::ChooseFromZone {
+            count: filters.len() as u32,
+            zone: Zone::Hand,
+            additional_zones: Vec::new(),
+            zone_owner: crate::types::ability::ZoneOwner::Controller,
+            filter: Some(candidates),
+            chooser: crate::types::ability::Chooser::Controller.into(),
+            // CR 608.2d: the candidates are the cards in the hand, not the
+            // set an earlier instruction published ("draw a card, then …").
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: true,
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        },
+        duration: None,
+        // CR 400.1: the chosen cards move from the hand to the battlefield.
+        sub_ability: Some(Box::new(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::ChangeZone {
+                actor: crate::types::ability::LibraryInstructionActor::Controller,
+                origin: Some(Zone::Hand),
+                destination: Zone::Battlefield,
+                target: TargetFilter::Any,
+                owner_library: false,
+                library_shuffle: Default::default(),
+                enter_transformed: false,
+                enters_under: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+                enters_attacking: false,
+                up_to: false,
+                enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
+                face_down_profile: None,
+                enters_modified_if: None,
+            },
+        ))),
+        distribute: None,
+        multi_target: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 /// CR 608.2c + CR 105.1 / CR 205.2a: Parse the for-each-category exile clause —
 /// "for each color, you may exile a card of that color from among the revealed
 /// cards" (Sanar), "for each card type, you may exile a card of that type from
@@ -15975,6 +16144,67 @@ fn distinct_card_types_clause_boxed(text: &str) -> Option<Box<ParsedEffectClause
     try_parse_distinct_card_types_from_revealed(TextPair::new(text, &lower)).map(Box::new)
 }
 
+/// CR 610.3 + CR 611.2a: "until target <object> leaves the battlefield" — the
+/// duration's host is a declared target of the ability, not its source.
+fn parse_until_target_leaves_battlefield(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (after_until, _) = tag("until ").parse(input)?;
+    peek(tag("target ")).parse(after_until)?;
+    let (host, after_host) = parse_target(after_until);
+    if matches!(host, TargetFilter::Any) {
+        return Err(oracle_err(after_until));
+    }
+    let (remainder, _) = (tag(" leaves the battlefield"), opt(tag(".")), eof).parse(after_host)?;
+    Ok((remainder, host))
+}
+
+/// CR 610.3 + CR 611.2a + CR 601.2c: "Exile target creature or enchantment you
+/// don't control until target enchantment you control leaves the battlefield"
+/// (Calix, Destiny's Hand). Both objects are targets, announced in the order
+/// written: the moved object is the head instruction's own slot, the host a
+/// `TargetOnly` slot right after it that the duration reads back as its
+/// `ParentTargetSlot` (resolved from the chain root). The moved object returns
+/// when that host leaves the battlefield.
+fn try_parse_until_target_leaves_clause(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.trim().to_lowercase();
+    let (offset, host, _) = nom_primitives::scan_at_word_boundaries_with_offset(
+        &lower,
+        parse_until_target_leaves_battlefield,
+    )?;
+    let head = text.trim().get(..offset)?.trim_end();
+    if head.is_empty() {
+        return None;
+    }
+    let DeclaredSlotRegistry::Known(earlier_slots) = &ctx.chain_declared_slots else {
+        return None;
+    };
+    let host_slot = earlier_slots.len() + 1;
+    let mut clause = parse_effect_clause(head, ctx);
+    let moves_one_target = matches!(
+        &clause.effect,
+        Effect::ChangeZone { target, .. } if !target.is_context_ref()
+            && !matches!(target, TargetFilter::Any)
+    );
+    if !moves_one_target
+        || clause.multi_target.is_some()
+        || clause.duration.is_some()
+        || clause.sub_ability.is_some()
+    {
+        return None;
+    }
+    clause.duration = Some(Duration::UntilObjectLeavesPlay {
+        object: Box::new(TargetFilter::ParentTargetSlot { index: host_slot }),
+        host: None,
+    });
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::TargetOnly { target: host },
+    )));
+    Some(clause)
+}
+
 fn parse_effect_clause_with_damage_context_inner(
     text: &str,
     ctx: &mut ParseContext,
@@ -16034,6 +16264,12 @@ fn parse_effect_clause_with_damage_context_inner(
         {
             return clause;
         }
+    }
+    // CR 610.3 + CR 611.2a: "<move> until target <object> leaves the battlefield"
+    // owns its duration (a declared target hosts it), so it must run before the
+    // clause shell peels the trailing text.
+    if let Some(clause) = try_parse_until_target_leaves_clause(text, ctx) {
+        return clause;
     }
     // CR 611.2a + CR 611.2c + CR 701.26a + CR 508.1f: "Until your next turn, those
     // creatures can't become tapped unless they're being declared as attackers."
@@ -17729,11 +17965,13 @@ fn parse_who_look_back_player_predicate(
             source,
             min_sources,
             relation: _,
+            window,
         } => PlayerFilter::OpponentDealtDamage {
             kind,
             source,
             min_sources,
             relation: head_relation,
+            window,
         },
         other => other,
     };
@@ -19329,6 +19567,9 @@ fn parse_effect_clause_inner_with_damage_context(
     }
 
     if let Some(clause) = try_parse_choose_discarded_per_mana_value(tp) {
+        return clause;
+    }
+    if let Some(clause) = try_parse_put_each_description_from_hand(tp) {
         return clause;
     }
     if let Some(clause) = try_parse_choose_each_description_from_revealed(tp) {
@@ -29805,6 +30046,16 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
         });
     }
 
+    // CR 613.1f + CR 613.4c: "gain vigilance and get +1/+1 for each …" (Haldir,
+    // Lórien Lieutenant) is one continuous effect with a keyword grant beside
+    // the scaled P/T change. The numeric pump AST keeps only the P/T half, so
+    // decline: the subject continuous-clause builder lowers both halves.
+    if matches!(numeric_ast, Some(NumericImperativeAst::Pump { .. }))
+        && for_each_base_grants_beyond_pt(numeric_base)
+    {
+        return None;
+    }
+
     // Delegate to parse_numeric_imperative_ast — it already handles draw, gain/lose life,
     // pump, scry, surveil, mill. Replace fixed counts with the for-each quantity, then
     // thread subject through for effects that carry a target.
@@ -30830,6 +31081,23 @@ fn census_recipient_is_controller(effect: &Effect) -> bool {
         }
         _ => false,
     }
+}
+
+/// CR 613.1f: whether a subject-stripped "for each" base ("gain vigilance and
+/// get +1/+1") changes more than power and toughness — read through the shared
+/// continuous-modification authority, so every grant shape it knows counts.
+fn for_each_base_grants_beyond_pt(base: &str) -> bool {
+    crate::parser::oracle_static::parse_continuous_modifications(base)
+        .iter()
+        .any(|modification| {
+            !matches!(
+                modification,
+                ContinuousModification::AddPower { .. }
+                    | ContinuousModification::AddToughness { .. }
+                    | ContinuousModification::AddDynamicPower { .. }
+                    | ContinuousModification::AddDynamicToughness { .. }
+            )
+        })
 }
 
 fn thread_for_each_subject(effect: Effect, original: &str, ctx: &mut ParseContext) -> Effect {
@@ -41760,6 +42028,17 @@ fn gates_its_own_parent_referent(clause: &ClauseIr, cond: &AbilityCondition) -> 
 }
 
 fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: bool) -> bool {
+    chain_has_prior_typed_referent_for(clauses, skip_first_conditional, AnaphorNumber::Singular)
+}
+
+/// [`chain_has_prior_typed_referent`] for an anaphor of the given grammatical
+/// number. CR 608.2c (rules of English): a plural set anaphor ("those cards")
+/// is never the single card one zone choice singled out.
+fn chain_has_prior_typed_referent_for(
+    clauses: &[ClauseIr],
+    skip_first_conditional: bool,
+    number: AnaphorNumber,
+) -> bool {
     // CR 608.2c: An `Otherwise` else-branch anaphor ("... and it's a 3/3 Robot ...")
     // binds to the referent that was in scope BEFORE the paired conditional it is the
     // else of (Brilliance Unleashed: "Choose target artifact card ... Return it ... if
@@ -41811,7 +42090,7 @@ fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: 
         // than borrowing the printed source through legacy SelfRef rebinding.
         if has_typed_target_widened(&prev.parsed.effect)
             || matches!(prev.parsed.effect, Effect::SearchLibrary { .. })
-            || is_single_object_choice(&prev.parsed.effect)
+            || is_single_object_choice(&prev.parsed.effect, number)
         {
             return true;
         }
@@ -41843,16 +42122,47 @@ fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: 
 /// singles that object out, so it is the antecedent of a later bare "it" ("put a
 /// doom counter on it"). The engine hands the pick to the rest of the chain as
 /// its parent target. A choice of several objects is named by "them" / "those",
-/// never "it".
-fn is_single_object_choice(effect: &Effect) -> bool {
-    matches!(
-        effect,
+/// never "it". A single card chosen from a zone ("return a creature card put
+/// into a graveyard this way to the battlefield … It's a black Zombie" —
+/// Necromantic Selection) is singled out the same way; one card from each
+/// player's zone is several cards ("those cards"), and a plural anaphor never
+/// names the one chosen card.
+fn is_single_object_choice(effect: &Effect, number: AnaphorNumber) -> bool {
+    match effect {
         Effect::ChooseObjectsIntoTrackedSet {
             min: 1,
             max: Some(1),
             ..
-        }
-    )
+        } => true,
+        Effect::ChooseFromZone {
+            count: 1,
+            zone_owner,
+            ..
+        } => number == AnaphorNumber::Singular && !matches!(zone_owner, ZoneOwner::Each(_)),
+        _ => false,
+    }
+}
+
+/// CR 608.2c (rules of English): the grammatical number of the object anaphor
+/// a clause carries — plural for a set anaphor ("those cards", "these
+/// creatures", "them"), singular otherwise.
+fn clause_object_anaphor_number(lower: &str) -> AnaphorNumber {
+    let plural = nom_primitives::scan_at_word_boundaries(lower, |i| {
+        alt((
+            recognize(pair(
+                alt((tag::<_, _, OracleError<'_>>("those "), tag("these "))),
+                alpha1,
+            )),
+            tag("them"),
+        ))
+        .parse(i)
+    })
+    .is_some();
+    if plural {
+        AnaphorNumber::Plural
+    } else {
+        AnaphorNumber::Singular
+    }
 }
 
 /// CR 508.4 + CR 614.1c: a clause absorbed as an entry modifier of the
@@ -42167,33 +42477,54 @@ fn counted_group_noun(input: &str) -> OracleResult<'_, CountedGroupNoun> {
     .parse(input)
 }
 
+/// The verb of a counted-group instruction: "exile <N> of them" moves the pick
+/// to exile; "return <N> of them to <zone>" moves it where the return says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CountedGroupDestination {
+    Exile,
+    Return,
+}
+
+/// CR 608.2d (override): a trailing " at random" makes the game pick the
+/// counted group ("return two of them at random"); otherwise the controller
+/// chooses.
+fn counted_group_selection(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::CardSelectionMode> {
+    use crate::types::ability::CardSelectionMode;
+    map(opt(tag(" at random")), |random| {
+        random.map_or(CardSelectionMode::Chosen, |_| CardSelectionMode::Random)
+    })
+    .parse(input)
+}
+
 /// CR 608.2c + CR 608.2d: the pool a counted-group exile selects from, as
 /// proven by the chain that precedes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CountedGroupPool {
     /// A looked-at library pile whose unchosen cards stay in the library.
     LookedAtLibraryPile,
-    /// The battlefield objects an earlier instruction announced as targets.
-    AnnouncedTargets,
+    /// The objects an earlier instruction announced as targets, in the zone
+    /// they were announced in.
+    AnnouncedTargets(Zone),
 }
 
-/// CR 601.2c + CR 115.1: whether the chain's nearest chosen-target clause
-/// announced an exact number of battlefield targets greater than `count`, so
-/// "<count> of those" names a strict subset of them. A graveyard/exile target
-/// filter or an "up to" count is not proof of that pool.
-fn chain_announces_battlefield_targets_beyond(clauses: &[ClauseIr], count: u32) -> bool {
-    let Some((announcing, _)) = chain_prior_chosen_target_clause(clauses) else {
-        return false;
-    };
+/// CR 601.2c + CR 115.1: the zone of the targets the chain's nearest
+/// chosen-target clause announced, when it announced an exact number of them
+/// greater than `count`, so "<count> of those" names a strict subset of them
+/// (battlefield targets for Cannibalize, graveyard cards for Sinister Waltz).
+/// An "up to" count is not proof of that pool.
+fn chain_announced_target_zone_beyond(clauses: &[ClauseIr], count: u32) -> Option<Zone> {
+    let (announcing, _) = chain_prior_chosen_target_clause(clauses)?;
     let Effect::TargetOnly { target } = &announcing.parsed.effect else {
-        return false;
+        return None;
     };
-    if !matches!(target.extract_in_zone(), None | Some(Zone::Battlefield)) {
-        return false;
-    }
-    extract_exact_target_multi_target(announcing.source.fragment().unwrap_or_default()).is_some_and(
-        |spec| matches!(spec.min, QuantityExpr::Fixed { value } if value > count as i32),
-    )
+    let zone = target.extract_in_zone().unwrap_or(Zone::Battlefield);
+    extract_exact_target_multi_target(announcing.source.fragment().unwrap_or_default())
+        .is_some_and(
+            |spec| matches!(spec.min, QuantityExpr::Fixed { value } if value > count as i32),
+        )
+        .then_some(zone)
 }
 
 /// CR 115.1 + CR 608.2c: a prior `TargetOnly` naming an object controlled
@@ -46122,6 +46453,23 @@ fn lower_subject_predicate_ast_body(
                         ));
                     }
                     return lower_subject_exile_objects(objects, &affected, &subject, ctx, &text);
+                }
+            }
+            // CR 701.40a + CR 110.2a: "you manifest the top card of that
+            // player's library" (Thieving Amalgam) is the imperative manifest
+            // with an explicit "you" subject: the named library is read through
+            // the same clause grammar, and the card enters under your control.
+            if matches!(affected, TargetFilter::Controller) {
+                if let Ok((_, (target, count, enters_under))) =
+                    imperative::parse_direct_manifest_clause(pred_lower.trim(), ctx)
+                {
+                    return parsed_clause(Effect::Manifest {
+                        target,
+                        count,
+                        object_source: None,
+                        profile: None,
+                        enters_under,
+                    });
                 }
             }
             // CR 701.40a + CR 608.2c: "<player> manifests the top [N] card(s) of
@@ -56212,8 +56560,10 @@ pub(crate) fn parse_named_choice_object_with_text(
         // CR 201.2a + CR 609.3: the CLOSED domain must be tried before the open
         // "a card name" tag below, which matches it as a prefix and drops the list.
         Some(ChoiceType::card_name_from(options, distinctness))
-    } else if parse_open_card_name_choice(rest).is_ok() {
-        Some(ChoiceType::card_name())
+    } else if let Ok((_, characteristic)) = parse_open_card_name_choice(rest) {
+        // CR 201.4a: "a nonland card name" restricts the name to cards with that
+        // characteristic; the open "a card name" carries none.
+        Some(ChoiceType::card_name_with_characteristic(characteristic))
     } else if let Some((min, max)) = parse_number_enumeration(rest) {
         // CR 107.1: "choose 2, 3, or 4" (Haktos the Unscarred) — an explicit
         // printed integer candidate set. Grouped with the other `NumberRange`
@@ -57537,6 +57887,19 @@ fn chain_prior_zone_choice_partition(clauses: &[ClauseIr]) -> Option<PriorZoneCh
         .iter()
         .rev()
         .find_map(|clause| match &clause.parsed.effect {
+            // CR 608.2c + CR 608.2d: a pick among the targets the preceding
+            // instruction announced, chosen (Cannibalize) or made by the game
+            // (Sinister Waltz's "Return two of them at random"), in whatever
+            // zone they were announced: either way the targets not picked are
+            // handed to the instruction after the move.
+            Effect::ChooseFromZone {
+                zone,
+                candidate_source: ZoneChoiceCandidateSource::ParentTargets,
+                ..
+            } => Some(Some(PriorZoneChoicePartition {
+                candidate_source: ZoneChoiceCandidateSource::ParentTargets,
+                zone: *zone,
+            })),
             // CR 608.2c + CR 608.2d: a single-card partition of an exile pile, or
             // of the battlefield targets the preceding instruction announced
             // (Cannibalize's "Exile one of those creatures").
@@ -58803,9 +59166,12 @@ fn is_paid_cast_of_card_copy(pair: &[AbilityDefinition]) -> bool {
                 without_paying_mana_cost: false,
                 mode: CardPlayMode::Cast,
                 duration: None,
+                // CR 118.9: an alternative cost for the copy ("by paying {3}
+                // rather than paying its mana cost" — Blue Mage's Cane) makes
+                // the cast one made as the ability resolves.
                 driver: CastFromZoneDriver::LingeringPermission {
                     budget: LingeringCastBudget::PerObject,
-                },
+                } | CastFromZoneDriver::DuringResolution,
                 ..
             }
         )
@@ -73873,7 +74239,11 @@ fn parse_effect_chain_ir_body(
         // chunks. The deeper links are never visited by these rewriters anyway,
         // which is exactly why a head-only rewrite corrupts the chain.
         let is_distributed_chunk = text_is_compound_subject_distribution(&text);
-        let has_prior_typed_target = chain_has_prior_typed_referent(builder.clauses(), false);
+        let has_prior_typed_target = chain_has_prior_typed_referent_for(
+            builder.clauses(),
+            false,
+            clause_object_anaphor_number(&recipient_anaphor_lower),
+        );
         // Kicker clauses referencing "that creature"/"it" inherit the parent's target.
         // CR 608.2c: its `!builder.is_empty()` gate is intentionally broad
         // (many antecedent shapes reach this without a `target_filter()`, e.g. a typed
@@ -74839,15 +75209,29 @@ fn parse_effect_chain_ir_body(
         //   than N targets (Cannibalize: "Choose two target creatures … Exile
         //   one of those creatures"). The runtime forwards the unpicked targets
         //   to the exile's continuation, the referent of "the other".
-        if let Some((count, noun)) =
+        // CR 608.2d (override): "return <N> of them at random to <zone>"
+        // (Sinister Waltz) is the same selection from the announced targets,
+        // made by the game: the pick is random and the move goes where the
+        // return says.
+        if let Some((destination, count, noun, selection)) =
             nom_on_lower(normalized_text, &normalized_text.to_lowercase(), |input| {
-                all_consuming(preceded(
-                    tag("exile "),
+                all_consuming(alt((
                     (
+                        value(CountedGroupDestination::Exile, tag("exile ")),
                         imperative::parse_counted_group_anaphor,
                         opt(counted_group_noun),
+                        counted_group_selection,
                     ),
-                ))
+                    terminated(
+                        (
+                            value(CountedGroupDestination::Return, tag("return ")),
+                            imperative::parse_counted_group_anaphor,
+                            opt(counted_group_noun),
+                            counted_group_selection,
+                        ),
+                        (tag(" to "), rest),
+                    ),
+                )))
                 .parse(input)
             })
             .map(|(parsed, _)| parsed)
@@ -74864,18 +75248,30 @@ fn parse_effect_chain_ir_body(
                 && looked_at_pile_stays_in_library()
             {
                 Some(CountedGroupPool::LookedAtLibraryPile)
-            } else if matches!(noun, None | Some(CountedGroupNoun::Permanents))
-                && chain_announces_battlefield_targets_beyond(builder.clauses(), count)
-            {
-                Some(CountedGroupPool::AnnouncedTargets)
             } else {
-                None
+                chain_announced_target_zone_beyond(builder.clauses(), count)
+                    .filter(|zone| match noun {
+                        None => true,
+                        Some(CountedGroupNoun::Permanents) => *zone == Zone::Battlefield,
+                        Some(CountedGroupNoun::Cards) => *zone != Zone::Battlefield,
+                    })
+                    .map(CountedGroupPool::AnnouncedTargets)
             };
+            // "exile <N> of them" is a move to exile; a return names its own zone.
+            let pool = pool.filter(|_| {
+                destination == CountedGroupDestination::Return
+                    || matches!(
+                        clause.effect,
+                        Effect::ChangeZone {
+                            destination: Zone::Exile,
+                            ..
+                        }
+                    )
+            });
             if let (
                 Some(pool),
                 Effect::ChangeZone {
                     origin,
-                    destination: Zone::Exile,
                     target: TargetFilter::ParentTarget,
                     ..
                 },
@@ -74891,11 +75287,9 @@ fn parse_effect_chain_ir_body(
                         ))),
                         ZoneChoiceCandidateSource::Tracked,
                     ),
-                    CountedGroupPool::AnnouncedTargets => (
-                        Zone::Battlefield,
-                        None,
-                        ZoneChoiceCandidateSource::ParentTargets,
-                    ),
+                    CountedGroupPool::AnnouncedTargets(zone) => {
+                        (zone, None, ZoneChoiceCandidateSource::ParentTargets)
+                    }
                 };
                 *origin = Some(zone);
                 let move_effect = std::mem::replace(
@@ -74911,11 +75305,14 @@ fn parse_effect_chain_ir_body(
                         reciprocal_role: None,
                         gather_role: None,
                         up_to: false,
-                        selection: Default::default(),
+                        selection,
                         constraint: None,
                     },
                 );
                 clause.sub_ability = Some(Box::new(AbilityDefinition::new(kind, move_effect)));
+                // The game's pick is the choice's own selection mode; the move
+                // it hands the pick to selects nothing.
+                ctx.target_selection_mode = TargetSelectionMode::Chosen;
             }
         }
         if let Effect::GrantCastingPermission { target, .. } = &mut clause.effect {

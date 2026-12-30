@@ -1780,6 +1780,11 @@ pub(crate) fn restore_legacy_pitch_cost_resume(state: &mut GameState) {
             count,
             zone: Some(leg_zone),
             filter: filter.cloned(),
+            constraint: elected
+                .as_ref()
+                .and_then(casting::find_non_self_exile_constraint)
+                .cloned()
+                .map(Box::new),
         })
     else {
         return;

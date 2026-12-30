@@ -12507,7 +12507,8 @@ fn duration_outlives_declined_gate(duration: &Duration) -> bool {
         | Duration::ForAsLongAs { condition: _ }
         | Duration::UntilSourceExilesAnotherCard
         | Duration::UntilOpponentBecomesMonarch
-        | Duration::UntilEvent { .. } => false,
+        | Duration::UntilEvent { .. }
+        | Duration::UntilObjectLeavesPlay { .. } => false,
     }
 }
 
@@ -14274,6 +14275,8 @@ fn duration_reads_filter_population(
             static_condition_reads_filter_population(condition, leaf)
         }
         Duration::UntilEvent { event } => trigger_matchers_read_filter_population(event, leaf),
+        // The host is named by the object filter.
+        Duration::UntilObjectLeavesPlay { object, .. } => leaf(object),
         Duration::UntilEndOfTurn
         | Duration::UntilEndOfCombat
         | Duration::UntilNextTurnOf { .. }
@@ -20027,6 +20030,33 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
         if filter_references_tracked_set(filter) {
             return true;
         }
+    }
+    // CR 607.1d: a triggered ability this effect grants whose "the exiled card"
+    // names what this resolution exiled (Timothar's Bat, Hofri Ghostforge's copy
+    // token) reads the chain's set when it is granted.
+    let grants_created_exile_reader = |modifications: &[ContinuousModification]| {
+        modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantTrigger { trigger }
+                    if crate::game::targeting::trigger_reads_created_exile(trigger)
+            )
+        })
+    };
+    match effect {
+        Effect::GenericEffect {
+            static_abilities, ..
+        } if static_abilities
+            .iter()
+            .any(|static_def| grants_created_exile_reader(&static_def.modifications)) =>
+        {
+            return true;
+        }
+        Effect::CopyTokenOf {
+            additional_modifications,
+            ..
+        } if grants_created_exile_reader(additional_modifications) => return true,
+        _ => {}
     }
     if let Effect::ChangeZoneAll { target, .. } = effect {
         // CR 608.2c: a mass zone move can consume the selected set through a
@@ -35161,6 +35191,9 @@ fn resolve_chain_body(
             // CR 608.2c + CR 109.5: "for each opponent, <instruction about that
             // opponent>" binds each repetition's player as the scoped player.
             let iterated_players = iterated_player_members(state, ability, effective);
+            // Set by the filtered "exiled this way" arm when each repetition
+            // names its own member ("on that card").
+            let mut member_replaces_inherited_objects = false;
             let iter_tracked_members: Vec<ObjectId> = match &ability.repeat_for {
                 _ if target_occurrence_members.is_some() => Vec::new(),
                 // CR 707.10 + CR 608.2b + CR 608.2c: iterate the parent slot's legal
@@ -35261,6 +35294,18 @@ fn resolve_chain_body(
                 }) if effect_refs_parent_target(&effective.effect)
                     || token_owner_reads_parent_object(&effective.effect) =>
                 {
+                    // CR 608.2c: "For each nonland card exiled this way, put … on
+                    // that card. If it doesn't have suspend, it gains suspend."
+                    // (The Parting of the Ways) — "that card" is the i-th member
+                    // alone, not every card the exile forwarded, and a following
+                    // sentence that reads "it" is part of the same repetition.
+                    if effect_refs_parent_target(&effective.effect) {
+                        member_replaces_inherited_objects = true;
+                        member_driven = effective
+                            .sub_ability
+                            .as_deref()
+                            .is_some_and(|sub| effect_refs_parent_target(&sub.effect));
+                    }
                     crate::game::quantity::filtered_tracked_set_member_ids(
                         state,
                         filter,
@@ -35330,6 +35375,28 @@ fn resolve_chain_body(
                 _ => Vec::new(),
             };
 
+            // CR 608.2c: the forwarded population is the loop's member list, so
+            // each repetition's parent target is its member only.
+            let stamped_members;
+            let effective = if member_replaces_inherited_objects
+                && effective.context.parent_target_iteration_members.is_none()
+            {
+                let mut stamped = effective.clone();
+                stamped.context.parent_target_iteration_members = Some(
+                    effective
+                        .targets
+                        .iter()
+                        .filter_map(|target| match target {
+                            TargetRef::Object(id) => Some(*id),
+                            TargetRef::Player(_) => None,
+                        })
+                        .collect(),
+                );
+                stamped_members = stamped;
+                &stamped_members
+            } else {
+                effective
+            };
             // CR 608.2c: a per-member unless loop's independent tail reads the
             // loop's own set, whichever later publication shadows "the latest".
             let pinned_tail;
@@ -42274,10 +42341,12 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
             count,
             zone: Some(Zone::Library),
             filter: None,
+            ..
         } => AbilityCost::Exile {
             count: count.saturating_mul(n),
             zone: Some(Zone::Library),
             filter: None,
+            constraint: None,
         },
         // CR 702.24a: Aboroth-class cumulative upkeep repeats the source
         // counter placement once for every age counter. Scaling its quantity
@@ -55341,6 +55410,7 @@ mod tests {
             count: 1,
             zone: Some(Zone::Library),
             filter: None,
+            constraint: None,
         };
 
         let expanded = expand_per_counter(&base, 3);
@@ -55351,6 +55421,7 @@ mod tests {
                 count: 3,
                 zone: Some(Zone::Library),
                 filter: None,
+                constraint: None,
             }
         );
     }

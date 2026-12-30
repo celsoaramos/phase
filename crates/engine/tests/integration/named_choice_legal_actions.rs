@@ -323,9 +323,7 @@ fn resolving_spell_creature_type_choice_offers_its_domain_without_simulation() {
 /// source-bound with `ExactObjectAndResolution` and carries its matching
 /// context — the arm the reducer answers through `bind_named_choice`.
 ///
-/// The sibling `ResolutionContext` binding is reached in production by a
-/// `CardPredicateGuess` prompt (Gollum, Scheming Guide's opponent guess); it
-/// takes the same hatch arm and has no fixture here.
+/// The sibling `ResolutionContext` binding is Brave the Elements' below.
 #[test]
 fn resolving_spell_persisted_color_choice_offers_its_domain_without_simulation() {
     let mut scenario = GameScenario::new();
@@ -378,8 +376,10 @@ fn resolving_spell_persisted_color_choice_offers_its_domain_without_simulation()
 }
 
 /// CR 608.2d: Brave the Elements' color choice, raised while the instant
-/// resolves. Its `Choose` does not persist, so the prompt carries no source —
-/// the source-less arm of the named-choice hatch.
+/// resolves. Its `Choose` does not persist on the spell; the later instruction
+/// of the same resolution reads the chosen color (CR 608.2c), so the prompt
+/// binds the resolution's context — the `ResolutionContext` arm of the
+/// named-choice hatch.
 #[test]
 fn resolving_spell_unbound_color_choice_offers_its_domain_without_simulation() {
     let mut scenario = GameScenario::new();
@@ -402,8 +402,8 @@ fn resolving_spell_unbound_color_choice_offers_its_domain_without_simulation() {
     let state = outcome.state();
     assert_eq!(
         prompt_binding(state),
-        None,
-        "a non-persisting resolution-time choice carries no source"
+        Some(NamedChoiceSourceBinding::ResolutionContext),
+        "a non-persisting resolution-time choice binds the resolution's context"
     );
     let WaitingFor::NamedChoice {
         choice_type,

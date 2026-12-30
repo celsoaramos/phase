@@ -101,6 +101,7 @@ fn craft_ability(cost: ManaCost) -> AbilityDefinition {
                 count: 1,
                 zone: Some(Zone::Battlefield),
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             },
             AbilityCost::ExileMaterials {
                 materials: craft_with_creature_materials(),

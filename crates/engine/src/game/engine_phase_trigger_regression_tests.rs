@@ -5091,6 +5091,7 @@ fn cumulative_upkeep_exile_top_trigger() -> TriggerDefinition {
         count: 1,
         zone: Some(Zone::Library),
         filter: None,
+        constraint: None,
     })
 }
 
@@ -5171,6 +5172,7 @@ fn top_library_exile_cumulative_upkeep_exiles_top_cards_and_keeps_permanent() {
                         count: 2,
                         zone: Some(Zone::Library),
                         filter: None,
+                        constraint: None,
                     },
                     "one preloaded age counter plus the upkeep tick should require exiling two top cards"
                 );
@@ -5205,6 +5207,7 @@ fn top_library_exile_cumulative_upkeep_sacrifices_when_library_payment_unpayable
                 count: 2,
                 zone: Some(Zone::Library),
                 filter: None,
+                constraint: None,
             }
         ),
         other => panic!("expected UnlessPayment for top-library exile, got {other:?}"),

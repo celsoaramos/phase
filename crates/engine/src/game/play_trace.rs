@@ -13,8 +13,8 @@ use crate::analysis::resource::ResourceAxis;
 use crate::game::engine::in_simulation_probe;
 use crate::game::game_object::GameObject;
 use crate::types::ability::{
-    AbilityDefinition, AbilityKind, DelayedAbilityOrigin, ObjectSelectionCardinality,
-    TriggerDefinitionOccurrenceRef, TriggerDefinitionRef, TriggerPrintedOrigin,
+    AbilityDefinition, AbilityKind, DelayedAbilityOrigin, TriggerDefinitionOccurrenceRef,
+    TriggerDefinitionRef, TriggerPrintedOrigin,
 };
 use crate::types::actions::GameAction;
 use crate::types::card::PrintedCardRef;
@@ -1201,12 +1201,13 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         WaitingFor::HeroEventChoice { up_to, min, .. } => {
             optional_if(*up_to && *min == 0)
         }
-        // CR 107.1c: "any number" always admits the empty selection.
+        // CR 107.1c + CR 608.2d: "any number" / "up to N" always admit the
+        // empty selection.
         WaitingFor::RevealChoice {
             optional,
             cardinality,
             ..
-        } => optional_if(*optional || *cardinality == ObjectSelectionCardinality::AnyNumber),
+        } => optional_if(*optional || cardinality.is_open_ended()),
         // CR 732.2a + CR 104.4b: the shortcut and Resolve All negotiations are not instructions.
         WaitingFor::ResolveAllConsent { .. }
         | WaitingFor::ResolveAllReady { .. }

@@ -421,6 +421,10 @@ pub enum CastFreeOrigin {
     /// runtime casting still has to prove the object is in a built-in cast zone
     /// (hand, or an already-authorized command-zone role).
     DefaultCastPermission,
+    /// CR 601.3 + CR 401.2: "from your hand or the top of your library" (One with
+    /// the Multiverse) — the permission reaches the caster's hand and the card
+    /// currently on top of their library, and itself allows casting that card.
+    HandOrLibraryTop,
 }
 
 impl fmt::Display for CastFreeOrigin {
@@ -428,6 +432,7 @@ impl fmt::Display for CastFreeOrigin {
         match self {
             CastFreeOrigin::Hand => write!(f, "hand"),
             CastFreeOrigin::DefaultCastPermission => write!(f, "default_cast_permission"),
+            CastFreeOrigin::HandOrLibraryTop => write!(f, "hand_or_library_top"),
         }
     }
 }
@@ -441,6 +446,7 @@ impl FromStr for CastFreeOrigin {
             "default_cast_permission" | "implicit_cast_zone" | "otherwise_castable" => {
                 Ok(CastFreeOrigin::DefaultCastPermission)
             }
+            "hand_or_library_top" => Ok(CastFreeOrigin::HandOrLibraryTop),
             other => Err(format!("unknown CastFreeOrigin: {other}")),
         }
     }

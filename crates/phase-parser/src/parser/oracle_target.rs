@@ -534,9 +534,10 @@ pub(crate) enum LinkedExileReturnHost {
     /// printed on the source (CR 607.1). For Timothar's Bat, a token the
     /// source's ability created, CR 607.1d links the grant to that ability.
     /// The phrase names the cards exiled by the resolution that created it
-    /// (Timothar's ruling, 2021-11-19), which only a creation-time binding can
-    /// fix; until #11123 (Timothar's creation-time binding) lands, it narrows the
-    /// resolving chain's set to its `Exiled`-caused members.
+    /// (Timothar's ruling, 2021-11-19): the parser narrows the chain sentinel to
+    /// its `Exiled`-caused members, and the engine binds it to the creating
+    /// resolution's set when the ability is granted
+    /// (`targeting::bind_created_exile_returns`).
     CreatedByEffect,
 }
 
@@ -550,11 +551,12 @@ pub(crate) enum LinkedExileReturnHost {
 ///   `ExiledBySource`, the binding the O-ring class and Tidehollow Sculler use;
 /// - created by an effect (CR 607.1d; Timothar's ruling 2021-11-19, "Timothar's
 ///   last ability is linked to the ability it grants the Bat token"): the
-///   creating resolution's `Exiled`-caused members, pending creation-time
-///   binding (#11123).
+///   creating resolution's `Exiled`-caused members, bound when the ability is
+///   granted — also with no prior publisher (Hofri Ghostforge's copy token).
 ///
-/// `None` keeps the sentinel: with no prior publisher (the O-ring LTB shape
-/// `detect_etb_exile_ltb_return` pairs) or over a same-chain exile producer.
+/// `None` keeps the sentinel: a printed return with no prior publisher (the
+/// O-ring LTB shape `detect_etb_exile_ltb_return` pairs) or a return over a
+/// same-chain exile producer.
 pub(crate) fn linked_exile_return_binding(
     chain: ChainPriorPublishers,
     host: LinkedExileReturnHost,
@@ -563,13 +565,19 @@ pub(crate) fn linked_exile_return_binding(
         (ChainPriorPublishers::NonExileOnly, LinkedExileReturnHost::PrintedOnSource) => {
             Some(TargetFilter::ExiledBySource)
         }
-        (ChainPriorPublishers::NonExileOnly, LinkedExileReturnHost::CreatedByEffect) => {
-            Some(exiled_caused_tracked_set())
-        }
+        // CR 607.1d + CR 607.2a: with nothing exiled earlier on its own line, a
+        // return in a created ability names what the creating resolution exiled
+        // (Hofri Ghostforge's copy token); the engine binds the set when the
+        // ability is granted.
+        (
+            ChainPriorPublishers::NonExileOnly | ChainPriorPublishers::Absent,
+            LinkedExileReturnHost::CreatedByEffect,
+        ) => Some(exiled_caused_tracked_set()),
         (
             ChainPriorPublishers::Absent | ChainPriorPublishers::IncludesExile,
-            LinkedExileReturnHost::PrintedOnSource | LinkedExileReturnHost::CreatedByEffect,
-        ) => None,
+            LinkedExileReturnHost::PrintedOnSource,
+        )
+        | (ChainPriorPublishers::IncludesExile, LinkedExileReturnHost::CreatedByEffect) => None,
     }
 }
 
@@ -1300,6 +1308,7 @@ fn parse_target_player_dealt_damage_by_source(
                 source: Some(Box::new(TargetFilter::SelfRef)),
                 min_sources: 1,
                 relation: head_relation,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
             }),
         },
         rest,
@@ -2234,17 +2243,19 @@ fn parse_target_with_referent<'a>(
         return (filter, rest, syntax);
     }
 
-    // CR 608.2c + CR 608.2d: "the other" after a single-card pick among the
-    // targets the preceding instruction announced (Cannibalize: "Exile one of
-    // those creatures and put two +1/+1 counters on the other") is the target
-    // NOT picked. The pick publishes the unchosen complement on the
-    // continuation's immediate `sub_ability` targets (`ParentTarget`); the
-    // bare tracked-set reading below would name the picked (exiled) object.
+    // CR 608.2c + CR 608.2d: "the other" after a pick among the targets the
+    // preceding instruction announced (Cannibalize: "Exile one of those
+    // creatures and put two +1/+1 counters on the other"; Sinister Waltz:
+    // "Return two of them at random to the battlefield and put the other on the
+    // bottom of your library") is the target NOT picked. The pick publishes the
+    // unchosen complement on the continuation's immediate `sub_ability`
+    // targets (`ParentTarget`); the bare tracked-set reading below would name
+    // the picked object.
     if matches!(
         ctx.prior_zone_choice_partition,
         Some(PriorZoneChoicePartition {
             candidate_source: ZoneChoiceCandidateSource::ParentTargets,
-            zone: Zone::Battlefield,
+            ..
         })
     ) {
         if let Some((filter, rest)) = nom_on_lower(text, &lower, |input| {
@@ -6323,8 +6334,20 @@ fn parse_type_phrase_folding_unbound<'a>(
     //     Without this arm the qualifier is dropped and the target degrades to
     //     a battlefield "creature card", which resolves against on-battlefield
     //     creatures instead of the cards this spell exiled.
+    //   * `from among [the] cards exiled with ~` — the same CR 607.2a pile
+    //     named as the set the chosen cards come from (Bag of Devouring:
+    //     "return up to X cards from among cards exiled with this artifact").
+    //     The set phrase is consumed only when a linkage arm follows it, so
+    //     any other "from among …" tail is left for its own reader.
     let mut exiled_by_source = false;
-    let remaining_exiled = lower[pos..].trim_start();
+    let trimmed_exiled = lower[pos..].trim_start();
+    let remaining_exiled = (
+        tag::<_, _, OracleError<'_>>("from among "),
+        opt(tag("the ")),
+        tag("cards "),
+    )
+        .parse(trimmed_exiled)
+        .map_or(trimmed_exiled, |(rest, _)| rest);
     let exiled_offset = lower[pos..].len() - remaining_exiled.len();
     if let Ok((rest, _)) = (
         tag::<_, _, OracleError<'_>>("exiled with this "),
@@ -6407,6 +6430,62 @@ fn parse_type_phrase_folding_unbound<'a>(
     {
         put_onto_battlefield_this_way = true;
         pos += put_offset + (remaining_put.len() - rest.len());
+    }
+
+    // CR 607.2c + CR 701.7a: "<type> created with ~" / "<type> put onto the
+    // battlefield with ~" (Faerie Artisans: "exile all other tokens created with
+    // this creature") names the objects an effect of this very source put onto
+    // the battlefield. The source is "~", "it", or "this <type>"; a
+    // demonstrative's type word is consumed as one non-space run.
+    //
+    // A bare "<type> put onto the battlefield with ~" followed by a verb is a
+    // trigger subject ("When the creature put onto the battlefield with ~
+    // dies"), whose qualifier the trigger parser lifts as placement
+    // provenance (CR 603.6a); that form is left to it here.
+    let remaining_with = lower[pos..].trim_start();
+    let with_offset = lower[pos..].len() - remaining_with.len();
+    if let Ok((rest, _)) = (
+        opt(alt((
+            tag::<_, _, OracleError<'_>>("that were "),
+            tag("that was "),
+        ))),
+        alt((
+            value(true, tag("created with ")),
+            value(false, tag("put onto the battlefield with ")),
+        )),
+        alt((
+            recognize((
+                tag("this "),
+                nom::bytes::complete::take_till1(|c: char| c.is_whitespace() || c == ','),
+            )),
+            tag("~"),
+            tag("it"),
+        )),
+    )
+        .parse(remaining_with)
+        .and_then(|(rest, parsed)| {
+            let (relative, created, _) = parsed;
+            let bare_put = relative.is_none() && !created;
+            let (rest, _) = if bare_put {
+                peek(alt((eof, recognize(one_of(",.;")), tag("'")))).parse(rest)?
+            } else {
+                peek(alt((eof, recognize(one_of(" ,.;")), tag("'")))).parse(rest)?
+            };
+            Ok((rest, parsed))
+        })
+    {
+        // CR 607.2c + CR 608.2c: nothing is put onto the battlefield with itself,
+        // so "other" sets these objects against the ones the preceding
+        // instruction just produced (the token the same trigger created).
+        if let Some(other) = properties.iter_mut().find(|p| **p == FilterProp::Another) {
+            *other = FilterProp::Not {
+                prop: Box::new(FilterProp::InTrackedSet {
+                    id: TrackedSetId(0),
+                }),
+            };
+        }
+        properties.push(FilterProp::PutOntoBattlefieldWithSource);
+        pos += with_offset + (remaining_with.len() - rest.len());
     }
 
     // CR 201.2a + CR 201.4: "<type-phrase> with the chosen name" / "<type-phrase>
@@ -7941,6 +8020,9 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         // `superlative_property_filter_prop` and the "base power"/"base
         // toughness" scope of CR 208.4.
         FilterProp::PtComparison { .. }
+        // CR 208.1: odd/even power or toughness ("with power of the chosen
+        // quality").
+        | FilterProp::PtParity { .. }
         // CR 208.1: source-relative power comparison ("with greater power").
         | FilterProp::PowerGTSource
         // CR 208.1: same-object toughness-vs-power comparison.
@@ -8041,6 +8123,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::ColorCount { .. }
@@ -9924,20 +10007,20 @@ fn parse_attacking_defender_suffix(
             "attacking you or a planeswalker you control",
             None,
             ControllerRef::You,
-            AttackDefenderMatch::DefendingSide,
+            AttackDefenderMatch::PlayerOrPlaneswalker,
         ),
         (
             "attacking you and/or planeswalkers you control",
             None,
             ControllerRef::You,
-            AttackDefenderMatch::DefendingSide,
+            AttackDefenderMatch::PlayerOrPlaneswalker,
         ),
         ("attacking you", None, ControllerRef::You, scope),
         (
             "attacking your opponents and/or planeswalkers",
             Some(&[ControllerPhrase::THEY_CONTROL]),
             ControllerRef::Opponent,
-            AttackDefenderMatch::DefendingSide,
+            AttackDefenderMatch::PlayerOrPlaneswalker,
         ),
         (
             "attacking your opponents",
@@ -10246,6 +10329,12 @@ fn parse_power_suffix(
     // handled here.
     if let Ok((after, _)) = tag::<_, _, OracleError<'_>>("with greater power").parse(trimmed) {
         return Some((FilterProp::PowerGTSource, text.len() - after.len()));
+    }
+
+    // CR 208.1 + CR 608.2c: odd/even power or toughness ("with power of the
+    // chosen quality", "with odd power") — `nom_filter::parse_pt_parity`.
+    if let Ok((after, prop)) = nom_filter::parse_pt_parity(trimmed) {
+        return Some((prop, text.len() - after.len()));
     }
 
     if let Some((prop @ FilterProp::PtComparison { .. }, consumed)) =
@@ -12630,6 +12719,7 @@ pub(crate) fn parse_controller_predicate_leaves(input: &str) -> OracleResult<'_,
                 source: None,
                 min_sources: 1,
                 relation: PlayerRelation::All,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
             },
             terminated(tag("was dealt combat damage"), peek(tag(" this turn"))),
         ),
@@ -12683,6 +12773,7 @@ fn parse_controller_dealt_combat_damage_by(input: &str) -> OracleResult<'_, Play
             min_sources,
             // CR 608.2c: no opponent word in this grammar (see the leaves doc).
             relation: PlayerRelation::All,
+            window: crate::types::ability::HistoryWindow::ThisTurn,
         },
     ))
 }
@@ -14145,6 +14236,31 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         }
     }
 
+    // CR 400.7f + CR 603.10a: "that was/were attached to it", where "it" is the
+    // trigger object of a leaves-the-battlefield trigger, names the attachments
+    // that object had as it left (Cass, Hand of Vengeance: "Aura cards that were
+    // attached to it from your graveyard"). Any other antecedent of "it" stays
+    // with the effect layer's per-clause binding.
+    if let Ok((rest, _)) = (
+        tag::<_, _, OracleError<'_>>("that "),
+        alt((tag("was "), tag("were "))),
+        tag("attached to it"),
+        not(satisfy(|c: char| c.is_alphanumeric() || c == '\'')),
+    )
+        .parse(trimmed)
+    {
+        if ctx.in_trigger && resolve_it_pronoun(ctx) == TargetFilter::TriggeringSource {
+            return Some((
+                vec![FilterProp::AttachedTo {
+                    to: AttachmentReferent::Host {
+                        filter: Box::new(TargetFilter::TriggeringSource),
+                    },
+                }],
+                leading_ws + (trimmed.len() - rest.len()),
+            ));
+        }
+    }
+
     if let Some(parsed) = parse_attached_to_host_relative_clause_suffix(trimmed, leading_ws) {
         return Some(parsed);
     }
@@ -15597,6 +15713,7 @@ fn parse_any_target<'a>(text: &'a str, lower: &str) -> Option<(TargetFilter, &'a
                             source: None,
                             min_sources: 1,
                             relation: PlayerRelation::All,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                         }),
                     },
                     TargetFilter::Typed(permanent),
@@ -17320,6 +17437,7 @@ mod tests {
                     source: None,
                     min_sources: 1,
                     relation: PlayerRelation::All,
+                    window: crate::types::ability::HistoryWindow::ThisTurn,
                 }
             )
         ));
@@ -17715,8 +17833,10 @@ mod tests {
     }
 
     /// U2 — CR 607.2a + CR 406.6: only the bare chain sentinel carries the
-    /// linked-exile mark, numbered by the anaphor; and only a chain of non-exile
-    /// publishers rebinds a marked return to the `Exiled`-caused subset.
+    /// linked-exile mark, numbered by the anaphor. A printed return is rebound only
+    /// over a chain of non-exile publishers; a return in a created ability is
+    /// rebound to the `Exiled`-caused subset unless its own chain exiled first
+    /// (CR 607.1d).
     #[test]
     fn linked_exile_mark_and_binding_cover_only_the_bare_sentinel_over_non_exile_chains() {
         let bindings = [
@@ -17742,22 +17862,17 @@ mod tests {
             }
         }
         for chain in CHAIN_STATES {
-            for (host, bound) in [
-                (
-                    LinkedExileReturnHost::PrintedOnSource,
-                    TargetFilter::ExiledBySource,
-                ),
-                (
-                    LinkedExileReturnHost::CreatedByEffect,
-                    exiled_caused_tracked_set(),
-                ),
-            ] {
-                assert_eq!(
-                    linked_exile_return_binding(chain, host),
-                    (chain == ChainPriorPublishers::NonExileOnly).then_some(bound),
-                    "{chain:?} × {host:?}"
-                );
-            }
+            assert_eq!(
+                linked_exile_return_binding(chain, LinkedExileReturnHost::PrintedOnSource),
+                (chain == ChainPriorPublishers::NonExileOnly)
+                    .then_some(TargetFilter::ExiledBySource),
+                "{chain:?} × PrintedOnSource"
+            );
+            assert_eq!(
+                linked_exile_return_binding(chain, LinkedExileReturnHost::CreatedByEffect),
+                (chain != ChainPriorPublishers::IncludesExile).then(exiled_caused_tracked_set),
+                "{chain:?} × CreatedByEffect"
+            );
         }
     }
 
@@ -17892,6 +18007,7 @@ mod tests {
                             min_sources: 1,
                             // CR 608.2c: "whose controller …" names no opponent.
                             relation: PlayerRelation::All,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                         } if matches!(&**src, TargetFilter::SelfRef)
                     )
             ),
@@ -18034,7 +18150,7 @@ mod tests {
             ),
             Some((
                 FilterProp::Attacking {
-                    scope: Default::default(),
+                    scope: AttackDefenderMatch::PlayerOrPlaneswalker,
                     defender: Some(ControllerRef::Opponent),
                 },
                 text.len()
@@ -20601,7 +20717,7 @@ mod tests {
         };
         assert!(typed.type_filters.contains(&TypeFilter::Creature));
         assert!(typed.properties.contains(&FilterProp::Attacking {
-            scope: Default::default(),
+            scope: AttackDefenderMatch::PlayerOrPlaneswalker,
             defender: Some(ControllerRef::Opponent),
         }));
     }
@@ -21274,6 +21390,66 @@ mod tests {
         assert!(typed.properties.contains(&FilterProp::ManaValueParity {
             parity: ParitySource::LastNamedChoice,
         }));
+    }
+
+    /// CR 208.1 + CR 608.2c: the odd/even P/T suffix reads the named choice or
+    /// the printed quality, for power and toughness alike.
+    #[test]
+    fn pt_parity_suffix_reads_chosen_or_printed_quality() {
+        for (text, stat, parity) in [
+            (
+                "each creature with power of the chosen quality",
+                PtStat::Power,
+                ParitySource::LastNamedChoice,
+            ),
+            (
+                "creatures with toughness of that quality",
+                PtStat::Toughness,
+                ParitySource::LastNamedChoice,
+            ),
+            (
+                "creatures with odd power",
+                PtStat::Power,
+                ParitySource::Fixed(Parity::Odd),
+            ),
+            (
+                "a creature with an even toughness",
+                PtStat::Toughness,
+                ParitySource::Fixed(Parity::Even),
+            ),
+        ] {
+            let (filter, rest) = parse_target(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            let typed = typed_leg(&filter).expect("expected typed creature filter");
+            assert!(typed.type_filters.contains(&TypeFilter::Creature), "{text}");
+            assert!(
+                typed.properties.contains(&FilterProp::PtParity {
+                    stat,
+                    scope: PtValueScope::Current,
+                    parity,
+                }),
+                "{text}: {:?}",
+                typed.properties
+            );
+        }
+    }
+
+    /// CR 607.2a: "cards from among cards exiled with this artifact" names the
+    /// source's linked exile pile, not every exiled card.
+    #[test]
+    fn from_among_cards_exiled_with_source_binds_the_linked_pile() {
+        for text in [
+            "cards from among cards exiled with this artifact",
+            "cards from among the cards exiled with ~",
+        ] {
+            let (filter, rest) = parse_target(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            assert!(
+                matches!(&filter, TargetFilter::And { filters }
+                    if filters.contains(&TargetFilter::ExiledBySource)),
+                "{text}: {filter:?}"
+            );
+        }
     }
 
     #[test]
@@ -29179,6 +29355,53 @@ mod tests {
             rest.trim().is_empty(),
             "expected empty remainder, got: {rest:?}"
         );
+    }
+
+    /// CR 607.2c + CR 701.7a: "created with" / "put onto the battlefield with"
+    /// the source names what an effect of that source put onto the battlefield,
+    /// whatever the source phrase ("this creature", "~", "it"); "other" then sets
+    /// them against the objects the preceding instruction just produced.
+    #[test]
+    fn put_onto_the_battlefield_with_the_source() {
+        let (filter, rest) = parse_target("all other tokens created with this creature");
+        let TargetFilter::Typed(tf) = filter else {
+            panic!("expected Typed filter, got {filter:?}");
+        };
+        assert!(tf.properties.contains(&FilterProp::Token), "{tf:?}");
+        assert!(tf
+            .properties
+            .contains(&FilterProp::PutOntoBattlefieldWithSource));
+        assert!(!tf.properties.contains(&FilterProp::Another), "{tf:?}");
+        assert!(tf.properties.contains(&FilterProp::Not {
+            prop: Box::new(FilterProp::InTrackedSet {
+                id: TrackedSetId(0)
+            })
+        }));
+        assert!(rest.trim().is_empty(), "{rest:?}");
+
+        for text in [
+            "each creature put onto the battlefield with ~",
+            "all creatures that were put onto the battlefield with it",
+        ] {
+            let (filter, rest) = parse_target(text);
+            let TargetFilter::Typed(tf) = filter else {
+                panic!("{text}: expected Typed filter, got {filter:?}");
+            };
+            assert!(tf.type_filters.contains(&TypeFilter::Creature), "{text}");
+            assert!(
+                tf.properties
+                    .contains(&FilterProp::PutOntoBattlefieldWithSource),
+                "{text}: {tf:?}"
+            );
+            assert!(rest.trim().is_empty(), "{text}: {rest:?}");
+        }
+        // Control: "its" is not the pronoun source.
+        let (filter, _) = parse_target("each creature put onto the battlefield with its ability");
+        if let TargetFilter::Typed(tf) = filter {
+            assert!(!tf
+                .properties
+                .contains(&FilterProp::PutOntoBattlefieldWithSource));
+        }
     }
 
     #[test]

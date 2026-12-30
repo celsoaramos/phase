@@ -428,9 +428,16 @@ fn cabal_therapy_and_therapist_have_no_coverage_gaps() {
     );
 }
 
-/// P1's hand: two Ponder, one Opt and a Forest. Casts Cabal Therapy at P1
-/// naming `name` and returns the runner and the four card ids.
-fn cabal_therapy_names(name: &str) -> (GameRunner, [ObjectId; 4]) {
+/// P1's hand: two Ponder, one Opt and a Forest. Casts Cabal Therapy at P1,
+/// answers the name prompt with `name`, and returns the answer's result, the
+/// runner and the four card ids.
+fn cabal_therapy_names(
+    name: &str,
+) -> (
+    Result<(), engine::game::engine::EngineError>,
+    GameRunner,
+    [ObjectId; 4],
+) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let therapy = scenario
@@ -441,38 +448,50 @@ fn cabal_therapy_names(name: &str) -> (GameRunner, [ObjectId; 4]) {
     let opt = scenario.add_spell_to_hand(P1, "Opt", true).id();
     let forest = scenario.add_land_to_hand(P1, "Forest").id();
     let mut runner = scenario.build();
-    // The real game fills the card-name domain from the card database.
-    runner.state_mut().all_card_names =
-        std::sync::Arc::from(["Ponder", "Opt", "Forest", "Cabal Therapy"].map(|n| n.to_string()));
+    // The real game fills the card-name domain, and the faces "nonland" is read
+    // from, from the card database.
+    crate::support::with_nameable_cards(
+        runner.state_mut(),
+        &["Ponder", "Opt", "Forest", "Cabal Therapy"],
+    );
     runner.cast(therapy).target_player(P1).resolve();
     match &runner.state().waiting_for {
         WaitingFor::NamedChoice { player, .. } => assert_eq!(*player, P0),
         other => panic!("expected the card-name choice, got {other:?}"),
     }
-    runner
+    let answer = runner
         .act(GameAction::ChooseOption {
             choice: name.to_string(),
         })
-        .expect("name a card");
-    runner.advance_until_stack_empty();
-    (runner, [ponder_a, ponder_b, opt, forest])
+        .map(|_| ());
+    if answer.is_ok() {
+        runner.advance_until_stack_empty();
+    }
+    (answer, runner, [ponder_a, ponder_b, opt, forest])
 }
 
 /// Naming Ponder discards both copies and nothing else.
 #[test]
 fn cabal_therapy_discards_every_card_with_the_chosen_name() {
-    let (runner, [ponder_a, ponder_b, opt, forest]) = cabal_therapy_names("Ponder");
+    let (answer, runner, [ponder_a, ponder_b, opt, forest]) = cabal_therapy_names("Ponder");
+    answer.expect("name a nonland card");
     assert_eq!(zone_of(&runner, ponder_a), Zone::Graveyard);
     assert_eq!(zone_of(&runner, ponder_b), Zone::Graveyard);
     assert_eq!(zone_of(&runner, opt), Zone::Hand);
     assert_eq!(zone_of(&runner, forest), Zone::Hand);
 }
 
-/// Control: a land name is outside "nonland"; the Forest stays in hand and so
-/// does every other card (the name choice must be a nonland card's name).
+/// Control: CR 201.4a — a land's name is not a nonland card name, so the prompt
+/// refuses it and stays open; the Forest stays in hand and so does every other
+/// card.
 #[test]
 fn cabal_therapy_never_discards_a_land() {
-    let (runner, [ponder_a, ponder_b, opt, forest]) = cabal_therapy_names("Forest");
+    let (answer, runner, [ponder_a, ponder_b, opt, forest]) = cabal_therapy_names("Forest");
+    assert!(answer.is_err(), "a land's name is refused");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::NamedChoice { player, .. } if player == P0
+    ));
     for id in [ponder_a, ponder_b, opt, forest] {
         assert_eq!(zone_of(&runner, id), Zone::Hand);
     }

@@ -10,6 +10,7 @@
 //! 400.7: an Equipment that left the battlefield and came back is a new object
 //! the delayed ability no longer affects.
 
+use crate::support::with_nameable_cards;
 use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, OptionalPolicy, P0, P1};
 use engine::types::ability::{ChoiceType, DelayedTriggerCondition, Effect, TargetRef};
@@ -433,7 +434,7 @@ fn selected_equipment_with_two_attach_time_choices_keeps_the_unattach_referent()
         .id();
     let request = request_in_hand(&mut s);
     let mut r = s.build();
-    r.state_mut().all_card_names = vec!["Grizzly Bears".to_string()].into();
+    with_nameable_cards(r.state_mut(), &["Grizzly Bears"]);
     r.state_mut().all_creature_types.push("Bear".to_string());
     let paper_incarnation = r.state().objects[&paper].incarnation;
 

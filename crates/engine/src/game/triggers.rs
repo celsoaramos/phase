@@ -18985,6 +18985,7 @@ fn latched_property_kind(
         | FilterProp::Counters { .. }
         | FilterProp::Cmc { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -18998,6 +18999,7 @@ fn latched_property_kind(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
@@ -21678,6 +21680,11 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // CR 202.3d: parity taken from the resolution-published
         // `state.last_named_choice` diverges; a printed parity does not.
         FilterProp::ManaValueParity { parity } => parity_source_binding_diverges(parity),
+        // CR 208.1 + CR 608.2c: a P/T parity reads the same `scope` axis as
+        // `PtComparison` and the same parity source as `ManaValueParity`.
+        FilterProp::PtParity { scope, parity, .. } => {
+            pt_value_scope_binding_diverges(scope) || parity_source_binding_diverges(parity)
+        }
         // CR 115.1 + CR 400.7: the combat relation can be scoped to the parent
         // target or an earlier instruction's target (`ability.targets`, empty at
         // fire time) or to the source, which the `TriggerSourceContext` carries on
@@ -21849,6 +21856,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::EnteredUnderControlOf { .. }
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -25348,7 +25356,7 @@ fn evaluate_trigger_condition_with_source(
                         })
                         .flatten()
                 });
-            matches!((via, source_id), (Some(via), Some(source)) if via == source)
+            matches!((via, source_id), (Some(via), Some(source)) if via.object_id == source)
         }
         // CR 603.4 + CR 607.1c: this occurrence's own per-player record. The boundary
         // has already rejected `None`.

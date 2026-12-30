@@ -1489,6 +1489,7 @@ pub(crate) fn parse_graveyard_keyword_continuation(
                             count: exile_count,
                             zone: Some(Zone::Graveyard),
                             filter: None,
+                            constraint: None,
                         },
                     ],
                 },
@@ -2823,6 +2824,11 @@ fn apply_self_replacement_override(
         }
         override_def.else_ability = tail;
         base.sub_ability = Some(Box::new(override_def));
+        // CR 608.2c + CR 115.1: "that permanent or player" in the override
+        // paragraph names the base's chosen target, now that both are in scope.
+        crate::parser::oracle_effect::lower::bind_instead_override_damage_to_the_chosen_target(
+            base,
+        );
 
         for (slot, def) in result.abilities.iter_mut().enumerate() {
             stamp_printed_ability_slot(def, slot);
@@ -4606,6 +4612,9 @@ fn detect_linked_choice_persisted_parity(
                 prop,
                 FilterProp::ManaValueParity {
                     parity: ParitySource::LastNamedChoice
+                } | FilterProp::PtParity {
+                    parity: ParitySource::LastNamedChoice,
+                    ..
                 }
             )
         })
@@ -12136,6 +12145,7 @@ fn mandatory_self_exile_zone(cost: &AbilityCost) -> Option<&Option<Zone>> {
         filter: Some(TargetFilter::SelfRef),
         zone,
         count: 1,
+        ..
     } = cost
     {
         Some(zone)
@@ -12572,7 +12582,30 @@ fn bind_linked_exile_returns(out: &mut ParsedAbilities) {
             // Every root walk has run before the sweep reaches the nodes below its root,
             // so a mark still here sits in a delayed-trigger payload (or another node no
             // root walk enters) and keeps the sentinel.
-            DefinitionNodeMut::Ability(def) => def.linked_exile_return = None,
+            DefinitionNodeMut::Ability(def) => {
+                def.linked_exile_return = None;
+                // CR 607.1d + CR 707.9a: a copy exception's quoted triggered ability
+                // (Hofri Ghostforge's "When this token leaves the battlefield, ...")
+                // is created by the effect, and the node walk treats the copy's
+                // modifications as leaves.
+                if let Effect::CopyTokenOf {
+                    additional_modifications,
+                    ..
+                } = &mut *def.effect
+                {
+                    for modification in additional_modifications {
+                        if let ContinuousModification::GrantTrigger { trigger } = modification {
+                            if let Some(execute) = trigger.execute.as_deref_mut() {
+                                bind_linked_exile_returns_on_line(
+                                    execute,
+                                    Some(ChainPriorPublishers::Absent),
+                                    LinkedExileReturnHost::CreatedByEffect,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             DefinitionNodeMut::Trigger(trigger) => {
                 if let Some(execute) = trigger.execute.as_deref_mut() {
                     bind_linked_exile_returns_on_line(

@@ -1078,6 +1078,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     AttackDefenderMatch::DirectPlayer => format!("{attacker} directly"),
                     // CR 506.3: the attack target is a battle.
                     AttackDefenderMatch::Battle => format!("{attacker} a battle"),
+                    // CR 506.3: a player or a planeswalker, not a battle.
+                    AttackDefenderMatch::PlayerOrPlaneswalker => {
+                        format!("{attacker} or a planeswalker")
+                    }
                 });
             }
             FilterProp::Blocking => parts.push("blocking".into()),
@@ -1170,6 +1174,31 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 };
                 parts.push(label);
             }
+            FilterProp::PtParity {
+                stat,
+                scope,
+                parity,
+            } => {
+                let stat_str = match stat {
+                    PtStat::Power => "power",
+                    PtStat::Toughness => "toughness",
+                    PtStat::TotalPowerToughness => "total power and toughness",
+                };
+                let scope_str = match scope {
+                    PtValueScope::Current => "",
+                    PtValueScope::Base => "base ",
+                };
+                let quality = match parity {
+                    crate::types::ability::ParitySource::Fixed(parity) => {
+                        format!("{parity:?}").to_lowercase()
+                    }
+                    crate::types::ability::ParitySource::LastNamedChoice
+                    | crate::types::ability::ParitySource::SourceChosen => {
+                        "chosen odd/even".to_string()
+                    }
+                };
+                parts.push(format!("{quality} {scope_str}{stat_str}"));
+            }
             FilterProp::ManaCostIn { costs } => {
                 parts.push(format!("mana cost in {costs:?}"));
             }
@@ -1247,6 +1276,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::Another => parts.push("another".into()),
             FilterProp::OtherThanTriggerObject => parts.push("other".into()),
+            FilterProp::PutOntoBattlefieldWithSource => {
+                parts.push("put onto the battlefield with this".into())
+            }
             FilterProp::TriggerBatchMember => parts.push("one of them".into()),
             FilterProp::HasColor { color } => parts.push(format!("{color:?}").to_lowercase()),
             // CR 208 + CR 208.4b: unified power/toughness comparison display.
@@ -1769,6 +1801,9 @@ fn fmt_duration(d: &Duration) -> String {
         Duration::WhileHostOnBattlefield => "while it remains on the battlefield".to_string(),
         Duration::WhileControllingHost => "while its controller controls the source".to_string(),
         Duration::UntilSourceExilesAnotherCard => "until source exiles another card".to_string(),
+        Duration::UntilObjectLeavesPlay { .. } => {
+            "until target object leaves the battlefield".to_string()
+        }
         Duration::UntilOpponentBecomesMonarch => {
             "until an opponent becomes the monarch".to_string()
         }
@@ -2811,6 +2846,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
             source,
             min_sources,
             relation,
+            window,
         } => {
             let kind_text = match kind {
                 DamageKindFilter::CombatOnly => "combat damage",
@@ -2836,7 +2872,12 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
             if *min_sources > 1 {
                 rendered.push_str(&format!(" by {min_sources} distinct sources"));
             }
-            rendered.push_str(" this turn");
+            // The look-back window renders as written, so a whole-game ledger
+            // is not signed as a this-turn one.
+            rendered.push_str(match window {
+                crate::types::ability::HistoryWindow::ThisTurn => " this turn",
+                crate::types::ability::HistoryWindow::ThisGame => " this game",
+            });
             return rendered;
         }
         PlayerFilter::OpponentAttacked { subject, scope } => match (subject, scope) {
@@ -4516,8 +4557,14 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             if selection.is_random() {
                 d.push(("selection".into(), "random".into()));
             }
-            if *cardinality == ObjectSelectionCardinality::AnyNumber {
-                d.push(("cardinality".into(), "any number".into()));
+            match cardinality {
+                ObjectSelectionCardinality::AnyNumber => {
+                    d.push(("cardinality".into(), "any number".into()));
+                }
+                ObjectSelectionCardinality::UpTo { count } => {
+                    d.push(("cardinality".into(), format!("up to {count}")));
+                }
+                _ => {}
             }
         }
         Effect::RevealFromHand { filter, on_decline } => {
@@ -4941,6 +4988,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
                 Some(ObjectSelectionCardinality::AnyNumber) => {
                     d.push(("cardinality".into(), "any number".to_string()));
+                }
+                Some(ObjectSelectionCardinality::UpTo { count }) => {
+                    d.push(("cardinality".into(), format!("up to {count}")));
                 }
                 Some(ObjectSelectionCardinality::AtRandom { count }) => {
                     d.push(("cardinality".into(), format!("{count} at random")));
@@ -19778,6 +19828,7 @@ mod tests {
                 kind,
                 source: source.map(Box::new),
                 min_sources,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
                 relation: crate::types::ability::PlayerRelation::Opponent,
             }
         }
@@ -24844,6 +24895,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                             zone: Zone::Graveyard,
                         }]),
                 )),
+                constraint: None,
             },
             printed_additional_cost_ordinal: None,
             repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
@@ -30053,6 +30105,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 count: 1,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             }));
 
         let gaps = card_face_gaps(&face);
@@ -30076,6 +30129,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 count: 1,
                 zone: Some(Zone::Library),
                 filter: None,
+                constraint: None,
             }));
 
         assert!(card_face_gaps(&face).is_empty());

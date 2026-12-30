@@ -1613,6 +1613,7 @@ mod tests {
             count: 3,
             zone: Some(Zone::Graveyard),
             filter: None,
+            constraint: None,
         };
 
         state.add_transient_continuous_effect(

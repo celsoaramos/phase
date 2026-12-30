@@ -1085,10 +1085,18 @@ export function RevealModal({ data }: { data: RevealChoice["data"] }) {
   const hoverProps = useInspectHoverProps();
   const [selected, setSelected] = useState<ObjectId[]>([]);
   const isOptional = data.optional === true;
-  // Engine-published cardinality: `null` = any number (CR 107.1c), otherwise
-  // the exact count a selection must hold (one when omitted).
+  // Engine-published cardinality: `null` = any number (CR 107.1c) or "up to N"
+  // (CR 608.2d, bounded by `upToCount`), otherwise the exact count a selection
+  // must hold (one when omitted).
+  const cardinality = data.cardinality;
+  const upToCount =
+    typeof cardinality === "object" && "UpTo" in cardinality ? cardinality.UpTo.count : null;
   const exactCount =
-    data.cardinality === "AnyNumber" ? null : (data.cardinality?.Exactly.count ?? 1);
+    cardinality === "AnyNumber" || upToCount !== null
+      ? null
+      : cardinality && "Exactly" in cardinality
+        ? cardinality.Exactly.count
+        : 1;
   const isAnyNumber = exactCount === null;
   // CR 701.20a: the engine marks the hand owner's pick of which cards to show.
   const isShowSelection = typeof data.role === "object" && "ShowSelection" in data.role;
@@ -1114,10 +1122,11 @@ export function RevealModal({ data }: { data: RevealChoice["data"] }) {
         if (prev.includes(id)) return prev.filter((cardId) => cardId !== id);
         if (exactCount === 1) return [id];
         if (exactCount !== null && prev.length >= exactCount) return prev;
+        if (upToCount !== null && prev.length >= upToCount) return prev;
         return [...prev, id];
       });
     },
-    [exactCount],
+    [exactCount, upToCount],
   );
 
   if (!objects) return null;
@@ -1130,13 +1139,15 @@ export function RevealModal({ data }: { data: RevealChoice["data"] }) {
           : t("cardChoice.reveal.titleOpponentHand")
       }
       subtitle={
-        isAnyNumber
-          ? t("cardChoice.reveal.subtitleRevealAnyNumber")
-          : isOptional
-            ? t("cardChoice.reveal.subtitleReveal")
-            : exactCount === 1
-              ? t("cardChoice.reveal.subtitleChoose")
-              : t("cardChoice.reveal.subtitleChooseCount", { count: exactCount })
+        upToCount !== null
+          ? t("cardChoice.search.subtitleUpTo", { count: upToCount })
+          : isAnyNumber
+            ? t("cardChoice.reveal.subtitleRevealAnyNumber")
+            : isOptional
+              ? t("cardChoice.reveal.subtitleReveal")
+              : exactCount === 1
+                ? t("cardChoice.reveal.subtitleChoose")
+                : t("cardChoice.reveal.subtitleChooseCount", { count: exactCount })
       }
       footer={
         <div className="flex gap-2">

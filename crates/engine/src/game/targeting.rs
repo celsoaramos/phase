@@ -6133,6 +6133,109 @@ pub(crate) fn resolve_tracked_set_id(state: &GameState) -> Option<TrackedSetId> 
         .or_else(|| latest_tracked_set_id(state))
 }
 
+/// CR 607.1d + CR 607.2a + CR 608.2c: "the exiled card" in a triggered ability
+/// an effect grants to an object it creates (Hofri Ghostforge's copy token,
+/// Timothar's Bat) names the card the creating resolution exiled. The parser
+/// leaves it as the `Exiled`-caused sentinel; this binds the sentinel, on each
+/// zone move of the granted chain that precedes the chain's own exile, to the
+/// creating resolution's latest set holding a card it exiled — the token the
+/// resolution then created may have published a later set of its own. A move
+/// after an exile of the granted chain refers to that exile and keeps the
+/// sentinel.
+pub(crate) fn bind_created_exile_returns(
+    state: &GameState,
+    trigger: &mut crate::types::ability::TriggerDefinition,
+) {
+    let Some(latest) = resolve_tracked_set_id(state) else {
+        return;
+    };
+    let Some(created) = state
+        .tracked_set_member_causes
+        .iter()
+        .filter(|(id, causes)| {
+            id.0 <= latest.0
+                && causes
+                    .values()
+                    .any(|cause| *cause == crate::types::ability::ThisWayCause::Exiled)
+        })
+        .map(|(id, _)| *id)
+        .max_by_key(|id| id.0)
+    else {
+        return;
+    };
+    let mut node = trigger.execute.as_deref_mut();
+    while let Some(def) = node {
+        match &mut *def.effect {
+            crate::types::ability::Effect::ChangeZone { target, .. }
+            | crate::types::ability::Effect::ChangeZoneAll { target, .. }
+            | crate::types::ability::Effect::Bounce { target, .. } => {
+                bind_exiled_caused_sentinel(target, created)
+            }
+            _ => {}
+        }
+        if def.effect.publishes_exiled_cause_at_resolution() {
+            return;
+        }
+        node = def.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 607.1d + CR 608.2c: whether `trigger` holds a return
+/// [`bind_created_exile_returns`] binds — so the creating resolution must
+/// publish what it exiles for the grant to name.
+pub(crate) fn trigger_reads_created_exile(
+    trigger: &crate::types::ability::TriggerDefinition,
+) -> bool {
+    let mut node = trigger.execute.as_deref();
+    while let Some(def) = node {
+        if let crate::types::ability::Effect::ChangeZone { target, .. }
+        | crate::types::ability::Effect::ChangeZoneAll { target, .. }
+        | crate::types::ability::Effect::Bounce { target, .. } = &*def.effect
+        {
+            if filter_has_exiled_caused_sentinel(target) {
+                return true;
+            }
+        }
+        if def.effect.publishes_exiled_cause_at_resolution() {
+            return false;
+        }
+        node = def.sub_ability.as_deref();
+    }
+    false
+}
+
+fn filter_has_exiled_caused_sentinel(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::TrackedSetFiltered {
+            id,
+            caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+            ..
+        } => *id == TrackedSetId(0),
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            filters.iter().any(filter_has_exiled_caused_sentinel)
+        }
+        TargetFilter::Not { filter } => filter_has_exiled_caused_sentinel(filter),
+        _ => false,
+    }
+}
+
+fn bind_exiled_caused_sentinel(filter: &mut TargetFilter, created: TrackedSetId) {
+    match filter {
+        TargetFilter::TrackedSetFiltered {
+            id,
+            caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+            ..
+        } if *id == TrackedSetId(0) => *id = created,
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for filter in filters {
+                bind_exiled_caused_sentinel(filter, created);
+            }
+        }
+        TargetFilter::Not { filter } => bind_exiled_caused_sentinel(filter, created),
+        _ => {}
+    }
+}
+
 /// CR 510.2 + CR 608.2c: In a simultaneous combat-damage event, "those
 /// creatures" on the resolving trigger can refer to the filtered source set
 /// carried by `CombatDamageDealtToPlayer`.

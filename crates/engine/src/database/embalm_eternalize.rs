@@ -160,6 +160,7 @@ fn token_copy_ability(
         count: 1,
         zone: Some(Zone::Graveyard),
         filter: Some(TargetFilter::SelfRef),
+        constraint: None,
     };
     // Flatten an already-Composite keyword cost so the self-exile joins the
     // existing sub-costs instead of nesting (mirrors `synthesize_cycling`).

@@ -1808,6 +1808,11 @@ fn emit_damage_dealt_at_recipient(
                 }
             }
         }
+        // CR 120.9 + CR 500.1: damage dealt to a player is also kept for the
+        // whole game ("each opponent dealt combat damage this game by …").
+        if matches!(record.target, TargetRef::Player(_)) {
+            state.player_damage_this_game.push_back(record.clone());
+        }
         state.damage_dealt_this_turn.push_back(record);
         // CR 120.3 + CR 702.11b + CR 613.1f: Mark the source as having
         // actually dealt damage (this branch is gated on `dealt_amount > 0`, i.e.

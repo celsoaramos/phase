@@ -1336,7 +1336,7 @@ pub struct TriggerSourceContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub played_from_zone: Option<Zone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entered_via_ability_source: Option<ObjectId>,
+    pub entered_via_ability_source: Option<ObjectIncarnationRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast_controller: Option<PlayerId>,
     #[serde(default)]
@@ -1965,7 +1965,7 @@ impl<'context, 'state> TriggerSourceRead<'context, 'state> {
         }
     }
 
-    pub fn entered_via_ability_source(self) -> Option<ObjectId> {
+    pub fn entered_via_ability_source(self) -> Option<ObjectIncarnationRef> {
         match self {
             Self::ExactLive(object) => object.entered_via_ability_source,
             Self::Latched(context) => context.entered_via_ability_source,
@@ -3109,6 +3109,11 @@ fn begin_game_abilities_is_empty(abilities: &[PendingBeginGameAbility]) -> bool 
 
 /// Serde skip predicate for the boxed `battlefield_entries_last_turn` ledger.
 fn boxed_entry_ledger_is_empty(ledger: &im::Vector<BattlefieldEntryRecord>) -> bool {
+    ledger.is_empty()
+}
+
+/// Serde skip predicate for the boxed `player_damage_this_game` ledger.
+fn boxed_damage_ledger_is_empty(ledger: &im::Vector<DamageRecord>) -> bool {
     ledger.is_empty()
 }
 
@@ -35234,8 +35239,10 @@ declare_game_state! {
     /// CR 903.4b + CR 103.2c: commanders whose pre-game color choice the deck left open,
     /// in seat order, each answered before the game begins. Filled when the commanders
     /// are put into the command zone and drained by the pre-game color prompts.
+    /// Boxed to keep `GameState`'s inline size under its stack budget
+    /// (`game_state_size.rs`): it is filled only before the game begins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_pregame_color_choices: Vec<OpenPregameColorChoice>,
+    pub pending_pregame_color_choices: Box<Vec<OpenPregameColorChoice>>,
 
     /// CR 120.3 + CR 702.11b: Battlefield objects that have actually
     /// dealt damage (combat or noncombat) since entering the battlefield. Sticky
@@ -36327,6 +36334,13 @@ declare_game_state! {
     /// of deep-copying them on the AI-search hot path.
     #[serde(default)]
     pub damage_dealt_this_turn: im::Vector<DamageRecord>,
+    /// CR 120.9 + CR 500.1: every damage record whose recipient is a player,
+    /// kept for the whole game — "each opponent dealt combat damage this game
+    /// by a creature named Gollum, Obsessed Stalker". Appended beside the turn
+    /// ledger by the one damage writer; no turn boundary clears it. Boxed for
+    /// the `GameState` stack budget.
+    #[serde(default, skip_serializing_if = "boxed_damage_ledger_is_empty")]
+    pub player_damage_this_game: Box<im::Vector<DamageRecord>>,
     /// CR 702.110b + CR 400.7: Exploit records this turn for "if it exploited that creature" queries.
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub creatures_exploited_this_turn: im::Vector<ExploitRecord>,
@@ -47750,6 +47764,7 @@ impl GameState {
             battlefield_entries_this_turn: im::Vector::new(),
             battlefield_entries_last_turn: Box::default(),
             damage_dealt_this_turn: im::Vector::new(),
+            player_damage_this_game: Box::default(),
             creatures_exploited_this_turn: im::Vector::new(),
             assassin_or_commander_dealt_combat_damage_this_turn: HashSet::new(),
             creature_types_dealt_combat_damage_this_turn: im::HashSet::new(),
@@ -47937,7 +47952,7 @@ impl GameState {
             cancelled_casts: Vec::new(),
             pending_activations: Vec::new(),
             commander_declined_zone_return: HashSet::new(),
-            pending_pregame_color_choices: Vec::new(),
+            pending_pregame_color_choices: Box::default(),
             objects_that_dealt_damage: HashSet::new(),
             debug_mode: false,
             debug_permitted: BTreeSet::new(),
@@ -50424,7 +50439,7 @@ impl GameState {
                 combat_status,
                 cast_from_zone: _,
                 played_from_zone: _,
-                entered_via_ability_source: _,
+                entered_via_ability_source,
                 cast_controller: _,
                 phase_status: _,
                 cast_variant_paid: _,
@@ -50478,6 +50493,11 @@ impl GameState {
             }
             if let Some(granting) = granting_object {
                 incarnations(granting.object_id, &mut granting.incarnation);
+            }
+            // CR 607.2c + CR 400.7: the placing source's incarnation is the same
+            // class of pin as the granting object's.
+            if let Some(source) = entered_via_ability_source {
+                incarnations(source.object_id, &mut source.incarnation);
             }
         }
         /// A `TriggerEntry` carries no `TriggerDefinitionRef`: its source *is* the
@@ -51908,6 +51928,10 @@ impl GameState {
             // NOT THIS CLASS — no incarnation id, a stable `ObjectId`/`PlayerId` only, or an
             // unbounded ledger that grows every cycle, so ranking it cannot equalize a loop:
             turn_number: _,
+            // CR 120.9: the game-long player-damage history only grows; its rows are
+            // compared raw (a cycle that damages a player changes it, one that does not
+            // leaves the same rows on both sides).
+            player_damage_this_game: _,
             active_player: _,
             phase: _,
             players: _,
@@ -53841,6 +53865,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         battlefield_entries_this_turn: _,
         battlefield_entries_last_turn: _,
         damage_dealt_this_turn: _,
+        player_damage_this_game: _,
         creatures_exploited_this_turn: _,
         assassin_or_commander_dealt_combat_damage_this_turn: _,
         creature_types_dealt_combat_damage_this_turn: _,
@@ -54607,6 +54632,7 @@ impl PartialEq for GameState {
             && self.battlefield_entries_this_turn == other.battlefield_entries_this_turn
             && self.battlefield_entries_last_turn == other.battlefield_entries_last_turn
             && self.damage_dealt_this_turn == other.damage_dealt_this_turn
+            && self.player_damage_this_game == other.player_damage_this_game
             && self.creatures_exploited_this_turn == other.creatures_exploited_this_turn
             && self.assassin_or_commander_dealt_combat_damage_this_turn
                 == other.assassin_or_commander_dealt_combat_damage_this_turn

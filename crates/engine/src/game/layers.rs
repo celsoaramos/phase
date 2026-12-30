@@ -877,6 +877,9 @@ fn permission_duration_expires_at(
         // CR 611.2a + CR 601.2i: ended by the spell-cast expiry in
         // `casting_costs`, not by a turn boundary.
         Duration::UntilEvent { .. } => false,
+        // CR 610.3: ended by its bound host's exile link, not by a turn
+        // boundary.
+        Duration::UntilObjectLeavesPlay { .. } => false,
         // CR 611.2a: no stated end.
         Duration::Permanent => false,
     }
@@ -949,6 +952,9 @@ pub(crate) fn casting_permission_duration_is_enforceable(
         Duration::UntilEndOfGrantedTurn { .. } => false,
         // CR 611.2a + CR 500.8: so is the added-phase window.
         Duration::UntilEndOfAddedPhase { .. } => false,
+        // CR 610.3: the other-object host is implemented for exile-return
+        // links only — refused on a casting permission, fail-closed.
+        Duration::UntilObjectLeavesPlay { .. } => false,
     }
 }
 
@@ -1393,6 +1399,7 @@ pub(crate) fn prune_lapsed_host_bound_casting_permissions(state: &mut GameState)
                 | Duration::UntilSourceExilesAnotherCard
                 | Duration::UntilOpponentBecomesMonarch
                 | Duration::UntilEvent { .. }
+                | Duration::UntilObjectLeavesPlay { .. }
                 | Duration::Permanent => continue,
             };
             if !still_live {
@@ -6017,6 +6024,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -6044,6 +6052,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::InTrackedSet { .. }
         | FilterProp::HasColor { .. }
@@ -10964,6 +10973,8 @@ fn host_bound_duration_holds(
         // CR 611.2a + CR 601.2i: ended by the spell-cast expiry in
         // `casting_costs`, not by a host lapse.
         | Duration::UntilEvent { .. }
+        // CR 610.3: an event deadline on another object, not a state reading.
+        | Duration::UntilObjectLeavesPlay { .. }
         | Duration::Permanent => true,
     }
 }
@@ -13025,6 +13036,7 @@ fn filter_references_pt_stat(filter: &TargetFilter) -> bool {
 fn filter_prop_references_pt_stat(prop: &FilterProp) -> bool {
     match prop {
         FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -37074,6 +37086,7 @@ mod tests {
                 kind: DamageKindFilter::Any,
                 source: Some(Box::new(life_filter.clone())),
                 min_sources: 1,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
                 relation: crate::types::ability::PlayerRelation::Opponent,
             }
         ));

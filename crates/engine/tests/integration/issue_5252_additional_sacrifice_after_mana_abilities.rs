@@ -954,6 +954,7 @@ fn deferred_sacrifice_permanent_is_not_exile_cost_choice_for_mana_ability() {
                 count: 1,
                 zone: None,
                 filter: Some(TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature))),
+                constraint: None,
             }),
         )
         .id();

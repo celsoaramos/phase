@@ -8642,6 +8642,7 @@ fn parse_unless_exile_cost(rest: &str) -> Option<AbilityCost> {
         count,
         zone: filter.extract_in_zone(),
         filter: Some(filter),
+        constraint: None,
     })
 }
 
@@ -8667,6 +8668,7 @@ fn parse_unless_exile_top_of_graveyard(branch: &str) -> Option<AbilityCost> {
         count: 1,
         zone: Some(Zone::Graveyard),
         filter: Some(filter),
+        constraint: None,
     })
 }
 
@@ -10211,6 +10213,25 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
             })
         }
 
+        // CR 700.5 + CR 603.4: "if your devotion to <colors> is N or greater"
+        // is an intervening-if over the controller's devotion, checked when the
+        // trigger event happens and again on resolution (March of the
+        // Canonized). Lowered to the shared quantity comparison so both checks
+        // read the same `Devotion` ref.
+        StaticCondition::DevotionGE { colors, threshold } => {
+            Some(TriggerCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::Devotion {
+                        colors: crate::types::ability::DevotionColors::Fixed(colors.clone()),
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed {
+                    value: i32::try_from(*threshold).unwrap_or(i32::MAX),
+                },
+            })
+        }
+
         // CR 725.1 + CR 109.5: Monarch status bridges directly, carrying its
         // subject scope. Never collapse `player` to `Controller` here.
         StaticCondition::IsMonarch { player } => Some(TriggerCondition::IsMonarch {
@@ -10292,7 +10313,6 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         | StaticCondition::SourceExertedThisTurn
         | StaticCondition::IsRingBearer
         | StaticCondition::RingLevelAtLeast { .. }
-        | StaticCondition::DevotionGE { .. }
         | StaticCondition::ChosenColorIs { .. }
         | StaticCondition::SpeedGE { .. }
         | StaticCondition::RecipientHasCounters { .. }
@@ -10791,6 +10811,44 @@ fn parse_source_suspected_intervening_if(input: &str) -> OracleResult<'_, Trigge
     } else {
         condition
     };
+    Ok((rest, condition))
+}
+
+/// CR 700.5 + CR 603.4: "if your devotion to <color>[ and <color>] is N or
+/// greater" / "is less than N" — a devotion intervening-if (March of the
+/// Canonized). Built from the same `DevotionGE` the static path produces and
+/// lowered through `static_condition_to_trigger_condition`, so the trigger
+/// checks devotion when its event happens and again on resolution. Consumed by
+/// `scan_preceded` in `extract_if_condition`.
+fn parse_devotion_intervening_if(input: &str) -> OracleResult<'_, TriggerCondition> {
+    let (rest, _) = tag("if your devotion to ").parse(input)?;
+    let (rest, colors) = separated_list1(
+        alt((tag(", and "), tag(" and "), tag(", "))),
+        nom_primitives::parse_color,
+    )
+    .parse(rest)?;
+    let (rest, _) = tag(" is ").parse(rest)?;
+    let (rest, condition) = alt((
+        map(
+            terminated(nom_primitives::parse_number, tag(" or greater")),
+            |threshold| StaticCondition::DevotionGE {
+                colors: colors.clone(),
+                threshold,
+            },
+        ),
+        map(
+            preceded(tag("less than "), nom_primitives::parse_number),
+            |threshold| StaticCondition::Not {
+                condition: Box::new(StaticCondition::DevotionGE {
+                    colors: colors.clone(),
+                    threshold,
+                }),
+            },
+        ),
+    ))
+    .parse(rest)?;
+    let condition =
+        static_condition_to_trigger_condition(&condition).ok_or_else(|| oracle_err(input))?;
     Ok((rest, condition))
 }
 
@@ -12470,6 +12528,13 @@ fn extract_if_condition_with_card_name(
     if let Some((before, condition, rest)) =
         scan_preceded(&lower, parse_typed_attacked_this_combat_conjunction)
     {
+        let pos = before.len();
+        let clause_len = lower.len() - before.len() - rest.len();
+        return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
+    }
+
+    // CR 700.5 + CR 603.4: devotion intervening-if (March of the Canonized).
+    if let Some((before, condition, rest)) = scan_preceded(&lower, parse_devotion_intervening_if) {
         let pos = before.len();
         let clause_len = lower.len() - before.len() - rest.len();
         return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
@@ -19187,6 +19252,33 @@ fn trigger_demonstrative_object_ref_for_condition(
 
     trigger_damage_recipient_ref_for_condition(after_keyword, trigger_subject)
         .map(|(filter, _)| filter)
+        .or_else(|| trigger_damage_dealer_ref_for_condition(after_keyword, trigger_subject))
+}
+
+/// CR 608.2k + CR 120.1 + CR 603.2: an ACTIVE-voice damage condition whose
+/// recipient is this object ("whenever a creature deals combat damage to ~",
+/// Vraska the Unseen) leaves the dealer as the only other object it names, so
+/// the body's demonstrative "that creature" is the damage source
+/// (`TriggeringSource`, read from `GameEvent::DamageDealt.source_id`). Gated on
+/// a non-self subject: "~ deals damage to ~" names no second object.
+fn trigger_damage_dealer_ref_for_condition(
+    after_keyword: &str,
+    trigger_subject: &TargetFilter,
+) -> Option<TargetFilter> {
+    use crate::parser::oracle_nom::primitives::scan_at_word_boundaries;
+
+    if matches!(
+        trigger_subject,
+        TargetFilter::SelfRef | TargetFilter::Any | TargetFilter::CostPaidObject
+    ) {
+        return None;
+    }
+    scan_at_word_boundaries(after_keyword, |input| {
+        let (input, _) = parse_damage_verb(input)?;
+        let (input, _) = parse_damage_predicate_tail(input)?;
+        parse_self_damage_recipient(input)
+    })
+    .map(|_| TargetFilter::TriggeringSource)
 }
 
 /// CR 603.4 + CR 406.6 + CR 607.2a: an intervening-if introduces the
@@ -20358,6 +20450,34 @@ fn has_unmodelled_damage_recipient_predicate(after_damage: &str) -> bool {
     peek(preceded(space1, tag::<_, _, OracleError<'_>>("who ")))
         .parse(remainder)
         .is_ok()
+}
+
+/// CR 120.1 + CR 603.2: the self recipient of a subject-led damage trigger —
+/// "to ~" / "to this creature|permanent|planeswalker|…" (Vraska the Unseen's
+/// "whenever a creature deals combat damage to Vraska"). The damaged object
+/// must be this object, so the trigger's `valid_target` is `SelfRef`. The
+/// terminator guard declines possessive and longer phrases ("to ~'s
+/// controller").
+fn parse_self_damage_recipient(after_damage: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, _) = tag("to ").parse(after_damage.trim_start())?;
+    let (rest, _) = alt((
+        tag("~"),
+        preceded(
+            tag("this "),
+            alt((
+                tag("creature"),
+                tag("permanent"),
+                tag("planeswalker"),
+                tag("artifact"),
+                tag("enchantment"),
+                tag("land"),
+                tag("battle"),
+            )),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = peek(alt((eof, tag(","), tag(".")))).parse(rest)?;
+    Ok((rest, TargetFilter::SelfRef))
 }
 
 /// CR 120.1 + CR 208.1 + CR 603.4: Parse the full Taii Wakeen recipient shape —
@@ -21598,6 +21718,13 @@ fn try_parse_event(
                 attach_event_window(&mut def, window);
                 return Some((TriggerMode::DamageDone, def));
             }
+            // CR 120.1 + CR 603.2: "to ~" / "to this creature" — only damage
+            // dealt to this object satisfies the event (Vraska the Unseen).
+            if let Ok((_, filter)) = parse_self_damage_recipient(after_damage) {
+                def.valid_target = Some(filter);
+                attach_event_window(&mut def, window);
+                return Some((TriggerMode::DamageDone, def));
+            }
             // CR 120.1 + CR 208.1 + CR 603.4: Taii Wakeen's damage==recipient-P/T
             // shape ("to <object> equal to that <object>'s toughness/power") is
             // tried first and atomically — it succeeds only when the object
@@ -21695,12 +21822,30 @@ fn try_parse_event(
         if scan_contains(after, "while ") {
             return None;
         }
+        // CR 506.2 + CR 508.1b: "one or more planeswalkers you control" / "a
+        // planeswalker you control" — the attacked object is a planeswalker
+        // whose controller (the defending player, CR 506.2) is this ability's
+        // controller (Mila, Crafty Companion).
+        fn parse_attack_on_your_planeswalkers(input: &str) -> OracleResult<'_, ()> {
+            value(
+                (),
+                (
+                    alt((tag("one or more planeswalkers"), tag("a planeswalker"))),
+                    tag(" you control"),
+                ),
+            )
+            .parse(input)
+        }
         // CR 508.3a: Detect attack target qualifier ("attacks a planeswalker" etc.)
         fn parse_attack_target(input: &str) -> OracleResult<'_, AttackTargetFilter> {
             alt((
                 value(
                     AttackTargetFilter::PlayerOrPlaneswalker,
                     preceded(tag(" "), parse_attack_on_controller_or_planeswalker),
+                ),
+                value(
+                    AttackTargetFilter::Planeswalker { subtype: None },
+                    preceded(tag(" "), parse_attack_on_your_planeswalkers),
                 ),
                 value(
                     AttackTargetFilter::Planeswalker { subtype: None },
@@ -21762,6 +21907,12 @@ fn try_parse_event(
             return None;
         }
         let attack_target_filter = attack_target_parsed.as_ref().map(|(_, f)| f.clone());
+        let attacks_your_planeswalkers = preceded(
+            tag::<_, _, OracleError<'_>>(" "),
+            parse_attack_on_your_planeswalkers,
+        )
+        .parse(after)
+        .is_ok();
         let attacks_one_of_your_opponents = preceded(
             tag::<_, _, OracleError<'_>>(" "),
             parse_one_of_your_opponents,
@@ -21777,18 +21928,18 @@ fn try_parse_event(
         // Cunning Rhetoric) where the subject is an opponent and the target is "you".
         // The subject must be the opponent PLAYER: "a creature an opponent
         // controls attacks you" is a per-creature Attacks trigger (CR 508.3a).
-        let is_opponent_attacks_you =
-            matches!(
-                subject,
-                TargetFilter::Typed(TypedFilter {
-                    controller: Some(ControllerRef::Opponent),
-                    type_filters,
-                    ..
-                }) if type_filters.is_empty()
-            ) && matches!(
+        let is_opponent_attacks_you = matches!(
+            subject,
+            TargetFilter::Typed(TypedFilter {
+                controller: Some(ControllerRef::Opponent),
+                type_filters,
+                ..
+            }) if type_filters.is_empty()
+        ) && (attacks_your_planeswalkers
+            || matches!(
                 attack_target_filter,
                 Some(AttackTargetFilter::PlayerOrPlaneswalker) | Some(AttackTargetFilter::Player)
-            ) && tag::<_, _, OracleError<'_>>(" you").parse(after).is_ok();
+            ) && tag::<_, _, OracleError<'_>>(" you").parse(after).is_ok());
         def.mode = if attacks_and_unblocked && matches!(subject, TargetFilter::SelfRef) {
             TriggerMode::AttackerUnblocked
         } else if attacks_and_unblocked {
@@ -21961,11 +22112,14 @@ fn try_parse_event(
             // Curse of Inertia). Without this the trigger has no defender scope and
             // fires on every attack, anywhere.
             def.valid_target = Some(TargetFilter::AttachedTo);
-        } else if matches!(
-            def.attack_target_filter,
-            Some(AttackTargetFilter::PlayerOrPlaneswalker) | Some(AttackTargetFilter::Player)
-        ) && tag::<_, _, OracleError<'_>>(" you").parse(after).is_ok()
+        } else if attacks_your_planeswalkers
+            || matches!(
+                def.attack_target_filter,
+                Some(AttackTargetFilter::PlayerOrPlaneswalker) | Some(AttackTargetFilter::Player)
+            ) && tag::<_, _, OracleError<'_>>(" you").parse(after).is_ok()
         {
+            // CR 506.2: an attacked planeswalker's defending player is its
+            // controller, so `Controller` scopes "planeswalkers you control".
             def.valid_target = Some(TargetFilter::Controller);
         }
         let co_attacker_scope = if pre_target_alone {
@@ -23030,12 +23184,20 @@ fn try_parse_event(
             SimpleEvent::BecomesTargetSpell { qualifier } => {
                 def.mode = TriggerMode::BecomesTarget;
                 set_trigger_subject(&mut def, subject);
-                def.valid_source = Some(if let Some(extra_filter) = qualifier {
-                    TargetFilter::And {
-                        filters: vec![TargetFilter::StackSpell, extra_filter],
-                    }
-                } else {
+                // CR 115.1 + CR 405.4: "a spell an opponent controls" / "a spell
+                // you control" (Tectonic Giant) restricts the targeting spell's
+                // controller — the same controller-scoped `Typed` leg the
+                // spell-or-ability source filter pairs with `StackSpell`.
+                let (controller, _) = parse_target_source_controller_tail(remaining);
+                let mut filters = vec![TargetFilter::StackSpell];
+                filters.extend(qualifier);
+                filters.extend(controller.map(|controller| {
+                    TargetFilter::Typed(TypedFilter::default().controller(controller))
+                }));
+                def.valid_source = Some(if filters.len() == 1 {
                     TargetFilter::StackSpell
+                } else {
+                    TargetFilter::And { filters }
                 });
             }
             // CR 702.165a + CR 115.1: the targeting source must be a Backup
@@ -23203,8 +23365,19 @@ fn try_parse_event(
                 def.valid_card = Some(subject.clone());
             }
             SimpleEvent::BecomesUntapped => {
+                // CR 603.2 + CR 502.3: a trailing "during <window>" qualifier
+                // ("becomes untapped during your untap step" — The Ninth Doctor)
+                // is part of the trigger event, as in the Enters, Dies and
+                // damage arms. A window the shared combinator cannot type
+                // declines the head so the line stays coverage-red rather than
+                // firing on every untap.
+                let (remaining, window) = peel_trailing_event_window(remaining);
+                if has_untyped_event_window(remaining) {
+                    return None;
+                }
                 def.mode = TriggerMode::Untaps;
                 def.valid_card = Some(subject.clone());
+                attach_event_window(&mut def, window);
             }
             SimpleEvent::TurnFaceUp => {
                 def.mode = TriggerMode::TurnFaceUp;
@@ -26850,7 +27023,9 @@ fn try_parse_one_or_more_combat_damage_to_player(
             (TargetFilter::Player, DamageReceivedGrouping::PerEvent)
         }
         Recipient::Other(filter, grouping) => (filter, grouping),
-        Recipient::OneOrMorePlayers => return None,
+        Recipient::OneOrMorePlayers => {
+            return whole_step_player_combat_damage_trigger(head);
+        }
     };
     let mut def = make_base();
     def.mode = TriggerMode::DamageDoneOnceByController;
@@ -26860,6 +27035,34 @@ fn try_parse_one_or_more_combat_damage_to_player(
     def.damage_received_grouping = grouping;
     def.batched = true;
     Some((TriggerMode::DamageDoneOnceByController, def))
+}
+
+/// CR 603.2c + CR 510.2: "one or more creatures you control deal combat damage
+/// to one or more players" is one occurrence for the whole combat damage step,
+/// however many players were dealt damage (Contaminant Grafter). The engine's
+/// whole-step watcher (`DamageDoneOnce`) reads an unqualified "creatures you
+/// control" source only, so any other source declines.
+fn whole_step_player_combat_damage_trigger(
+    head: BatchedDamageHead<'_>,
+) -> Option<(TriggerMode, TriggerDefinition)> {
+    let TargetFilter::Typed(source) = &head.source else {
+        return None;
+    };
+    if source.type_filters != [TypeFilter::Creature]
+        || source.controller != Some(ControllerRef::You)
+        || !source.properties.is_empty()
+        || head.damage_kind != DamageKindFilter::CombatOnly
+        || head.threshold.is_some()
+    {
+        return None;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::DamageDoneOnce;
+    def.damage_kind = head.damage_kind;
+    def.valid_source = Some(head.source);
+    def.valid_target = Some(TargetFilter::Player);
+    def.batched = true;
+    Some((TriggerMode::DamageDoneOnce, def))
 }
 
 fn parse_controlled_subtype_subject(subject_text: &str) -> Option<TargetFilter> {
@@ -28150,6 +28353,9 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         def.mode = TriggerMode::CounterPlayerAddedAll;
         def.valid_target = Some(TargetFilter::Controller);
         def.batched = true;
+        // CR 603.2: "… during your turn" (Brotherhood Scribe) limits
+        // the trigger to energy gained in that window.
+        attach_event_window(&mut def, peel_trailing_event_window(lower).1);
         return Some((TriggerMode::CounterPlayerAddedAll, def));
     }
 

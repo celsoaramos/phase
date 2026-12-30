@@ -880,6 +880,7 @@ impl EventObjectSnapshot {
 
             // ---- embedded P/T (current + layer-7b base) ----
             FilterProp::PtComparison { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::PowerGTSource
             | FilterProp::ToughnessGTPower
             | FilterProp::PowerEqualsToughness
@@ -898,7 +899,7 @@ impl EventObjectSnapshot {
 
             // ---- exact-identity comparisons against the trigger source ----
             // CR 400.7: a returned object at the same storage id is *another* object.
-            FilterProp::Another => Supported,
+            FilterProp::Another | FilterProp::PutOntoBattlefieldWithSource => Supported,
 
             // ---- embedded attachments ----
             FilterProp::EnchantedBy
@@ -3354,6 +3355,7 @@ mod tests {
                 count: 2,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             })),
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
