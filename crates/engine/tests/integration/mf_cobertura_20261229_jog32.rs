@@ -1543,6 +1543,68 @@ fn bane_of_bala_ged_makes_the_defender_exile_two_permanents() {
 }
 
 // ---------------------------------------------------------------------------
+// The Day of the Doctor
+// ---------------------------------------------------------------------------
+
+const DAY_OF_THE_DOCTOR: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\n\
+I, II, III — Exile cards from the top of your library until you exile a legendary card. You may play that card for as long as this Saga remains on the battlefield. Put the rest of those exiled cards on the bottom of your library in a random order.\n\
+IV — Choose up to three Doctors. You may exile all other creatures. If you do, this Saga deals 13 damage to you.";
+
+/// CR 714.2b + CR 701.13a: chapter I exiles from the top until a legendary
+/// card; that card stays exiled and playable, and the nonlegendary cards
+/// exiled before it go to the bottom of the library (none stays in exile).
+#[test]
+fn the_day_of_the_doctor_chapter_one_keeps_the_legendary_card() {
+    use engine::types::counter::CounterType;
+    let mut sc = GameScenario::new_n_player(3, 191);
+    sc.at_phase(Phase::PreCombatMain);
+    let saga = sc
+        .add_enchantment_from_oracle(P0, "The Day of the Doctor", DAY_OF_THE_DOCTOR)
+        .with_subtypes(vec!["Saga"])
+        // CR 714.2: the chapter abilities are read with the Saga subtype in place.
+        .from_oracle_text(DAY_OF_THE_DOCTOR)
+        .id();
+    sc.with_counter(saga, CounterType::Lore, 0);
+    sc.with_library_top(P0, &["Swamp", "Swamp"]);
+    let doctor = sc
+        .add_creature_to_library_top(P0, "Doutor Lendario", 2, 2)
+        .as_legendary()
+        .id();
+    let first = sc.add_creature_to_library_top(P0, "Comum Um", 1, 1).id();
+    let second = sc.add_creature_to_library_top(P0, "Comum Dois", 1, 1).id();
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P0;
+        state.phase = Phase::Draw;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    drive_turns(&mut runner, &[], |state| {
+        state.phase == Phase::PreCombatMain && state.stack.is_empty()
+    });
+    let state = runner.state();
+    assert_eq!(state.objects[&doctor].zone, Zone::Exile);
+    for id in [first, second] {
+        assert_eq!(
+            state.objects[&id].zone,
+            Zone::Library,
+            "{id:?} to the bottom"
+        );
+    }
+    let library = &state.players[0].library;
+    let bottom_two: Vec<ObjectId> = library.iter().rev().take(2).copied().collect();
+    assert!(
+        bottom_two.contains(&first) && bottom_two.contains(&second),
+        "the rest are on the bottom: {library:?}"
+    );
+    assert!(
+        !state.objects[&doctor].casting_permissions.is_empty(),
+        "the legendary card is playable from exile"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Chaos Mutation
 // ---------------------------------------------------------------------------
 
