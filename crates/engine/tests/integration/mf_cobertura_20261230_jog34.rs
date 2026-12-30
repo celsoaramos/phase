@@ -256,3 +256,65 @@ fn one_with_the_multiverse_casts_the_library_top_free_once_per_turn() {
         runner.state().players[2].life
     );
 }
+
+// ---------------------------------------------------------------------------
+// Fortune Teller's Talent
+// ---------------------------------------------------------------------------
+
+const FORTUNE_TELLERS_TALENT: &str = "(Gain the next level as a sorcery to add its ability.)\nYou may look at the top card of your library any time.\n{3}{U}: Level 2\nAs long as you've cast a spell this turn, you may play cards from the top of your library.\n{2}{U}: Level 3\nSpells you cast from anywhere other than your hand cost {2} less to cast.";
+
+fn seen_name(state: &GameState, viewer: PlayerId, card: ObjectId) -> String {
+    engine::game::visibility::filter_state_for_viewer(state, viewer).objects[&card]
+        .name
+        .clone()
+}
+
+/// CR 701.20e + CR 401.2: once Fortune Teller's Talent is on the battlefield,
+/// its controller sees the top card of their own library — only the top card,
+/// only their library, and only they see it.
+#[test]
+fn fortune_tellers_talent_shows_its_controller_their_library_top() {
+    use engine::game::visibility::HIDDEN_CARD_NAME;
+
+    let mut sc = GameScenario::new_n_player(3, 4103);
+    sc.at_phase(Phase::PreCombatMain);
+    let talent = {
+        let mut card = sc.add_enchantment_to_hand_from_oracle(
+            P0,
+            "Fortune Teller's Talent",
+            FORTUNE_TELLERS_TALENT,
+        );
+        card.with_mana_cost(ManaCost::generic(0));
+        card.id()
+    };
+    let below = sc.add_card_to_library_top(P0, "Carta de Baixo");
+    let top = sc.add_card_to_library_top(P0, "Carta do Topo");
+    let opponent_top = sc.add_card_to_library_top(P1, "Topo do Oponente");
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&talent)
+        .unwrap()
+        .card_types
+        .subtypes
+        .push("Class".to_string());
+
+    // Control: with the Talent still in hand, the top card is hidden from P0.
+    assert_eq!(seen_name(runner.state(), P0, top), HIDDEN_CARD_NAME);
+
+    cast_as(&mut runner, P0, talent);
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&talent].zone, Zone::Battlefield);
+
+    assert_eq!(seen_name(runner.state(), P0, top), "Carta do Topo");
+    assert_eq!(seen_name(runner.state(), P0, below), HIDDEN_CARD_NAME);
+    assert_eq!(
+        seen_name(runner.state(), P0, opponent_top),
+        HIDDEN_CARD_NAME
+    );
+    for opponent in [P1, P2] {
+        assert_eq!(seen_name(runner.state(), opponent, top), HIDDEN_CARD_NAME);
+    }
+}
+
