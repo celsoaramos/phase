@@ -9,6 +9,7 @@ use nom::Parser;
 use super::oracle_nom::condition::parse_reflexive_entry_this_way_rider;
 use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_nom::primitives::scan_contains;
+use super::oracle_replacement::find_copy_verb_present;
 use super::oracle_util::{first_sentence, parse_mana_symbols};
 use crate::parser::oracle_effect::{
     excise_selection_qualifier, parse_named_choice_object, split_leading_conditional,
@@ -1053,6 +1054,12 @@ const GRANTED_STATIC_PREFIXES: &[&str] = &[
 const GRANTED_STATIC_VERBS: &[&str] = &["has \"", "have \"", "gains \"", "gain \""];
 
 pub(crate) fn is_granted_static_line(lower: &str) -> bool {
+    // CR 614.1c + CR 707.9a: "You may have ~ enter as a copy of …, except it has
+    // \"…\"" is a copy replacement. The quoted ability is an exception to the copy,
+    // never a grant to the uncopied permanent (Estrid's Invocation).
+    if lower.starts_with("you may have ") && find_copy_verb_present(lower) {
+        return false;
+    }
     GRANTED_STATIC_PREFIXES
         .iter()
         .any(|prefix| lower.starts_with(prefix))
