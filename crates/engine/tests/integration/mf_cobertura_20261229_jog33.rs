@@ -1607,6 +1607,49 @@ fn vizkopa_guildmage_drains_each_opponent_for_life_gained_this_turn() {
 }
 
 // ---------------------------------------------------------------------------
+// Massacre Girl
+// ---------------------------------------------------------------------------
+
+const MASSACRE_GIRL: &str = "Menace\n\
+When Massacre Girl enters, each other creature gets -1/-1 until end of turn. Whenever a creature dies this turn, each creature other than Massacre Girl gets -1/-1 until end of turn.";
+
+/// CR 603.7a + CR 704.5f: the entry gives -1/-1, killing the 1/1; that death
+/// gives another -1/-1, killing the 2/2s; those deaths finish the 3/3 and
+/// 4/4. Massacre Girl survives.
+#[test]
+fn massacre_girl_chains_deaths_across_the_table() {
+    let mut sc = GameScenario::new_n_player(3, 531);
+    sc.at_phase(Phase::PreCombatMain);
+    let girl = sc
+        .add_creature_to_hand_from_oracle(P0, "Massacre Girl", 4, 4, MASSACRE_GIRL)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let victims: Vec<ObjectId> = [
+        (P1, "Um", 1),
+        (P2, "Dois A", 2),
+        (P0, "Dois B", 2),
+        (P1, "Tres", 3),
+        (P2, "Quatro", 4),
+    ]
+    .iter()
+    .map(|(seat, name, size)| sc.add_creature(*seat, name, *size, *size).id())
+    .collect();
+    let mut runner = sc.build();
+    cast(&mut runner, girl, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let state = runner.state();
+    for id in &victims {
+        assert_eq!(
+            state.objects[id].zone,
+            Zone::Graveyard,
+            "{}",
+            state.objects[id].name
+        );
+    }
+    assert_eq!(state.objects[&girl].zone, Zone::Battlefield);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
