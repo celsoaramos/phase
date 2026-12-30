@@ -16442,6 +16442,95 @@ pub(super) fn order_source_damage_prevention_disabled_before_its_damage(
     }
 }
 
+/// CR 608.2c + CR 615.12: Order a joined "<deal damage> and the damage can't
+/// be prevented" rider (Urza's Rage, Arrow Storm, Lightning Surge) ahead of
+/// the damage instruction it is joined to.
+///
+/// The conjunction makes the rider part of that one instruction, so it takes
+/// the instruction's place in the chain — its condition (an "instead"
+/// override's gate) and its link — and the damage follows it as its
+/// continuation. Under an "instead" override the rider and the damage are then
+/// both the replacement: neither applies when the override is not taken, and
+/// when it is, prevention is disabled before the damage is dealt. Walks the
+/// `sub_ability` spine only.
+pub(super) fn order_joined_damage_prevention_rider_before_its_damage(def: &mut AbilityDefinition) {
+    let mut index = 0;
+    loop {
+        let node = nth_sub_ability_mut(def, index);
+        let joined = deals_damage_from_ability_source(&node.effect)
+            && node
+                .sub_ability
+                .as_deref()
+                .is_some_and(is_joined_damage_prevention_disabled_rider);
+        if joined {
+            let mut rider = node.sub_ability.take().expect("checked above");
+            let tail = rider.sub_ability.take();
+            std::mem::swap(&mut rider.condition, &mut node.condition);
+            std::mem::swap(&mut rider.sub_link, &mut node.sub_link);
+            let mut damage = std::mem::replace(node, *rider);
+            damage.sub_ability = tail;
+            node.sub_ability = Some(Box::new(damage));
+            // Skip past the rider and the damage it now heads.
+            index += 1;
+        }
+        let node = nth_sub_ability_mut(def, index);
+        if node.sub_ability.is_none() {
+            return;
+        }
+        index += 1;
+    }
+}
+
+/// CR 608.2c + CR 115.1: inside an "instead" override "that permanent or
+/// player" is the target the replaced instruction chose ("~ deals 4 damage to
+/// any target. … instead ~ deals 6 damage to that permanent or player" —
+/// Arrow Storm, Lightning Surge, Urza's Rage), never a fresh player choice.
+/// Rebinds the override's damage, and the damage its continuation steps deal,
+/// to that target. Walks the `sub_ability` spine only.
+pub(crate) fn bind_instead_override_damage_to_the_chosen_target(def: &mut AbilityDefinition) {
+    let mut node = Some(def);
+    while let Some(current) = node {
+        if current
+            .condition
+            .as_ref()
+            .is_some_and(AbilityCondition::is_instead_override)
+        {
+            let mut step = Some(&mut *current);
+            while let Some(link) = step {
+                if let Effect::DealDamage { target, .. } = link.effect.as_mut() {
+                    if matches!(target, TargetFilter::Or { .. })
+                        && super::names_chosen_permanent_or_player(target)
+                    {
+                        *target = TargetFilter::ParentTarget;
+                        link.declares_chosen_group = None;
+                    }
+                }
+                step = link
+                    .sub_ability
+                    .as_deref_mut()
+                    .filter(|sub| sub.sub_link == SubAbilityLink::ContinuationStep);
+            }
+        }
+        node = current.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 615.12: the source-scoped restriction a joined "and the damage can't be
+/// prevented" lowers to — a continuation of the instruction before it.
+fn is_joined_damage_prevention_disabled_rider(def: &AbilityDefinition) -> bool {
+    def.sub_link == SubAbilityLink::ContinuationStep
+        && def.condition.is_none()
+        && matches!(
+            def.effect.as_ref(),
+            Effect::AddRestriction {
+                restriction: GameRestriction::DamagePreventionDisabled {
+                    scope: Some(RestrictionScope::SpecificSource(_)),
+                    ..
+                },
+            }
+        )
+}
+
 /// The first `(run_start, rider_index)` on the `sub_ability` spine where a
 /// source-scoped damage-prevention-disabled rider directly follows a run of
 /// ability-sourced damage instructions beginning at `run_start`.

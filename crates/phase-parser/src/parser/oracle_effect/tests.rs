@@ -129804,3 +129804,81 @@ fn time_travel_then_time_travel_is_two_time_travels() {
     assert!(matches!(*single.effect, Effect::TimeTravel));
     assert!(single.sub_ability.is_none());
 }
+
+/// CR 702.33d + CR 608.2c + CR 615.12: Urza's Rage's kicked branch replaces
+/// the 3 damage with 10 to the same target, and that damage can't be
+/// prevented. "that permanent or player" is one anaphoric recipient (the
+/// chosen target), not a choice between two instructions, and the joined
+/// rider leads the replacement so it is in force when the 10 damage is dealt.
+/// Arrow Storm and Lightning Surge print the same instruction under other
+/// "instead" conditions.
+#[test]
+fn instead_damage_to_that_permanent_or_player_with_unpreventable_rider() {
+    for (name, text, base, replaced) in [
+        (
+            "Urza's Rage",
+            "Kicker {8}{R} (You may pay an additional {8}{R} as you cast this spell.)\nThis spell can't be countered.\nUrza's Rage deals 3 damage to any target. If this spell was kicked, instead it deals 10 damage to that permanent or player and the damage can't be prevented.",
+            3,
+            10,
+        ),
+        (
+            "Arrow Storm",
+            "Arrow Storm deals 4 damage to any target.\nRaid \u{2014} If you attacked this turn, instead Arrow Storm deals 5 damage to that permanent or player and the damage can't be prevented.",
+            4,
+            5,
+        ),
+        (
+            "Lightning Surge",
+            "Lightning Surge deals 4 damage to any target.\nThreshold \u{2014} If there are seven or more cards in your graveyard, instead Lightning Surge deals 6 damage to that permanent or player and the damage can't be prevented.",
+            4,
+            6,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, name, &[], &["Sorcery".into()], &[]);
+        let spell = parsed
+            .abilities
+            .iter()
+            .find(|a| matches!(&*a.effect, Effect::DealDamage { .. }))
+            .unwrap_or_else(|| panic!("{name}: {:#?}", parsed.abilities));
+        assert!(
+            matches!(
+                &*spell.effect,
+                Effect::DealDamage { amount: QuantityExpr::Fixed { value }, target: TargetFilter::Any, .. }
+                    if *value == base
+            ),
+            "{name}: {spell:#?}"
+        );
+        let rider = spell.sub_ability.as_deref().expect("instead override");
+        assert!(
+            rider.condition.as_ref().is_some_and(|c| c.is_instead_override()),
+            "{name}: {rider:#?}"
+        );
+        assert!(
+            matches!(
+                &*rider.effect,
+                Effect::AddRestriction {
+                    restriction: GameRestriction::DamagePreventionDisabled {
+                        scope: Some(crate::types::ability::RestrictionScope::SpecificSource(_)),
+                        ..
+                    }
+                }
+            ),
+            "{name}: {rider:#?}"
+        );
+        let damage = rider.sub_ability.as_deref().expect("replacement damage");
+        assert_eq!(damage.sub_link, SubAbilityLink::ContinuationStep, "{name}");
+        assert!(damage.condition.is_none(), "{name}");
+        // CR 115.1 + CR 608.2c: "that permanent or player" is the target the
+        // replaced instruction chose, not a second target.
+        assert!(
+            matches!(
+                &*damage.effect,
+                Effect::DealDamage { amount: QuantityExpr::Fixed { value }, target: TargetFilter::ParentTarget, .. }
+                    if *value == replaced
+            ),
+            "{name}: {damage:#?}"
+        );
+        assert_eq!(damage.declares_chosen_group, None, "{name}");
+        assert!(damage.sub_ability.is_none(), "{name}");
+    }
+}

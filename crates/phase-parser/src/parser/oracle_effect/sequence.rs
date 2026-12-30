@@ -5531,6 +5531,22 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     if super::subject::starts_life_lock_clause(s) {
         return true;
     }
+    // CR 608.2c + CR 615.12: "<deal damage> and the damage can't be prevented"
+    // (Urza's Rage, Arrow Storm, Lightning Surge) — the anaphoric rider is an
+    // instruction of its own that modifies the damage before it; the chain
+    // finalizer orders it ahead of that damage.
+    if (
+        tag::<_, _, OracleError<'_>>("the damage "),
+        alt((tag("can't"), tag("cannot"))),
+        tag(" be prevented"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(s)
+        .is_ok()
+    {
+        return true;
+    }
     // Split into multiple alt() groups chained with .or() for nom's tuple limit.
     let has_verb_prefix = alt((
         value((), tag::<_, _, OracleError<'_>>("add ")),

@@ -13888,6 +13888,43 @@ fn retarget_put_counter_to_parent(effect: &mut Effect) {
     }
 }
 
+/// CR 115.1 + CR 608.2c: whether `before` (the left half of an inline " or "
+/// split of `lower`) ends in "that <noun>" and the right half opens with
+/// "<noun>" — "that permanent or player", "that creature or planeswalker" is
+/// one anaphoric recipient, so the " or " inside it is not a choice between
+/// two instructions.
+fn anaphoric_noun_disjunction_spans_split(lower: &str, before: &str) -> bool {
+    fn referent_noun(i: &str) -> OracleResult<'_, ()> {
+        value(
+            (),
+            alt((
+                tag("permanent"),
+                tag("creature"),
+                tag("planeswalker"),
+                tag("battle"),
+                tag("player"),
+            )),
+        )
+        .parse(i)
+    }
+    let Some((offset, (), _)) =
+        nom_primitives::scan_last_at_word_boundaries_with_offset(before, |i| {
+            value((), tag::<_, _, OracleError<'_>>("that ")).parse(i)
+        })
+    else {
+        return false;
+    };
+    (
+        tag::<_, _, OracleError<'_>>("that "),
+        referent_noun,
+        tag(" or "),
+        referent_noun,
+        nom::combinator::peek(alt((nom::combinator::eof, tag(" "), tag("."), tag(",")))),
+    )
+        .parse(&lower[offset..])
+        .is_ok_and(|(rest, _)| lower.len() - rest.len() > before.len())
+}
+
 /// CR 608.2d: the boundary between the two instructions of an inline "A or B"
 /// choice. A comma-qualified ", or " is the clearer boundary, unless the text
 /// before it still holds an " or " — then that comma closes an "or" list
@@ -14072,6 +14109,13 @@ fn try_parse_choose_one_of_inline(
         {
             return None;
         }
+    }
+
+    // CR 115.1 + CR 608.2c: an anaphoric noun phrase that names its referent
+    // as a disjunction ("that permanent or player", "that creature or
+    // planeswalker" — Urza's Rage) is one recipient, not a clause boundary.
+    if anaphoric_noun_disjunction_spans_split(tp.lower, before_lower) {
+        return None;
     }
 
     // CR 119.7 + CR 119.8 + CR 104.2 + CR 104.3: When the left half contains a

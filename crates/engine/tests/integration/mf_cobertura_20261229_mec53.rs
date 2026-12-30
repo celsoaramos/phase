@@ -1548,3 +1548,122 @@ fn roar_on_an_opponents_attack() -> (i32, i32, i32) {
 fn roar_of_resistance_pumps_attackers_of_your_opponents_planeswalkers() {
     assert_eq!(roar_on_an_opponents_attack(), (4, 2, 2));
 }
+
+const URZAS_RAGE: &str = "Kicker {8}{R} (You may pay an additional {8}{R} as you cast this spell.)\nThis spell can't be countered.\nUrza's Rage deals 3 damage to any target. If this spell was kicked, instead it deals 10 damage to that permanent or player and the damage can't be prevented.";
+
+const LIGHTNING_SURGE: &str = "Lightning Surge deals 4 damage to any target.\nThreshold \u{2014} If there are seven or more cards in your graveyard, instead Lightning Surge deals 6 damage to that permanent or player and the damage can't be prevented.\nFlashback {5}{R}{R} (You may cast this card from your graveyard for its flashback cost. Then exile it.)";
+
+/// P0 casts Urza's Rage at P1's 1/12, which has "Prevent all damage that would
+/// be dealt to this creature." when `shielded`. Returns the damage marked on it.
+fn urzas_rage_damage(kicked: bool, shielded: bool) -> u32 {
+    burn_damage(Burn::UrzasRage { kicked }, shielded)
+}
+
+#[derive(Clone, Copy)]
+enum Burn {
+    UrzasRage { kicked: bool },
+    LightningSurge { graveyard: usize },
+}
+
+fn burn_damage(burn: Burn, shielded: bool) -> u32 {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let kicked = matches!(burn, Burn::UrzasRage { kicked: true });
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::PreCombatMain);
+    let (name, text, keyword, generic, instant) = match burn {
+        Burn::UrzasRage { .. } => ("Urza's Rage", URZAS_RAGE, "Kicker", 2, true),
+        Burn::LightningSurge { .. } => ("Lightning Surge", LIGHTNING_SURGE, "Flashback", 2, false),
+    };
+    let mut rage = scenario.add_spell_to_hand_from_oracle(P0, name, instant, "");
+    rage.from_oracle_text_with_keywords(&[keyword], text);
+    rage.with_mana_cost(ManaCost::Cost {
+        generic,
+        shards: vec![ManaCostShard::Red],
+    });
+    let rage = rage.id();
+    if let Burn::LightningSurge { graveyard } = burn {
+        let names: Vec<String> = (0..graveyard).map(|i| format!("Old Card {i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        scenario.with_graveyard(P0, &names);
+    }
+    let giant = if shielded {
+        scenario
+            .add_creature_from_oracle(
+                P1,
+                "Shielded Giant",
+                1,
+                12,
+                "Prevent all damage that would be dealt to this creature.",
+            )
+            .id()
+    } else {
+        scenario.add_creature(P1, "Plain Giant", 1, 12).id()
+    };
+    let mut mana = vec![ManaType::Red, ManaType::Red];
+    mana.extend(std::iter::repeat_n(ManaType::Colorless, 10));
+    scenario.with_mana_pool(
+        P0,
+        mana.into_iter()
+            .map(|color| ManaUnit::new(color, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&rage].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: rage,
+            card_id,
+            targets: vec![giant],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P0 casts the burn spell");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalCost {
+                        index: if kicked { 0 } else { 1 },
+                    })
+                    .expect("P0 decides the kicker");
+            }
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(giant)],
+                    })
+                    .expect("P0 targets the giant");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority passes");
+            }
+            _ => break,
+        }
+    }
+    assert_eq!(runner.state().objects[&rage].zone, Zone::Graveyard);
+    runner.state().objects[&giant].damage_marked
+}
+
+/// CR 702.33d + CR 608.2c + CR 615.12: unkicked, Urza's Rage deals 3 damage,
+/// which a prevention effect stops; kicked, it deals 10 to the same target
+/// instead, and that damage can't be prevented.
+#[test]
+fn urzas_rage_kicked_deals_ten_unpreventable_damage_instead() {
+    assert_eq!(urzas_rage_damage(false, false), 3);
+    assert_eq!(urzas_rage_damage(false, true), 0);
+    assert_eq!(urzas_rage_damage(true, false), 10);
+    assert_eq!(urzas_rage_damage(true, true), 10);
+}
+
+/// CR 207.2c + CR 608.2c + CR 615.12: with six cards in P0's graveyard
+/// Lightning Surge deals 4 damage, which prevention stops; with seven it deals 6
+/// to the same target instead, and that damage can't be prevented.
+#[test]
+fn lightning_surge_with_threshold_deals_six_unpreventable_damage_instead() {
+    let surge = |graveyard, shielded| burn_damage(Burn::LightningSurge { graveyard }, shielded);
+    assert_eq!(surge(6, false), 4);
+    assert_eq!(surge(6, true), 0);
+    assert_eq!(surge(7, false), 6);
+    assert_eq!(surge(7, true), 6);
+}
