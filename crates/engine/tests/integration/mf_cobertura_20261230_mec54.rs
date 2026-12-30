@@ -5,9 +5,10 @@
 use engine::game::combat::AttackTarget;
 use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::phase::Phase;
@@ -250,4 +251,70 @@ fn swift_reconfiguration_crew_needs_5_power() {
             creature_ids: vec![pup],
         })
         .is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Imposter Mech
+// ---------------------------------------------------------------------------
+
+const IMPOSTER_MECH: &str = "You may have this Vehicle enter as a copy of a creature an opponent controls, except it's a Vehicle artifact with crew 3 and it loses all other card types.\nCrew 3";
+
+/// CR 707.9b + CR 702.122a: Imposter Mech enters as a copy of an opponent's
+/// creature that is a noncreature Vehicle artifact with crew 3. Control: the
+/// caster's own creature is not offered as the original.
+#[test]
+fn imposter_mech_copies_an_opponents_creature_as_a_crew_3_vehicle() {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let brute = scenario.add_creature(P1, "Brute", 4, 4).id();
+    let other = scenario.add_creature(P2, "Other", 1, 1).id();
+    let mine = scenario.add_creature(P0, "Mine", 2, 2).id();
+    let mech = scenario
+        .add_artifact_to_hand_from_oracle(P0, "Imposter Mech", IMPOSTER_MECH)
+        .with_subtypes(vec!["Vehicle"])
+        .id();
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&mech].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: mech,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Imposter Mech");
+    runner.advance_until_stack_empty();
+    let WaitingFor::ReplacementChoice { .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected the optional copy, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("accept the copy");
+    let WaitingFor::CopyTargetChoice { valid_targets, .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected the copy choice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert!(valid_targets.contains(&brute));
+    assert!(valid_targets.contains(&other));
+    assert!(!valid_targets.contains(&mine));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(brute)),
+        })
+        .expect("copy Brute");
+    runner.advance_until_stack_empty();
+
+    let obj = &runner.state().objects[&mech];
+    assert_eq!(obj.name, "Brute");
+    assert_eq!(obj.card_types.core_types, vec![CoreType::Artifact]);
+    assert!(obj.card_types.subtypes.iter().any(|s| s == "Vehicle"));
+    assert!(obj.keywords.contains(&Keyword::Crew {
+        power: 3,
+        once_per_turn: None,
+    }));
 }
