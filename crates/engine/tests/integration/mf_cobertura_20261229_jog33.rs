@@ -353,3 +353,99 @@ fn become_the_pilot_steals_and_is_unblockable_except_against_its_owner() {
     assert!(!pilot_attack_is_blockable(P2), "unblockable against P2");
     assert!(pilot_attack_is_blockable(P1), "its owner may block it");
 }
+
+// ---------------------------------------------------------------------------
+// Blue Mage's Cane
+// ---------------------------------------------------------------------------
+
+const BLUE_MAGES_CANE: &str = "Job select\n\
+Equipped creature gets +0/+2, is a Wizard in addition to its other types, and has \"Whenever this creature attacks, exile up to one target instant or sorcery card from defending player's graveyard. If you do, copy it. You may cast the copy by paying {3} rather than paying its mana cost.\"\n\
+Spirit of the Whalaqee — Equip {2}";
+
+/// CR 702.6a + CR 707.12: equipped and attacking P1, the creature exiles an
+/// instant from P1's graveyard (P2's sorcery is not a legal target) and P0
+/// casts the copy for {3}, dealing 3 damage to P2.
+#[test]
+fn blue_mages_cane_casts_a_copy_of_the_defenders_instant_for_three() {
+    let mut sc = GameScenario::new_n_player(3, 471);
+    sc.at_phase(Phase::PreCombatMain);
+    let bearer = sc.add_creature(P0, "Portador", 2, 2).id();
+    let cane = {
+        let mut builder = sc.add_artifact_from_oracle(P0, "Blue Mage's Cane", BLUE_MAGES_CANE);
+        builder.with_subtypes(vec!["Equipment"]);
+        builder.id()
+    };
+    let bolt = sc
+        .add_spell_to_graveyard(P1, "Raio", true)
+        .from_oracle_text("Raio deals 3 damage to target player.")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let other = sc
+        .add_spell_to_graveyard(P2, "Feitico de P2", false)
+        .from_oracle_text("You gain 5 life.")
+        .id();
+    // Two lands pay the equip cost, three more the copy.
+    for _ in 0..5 {
+        sc.add_basic_land(P0, engine::types::mana::ManaColor::Blue);
+    }
+    let mut runner = sc.build();
+    // Job select makes a Hero token and attaches the Cane to it on entry; the
+    // Cane here was put onto the battlefield directly, so equip it by hand.
+    let equip_index = runner.state().objects[&cane].abilities.len() - 1;
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: cane,
+            ability_index: equip_index,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::TargetSelection { .. } | WaitingFor::EquipTarget { .. } => {
+                Some(GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(bearer)],
+                })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    assert_eq!(
+        runner.state().objects[&bearer].toughness,
+        Some(4),
+        "equipped"
+    );
+    let mut legal = Vec::new();
+    drive(
+        &mut runner,
+        &[(bearer, AttackTarget::Player(P1))],
+        |_, waiting| match waiting {
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                legal = target_slots[0].legal_targets.clone();
+                Some(GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(bolt)),
+                })
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            WaitingFor::TargetSelection { .. } => Some(GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P2)],
+            }),
+            WaitingFor::CastOffer { .. } => accept_cast_offer(waiting),
+            _ => None,
+        },
+        |state| state.phase == Phase::CombatDamage || state.phase == Phase::PostCombatMain,
+    );
+    assert!(legal.contains(&TargetRef::Object(bolt)));
+    assert!(!legal.contains(&TargetRef::Object(other)), "{legal:?}");
+    assert_eq!(runner.state().objects[&bolt].zone, Zone::Exile);
+    assert_eq!(
+        runner.state().players[2].life,
+        17,
+        "the copy was cast for {{3}}"
+    );
+}

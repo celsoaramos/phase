@@ -58726,9 +58726,12 @@ fn is_paid_cast_of_card_copy(pair: &[AbilityDefinition]) -> bool {
                 without_paying_mana_cost: false,
                 mode: CardPlayMode::Cast,
                 duration: None,
+                // CR 118.9: an alternative cost for the copy ("by paying {3}
+                // rather than paying its mana cost" — Blue Mage's Cane) makes
+                // the cast one made as the ability resolves.
                 driver: CastFromZoneDriver::LingeringPermission {
                     budget: LingeringCastBudget::PerObject,
-                },
+                } | CastFromZoneDriver::DuringResolution,
                 ..
             }
         )
