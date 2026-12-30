@@ -8551,3 +8551,98 @@ fn each_creature_deals_damage_to_itself_equal_to_its_power() {
         "{tapped:?}"
     );
 }
+
+/// CR 608.2c + CR 122.1: "goad each creature that had a double strike counter put
+/// on it this way" goads the tracked set of the counter placement, not every
+/// creature (Spectacular Showdown); the bare "a counter" form stays the same.
+#[test]
+fn goad_each_creature_that_had_a_named_counter_put_on_it_this_way() {
+    let parsed = parse(
+        "Put a double strike counter on target creature, then goad each creature that had a double strike counter put on it this way.",
+        "Spectacular Showdown",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let sub = parsed.abilities[0].sub_ability.as_ref().expect("goad sub");
+    let Effect::GoadAll { target } = &*sub.effect else {
+        panic!("{:?}", sub.effect);
+    };
+    assert!(
+        matches!(target, TargetFilter::TrackedSetFiltered { .. }),
+        "{target:?}"
+    );
+}
+
+/// CR 608.2c: after a look/reveal puts one card onto the battlefield, the next
+/// bare "it" is that card (forwarded as `ParentTarget`), never the spell or the
+/// trigger's attacker (Aethermage's Touch, Winota, Joiner of Forces).
+#[test]
+fn it_after_a_dig_onto_the_battlefield_is_the_card_put_there() {
+    fn grant_target(def: &crate::types::ability::AbilityDefinition) -> TargetFilter {
+        let sub = def.sub_ability.as_ref().expect("grant sub");
+        let Effect::GenericEffect {
+            static_abilities, ..
+        } = &*sub.effect
+        else {
+            panic!("{:?}", sub.effect);
+        };
+        let affected = static_abilities[0].affected.clone().expect("affected");
+        assert!(
+            def.forward_result,
+            "the dig forwards the card it put: {affected:?}"
+        );
+        affected
+    }
+    let touch = parse(
+        "Reveal the top four cards of your library. You may put a creature card from among them onto the battlefield. It gains \"At the beginning of your end step, return this creature to its owner's hand.\" Then put the rest of the cards revealed this way on the bottom of your library in any order.",
+        "Aethermage's Touch",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert_eq!(
+        grant_target(&touch.abilities[0]),
+        TargetFilter::ParentTarget
+    );
+    let winota = parse(
+        "Whenever a non-Human creature you control attacks, look at the top six cards of your library. You may put a Human creature card from among them onto the battlefield tapped and attacking. It gains indestructible until end of turn. Put the rest of the cards on the bottom of your library in a random order.",
+        "Winota, Joiner of Forces",
+        &[],
+        &["Creature"],
+        &["Human", "Warrior"],
+    );
+    let execute = winota.triggers[0].execute.as_ref().expect("execute");
+    assert_eq!(grant_target(execute), TargetFilter::ParentTarget);
+}
+
+/// CR 400.1 + CR 406.1: a single return target located in exile ("target exiled
+/// card with flashback you own") moves from exile to hand, keeping the flashback
+/// and owner requirements.
+#[test]
+fn return_target_exiled_card_moves_from_exile() {
+    let parsed = parse(
+        "Return target exiled card with flashback you own to your hand.",
+        "Runic Repetition",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let Effect::ChangeZone {
+        origin,
+        destination,
+        target: TargetFilter::Typed(card),
+        ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("{:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(
+        (*origin, *destination),
+        (
+            Some(crate::types::zones::Zone::Exile),
+            crate::types::zones::Zone::Hand
+        )
+    );
+    assert_eq!(card.properties.len(), 3, "{card:?}");
+}

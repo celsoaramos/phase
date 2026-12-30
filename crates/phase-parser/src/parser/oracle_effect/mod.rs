@@ -42343,6 +42343,7 @@ fn chain_has_prior_typed_referent_for(
         if has_typed_target_widened(&prev.parsed.effect)
             || matches!(prev.parsed.effect, Effect::SearchLibrary { .. })
             || is_single_object_choice(&prev.parsed.effect, number)
+            || puts_one_looked_at_card_onto_battlefield(&prev.parsed, number)
         {
             return true;
         }
@@ -42393,6 +42394,27 @@ fn is_single_object_choice(effect: &Effect, number: AnaphorNumber) -> bool {
         } => number == AnaphorNumber::Singular && !matches!(zone_owner, ZoneOwner::Each(_)),
         _ => false,
     }
+}
+
+/// CR 608.2c: "You may put a creature card from among them onto the
+/// battlefield. It gains …" — the one card a look or reveal put onto the
+/// battlefield is the antecedent of the next bare "it" (Aethermage's Touch,
+/// Winota, Joiner of Forces), never the spell or the trigger's subject. A
+/// placement of several cards ("any number of … cards") is named by "them".
+fn puts_one_looked_at_card_onto_battlefield(
+    clause: &ParsedEffectClause,
+    number: AnaphorNumber,
+) -> bool {
+    number == AnaphorNumber::Singular
+        && clause.multi_target.is_none()
+        && matches!(
+            clause.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::TrackedSetFiltered { .. },
+                ..
+            }
+        )
 }
 
 /// CR 608.2c (rules of English): the grammatical number of the object anaphor

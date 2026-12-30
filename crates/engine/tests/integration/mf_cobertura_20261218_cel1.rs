@@ -46543,3 +46543,227 @@ fn wave_of_reckoning_each_creature_hits_itself() {
     assert_eq!(zone(even), Zone::Graveyard);
     assert_eq!(zone(wall), Zone::Battlefield);
 }
+
+const SPECTACULAR_SHOWDOWN: &str = "Put a double strike counter on target creature, then goad each creature that had a double strike counter put on it this way. (Until your next turn, those creatures attack each combat if able and attack a player other than you if able.)\nOverload {4}{R}{R}{R} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")";
+
+fn counter_total(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id].counters.values().sum()
+}
+
+/// CR 701.15a + CR 608.2c: "goad each creature that had a double strike counter
+/// put on it this way" goads only the creature that got the counter, not every
+/// creature.
+#[test]
+fn spectacular_showdown_goads_only_the_creature_that_got_the_counter() {
+    let mut s = GameScenario::new_n_player(2, 29);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Spectacular Showdown", false)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Overload"], SPECTACULAR_SHOWDOWN)
+        .id();
+    let foe = s.add_vanilla(P1, 2, 2);
+    let other = s.add_vanilla(P1, 3, 3);
+    let mine = s.add_vanilla(P0, 1, 1);
+    let mut runner = s.build();
+    cast_with_target(&mut runner, spell, TargetRef::Object(foe)).expect("cast");
+    resolve_stack(&mut runner);
+    let goaded = |id: ObjectId| runner.state().objects[&id].goaded_by.contains(&P0);
+    assert_eq!(
+        [foe, other, mine].map(|id| (counter_total(&runner, id), goaded(id))),
+        [(1, true), (0, false), (0, false)]
+    );
+}
+
+/// CR 702.96a + CR 701.15a: overloaded, every creature gets the counter, so
+/// every creature is goaded, the caster's own included.
+#[test]
+fn spectacular_showdown_overloaded_goads_every_creature() {
+    let mut s = GameScenario::new_n_player(2, 30);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Spectacular Showdown", false)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Overload"], SPECTACULAR_SHOWDOWN)
+        .id();
+    let foe = s.add_vanilla(P1, 2, 2);
+    let mine = s.add_vanilla(P0, 1, 1);
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Red; 7]);
+    assert!(try_cast(&mut runner, spell), "cast");
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::AlternativeCastChoice { .. }
+        ),
+        "overload offered: {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::ChooseAlternativeCast {
+            choice: engine::types::actions::AlternativeCastDecision::Alternative,
+        })
+        .expect("overload");
+    resolve_stack(&mut runner);
+    let goaded = |id: ObjectId| runner.state().objects[&id].goaded_by.contains(&P0);
+    assert_eq!(
+        [foe, mine].map(|id| (counter_total(&runner, id), goaded(id))),
+        [(1, true), (1, true)]
+    );
+}
+
+const AETHERMAGES_TOUCH: &str = "Reveal the top four cards of your library. You may put a creature card from among them onto the battlefield. It gains \"At the beginning of your end step, return this creature to its owner's hand.\" Then put the rest of the cards revealed this way on the bottom of your library in any order.";
+
+/// CR 608.2c + CR 613.1f: the creature the reveal put onto the battlefield gains
+/// the end-step trigger and goes back to its owner's hand at your end step.
+#[test]
+fn aethermages_touch_returns_the_creature_it_put_onto_the_battlefield() {
+    let mut s = GameScenario::new_n_player(2, 31);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Aethermage's Touch", true)
+        .with_mana_cost(free())
+        .from_oracle_text(AETHERMAGES_TOUCH)
+        .id();
+    for n in ["Land A", "Land B", "Land C"] {
+        s.add_land_to_library_top(P0, n);
+    }
+    let beast = s
+        .add_creature_to_library_top(P0, "Touched Beast", 3, 3)
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "cast");
+    let mut offered = false;
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::DigChoice { .. } => {
+                offered = true;
+                GameAction::SelectCards { cards: vec![beast] }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DigBottomOrder { .. } => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                actions.first().cloned().expect("an order")
+            }
+            other => panic!("unexpected prompt: {}", other.variant_name()),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert!(offered, "the reveal offered the creature");
+    assert_eq!(runner.state().objects[&beast].zone, Zone::Battlefield);
+    runner.advance_to_end_step();
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&beast].zone, Zone::Hand);
+}
+
+const WINOTA: &str = "Whenever a non-Human creature you control attacks, look at the top six cards of your library. You may put a Human creature card from among them onto the battlefield tapped and attacking. It gains indestructible until end of turn. Put the rest of the cards on the bottom of your library in a random order.";
+
+/// CR 608.2c + CR 508.4: the Human put onto the battlefield attacking gains
+/// indestructible; the non-Human attacker that triggered Winota does not.
+#[test]
+fn winota_gives_indestructible_to_the_human_it_put_onto_the_battlefield() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new_n_player(2, 32);
+    s.at_phase(Phase::PreCombatMain);
+    let winota = s
+        .add_creature(P0, "Winota, Joiner of Forces", 4, 4)
+        .with_subtypes(vec!["Human", "Warrior"])
+        .from_oracle_text(WINOTA)
+        .id();
+    let raider = s.add_vanilla(P0, 2, 2);
+    for n in ["Land A", "Land B", "Land C", "Land D", "Land E"] {
+        s.add_land_to_library_top(P0, n);
+    }
+    let human = s
+        .add_creature_to_library_top(P0, "Recruit", 1, 1)
+        .with_subtypes(vec!["Human", "Soldier"])
+        .id();
+    let mut runner = s.build();
+    for id in [winota, raider] {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(raider, AttackTarget::Player(P1))])
+        .expect("the non-Human attacks");
+    let mut offered = false;
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::DigChoice { .. } => {
+                offered = true;
+                GameAction::SelectCards { cards: vec![human] }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {}", other.variant_name()),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert!(offered, "Winota looked at the six cards");
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let attacking = runner
+        .state()
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.attackers.iter().any(|a| a.object_id == human));
+    assert_eq!(
+        (
+            runner.state().objects[&human].zone,
+            attacking,
+            has_kw(&runner, human, Keyword::Indestructible),
+            has_kw(&runner, raider, Keyword::Indestructible),
+        ),
+        (Zone::Battlefield, true, true, false)
+    );
+}
+
+const RUNIC_REPETITION: &str = "Return target exiled card with flashback you own to your hand.";
+const EXILED_FLASHBACK: &str = "Exile target card from a graveyard.\nFlashback {B} (You may cast this card from your graveyard for its flashback cost. Then exile it.)";
+
+/// CR 400.1 + CR 702.34a: the exiled card with flashback moves from exile to
+/// its owner's hand; an exiled card without flashback is not a legal target.
+#[test]
+fn runic_repetition_returns_the_exiled_flashback_card() {
+    let mut s = GameScenario::new_n_player(2, 33);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Runic Repetition", false)
+        .with_mana_cost(free())
+        .from_oracle_text(RUNIC_REPETITION)
+        .id();
+    let purge = s
+        .add_spell_to_exile(P0, "Coffin Purge", true)
+        .from_oracle_text(EXILED_FLASHBACK)
+        .id();
+    let other_purge = s
+        .add_spell_to_exile(P0, "Coffin Purge", true)
+        .from_oracle_text(EXILED_FLASHBACK)
+        .id();
+    let plain = s.add_spell_to_exile(P0, "Plain Spell", true).id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "cast");
+    let WaitingFor::TargetSelection { selection, .. } = runner.state().waiting_for.clone() else {
+        panic!("target prompt: {:?}", runner.state().waiting_for);
+    };
+    assert!(selection
+        .current_legal_targets
+        .contains(&TargetRef::Object(purge)));
+    assert!(!selection
+        .current_legal_targets
+        .contains(&TargetRef::Object(plain)));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(purge)),
+        })
+        .expect("target");
+    resolve_stack(&mut runner);
+    assert_eq!(
+        [purge, other_purge, plain].map(|id| runner.state().objects[&id].zone),
+        [Zone::Hand, Zone::Exile, Zone::Exile]
+    );
+}
