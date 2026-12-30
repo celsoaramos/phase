@@ -583,6 +583,69 @@ fn hostility_turns_spell_damage_to_an_opponent_into_elementals() {
 }
 
 // ---------------------------------------------------------------------------
+// Citadel Siege
+// ---------------------------------------------------------------------------
+
+const CITADEL_SIEGE: &str = "As this enchantment enters, choose Khans or Dragons.\n\
+• Khans — At the beginning of combat on your turn, put two +1/+1 counters on target creature you control.\n\
+• Dragons — At the beginning of combat on each opponent's turn, tap target creature that player controls.";
+
+/// CR 614.12 + CR 115.1: with Dragons chosen, at the beginning of combat on
+/// P1's turn the Siege taps a creature P1 controls — P2's creature and P0's own
+/// are not legal targets.
+#[test]
+fn citadel_siege_dragons_taps_a_creature_of_the_active_opponent() {
+    let mut sc = GameScenario::new_n_player(3, 381);
+    sc.at_phase(Phase::PreCombatMain);
+    let siege = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Citadel Siege", CITADEL_SIEGE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mine = sc.add_creature(P0, "Meu", 2, 2).id();
+    let p1_creature = sc.add_creature(P1, "De P1", 2, 2).id();
+    // A second creature of P1 makes the target a real choice.
+    let p1_second = sc.add_creature(P1, "Outro de P1", 2, 2).id();
+    let p2_creature = sc.add_creature(P2, "De P2", 2, 2).id();
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest"; 3]);
+    }
+    let mut runner = sc.build();
+    cast(&mut runner, siege, Vec::new());
+    let mut legal = Vec::new();
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::NamedChoice { options, .. } => {
+                assert!(
+                    options.iter().any(|option| option == "Dragons"),
+                    "{options:?}"
+                );
+                Some(GameAction::ChooseOption {
+                    choice: "Dragons".to_string(),
+                })
+            }
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                legal = target_slots[0].legal_targets.clone();
+                Some(GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(p1_creature)),
+                })
+            }
+            _ => None,
+        },
+        |state| state.active_player == P1 && state.phase == Phase::PostCombatMain,
+    );
+    legal.sort_by_key(|target| format!("{target:?}"));
+    let mut expected = vec![TargetRef::Object(p1_creature), TargetRef::Object(p1_second)];
+    expected.sort_by_key(|target| format!("{target:?}"));
+    assert_eq!(legal, expected);
+    let state = runner.state();
+    assert!(state.objects[&p1_creature].tapped);
+    assert!(!state.objects[&p2_creature].tapped);
+    assert!(!state.objects[&mine].tapped);
+}
+
+// ---------------------------------------------------------------------------
 // Become the Pilot
 // ---------------------------------------------------------------------------
 
