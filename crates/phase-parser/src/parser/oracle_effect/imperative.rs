@@ -744,7 +744,7 @@ fn parse_manifest_a_number_equal_to(lower: &str) -> Option<QuantityExpr> {
     Some(QuantityExpr::Ref { qty })
 }
 
-fn parse_direct_manifest_clause<'a>(
+pub(super) fn parse_direct_manifest_clause<'a>(
     input: &'a str,
     ctx: &ParseContext,
 ) -> OracleResult<'a, (TargetFilter, QuantityExpr, Option<ControllerRef>)> {

@@ -1193,3 +1193,104 @@ fn oona_naming_red_makes_one_faerie() {
     let (runner, _) = activate_oona("Red");
     assert_eq!(faerie_rogues(&runner), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Thieving Amalgam
+// ---------------------------------------------------------------------------
+
+const THIEVING_AMALGAM: &str = "At the beginning of each opponent's upkeep, you manifest the top card of that player's library. (Put it onto the battlefield face down as a 2/2 creature. Turn it face up any time for its mana cost if it's a creature card.)\n\
+Whenever a creature you control but don't own dies, its owner loses 2 life and you gain 2 life.";
+
+/// CR 701.40a + CR 110.2a: on P1's upkeep the Amalgam's controller manifests
+/// the top card of P1's library under their own control; when that creature
+/// (controlled by P0, owned by P1) dies, P1 loses 2 life and P0 gains 2. P0's
+/// own creature dying changes nothing, and P2's library is untouched.
+#[test]
+fn thieving_amalgam_steals_from_the_upkeep_players_library() {
+    let mut sc = GameScenario::new_n_player(3, 141);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Thieving Amalgam", 6, 6, THIEVING_AMALGAM);
+    let own = sc.add_creature(P0, "Proprio", 1, 1).id();
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest", "Forest", "Forest", "Forest"]);
+    }
+    let stolen_card = sc.add_creature_to_library_top(P1, "Roubado", 3, 3).id();
+    let p2_top = sc.add_creature_to_library_top(P2, "Topo de P2", 3, 3).id();
+    let ruin_own = sc
+        .add_spell_to_hand_from_oracle(P0, "Ruina", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let ruin_stolen = sc
+        .add_spell_to_hand_from_oracle(P0, "Ruina Dois", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    let p0_library = runner.state().players[0].library.len();
+
+    drive_turns(&mut runner, &[], |state| {
+        state.active_player == P1 && state.phase == Phase::Draw
+    });
+    let state = runner.state();
+    let manifested = state.objects[&stolen_card].clone();
+    assert_eq!(
+        manifested.zone,
+        Zone::Battlefield,
+        "manifested from P1's library"
+    );
+    assert!(manifested.face_down);
+    assert_eq!(manifested.controller, P0);
+    assert_eq!(manifested.owner, P1);
+    assert_eq!(
+        state.players[0].library.len(),
+        p0_library,
+        "not P0's library"
+    );
+    assert_eq!(state.objects[&p2_top].zone, Zone::Library);
+
+    // Destroying P0's own creature: no drain.
+    let destroy = |runner: &mut GameRunner, spell: ObjectId, victim: ObjectId| {
+        let caster = runner.state().priority_player;
+        assert_eq!(caster, P0, "P0 holds priority to cast the instant");
+        cast_targeting(runner, spell, vec![TargetRef::Object(victim)]);
+        drive_turns(runner, &[], |state| state.stack.is_empty());
+    };
+    drive_turns(&mut runner, &[], |state| {
+        state.active_player == P1
+            && state.phase == Phase::PreCombatMain
+            && matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0)
+    });
+    destroy(&mut runner, ruin_own, own);
+    let life = |runner: &GameRunner| [0, 1, 2].map(|seat| runner.state().players[seat].life);
+    assert_eq!(life(&runner), [20, 20, 20], "P0 owns that creature");
+
+    drive_turns(
+        &mut runner,
+        &[],
+        |state| matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0),
+    );
+    destroy(&mut runner, ruin_stolen, stolen_card);
+    assert_eq!(runner.state().objects[&stolen_card].zone, Zone::Graveyard);
+    assert_eq!(life(&runner), [22, 18, 20]);
+}
+
+/// Casts `spell` from whatever zone it is in; when the cast asks for targets,
+/// answers with `targets`.
+fn cast_from_anywhere(runner: &mut GameRunner, spell: ObjectId, targets: Vec<TargetRef>) {
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) && !targets.is_empty()
+    {
+        act(runner, GameAction::SelectTargets { targets });
+    }
+}

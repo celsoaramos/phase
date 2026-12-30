@@ -8762,6 +8762,28 @@ fn find_in_chain<'a>(
         .and_then(|sub| find_in_chain(sub, pred))
 }
 
+/// CR 701.40a + CR 110.2a: "you manifest the top card of that player's library"
+/// manifests from the named player's library under your control.
+#[test]
+fn you_manifest_the_top_card_of_that_players_library() {
+    let r = parse(
+        "At the beginning of each opponent's upkeep, you manifest the top card of that player's library.",
+        "Thieving Amalgam",
+        &[],
+        &["Creature"],
+        &["Ninja"],
+    );
+    let execute = r.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the upkeep trigger");
+    assert!(
+        matches!(&*execute.effect, Effect::Manifest { .. }),
+        "{:?}",
+        execute.effect
+    );
+}
+
 /// CR 608.2d + CR 701.20a: "You choose from it a nonland card with mana value 3
 /// or less and a card with mana value 4 or greater" after a whole-hand reveal
 /// is one choice among the revealed cards, each chosen card filling a

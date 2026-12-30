@@ -45986,6 +45986,23 @@ fn lower_subject_predicate_ast_body(
                     return lower_subject_exile_objects(objects, &affected, &subject, ctx, &text);
                 }
             }
+            // CR 701.40a + CR 110.2a: "you manifest the top card of that
+            // player's library" (Thieving Amalgam) is the imperative manifest
+            // with an explicit "you" subject: the named library is read through
+            // the same clause grammar, and the card enters under your control.
+            if matches!(affected, TargetFilter::Controller) {
+                if let Ok((_, (target, count, enters_under))) =
+                    imperative::parse_direct_manifest_clause(pred_lower.trim(), ctx)
+                {
+                    return parsed_clause(Effect::Manifest {
+                        target,
+                        count,
+                        object_source: None,
+                        profile: None,
+                        enters_under,
+                    });
+                }
+            }
             // CR 701.40a + CR 608.2c: "<player> manifests the top [N] card(s) of
             // their library" — Reality Shift's "its controller manifests the top
             // card of their library" routes through this arm so the acting
