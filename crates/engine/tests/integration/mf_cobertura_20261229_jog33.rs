@@ -3398,6 +3398,51 @@ fn brenard_turns_a_dead_creature_into_a_food_golem_copy() {
 }
 
 // ---------------------------------------------------------------------------
+// The Master, Multiplied
+// ---------------------------------------------------------------------------
+
+const THE_MASTER_MULTIPLIED: &str = "Myriad\n\
+The \"legend rule\" doesn't apply to creature tokens you control.\n\
+Triggered abilities you control can't cause you to sacrifice or exile creature tokens you control.";
+
+/// CR 702.116a + CR 704.5j: attacking P1 makes a token copy of the Master
+/// attacking P2; the legend rule leaves both legendary Masters in play, and the
+/// myriad token is not exiled at end of combat because the exile comes from a
+/// triggered ability P0 controls.
+#[test]
+fn the_master_multiplied_keeps_its_legendary_myriad_tokens() {
+    let mut sc = GameScenario::new_n_player(3, 811);
+    sc.at_phase(Phase::PreCombatMain);
+    let master = sc
+        .add_creature_from_oracle(P0, "The Master, Multiplied", 4, 3, THE_MASTER_MULTIPLIED)
+        .as_legendary()
+        .id();
+    let mut runner = sc.build();
+    drive(
+        &mut runner,
+        &[(master, AttackTarget::Player(P1))],
+        // CR 702.116a: "you may create" — P0 takes the myriad copy.
+        |_, waiting| match waiting {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            _ => None,
+        },
+        |state| state.phase == Phase::PostCombatMain && stack_empty(state),
+    );
+    let state = runner.state();
+    let masters: Vec<ObjectId> = state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| state.objects[id].name == "The Master, Multiplied")
+        .collect();
+    assert_eq!(masters.len(), 2, "the myriad token stays: {masters:?}");
+    assert_eq!(state.players[1].life, 16, "the Master hits P1");
+    assert_eq!(state.players[2].life, 16, "its myriad token hits P2");
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
