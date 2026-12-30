@@ -453,10 +453,15 @@ pub(crate) fn apply_instead_swap(
     // targets that are legal only for the broad override, so emptiness is not a
     // sound proxy for whether to adopt the override list. Context refs have no
     // independently declared target and must retain the parent's target list.
+    // CR 115.1 + CR 601.2c: a mass effect scoped to "target player" (kicked
+    // Waste Management's "instead exile target player's graveyard") hides its
+    // population from `target_filter()` but still declares the companion player
+    // slot, the same predicate the slot builder reads.
     if sub
         .effect
         .target_filter()
         .is_some_and(|filter| !filter.is_context_ref())
+        || ability_needs_companion_target_player_slot(sub)
     {
         overridden.mirror_targets_from(sub);
     }

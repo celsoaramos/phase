@@ -1299,3 +1299,128 @@ fn frying_pan_powers() -> (i32, i32) {
 fn frying_pan_pumps_by_the_life_gained_in_each_event() {
     assert_eq!(frying_pan_powers(), (2 + 2 + 3, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Waste Management
+// ---------------------------------------------------------------------------
+
+const WASTE_MANAGEMENT: &str = "Kicker {3}{B} (You may pay an additional {3}{B} as you cast this spell.)\nExile up to two target cards from a single graveyard. If this spell was kicked, instead exile target player's graveyard. Create a 2/2 black Rogue creature token for each creature card exiled this way.";
+
+struct WasteBoard {
+    runner: GameRunner,
+    /// P1's graveyard: a creature card and a land card.
+    p1_cards: Vec<ObjectId>,
+    /// P2's graveyard: two creature cards.
+    p2_cards: Vec<ObjectId>,
+}
+
+/// Three players. P0 casts Waste Management, kicked or not, choosing the two
+/// cards in P1's graveyard as the "up to two target cards" and P2 as the
+/// "target player" when that target is asked for.
+fn waste_management(kicked: bool) -> WasteBoard {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_mana_pool(
+        P0,
+        (0..7)
+            .map(|_| ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Waste Management", true, WASTE_MANAGEMENT)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    let p1_cards = vec![
+        scenario
+            .add_creature_to_graveyard(P1, "P1 Dead Bear", 2, 2)
+            .id(),
+        scenario.add_land_to_graveyard(P1, "P1 Dead Land").id(),
+    ];
+    let p2_cards = vec![
+        scenario
+            .add_creature_to_graveyard(P2, "P2 Dead Bear", 2, 2)
+            .id(),
+        scenario
+            .add_creature_to_graveyard(P2, "P2 Dead Elk", 3, 3)
+            .id(),
+    ];
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Waste Management");
+    let mut object_targets = p1_cards.clone().into_iter();
+    for _ in 0..24 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: if kicked { 0 } else { 1 },
+            },
+            WaitingFor::TargetSelection { selection, .. } => {
+                let legal = &selection.current_legal_targets;
+                let target = if legal.contains(&TargetRef::Player(P2)) {
+                    Some(TargetRef::Player(P2))
+                } else {
+                    object_targets
+                        .next()
+                        .map(TargetRef::Object)
+                        .filter(|t| legal.contains(t))
+                };
+                GameAction::ChooseTarget { target }
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                GameAction::PassPriority
+            }
+            _ => break,
+        };
+        runner.act(action).expect("answer Waste Management prompt");
+    }
+    assert!(
+        runner.state().stack.is_empty(),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    WasteBoard {
+        runner,
+        p1_cards,
+        p2_cards,
+    }
+}
+
+fn rogue_tokens(runner: &GameRunner) -> usize {
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.controller == P0 && o.name == "Rogue")
+        .count()
+}
+
+/// CR 608.2c: unkicked, the two targeted cards are exiled and one Rogue is
+/// created for the creature card among them; P2's graveyard is untouched.
+#[test]
+fn waste_management_unkicked_exiles_the_targets_and_makes_rogues() {
+    let board = waste_management(false);
+    let zone = |id: &ObjectId| board.runner.state().objects[id].zone;
+    assert!(board.p1_cards.iter().all(|id| zone(id) == Zone::Exile));
+    assert!(board.p2_cards.iter().all(|id| zone(id) == Zone::Graveyard));
+    assert_eq!(rogue_tokens(&board.runner), 1);
+}
+
+/// CR 608.2c + CR 702.33d: kicked, the target player's graveyard is exiled
+/// INSTEAD of the two target cards; one Rogue per creature card exiled (two).
+#[test]
+fn waste_management_kicked_exiles_only_the_target_players_graveyard() {
+    let board = waste_management(true);
+    let zone = |id: &ObjectId| board.runner.state().objects[id].zone;
+    assert!(board.p2_cards.iter().all(|id| zone(id) == Zone::Exile));
+    assert!(board.p1_cards.iter().all(|id| zone(id) == Zone::Graveyard));
+    assert_eq!(rogue_tokens(&board.runner), 2);
+}
