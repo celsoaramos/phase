@@ -35231,6 +35231,70 @@ fn reject_qualified_player_scope(after_player_tag: &str) -> Option<()> {
     Some(())
 }
 
+/// CR 207.2c: the relation that picks a fan-out population relative to the
+/// chosen target, after "each other " — "<noun> that shares a color with it"
+/// (Radiance), "<noun> that shares a creature type with it" (Killer), or
+/// "<noun> with the same name as that <type>" (Homing Lightning). `None` is
+/// the same-name relation. The noun is consumed but not returned: the fan-out
+/// reuses the chosen target's own typed filter ([`fanout_population`]).
+pub(super) fn parse_fanout_relation(i: &str) -> OracleResult<'_, Option<SharedQuality>> {
+    alt((
+        value(
+            Some(SharedQuality::Color),
+            (
+                take_until::<_, _, OracleError<'_>>(" that shares a color with it"),
+                tag(" that shares a color with it"),
+            ),
+        ),
+        // CR 205.3m: "each other creature that shares a creature type with
+        // it" (Killer) fans out over the target's creature types.
+        value(
+            Some(SharedQuality::CreatureType),
+            (
+                take_until(" that shares a creature type with it"),
+                tag(" that shares a creature type with it"),
+            ),
+        ),
+        value(
+            None,
+            (
+                take_until(" with the same name as that "),
+                tag(" with the same name as that "),
+                alt((
+                    tag("creature"),
+                    tag("permanent"),
+                    tag("artifact"),
+                    tag("enchantment"),
+                    tag("planeswalker"),
+                )),
+            ),
+        ),
+    ))
+    .parse(i)
+}
+
+/// CR 608.2c: the fan-out population for [`parse_fanout_relation`] — objects
+/// of the chosen target's own type that share the named quality with it (or
+/// share its name, CR 201.2), excluding the chosen target itself.
+pub(super) fn fanout_population(
+    target_typed: &TypedFilter,
+    shared: Option<SharedQuality>,
+) -> TypedFilter {
+    let mut fanout = target_typed.clone();
+    fanout.properties.push(match shared {
+        None => FilterProp::SameNameAsParentTarget,
+        Some(quality) => FilterProp::SharesQuality {
+            quality,
+            reference: Some(Box::new(TargetFilter::ParentTarget)),
+            relation: SharedQualityRelation::Shares,
+        },
+    });
+    fanout.properties.push(FilterProp::DistinctFrom {
+        reference: Box::new(TargetFilter::ParentTarget),
+    });
+    fanout
+}
+
 /// CR 120.2b + CR 608.2c: Multi-target damage split (Cone of Flame, Banshee,
 /// Serpentine Spike, Spinal Embrace class). One source emits N independent
 /// `DealDamage` events whose amounts and targets vary. Segments are separated
@@ -35309,42 +35373,7 @@ fn try_parse_radiance_color_fanout_damage_inner(
     let matched = nom_on_lower(remainder.trim(), &rem_lower, |i| {
         let (i, _) = opt(tag::<_, _, OracleError<'_>>(",")).parse(i)?;
         let (i, _) = tag("and each other ").parse(i.trim_start())?;
-        // Consume the fan-out noun (must be a type word — creature/enchantment/…)
-        // then the fixed tail. The noun value is not needed: the fan-out reuses
-        // the primary target's typed filter.
-        alt((
-            value(
-                Some(SharedQuality::Color),
-                (
-                    take_until::<_, _, OracleError<'_>>(" that shares a color with it"),
-                    tag(" that shares a color with it"),
-                ),
-            ),
-            // CR 205.3m: "each other creature that shares a creature type with
-            // it" (Killer) fans out over the target's creature types.
-            value(
-                Some(SharedQuality::CreatureType),
-                (
-                    take_until(" that shares a creature type with it"),
-                    tag(" that shares a creature type with it"),
-                ),
-            ),
-            value(
-                None,
-                (
-                    take_until(" with the same name as that "),
-                    tag(" with the same name as that "),
-                    alt((
-                        tag("creature"),
-                        tag("permanent"),
-                        tag("artifact"),
-                        tag("enchantment"),
-                        tag("planeswalker"),
-                    )),
-                ),
-            ),
-        ))
-        .parse(i)
+        parse_fanout_relation(i)
     })
     .filter(|(_, rest)| rest.trim().is_empty())
     .map(|(shared, _)| shared);
@@ -35353,18 +35382,7 @@ fn try_parse_radiance_color_fanout_damage_inner(
     // Build the fan-out filter: same object type as the target, restricted to
     // the objects sharing the named quality with the target (or same-named
     // objects), excluding the target itself.
-    let mut fanout = target_typed.clone();
-    fanout.properties.push(match shared {
-        None => FilterProp::SameNameAsParentTarget,
-        Some(quality) => FilterProp::SharesQuality {
-            quality,
-            reference: Some(Box::new(TargetFilter::ParentTarget)),
-            relation: SharedQualityRelation::Shares,
-        },
-    });
-    fanout.properties.push(FilterProp::DistinctFrom {
-        reference: Box::new(TargetFilter::ParentTarget),
-    });
+    let fanout = fanout_population(target_typed, shared);
 
     // CR 608.2c: the target and the fan-out are dealt damage by ONE
     // instruction, so they are one simultaneous `DamageAll` over "the target or
@@ -62314,13 +62332,18 @@ pub(super) fn inject_chosen_color_choice_grant(
         }
     }
 
-    let child_under_color_choice = matches!(
-        &*def.effect,
-        Effect::Choose {
-            choice_type: ChoiceType::Color { .. },
-            ..
-        }
-    );
+    // CR 608.2c: a colour choice made earlier in this chain stands for every
+    // later node of it ("Choose a color. Target creature and each other creature
+    // that shares a color with it gain protection from the chosen color" — the
+    // population grant rides below the target's grant and reads the same choice).
+    let child_under_color_choice = parent_is_color_choice
+        || matches!(
+            &*def.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::Color { .. },
+                ..
+            }
+        );
     if let Some(sub) = def.sub_ability.as_mut() {
         inject_chosen_color_choice_grant(sub, child_under_color_choice, injected, chooser);
     }

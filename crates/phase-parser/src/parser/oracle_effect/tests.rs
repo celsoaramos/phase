@@ -121129,7 +121129,9 @@ fn incite_hysteria_grant_has_characteristic_origin() {
         &[],
     );
     let grants = parsed_static_grants(&parsed);
-    assert_eq!(grants.len(), 1);
+    // CR 207.2c + CR 611.2c: one grant for the target, one for every other
+    // creature sharing a color with it.
+    assert_eq!(grants.len(), 2);
     for (_, definition) in grants {
         assert!(matches!(definition.mode, StaticMode::CantBlock));
         assert_eq!(definition.origin, DefinitionOrigin::Characteristic);

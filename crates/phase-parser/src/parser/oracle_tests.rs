@@ -4685,6 +4685,89 @@ fn bile_blight_target_and_same_name_creatures_emit_pump_plus_pumpall() {
     assert_eq!(sub.duration, None);
 }
 
+/// CR 207.2c + CR 611.2c: Radiance fan-out of a continuous predicate. The
+/// target takes the predicate (Surge of Zeal's haste, Incite Hysteria's quoted
+/// ability, Wojek Siren's +1/+1) and a chained sub-ability gives the same
+/// predicate to every other creature sharing a color with it. Control: a plain
+/// "and each creature you control" conjunct is not this recognizer's shape.
+#[test]
+fn radiance_continuous_fanout_reaches_every_creature_sharing_a_color() {
+    use crate::types::ability::SharedQuality;
+
+    let population = |filter: &TargetFilter| {
+        matches!(filter, TargetFilter::Typed(tf)
+            if tf.properties.iter().any(|p| matches!(p, FilterProp::SharesQuality {
+                quality: SharedQuality::Color,
+                reference: Some(reference),
+                ..
+            } if matches!(**reference, TargetFilter::ParentTarget)))
+            && tf.properties.iter().any(|p| matches!(p, FilterProp::DistinctFrom { .. })))
+    };
+
+    for text in [
+        "Target creature and each other creature that shares a color with it gain haste until end of turn.",
+        "Until end of turn, target creature and each other creature that shares a color with it gain \"This creature can't block.\"",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::GenericEffect {
+            static_abilities,
+            target: Some(TargetFilter::Typed(_)),
+            ..
+        } = &*def.effect
+        else {
+            panic!("expected a targeted GenericEffect for {text:?}, got {:?}", def.effect);
+        };
+        assert_eq!(static_abilities[0].affected, Some(TargetFilter::ParentTarget));
+        let sub = def.sub_ability.as_deref().expect("fan-out sub-ability");
+        let Effect::GenericEffect {
+            static_abilities: population_statics,
+            target: None,
+            ..
+        } = &*sub.effect
+        else {
+            panic!("expected an untargeted GenericEffect, got {:?}", sub.effect);
+        };
+        assert!(
+            population_statics[0].affected.as_ref().is_some_and(population),
+            "{:?}",
+            population_statics[0].affected
+        );
+        assert_eq!(
+            static_abilities[0].modifications,
+            population_statics[0].modifications
+        );
+    }
+
+    let siren = parse_effect_chain(
+        "Target creature and each other creature that shares a color with it get +1/+1 until end of turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*siren.effect, Effect::Pump { .. }),
+        "{:?}",
+        siren.effect
+    );
+    let sub = siren.sub_ability.as_deref().expect("fan-out PumpAll");
+    assert!(
+        matches!(&*sub.effect, Effect::PumpAll { target, .. } if population(target)),
+        "{:?}",
+        sub.effect
+    );
+
+    let control = parse_effect_chain(
+        "Target creature and each creature you control gain haste until end of turn.",
+        AbilityKind::Spell,
+    );
+    if let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*control.effect
+    {
+        assert!(!static_abilities
+            .iter()
+            .any(|s| s.affected.as_ref().is_some_and(population)));
+    }
+}
+
 /// Class coverage: the +N/+N sibling (Echoing Courage) takes the same recognizer,
 /// proving it is sign-agnostic and not a Bile-Blight one-off.
 #[test]

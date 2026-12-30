@@ -408,6 +408,14 @@ pub(super) fn try_parse_subject_predicate_ast(
         return Some(clause);
     }
 
+    // CR 207.2c + CR 611.2c: "target creature and each other creature that
+    // shares a color with it gain haste until end of turn" (Radiance). The
+    // generic continuous clause would keep only the chosen target and drop the
+    // fan-out population.
+    if let Some(ast) = try_parse_target_and_fanout_continuous_clause(text, ctx) {
+        return Some(ast);
+    }
+
     if let Some(clause) = try_parse_subject_additive_type_clause(text, ctx) {
         return Some(clause);
     }
@@ -2642,6 +2650,96 @@ fn try_parse_target_and_same_name_pump_clause(
             sub_ability: Some(Box::new(mass_def)),
             // CR 608.2c: "get -N/-M" is not an "is/has" statement.
             onset: ContinuousEffectOnset::WhenFollowed,
+        }),
+    })
+}
+
+/// CR 207.2c + CR 608.2c + CR 611.2c: "target `<X>` and each other `<X>` that
+/// shares a color with it `<continuous predicate>`" — Surge of Zeal ("gain
+/// haste until end of turn"), Bathe in Light ("gain protection from the chosen
+/// color"), Incite Hysteria ("gain \"This creature can't block.\""), Wojek
+/// Siren ("get +1/+1 until end of turn"). One instruction names two audiences:
+/// the announced target (CR 115.1) takes the predicate as the primary effect,
+/// and the population picked relative to it ([`super::parse_fanout_relation`],
+/// shared with the Radiance damage fan-out) takes the same predicate as a
+/// chained sub-ability. The population excludes the target itself, so a P/T
+/// change is not applied to it twice (CR 611.2a).
+fn try_parse_target_and_fanout_continuous_clause(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ClauseAst> {
+    let verb_start = find_predicate_start(text)?;
+    let subject = text[..verb_start].trim();
+    let predicate = text[verb_start..].trim();
+    let subject_lower = subject.to_lowercase();
+    let (primary_tp, secondary_tp) =
+        TextPair::new(subject, &subject_lower).split_around(" and ")?;
+    let (rest, relation) = preceded(
+        tag::<_, _, OracleError<'_>>("each other "),
+        super::parse_fanout_relation,
+    )
+    .parse(secondary_tp.lower.trim())
+    .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+
+    let mut tentative = ctx.clone();
+    let primary = parse_subject_application_for(
+        primary_tp.original.trim(),
+        &mut tentative,
+        AnaphorConsumer::AffectedObject,
+    )?;
+    let Some(TargetFilter::Typed(target_typed)) = primary.target.as_ref() else {
+        return None;
+    };
+    if primary.multi_target.is_some() || primary.is_optional {
+        return None;
+    }
+    let population = super::fanout_population(target_typed, relation);
+
+    let primary_clause = build_continuous_clause(primary.clone(), predicate, &tentative, false)?;
+    let secondary_application = SubjectApplication {
+        affected: TargetFilter::Typed(population),
+        target: None,
+        multi_target: None,
+        inherits_parent: false,
+        is_optional: false,
+        player_anaphor: None,
+    };
+    let secondary_clause =
+        build_continuous_clause(secondary_application, predicate, &tentative, false)?;
+    if primary_clause.sub_ability.is_some() || secondary_clause.sub_ability.is_some() {
+        return None;
+    }
+    // CR 608.2c: the population rides as a chained sub-ability. At resolution
+    // its `SharesQuality`/`DistinctFrom` references read the chain's chosen
+    // target, and the population is fixed then (CR 611.2c).
+    let (secondary_def, history) =
+        super::ability_definition_from_clause(AbilityKind::Spell, secondary_clause);
+    if !history.is_empty() {
+        return None;
+    }
+    // CR 611.2a: the link keeps the window its own clause parsed, verbatim
+    // (#7962); a windowless link takes the resolver's end-of-turn fallback, as
+    // the same-name recognizer's mass link does.
+    let sub_ability = Some(Box::new(secondary_def));
+    *ctx = tentative;
+
+    Some(ClauseAst::SubjectPredicate {
+        subject: Box::new(SubjectPhraseAst {
+            affected: Some(primary.affected),
+            target: primary.target,
+            multi_target: None,
+            inherits_parent: primary.inherits_parent,
+            is_optional: primary.is_optional,
+            player_anaphor: primary.player_anaphor,
+        }),
+        predicate: Box::new(PredicateAst::Continuous {
+            effect: primary_clause.effect,
+            duration: primary_clause.duration,
+            sub_ability,
+            onset: primary_clause.entry_onset,
         }),
     })
 }

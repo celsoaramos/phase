@@ -11,9 +11,10 @@ use engine::types::card_type::CoreType;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::statics::StaticMode;
 
 const P2: PlayerId = PlayerId(2);
 
@@ -470,4 +471,181 @@ fn kicked_molten_disaster_has_split_second() {
 #[test]
 fn unkicked_molten_disaster_can_be_responded_to() {
     assert!(respond_to_molten_disaster(false));
+}
+
+// ---------------------------------------------------------------------------
+// Radiance continuous fan-out (Surge of Zeal, Wojek Siren, Bathe in Light)
+// ---------------------------------------------------------------------------
+
+const SURGE_OF_ZEAL: &str = "Radiance — Target creature and each other creature that shares a color with it gain haste until end of turn.";
+const WOJEK_SIREN: &str = "Radiance — Target creature and each other creature that shares a color with it get +1/+1 until end of turn.";
+const BATHE_IN_LIGHT: &str = "Radiance — Choose a color. Target creature and each other creature that shares a color with it gain protection from the chosen color until end of turn.";
+
+/// Three players' creatures: P0's red target and red kin, P1's red-blue rival
+/// (shares red), P0's green creature and P2's green creature.
+struct RadianceBoard {
+    runner: GameRunner,
+    spell: ObjectId,
+    red_target: ObjectId,
+    red_kin: ObjectId,
+    red_blue_rival: ObjectId,
+    green_mine: ObjectId,
+    green_far: ObjectId,
+    black_source: ObjectId,
+}
+
+fn radiance_board(name: &str, oracle: &str) -> RadianceBoard {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let red_target = scenario
+        .add_creature(P0, "Red Target", 2, 2)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let red_kin = scenario
+        .add_creature(P0, "Red Kin", 2, 2)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let red_blue_rival = scenario
+        .add_creature(P1, "Red-Blue Rival", 2, 2)
+        .with_color(vec![ManaColor::Red, ManaColor::Blue])
+        .id();
+    let green_mine = scenario
+        .add_creature(P0, "Green Mine", 2, 2)
+        .with_color(vec![ManaColor::Green])
+        .id();
+    let green_far = scenario
+        .add_creature(P2, "Green Far", 2, 2)
+        .with_color(vec![ManaColor::Green])
+        .id();
+    let black_source = scenario
+        .add_creature(P2, "Black Source", 1, 1)
+        .with_color(vec![ManaColor::Black])
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, name, true, "")
+        .from_oracle_text_with_keywords(&[], oracle)
+        .id();
+    RadianceBoard {
+        runner: scenario.build(),
+        spell,
+        red_target,
+        red_kin,
+        red_blue_rival,
+        green_mine,
+        green_far,
+        black_source,
+    }
+}
+
+fn has(runner: &GameRunner, id: ObjectId, keyword: &Keyword) -> bool {
+    engine::game::keywords::has_keyword(&runner.state().objects[&id], keyword)
+}
+
+/// CR 207.2c + CR 611.2c: the target and every other creature sharing a color
+/// with it — whoever controls it — gain haste; creatures of other colors don't.
+#[test]
+fn surge_of_zeal_hastes_the_target_and_every_creature_sharing_its_color() {
+    let mut board = radiance_board("Surge of Zeal", SURGE_OF_ZEAL);
+    board
+        .runner
+        .cast(board.spell)
+        .target_object(board.red_target)
+        .resolve();
+    let r = &board.runner;
+    assert!(has(r, board.red_target, &Keyword::Haste));
+    assert!(has(r, board.red_kin, &Keyword::Haste));
+    assert!(has(r, board.red_blue_rival, &Keyword::Haste));
+    assert!(!has(r, board.green_mine, &Keyword::Haste));
+    assert!(!has(r, board.green_far, &Keyword::Haste));
+}
+
+/// Control: aimed at a green creature, only the green creatures gain haste.
+#[test]
+fn surge_of_zeal_aimed_at_green_leaves_the_red_creatures_alone() {
+    let mut board = radiance_board("Surge of Zeal", SURGE_OF_ZEAL);
+    board
+        .runner
+        .cast(board.spell)
+        .target_object(board.green_mine)
+        .resolve();
+    let r = &board.runner;
+    assert!(has(r, board.green_mine, &Keyword::Haste));
+    assert!(has(r, board.green_far, &Keyword::Haste));
+    assert!(!has(r, board.red_target, &Keyword::Haste));
+    assert!(!has(r, board.red_kin, &Keyword::Haste));
+    assert!(!has(r, board.red_blue_rival, &Keyword::Haste));
+}
+
+/// CR 611.2a: each creature gets +1/+1 once — the target is not pumped a second
+/// time by the fan-out — and a creature of another color is unchanged.
+#[test]
+fn wojek_siren_pumps_the_target_once_and_its_color_sharers() {
+    let mut board = radiance_board("Wojek Siren", WOJEK_SIREN);
+    board
+        .runner
+        .cast(board.spell)
+        .target_object(board.red_target)
+        .resolve();
+    let pt = |id: ObjectId| {
+        let obj = &board.runner.state().objects[&id];
+        (obj.power, obj.toughness)
+    };
+    assert_eq!(pt(board.red_target), (Some(3), Some(3)));
+    assert_eq!(pt(board.red_kin), (Some(3), Some(3)));
+    assert_eq!(pt(board.red_blue_rival), (Some(3), Some(3)));
+    assert_eq!(pt(board.green_mine), (Some(2), Some(2)));
+    assert_eq!(pt(board.green_far), (Some(2), Some(2)));
+}
+
+/// CR 702.16b: one color choice protects the target and every creature
+/// sharing a color with it from that color; a green creature stays exposed.
+#[test]
+fn bathe_in_light_protects_the_target_and_its_color_sharers_from_the_chosen_color() {
+    let mut board = radiance_board("Bathe in Light", BATHE_IN_LIGHT);
+    board
+        .runner
+        .cast(board.spell)
+        .target_object(board.red_target)
+        .choose_option("Black")
+        .resolve();
+    let r = &board.runner;
+    let source = &r.state().objects[&board.black_source];
+    let protected = |id: ObjectId| {
+        engine::game::keywords::protection_prevents_from(r.state(), &r.state().objects[&id], source)
+    };
+    assert!(
+        protected(board.red_target),
+        "{:?}",
+        r.state().objects[&board.red_target].keywords
+    );
+    assert!(protected(board.red_kin));
+    assert!(protected(board.red_blue_rival));
+    assert!(!protected(board.green_mine));
+    assert!(!protected(board.green_far));
+}
+
+const INCITE_HYSTERIA: &str = "Radiance — Until end of turn, target creature and each other creature that shares a color with it gain \"This creature can't block.\"";
+
+/// CR 611.2c: the quoted "can't block" ability reaches the target and every
+/// creature sharing a color with it, and no creature of another color.
+#[test]
+fn incite_hysteria_stops_the_target_and_its_color_sharers_from_blocking() {
+    let mut board = radiance_board("Incite Hysteria", INCITE_HYSTERIA);
+    board
+        .runner
+        .cast(board.spell)
+        .target_object(board.red_target)
+        .resolve();
+    let r = &board.runner;
+    let cant_block = |id: ObjectId| {
+        r.state().objects[&id]
+            .static_definitions
+            .iter_all()
+            .any(|def| def.mode == StaticMode::CantBlock)
+    };
+    assert!(cant_block(board.red_target));
+    assert!(cant_block(board.red_kin));
+    assert!(cant_block(board.red_blue_rival));
+    assert!(!cant_block(board.green_mine));
+    assert!(!cant_block(board.green_far));
 }
