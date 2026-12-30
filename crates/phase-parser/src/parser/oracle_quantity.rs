@@ -10317,6 +10317,22 @@ mod tests {
         );
     }
 
+    /// CR 603.2 + CR 119.3: a windowless "the amount of life you gained" names
+    /// the triggering life gain; "… this turn" stays the turn's total.
+    #[test]
+    fn amount_of_life_you_gained_without_window_is_the_event_amount() {
+        assert_eq!(
+            parse_quantity_ref("the amount of life you gained"),
+            Some(QuantityRef::EventContextAmount)
+        );
+        assert_eq!(
+            parse_quantity_ref("the amount of life you gained this turn"),
+            Some(QuantityRef::LifeGainedThisTurn {
+                player: PlayerScope::Controller
+            })
+        );
+    }
+
     #[test]
     fn parse_quantity_ref_life_lost() {
         assert_eq!(

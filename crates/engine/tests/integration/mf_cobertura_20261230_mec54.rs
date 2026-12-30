@@ -1247,3 +1247,55 @@ fn enclave_gives_twice_as_many_rad_counters_as_attackers() {
 fn enclave_ignores_attacks_on_another_player() {
     assert_eq!(enclave_rad_after_attack(P2), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Field-Tested Frying Pan
+// ---------------------------------------------------------------------------
+
+const FRYING_PAN: &str = "When this Equipment enters, create a Food token, then create a 1/1 white Halfling creature token and attach this Equipment to it.\nEquipped creature has \"Whenever you gain life, this creature gets +X/+X until end of turn, where X is the amount of life you gained.\"\nEquip {2}";
+
+/// Three players. P0's 2/2 carries Field-Tested Frying Pan beside a bare 2/2;
+/// P0 casts "You gain 2 life." then "You gain 3 life.". Returns the two
+/// creatures' power afterwards.
+fn frying_pan_powers() -> (i32, i32) {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let pan = scenario
+        .add_artifact_from_oracle(P0, "Field-Tested Frying Pan", FRYING_PAN)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let equipped = scenario.add_creature(P0, "Pan Bearer", 2, 2).id();
+    let bare = scenario.add_creature(P0, "Bare Bear", 2, 2).id();
+    scenario.add_creature(P2, "Far Bear", 2, 2);
+    let small = scenario
+        .add_spell_to_hand_from_oracle(P0, "Small Gain", false, "You gain 2 life.")
+        .id();
+    let big = scenario
+        .add_spell_to_hand_from_oracle(P0, "Big Gain", false, "You gain 3 life.")
+        .id();
+    let mut runner = scenario.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), pan, equipped);
+    engine::game::layers::flush_layers(runner.state_mut());
+    for spell in [small, big] {
+        runner.cast(spell).resolve();
+        for _ in 0..8 {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner
+                .act(GameAction::PassPriority)
+                .expect("resolve trigger");
+        }
+    }
+    engine::game::layers::flush_layers(runner.state_mut());
+    let power = |id: ObjectId| runner.state().objects[&id].power.unwrap_or_default();
+    (power(equipped), power(bare))
+}
+
+/// CR 603.2 + CR 119.3: each life gain pumps the equipped creature by the life
+/// gained in THAT event (2, then 3), not by the turn's running total (2, then 5).
+/// Control: the unequipped creature is not pumped.
+#[test]
+fn frying_pan_pumps_by_the_life_gained_in_each_event() {
+    assert_eq!(frying_pan_powers(), (2 + 2 + 3, 2));
+}
