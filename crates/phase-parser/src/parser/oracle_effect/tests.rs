@@ -108199,7 +108199,7 @@ fn self_cost_modification_after_closed_quote_is_its_own_chunk() {
         );
     }
 
-    let anaphoric = chunk_texts(&format!("{grant} The token is goaded."));
+    let anaphoric = chunk_texts(&format!("{grant} It gains haste until end of turn."));
     assert_eq!(anaphoric.len(), 1, "{anaphoric:?}");
 }
 

@@ -1402,7 +1402,6 @@ face = [
   { key = "neriv, crackling vanguard", class = "wrong_duration", clauses = ["During any turn you attacked with a commander, you may play those cards."] },
   { key = "nessian game warden", class = "wrong_zone", clauses = ["Put the rest on the bottom of your library in any order."] },
   { key = "nethroi, apex of death", class = "dropped_qualifier", clauses = ["Whenever this creature mutates, return any number of target creature cards with total power 10 or less from your graveyard to the battlefield."] },
-  { key = "nettling nuisance", class = "missing_effect", clauses = ["The token is goaded for the rest of the game."] },
   { key = "nevermore", class = "dropped_qualifier", clauses = ["As this enchantment enters, choose a nonland card name."] },
   { key = "new argive", class = "dropped_qualifier", clauses = ["Whenever chaos ensues, reveal cards from the top of your library until you reveal a historic card.", "Put that card into your hand and the rest on the bottom of your library in a random order."] },
   { key = "new magic game plus", class = "missing_effect", clauses = ["then restart the game, except leave lands and Equipment on the battlefield and leave this card in exile."] },

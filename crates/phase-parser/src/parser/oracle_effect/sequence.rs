@@ -3600,10 +3600,9 @@ fn quote_closes_sentence_before_sequence(current: &str, remainder: &str) -> bool
     // remainder is swallowed into the token-creation clause: its "for each
     // invasion counter" is mis-read as the token COUNT and the "+1/+1 counter"
     // pump is dropped entirely. Split when the continuation begins with an
-    // imperative game-action verb; anaphoric-subject continuations ("It becomes
-    // a 2/2 …", "The token is goaded", "That creature gains …") begin with a
-    // pronoun/determiner, NOT a verb, and stay attached so the token-creation
-    // path handles them inline.
+    // imperative game-action verb; pronoun/demonstrative continuations ("It
+    // becomes a 2/2 …", "That creature gains …") begin with a pronoun or
+    // determiner, NOT a verb, and stay attached ("The token …" splits below).
     if starts_imperative_action_continuation(trimmed_lower.as_str()) {
         return true;
     }
@@ -3638,23 +3637,48 @@ fn quote_closes_sentence_before_sequence(current: &str, remainder: &str) -> bool
         return true;
     }
 
+    // CR 111.3 + CR 608.2c: a sentence whose subject names the created token
+    // ("The token is goaded for the rest of the game." — Nettling Nuisance;
+    // "The token gains haste until end of turn.") is the next instruction of
+    // the same ability, acting on the token the previous sentence created. It
+    // splits like the unquoted form ("… creature token. The token is goaded …"),
+    // whose "the token(s) …" chunk the followup-continuation parser binds to
+    // the last-created token; kept on the quote, the token-creation clause
+    // swallowed it and the instruction was lost.
+    if starts_created_token_subject(trimmed_lower.as_str()) {
+        return true;
+    }
+
     // CR 608.2c: read the whole text and apply the rules of English — a
     // granted-ability quote that ends a sentence can be followed by a fresh
     // causative "may have …" sentence directed at the affected object's
     // controller ("…life." That creature's controller may have this artifact
     // deal 1 damage to it." — Requiem Monolith). Split only on that narrow
-    // causative form; arbitrary capitalized continuations ("The token is
-    // goaded", "It becomes a 2/2 …") must stay attached to the quote.
+    // causative form; other capitalized continuations ("It becomes a 2/2 …")
+    // stay attached to the quote.
     nom_primitives::scan_at_word_boundaries(trimmed_lower.as_str(), |i| {
         tag::<_, _, OracleError<'_>>("may have ").parse(i)
     })
     .is_some()
 }
 
+/// CR 111.3 + CR 608.2c: true iff `remainder_lower` opens with "the token " or
+/// "the tokens " — a subject that names the token(s) the preceding sentence
+/// created.
+fn starts_created_token_subject(remainder_lower: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>("the token"),
+        opt(tag("s")),
+        tag(" "),
+    )
+        .parse(remainder_lower)
+        .is_ok()
+}
+
 /// True iff `remainder_lower` begins a fresh IMPERATIVE sibling sentence — a game-
 /// action verb such as "put "/"exile "/"create "/"tap " — as opposed to an
-/// anaphoric-subject continuation ("It becomes …", "The token is goaded", "That
-/// creature gains …") that the token-creation path keeps attached to the quote.
+/// anaphoric-subject continuation ("It becomes …", "That creature gains …")
+/// that the token-creation path keeps attached to the quote.
 ///
 /// Reuses the shared clause-starter verb table (`starts_clause_text_lower`) but
 /// first excludes the pronoun/determiner/subject starters it also recognizes for
@@ -3698,9 +3722,8 @@ fn starts_typed_group_continuous_continuation(remainder_lower: &str) -> bool {
 /// that `starts_clause_text_lower` recognizes as fresh instructions — "You gain
 /// …", "Each opponent …", "All creatures …" — are NOT token anaphors and must be
 /// allowed to split, so they are deliberately absent here (issue #5844 review).
-/// "The …" is likewise absent: it is not a `starts_clause_text_lower` starter, so
-/// "The token is goaded" already fails the authority check and stays attached
-/// without an explicit guard.
+/// "The …" is likewise absent: it is not a `starts_clause_text_lower` starter;
+/// "The token(s) …" splits through `starts_created_token_subject` instead.
 fn starts_anaphoric_subject(remainder_lower: &str) -> bool {
     alt((
         tag::<_, _, OracleError<'_>>("it "),
@@ -16545,14 +16568,70 @@ mod tests {
 
     #[test]
     fn quoted_grant_keeps_nonrecognized_capitalized_continuation() {
-        // CR 608.2c: a granted quote followed by a capitalized continuation that
-        // is NOT a "may have" causative sentence ("The token is goaded …",
-        // Nettling Nuisance-style) must stay a single chunk — the prior
-        // uppercase-letter fallback over-split these.
+        // CR 608.2c: a granted quote followed by a pronoun-led capitalized
+        // continuation that is NOT a "may have" causative sentence ("It
+        // becomes …") must stay a single chunk — the prior uppercase-letter
+        // fallback over-split these.
         let chunks = clause_texts(
-            "create a 1/1 red Goblin creature token with \"This creature attacks each combat if able.\" The token is goaded.",
+            "target land becomes a 3/3 creature with \"Whenever this creature attacks, you gain 1 life.\" It's still a land.",
         );
         assert_eq!(chunks.len(), 1, "unexpected split: {chunks:?}");
+    }
+
+    /// CR 111.3 + CR 608.2c: a sentence whose subject names the created token
+    /// ("The token is goaded …", Nettling Nuisance) is the next instruction:
+    /// it splits off the token's quoted ability, as it does after an unquoted
+    /// token, and the chain goads the last-created token for the stated
+    /// duration while the quoted static stays on the token.
+    #[test]
+    fn quoted_grant_splits_before_the_token_subject_sentence() {
+        use super::super::parse_effect_chain;
+        for (text, duration) in [
+            (
+                "that player creates a 4/2 red Pirate creature token with \"This token can't block.\" The token is goaded for the rest of the game.",
+                Duration::Permanent,
+            ),
+            (
+                "each opponent creates a 4/2 red Pirate creature token with \"This token can't block.\" The tokens are goaded for the rest of the game.",
+                Duration::Permanent,
+            ),
+        ] {
+            let chunks = clause_texts(text);
+            assert_eq!(chunks.len(), 2, "{chunks:?}");
+            let def = parse_effect_chain(text, AbilityKind::Spell);
+            let Effect::Token {
+                static_abilities, ..
+            } = &*def.effect
+            else {
+                panic!("token head: {def:#?}");
+            };
+            assert!(
+                static_abilities
+                    .iter()
+                    .any(|s| s.mode == crate::types::statics::StaticMode::CantBlock),
+                "{def:#?}"
+            );
+            let sub = def.sub_ability.as_deref().expect("goad rider");
+            let Effect::GenericEffect {
+                static_abilities,
+                duration: Some(d),
+                target: Some(TargetFilter::LastCreated),
+                ..
+            } = &*sub.effect
+            else {
+                panic!("goad on the token: {sub:#?}");
+            };
+            assert_eq!(*d, duration);
+            assert!(
+                static_abilities[0].modifications.iter().any(|m| matches!(
+                    m,
+                    ContinuousModification::AddStaticMode {
+                        mode: crate::types::statics::StaticMode::Goaded
+                    }
+                )),
+                "{sub:#?}"
+            );
+        }
     }
 
     #[test]

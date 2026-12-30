@@ -1667,3 +1667,151 @@ fn lightning_surge_with_threshold_deals_six_unpreventable_damage_instead() {
     assert_eq!(surge(7, false), 6);
     assert_eq!(surge(7, true), 6);
 }
+
+// ------------------------------------------------------------ Nettling Nuisance
+
+const NETTLING_NUISANCE: &str = "Flying\nWhenever one or more Faeries you control deal combat damage to a player, that player creates a 4/2 red Pirate creature token with \"This token can't block.\" The token is goaded for the rest of the game. (It attacks each combat if able and attacks a player other than you if able.)";
+
+/// Players who goad `id` through a registered effect, with that effect's
+/// duration.
+fn goads_on(
+    runner: &GameRunner,
+    id: ObjectId,
+) -> Vec<(PlayerId, engine::types::ability::Duration)> {
+    use engine::types::ability::TargetFilter;
+    use engine::types::statics::StaticMode;
+    runner
+        .state()
+        .transient_continuous_effects
+        .iter()
+        .filter(|tce| {
+            matches!(tce.affected, TargetFilter::SpecificObject { id: target } if target == id)
+                && tce.modifications.iter().any(|m| {
+                    matches!(
+                        m,
+                        ContinuousModification::AddStaticMode {
+                            mode: StaticMode::Goaded
+                        }
+                    )
+                })
+        })
+        .map(|tce| (tce.controller, tce.duration.clone()))
+        .collect()
+}
+
+/// P0 attacks P1 with Nettling Nuisance (a Faerie) or, as the control, with a
+/// plain 3/1. Returns the runner after the combat damage step's triggers have
+/// resolved, and the Pirate P1 got, if any.
+fn nettling_hits_p1(faerie: bool) -> (GameRunner, Option<ObjectId>) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::PreCombatMain);
+    let nettling = scenario
+        .add_creature_from_oracle(P0, "Nettling Nuisance", 3, 1, NETTLING_NUISANCE)
+        .with_subtypes(vec!["Faerie", "Rogue"])
+        .id();
+    let attacker = if faerie {
+        nettling
+    } else {
+        scenario.add_creature(P0, "Ogre", 3, 1).id()
+    };
+    for player in [P0, P1, P2] {
+        scenario.with_library_top(player, &["Card A", "Card B"]);
+    }
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&attacker)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("the attack is accepted");
+    for _ in 0..8 {
+        match runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+            }
+            _ => break,
+        }
+    }
+    runner.combat_damage();
+    runner.advance_until_stack_empty();
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    let pirate = runner
+        .state()
+        .objects
+        .values()
+        .find(|o| o.zone == Zone::Battlefield && o.name == "Pirate")
+        .map(|o| o.id);
+    (runner, pirate)
+}
+
+/// CR 701.15a + CR 701.15b + CR 111.3: the damaged player creates the 4/2
+/// Pirate, which can't block and is goaded by Nettling's controller for the
+/// rest of the game (not only until that player's next turn).
+#[test]
+fn nettling_nuisance_pirate_is_goaded_by_you_for_the_rest_of_the_game() {
+    use engine::types::ability::Duration;
+    let (runner, pirate) = nettling_hits_p1(true);
+    let pirate = pirate.expect("P1 creates the Pirate");
+    let obj = &runner.state().objects[&pirate];
+    assert_eq!(obj.controller, P1);
+    assert_eq!(
+        (obj.power, obj.toughness),
+        (Some(4), Some(2)),
+        "a 4/2 Pirate"
+    );
+    assert_eq!(goads_on(&runner, pirate), vec![(P0, Duration::Permanent)]);
+}
+
+/// CR 701.15b + CR 508.1d: on P1's turn the goaded Pirate must attack, and a
+/// player other than its goader P0 while P2 is there to attack.
+#[test]
+fn nettling_nuisance_pirate_must_attack_someone_other_than_you() {
+    use engine::game::combat::AttackTarget;
+    let (mut runner, pirate) = nettling_hits_p1(true);
+    let pirate = pirate.expect("P1 creates the Pirate");
+    give_turn(&mut runner, P1);
+    runner.state_mut().phase = Phase::PreCombatMain;
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&pirate)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { player: P1, .. }
+        ),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    let before = runner.state().clone();
+    let none = runner.declare_attackers(&[]);
+    assert!(none.is_err(), "the goaded Pirate must attack");
+    *runner.state_mut() = before.clone();
+    let at_goader = runner.declare_attackers(&[(pirate, AttackTarget::Player(P0))]);
+    assert!(
+        at_goader.is_err(),
+        "it must attack a player other than its goader"
+    );
+    *runner.state_mut() = before;
+    let r = runner.declare_attackers(&[(pirate, AttackTarget::Player(P2))]);
+    assert!(r.is_ok(), "{r:?} {:?}", runner.state().waiting_for);
+}
+
+/// Control: combat damage from a non-Faerie does not trigger Nettling.
+#[test]
+fn nettling_nuisance_ignores_damage_from_a_non_faerie() {
+    let (_, pirate) = nettling_hits_p1(false);
+    assert_eq!(pirate, None);
+}
