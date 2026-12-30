@@ -2588,6 +2588,118 @@ fn raven_familiar_keeps_one_of_the_top_three_and_bottoms_the_rest() {
 }
 
 // ---------------------------------------------------------------------------
+// Search for Azcanta
+// ---------------------------------------------------------------------------
+
+const SEARCH_FOR_AZCANTA: &str = "At the beginning of your upkeep, surveil 1. Then if you have seven or more cards in your graveyard, you may transform Search for Azcanta. (Look at the top card of your library. You may put that card into your graveyard.)";
+
+/// Plays Search for Azcanta's upkeep with `graveyard` cards already in the
+/// graveyard, surveiling the top card into it, and reports whether the
+/// transform was offered.
+/// CR 712.1: the back face, Azcanta, the Sunken Ruin — a legendary land. Only a
+/// double-faced card can transform (CR 701.27c).
+fn azcanta_back_face() -> engine::game::game_object::BackFaceData {
+    use engine::types::card_type::{CardType, CoreType, Supertype};
+    engine::game::game_object::BackFaceData {
+        is_swap_snapshot: false,
+        trigger_printed_origins: Vec::new(),
+        name: "Azcanta, the Sunken Ruin".to_string(),
+        power: None,
+        toughness: None,
+        loyalty: None,
+        printed_loyalty: None,
+        defense: None,
+        card_types: CardType {
+            supertypes: vec![Supertype::Legendary],
+            core_types: vec![CoreType::Land],
+            subtypes: vec![],
+        },
+        mana_cost: ManaCost::default(),
+        keywords: vec![],
+        abilities: vec![],
+        trigger_definitions: Default::default(),
+        replacement_definitions: Default::default(),
+        static_definitions: Default::default(),
+        color: vec![],
+        printed_ref: None,
+        modal: None,
+        additional_cost: None,
+        strive_cost: None,
+        casting_restrictions: vec![],
+        casting_options: vec![],
+        layout_kind: None,
+        parse_warnings: vec![],
+    }
+}
+
+fn azcanta_offers_transform(graveyard: usize, seed: u64) -> bool {
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::End);
+    let azcanta = sc
+        .add_enchantment_from_oracle(P0, "Search for Azcanta", SEARCH_FOR_AZCANTA)
+        .as_legendary()
+        .id();
+    for i in 0..graveyard {
+        sc.add_land_to_graveyard(P0, &format!("Cemiterio {i}"));
+    }
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest"; 3]);
+    }
+    let top = sc.add_land_to_library_top(P0, "Topo").id();
+    sc.add_land_to_library_top(P0, "Abaixo");
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&azcanta)
+        .unwrap()
+        .back_face = Some(azcanta_back_face());
+    // The second land was put on top last; keep "Topo" as the surveiled card.
+    {
+        let library = &mut runner.state_mut().players[0].library;
+        library.retain(|id| *id != top);
+        library.push_front(top);
+    }
+    let mut surveiled = Vec::new();
+    let mut offered = false;
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            // CR 701.25a: the answer is the keep-on-top set; keeping none puts
+            // the looked-at card into the graveyard.
+            WaitingFor::SurveilChoice { cards, .. } => {
+                surveiled = cards.clone();
+                Some(GameAction::SelectCards { cards: Vec::new() })
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                offered = true;
+                Some(GameAction::DecideOptionalEffect { accept: false })
+            }
+            _ => None,
+        },
+        |state| state.active_player == P0 && state.phase == Phase::PreCombatMain,
+    );
+    assert_eq!(surveiled, vec![top], "surveil 1 looks at the top card");
+    assert_eq!(runner.state().objects[&top].zone, Zone::Graveyard);
+    offered
+}
+
+/// CR 701.25a + CR 608.2c: with five cards in the graveyard, the surveiled card
+/// makes six, so the "seven or more" check fails and no transform is offered.
+#[test]
+fn search_for_azcanta_with_six_cards_offers_no_transform() {
+    assert!(!azcanta_offers_transform(5, 711));
+}
+
+/// CR 701.25a + CR 701.27a: with six in the graveyard, the surveiled card makes
+/// seven; the check is made after the surveil, so the transform is offered.
+#[test]
+fn search_for_azcanta_with_seven_cards_offers_the_transform() {
+    assert!(azcanta_offers_transform(6, 712));
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
