@@ -1335,3 +1335,71 @@ fn moldgraf_monstrosity_returns_two_random_creature_cards() {
     assert_eq!(state.objects[&land].zone, Zone::Graveyard);
     assert_eq!(state.objects[&theirs].zone, Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// Bane of Bala Ged
+// ---------------------------------------------------------------------------
+
+const BANE_OF_BALA_GED: &str =
+    "Whenever this creature attacks, defending player exiles two permanents they control.";
+
+/// CR 506.2 + CR 701.13a: the player Bane attacks exiles two permanents of
+/// their own choice; the other opponent is untouched. A player with a single
+/// permanent exiles it.
+#[test]
+fn bane_of_bala_ged_makes_the_defender_exile_two_permanents() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 181);
+    sc.at_phase(Phase::PreCombatMain);
+    let bane = sc
+        .add_creature_from_oracle(P0, "Bane of Bala Ged", 7, 5, BANE_OF_BALA_GED)
+        .id();
+    let p1: Vec<ObjectId> = vec![
+        sc.add_creature(P1, "Defensor", 2, 2).id(),
+        sc.add_basic_land(P1, ManaColor::Green),
+        sc.add_basic_land(P1, ManaColor::Blue),
+    ];
+    let p2_land = sc.add_basic_land(P2, ManaColor::Black);
+    let mut runner = sc.build();
+    let mut chooser = None;
+    let mut offered = Vec::new();
+    for _ in 0..60 {
+        let state = runner.state();
+        if state.phase == Phase::DeclareBlockers || state.phase == Phase::PostCombatMain {
+            break;
+        }
+        match state.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => act(
+                &mut runner,
+                GameAction::DeclareAttackers {
+                    attacks: vec![(bane, AttackTarget::Player(P1))],
+                    bands: Vec::new(),
+                },
+            ),
+            WaitingFor::EffectZoneChoice { player, cards, .. } => {
+                chooser = Some(player);
+                offered = cards.clone();
+                act(
+                    &mut runner,
+                    GameAction::SelectCards {
+                        cards: vec![p1[1], p1[2]],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert_eq!(chooser, Some(P1), "the defending player chooses");
+    let mut offered_sorted = offered.clone();
+    offered_sorted.sort();
+    let mut expected = p1.clone();
+    expected.sort();
+    assert_eq!(offered_sorted, expected, "only P1's permanents");
+    let state = runner.state();
+    assert_eq!(state.objects[&p1[0]].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&p1[1]].zone, Zone::Exile);
+    assert_eq!(state.objects[&p1[2]].zone, Zone::Exile);
+    assert_eq!(state.objects[&p2_land].zone, Zone::Battlefield);
+}

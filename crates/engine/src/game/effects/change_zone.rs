@@ -696,7 +696,13 @@ pub(crate) fn resolve_enters_under_player(
 /// Death's "exile two cards from your graveyard. If you can't, …" is a
 /// resolution cost (CR 118.12 + CR 118.3) whose "if you can't" rider reads the
 /// outcome, so it is not this class.
+///
+/// A player's resolution-time pick of permanents they control is the same
+/// instruction over the battlefield: "defending player exiles two permanents
+/// they control" with one permanent exiles that one (Bane of Bala Ged).
 fn hand_pick_takes_what_exists(ability: &ResolvedAbility) -> bool {
+    let picked_at_resolution =
+        matches!(ability.target_choice_timing, TargetChoiceTiming::Resolution);
     if !matches!(
         &ability.effect,
         Effect::ChangeZone {
@@ -704,7 +710,16 @@ fn hand_pick_takes_what_exists(ability: &ResolvedAbility) -> bool {
             destination: Zone::Exile,
             ..
         }
-    ) || ability.optional
+    ) && !(picked_at_resolution
+        && matches!(
+            &ability.effect,
+            Effect::ChangeZone {
+                origin: None | Some(Zone::Battlefield),
+                destination: Zone::Exile,
+                ..
+            }
+        ))
+        || ability.optional
         || ability.optional_for.is_some()
     {
         return false;
@@ -2578,8 +2593,19 @@ pub(super) fn resolve_with_arrivals(
         // offered here; X is fixed now, as the choice is made.
         state.zone_choice_selection_constraints =
             resolved_selection_budget(state, ability, &ability.target_constraints).into();
+        // CR 608.2d: the player the instruction names ("defending player
+        // exiles two permanents they control") makes the choice while the
+        // effect is applied; with no named player it is the controller of the
+        // filter's zone, as before.
+        let chooser = match &ability.effect {
+            Effect::ChangeZone {
+                actor: crate::types::ability::LibraryInstructionActor::Player { .. },
+                ..
+            } => performer,
+            _ => filter_controller,
+        };
         state.waiting_for = WaitingFor::EffectZoneChoice {
-            player: filter_controller,
+            player: chooser,
             cards: eligible,
             count: choice_count,
             min_count,

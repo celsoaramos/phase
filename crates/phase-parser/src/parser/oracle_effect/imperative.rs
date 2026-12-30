@@ -17581,6 +17581,30 @@ pub(super) fn parse_exile_ast(
         }
     }
 
+    // CR 107.1 + CR 608.2d + CR 701.13a: a counted exile of permanents a
+    // player controls ("defending player exiles two permanents they control",
+    // Bane of Bala Ged) is chosen on resolution by that player; the exact count
+    // rides the instruction so the choice asks for all of them. Only a
+    // battlefield phrase with a printed controller and nothing after it binds.
+    if let Some((count, target_text)) = parse_untargeted_count_prefix(rest_text, rest_lower) {
+        let (target, remainder) = parse_target_with_ctx(target_text, ctx);
+        let controlled_permanents = matches!(
+            &target,
+            TargetFilter::Typed(filter) if filter.controller.is_some()
+        ) && target
+            .extract_in_zone()
+            .is_none_or(|zone| zone == Zone::Battlefield);
+        if controlled_permanents && terminal_punctuation_only(remainder) {
+            return Some(ZoneCounterImperativeAst::Exile {
+                origin: None,
+                target,
+                all: false,
+                enter_with_counters: vec![],
+                multi_target: Some(MultiTargetSpec::exact(count)),
+            });
+        }
+    }
+
     // CR 107.1 + CR 402.3 + CR 608.2c: the count may follow the zone phrase —
     // "exile cards from their hand equal to the difference" (Isildur's Fateful
     // Strike). Same exact-count exile as the counted arm above.

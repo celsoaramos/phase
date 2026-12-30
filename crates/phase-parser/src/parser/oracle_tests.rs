@@ -8762,6 +8762,38 @@ fn find_in_chain<'a>(
         .and_then(|sub| find_in_chain(sub, pred))
 }
 
+/// CR 107.1 + CR 608.2d + CR 701.13a: "defending player exiles two permanents
+/// they control" is an untargeted pick of exactly two permanents.
+#[test]
+fn defending_player_exiles_a_counted_number_of_their_permanents() {
+    let r = parse(
+        "Whenever this creature attacks, defending player exiles two permanents they control.",
+        "Bane of Bala Ged",
+        &[],
+        &["Creature"],
+        &["Eldrazi"],
+    );
+    let execute = r.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the attack trigger");
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
+    assert_eq!(
+        execute.multi_target,
+        Some(MultiTargetSpec::exact(QuantityExpr::Fixed { value: 2 }))
+    );
+}
+
 /// CR 701.40a + CR 110.2a: "you manifest the top card of that player's library"
 /// manifests from the named player's library under your control.
 #[test]
