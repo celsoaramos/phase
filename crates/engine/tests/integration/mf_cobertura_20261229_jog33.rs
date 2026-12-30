@@ -3236,6 +3236,96 @@ fn urianger_exiles_then_casts_the_card_from_exile_cheaper_and_gains_life() {
 }
 
 // ---------------------------------------------------------------------------
+// Neriv, Crackling Vanguard
+// ---------------------------------------------------------------------------
+
+const NERIV: &str = "Flying, deathtouch\n\
+When Neriv enters, create two 1/1 red Goblin creature tokens.\n\
+Whenever Neriv attacks, exile a number of cards from the top of your library equal to the number of differently named tokens you control. During any turn you attacked with a commander, you may play those cards.";
+
+/// CR 111.4 + CR 903.3: Neriv's two Goblin tokens share a name, so with a
+/// differently named Treasure token the attack exiles two cards; Neriv is the
+/// commander that attacked, so P0 may play the exiled land this turn.
+#[test]
+fn neriv_exiles_one_card_per_token_name_and_lets_them_be_played() {
+    // CR 903.8: the commander is cast from the command zone in a Commander game.
+    let mut sc =
+        GameScenario::new_with_format(engine::types::format::FormatConfig::commander(), 3, 791);
+    sc.at_phase(Phase::PreCombatMain);
+    let neriv = sc
+        .add_creature_to_hand_from_oracle(P0, "Neriv, Crackling Vanguard", 4, 4, NERIV)
+        .with_mana_cost(ManaCost::generic(6))
+        .as_legendary()
+        .id();
+    sc.with_commander(neriv);
+    let treasure = sc
+        .add_artifact_from_oracle(
+            P0,
+            "Treasure",
+            "{T}, Sacrifice this token: Add one mana of any color.",
+        )
+        .id();
+    let top = sc.add_land_to_library_top(P0, "Terra Exilada").id();
+    let second = sc.add_land_to_library_top(P0, "Outra Terra").id();
+    sc.add_land_to_library_top(P0, "Terceira Terra");
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&treasure)
+        .unwrap()
+        .is_token = true;
+    // Order the library: "Terra Exilada" on top, "Outra Terra" second.
+    {
+        let library = &mut runner.state_mut().players[0].library;
+        library.retain(|id| *id != top && *id != second);
+        library.push_front(second);
+        library.push_front(top);
+    }
+    add_mana(&mut runner, P0, &[(ManaType::Red, 6)]);
+    cast(&mut runner, neriv, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let goblins: Vec<ObjectId> = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].is_token && *id != treasure)
+        .collect();
+    assert_eq!(goblins.len(), 2, "two Goblin tokens");
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&neriv)
+        .unwrap()
+        .summoning_sick = false;
+    drive(
+        &mut runner,
+        &[(neriv, AttackTarget::Player(P1))],
+        no_prompts,
+        |state| state.phase == Phase::PostCombatMain && stack_empty(state),
+    );
+    {
+        let state = runner.state();
+        assert_eq!(
+            state.objects[&top].zone,
+            Zone::Exile,
+            "two names: two cards"
+        );
+        assert_eq!(state.objects[&second].zone, Zone::Exile);
+    }
+    let card_id = runner.state().objects[&top].card_id;
+    act(
+        &mut runner,
+        GameAction::PlayLand {
+            object_id: top,
+            card_id,
+        },
+    );
+    assert_eq!(runner.state().objects[&top].zone, Zone::Battlefield);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
