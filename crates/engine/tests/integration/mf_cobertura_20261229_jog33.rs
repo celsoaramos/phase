@@ -1977,6 +1977,51 @@ fn skyhunter_strike_force_melee_counts_each_opponent_attacked() {
 }
 
 // ---------------------------------------------------------------------------
+// Wulfgar of Icewind Dale
+// ---------------------------------------------------------------------------
+
+const WULFGAR: &str = "Melee (Whenever this creature attacks, it gets +1/+1 until end of turn for each opponent you attacked this combat.)\n\
+If a creature you control attacking causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.";
+
+/// CR 603.2d + CR 702.121a: Wulfgar's melee triggers twice (+2/+2 per
+/// opponent attacked: one opponent → 6/6), and another permanent's attack
+/// trigger ("you gain 1 life") also triggers twice.
+#[test]
+fn wulfgar_doubles_attack_triggers_including_its_own_melee() {
+    let mut sc = GameScenario::new_n_player(3, 601);
+    sc.at_phase(Phase::PreCombatMain);
+    // The card's keywords list names "Melee", as the card data does.
+    let wulfgar = sc
+        .add_creature(P0, "Wulfgar of Icewind Dale", 4, 4)
+        .from_oracle_text_with_keywords(&["Melee"], WULFGAR)
+        .id();
+    sc.add_enchantment_from_oracle(
+        P0,
+        "Grito",
+        "Whenever a creature you control attacks, you gain 1 life.",
+    );
+    let mut runner = sc.build();
+    drive(
+        &mut runner,
+        &[(wulfgar, AttackTarget::Player(P1))],
+        no_prompts,
+        |state| {
+            (state.phase == Phase::DeclareBlockers || state.phase == Phase::CombatDamage)
+                && state.stack.is_empty()
+        },
+    );
+    let state = runner.state();
+    assert_eq!(
+        (
+            state.objects[&wulfgar].power,
+            state.objects[&wulfgar].toughness
+        ),
+        (Some(6), Some(6))
+    );
+    assert_eq!(state.players[0].life, 22);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
