@@ -835,3 +835,136 @@ fn gollum_drains_the_opponents_it_dealt_combat_damage_this_game() {
     drive_turns(&mut runner, &[], |state| state.turn_number > p0_turn);
     assert_eq!(life(&runner), [26, 12, 18]);
 }
+
+// ---------------------------------------------------------------------------
+// Yuna's Decision
+// ---------------------------------------------------------------------------
+
+const YUNAS_DECISION: &str = "Choose one —\n\
+• Continue the Pilgrimage — Sacrifice a creature. If you do, draw a card, then you may put a creature card and/or a land card from your hand onto the battlefield.\n\
+• Find Another Way — Return one or two target permanent cards from your graveyard to your hand.";
+
+/// Casts Yuna's Decision choosing its first mode. At the hand choice, every
+/// set in `refused` must be rejected before `pick` is submitted. Returns the
+/// runner, the offered cards and the ids by name.
+fn play_yunas_pilgrimage(
+    refused: &[&[&str]],
+    pick: &[&str],
+) -> (GameRunner, Vec<ObjectId>, HashMap<&'static str, ObjectId>) {
+    let mut sc = GameScenario::new_n_player(3, 91);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Island"]);
+    let mut ids = HashMap::new();
+    ids.insert("fodder", sc.add_creature(P0, "Peregrino", 1, 1).id());
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Yuna's Decision", false, YUNAS_DECISION)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    ids.insert("bear", sc.add_creature_to_hand(P0, "Urso", 2, 2).id());
+    ids.insert("wolf", sc.add_creature_to_hand(P0, "Lobo", 2, 2).id());
+    ids.insert("forest", sc.add_land_to_hand(P0, "Forest").id());
+    ids.insert("swamp", sc.add_land_to_hand(P0, "Swamp").id());
+    ids.insert(
+        "shock",
+        sc.add_spell_to_hand_from_oracle(
+            P0,
+            "Choque",
+            true,
+            "Choque deals 2 damage to any target.",
+        )
+        .id(),
+    );
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let named = |names: &[&str]| names.iter().map(|name| ids[name]).collect::<Vec<_>>();
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::ModeChoice { .. } => {
+                act(&mut runner, GameAction::SelectModes { indices: vec![0] })
+            }
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalEffect { accept: true },
+            ),
+            WaitingFor::EffectZoneChoice { cards, .. }
+            | WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                offered = cards.clone();
+                for set in refused {
+                    assert!(
+                        runner
+                            .act(GameAction::SelectCards { cards: named(set) })
+                            .is_err(),
+                        "{set:?} fills one description twice"
+                    );
+                }
+                act(&mut runner, GameAction::SelectCards { cards: named(pick) });
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().objects[&ids["fodder"]].zone, Zone::Graveyard);
+    (runner, offered, ids)
+}
+
+/// CR 608.2c + CR 608.2d: "a creature card and/or a land card" lets both a
+/// creature card and a land card enter together; two cards of one kind are
+/// refused, and the instant in hand is never offered.
+#[test]
+fn yunas_decision_puts_a_creature_and_a_land_from_hand() {
+    let (runner, offered, ids) = play_yunas_pilgrimage(
+        &[&["bear", "wolf"], &["forest", "swamp"]],
+        &["bear", "forest"],
+    );
+    // The card just drawn is a typeless stand-in, neither creature nor land, so
+    // it is not offered either.
+    let mut expected = vec![ids["bear"], ids["wolf"], ids["forest"], ids["swamp"]];
+    let mut offered_sorted = offered.clone();
+    expected.sort();
+    offered_sorted.sort();
+    assert_eq!(offered_sorted, expected, "creature and land cards only");
+    let zone = |name: &str| runner.state().objects[&ids[name]].zone;
+    assert_eq!(zone("bear"), Zone::Battlefield);
+    assert_eq!(zone("forest"), Zone::Battlefield);
+    assert_eq!(zone("wolf"), Zone::Hand);
+    assert_eq!(zone("swamp"), Zone::Hand);
+    assert_eq!(zone("shock"), Zone::Hand);
+    assert!(
+        runner.state().players[0]
+            .hand
+            .iter()
+            .any(|id| runner.state().objects[id].name == "Island"),
+        "the card drawn"
+    );
+}
+
+/// Control: "and/or" — a land card alone, or nothing, is a legal answer.
+#[test]
+fn yunas_decision_takes_a_land_alone_or_nothing() {
+    let (runner, _, ids) = play_yunas_pilgrimage(&[], &["swamp"]);
+    assert_eq!(
+        runner.state().objects[&ids["swamp"]].zone,
+        Zone::Battlefield
+    );
+    assert_eq!(runner.state().objects[&ids["bear"]].zone, Zone::Hand);
+
+    let (runner, _, ids) = play_yunas_pilgrimage(&[], &[]);
+    for name in ["bear", "wolf", "forest", "swamp"] {
+        assert_eq!(
+            runner.state().objects[&ids[name]].zone,
+            Zone::Hand,
+            "{name}"
+        );
+    }
+}

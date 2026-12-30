@@ -15194,6 +15194,100 @@ fn try_parse_choose_discarded_per_mana_value(tp: TextPair<'_>) -> Option<ParsedE
     })
 }
 
+/// CR 608.2c + CR 608.2d: "[you may] put a <A> card and/or a <B> card from your
+/// hand onto the battlefield" (Yuna's Decision, Michelangelo, Improviser) — up
+/// to one card for each description, each chosen card filling a different one
+/// (`ChooseFromZoneConstraint::MatchEachFilter`), so a creature card and a land
+/// card may both enter. "and/or" lets either or both go unchosen (`up_to`).
+/// The choice publishes the chosen cards for the move that follows.
+#[inline(never)]
+fn try_parse_put_each_description_from_hand(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+    type E<'a> = OracleError<'a>;
+
+    let (rest, _) = (
+        opt(tag::<_, _, E>("you may ")),
+        tag("put "),
+        nom_primitives::parse_article,
+    )
+        .parse(tp.lower)
+        .ok()?;
+    let (rest, (first, _, _, second)) = (
+        take_until::<_, _, E>(" and/or "),
+        tag(" and/or "),
+        nom_primitives::parse_article,
+        take_until(" from your hand onto the battlefield"),
+    )
+        .parse(rest)
+        .ok()?;
+    let (rest, _) = tag::<_, _, E>(" from your hand onto the battlefield")
+        .parse(rest)
+        .ok()?;
+    if !rest.trim_end_matches('.').trim().is_empty() {
+        return None;
+    }
+    let description = |phrase: &str| {
+        let (filter, rest) = super::oracle_target::parse_type_phrase_folding(phrase);
+        (rest.trim().is_empty() && !matches!(filter, TargetFilter::Any)).then_some(filter)
+    };
+    let filters = vec![description(first)?, description(second)?];
+    // CR 608.2d: only a card matching one of the descriptions can be chosen.
+    let candidates = TargetFilter::Or {
+        filters: filters.clone(),
+    };
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::ChooseFromZone {
+            count: filters.len() as u32,
+            zone: Zone::Hand,
+            additional_zones: Vec::new(),
+            zone_owner: crate::types::ability::ZoneOwner::Controller,
+            filter: Some(candidates),
+            chooser: crate::types::ability::Chooser::Controller.into(),
+            // CR 608.2d: the candidates are the cards in the hand, not the
+            // set an earlier instruction published ("draw a card, then …").
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: true,
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        },
+        duration: None,
+        // CR 400.1: the chosen cards move from the hand to the battlefield.
+        sub_ability: Some(Box::new(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::ChangeZone {
+                actor: crate::types::ability::LibraryInstructionActor::Controller,
+                origin: Some(Zone::Hand),
+                destination: Zone::Battlefield,
+                target: TargetFilter::Any,
+                owner_library: false,
+                library_shuffle: Default::default(),
+                enter_transformed: false,
+                enters_under: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+                enters_attacking: false,
+                up_to: false,
+                enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
+                face_down_profile: None,
+                enters_modified_if: None,
+            },
+        ))),
+        distribute: None,
+        multi_target: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 /// CR 608.2c + CR 105.1 / CR 205.2a: Parse the for-each-category exile clause —
 /// "for each color, you may exile a card of that color from among the revealed
 /// cards" (Sanar), "for each card type, you may exile a card of that type from
@@ -19097,6 +19191,9 @@ fn parse_effect_clause_inner_with_damage_context(
     }
 
     if let Some(clause) = try_parse_choose_discarded_per_mana_value(tp) {
+        return clause;
+    }
+    if let Some(clause) = try_parse_put_each_description_from_hand(tp) {
         return clause;
     }
     if let Some(clause) = try_parse_choose_each_description_from_revealed(tp) {

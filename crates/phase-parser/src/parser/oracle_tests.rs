@@ -8708,6 +8708,60 @@ fn color_pair_choice_from_revealed_cards_matches_each_pair() {
     );
 }
 
+/// CR 608.2c + CR 608.2d: "you may put a creature card and/or a land card from
+/// your hand onto the battlefield" (Yuna's Decision, Michelangelo, Improviser) is
+/// one choice of up to one card per description, then the move of the chosen
+/// cards; "and/or" lets either description go unfilled.
+#[test]
+fn put_a_card_of_each_description_from_hand_onto_the_battlefield() {
+    use crate::types::ability::ChooseFromZoneConstraint;
+    let r = parse(
+        "Whenever this creature deals combat damage to a player, you may put a creature card and/or a land card from your hand onto the battlefield.",
+        "Michelangelo, Improviser",
+        &[],
+        &["Creature"],
+        &["Mutant", "Ninja", "Turtle"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let execute = r.triggers[0].execute.as_ref().expect("the trigger");
+    let Effect::ChooseFromZone {
+        count: 2,
+        zone: Zone::Hand,
+        up_to: true,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*execute.effect
+    else {
+        panic!(
+            "expected the per-description hand choice, got {:?}",
+            execute.effect
+        );
+    };
+    assert_eq!(filters.len(), 2);
+    let moved = execute.sub_ability.as_ref().expect("the move");
+    assert!(matches!(
+        &*moved.effect,
+        Effect::ChangeZone {
+            origin: Some(Zone::Hand),
+            destination: Zone::Battlefield,
+            ..
+        }
+    ));
+}
+
+/// Walks an ability chain to the first definition whose effect matches.
+fn find_in_chain<'a>(
+    def: &'a AbilityDefinition,
+    pred: &dyn Fn(&Effect) -> bool,
+) -> Option<&'a AbilityDefinition> {
+    if pred(&def.effect) {
+        return Some(def);
+    }
+    def.sub_ability
+        .as_deref()
+        .and_then(|sub| find_in_chain(sub, pred))
+}
+
 /// CR 608.2d + CR 701.20a: "You choose from it a nonland card with mana value 3
 /// or less and a card with mana value 4 or greater" after a whole-hand reveal
 /// is one choice among the revealed cards, each chosen card filling a
