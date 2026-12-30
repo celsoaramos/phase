@@ -1605,6 +1605,111 @@ fn the_day_of_the_doctor_chapter_one_keeps_the_legendary_card() {
 }
 
 // ---------------------------------------------------------------------------
+// Plargg, Dean of Chaos
+// ---------------------------------------------------------------------------
+
+const PLARGG: &str = "{T}, Discard a card: Draw a card.\n\
+{4}{R}, {T}: Reveal cards from the top of your library until you reveal a nonlegendary, nonland card with mana value 3 or less. You may cast that card without paying its mana cost. Put all revealed cards not cast this way on the bottom of your library in a random order.";
+
+/// Activates Plargg's second ability over a library whose top is: a land, a
+/// legendary 2-drop, a 5-drop, the hit (a 2-mana sorcery) and one card below.
+/// Returns the runner and the ids by name.
+fn activate_plargg(cast_the_hit: bool) -> (GameRunner, HashMap<&'static str, ObjectId>) {
+    let mut sc = GameScenario::new_n_player(3, 201);
+    sc.at_phase(Phase::PreCombatMain);
+    let plargg = sc
+        .add_creature_from_oracle(P0, "Plargg, Dean of Chaos", 2, 2, PLARGG)
+        .id();
+    let mut ids = HashMap::new();
+    ids.insert(
+        "below",
+        sc.add_creature_to_library_top(P0, "Abaixo", 1, 1).id(),
+    );
+    ids.insert(
+        "hit",
+        sc.add_spell_to_library_top(P0, "Acerto", false)
+            .from_oracle_text("You gain 3 life.")
+            .with_mana_cost(ManaCost::generic(2))
+            .id(),
+    );
+    ids.insert(
+        "big",
+        sc.add_creature_to_library_top(P0, "Grandao", 5, 5)
+            .with_mana_cost(ManaCost::generic(5))
+            .id(),
+    );
+    ids.insert(
+        "legend",
+        sc.add_creature_to_library_top(P0, "Lenda", 2, 2)
+            .with_mana_cost(ManaCost::generic(2))
+            .as_legendary()
+            .id(),
+    );
+    ids.insert("land", sc.add_land_to_library_top(P0, "Forest").id());
+    let mut pool = colorless(4);
+    pool.push(ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]));
+    sc.with_mana_pool(P0, pool);
+    let mut runner = sc.build();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: plargg,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalEffect {
+                    accept: cast_the_hit,
+                },
+            ),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    (runner, ids)
+}
+
+/// CR 701.20a + CR 601.2: the reveal stops at the first nonlegendary, nonland
+/// card with mana value 3 or less; it is cast for free, and every other
+/// revealed card goes to the bottom while the unrevealed card stays on top.
+#[test]
+fn plargg_casts_the_first_cheap_nonlegendary_card_and_bottoms_the_rest() {
+    let (runner, ids) = activate_plargg(true);
+    let state = runner.state();
+    assert_eq!(state.players[0].life, 23, "the hit was cast and resolved");
+    assert_eq!(state.objects[&ids["hit"]].zone, Zone::Graveyard);
+    let library = &state.players[0].library;
+    assert_eq!(
+        library.front(),
+        Some(&ids["below"]),
+        "the unrevealed card stays on top"
+    );
+    let bottom: Vec<ObjectId> = library.iter().rev().take(3).copied().collect();
+    for name in ["land", "legend", "big"] {
+        assert!(bottom.contains(&ids[name]), "{name} goes to the bottom");
+    }
+}
+
+/// Control: declining the cast puts the hit on the bottom with the rest.
+#[test]
+fn plargg_declined_bottoms_every_revealed_card() {
+    let (runner, ids) = activate_plargg(false);
+    let state = runner.state();
+    assert_eq!(state.players[0].life, 20);
+    let library = &state.players[0].library;
+    assert_eq!(library.front(), Some(&ids["below"]));
+    let bottom: Vec<ObjectId> = library.iter().rev().take(4).copied().collect();
+    for name in ["land", "legend", "big", "hit"] {
+        assert!(bottom.contains(&ids[name]), "{name} goes to the bottom");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Chaos Mutation
 // ---------------------------------------------------------------------------
 
