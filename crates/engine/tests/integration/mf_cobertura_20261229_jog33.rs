@@ -533,6 +533,56 @@ fn champion_of_stray_souls_returns_as_many_cards_as_creatures_sacrificed() {
 }
 
 // ---------------------------------------------------------------------------
+// Hostility
+// ---------------------------------------------------------------------------
+
+const HOSTILITY: &str = "Haste\n\
+If a spell you control would deal damage to an opponent, prevent that damage. Create a 3/1 red Elemental Shaman creature token with haste for each 1 damage prevented this way.\n\
+When Hostility is put into a graveyard from anywhere, shuffle it into its owner's library.";
+
+/// CR 615.5 + CR 615.1: P0's 3-damage spell at P1 is prevented and becomes
+/// three 3/1 Elemental Shamans with haste; the same spell aimed at a creature
+/// is not prevented.
+#[test]
+fn hostility_turns_spell_damage_to_an_opponent_into_elementals() {
+    let mut sc = GameScenario::new_n_player(3, 371);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Hostility", 6, 6, HOSTILITY);
+    let bear = sc.add_creature(P2, "Urso", 2, 2).id();
+    let shock_player = sc
+        .add_spell_to_hand_from_oracle(P0, "Raio", true, "Raio deals 3 damage to any target.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let shock_bear = sc
+        .add_spell_to_hand_from_oracle(P0, "Raio", true, "Raio deals 3 damage to any target.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, shock_player, vec![TargetRef::Player(P1)]);
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    cast(&mut runner, shock_bear, vec![TargetRef::Object(bear)]);
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let state = runner.state();
+    assert_eq!(state.players[1].life, 20, "prevented");
+    assert_eq!(
+        state.objects[&bear].zone,
+        Zone::Graveyard,
+        "creatures still take it"
+    );
+    let shamans: Vec<&engine::game::game_object::GameObject> = state
+        .battlefield
+        .iter()
+        .map(|id| &state.objects[id])
+        .filter(|object| object.is_token && object.controller == P0)
+        .collect();
+    assert_eq!(shamans.len(), 3);
+    for shaman in shamans {
+        assert_eq!((shaman.power, shaman.toughness), (Some(3), Some(1)));
+        assert!(shaman.has_keyword(&engine::types::keywords::Keyword::Haste));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Become the Pilot
 // ---------------------------------------------------------------------------
 
