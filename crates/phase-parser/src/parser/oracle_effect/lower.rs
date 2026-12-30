@@ -19345,7 +19345,7 @@ fn announce_locked_count(input: &str) -> OracleResult<'_, &str> {
     .parse(input)
 }
 
-fn strip_announce_lock(expression: &str) -> Option<&str> {
+pub(crate) fn strip_announce_lock(expression: &str) -> Option<&str> {
     let bare = expression.trim().trim_end_matches('.');
     // `to_ascii_lowercase` is length-preserving, so a byte offset found in the
     // lowercase copy transfers to the original-case slice returned to the caller.

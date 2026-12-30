@@ -1138,7 +1138,6 @@ face = [
   { key = "life at stake", class = "condition_wrong", clauses = ["You and target creature's controller each secretly choose a number 0 or greater.", "If your number was highest or tied for the highest, exile that creature.", "Each player who chose the highest number loses that much life."] },
   { key = "life cloud", class = "wrong_count", clauses = ["returns X creatures from their graveyard to the battlefield", "then returns X lands from their graveyard to the battlefield."] },
   { key = "lifecraft engine", class = "dropped_qualifier", clauses = ["Vehicle creatures you control are the chosen creature type in addition to their other types."] },
-  { key = "lifestream's blessing", class = "wrong_count", clauses = ["Draw X cards, where X is the greatest power among creatures you controlled as you cast this spell."] },
   { key = "lightform", class = "missing_effect", clauses = ["Manifest the top card of your library and attach this enchantment to it."] },
   { key = "lightmine field", class = "trigger_wrong", clauses = ["Whenever one or more creatures attack"] },
   { key = "likeness looter", class = "missing_effect", clauses = ["{X}: This creature becomes a copy of target creature card in your graveyard with mana value X, except it has flying and this ability."] },

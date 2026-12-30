@@ -130641,3 +130641,36 @@ fn each_player_counted_choice_is_a_seat_choice_and_them_names_the_whole_set() {
         single.effect
     );
 }
+
+/// CR 601.2b + CR 107.3i: a count slot whose "where X is … as you cast this
+/// spell" is measured at casting keeps reading X; the def's `announced_x`
+/// carries the measurement, so the count is not measured again as the spell
+/// resolves. Without the lock the slot binds the count itself.
+#[test]
+fn announce_locked_where_x_count_slot_reads_the_announced_x() {
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    for text in [
+        "Draw X cards, where X is the greatest power among creatures you controlled as you cast this spell.",
+        "Draw X cards, where X is the number of creatures you control as you cast this spell.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::Draw { count, .. } = &*def.effect else {
+            panic!("{text}: {:?}", def.effect);
+        };
+        assert_eq!(*count, x, "{text}");
+        assert!(def.announced_x.is_some(), "{text}: the count is measured at casting");
+    }
+    let unlocked = parse_effect_chain(
+        "Draw X cards, where X is the number of creatures you control.",
+        AbilityKind::Spell,
+    );
+    let Effect::Draw { count, .. } = &*unlocked.effect else {
+        panic!("{:?}", unlocked.effect);
+    };
+    assert_ne!(*count, x, "an unlocked count is bound in the slot");
+    assert!(unlocked.announced_x.is_none());
+}
