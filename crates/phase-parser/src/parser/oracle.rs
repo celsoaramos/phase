@@ -2823,6 +2823,11 @@ fn apply_self_replacement_override(
         }
         override_def.else_ability = tail;
         base.sub_ability = Some(Box::new(override_def));
+        // CR 608.2c + CR 115.1: "that permanent or player" in the override
+        // paragraph names the base's chosen target, now that both are in scope.
+        crate::parser::oracle_effect::lower::bind_instead_override_damage_to_the_chosen_target(
+            base,
+        );
 
         for (slot, def) in result.abilities.iter_mut().enumerate() {
             stamp_printed_ability_slot(def, slot);

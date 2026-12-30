@@ -155,6 +155,11 @@ fn classify_effect(probs: &mut ThreatProbabilities, effect: &Effect, is_instant:
         }
         // CR 120.1: "each <class> deals N damage to <recipient>". Reaches creatures
         // (removal) and, when the recipient resolves toward players, players (burn).
+        // A `Players` recipient ("to each opponent") never reaches a creature.
+        Effect::EachSourceDealsDamage {
+            recipient: engine::types::ability::EachDamageRecipient::Players(_),
+            ..
+        } => probs.direct_damage = 1.0,
         Effect::EachSourceDealsDamage { recipient, .. } => {
             probs.targeted_removal = 1.0;
             // `EachController` always resolves to a player (the controller of

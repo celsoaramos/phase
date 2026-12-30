@@ -13,6 +13,7 @@ use crate::types::game_state::{
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
 use crate::types::proposed_event::AppliedReplacementKey;
+use crate::types::zones::Zone;
 
 /// CR 701.55a-b + CR 608.2d: Prompt the instructed player to choose one
 /// branch at resolution. The branch itself is not pre-validated for
@@ -30,6 +31,18 @@ pub fn resolve(
     };
 
     if branches.is_empty() {
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::ChooseOneOf,
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    }
+
+    // CR 701.23b + CR 608.2d: "put it into your hand or graveyard" after a search
+    // that found nothing has no card to put, so there is nothing to choose; the
+    // rest of the ability (the shuffle) still follows.
+    if ability.targets.is_empty() && branches.iter().all(delivers_found_card) {
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::ChooseOneOf,
             source_id: ability.source_id,
@@ -74,6 +87,18 @@ pub fn resolve(
         subject: None,
     });
     Ok(())
+}
+
+/// CR 701.23a: whether this branch only puts the card a library search handed on.
+fn delivers_found_card(branch: &AbilityDefinition) -> bool {
+    matches!(
+        &*branch.effect,
+        Effect::ChangeZone {
+            origin: Some(Zone::Library),
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    )
 }
 
 pub(crate) struct PromptRequest {

@@ -2580,6 +2580,29 @@ fn check_battle_protector(
     }
 }
 
+/// CR 714.4: whether `id` is a Saga at or past its final chapter with no ability of its own
+/// that has triggered but not yet left the stack.
+fn is_spent_saga(
+    state: &GameState,
+    waiting: &[crate::game::triggers::PendingTriggerContext],
+    id: ObjectId,
+) -> bool {
+    live_battlefield_object(state, &id).is_some_and(|saga| {
+        let lore = saga.counters.get(&CounterType::Lore).copied().unwrap_or(0);
+        lore > 0 && saga.final_chapter_number().is_some_and(|last| lore >= last)
+    }) && !is_source_of_ability_not_yet_left_stack(state, waiting, id)
+}
+
+/// CR 704.3 + CR 714.4: a Saga still on the battlefield whose sacrifice waited for a chapter
+/// ability that then left the stack without resolving, removed for having no legal target
+/// (CR 603.3d). Placement runs after the state-based check, so the boundary owes one more.
+pub(crate) fn has_spent_saga(state: &GameState) -> bool {
+    state
+        .battlefield
+        .iter()
+        .any(|id| is_spent_saga(state, &[], *id))
+}
+
 /// CR 704.5s + CR 714.4: Sacrifice Sagas that have reached their final chapter,
 /// unless an ability of this Saga has triggered but not yet left the stack, or a
 /// lore counter was just added (its chapter trigger is not collected yet).
@@ -2594,22 +2617,7 @@ fn check_saga_sacrifice(
         .iter()
         .copied()
         .filter(|id| {
-            let obj = match live_battlefield_object(state, id) {
-                Some(o) => o,
-                None => return false,
-            };
-            let final_ch = match obj.final_chapter_number() {
-                Some(n) => n,
-                None => return false,
-            };
-            let lore_count = obj.counters.get(&CounterType::Lore).copied().unwrap_or(0);
-            if lore_count < final_ch {
-                return false;
-            }
-
-            // CR 714.4: not while an ability of this Saga has triggered but not
-            // yet left the stack.
-            if is_source_of_ability_not_yet_left_stack(state, waiting, *id) {
+            if !is_spent_saga(state, waiting, *id) {
                 return false;
             }
 

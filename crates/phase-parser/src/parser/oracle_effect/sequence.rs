@@ -3855,10 +3855,9 @@ fn quote_closes_sentence_before_sequence(current: &str, remainder: &str) -> bool
     // remainder is swallowed into the token-creation clause: its "for each
     // invasion counter" is mis-read as the token COUNT and the "+1/+1 counter"
     // pump is dropped entirely. Split when the continuation begins with an
-    // imperative game-action verb; anaphoric-subject continuations ("It becomes
-    // a 2/2 …", "The token is goaded", "That creature gains …") begin with a
-    // pronoun/determiner, NOT a verb, and stay attached so the token-creation
-    // path handles them inline.
+    // imperative game-action verb; pronoun/demonstrative continuations ("It
+    // becomes a 2/2 …", "That creature gains …") begin with a pronoun or
+    // determiner, NOT a verb, and stay attached ("The token …" splits below).
     if starts_imperative_action_continuation(trimmed_lower.as_str()) {
         return true;
     }
@@ -3893,23 +3892,48 @@ fn quote_closes_sentence_before_sequence(current: &str, remainder: &str) -> bool
         return true;
     }
 
+    // CR 111.3 + CR 608.2c: a sentence whose subject names the created token
+    // ("The token is goaded for the rest of the game." — Nettling Nuisance;
+    // "The token gains haste until end of turn.") is the next instruction of
+    // the same ability, acting on the token the previous sentence created. It
+    // splits like the unquoted form ("… creature token. The token is goaded …"),
+    // whose "the token(s) …" chunk the followup-continuation parser binds to
+    // the last-created token; kept on the quote, the token-creation clause
+    // swallowed it and the instruction was lost.
+    if starts_created_token_subject(trimmed_lower.as_str()) {
+        return true;
+    }
+
     // CR 608.2c: read the whole text and apply the rules of English — a
     // granted-ability quote that ends a sentence can be followed by a fresh
     // causative "may have …" sentence directed at the affected object's
     // controller ("…life." That creature's controller may have this artifact
     // deal 1 damage to it." — Requiem Monolith). Split only on that narrow
-    // causative form; arbitrary capitalized continuations ("The token is
-    // goaded", "It becomes a 2/2 …") must stay attached to the quote.
+    // causative form; other capitalized continuations ("It becomes a 2/2 …")
+    // stay attached to the quote.
     nom_primitives::scan_at_word_boundaries(trimmed_lower.as_str(), |i| {
         tag::<_, _, OracleError<'_>>("may have ").parse(i)
     })
     .is_some()
 }
 
+/// CR 111.3 + CR 608.2c: true iff `remainder_lower` opens with "the token " or
+/// "the tokens " — a subject that names the token(s) the preceding sentence
+/// created.
+fn starts_created_token_subject(remainder_lower: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>("the token"),
+        opt(tag("s")),
+        tag(" "),
+    )
+        .parse(remainder_lower)
+        .is_ok()
+}
+
 /// True iff `remainder_lower` begins a fresh IMPERATIVE sibling sentence — a game-
 /// action verb such as "put "/"exile "/"create "/"tap " — as opposed to an
-/// anaphoric-subject continuation ("It becomes …", "The token is goaded", "That
-/// creature gains …") that the token-creation path keeps attached to the quote.
+/// anaphoric-subject continuation ("It becomes …", "That creature gains …")
+/// that the token-creation path keeps attached to the quote.
 ///
 /// Reuses the shared clause-starter verb table (`starts_clause_text_lower`) but
 /// first excludes the pronoun/determiner/subject starters it also recognizes for
@@ -3953,9 +3977,8 @@ fn starts_typed_group_continuous_continuation(remainder_lower: &str) -> bool {
 /// that `starts_clause_text_lower` recognizes as fresh instructions — "You gain
 /// …", "Each opponent …", "All creatures …" — are NOT token anaphors and must be
 /// allowed to split, so they are deliberately absent here (issue #5844 review).
-/// "The …" is likewise absent: it is not a `starts_clause_text_lower` starter, so
-/// "The token is goaded" already fails the authority check and stays attached
-/// without an explicit guard.
+/// "The …" is likewise absent: it is not a `starts_clause_text_lower` starter;
+/// "The token(s) …" splits through `starts_created_token_subject` instead.
 fn starts_anaphoric_subject(remainder_lower: &str) -> bool {
     alt((
         tag::<_, _, OracleError<'_>>("it "),
@@ -5231,8 +5254,13 @@ fn starts_clause_text_lower(s: &str) -> bool {
         value((), tag("abandon ")),
     )))
     // CR 701.30a + CR 608.2c: "..., then clash with an opponent"
-    // (Hoarder's Greed) is its own instruction.
-    .or(value((), tag("clash with ")))
+    // (Hoarder's Greed) is its own instruction. CR 701.56a: so is "time
+    // travel" — "Time travel, then time travel." (The Parting of the Ways) is
+    // two instructions, not one with a swallowed tail.
+    .or(alt((
+        value((), tag("clash with ")),
+        value((), tag("time travel")),
+    )))
     .parse(s)
     .is_ok()
 }
@@ -5779,6 +5807,22 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // CR 119.7 + CR 119.8: "… and their life total can't change" (Teferi's
     // Reproach) — a possessive life lock is an instruction of its own.
     if super::subject::starts_life_lock_clause(s) {
+        return true;
+    }
+    // CR 608.2c + CR 615.12: "<deal damage> and the damage can't be prevented"
+    // (Urza's Rage, Arrow Storm, Lightning Surge) — the anaphoric rider is an
+    // instruction of its own that modifies the damage before it; the chain
+    // finalizer orders it ahead of that damage.
+    if (
+        tag::<_, _, OracleError<'_>>("the damage "),
+        alt((tag("can't"), tag("cannot"))),
+        tag(" be prevented"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(s)
+        .is_ok()
+    {
         return true;
     }
     // Split into multiple alt() groups chained with .or() for nom's tuple limit.
@@ -6845,7 +6889,8 @@ fn entry_modifier_grant_conjunct_prepend(
     Some(format!("{subject} "))
 }
 
-/// Shared subject-reattach for a continuous "gain(s)/get(s)" conjunct-1: returns
+/// Shared subject-reattach for a continuous "gain(s)/get(s)/lose(s)/become(s)"
+/// conjunct-1: returns
 /// the subject text (with a trailing space) to prepend onto conjunct-2 so it
 /// parses as its own subject-predicate clause. `""` when the subject was already
 /// lifted (verb at offset 0); `"it "` for a targeted subject (anaphor); the
@@ -6861,44 +6906,45 @@ fn continuous_grant_subject_prepend(before_and: &str) -> Option<String> {
     // " gain" mid-string) and return a bogus non-empty subject. A verb at
     // offset 0 unambiguously means the subject was already lifted.
     let anchor_start = {
-        let r: nom::IResult<&str, &str, OracleError<'_>> =
-            alt((tag("gain "), tag("gains "), tag("get "), tag("gets ")))
-                .parse(before_lower.as_str());
+        let r: nom::IResult<&str, &str, OracleError<'_>> = alt((
+            tag("gain "),
+            tag("gains "),
+            tag("get "),
+            tag("gets "),
+            tag("lose "),
+            tag("loses "),
+        ))
+        .parse(before_lower.as_str());
         r.is_ok()
     };
     if anchor_start {
         return Some(String::new());
     }
-    // Conjunct 1 must be a continuous predicate: locate the gain/get verb.
-    let subject_text = take_until::<_, _, OracleError<'_>>(" gain")
-        .parse(before_lower.as_str())
-        .ok()
-        .and_then(|(after, before_verb)| {
-            // Confirm a real " gain " / " gains " verb boundary.
-            alt((tag::<_, _, OracleError<'_>>(" gains "), tag(" gain ")))
-                .parse(after)
-                .ok()?;
-            // Map the verb position back onto the original-case slice and keep
-            // only the local sentence's subject.
-            let subject = local_subject_before_continuous_verb(before_and, before_verb.len())?;
-            (!subject.is_empty()).then_some(subject)
-        })
-        .or_else(|| {
-            take_until::<_, _, OracleError<'_>>(" get")
-                .parse(before_lower.as_str())
-                .ok()
-                .and_then(|(after, before_verb)| {
-                    // Confirm a real " get " / " gets " verb boundary.
-                    alt((tag::<_, _, OracleError<'_>>(" gets "), tag(" get ")))
-                        .parse(after)
-                        .ok()?;
-                    // Map the verb position back onto the original-case slice
-                    // and keep only the local sentence's subject.
-                    let subject =
-                        local_subject_before_continuous_verb(before_and, before_verb.len())?;
-                    (!subject.is_empty()).then_some(subject)
-                })
-        })?;
+    // Conjunct 1 must be a continuous predicate: locate its verb. Gain/get
+    // keep their priority; CR 613.1f + CR 611.2a: an ability loss ("loses all
+    // abilities and can't attack or block", Immovable Rod) and CR 611.2a: a
+    // self-animation ("becomes a 2/2 … until end of turn and can't be blocked
+    // this turn", Dimir Keyrune) are continuous predicates too.
+    let subject_text = [
+        (" gain", [" gains ", " gain "]),
+        (" get", [" gets ", " get "]),
+        (" lose", [" loses ", " lose "]),
+        (" become", [" becomes ", " become "]),
+    ]
+    .into_iter()
+    .find_map(|(stem, [third_person, plain])| {
+        let (after, before_verb) = take_until::<_, _, OracleError<'_>>(stem)
+            .parse(before_lower.as_str())
+            .ok()?;
+        // Confirm a real verb boundary.
+        alt((tag::<_, _, OracleError<'_>>(third_person), tag(plain)))
+            .parse(after)
+            .ok()?;
+        // Map the verb position back onto the original-case slice and keep
+        // only the local sentence's subject.
+        let subject = local_subject_before_continuous_verb(before_and, before_verb.len())?;
+        (!subject.is_empty()).then_some(subject)
+    })?;
     // Targeted subject → anaphor; non-targeted set subject → literal subject.
     let subject_lower = subject_text.to_ascii_lowercase();
     let targeted = alt((
@@ -8162,6 +8208,7 @@ pub(super) fn apply_clause_continuation(
     match continuation {
         ContinuationAst::SearchDestination {
             destination,
+            or_destination,
             enter_tapped,
             enters_under,
             reveal,
@@ -8244,6 +8291,15 @@ pub(super) fn apply_clause_continuation(
                 face_down_profile: None,
                 enters_modified_if: None,
             };
+            // CR 608.2d: "put it into your hand or graveyard" — the zone is chosen
+            // while the ability resolves, after the card is found and revealed.
+            if let Some(alternative) = or_destination {
+                defs.push(AbilityDefinition::new(
+                    kind,
+                    search_delivery_choice(kind, put_effect, [destination, alternative]),
+                ));
+                return;
+            }
             let mut change_zone = AbilityDefinition::new(kind, put_effect);
             if let Some(host) = attach_host {
                 change_zone.forward_result = true;
@@ -9561,7 +9617,7 @@ pub(super) fn apply_clause_continuation(
                     // singular library-top form is a `PutAtLibraryPosition` over
                     // the milled set; its resolver reads the tracked set's
                     // members in the zone the mill moved them to.
-                    PutCount::Up(_) | PutCount::Exactly(_)
+                    PutCount::Up(_) | PutCount::Exactly(_) | PutCount::One
                         if kept_dest == Some(Zone::Library)
                             && face_down_profile.is_none()
                             && enters_under.is_none() =>
@@ -9574,15 +9630,14 @@ pub(super) fn apply_clause_continuation(
                                     filter: Box::new(card_filter),
                                     caused_by,
                                 },
-                                // "a <filter> card" is a may-pick (CR 608.2d):
-                                // the resolver offers 0..=N of the milled cards.
+                                // "up to N" stays a may-pick (CR 608.2d); the
+                                // bare "a <filter> card" (`One`) takes one when
+                                // one is there, since the milled cards sit in a
+                                // public zone (CR 400.2 + CR 608.2c).
                                 count: match &quantity {
                                     PutCount::Up(max) => QuantityExpr::up_to(max.clone()),
                                     PutCount::Exactly(n) => n.clone(),
-                                    PutCount::One => {
-                                        QuantityExpr::up_to(QuantityExpr::Fixed { value: 1 })
-                                    }
-                                    PutCount::All | PutCount::AnyNumber => {
+                                    PutCount::One | PutCount::All | PutCount::AnyNumber => {
                                         QuantityExpr::Fixed { value: 1 }
                                     }
                                 },
@@ -9591,15 +9646,15 @@ pub(super) fn apply_clause_continuation(
                             },
                         )));
                     }
+                    // CR 400.2 + CR 608.2c: the milled cards sit in a public
+                    // zone, so "put a <quality> card from among the milled
+                    // cards" (`One`) takes one whenever one is there.
                     PutCount::AnyNumber
                     | PutCount::Up(_)
                     | PutCount::Exactly(_)
                     | PutCount::One => {
                         let is_any_number = matches!(quantity, PutCount::AnyNumber);
-                        let is_up_to = matches!(
-                            quantity,
-                            PutCount::AnyNumber | PutCount::Up(_) | PutCount::One
-                        );
+                        let is_up_to = matches!(quantity, PutCount::AnyNumber | PutCount::Up(_));
                         let mut def = AbilityDefinition::new(
                             kind,
                             Effect::ChangeZone {
@@ -10940,6 +10995,39 @@ fn append_counter_riders_sub_abilities(
     cursor.sub_ability = Some(chain);
 }
 
+/// CR 608.2d + CR 701.23a: the found card's delivery as a choice between two
+/// zones. Each branch moves the card the search handed on (`ParentTarget`), so a
+/// search that found nothing offers no choice.
+fn search_delivery_choice(kind: AbilityKind, put: Effect, zones: [Zone; 2]) -> Effect {
+    let branches = zones
+        .into_iter()
+        .map(|zone| {
+            let mut put = put.clone();
+            if let Effect::ChangeZone {
+                destination,
+                target,
+                ..
+            } = &mut put
+            {
+                *destination = zone;
+                *target = TargetFilter::ParentTarget;
+            }
+            let mut branch = AbilityDefinition::new(kind, put);
+            branch.description = Some(match zone {
+                Zone::Hand => "Put it into your hand".to_string(),
+                Zone::Graveyard => "Put it into your graveyard".to_string(),
+                other => format!("Put it into {other:?}"),
+            });
+            branch
+        })
+        .collect();
+    Effect::ChooseOneOf {
+        chooser: PlayerFilter::Controller,
+        branches,
+        kind: crate::types::ability::ChooseOneOfKind::Ordinary,
+    }
+}
+
 fn apply_search_destination_to_ability_chain(
     ability: &mut AbilityDefinition,
     destination: Zone,
@@ -11522,6 +11610,7 @@ pub(super) fn parse_intrinsic_continuation_ast(
             let destination = super::search::parse_search_delivery_destination(&full_lower)?;
             Some(ContinuationAst::SearchDestination {
                 destination,
+                or_destination: super::search::parse_search_or_destination(&full_lower),
                 enter_tapped,
                 // CR 110.2a: the SAME span (`full_lower`) as the
                 // single-literal `scan_contains` this replaces — no widening.
@@ -17218,14 +17307,70 @@ mod tests {
 
     #[test]
     fn quoted_grant_keeps_nonrecognized_capitalized_continuation() {
-        // CR 608.2c: a granted quote followed by a capitalized continuation that
-        // is NOT a "may have" causative sentence ("The token is goaded …",
-        // Nettling Nuisance-style) must stay a single chunk — the prior
-        // uppercase-letter fallback over-split these.
+        // CR 608.2c: a granted quote followed by a pronoun-led capitalized
+        // continuation that is NOT a "may have" causative sentence ("It
+        // becomes …") must stay a single chunk — the prior uppercase-letter
+        // fallback over-split these.
         let chunks = clause_texts(
-            "create a 1/1 red Goblin creature token with \"This creature attacks each combat if able.\" The token is goaded.",
+            "target land becomes a 3/3 creature with \"Whenever this creature attacks, you gain 1 life.\" It's still a land.",
         );
         assert_eq!(chunks.len(), 1, "unexpected split: {chunks:?}");
+    }
+
+    /// CR 111.3 + CR 608.2c: a sentence whose subject names the created token
+    /// ("The token is goaded …", Nettling Nuisance) is the next instruction:
+    /// it splits off the token's quoted ability, as it does after an unquoted
+    /// token, and the chain goads the last-created token for the stated
+    /// duration while the quoted static stays on the token.
+    #[test]
+    fn quoted_grant_splits_before_the_token_subject_sentence() {
+        use super::super::parse_effect_chain;
+        for (text, duration) in [
+            (
+                "that player creates a 4/2 red Pirate creature token with \"This token can't block.\" The token is goaded for the rest of the game.",
+                Duration::Permanent,
+            ),
+            (
+                "each opponent creates a 4/2 red Pirate creature token with \"This token can't block.\" The tokens are goaded for the rest of the game.",
+                Duration::Permanent,
+            ),
+        ] {
+            let chunks = clause_texts(text);
+            assert_eq!(chunks.len(), 2, "{chunks:?}");
+            let def = parse_effect_chain(text, AbilityKind::Spell);
+            let Effect::Token {
+                static_abilities, ..
+            } = &*def.effect
+            else {
+                panic!("token head: {def:#?}");
+            };
+            assert!(
+                static_abilities
+                    .iter()
+                    .any(|s| s.mode == crate::types::statics::StaticMode::CantBlock),
+                "{def:#?}"
+            );
+            let sub = def.sub_ability.as_deref().expect("goad rider");
+            let Effect::GenericEffect {
+                static_abilities,
+                duration: Some(d),
+                target: Some(TargetFilter::LastCreated),
+                ..
+            } = &*sub.effect
+            else {
+                panic!("goad on the token: {sub:#?}");
+            };
+            assert_eq!(*d, duration);
+            assert!(
+                static_abilities[0].modifications.iter().any(|m| matches!(
+                    m,
+                    ContinuousModification::AddStaticMode {
+                        mode: crate::types::statics::StaticMode::Goaded
+                    }
+                )),
+                "{sub:#?}"
+            );
+        }
     }
 
     #[test]
@@ -20278,6 +20423,37 @@ mod tests {
         assert_eq!(rest_destination, None);
         // The Or[Artifact, Creature, Land] filter is carried through verbatim.
         assert!(matches!(filter, TargetFilter::Or { .. }), "got {filter:?}");
+    }
+
+    /// CR 400.2 + CR 608.2c: without "you may", "put a <quality> card from
+    /// among the milled cards" (Free the Fae, Patient Naturalist, Speak
+    /// Secrets' "from among them") is one card with the quality, a mandatory
+    /// pick from the public milled set; after a library look the same words
+    /// keep the Dig's up-to-one keep.
+    #[test]
+    fn mandatory_article_pick_from_milled_cards_is_one() {
+        let mill = Effect::Mill {
+            count: QuantityExpr::Fixed { value: 4 },
+            target: TargetFilter::Controller,
+            destination: Zone::Graveyard,
+            position: LibraryPosition::Top,
+        };
+        for text in [
+            "Put an instant, sorcery, or Faerie card from among the milled cards into your hand.",
+            "Put a land card from among the milled cards into your hand.",
+            "Put an instant or sorcery card from among them into your hand.",
+        ] {
+            let result = parse_followup_continuation_ast(text, &mill, &mut ParseContext::default());
+            let Some(ContinuationAst::DigFromAmong { quantity, .. }) = result else {
+                panic!("{text}: expected DigFromAmong, got {result:?}");
+            };
+            assert_eq!(quantity, PutCount::One, "{text}");
+        }
+        assert_eq!(
+            PutCount::One.to_dig_keep(),
+            PutCount::up(1).to_dig_keep(),
+            "a library look keeps its up-to-one keep"
+        );
     }
 
     /// CR 701.17c + CR 608.2c: Midnight Tilling uses the equivalent

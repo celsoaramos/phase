@@ -107,6 +107,21 @@ pub(super) fn tap_untap_target_ids(
         filter if ability.targets.is_empty() && super::EVENT_SUBJECT_ANAPHORS.contains(filter) => {
             crate::game::targeting::resolve_event_referent_permanents_for(state, ability, filter)
         }
+        // CR 301.5a + CR 303.4b + CR 115.10a: "tap or untap equipped creature"
+        // (Sword of the Paruns) names the source's attachment host, which the
+        // game determines as the instruction resolves: no object target was
+        // declared (a `ChooseOneOf` branch carries only its chooser as a
+        // player ref), so read the host from the source's attachment.
+        filter
+            if ability.target_choice_timing == TargetChoiceTiming::Resolution
+                && filter.contains_source_attachment_host()
+                && !ability
+                    .targets
+                    .iter()
+                    .any(|target| matches!(target, TargetRef::Object(_))) =>
+        {
+            crate::game::targeting::resolved_object_ids_for_filter(state, ability, filter)
+        }
         // CR 608.2c: "untap them" after a mass instruction with no declared
         // target ("Remove all attacking creatures from combat and untap them"
         // — Illusionist's Gambit) names the population that instruction

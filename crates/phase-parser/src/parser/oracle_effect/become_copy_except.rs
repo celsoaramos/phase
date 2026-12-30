@@ -713,28 +713,62 @@ fn parse_body_end(input: &str) -> OracleResult<'_, ()> {
 /// supplies the copy's colors and types outright (Benthic Anomaly: "and it's a
 /// colorless Eldrazi creature").
 ///
-/// The list must name a core type and consist only of descriptor words
-/// (colors, "colorless", supertypes, core types, subtypes) before any keyword
-/// rider, so a body such as "it's a legendary Alien named Prisoner Zero" or
-/// "it's an Equipment artifact token instead of a creature" declines rather
-/// than turning its other words into subtypes. The single-core-type form ("it's
-/// an artifact") has its own arm, which runs first.
+/// The list must consist only of descriptor words (colors, "colorless",
+/// supertypes, core types, subtypes) before any keyword rider, so a body such
+/// as "it's a legendary Alien named Prisoner Zero" (before the token parser
+/// peels the name) or "it's an Equipment artifact token instead of a creature"
+/// declines rather than turning its other words into subtypes. The
+/// single-core-type form ("it's an artifact") has its own arm, which runs first.
+///
+/// A list that names no core type ("it's a legendary Alien" — The Eleventh
+/// Hour) keeps the copied card types and sets the supertypes and subtypes it
+/// names: the named subtypes replace every copied subtype, not only the
+/// creature types (CR 205.1a + CR 707.9b; the card's ruling: the token "will
+/// lose any non-Alien subtypes it has, such as Human or Vehicle"). Such a list
+/// must name a subtype, so a bare color list stays with the color arms.
 fn parse_subject_types_only(input: &str) -> Option<(&str, Vec<ContinuousModification>)> {
     let (rest, ()) = parse_copy_subject_and_copula(input).ok()?;
     let (rest, ()) = nom_primitives::parse_article(rest).ok()?;
     let (type_text, rest) = split_at_body_boundary(rest);
     let (descriptors, _) = split_keyword_rider(type_text);
     let words: Vec<&str> = descriptors.split_whitespace().collect();
-    if !words
+    if words.is_empty() || !words.iter().all(|word| is_descriptor_word(word)) {
+        return None;
+    }
+    let names_core_type = words
         .iter()
-        .any(|word| descriptor_core_type(word).is_some())
-        || !words.iter().all(|word| is_descriptor_word(word))
-    {
+        .any(|word| descriptor_core_type(word).is_some());
+    if !names_core_type && !words.iter().any(|word| is_descriptor_subtype(word)) {
         return None;
     }
     let mut mods = Vec::new();
+    if !names_core_type {
+        // CR 205.1a: the builder below replaces the creature set when a
+        // creature type is named; the other sets go too, before the named
+        // subtypes are added.
+        for set in [
+            SubtypeSet::Land,
+            SubtypeSet::Artifact,
+            SubtypeSet::Enchantment,
+            SubtypeSet::Planeswalker,
+            SubtypeSet::Spell,
+            SubtypeSet::Battle,
+        ] {
+            mods.push(ContinuousModification::RemoveAllSubtypes { set });
+        }
+    }
     append_color_and_type_modifications(type_text.trim(), true, true, &mut mods);
     Some((rest, mods))
+}
+
+/// CR 205.3: a descriptor word that names a subtype (not a color, supertype
+/// or core type).
+fn is_descriptor_subtype(word: &str) -> bool {
+    word != "colorless"
+        && !nom_primitives::parse_color(word).is_ok_and(|(rest, _)| rest.is_empty())
+        && !parse_supertype_word(word).is_some_and(|(rest, _)| rest.is_empty())
+        && descriptor_core_type(word).is_none()
+        && is_subtype_word(word)
 }
 
 /// CR 205.2a: the core type a descriptor word names, singular or plural.
@@ -3782,6 +3816,42 @@ mod tests {
             assert!(parse_subject_types_only(body).is_none(), "{body}");
         }
         assert!(parse_subject_types_only("it's a colorless eldrazi creature").is_some());
+    }
+
+    /// CR 205.1a + CR 707.9b: a type list naming no core type keeps the copied
+    /// card types, adds the supertype, and the named subtype replaces every
+    /// copied subtype (The Eleventh Hour, after the token parser peels
+    /// "named Prisoner Zero"). A bare color list is not a type list.
+    #[test]
+    fn types_only_body_without_a_core_type_replaces_every_subtype() {
+        let (rest, mods) = parse_subject_types_only("it's a legendary alien").expect("type list");
+        assert_eq!(rest, "");
+        assert!(mods.contains(&ContinuousModification::AddSupertype {
+            supertype: Supertype::Legendary,
+        }));
+        assert!(mods.contains(&ContinuousModification::AddSubtype {
+            subtype: "Alien".to_string(),
+        }));
+        for set in [
+            SubtypeSet::Creature,
+            SubtypeSet::Artifact,
+            SubtypeSet::Land,
+            SubtypeSet::Enchantment,
+            SubtypeSet::Planeswalker,
+            SubtypeSet::Spell,
+            SubtypeSet::Battle,
+        ] {
+            assert!(
+                mods.contains(&ContinuousModification::RemoveAllSubtypes { set }),
+                "{set:?}"
+            );
+        }
+        assert!(!mods.iter().any(|m| matches!(
+            m,
+            ContinuousModification::SetCardTypes { .. } | ContinuousModification::AddType { .. }
+        )));
+        assert!(parse_subject_types_only("it's a blue").is_none());
+        assert!(parse_subject_types_only("it's a legendary").is_none());
     }
 
     /// The exact clause parse declines a clause with any unreadable body, where

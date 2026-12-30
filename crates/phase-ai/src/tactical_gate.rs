@@ -123,6 +123,9 @@ mod mf_flags_1227d;
 mod mf_flags_1228c;
 mod mf_flags_1229;
 mod mf_flags_1229b;
+mod mf_flags_1229d;
+mod mf_flags_1230;
+mod mf_flags_1230b;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -310,7 +313,11 @@ pub(crate) fn gate_prepared_candidates(
                     cast_facts: None,
                     search_depth: crate::policies::context::SearchDepth::Root,
                 };
-                if declining_strands_linked_exile_mana(&policy_ctx) {
+                // 30/12/2026 (flag 9d79208d): Mana Vault left tapped into Sanguine Bond +
+                // Exquisite Blood.
+                if declining_strands_linked_exile_mana(&policy_ctx)
+                    || mf_flags_1230b::declining_leaves_lethal_tapped_damage(&policy_ctx)
+                {
                     GateDecision::Reject
                 } else {
                     assess_candidate(&policy_ctx)
@@ -668,6 +675,16 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         // just come in. Flag e7c81014: Drown in the Loch on a tapped token in its own turn.
         .or_else(|| mf_flags_1229b::assess_tap_on_an_idle_creature(ctx))
         .or_else(|| mf_flags_1229b::assess_flexible_answer_in_own_turn(ctx))
+        // 29/12/2026 (flag 53bbe788): Cleansing Nova into Blood Artist at 8 life. Flag
+        // 41d56898: outlast on the best blocker under lethal power.
+        .or_else(|| mf_flags_1229d::assess_sweep_the_drain_makes_lethal(ctx))
+        .or_else(|| mf_flags_1229d::assess_self_counter_with_a_needed_blocker(ctx))
+        // 29/12/2026 (flag ce484387): Hex Parasite with X = 0, turn after turn. Flag
+        // 66fdb20f: Goblin Bombardment fed the only creature for 1 damage.
+        .or_else(|| mf_flags_1230::assess_counter_removal_for_nothing(ctx))
+        .or_else(|| mf_flags_1230::assess_last_body_for_a_ping(ctx))
+        // 30/12/2026 (flag 1fe895a9): Spinerock Knoll with no damage dealt.
+        .or_else(|| mf_flags_1230b::assess_payoff_condition_unmet(ctx))
     {
         return decision;
     }

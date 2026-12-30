@@ -40,7 +40,6 @@ const PARALLAX_DEMENTIA_LEAVES: &str = "Enchant creature\nEnchanted creature get
 const NURTURING_LICID: &str = "{G}, {T}: This creature loses this ability and becomes an Aura enchantment with enchant creature. Attach it to target creature. You may pay {G} to end this effect.\n{G}: Regenerate enchanted creature.";
 const FRENZIED_FUGUE: &str = "Enchant permanent\nWhen this Aura enters and at the beginning of your upkeep, gain control of enchanted permanent until end of turn. Untap that permanent. It gains haste until end of turn.";
 const MAROONED: &str = "Enchant artifact or creature\nWhen this Aura enters, you may pay {3}. If you do, tap enchanted permanent.\nEnchanted permanent doesn't untap during its controller's untap step and can't be beamed up.";
-const SWORD_OF_THE_PARUNS: &str = "As long as equipped creature is tapped, tapped creatures you control get +2/+0.\nAs long as equipped creature is untapped, untapped creatures you control get +0/+2.\n{3}: You may tap or untap equipped creature.\nEquip {3}";
 const SUN_CLASP: &str =
     "Enchant creature\nEnchanted creature gets +1/+3.\n{W}: Return enchanted creature to its owner's hand.";
 const VANISHING: &str = "Enchant creature\n{U}{U}: Enchanted creature phases out. (While it's phased out, it's treated as though it doesn't exist. It phases in before its controller untaps during their next untap step.)";
@@ -1945,7 +1944,10 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
             TAMIYOS_COMPLEATION,
             SourceKind::Aura,
         ),
-        ("Sword of the Paruns", SWORD_OF_THE_PARUNS, SourceKind::Equipment),
+        // Sword of the Paruns' "tap or untap equipped creature" is not here:
+        // it has no "target" (CR 115.10a), so the tap/untap choice is the head
+        // and each branch reads the host at resolution
+        // (`mf_cobertura_20261229_mec53::sword_of_the_paruns_*`).
         ("Marooned", MAROONED, SourceKind::Aura),
         ("Captivating Glance", CAPTIVATING_GLANCE, SourceKind::Aura),
         (

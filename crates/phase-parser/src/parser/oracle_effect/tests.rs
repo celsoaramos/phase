@@ -10116,7 +10116,7 @@ fn effect_pump_creatures_attacking_opponents_and_planeswalkers() {
         panic!("expected typed target, got {target:?}");
     };
     assert!(typed.properties.contains(&FilterProp::Attacking {
-        scope: Default::default(),
+        scope: phase_ast::types::ability::AttackDefenderMatch::PlayerOrPlaneswalker,
         defender: Some(ControllerRef::Opponent),
     }));
     assert_eq!(power, PtValue::Fixed(2));
@@ -22811,6 +22811,40 @@ fn shared_target_tap_or_untap_uses_resolution_choice() {
             state: TapStateChange::Untap,
         }
     ));
+}
+
+/// CR 115.1 + CR 115.10a + CR 301.5a: "tap or untap equipped creature" (Sword
+/// of the Paruns) has no "target": no target slot is declared, and each branch
+/// names the attachment host, chosen as the instruction resolves. Control:
+/// "tap or untap target creature" keeps its target head.
+#[test]
+fn descriptor_tap_or_untap_declares_no_target() {
+    let def = parse_effect_chain("Tap or untap equipped creature", AbilityKind::Spell);
+    let Effect::ChooseOneOf { branches, .. } = &*def.effect else {
+        panic!("expected a ChooseOneOf head, got {:?}", def.effect);
+    };
+    assert!(def.sub_ability.is_none(), "{def:#?}");
+    let states: Vec<_> = branches
+        .iter()
+        .map(|branch| {
+            assert_eq!(
+                branch.target_choice_timing,
+                crate::types::ability::TargetChoiceTiming::Resolution
+            );
+            match &*branch.effect {
+                Effect::SetTapState {
+                    target,
+                    scope: EffectScope::Single,
+                    state,
+                } if target.contains_source_attachment_host() => *state,
+                other => panic!("expected the equipped creature, got {other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(states, vec![TapStateChange::Tap, TapStateChange::Untap]);
+
+    let targeted = parse_effect_chain("Tap or untap target creature", AbilityKind::Spell);
+    assert!(matches!(*targeted.effect, Effect::TargetOnly { .. }));
 }
 
 #[test]
@@ -76177,6 +76211,16 @@ fn coin_flip_branch_head_grammar() {
         parse_coin_flip_branch_head("if you lose the flip, x"),
         Ok(("x", CoinFlipResult::Lost))
     );
+    // The flip handed to another player ("that player flips a coin") names its
+    // flipper "they" (Planar Chaos).
+    assert_eq!(
+        parse_coin_flip_branch_head("if they lose the flip, x"),
+        Ok(("x", CoinFlipResult::Lost))
+    );
+    assert_eq!(
+        parse_coin_flip_branch_head("if they win the flip, x"),
+        Ok(("x", CoinFlipResult::Won))
+    );
     assert_eq!(
         try_parse_coin_flip_branch("If You Win The Flip, Exile ~"),
         Some((CoinFlipResult::Won, "Exile ~"))
@@ -76187,6 +76231,7 @@ fn coin_flip_branch_head_grammar() {
         "when you win the flip, x",
         "if you win the flip x",
         "if you won the flip, x",
+        "if that player loses the flip, x",
     ] {
         assert!(
             parse_coin_flip_branch_head(rejected).is_err(),
@@ -107593,8 +107638,9 @@ fn singular_attack_head_binds_those_players_to_the_event_attackers() {
 }
 
 /// P-4. Preservation: the plural damage heads keep their base parse — one
-/// batched `DamageDone` trigger on creatures you control, with no player set on
-/// any link. Contaminant Grafter's body is `Proliferate`. The Destined Thief's
+/// batched whole-step `DamageDoneOnce` trigger on creatures you control with a
+/// player recipient (CR 603.2c + CR 510.2), with no player set on any link.
+/// Contaminant Grafter's body is `Proliferate`. The Destined Thief's
 /// body is not asserted: its "instead" branch is a pre-existing suspicion this
 /// change does not touch.
 #[test]
@@ -107610,8 +107656,9 @@ fn plural_damage_heads_keep_their_parse() {
         ),
     ] {
         let trigger = only_trigger(text);
-        assert_eq!(trigger.mode, TriggerMode::DamageDone, "{text:?}");
+        assert_eq!(trigger.mode, TriggerMode::DamageDoneOnce, "{text:?}");
         assert!(trigger.batched, "{text:?}");
+        assert_eq!(trigger.valid_target, Some(TargetFilter::Player), "{text:?}");
         assert_eq!(
             trigger.valid_source,
             Some(TargetFilter::Typed(
@@ -108455,7 +108502,7 @@ fn self_cost_modification_after_closed_quote_is_its_own_chunk() {
         );
     }
 
-    let anaphoric = chunk_texts(&format!("{grant} The token is goaded."));
+    let anaphoric = chunk_texts(&format!("{grant} It gains haste until end of turn."));
     assert_eq!(anaphoric.len(), 1, "{anaphoric:?}");
 }
 
@@ -124326,6 +124373,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
         ClauseDisposition::Emit {
             intrinsic: Some(ContinuationAst::SearchDestination {
                 destination: Zone::Hand,
+                or_destination: None,
                 enter_tapped: false,
                 enters_under: Default::default(),
                 reveal: false,
@@ -130278,4 +130326,98 @@ fn put_all_but_n_on_the_bottom_reorders_the_looked_at_cards() {
             ..
         }
     ));
+}
+
+/// CR 701.56a: "Time travel, then time travel." (The Parting of the Ways) is two
+/// time travels — "then" before a second keyword action starts a new clause.
+#[test]
+fn time_travel_then_time_travel_is_two_time_travels() {
+    let def = parse_effect_chain("Time travel, then time travel.", AbilityKind::Spell);
+    assert!(matches!(*def.effect, Effect::TimeTravel));
+    let sub = def.sub_ability.as_deref().expect("second time travel");
+    assert!(matches!(*sub.effect, Effect::TimeTravel));
+    assert!(sub.sub_ability.is_none());
+
+    // Control: a lone time travel stays one.
+    let single = parse_effect_chain("Time travel.", AbilityKind::Spell);
+    assert!(matches!(*single.effect, Effect::TimeTravel));
+    assert!(single.sub_ability.is_none());
+}
+
+/// CR 702.33d + CR 608.2c + CR 615.12: Urza's Rage's kicked branch replaces
+/// the 3 damage with 10 to the same target, and that damage can't be
+/// prevented. "that permanent or player" is one anaphoric recipient (the
+/// chosen target), not a choice between two instructions, and the joined
+/// rider leads the replacement so it is in force when the 10 damage is dealt.
+/// Arrow Storm and Lightning Surge print the same instruction under other
+/// "instead" conditions.
+#[test]
+fn instead_damage_to_that_permanent_or_player_with_unpreventable_rider() {
+    for (name, text, base, replaced) in [
+        (
+            "Urza's Rage",
+            "Kicker {8}{R} (You may pay an additional {8}{R} as you cast this spell.)\nThis spell can't be countered.\nUrza's Rage deals 3 damage to any target. If this spell was kicked, instead it deals 10 damage to that permanent or player and the damage can't be prevented.",
+            3,
+            10,
+        ),
+        (
+            "Arrow Storm",
+            "Arrow Storm deals 4 damage to any target.\nRaid \u{2014} If you attacked this turn, instead Arrow Storm deals 5 damage to that permanent or player and the damage can't be prevented.",
+            4,
+            5,
+        ),
+        (
+            "Lightning Surge",
+            "Lightning Surge deals 4 damage to any target.\nThreshold \u{2014} If there are seven or more cards in your graveyard, instead Lightning Surge deals 6 damage to that permanent or player and the damage can't be prevented.",
+            4,
+            6,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, name, &[], &["Sorcery".into()], &[]);
+        let spell = parsed
+            .abilities
+            .iter()
+            .find(|a| matches!(&*a.effect, Effect::DealDamage { .. }))
+            .unwrap_or_else(|| panic!("{name}: {:#?}", parsed.abilities));
+        assert!(
+            matches!(
+                &*spell.effect,
+                Effect::DealDamage { amount: QuantityExpr::Fixed { value }, target: TargetFilter::Any, .. }
+                    if *value == base
+            ),
+            "{name}: {spell:#?}"
+        );
+        let rider = spell.sub_ability.as_deref().expect("instead override");
+        assert!(
+            rider.condition.as_ref().is_some_and(|c| c.is_instead_override()),
+            "{name}: {rider:#?}"
+        );
+        assert!(
+            matches!(
+                &*rider.effect,
+                Effect::AddRestriction {
+                    restriction: GameRestriction::DamagePreventionDisabled {
+                        scope: Some(crate::types::ability::RestrictionScope::SpecificSource(_)),
+                        ..
+                    }
+                }
+            ),
+            "{name}: {rider:#?}"
+        );
+        let damage = rider.sub_ability.as_deref().expect("replacement damage");
+        assert_eq!(damage.sub_link, SubAbilityLink::ContinuationStep, "{name}");
+        assert!(damage.condition.is_none(), "{name}");
+        // CR 115.1 + CR 608.2c: "that permanent or player" is the target the
+        // replaced instruction chose, not a second target.
+        assert!(
+            matches!(
+                &*damage.effect,
+                Effect::DealDamage { amount: QuantityExpr::Fixed { value }, target: TargetFilter::ParentTarget, .. }
+                    if *value == replaced
+            ),
+            "{name}: {damage:#?}"
+        );
+        assert_eq!(damage.declares_chosen_group, None, "{name}");
+        assert!(damage.sub_ability.is_none(), "{name}");
+    }
 }

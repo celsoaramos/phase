@@ -3363,6 +3363,15 @@ pub(super) fn matching_block_events(
                     }
                     emitted_blockers.push(*blocker);
                 }
+                // CR 509.3b + CR 608.2c: "a creature … blocks this creature" (Mirror Shield)
+                // names the blocker as "that creature"; the per-pair event carries both ends,
+                // where a bare declaration would read back the source itself.
+                if matches!(attacker_filter, Some(TargetFilter::SelfRef)) {
+                    return Some(GameEvent::AttackerBecameBlockedByFilteredBlocker {
+                        attacker: *attacker,
+                        blocker: *blocker,
+                    });
+                }
                 // CR 509.3b: qualified blocking retains each attacker binding.
                 Some(GameEvent::BlockersDeclared {
                     assignments: vec![(*blocker, *attacker)],
