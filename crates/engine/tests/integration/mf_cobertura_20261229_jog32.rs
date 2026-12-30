@@ -1710,6 +1710,44 @@ fn plargg_declined_bottoms_every_revealed_card() {
 }
 
 // ---------------------------------------------------------------------------
+// Ghastly Conscription
+// ---------------------------------------------------------------------------
+
+const GHASTLY_CONSCRIPTION: &str = "Exile all creature cards from target player's graveyard in a face-down pile, shuffle that pile, then manifest those cards. (To manifest a card, put it onto the battlefield face down as a 2/2 creature. Turn it face up any time for its mana cost if it's a creature card.)";
+
+/// CR 701.40a + CR 110.2a: every creature card of the targeted player's
+/// graveyard is manifested under the caster's control — three cards, three
+/// face-down 2/2s; the land and the other opponent's creature card stay put.
+#[test]
+fn ghastly_conscription_manifests_every_creature_card_of_the_target() {
+    let mut sc = GameScenario::new_n_player(3, 211);
+    sc.at_phase(Phase::PreCombatMain);
+    let dead: Vec<ObjectId> = ["Cadaver A", "Cadaver B", "Cadaver C"]
+        .iter()
+        .map(|name| sc.add_creature_to_graveyard(P1, name, 4, 4).id())
+        .collect();
+    let land = sc.add_land_to_graveyard(P1, "Forest").id();
+    let other = sc.add_creature_to_graveyard(P2, "De P2", 3, 3).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Ghastly Conscription", false, GHASTLY_CONSCRIPTION)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    cast_from_anywhere(&mut runner, spell, vec![TargetRef::Player(P1)]);
+    drive_turns(&mut runner, &[], |state| state.stack.is_empty());
+    let state = runner.state();
+    for id in &dead {
+        let object = &state.objects[id];
+        assert_eq!(object.zone, Zone::Battlefield, "{id:?} manifested");
+        assert!(object.face_down);
+        assert_eq!(object.controller, P0);
+        assert_eq!(object.owner, P1);
+    }
+    assert_eq!(state.objects[&land].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&other].zone, Zone::Graveyard);
+}
+
+// ---------------------------------------------------------------------------
 // Chaos Mutation
 // ---------------------------------------------------------------------------
 
