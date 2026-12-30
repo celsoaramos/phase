@@ -2022,6 +2022,51 @@ fn wulfgar_doubles_attack_triggers_including_its_own_melee() {
 }
 
 // ---------------------------------------------------------------------------
+// Primaris Chaplain
+// ---------------------------------------------------------------------------
+
+const PRIMARIS_CHAPLAIN: &str = "Battle cry (Whenever this creature attacks, each other attacking creature gets +1/+0 until end of turn.)\n\
+Rosarius — Whenever this creature attacks, it gains indestructible until end of turn.";
+
+/// CR 702.91a: battle cry pumps each other attacker +1/+0 (not the Chaplain),
+/// and Rosarius makes the Chaplain indestructible this turn.
+#[test]
+fn primaris_chaplain_battle_cries_and_turns_indestructible() {
+    use engine::types::keywords::Keyword;
+    let mut sc = GameScenario::new_n_player(3, 611);
+    sc.at_phase(Phase::PreCombatMain);
+    // The card's keywords list names "Battle cry", as the card data does.
+    let chaplain = sc
+        .add_creature(P0, "Primaris Chaplain", 3, 3)
+        .from_oracle_text_with_keywords(&["Battle cry"], PRIMARIS_CHAPLAIN)
+        .id();
+    let other = sc.add_creature(P0, "Irmao", 2, 2).id();
+    let home = sc.add_creature(P0, "Em Casa", 2, 2).id();
+    let mut runner = sc.build();
+    drive(
+        &mut runner,
+        &[
+            (chaplain, AttackTarget::Player(P1)),
+            (other, AttackTarget::Player(P2)),
+        ],
+        no_prompts,
+        |state| {
+            (state.phase == Phase::DeclareBlockers || state.phase == Phase::CombatDamage)
+                && state.stack.is_empty()
+        },
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&other].power, Some(3));
+    assert_eq!(state.objects[&home].power, Some(2), "not attacking");
+    assert_eq!(
+        state.objects[&chaplain].power,
+        Some(3),
+        "battle cry skips itself"
+    );
+    assert!(state.objects[&chaplain].has_keyword(&Keyword::Indestructible));
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
