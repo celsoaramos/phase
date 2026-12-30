@@ -3607,6 +3607,46 @@ fn cant_be_sacrificed_static_splits_from_grant() {
     );
 }
 
+/// CR 508.1c: a "can't attack …" restriction in the MIDDLE of a serial list
+/// keeps its own static once the trailing restriction is cut off (Assault Suit:
+/// "…, has haste, can't attack you or planeswalkers you control, and can't be
+/// sacrificed"). Control: the same list with a grant as its middle item keeps
+/// one continuous static and no attack restriction.
+#[test]
+fn mid_list_cant_attack_keeps_its_static_after_the_trailing_cut() {
+    use crate::types::triggers::AttackTargetFilter;
+    let defs = parse_static_line_multi(
+        "Equipped creature gets +2/+2, has haste, can't attack you or planeswalkers you control, and can't be sacrificed.",
+    );
+    let cant_attack = defs
+        .iter()
+        .find(|d| d.mode == StaticMode::CantAttack)
+        .unwrap_or_else(|| panic!("expected a CantAttack static, got {defs:?}"));
+    assert_eq!(
+        cant_attack.attack_defended,
+        Some(AttackTargetFilter::PlayerOrPlaneswalker)
+    );
+    let continuous = defs
+        .iter()
+        .find(|d| matches!(d.mode, StaticMode::Continuous))
+        .expect("the +2/+2 and haste grant stays");
+    assert_eq!(cant_attack.affected, continuous.affected);
+    assert!(defs
+        .iter()
+        .any(|d| d.mode == StaticMode::Other("CantBeSacrificed".to_string())));
+
+    let control = parse_static_line_multi(
+        "Equipped creature gets +2/+2, has haste, has vigilance, and can't be sacrificed.",
+    );
+    assert!(
+        control.iter().all(|d| d.mode != StaticMode::CantAttack),
+        "a grant in the middle adds no attack restriction: {control:?}"
+    );
+    assert!(control
+        .iter()
+        .any(|d| d.mode == StaticMode::Other("CantBeSacrificed".to_string())));
+}
+
 /// CR 701.21: A simple pump compounded with the sacrifice prohibition also
 /// splits, with `CantBeSacrificed` sharing the grant's affected set.
 #[test]

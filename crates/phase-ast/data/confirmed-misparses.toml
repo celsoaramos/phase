@@ -107,7 +107,6 @@ face = [
   { key = "aspiring champion", class = "wrong_object", clauses = ["If that creature is a Demon, it deals damage equal to its power to each opponent."] },
   { key = "ass whuppin'", class = "target_wrong", clauses = ["Destroy target silver-bordered or acorn permanent in any game you can see from your seat."] },
   { key = "assassin's blade", class = "target_wrong", clauses = ["Destroy target nonblack attacking creature."] },
-  { key = "assault suit", class = "missing_effect", clauses = ["Equipped creature gets +2/+2, has haste, can't attack you or planeswalkers you control, and can't be sacrificed."] },
   { key = "assembled ensemble", class = "dropped_qualifier", clauses = ["Whenever you cast a spell with an artifact creature in its art, create a 1/1 white Clown Robot artifact creature token."] },
   { key = "assembly hall", class = "wrong_object", clauses = ["{4}, {T}: Reveal a creature card in your hand.", "Search your library for a card with the same name as that card, reveal it, put it into your hand, then shuffle."] },
   { key = "astral confrontation", class = "wrong_count", clauses = ["This spell costs {1} less to cast for each opponent you're attacking."] },
