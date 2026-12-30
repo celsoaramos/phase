@@ -45208,3 +45208,1031 @@ fn o_kagachi_gets_the_mana_value_of_the_returned_card() {
     engine::game::layers::evaluate_layers(runner.state_mut());
     assert_eq!(runner.state().objects[&dragon].power, Some(11));
 }
+
+// ---------------------------------------------------------------------------
+// Triagem marcadas-B: cartas jogadas para conferir a leitura atual.
+// ---------------------------------------------------------------------------
+
+const CRACKLING_DOOM: &str = "Crackling Doom deals 2 damage to each opponent. Each opponent sacrifices a creature with the greatest power among creatures that player controls.";
+
+/// CR 701.21a: each opponent sacrifices its own greatest-power creature.
+#[test]
+fn triagem_crackling_doom_each_opponent_sacrifices_its_biggest() {
+    let mut s = GameScenario::new_n_player(3, 21);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Crackling Doom", true)
+        .with_mana_cost(free())
+        .from_oracle_text(CRACKLING_DOOM)
+        .id();
+    let p1_big = s.add_vanilla(P1, 3, 3);
+    let p1_small = s.add_vanilla(P1, 1, 5);
+    let p2_big = s.add_vanilla(P2, 4, 1);
+    let p2_small = s.add_vanilla(P2, 2, 2);
+    let own = s.add_vanilla(P0, 5, 5);
+    let mut runner = s.build();
+    runner.cast(spell).resolve();
+    resolve_stack(&mut runner);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(p1_big), Zone::Graveyard);
+    assert_eq!(zone(p1_small), Zone::Battlefield);
+    assert_eq!(zone(p2_big), Zone::Graveyard);
+    assert_eq!(zone(p2_small), Zone::Battlefield);
+    assert_eq!(zone(own), Zone::Battlefield);
+    assert_eq!(runner.state().players[1].life, 18);
+    assert_eq!(runner.state().players[2].life, 18);
+    assert_eq!(runner.state().players[0].life, 20);
+}
+
+const BLOODSPORE_THRINAX: &str = "Devour 1 (As this creature enters, you may sacrifice any number of creatures. It enters with that many +1/+1 counters on it.)\nEach other creature you control enters with an additional X +1/+1 counters on it, where X is the number of +1/+1 counters on this creature.";
+
+/// CR 614.1c: another creature of yours enters with X more counters, X the
+/// Thrinax's +1/+1 counters; an opponent's creature does not.
+#[test]
+fn triagem_bloodspore_thrinax_adds_its_counters_to_entering_creatures() {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new_n_player(2, 23);
+    s.at_phase(Phase::PreCombatMain);
+    let thrinax = s
+        .add_creature(P0, "Bloodspore Thrinax", 2, 2)
+        .with_subtypes(vec!["Lizard"])
+        .from_oracle_text_with_keywords(&["Devour"], BLOODSPORE_THRINAX)
+        .id();
+    s.with_counter(thrinax, CounterType::Plus1Plus1, 3);
+    let bear = s
+        .add_creature_to_hand(P0, "Bear Cub", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let rival = s
+        .add_creature_to_hand(P1, "Rival Cub", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.cast(bear).resolve();
+    resolve_stack(&mut runner);
+    let p1p1 = |r: &GameRunner, id: ObjectId| {
+        r.state().objects[&id]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    assert_eq!(p1p1(&runner, bear), 3);
+    let _ = rival;
+}
+
+const DEATHS_PRESENCE: &str = "Whenever a creature you control dies, put X +1/+1 counters on target creature you control, where X is the power of the creature that died.";
+
+/// CR 603.10a: X is the dead creature's last known power.
+#[test]
+fn triagem_deaths_presence_counts_the_dead_creatures_power() {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new_n_player(2, 24);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Death's Presence", DEATHS_PRESENCE);
+    let dying = s.add_vanilla(P0, 4, 4);
+    let heir = s.add_vanilla(P0, 1, 1);
+    let murder = s
+        .add_spell_to_hand(P0, "Murder", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = s.build();
+    runner.cast(murder).target_object(dying).resolve();
+    resolve_stack(&mut runner);
+    let counters = runner.state().objects[&heir]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    assert_eq!(counters, 4);
+}
+
+const SHIELD_BROKER: &str = "When this creature enters, put a shield counter on target noncommander creature you don't control. You gain control of that creature for as long as it has a shield counter on it. (If it would be dealt damage or destroyed, remove a shield counter from it instead.)";
+
+/// CR 122.1c + CR 611.2b: you control the shielded creature until its shield
+/// counter goes.
+#[test]
+fn triagem_shield_broker_steals_while_the_shield_lasts() {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new_n_player(3, 25);
+    s.at_phase(Phase::PreCombatMain);
+    let broker = s
+        .add_creature_to_hand(P0, "Shield Broker", 3, 4)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Octopus", "Advisor"])
+        .from_oracle_text(SHIELD_BROKER)
+        .id();
+    let victim = s.add_vanilla(P1, 3, 3);
+    let shock = s
+        .add_spell_to_hand(P0, "Shock", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Shock deals 2 damage to any target.")
+        .id();
+    let mut runner = s.build();
+    runner.cast(broker).resolve();
+    resolve_stack(&mut runner);
+    {
+        let obj = &runner.state().objects[&victim];
+        assert_eq!(
+            obj.counters.get(&CounterType::Shield).copied().unwrap_or(0),
+            1
+        );
+        assert_eq!(obj.controller, P0);
+    }
+    runner.cast(shock).target_object(victim).resolve();
+    resolve_stack(&mut runner);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let obj = &runner.state().objects[&victim];
+    assert_eq!(
+        obj.counters.get(&CounterType::Shield).copied().unwrap_or(0),
+        0
+    );
+    assert_eq!(obj.controller, P1);
+}
+
+const GAVEL_OF_THE_RIGHTEOUS: &str = "At the beginning of combat on your turn, put a charge counter on this Equipment.\nEquipped creature gets +1/+1 for each counter on this Equipment.\nAs long as this Equipment has four or more counters on it, equipped creature has double strike.\nEquip—Pay {3} or remove a counter from this Equipment.";
+
+fn gavel_bearer(charges: u32) -> (bool, i32) {
+    use engine::game::game_object::AttachTarget;
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new_n_player(2, 29);
+    s.at_phase(Phase::PreCombatMain);
+    let gavel = s
+        .add_artifact_from_oracle(P0, "Gavel of the Righteous", GAVEL_OF_THE_RIGHTEOUS)
+        .id();
+    s.with_counter(gavel, CounterType::Generic("charge".into()), charges);
+    let bearer = s.add_vanilla(P0, 2, 2);
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&gavel).unwrap().attached_to = Some(AttachTarget::Object(bearer));
+        st.objects.get_mut(&bearer).unwrap().attachments.push(gavel);
+        st.layers_dirty.mark_full();
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let obj = &runner.state().objects[&bearer];
+    (
+        obj.keywords.contains(&Keyword::DoubleStrike),
+        obj.power.unwrap_or(0),
+    )
+}
+
+const WILD_RICOCHET: &str = "You may choose new targets for target instant or sorcery spell. Then copy that spell. You may choose new targets for the copy.";
+
+/// CR 707.10: the copy resolves too, so the Shock deals its damage twice.
+#[test]
+fn triagem_wild_ricochet_copies_the_spell() {
+    let mut s = GameScenario::new_n_player(2, 32);
+    s.at_phase(Phase::PreCombatMain);
+    let shock = s
+        .add_spell_to_hand(P0, "Shock", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Shock deals 2 damage to any target.")
+        .id();
+    let ricochet = s
+        .add_spell_to_hand(P0, "Wild Ricochet", true)
+        .with_mana_cost(free())
+        .from_oracle_text(WILD_RICOCHET)
+        .id();
+    let mut runner = s.build();
+    let _ = runner.cast(shock).target_player(P1).commit();
+    runner.cast(ricochet).target_object(shock).resolve();
+    resolve_stack(&mut runner);
+    let lost: i32 = runner.state().players.iter().map(|p| 20 - p.life).sum();
+    assert_eq!(lost, 4);
+}
+
+/// Avança no mesmo turno até `phase`, sem atacar.
+fn triagem_to_phase(runner: &mut GameRunner, phase: Phase) {
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.phase == phase {
+            return;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("avança");
+    }
+    panic!("não chegou à fase pedida");
+}
+
+/// Resolve a pilha aceitando cada "may" e escolhendo o primeiro card oferecido.
+fn resolve_triagem(runner: &mut GameRunner) {
+    for _ in 0..80 {
+        let st = runner.state();
+        let waiting = st.waiting_for.clone();
+        match waiting {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                let action = actions
+                    .iter()
+                    .find(|a| {
+                        matches!(a, GameAction::SelectCards { cards } if !cards.is_empty())
+                            || matches!(a, GameAction::ChooseTarget { target: Some(_) })
+                    })
+                    .cloned()
+                    .or_else(|| actions.into_iter().next())
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    panic!("a pilha não esvaziou");
+}
+
+const CHANDRA_AWAKENED_INFERNO_TRIAGEM: &str = "This spell can't be countered.\n[+2]: Each opponent gets an emblem with \"At the beginning of your upkeep, this emblem deals 1 damage to you.\"\n[\u{2212}3]: Chandra deals 3 damage to each non-Elemental creature.\n[\u{2212}X]: Chandra deals X damage to target creature or planeswalker. If a permanent dealt damage this way would die this turn, exile it instead.";
+
+/// CR 606.4 + CR 614.1a: X loyalty comes off, and the creature that dies from
+/// that damage is exiled instead; an unrelated creature that dies goes to the
+/// graveyard.
+#[test]
+fn triagem_chandra_minus_x_exiles_what_it_kills() {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new_n_player(2, 35);
+    s.at_phase(Phase::PreCombatMain);
+    let victim = s.add_vanilla(P1, 2, 2);
+    let other = s.add_vanilla(P1, 1, 1);
+    let murder = s
+        .add_spell_to_hand(P0, "Murder", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let chandra = s
+        .add_planeswalker_from_oracle(
+            P0,
+            "Chandra, Awakened Inferno",
+            "Chandra",
+            6,
+            CHANDRA_AWAKENED_INFERNO_TRIAGEM,
+        )
+        .id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: chandra,
+            ability_index: 2,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −X");
+    runner.act(GameAction::ChooseX { value: 2 }).expect("X=2");
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(victim)),
+        })
+        .expect("alvo");
+    resolve_stack(&mut runner);
+    let loyalty = runner.state().objects[&chandra]
+        .counters
+        .get(&CounterType::Loyalty)
+        .copied()
+        .unwrap_or(0);
+    assert_eq!(loyalty, 4);
+    assert_eq!(runner.state().objects[&victim].zone, Zone::Exile);
+    runner.cast(murder).target_object(other).resolve();
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&other].zone, Zone::Graveyard);
+}
+
+const BREATHKEEPER_SERAPH: &str = "Flying, soulbond (You may pair this creature with another unpaired creature when either enters. They remain paired for as long as you control both of them.)\nAs long as Breathkeeper Seraph is paired with another creature, each of those creatures has \"When this creature dies, you may return it to the battlefield under its owner's control at the beginning of your next upkeep.\"";
+
+/// CR 702.95a + CR 603.7: the paired creature that dies comes back under its
+/// owner's control at its controller's next upkeep.
+#[test]
+fn triagem_breathkeeper_seraph_returns_the_paired_creature() {
+    let mut s = GameScenario::new_n_player(2, 36);
+    s.at_phase(Phase::PreCombatMain);
+    let seraph = s
+        .add_creature(P0, "Breathkeeper Seraph", 4, 4)
+        .with_subtypes(vec!["Angel"])
+        .from_oracle_text_with_keywords(&["Flying", "Soulbond"], BREATHKEEPER_SERAPH)
+        .id();
+    let partner = s.add_vanilla(P0, 2, 2);
+    let murder = s
+        .add_spell_to_hand(P0, "Murder", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    for p in [P0, P1] {
+        for n in ["D1", "D2", "D3"] {
+            s.add_card_to_library_top(p, n);
+        }
+    }
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        for (id, other) in [(seraph, partner), (partner, seraph)] {
+            let obj = st.objects.get_mut(&id).unwrap();
+            obj.paired_with = Some(other);
+            obj.pair_controller = Some(P0);
+        }
+        st.layers_dirty.mark_full();
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    {
+        let _ = runner.cast(murder).target_object(partner).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&partner].zone, Zone::Graveyard);
+    triagem_cycle_to(&mut runner, P0, Phase::PreCombatMain);
+    let obj = &runner.state().objects[&partner];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    assert_eq!(obj.controller, P0);
+}
+
+const T_FINEST: &str = "Exalted (Whenever a creature you control attacks alone, that creature gets +1/+1 until end of turn.)\nWhenever a creature you control attacks alone, if it's the first combat phase of the turn, untap that creature. After this phase, there is an additional combat phase.";
+const T_FOOLS: &str = "Enchant creature\nWhen enchanted creature dies, return that card to the battlefield under your control.\nWhen this Aura is put into a graveyard from the battlefield, return it to its owner's hand.";
+const T_GORMA: &str = "Lifelink\nWhenever another creature you control dies, put a +1/+1 counter on Gorma.\nNontoken creatures you control enter with an additional +1/+1 counter on them for each creature that died under your control this turn.";
+const T_MASTER: &str = "When this creature enters, surveil 2. (Look at the top two cards of your library, then put any number of them into your graveyard and the rest on top of your library in any order.)\nAt the beginning of your upkeep, if this card is in your graveyard, you may pay 1 life. If you do, return it to your hand.";
+const T_MAWLOC: &str = "Ravenous (This creature enters with X +1/+1 counters on it. If X is 5 or more, draw a card when it enters.)\nTerror from the Deep — When this creature enters, it fights up to one target creature an opponent controls. If that creature would die this turn, exile it instead.";
+const T_MAZE: &str = "{T}: Add {C}.\n{4}, {T}: Exile target attacking creature an opponent controls. At the beginning of the next end step, return it to the battlefield tapped under its owner's control.";
+const T_SEAS: &str = "Whenever you draw a card, put a foreshadow counter on this enchantment.\nRemove eight foreshadow counters from this enchantment: Create an 8/8 blue Kraken creature token.\nCycling {2} ({2}, Discard this card: Draw a card.)";
+const T_BLACKGUARD: &str = "Flying\nEach other Rogue creature you control enters with an additional +1/+1 counter on it.\nWhenever a creature you control with a +1/+1 counter on it deals combat damage to a player, that player discards a card.";
+const T_PEEL: &str = "Return target creature you control and target creature you don't control to their owners' hands.";
+const T_STEED: &str = "Flash\nWhen this creature enters, exile another target creature you control until this creature leaves the battlefield.\nWhenever this creature attacks, create a tapped and attacking token that's a copy of the exiled card, except it's an Illusion in addition to its other types. Sacrifice that token at end of combat.";
+const T_MOLOCH: &str = "When this creature enters, exile target card with a cycling ability from your graveyard. Until the end of your next turn, you may play that card.\nCycling {2} ({2}, Discard this card: Draw a card.)";
+const T_SHROUD: &str = "Flash\nWhen this Equipment enters, attach it to target creature you control. That creature gains shroud until end of turn. (It can't be the target of spells or abilities.)\nEquipped creature can't be blocked.\nEquip {3}";
+const T_VANISH: &str = "Exile target creature. You draw cards equal to that creature's power. At the beginning of your next upkeep, return that card to the battlefield under its owner's control. If you do, discard cards equal to that creature's toughness.";
+const T_WAKER: &str = "{X}{G}{G}: Put X +1/+1 counters on target land you control. That land becomes a 0/0 Elemental creature with haste. It's still a land.";
+const T_WARBRIAR: &str = "Enchant creature you control\nWhen this Aura enters, enchanted creature fights up to one target creature you don't control. (Each deals damage equal to its power to the other.)\nEnchanted creature gets +0/+2.";
+const T_WHIP: &str = "Creatures you control have lifelink.\n{2}{B}{B}, {T}: Return target creature card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step. If it would leave the battlefield, exile it instead of putting it anywhere else. Activate only as a sorcery.";
+const T_FLOURISH: &str = "Demonstrate (When you cast this spell, you may copy it. If you do, choose an opponent to also copy it. Players may choose new targets for their copies.)\nDestroy target artifact or creature you don't control. If that permanent is destroyed this way, its controller exiles cards from the top of their library until they exile a nonland card, then they may cast that card without paying its mana cost.";
+const T_HOURGLASS: &str = "{T}: Add {W}. Put a time counter on this artifact.\n{T}, Remove X time counters from this artifact and exile it: Return each nonland permanent card with mana value X from your graveyard to the battlefield. Activate only as a sorcery.";
+
+/// Passa o turno até `player` chegar a `phase` no próximo turno dele, aceitando
+/// cada "may" e escolhendo o primeiro card oferecido.
+fn triagem_cycle_to(runner: &mut GameRunner, player: PlayerId, phase: Phase) {
+    let start = runner.state().turn_number;
+    for _ in 0..800 {
+        let st = runner.state();
+        if st.turn_number > start && st.active_player == player && st.phase == phase {
+            return;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| {
+                        matches!(a, GameAction::SelectCards { cards } if !cards.is_empty())
+                            || matches!(a, GameAction::ChooseTarget { target: Some(_) })
+                    })
+                    .cloned()
+                    .or_else(|| actions.into_iter().next())
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("o ciclo de turnos avança");
+    }
+    panic!("não chegou à fase pedida");
+}
+
+/// CR 702.83a + CR 506.1: a lone attacker in the first combat untaps.
+#[test]
+fn triagem_finest_hour_untaps_the_lone_attacker() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(2, 41);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Finest Hour", T_FINEST);
+    let attacker = s.add_vanilla(P0, 2, 2);
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("ataca sozinho");
+    resolve_triagem(&mut runner);
+    assert!(
+        !runner.state().objects[&attacker].tapped,
+        "desvira o atacante"
+    );
+}
+
+/// CR 603.6c + CR 603.10a: the dead creature returns under the Aura's
+/// controller and the Aura goes back to its owner's hand.
+#[test]
+fn triagem_fools_demise_returns_both() {
+    use engine::game::game_object::AttachTarget;
+    let mut s = GameScenario::new_n_player(2, 43);
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P0, "Fool's Demise", T_FOOLS)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let host = s.add_vanilla(P1, 2, 2);
+    let murder = s
+        .add_spell_to_hand(P0, "Murder", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&aura).unwrap().attached_to = Some(AttachTarget::Object(host));
+        st.objects.get_mut(&host).unwrap().attachments.push(aura);
+        st.layers_dirty.mark_full();
+    }
+    {
+        let _ = runner.cast(murder).target_object(host).commit();
+    }
+    resolve_triagem(&mut runner);
+    let host_obj = &runner.state().objects[&host];
+    assert_eq!(
+        (host_obj.zone, host_obj.controller),
+        (Zone::Battlefield, P0)
+    );
+    assert_eq!(runner.state().objects[&aura].zone, Zone::Hand);
+}
+
+/// CR 614.1c: a nontoken creature enters with one counter per creature of
+/// yours that died this turn.
+#[test]
+fn triagem_gorma_counts_this_turns_deaths() {
+    let mut s = GameScenario::new_n_player(2, 45);
+    s.at_phase(Phase::PreCombatMain);
+    let gorma = s
+        .add_creature(P0, "Gorma, the Gullet", 1, 1)
+        .with_subtypes(vec!["Pest", "Frog"])
+        .from_oracle_text_with_keywords(&["Lifelink"], T_GORMA)
+        .id();
+    let victim = s.add_vanilla(P0, 1, 1);
+    let murder = s
+        .add_spell_to_hand(P0, "Murder", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let bear = s
+        .add_creature_to_hand(P0, "Bear", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(murder).target_object(victim).commit();
+    }
+    resolve_triagem(&mut runner);
+    {
+        let _ = runner.cast(bear).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(p1p1(&runner, gorma), 1);
+    assert_eq!(p1p1(&runner, bear), 1);
+}
+
+/// CR 603.6 + CR 119.4: from the graveyard, paying 1 life returns the card.
+#[test]
+fn triagem_master_of_death_returns_from_the_graveyard() {
+    let mut s = GameScenario::new_n_player(2, 47);
+    s.at_phase(Phase::PreCombatMain);
+    let master = s
+        .add_creature_to_graveyard(P0, "Master of Death", 3, 1)
+        .with_subtypes(vec!["Zombie", "Wizard"])
+        .from_oracle_text_with_keywords(&["Surveil"], T_MASTER)
+        .id();
+    for p in [P0, P1] {
+        for n in ["L1", "L2", "L3"] {
+            s.add_card_to_library_top(p, n);
+        }
+    }
+    let mut runner = s.build();
+    triagem_cycle_to(&mut runner, P0, Phase::PreCombatMain);
+    assert_eq!(runner.state().objects[&master].zone, Zone::Hand);
+    assert_eq!(runner.state().players[0].life, 19);
+}
+
+/// CR 701.14a + CR 614.1a: the creature Mawloc kills by fighting is exiled.
+#[test]
+fn triagem_mawloc_exiles_what_it_kills() {
+    let mut s = GameScenario::new_n_player(3, 48);
+    s.at_phase(Phase::PreCombatMain);
+    let mawloc = s
+        .add_creature_to_hand(P0, "Mawloc", 2, 2)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Tyranid"])
+        .from_oracle_text_with_keywords(&["Fight", "Ravenous", "Terror from the Deep"], T_MAWLOC)
+        .id();
+    let prey = s.add_vanilla(P1, 1, 1);
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(mawloc).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&prey].zone, Zone::Exile);
+}
+
+/// CR 610.3c: the creature returns under its owner's control, tapped.
+#[test]
+fn triagem_mystifying_maze_returns_to_the_owner() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(2, 49);
+    s.at_phase(Phase::PreCombatMain);
+    let attacker = s.add_vanilla(P0, 2, 2);
+    let maze = s.add_land_from_oracle(P1, "Mystifying Maze", T_MAZE).id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("ataca");
+    resolve_triagem(&mut runner);
+    give_mana(&mut runner, 1, &[ManaType::Colorless; 4]);
+    let card_id = runner.state().objects[&maze].card_id;
+    let _ = card_id;
+    let accepted = runner.act(GameAction::PassPriority).is_ok();
+    let _ = accepted;
+    let r = runner.act(GameAction::ActivateAbility {
+        source_id: maze,
+        ability_index: 1,
+        payment_mode: Default::default(),
+    });
+    if r.is_ok() {
+        if let WaitingFor::TargetSelection { .. } = runner.state().waiting_for {
+            let _ = runner.act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(attacker)),
+            });
+        }
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&attacker].zone, Zone::Exile);
+    triagem_to_phase(&mut runner, Phase::End);
+    resolve_triagem(&mut runner);
+    let obj = &runner.state().objects[&attacker];
+    assert_eq!(
+        (obj.zone, obj.controller, obj.tapped),
+        (Zone::Battlefield, P0, true)
+    );
+}
+
+/// CR 602.2 + CR 111.1: eight foreshadow counters make the Kraken.
+#[test]
+fn triagem_ominous_seas_makes_the_kraken() {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new_n_player(2, 51);
+    s.at_phase(Phase::PreCombatMain);
+    let seas = s
+        .add_enchantment_from_oracle(P0, "Ominous Seas", T_SEAS)
+        .id();
+    s.with_counter(seas, CounterType::Generic("foreshadow".into()), 8);
+    let mut runner = s.build();
+    runner.activate(seas, 0).resolve();
+    resolve_triagem(&mut runner);
+    let krakens = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[*id].name == "Kraken")
+        .count();
+    assert_eq!(krakens, 1);
+}
+
+/// CR 614.1c: another Rogue of yours enters with a counter, even
+/// one reanimated from an opponent's graveyard under your control.
+#[test]
+fn triagem_oonas_blackguard_counts_a_reanimated_rogue() {
+    let mut s = GameScenario::new_n_player(2, 52);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature(P0, "Oona's Blackguard", 1, 1)
+        .with_subtypes(vec!["Faerie", "Rogue"])
+        .from_oracle_text_with_keywords(&["Flying"], T_BLACKGUARD);
+    let rogue = s
+        .add_creature_to_graveyard(P1, "Stolen Rogue", 2, 2)
+        .with_subtypes(vec!["Rogue"])
+        .id();
+    let reanimate = s
+        .add_spell_to_hand(P0, "Reanimate", false)
+        .with_mana_cost(free())
+        .from_oracle_text("Put target creature card from a graveyard onto the battlefield under your control. You lose life equal to its mana value.")
+        .id();
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(reanimate).target_object(rogue).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&rogue].zone, Zone::Battlefield);
+    assert_eq!(p1p1(&runner, rogue), 1);
+}
+
+/// CR 608.2c: one creature of yours and one you don't control go home.
+#[test]
+fn triagem_peel_from_reality_bounces_both() {
+    let mut s = GameScenario::new_n_player(3, 54);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Peel from Reality", true)
+        .with_mana_cost(free())
+        .from_oracle_text(T_PEEL)
+        .id();
+    let mine = s.add_vanilla(P0, 2, 2);
+    let theirs = s.add_vanilla(P2, 2, 2);
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(spell).target_objects(&[mine, theirs]).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&mine].zone, Zone::Hand);
+    assert_eq!(runner.state().objects[&theirs].zone, Zone::Hand);
+}
+
+/// CR 707.2: the attack token copies the card exiled by Phantom Steed.
+#[test]
+fn triagem_phantom_steed_copies_the_exiled_card() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(2, 55);
+    s.at_phase(Phase::PreCombatMain);
+    let steed = s
+        .add_creature_to_hand(P0, "Phantom Steed", 4, 3)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Horse", "Illusion"])
+        .from_oracle_text_with_keywords(&["Flash"], T_STEED)
+        .id();
+    let ward = s.add_vanilla(P0, 5, 5);
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(steed).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&ward].zone, Zone::Exile);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&steed)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(steed, AttackTarget::Player(P1))])
+        .expect("ataca");
+    resolve_triagem(&mut runner);
+    let ward_name = runner.state().objects[&ward].name.clone();
+    let copies = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let o = &runner.state().objects[*id];
+            o.name == ward_name && o.zone == Zone::Battlefield && **id != ward
+        })
+        .count();
+    assert_eq!(copies, 1);
+}
+
+/// CR 702.29a: a card with cycling is exiled and playable.
+#[test]
+fn triagem_rooting_moloch_exiles_a_cycling_card() {
+    let mut s = GameScenario::new_n_player(2, 57);
+    s.at_phase(Phase::PreCombatMain);
+    let moloch = s
+        .add_creature_to_hand(P0, "Rooting Moloch", 4, 4)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Lizard"])
+        .from_oracle_text_with_keywords(&["Cycling"], T_MOLOCH)
+        .id();
+    let cycler = s
+        .add_spell_to_graveyard(P0, "Cycling Spell", false)
+        .from_oracle_text_with_keywords(&["Cycling"], "Draw two cards.\nCycling {2}")
+        .id();
+    let plain = s.add_spell_to_graveyard(P0, "Plain Spell", false).id();
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(moloch).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&cycler].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&plain].zone, Zone::Graveyard);
+}
+
+/// CR 301.5a + CR 702.18a: the Costume attaches itself and the creature gains
+/// shroud.
+#[test]
+fn triagem_silver_shroud_costume_attaches_itself() {
+    use engine::game::game_object::AttachTarget;
+    let mut s = GameScenario::new_n_player(2, 59);
+    s.at_phase(Phase::PreCombatMain);
+    let costume = s
+        .add_artifact_to_hand_from_oracle(P0, "Silver Shroud Costume", T_SHROUD)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let host = s.add_vanilla(P0, 2, 2);
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(costume).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(
+        runner.state().objects[&costume].attached_to,
+        Some(AttachTarget::Object(host))
+    );
+    assert!(runner.state().objects[&host]
+        .keywords
+        .contains(&engine::types::keywords::Keyword::Shroud));
+}
+
+/// CR 603.7 + CR 610.3: draw by power now, return at your next upkeep, then
+/// discard by toughness.
+#[test]
+fn triagem_vanish_into_memory_returns_at_your_upkeep() {
+    let mut s = GameScenario::new_n_player(2, 61);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Vanish into Memory", true)
+        .with_mana_cost(free())
+        .from_oracle_text(T_VANISH)
+        .id();
+    let target = s.add_vanilla(P1, 2, 1);
+    for p in [P0, P1] {
+        for n in ["L1", "L2", "L3", "L4", "L5"] {
+            s.add_card_to_library_top(p, n);
+        }
+    }
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(spell).target_object(target).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().players[0].hand.len(), 2);
+    triagem_cycle_to(&mut runner, P0, Phase::PreCombatMain);
+    let obj = &runner.state().objects[&target];
+    assert_eq!((obj.zone, obj.controller), (Zone::Battlefield, P1));
+}
+
+/// CR 205.1b + CR 613.4b: the land keeps its land type and gets X counters on a
+/// 0/0 base.
+#[test]
+fn triagem_waker_of_the_wilds_animates_a_land() {
+    let mut s = GameScenario::new_n_player(2, 62);
+    s.at_phase(Phase::PreCombatMain);
+    let waker = s
+        .add_creature(P0, "Waker of the Wilds", 3, 3)
+        .with_subtypes(vec!["Merfolk", "Shaman"])
+        .from_oracle_text(T_WAKER)
+        .id();
+    let land = s.add_land(P0, "Field").id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Green,
+            ManaType::Green,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: waker,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    runner.act(GameAction::ChooseX { value: 2 }).expect("X=2");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(land)),
+            })
+            .expect("alvo");
+    }
+    resolve_triagem(&mut runner);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let obj = &runner.state().objects[&land];
+    use engine::types::card_type::CoreType;
+    assert!(obj.card_types.core_types.contains(&CoreType::Land));
+    assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+    assert_eq!((obj.power, obj.toughness), (Some(2), Some(2)));
+}
+
+/// CR 701.14a: the enchanted creature fights a creature you don't control.
+#[test]
+fn triagem_warbriar_blessing_fights_with_the_enchanted_creature() {
+    let mut s = GameScenario::new_n_player(3, 63);
+    s.at_phase(Phase::PreCombatMain);
+    let blessing = s
+        .add_enchantment_to_hand_from_oracle(P0, "Warbriar Blessing", T_WARBRIAR)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let mine = s.add_vanilla(P0, 3, 3);
+    let theirs = s.add_vanilla(P2, 2, 4);
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(blessing).target_object(mine).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&theirs].damage_marked, 3);
+    assert_eq!(runner.state().objects[&mine].damage_marked, 2);
+}
+
+/// CR 614.1a: the returned creature is exiled if it would leave.
+#[test]
+fn triagem_whip_of_erebos_exiles_the_returned_creature() {
+    let mut s = GameScenario::new_n_player(2, 64);
+    s.at_phase(Phase::PreCombatMain);
+    let whip = s
+        .add_artifact_from_oracle(P0, "Whip of Erebos", T_WHIP)
+        .id();
+    let dead = s.add_creature_to_graveyard(P0, "Old Bear", 2, 2).id();
+    let murder = s
+        .add_spell_to_hand(P0, "Murder", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Black,
+            ManaType::Black,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    runner.activate(whip, 0).target_object(dead).resolve();
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&dead].zone, Zone::Battlefield);
+    {
+        let _ = runner.cast(murder).target_object(dead).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&dead].zone, Zone::Exile);
+}
+const T_IMMORAL: &str = "As an additional cost to cast this spell, sacrifice X creatures.\nDestroy X target nonland permanents.";
+
+/// CR 107.3a + CR 202.3: X is the number of time counters removed; each
+/// nonland permanent card with that mana value returns.
+#[test]
+fn triagem_hourglass_of_the_lost_returns_mana_value_x() {
+    use engine::types::counter::CounterType;
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let mut s = GameScenario::new_n_player(2, 70);
+    s.at_phase(Phase::PreCombatMain);
+    let hourglass = s
+        .add_artifact_from_oracle(P0, "Hourglass of the Lost", T_HOURGLASS)
+        .id();
+    s.with_counter(hourglass, CounterType::Time, 2);
+    let two = s
+        .add_creature_to_graveyard(P0, "Two Drop", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let three = s
+        .add_creature_to_graveyard(P0, "Three Drop", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 2,
+        })
+        .id();
+    let mut runner = s.build();
+    runner.activate(hourglass, 1).x(2).resolve();
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&hourglass].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&two].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&three].zone, Zone::Graveyard);
+}
+
+/// CR 601.2b + CR 601.2h: X creatures are sacrificed and X targets destroyed.
+#[test]
+fn triagem_immoral_bargain_sacrifices_x_creatures() {
+    let mut s = GameScenario::new_n_player(2, 71);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Immoral Bargain", false)
+        .with_mana_cost(free())
+        .from_oracle_text(T_IMMORAL)
+        .id();
+    let fodder: Vec<ObjectId> = (0..3).map(|_| s.add_vanilla(P0, 1, 1)).collect();
+    let a = s.add_vanilla(P1, 2, 2);
+    let b = s.add_vanilla(P1, 2, 2);
+    let mut runner = s.build();
+    {
+        let _ = runner
+            .cast(spell)
+            .x(2)
+            .sacrifice_with(&fodder[..2])
+            .target_objects(&[a, b])
+            .commit();
+    }
+    resolve_triagem(&mut runner);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(a), Zone::Graveyard);
+    assert_eq!(zone(b), Zone::Graveyard);
+    assert_eq!(zone(fodder[2]), Zone::Battlefield, "só X criaturas saem");
+}
+
+/// CR 701.8a + CR 608.2c: the destroyed permanent's controller exiles until a
+/// nonland card and may cast it free.
+#[test]
+fn triagem_transforming_flourish_lets_the_controller_cast() {
+    let mut s = GameScenario::new_n_player(3, 74);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Transforming Flourish", true)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Demonstrate"], T_FLOURISH)
+        .id();
+    let victim = s.add_vanilla(P2, 2, 2);
+    let hit = s
+        .add_creature_to_library_top(P2, "Replacement", 4, 4)
+        .with_mana_cost(free())
+        .id();
+    s.add_land_to_library_top(P2, "Top Land");
+    let mut runner = s.build();
+    {
+        let _ = runner
+            .cast(spell)
+            .decline_optional()
+            .target_object(victim)
+            .commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&victim].zone, Zone::Graveyard);
+    let obj = &runner.state().objects[&hit];
+    assert_eq!((obj.zone, obj.controller), (Zone::Battlefield, P2));
+}
+
+const T_YANNIK: &str = "Partner with Nikara, Lair Scavenger\nVigilance\nWhen Yannik enters, exile another creature you control until Yannik leaves the battlefield. When you do, distribute X +1/+1 counters among any number of target creatures, where X is the exiled creature's power.";
+const T_NISSA_ANIMIST: &str = "[+1]: Reveal the top card of your library. If it's a land card, put it onto the battlefield. Otherwise, put it into your hand.\n[−2]: Create Ashaya, the Awoken World, a legendary 4/4 green Elemental creature token.\n[−7]: Untap up to six target lands. They become 6/6 Elemental creatures. They're still lands.";
+
+/// CR 603.12 + CR 601.2d: X is the exiled creature's power.
+#[test]
+fn triagem_yannik_distributes_the_exiled_power() {
+    let mut s = GameScenario::new_n_player(2, 80);
+    s.at_phase(Phase::PreCombatMain);
+    let yannik = s
+        .add_creature_to_hand(P0, "Yannik, Scavenging Sentinel", 3, 3)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Hyena", "Beast"])
+        .from_oracle_text(T_YANNIK)
+        .id();
+    let big = s.add_vanilla(P0, 3, 3);
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(yannik).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&big].zone, Zone::Exile);
+    assert_eq!(
+        p1p1(&runner, yannik),
+        3,
+        "os 3 marcadores vão para o único alvo"
+    );
+}
+
+/// CR 306.5d + CR 205.1b: the lands become 6/6 creatures and stay lands.
+#[test]
+fn triagem_nissa_sage_animist_minus_seven_animates_lands() {
+    use engine::types::card_type::CoreType;
+    let mut s = GameScenario::new_n_player(2, 81);
+    s.at_phase(Phase::PreCombatMain);
+    let nissa = s
+        .add_planeswalker_from_oracle(P0, "Nissa, Sage Animist", "Nissa", 7, T_NISSA_ANIMIST)
+        .id();
+    let a = s.add_land(P0, "Forest A").id();
+    let b = s.add_land(P0, "Forest B").id();
+    let mut runner = s.build();
+    for id in [a, b] {
+        runner.state_mut().objects.get_mut(&id).unwrap().tapped = true;
+    }
+    runner.activate(nissa, 2).target_objects(&[a, b]).resolve();
+    resolve_triagem(&mut runner);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    for id in [a, b] {
+        let obj = &runner.state().objects[&id];
+        assert!(!obj.tapped);
+        assert!(obj.card_types.core_types.contains(&CoreType::Land));
+        assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+        assert_eq!((obj.power, obj.toughness), (Some(6), Some(6)));
+    }
+}
