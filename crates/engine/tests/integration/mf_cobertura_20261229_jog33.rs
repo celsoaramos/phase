@@ -1867,6 +1867,72 @@ fn krang_doubles_draw_triggers_of_its_controllers_permanents() {
 }
 
 // ---------------------------------------------------------------------------
+// Green Slime
+// ---------------------------------------------------------------------------
+
+const GREEN_SLIME: &str = "Flash\n\
+When this creature enters, counter target activated or triggered ability from an artifact or enchantment source. If a permanent's ability is countered this way, destroy that permanent.\n\
+Foretell {G} (During your turn, you may pay {2} and exile this card from your hand face down. Cast it on a later turn for its foretell cost.)";
+
+/// CR 701.6b + CR 113.7a: P1 activates an artifact's ability; P0 flashes in
+/// Green Slime, which counters that ability and destroys the artifact.
+#[test]
+fn green_slime_counters_an_artifacts_ability_and_destroys_it() {
+    let mut sc = GameScenario::new_n_player(3, 581);
+    sc.at_phase(Phase::PreCombatMain);
+    let relic = sc
+        .add_artifact_from_oracle(P1, "Reliquia", "{T}: You gain 2 life.")
+        .id();
+    let slime = sc
+        .add_creature_to_hand_from_oracle(P0, "Green Slime", 2, 2, GREEN_SLIME)
+        .with_mana_cost(ManaCost::zero())
+        .with_keyword(engine::types::keywords::Keyword::Flash)
+        .id();
+    let mut runner = sc.build();
+    act(&mut runner, GameAction::PassPriority);
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: relic,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(
+        &mut runner,
+        &[],
+        no_prompts,
+        |state| matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0),
+    );
+    cast(&mut runner, slime, Vec::new());
+    drive(
+        &mut runner,
+        &[],
+        |state, waiting| match waiting {
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                let ability = state
+                    .stack
+                    .iter()
+                    .find(|entry| entry.source_id == relic)
+                    .expect("the relic's ability is on the stack")
+                    .id;
+                assert!(target_slots[0]
+                    .legal_targets
+                    .contains(&TargetRef::Object(ability)));
+                Some(GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(ability)),
+                })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    let state = runner.state();
+    assert_eq!(state.players[1].life, 20, "countered");
+    assert_eq!(state.objects[&relic].zone, Zone::Graveyard, "destroyed");
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
