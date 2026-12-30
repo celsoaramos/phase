@@ -854,6 +854,97 @@ fn vivien_exiles_a_creature_and_lets_it_be_cast_at_flash_speed() {
 }
 
 // ---------------------------------------------------------------------------
+// Desert Warfare
+// ---------------------------------------------------------------------------
+
+const DESERT_WARFARE: &str = "Whenever you sacrifice a Desert and whenever a Desert card is put into your graveyard from your hand or library, put that card onto the battlefield under your control at the beginning of your next end step.\n\
+At the beginning of combat on your turn, if you control five or more Deserts, create that many 1/1 red, green, and white Sand Warrior creature tokens. They gain haste.";
+
+fn desert_warfare_board(deserts: usize) -> (GameScenario, Vec<ObjectId>) {
+    let mut sc = GameScenario::new_n_player(3, 421);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Desert Warfare", DESERT_WARFARE);
+    let lands = (0..deserts)
+        .map(|i| {
+            sc.add_land(P0, &format!("Deserto {i}"))
+                .with_subtypes(vec!["Desert"])
+                .id()
+        })
+        .collect();
+    // An opponent's Desert never counts toward "you control".
+    sc.add_land(P1, "Deserto de P1")
+        .with_subtypes(vec!["Desert"]);
+    (sc, lands)
+}
+
+fn sand_warriors(state: &GameState) -> Vec<ObjectId> {
+    state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            let object = &state.objects[id];
+            object.is_token && object.controller == P0
+        })
+        .collect()
+}
+
+/// CR 603.4 + CR 111.4: with five Deserts the combat trigger makes five 1/1
+/// Sand Warriors that gain haste; with four it makes none.
+#[test]
+fn desert_warfare_makes_a_warrior_per_desert_at_five_or_more() {
+    use engine::types::keywords::Keyword;
+    for (deserts, expected) in [(5usize, 5usize), (4, 0)] {
+        let (sc, _) = desert_warfare_board(deserts);
+        let mut runner = sc.build();
+        drive(&mut runner, &[], no_prompts, |state| {
+            state.phase == Phase::DeclareAttackers || state.phase == Phase::PostCombatMain
+        });
+        let state = runner.state();
+        let warriors = sand_warriors(state);
+        assert_eq!(warriors.len(), expected, "{deserts} Deserts");
+        for id in warriors {
+            let warrior = &state.objects[&id];
+            assert_eq!((warrior.power, warrior.toughness), (Some(1), Some(1)));
+            assert!(warrior.has_keyword(&Keyword::Haste));
+        }
+    }
+}
+
+/// CR 603.7a + CR 701.21a: a Desert P0 sacrifices comes back under P0's
+/// control at the beginning of P0's next end step.
+#[test]
+fn desert_warfare_returns_a_sacrificed_desert_at_the_end_step() {
+    let (mut sc, lands) = desert_warfare_board(1);
+    let sacrifice = sc
+        .add_spell_to_hand_from_oracle(P0, "Oferenda", false, "Sacrifice a land.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, sacrifice, Vec::new());
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::EffectZoneChoice { .. } | WaitingFor::PayCost { .. } => {
+                Some(GameAction::SelectCards {
+                    cards: vec![lands[0]],
+                })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    assert_eq!(runner.state().objects[&lands[0]].zone, Zone::Graveyard);
+    drive(&mut runner, &[], no_prompts, |state| {
+        state.phase == Phase::Cleanup || state.active_player != P0
+    });
+    let desert = &runner.state().objects[&lands[0]];
+    assert_eq!(desert.zone, Zone::Battlefield);
+    assert_eq!(desert.controller, P0);
+}
+
+// ---------------------------------------------------------------------------
 // Blue Mage's Cane
 // ---------------------------------------------------------------------------
 
