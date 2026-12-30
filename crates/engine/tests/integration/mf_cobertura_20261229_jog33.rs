@@ -2152,6 +2152,66 @@ fn spellbinding_soprano_discounts_instants_and_sorceries_after_attacking() {
 }
 
 // ---------------------------------------------------------------------------
+// Herald of Amity
+// ---------------------------------------------------------------------------
+
+const HERALD_OF_AMITY: &str = "Flying\n\
+When this creature enters, exile the top eight cards of your library. You may cast an Aura spell from among them without paying its mana cost. Then put the rest on the bottom of your library in a random order.\n\
+Whenever this creature attacks, it gets +X/+X until end of turn, where X is the number of Auras you control.";
+
+/// CR 601.2 + CR 401.4: the Herald exiles eight cards, casts the Aura among
+/// them for free on itself, and the other seven go to the bottom; the ninth
+/// card is now on top.
+#[test]
+fn herald_of_amity_casts_a_free_aura_from_the_top_eight() {
+    let mut sc = GameScenario::new_n_player(3, 641);
+    sc.at_phase(Phase::PreCombatMain);
+    let ninth = sc.add_land_to_library_top(P0, "Nona").id();
+    let mut eight = Vec::new();
+    for i in 0..7 {
+        eight.push(sc.add_land_to_library_top(P0, &format!("Terra {i}")).id());
+    }
+    let aura = sc
+        .add_spell_to_library_top(P0, "Bencao", false)
+        .from_oracle_text("Enchant creature\nEnchanted creature gets +1/+1.")
+        .with_mana_cost(ManaCost::generic(3))
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let herald = sc
+        .add_creature_to_hand_from_oracle(P0, "Herald of Amity", 2, 2, HERALD_OF_AMITY)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, herald, Vec::new());
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            WaitingFor::EffectZoneChoice { .. } | WaitingFor::ChooseFromZoneChoice { .. } => {
+                Some(GameAction::SelectCards { cards: vec![aura] })
+            }
+            WaitingFor::CastOffer { .. } => accept_cast_offer(waiting),
+            WaitingFor::TargetSelection { .. } => Some(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(herald)],
+            }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&aura].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&herald].power, Some(3));
+    assert_eq!(state.players[0].library.front(), Some(&ninth));
+    for id in &eight {
+        assert_eq!(state.objects[id].zone, Zone::Library);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
