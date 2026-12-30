@@ -251,6 +251,57 @@ fn deflecting_palm_reflects_the_chosen_source_to_its_controller() {
 }
 
 // ---------------------------------------------------------------------------
+// Theoretical Duplication
+// ---------------------------------------------------------------------------
+
+const THEORETICAL_DUPLICATION: &str = "Whenever a nontoken creature an opponent controls enters this turn, create a token that's a copy of that creature.";
+
+/// CR 707.2 + CR 603.7a: this turn each nontoken creature entering under an
+/// opponent (P1 or P2) gives P0 a token copy; P0's own creature does not, and
+/// next turn the effect is gone.
+#[test]
+fn theoretical_duplication_copies_opponents_creatures_this_turn_only() {
+    let mut sc = GameScenario::new_n_player(3, 321);
+    sc.at_phase(Phase::PreCombatMain);
+    let duplication = sc
+        .add_spell_to_hand_from_oracle(P0, "Theoretical Duplication", true, THEORETICAL_DUPLICATION)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let flash_p1 = sc
+        .add_creature_to_hand(P1, "Urso de P1", 2, 2)
+        .with_mana_cost(ManaCost::generic(0))
+        .with_keyword(engine::types::keywords::Keyword::Flash)
+        .id();
+    let mine = sc
+        .add_creature_to_hand(P0, "Meu Urso", 2, 2)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest"; 4]);
+    }
+    let mut runner = sc.build();
+    cast(&mut runner, duplication, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    cast(&mut runner, mine, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    act(&mut runner, GameAction::PassPriority);
+    cast(&mut runner, flash_p1, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let copies = |state: &GameState, name: &str| {
+        state
+            .battlefield
+            .iter()
+            .filter(|id| {
+                let object = &state.objects[*id];
+                object.is_token && object.name == name && object.controller == P0
+            })
+            .count()
+    };
+    assert_eq!(copies(runner.state(), "Urso de P1"), 1);
+    assert_eq!(copies(runner.state(), "Meu Urso"), 0);
+}
+
+// ---------------------------------------------------------------------------
 // Seal of the Guildpact
 // ---------------------------------------------------------------------------
 
