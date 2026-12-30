@@ -210,6 +210,33 @@ pub fn resolve(
     Ok(())
 }
 
+/// CR 201.4 + CR 201.4a: whether `name` may answer a card-name choice whose
+/// object phrase prints `characteristic` ("choose a nonland card name"): the
+/// player must choose the name of a card whose Oracle characteristics match.
+/// `None` (the open "choose a card name") accepts every card name. A name with
+/// no Oracle face this game can read fails a printed characteristic: there is
+/// nothing to show it has one.
+///
+/// The single authority for the restriction: the answer seam and the AI's
+/// candidate list both ask it, so they cannot disagree about what is legal.
+pub(crate) fn card_name_has_characteristic(
+    state: &GameState,
+    name: &str,
+    characteristic: Option<&crate::types::ability::TypeFilter>,
+) -> bool {
+    let Some(characteristic) = characteristic else {
+        return true;
+    };
+    let face = state
+        .card_db
+        .as_ref()
+        .and_then(|db| db.get_face_by_name(name))
+        .or_else(|| state.card_face_registry.get(&name.to_lowercase()));
+    face.is_some_and(|face| {
+        crate::game::filter::matches_type_filter_against_face(face, characteristic)
+    })
+}
+
 /// CR 706.2: the distinct results of the most recent die-roll instruction in
 /// this resolution, in roll order. Walks the event log backwards from the end
 /// to the `EffectResolved { kind: RollDie }` that closed the instruction, and
@@ -1202,6 +1229,7 @@ pub(crate) fn compute_options(
         ChoiceType::CardName {
             options,
             distinctness,
+            ..
         } => match distinctness {
             crate::types::ability::NameDistinctness::Repeatable => options.to_vec(),
             crate::types::ability::NameDistinctness::DistinctFromSourceHistory => {

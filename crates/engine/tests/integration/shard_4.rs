@@ -522,6 +522,7 @@ mod mf_cobertura_20261228_jog28;
 mod mf_cobertura_20261228_jog29;
 mod mf_cobertura_20261229_jog30;
 mod mf_cobertura_20261229_jog31;
+mod mf_cobertura_20261229_jog32;
 mod mf_cobertura_20261222_mec23;
 mod mf_cobertura_20261222_mec24;
 mod mf_cobertura_20261222_mec25;

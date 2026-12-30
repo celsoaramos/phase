@@ -1,0 +1,233 @@
+//! Cobertura 29/12, faixa A (jogadores e escolhas), bloco 32: cartas da triagem
+//! dos decks pré-construídos. Cada teste joga a carta pelo motor com o texto
+//! Oracle verbatim, em mesa de três jogadores.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::{ChoiceType, TargetRef, TypeFilter};
+use engine::types::actions::GameAction;
+use engine::types::events::GameEvent;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+use engine::types::{CardFace, CardType, CoreType};
+
+const P2: PlayerId = PlayerId(2);
+
+fn act(runner: &mut GameRunner, action: GameAction) {
+    let waiting = runner.state().waiting_for.clone();
+    runner
+        .act(action.clone())
+        .unwrap_or_else(|err| panic!("{action:?} at {waiting:?} failed: {err:?}"));
+}
+
+/// CR 601.2c: casts `spell`, announcing `targets` at the target prompt.
+fn cast_targeting(runner: &mut GameRunner, spell: ObjectId, targets: Vec<TargetRef>) {
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        act(runner, GameAction::SelectTargets { targets });
+    }
+}
+
+fn colorless(count: usize) -> Vec<ManaUnit> {
+    (0..count)
+        .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+        .collect()
+}
+
+/// The Oracle card reference this game names cards from (CR 201.4): every name
+/// in `faces` is a legal card name, with the types its face prints.
+fn install_card_reference(runner: &mut GameRunner, faces: &[(&str, CoreType)]) {
+    let state = runner.state_mut();
+    state.all_card_names = faces
+        .iter()
+        .map(|(name, _)| name.to_string())
+        .collect::<Vec<_>>()
+        .into();
+    state.card_face_registry = Arc::new(
+        faces
+            .iter()
+            .map(|(name, core_type)| {
+                (
+                    name.to_lowercase(),
+                    CardFace {
+                        name: name.to_string(),
+                        card_type: CardType {
+                            core_types: vec![*core_type],
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect::<HashMap<_, _>>(),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Phyrexian Revoker
+// ---------------------------------------------------------------------------
+
+const REVOKER: &str = "As this creature enters, choose a nonland card name.\n\
+Activated abilities of sources with the chosen name can't be activated.";
+
+const LANTERN: &str = "{T}: You gain 1 life.";
+
+/// Casts Phyrexian Revoker and stops at its as-enters name prompt.
+fn revoker_at_name_prompt() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 71);
+    sc.at_phase(Phase::PreCombatMain);
+    let revoker = sc
+        .add_creature_to_hand_from_oracle(P0, "Phyrexian Revoker", 2, 1, REVOKER)
+        .as_artifact_creature()
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let named = sc
+        .add_artifact_from_oracle(P1, "Lanterna Rubra", LANTERN)
+        .id();
+    let other = sc
+        .add_artifact_from_oracle(P0, "Lanterna Verde", LANTERN)
+        .id();
+    sc.with_mana_pool(P0, colorless(2));
+    let mut runner = sc.build();
+    install_card_reference(
+        &mut runner,
+        &[
+            ("Phyrexian Revoker", CoreType::Artifact),
+            ("Lanterna Rubra", CoreType::Artifact),
+            ("Lanterna Verde", CoreType::Artifact),
+            ("Brejo Antigo", CoreType::Land),
+        ],
+    );
+    let card_id = runner.state().objects[&revoker].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: revoker,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    runner.advance_until_stack_empty();
+    let WaitingFor::NamedChoice {
+        player,
+        choice_type,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the as-enters name choice must be offered, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0);
+    assert_eq!(
+        choice_type,
+        ChoiceType::card_name_with_characteristic(Some(TypeFilter::Non(Box::new(
+            TypeFilter::Land
+        )))),
+        "CR 201.4a: the prompt carries the printed characteristic"
+    );
+    (runner, revoker, named, other)
+}
+
+/// CR 201.4a: "choose a nonland card name" refuses a land's name; the nonland
+/// name it accepts stops every player's activations of sources with that name
+/// (CR 602.5), while another source keeps its ability.
+#[test]
+fn phyrexian_revoker_refuses_a_land_name_and_locks_the_named_source() {
+    let (mut runner, revoker, named, other) = revoker_at_name_prompt();
+    assert!(
+        runner
+            .act(GameAction::ChooseOption {
+                choice: "Brejo Antigo".to_string(),
+            })
+            .is_err(),
+        "CR 201.4a: a land card name is not a nonland card name"
+    );
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::NamedChoice { .. }),
+        "the refused name leaves the prompt open"
+    );
+    act(
+        &mut runner,
+        GameAction::ChooseOption {
+            choice: "Lanterna Rubra".to_string(),
+        },
+    );
+    assert!(runner.state().battlefield.contains(&revoker));
+    assert_eq!(
+        runner.state().objects[&revoker].chosen_card_name(),
+        Some("Lanterna Rubra")
+    );
+
+    // Control: a source with another name still activates.
+    let life = runner.state().players[0].life;
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: other,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().players[0].life, life + 1);
+
+    // The named source belongs to an opponent: hand them priority and try it.
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    assert!(
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: named,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .is_err(),
+        "CR 602.5: activated abilities of the named source can't be activated"
+    );
+    assert_eq!(runner.state().players[1].life, 20);
+    assert!(!runner.state().objects[&named].tapped);
+}
+
+/// CR 201.4a: the AI's answers to the prompt are only nonland names, and the
+/// engine accepts the one it gives.
+#[test]
+fn phyrexian_revoker_ai_names_only_nonland_cards() {
+    let (mut runner, revoker, _, _) = revoker_at_name_prompt();
+    let candidates = engine::ai_support::legal_actions(runner.state());
+    let names: Vec<String> = candidates
+        .iter()
+        .filter_map(|action| match action {
+            GameAction::ChooseOption { choice } => Some(choice.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(!names.is_empty(), "the AI must have a legal answer");
+    assert!(
+        names.iter().all(|name| name != "Brejo Antigo"),
+        "a land name is never offered: {names:?}"
+    );
+    let choice = names[0].clone();
+    act(&mut runner, GameAction::ChooseOption { choice });
+    assert!(runner.state().battlefield.contains(&revoker));
+}

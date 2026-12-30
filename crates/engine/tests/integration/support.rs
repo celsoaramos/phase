@@ -106,6 +106,23 @@ pub fn shared_card_db() -> Option<&'static CardDatabase> {
     .as_ref()
 }
 
+/// CR 201.4 + CR 201.4a: makes `names` the open card-name domain and installs
+/// each name's card face from the shared fixture. A name prompt with a
+/// characteristic ("choose a nonland card name") accepts only a card whose face
+/// has it, so a test that types names needs their faces as well as the names.
+pub fn with_nameable_cards(state: &mut GameState, names: &[&str]) {
+    let db = shared_card_db().expect("the integration card fixture loads");
+    let mut faces = (*state.card_face_registry).clone();
+    for name in names {
+        let face = db
+            .get_face_by_name(name)
+            .unwrap_or_else(|| panic!("the integration card fixture has {name}"));
+        faces.insert(name.to_lowercase(), face.clone());
+    }
+    state.card_face_registry = Arc::new(faces);
+    state.all_card_names = names.iter().map(|name| name.to_string()).collect();
+}
+
 /// Returns the raw card-data export as a JSON object, loading it on first use.
 ///
 /// Drift-guard tests inspect the *serialized* ability structure (raw tags)

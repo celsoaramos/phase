@@ -11105,7 +11105,9 @@ pub(super) fn handle_resolution_choice(
             // authority here, and this is the seam that enforces it (the client's
             // `allow_arbitrary` projection is a hint, not a check).
             if let ChoiceType::CardName {
-                options: domain, ..
+                options: domain,
+                characteristic,
+                ..
             } = &choice_type
             {
                 if domain.is_empty() {
@@ -11117,6 +11119,18 @@ pub(super) fn handle_resolution_choice(
                     {
                         return Err(EngineError::InvalidAction(format!(
                             "Invalid card name '{}'",
+                            choice
+                        )));
+                    }
+                    // CR 201.4a: "choose a nonland card name" — the name must be
+                    // that of a card with the printed characteristic.
+                    if !super::effects::choose::card_name_has_characteristic(
+                        state,
+                        &choice,
+                        characteristic.as_ref(),
+                    ) {
+                        return Err(EngineError::InvalidAction(format!(
+                            "Invalid card name '{}': not a card with the required characteristic",
                             choice
                         )));
                     }

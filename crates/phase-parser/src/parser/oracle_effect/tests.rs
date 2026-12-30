@@ -62278,15 +62278,17 @@ fn parse_next_spell_has_improvise() {
     );
 }
 
-// CR 201.3: "choose a land card name" is a CardName choice scoped to the
+// CR 201.4a: "choose a land card name" is a CardName choice scoped to the
 // land type (Petrified Hamlet). The alt-list accepts the land-qualified
 // form just like the existing creature-qualified and nonland-qualified
-// variants.
+// variants, and the choice carries the characteristic.
 #[test]
 fn named_choice_accepts_land_card_name() {
     assert_eq!(
         super::try_parse_named_choice("choose a land card name"),
-        Some(ChoiceType::card_name())
+        Some(ChoiceType::card_name_with_characteristic(Some(
+            TypeFilter::Land
+        )))
     );
     assert_eq!(
         super::try_parse_named_choice("choose a card name"),
@@ -62294,11 +62296,15 @@ fn named_choice_accepts_land_card_name() {
     );
     assert_eq!(
         super::try_parse_named_choice("choose a nonland card name"),
-        Some(ChoiceType::card_name())
+        Some(ChoiceType::card_name_with_characteristic(Some(
+            TypeFilter::Non(Box::new(TypeFilter::Land))
+        )))
     );
     assert_eq!(
         super::try_parse_named_choice("choose a creature card name"),
-        Some(ChoiceType::card_name())
+        Some(ChoiceType::card_name_with_characteristic(Some(
+            TypeFilter::Creature
+        )))
     );
 }
 
@@ -79101,7 +79107,9 @@ fn named_choice_accepts_any_card_name() {
     );
     assert_eq!(
         super::try_parse_named_choice("choose a nonland card name"),
-        Some(ChoiceType::card_name())
+        Some(ChoiceType::card_name_with_characteristic(Some(
+            TypeFilter::Non(Box::new(TypeFilter::Land))
+        )))
     );
     // Negatives: no "name" head → not a CardName choice.
     assert_ne!(
@@ -118047,7 +118055,7 @@ fn card_name_characteristic_record_gates_the_all_discard() {
         assert_eq!(characteristic, *expected, "{phrase}");
         assert_eq!(
             parse_named_choice_object(phrase),
-            Some(ChoiceType::card_name()),
+            Some(ChoiceType::card_name_with_characteristic(expected.clone())),
             "{phrase}"
         );
         assert_eq!(

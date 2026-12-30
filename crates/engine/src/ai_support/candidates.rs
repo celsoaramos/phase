@@ -3483,7 +3483,7 @@ pub fn candidate_actions_broad_with_probe(
             player, name_count, ..
         } => {
             let mut seen = HashSet::new();
-            let names: Vec<String> = card_name_choice_candidates(state, *player, None)
+            let names: Vec<String> = card_name_choice_candidates(state, *player, None, None)
                 .into_iter()
                 .chain(state.all_card_names.iter().cloned())
                 .filter(|name| seen.insert(name.to_lowercase()))
@@ -6613,17 +6613,24 @@ fn named_choice_actions(
         }
     }
 
-    if options.is_empty() && matches!(choice_type, ChoiceType::CardName { .. }) {
-        return card_name_choice_candidates(state, player, source_display_name)
-            .into_iter()
-            .map(|choice| {
-                candidate(
-                    GameAction::ChooseOption { choice },
-                    TacticalClass::Selection,
-                    Some(player),
-                )
-            })
-            .collect();
+    if let (true, ChoiceType::CardName { characteristic, .. }) = (options.is_empty(), choice_type) {
+        // CR 201.4a: only names of cards with the printed characteristic are
+        // legal answers; the same authority the answer seam checks.
+        return card_name_choice_candidates(
+            state,
+            player,
+            source_display_name,
+            characteristic.as_ref(),
+        )
+        .into_iter()
+        .map(|choice| {
+            candidate(
+                GameAction::ChooseOption { choice },
+                TacticalClass::Selection,
+                Some(player),
+            )
+        })
+        .collect();
     }
 
     options
@@ -6643,6 +6650,7 @@ fn card_name_choice_candidates(
     state: &GameState,
     player: PlayerId,
     source_display_name: Option<&str>,
+    characteristic: Option<&crate::types::ability::TypeFilter>,
 ) -> Vec<String> {
     const MAX_CARD_NAME_CANDIDATES: usize = 24;
 
@@ -6655,24 +6663,33 @@ fn card_name_choice_candidates(
         .iter()
         .map(|name| name.to_ascii_lowercase())
         .collect();
+    // CR 201.4 + CR 201.4a: a legal answer names a card in the Oracle reference
+    // and, for "choose a nonland card name", one with that characteristic.
+    let is_legal = |name: &str| {
+        legal_names.contains(&name.to_ascii_lowercase())
+            && crate::game::effects::choose::card_name_has_characteristic(
+                state,
+                name,
+                characteristic,
+            )
+    };
     let mut seen = HashSet::new();
     let mut choices = Vec::new();
 
     fn push_name(
         name: &str,
-        legal_names: &HashSet<String>,
+        is_legal: &dyn Fn(&str) -> bool,
         seen: &mut HashSet<String>,
         choices: &mut Vec<String>,
     ) {
-        let key = name.to_ascii_lowercase();
-        if !legal_names.contains(&key) || !seen.insert(key) {
+        if !is_legal(name) || !seen.insert(name.to_ascii_lowercase()) {
             return;
         }
         choices.push(name.to_string());
     }
 
     if let Some(source_display_name) = source_display_name {
-        push_name(source_display_name, &legal_names, &mut seen, &mut choices);
+        push_name(source_display_name, &is_legal, &mut seen, &mut choices);
     }
 
     // CR 708.2 + CR 406.3: a face-down card's name is hidden from everyone but
@@ -6691,7 +6708,7 @@ fn card_name_choice_candidates(
 
     let mut push_candidate = |name: &str| {
         if choices.len() < MAX_CARD_NAME_CANDIDATES {
-            push_name(name, &legal_names, &mut seen, &mut choices);
+            push_name(name, &is_legal, &mut seen, &mut choices);
         }
     };
 
@@ -6741,7 +6758,7 @@ fn card_name_choice_candidates(
         let fallback = state
             .all_card_names
             .iter()
-            .find(|name| seen.insert(name.to_ascii_lowercase()))
+            .find(|name| is_legal(name) && seen.insert(name.to_ascii_lowercase()))
             .cloned();
         if let Some(name) = fallback {
             choices.push(name);

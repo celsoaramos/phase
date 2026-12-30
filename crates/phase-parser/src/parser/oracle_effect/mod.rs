@@ -55975,8 +55975,10 @@ pub(crate) fn parse_named_choice_object_with_text(
         // CR 201.2a + CR 609.3: the CLOSED domain must be tried before the open
         // "a card name" tag below, which matches it as a prefix and drops the list.
         Some(ChoiceType::card_name_from(options, distinctness))
-    } else if parse_open_card_name_choice(rest).is_ok() {
-        Some(ChoiceType::card_name())
+    } else if let Ok((_, characteristic)) = parse_open_card_name_choice(rest) {
+        // CR 201.4a: "a nonland card name" restricts the name to cards with that
+        // characteristic; the open "a card name" carries none.
+        Some(ChoiceType::card_name_with_characteristic(characteristic))
     } else if let Some((min, max)) = parse_number_enumeration(rest) {
         // CR 107.1: "choose 2, 3, or 4" (Haktos the Unscarred) — an explicit
         // printed integer candidate set. Grouped with the other `NumberRange`
