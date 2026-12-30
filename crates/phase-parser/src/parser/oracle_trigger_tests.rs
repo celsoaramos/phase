@@ -51614,8 +51614,14 @@ fn delayed_player_damage_head_preserves_recipient_and_remainder() {
     let (_, parsed) = parse_batched_damage_head(with_flying).unwrap();
     assert_eq!(parsed.recipient, Recipient::APlayer);
     assert_eq!(parsed.source_remainder.trim(), "and an unknown ability");
+    // CR 603.2c + CR 510.2: the plural recipient is one whole-step occurrence.
+    let (_, plural) = try_parse_one_or_more_combat_damage_to_player(
+        "whenever one or more creatures you control deal combat damage to one or more players",
+    )
+    .expect("plural players head");
+    assert_eq!(plural.mode, TriggerMode::DamageDoneOnce);
     assert!(try_parse_one_or_more_combat_damage_to_player(
-        "whenever one or more creatures you control deal combat damage to one or more players"
+        "whenever one or more creatures you control with flying deal combat damage to one or more players"
     )
     .is_none());
 }
@@ -54731,4 +54737,27 @@ fn opponent_attacks_your_planeswalkers_scopes_the_attack_target() {
         Some(AttackTargetFilter::Player)
     );
     assert_eq!(control.valid_target, Some(TargetFilter::Controller));
+}
+
+/// CR 603.2c + CR 510.2: "one or more creatures you control deal combat damage
+/// to one or more players" is one whole-step occurrence (`DamageDoneOnce`)
+/// scoped to player recipients (Contaminant Grafter). Control: the singular
+/// "to a player" stays the per-player batched trigger.
+#[test]
+fn one_or_more_players_combat_damage_is_one_whole_step_occurrence() {
+    let def = parse_trigger_line(
+        "Whenever one or more creatures you control deal combat damage to one or more players, proliferate.",
+        "Contaminant Grafter",
+    );
+    assert_eq!(def.mode, TriggerMode::DamageDoneOnce);
+    assert!(def.batched);
+    assert_eq!(def.damage_kind, DamageKindFilter::CombatOnly);
+    assert_eq!(def.valid_target, Some(TargetFilter::Player));
+
+    let control = parse_trigger_line(
+        "Whenever one or more creatures you control deal combat damage to a player, proliferate.",
+        "Contaminant Grafter",
+    );
+    assert_eq!(control.mode, TriggerMode::DamageDoneOnceByController);
+    assert_eq!(control.valid_target, Some(TargetFilter::Player));
 }

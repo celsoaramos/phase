@@ -26926,7 +26926,9 @@ fn try_parse_one_or_more_combat_damage_to_player(
             (TargetFilter::Player, DamageReceivedGrouping::PerEvent)
         }
         Recipient::Other(filter, grouping) => (filter, grouping),
-        Recipient::OneOrMorePlayers => return None,
+        Recipient::OneOrMorePlayers => {
+            return whole_step_player_combat_damage_trigger(head);
+        }
     };
     let mut def = make_base();
     def.mode = TriggerMode::DamageDoneOnceByController;
@@ -26936,6 +26938,34 @@ fn try_parse_one_or_more_combat_damage_to_player(
     def.damage_received_grouping = grouping;
     def.batched = true;
     Some((TriggerMode::DamageDoneOnceByController, def))
+}
+
+/// CR 603.2c + CR 510.2: "one or more creatures you control deal combat damage
+/// to one or more players" is one occurrence for the whole combat damage step,
+/// however many players were dealt damage (Contaminant Grafter). The engine's
+/// whole-step watcher (`DamageDoneOnce`) reads an unqualified "creatures you
+/// control" source only, so any other source declines.
+fn whole_step_player_combat_damage_trigger(
+    head: BatchedDamageHead<'_>,
+) -> Option<(TriggerMode, TriggerDefinition)> {
+    let TargetFilter::Typed(source) = &head.source else {
+        return None;
+    };
+    if source.type_filters != [TypeFilter::Creature]
+        || source.controller != Some(ControllerRef::You)
+        || !source.properties.is_empty()
+        || head.damage_kind != DamageKindFilter::CombatOnly
+        || head.threshold.is_some()
+    {
+        return None;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::DamageDoneOnce;
+    def.damage_kind = head.damage_kind;
+    def.valid_source = Some(head.source);
+    def.valid_target = Some(TargetFilter::Player);
+    def.batched = true;
+    Some((TriggerMode::DamageDoneOnce, def))
 }
 
 fn parse_controlled_subtype_subject(subject_text: &str) -> Option<TargetFilter> {

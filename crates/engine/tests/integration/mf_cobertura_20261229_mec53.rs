@@ -1380,3 +1380,77 @@ fn mila_ignores_attacks_on_other_planeswalkers_and_on_you() {
     assert_eq!(mila_after_attack(false, true), (3, 3));
     assert_eq!(mila_after_attack(false, false), (3, 3));
 }
+
+const CONTAMINANT_GRAFTER: &str = "Trample, toxic 1\nWhenever one or more creatures you control deal combat damage to one or more players, proliferate.\nCorrupted \u{2014} At the beginning of your end step, if an opponent has three or more poison counters, draw a card, then you may put a land card from your hand onto the battlefield.";
+
+/// P0's Grafter and a 2/2 attack (`at_players`: P1 and P2; otherwise both
+/// attack P2's planeswalker). Returns how many Grafter triggers the combat
+/// damage step put on the stack.
+fn grafter_triggers_after_damage(at_players: bool) -> usize {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::PreCombatMain);
+    let grafter = scenario
+        .add_creature_from_oracle(P0, "Contaminant Grafter", 5, 5, CONTAMINANT_GRAFTER)
+        .id();
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let walker = scenario
+        .add_planeswalker_from_oracle(P2, "Walker B", "Chandra", 9, "+1: You gain 1 life.")
+        .id();
+    for player in [P0, P1, P2] {
+        scenario.with_library_top(player, &["Card A", "Card B"]);
+    }
+    let mut runner = scenario.build();
+    for id in [grafter, bear] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    runner.advance_to_combat();
+    let attacks = if at_players {
+        vec![
+            (grafter, AttackTarget::Player(P1)),
+            (bear, AttackTarget::Player(P2)),
+        ]
+    } else {
+        vec![
+            (grafter, AttackTarget::Planeswalker(walker)),
+            (bear, AttackTarget::Planeswalker(walker)),
+        ]
+    };
+    runner
+        .declare_attackers(&attacks)
+        .expect("the attack is accepted");
+    for _ in 0..8 {
+        match runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+            }
+            _ => break,
+        }
+    }
+    // Grafter is the only triggered ability on the board, so each push is one
+    // of its triggers.
+    runner
+        .combat_damage()
+        .events()
+        .iter()
+        .filter(|event| matches!(event, GameEvent::StackPushed { .. }))
+        .count()
+}
+
+/// CR 603.2c + CR 510.2: combat damage to two players in one damage step is
+/// one occurrence of "one or more players": Grafter triggers once.
+#[test]
+fn contaminant_grafter_triggers_once_for_damage_to_two_players() {
+    assert_eq!(grafter_triggers_after_damage(true), 1);
+}
+
+/// Control: combat damage only to a planeswalker does not trigger Grafter.
+#[test]
+fn contaminant_grafter_ignores_combat_damage_to_a_planeswalker() {
+    assert_eq!(grafter_triggers_after_damage(false), 0);
+}
