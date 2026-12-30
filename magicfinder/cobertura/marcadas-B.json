@@ -12,8 +12,8 @@
    "trechos": [
     "Each opponent sacrifices a creature with the greatest power among creatures that player controls."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_crackling_doom_each_opponent_sacrifices_its_biggest (3 jogadores): cada oponente sacrifica a sua criatura de maior poder; as do conjurador ficam."
   },
   {
    "carta": "Orim's Thunder",
@@ -21,8 +21,8 @@
    "trechos": [
     "If this spell was kicked, it deals damage equal to that permanent's mana value to target creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O dano do chute vai para ParentTarget (o artefato/encantamento destruído); falta o alvo \"target creature\"."
   },
   {
    "carta": "Wild Ricochet",
@@ -30,8 +30,8 @@
    "trechos": [
     "Then copy that spell."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_wild_ricochet_copies_the_spell: a cópia resolve e o Shock causa dano duas vezes."
   },
   {
    "carta": "Aethermage's Touch",
@@ -40,8 +40,8 @@
     "It gains \"At the beginning of your end step, return this creature to its owner's hand.\"",
     "Then put the rest of the cards revealed this way on the bottom of your library in any order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_aethermages_touch_returns_the_creature_at_end_step: a criatura entra, mas a habilidade concedida fica na própria mágica (SelfRef) e a criatura não volta no fim do turno."
   },
   {
    "carta": "Sunbird's Invocation",
@@ -50,8 +50,8 @@
     "You may cast a spell with mana value X or less from among cards revealed this way without paying its mana cost.",
     "Put the rest on the bottom of your library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_sunbirds_invocation_casts_from_the_revealed_cards: não oferece conjurar o card revelado; só pede um card para pôr no fundo (contagem 1 em vez do resto)."
   },
   {
    "carta": "Wildfire Devils",
@@ -60,8 +60,8 @@
     "That player exiles an instant or sorcery card from their graveyard.",
     "You may cast the copy without paying its mana cost."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_wildfire_devils_controller_casts_the_copy (3 jogadores): quem escolhe o card exilado é o controlador, não o jogador sorteado."
   },
   {
    "carta": "Adarkar Valkyrie",
@@ -69,8 +69,8 @@
    "trechos": [
     "{T}: When target creature other than this creature dies this turn, return that card to the battlefield under your control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste existente adarkar_valkyrie_returns_the_target_under_your_control: a criatura-alvo que morre volta sob o controle de quem ativou."
   },
   {
    "carta": "Bloodspore Thrinax",
@@ -78,8 +78,8 @@
    "trechos": [
     "Each other creature you control enters with an additional X +1/+1 counters on it, where X is the number of +1/+1 counters on this creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_bloodspore_thrinax_adds_its_counters_to_entering_creatures: outra criatura sua entra com X marcadores, X = marcadores do Thrinax."
   },
   {
    "carta": "Cobra Trap",
@@ -87,8 +87,8 @@
    "trechos": [
     "If a noncreature permanent under your control was destroyed this turn by a spell or ability an opponent controlled, you may pay {G} rather than pay this spell's mana cost."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O custo alternativo {G} virou um efeito PayCost na resolução; falta o custo alternativo com a condição de permanente destruída por oponente."
   },
   {
    "carta": "Death's Presence",
@@ -96,8 +96,8 @@
    "trechos": [
     "Whenever a creature you control dies, put X +1/+1 counters on target creature you control, where X is the power of the creature that died."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_deaths_presence_counts_the_dead_creatures_power: X é o poder da criatura que morreu."
   },
   {
    "carta": "Divine Reckoning",
@@ -105,8 +105,8 @@
    "trechos": [
     "Destroy the rest."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel62: cada jogador escolhe uma criatura que controla e todas as outras são destruídas, as escolhidas ficam; teste divine_reckoning_keeps_one_creature_per_player, em mesa de 3 jogadores."
   },
   {
    "carta": "Gavel of the Righteous",
@@ -114,8 +114,8 @@
    "trechos": [
     "As long as this Equipment has four or more counters on it, equipped creature has double strike."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel62: o golpe duplo depende dos marcadores no próprio equipamento, não na criatura equipada; teste gavel_of_the_righteous_counts_its_own_counters."
   },
   {
    "carta": "Halo Fountain",
@@ -124,8 +124,8 @@
     "{W}{W}, {T}, Untap two tapped creatures you control: Draw a card.",
     "{W}{W}{W}{W}{W}, {T}, Untap fifteen tapped creatures you control: You win the game."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_halo_fountain_draw_untaps_two_creatures: o custo \"untap ... creatures\" não é pagável (Effect-as-cost not yet resolvable) e \"two\"/\"fifteen\" perdem a contagem."
   },
   {
    "carta": "Shield Broker",
@@ -133,8 +133,8 @@
    "trechos": [
     "When this creature enters, put a shield counter on target noncommander creature you don't control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_shield_broker_steals_while_the_shield_lasts (3 jogadores): toma o controle enquanto houver marcador de escudo e devolve quando ele sai."
   },
   {
    "carta": "Spectacular Showdown",
@@ -142,8 +142,8 @@
    "trechos": [
     "then goad each creature that had a double strike counter put on it this way."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_spectacular_showdown_goads_only_the_countered_creature (3 jogadores): goad em todas as criaturas, não só na que recebeu o marcador."
   },
   {
    "carta": "Stranglehold",
@@ -151,8 +151,8 @@
    "trechos": [
     "If an opponent would begin an extra turn, that player skips that turn instead."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "A substituição OnlyExtraTurn não confere o jogador: pula também os turnos extras do próprio controlador."
   },
   {
    "carta": "Tariel, Reckoner of Souls",
@@ -160,8 +160,8 @@
    "trechos": [
     "{T}: Choose a creature card at random from target opponent's graveyard."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel62: o oponente alvo é declarado ao ativar, e a criatura sorteada sai do cemitério dele e entra sob o seu controle; teste tariel_reanimates_from_the_target_opponents_graveyard, em mesa de 3 jogadores."
   },
   {
    "carta": "Thieving Skydiver",
@@ -170,8 +170,8 @@
     "X can't be 0.",
     "If that artifact is an Equipment, attach it to this creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Pela leitura: \"X can't be 0\" é descartado e o chute {X} aceita X=0 (tomaria artefato de valor 0, como Tesouro). Conferir em teste ao corrigir."
   },
   {
    "carta": "Wave of Reckoning",
@@ -179,8 +179,8 @@
    "trechos": [
     "Each creature deals damage to itself equal to its power."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel62: cada criatura causa a si mesma dano igual ao próprio poder, todas ao mesmo tempo; teste wave_of_reckoning_each_creature_hits_itself."
   },
   {
    "carta": "Aerial Extortionist",
@@ -188,8 +188,8 @@
    "trechos": [
     "Whenever another player casts a spell from anywhere other than their hand, draw a card."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O gatilho de conjurar não restringe a \"another player\" (o controlador também compra) e \"for as long as that card remains exiled\" fica Unrecognized."
   },
   {
    "carta": "Inscription of Abundance",
@@ -199,8 +199,8 @@
     "Target player gains X life, where X is the greatest power among creatures they control.",
     "Target creature you control fights target creature you don't control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Testes existentes inscription_reads_the_target_players_maximum_power e kicked_inscription_* (where_x_target_player.rs)."
   },
   {
    "carta": "Hungry Lynx",
@@ -208,8 +208,8 @@
    "trechos": [
     "Cats you control have protection from Rats."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste existente hungry_lynx_protects_its_cats_and_rewards_a_rat_death: só criaturas Cat recebem proteção; um Cat não criatura fica de fora (CR 109.2)."
   },
   {
    "carta": "Vial Smasher the Fierce",
@@ -217,8 +217,8 @@
    "trechos": [
     "Vial Smasher deals damage equal to that spell's mana value to that player or a planeswalker that player controls."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O planeswalker alternativo é filtrado por controller You, não pelo oponente sorteado."
   },
   {
    "carta": "Arcane Artisan",
@@ -226,8 +226,8 @@
    "trechos": [
     "When this creature leaves the battlefield, exile all tokens created with it at the beginning of the next end step."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Ao sair do campo exila todos os tokens, não só os criados com ele."
   },
   {
    "carta": "Aspiring Champion",
@@ -235,8 +235,8 @@
    "trechos": [
     "If that creature is a Demon, it deals damage equal to its power to each opponent."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O dano usa o poder da própria Champion (Source) e sai dela; deveria ser a criatura revelada, se for Demon."
   },
   {
    "carta": "Behemoth of Vault 0",
@@ -244,8 +244,8 @@
    "trechos": [
     "When this creature dies, you may pay an amount of {E} equal to target nonland permanent's mana value. When you do, destroy that permanent."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "A energia paga é um X sem vínculo ao valor de mana e o Destroy aponta para ParentTarget sem alvo declarado."
   },
   {
    "carta": "Bladegriff Prototype",
@@ -253,8 +253,8 @@
    "trechos": [
     "Whenever this creature deals combat damage to a player, destroy target nonland permanent of that player's choice that one of your opponents controls."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O alvo é escolhido pelo controlador entre quaisquer permanentes; falta \"of that player's choice\" e \"that one of your opponents controls\"."
   },
   {
    "carta": "Boltbender",
@@ -262,8 +262,8 @@
    "trechos": [
     "When this creature is turned face up, you may choose new targets for any number of other spells and/or abilities."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O filtro StackSpell aceita só mágicas; \"and/or abilities\" fica de fora."
   },
   {
    "carta": "Breathkeeper Seraph",
@@ -271,8 +271,8 @@
    "trechos": [
     "As long as Breathkeeper Seraph is paired with another creature, each of those creatures has \"When this creature dies, you may return it to the battlefield under its owner's control at the beginning of your next upkeep.\""
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_breathkeeper_seraph_returns_the_paired_creature: a criatura pareada recebe a habilidade, mas ao morrer o gatilho não dispara e ela não volta."
   },
   {
    "carta": "Chandra, Awakened Inferno",
@@ -281,8 +281,8 @@
     "[−X]: Chandra deals X damage to target creature or planeswalker.",
     "If a permanent dealt damage this way would die this turn, exile it instead."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_chandra_minus_x_exiles_what_it_kills: −X tira X de lealdade e a criatura morta pelo dano é exilada; outra criatura que morre vai ao cemitério."
   },
   {
    "carta": "Counterflux",
@@ -291,7 +291,7 @@
     "Counter target spell you don't control."
    ],
    "resultado": "pendente",
-   "nota": ""
+   "nota": "Modo normal confere na leitura (mágica que você não controla); a sobrecarga ainda não foi jogada."
   },
   {
    "carta": "Cream of the Crop",
@@ -300,8 +300,8 @@
     "Whenever a creature you control enters, you may look at the top X cards of your library, where X is that creature's power.",
     "If you do, put one of those cards on top of your library and the rest on the bottom of your library in any order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel62: um card volta ao topo e o resto vai para o fundo na ordem que você escolhe; teste cream_of_the_crop_keeps_one_on_top_and_bottoms_the_rest."
   },
   {
    "carta": "Decoy Gambit",
@@ -309,8 +309,8 @@
    "trechos": [
     "For each opponent, choose up to one target creature that player controls"
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelos testes de issue_4459."
   },
   {
    "carta": "Dennick, Pious Apprentice // Dennick, Pious Apparition",
@@ -318,8 +318,8 @@
    "trechos": [
     "Cards in graveyards can't be the targets of spells or abilities."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelo teste ground_seal_stops_targeting_cards_in_graveyards (mesma peça de alvo em cemitério)."
   },
   {
    "carta": "Disorienting Choice",
@@ -329,8 +329,8 @@
     "For each permanent chosen this way, its controller may exile it.",
     "Then if one or more of the chosen permanents are still on the battlefield, you search your library for up to that many land cards, put them onto the battlefield tapped, then shuffle."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o efeito sobre as permanentes escolhidas usa controlador You em vez de cada oponente."
   },
   {
    "carta": "Drach'Nyen",
@@ -338,8 +338,8 @@
    "trechos": [
     "Daemon Sword — Equipped creature has menace and gets +X/+0, where X is the exiled card's power."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelos testes de mf_relatos_20261217_19."
   },
   {
    "carta": "Durnan of the Yawning Portal",
@@ -350,8 +350,8 @@
     "For as long as that card remains exiled, you may cast it.",
     "That spell has undaunted."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_durnan_exiles_a_castable_undaunted_creature (3 jogadores): o card exilado pode ser conjurado, mas sem o desconto de undaunted ({3} não baixa para {1})."
   },
   {
    "carta": "Dusk Mangler",
@@ -359,8 +359,8 @@
    "trechos": [
     "As an additional cost to cast this spell, sacrifice a creature, discard a card, or pay 4 life."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Custo adicional coberto pelos testes de issue_10442."
   },
   {
    "carta": "Endless Detour",
@@ -368,8 +368,8 @@
    "trechos": [
     "The owner of target spell, nonland permanent, or card in a graveyard puts it on their choice of the top or bottom of their library."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o filtro do alvo não corresponde a \"spell, activated or triggered ability, or card in a graveyard\"."
   },
   {
    "carta": "Experimental Lab // Staff Room",
@@ -378,7 +378,7 @@
     "then put two +1/+1 counters and a trample counter on that creature."
    ],
    "resultado": "pendente",
-   "nota": ""
+   "nota": "Porta de Room: falta montar o destrancar no teste para jogar \"manifest dread, then put two +1/+1 counters and a trample counter\"."
   },
   {
    "carta": "Finest Hour",
@@ -386,8 +386,8 @@
    "trechos": [
     "Whenever a creature you control attacks alone, if it's the first combat phase of the turn, untap that creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_finest_hour_untaps_the_lone_attacker: o atacante solitário desvira no primeiro combate."
   },
   {
    "carta": "First Responder",
@@ -395,8 +395,8 @@
    "trechos": [
     "then put a number of +1/+1 counters equal to that creature's power on this creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel62: a criatura devolvida vai para a mão e os marcadores, iguais ao poder dela, vão no First Responder; teste first_responder_grows_by_the_returned_creatures_power."
   },
   {
    "carta": "Fool's Demise",
@@ -404,8 +404,8 @@
    "trechos": [
     "When this Aura is put into a graveyard from the battlefield, return it to its owner's hand."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_fools_demise_returns_both: a criatura volta sob o controlador da Aura e a Aura volta para a mão do dono."
   },
   {
    "carta": "Goblin Cadets",
@@ -413,8 +413,8 @@
    "trechos": [
     "target opponent gains control of it."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: falta o alvo \"target opponent\" que ganha o controle."
   },
   {
    "carta": "Gomazoa",
@@ -422,8 +422,8 @@
    "trechos": [
     "{T}: Put this creature and each creature it's blocking on top of their owners' libraries, then those players shuffle."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Leitura: ela e cada criatura que ela bloqueia vão para o topo do grimório dos donos, que embaralham."
   },
   {
    "carta": "Gorma, the Gullet",
@@ -431,8 +431,8 @@
    "trechos": [
     "Nontoken creatures you control enter with an additional +1/+1 counter on them for each creature that died under your control this turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_gorma_counts_this_turns_deaths: a criatura não-ficha entra com um marcador por criatura sua que morreu no turno."
   },
   {
    "carta": "Grave Peril",
@@ -440,8 +440,8 @@
    "trechos": [
     "If you do, destroy that creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel62: o encantamento é sacrificado e a criatura não preta que entrou é destruída; teste grave_peril_destroys_the_entering_creature."
   },
   {
    "carta": "Ground Seal",
@@ -449,8 +449,8 @@
    "trechos": [
     "Cards in graveyards can't be the targets of spells or abilities."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelo teste ground_seal_stops_targeting_cards_in_graveyards."
   },
   {
    "carta": "Hadana's Climb // Winged Temple of Orazca",
@@ -458,8 +458,8 @@
    "trechos": [
     "{1}{G}{U}, {T}: Target creature you control gains flying and gets +X/+X until end of turn, where X is its power."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Face do Winged Temple coberta pelos testes de issue_11132."
   },
   {
    "carta": "Hourglass of the Lost",
@@ -467,8 +467,8 @@
    "trechos": [
     "{T}, Remove X time counters from this artifact and exile it: Return each nonland permanent card with mana value X from your graveyard to the battlefield."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_hourglass_of_the_lost_returns_mana_value_x: X = marcadores de tempo removidos; volta só a permanente de valor de mana X e a ampulheta é exilada."
   },
   {
    "carta": "Hraesvelgr of the First Brood",
@@ -476,8 +476,8 @@
    "trechos": [
     "Shiva's Aid — When Hraesvelgr enters and whenever you cast a noncreature spell, target creature gets +1/+0 until end of turn and can't be blocked this turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Leitura: as duas aberturas (entrar e conjurar não-criatura) dão +1/+0 e \"can't be blocked\" à mesma criatura alvo até o fim do turno."
   },
   {
    "carta": "Immoral Bargain",
@@ -485,8 +485,8 @@
    "trechos": [
     "As an additional cost to cast this spell, sacrifice X creatures."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_immoral_bargain_sacrifices_x_creatures: sacrifica X criaturas e destrói X alvos; a terceira criatura fica."
   },
   {
    "carta": "Indulgent Tormentor",
@@ -494,8 +494,8 @@
    "trechos": [
     "At the beginning of your upkeep, draw a card unless target opponent sacrifices a creature of their choice or pays 3 life."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o sacrifício recai em You e falta a opção \"or pay 3 life\" do oponente."
   },
   {
    "carta": "Into the Pit",
@@ -503,8 +503,8 @@
    "trechos": [
     "You may cast spells from the top of your library by sacrificing a nonland permanent in addition to paying their other costs."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: a habilidade de conjurar do topo não leva o custo de sacrificar uma criatura."
   },
   {
    "carta": "Ior Ruin Expedition",
@@ -512,8 +512,8 @@
    "trechos": [
     "Remove three quest counters from this enchantment and sacrifice it: Draw two cards."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelo teste quest_counter_sacrifice_it_cost."
   },
   {
    "carta": "Jailbreak",
@@ -521,8 +521,8 @@
    "trechos": [
     "When that permanent enters, return up to one target permanent card with equal or lesser mana value from your graveyard to the battlefield."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelos testes de issue_6691."
   },
   {
    "carta": "Lavabrink Floodgates",
@@ -530,8 +530,8 @@
    "trechos": [
     "At the beginning of each player's upkeep, that player may put a doom counter on this artifact or remove a doom counter from it."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: quem escolhe é o Controller em vez do jogador ativo."
   },
   {
    "carta": "Lorcan, Warlock Collector",
@@ -539,8 +539,8 @@
    "trechos": [
     "If a Warlock you control would die, exile it instead."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Gatilho coberto pelos testes existentes do arquivo xu_ifit."
   },
   {
    "carta": "Ludevic, Necrogenius // Olag, Ludevic's Hubris",
@@ -548,8 +548,8 @@
    "trechos": [
     "{X}{U}{U}{B}{B}, Exile X creature cards from your graveyard: Transform Ludevic."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_ludevic_exiles_x_creature_cards: o custo de exilar X cards de criatura não tem contagem e o motor entra em pânico (\"non-self sacrifice/exile cost unhandled\")."
   },
   {
    "carta": "Maddening Hex",
@@ -557,8 +557,8 @@
    "trechos": [
     "Then attach this Aura to another one of your opponents chosen at random."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o Attach da troca de jogador encantado aceita qualquer objeto em vez de outro oponente."
   },
   {
    "carta": "Magus of the Arena",
@@ -567,8 +567,8 @@
     "and target creature of an opponent's choice they control.",
     "Those creatures fight each other."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o segundo alvo usa controlador You; deveria ser criatura de um oponente."
   },
   {
    "carta": "Mandate of Abaddon",
@@ -576,8 +576,8 @@
    "trechos": [
     "Destroy all creatures with power less than that creature's power."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel62: o limite é o poder da criatura alvo, e as criaturas com poder menor são destruídas; teste mandate_of_abaddon_destroys_creatures_weaker_than_the_target."
   },
   {
    "carta": "Master of Death",
@@ -585,8 +585,8 @@
    "trechos": [
     "At the beginning of your upkeep, if this card is in your graveyard, you may pay 1 life. If you do, return it to your hand."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_master_of_death_returns_from_the_graveyard: no cemitério, paga 1 de vida e volta para a mão."
   },
   {
    "carta": "Mawloc",
@@ -594,8 +594,8 @@
    "trechos": [
     "If that creature would die this turn, exile it instead."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_mawloc_exiles_what_it_kills: a criatura morta pela luta é exilada."
   },
   {
    "carta": "Mogis, God of Slaughter",
@@ -603,8 +603,8 @@
    "trechos": [
     "At the beginning of each opponent's upkeep, Mogis deals 2 damage to that player unless they sacrifice a creature of their choice."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o sacrifício recai em You e quem paga é o Controller, não o oponente."
   },
   {
    "carta": "Moonlight Bargain",
@@ -613,8 +613,8 @@
     "For each card, put that card into your graveyard unless you pay 2 life.",
     "Then put the rest into your hand."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelos testes de issue_7151."
   },
   {
    "carta": "Mystifying Maze",
@@ -622,8 +622,8 @@
    "trechos": [
     "At the beginning of the next end step, return it to the battlefield tapped under its owner's control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_mystifying_maze_returns_to_the_owner: o atacante é exilado e volta virado sob o controle do dono no fim do turno."
   },
   {
    "carta": "Naktamun Lorespinner // Wheel of Fortune",
@@ -631,8 +631,8 @@
    "trechos": [
     "At the beginning of your upkeep, if a player has one or fewer cards in hand, this creature becomes prepared."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste naktamun_lorespinner_prepares_when_any_player_hand_is_nearly_empty (3 jogadores): com P2 de mão vazia e as outras com 4 cartas, ela fica preparada no upkeep; com todas as mãos de 4, não. A falha antiga vinha do teste, que dava à criatura só o texto, sem o feitiço de preparo (Wheel of Fortune), e sem ele nenhuma permanente fica preparada (CR 722.3a)."
   },
   {
    "carta": "Nissa, Vastwood Seer // Nissa, Sage Animist",
@@ -640,8 +640,8 @@
    "trechos": [
     "They're still lands."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_nissa_sage_animist_minus_seven_animates_lands: o -7 desvira os terrenos, que viram criaturas 6/6 e continuam terrenos."
   },
   {
    "carta": "Nurgle's Conscription",
@@ -649,8 +649,8 @@
    "trechos": [
     "then exile that player's graveyard."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel62: a criatura volta virada sob o seu controle e o cemitério exilado é o do dono dela (o oponente), não o dos outros jogadores; teste nurgles_conscription_exiles_the_card_owners_graveyard, em mesa de 3 jogadores."
   },
   {
    "carta": "Ominous Seas",
@@ -658,8 +658,8 @@
    "trechos": [
     "Remove eight foreshadow counters from this enchantment: Create an 8/8 blue Kraken creature token."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_ominous_seas_makes_the_kraken: oito marcadores de presságio viram o Kraken."
   },
   {
    "carta": "One with the Kami",
@@ -667,8 +667,8 @@
    "trechos": [
     "Whenever enchanted creature or another modified creature you control dies, create X 1/1 colorless Spirit creature tokens, where X is that creature's power."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelos testes existentes (dois arquivos)."
   },
   {
    "carta": "Oona's Blackguard",
@@ -676,8 +676,8 @@
    "trechos": [
     "Each other Rogue creature you control enters with an additional +1/+1 counter on it."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_oonas_blackguard_counts_a_reanimated_rogue: o Ladino reanimado do cemitério do oponente entra com o marcador."
   },
   {
    "carta": "Ordeal of Nylea",
@@ -685,8 +685,8 @@
    "trechos": [
     "Then if it has three or more +1/+1 counters on it, sacrifice this Aura."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel62: a contagem é lida na criatura encantada, e a Aura (não a criatura) é sacrificada no terceiro marcador; teste ordeal_of_nylea_sacrifices_at_three_counters_on_the_creature."
   },
   {
    "carta": "Parnesse, the Subtle Brush",
@@ -695,8 +695,8 @@
     "Whenever you copy a spell, up to one target opponent may also copy that spell.",
     "They may choose new targets for that copy."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: falta o alvo oponente e o controle da cópia."
   },
   {
    "carta": "Peel from Reality",
@@ -704,8 +704,8 @@
    "trechos": [
     "Return target creature you control and target creature you don't control to their owners' hands."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_peel_from_reality_bounces_both (3 jogadores): as duas criaturas voltam para a mão."
   },
   {
    "carta": "Perception Bobblehead",
@@ -714,8 +714,8 @@
     "You may cast a spell with mana value 3 or less from among them without paying its mana cost.",
     "Put the rest on the bottom of your library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o Dig só olha os cards, mas a conjuração busca ExiledBySource; nada é exilado, então nada pode ser conjurado."
   },
   {
    "carta": "Phantom Steed",
@@ -723,8 +723,8 @@
    "trechos": [
     "Whenever this creature attacks, create a tapped and attacking token that's a copy of the exiled card, except it's an Illusion in addition to its other types."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_phantom_steed_copies_the_exiled_card: ao atacar, a ficha copia o card exilado."
   },
   {
    "carta": "Pollen Lullaby",
@@ -732,8 +732,8 @@
    "trechos": [
     "If you win, creatures that player controls don't untap during the player's next untap step."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o CantUntap usa controlador You em vez do jogador da moeda."
   },
   {
    "carta": "Ravenous Slime",
@@ -741,8 +741,8 @@
    "trechos": [
     "If a creature an opponent controls would die, instead exile it and put a number of +1/+1 counters equal to that creature's power on this creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_ravenous_slime_eats_the_dying_creature: a criatura do oponente é exilada, mas o Slime fica com 0 marcadores."
   },
   {
    "carta": "Rayami, First of the Fallen",
@@ -751,8 +751,8 @@
     "If a nontoken creature would die, exile that card with a blood counter on it instead.",
     "The same is true for first strike, double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, protection, reach, trample, and vigilance."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelo teste de voar em parser_oracle_static."
   },
   {
    "carta": "Reincarnation",
@@ -761,8 +761,8 @@
     "When that creature dies this turn,",
     "return a creature card from its owner's graveyard to the battlefield under the control of that creature's owner."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: falta a restrição de que o card venha do cemitério do dono da criatura morta."
   },
   {
    "carta": "River Song's Diary",
@@ -770,8 +770,8 @@
    "trechos": [
     "At the beginning of your upkeep, if there are four or more cards exiled with this artifact, choose one of them at random."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o conjunto de candidatas é todo card seu exilado, não só os exilados pelo Diary."
   },
   {
    "carta": "Rooting Moloch",
@@ -779,8 +779,8 @@
    "trechos": [
     "When this creature enters, exile target card with a cycling ability from your graveyard."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_rooting_moloch_exiles_a_cycling_card: só o card com ciclar é exilado."
   },
   {
    "carta": "Runic Repetition",
@@ -788,8 +788,8 @@
    "trechos": [
     "Return target exiled card with flashback you own to your hand."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_runic_repetition_returns_a_flashback_card: o alvo é aceito, mas o card fica no exílio ao resolver."
   },
   {
    "carta": "Scion of the Ur-Dragon",
@@ -798,8 +798,8 @@
     "{2}: Search your library for a Dragon permanent card and put it into your graveyard.",
     "If you do, Scion of the Ur-Dragon becomes a copy of that card until end of turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelos testes de mf_relatos_20261114_14."
   },
   {
    "carta": "Shellshock",
@@ -807,8 +807,8 @@
    "trechos": [
     "For each opponent, choose up to one target creature that player controls."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o efeito usa controlador You."
   },
   {
    "carta": "Silver Shroud Costume",
@@ -816,8 +816,8 @@
    "trechos": [
     "When this Equipment enters, attach it to target creature you control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_silver_shroud_costume_attaches_itself: o Equipamento se anexa e a criatura ganha shroud."
   },
   {
    "carta": "Sizzling Soloist",
@@ -825,8 +825,8 @@
    "trechos": [
     "If this is the second time this ability has resolved this turn, that creature attacks during its controller's next combat phase if able."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o \"must attack\" dura até o próximo combate do controlador do gatilho, não do controlador da criatura."
   },
   {
    "carta": "Sorin, Lord of Innistrad",
@@ -835,8 +835,8 @@
     "[−6]: Destroy up to three target creatures and/or other planeswalkers.",
     "Return each card put into a graveyard this way to the battlefield under your control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o -6 não inclui planeswalkers."
   },
   {
    "carta": "Spirit of Resilience",
@@ -844,8 +844,8 @@
    "trechos": [
     "then you may have this creature become a copy of an artifact or creature card from among those cards until end of turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: as candidatas da cópia não se limitam a \"those cards\"."
   },
   {
    "carta": "Steam Augury",
@@ -855,8 +855,8 @@
     "An opponent chooses one of those piles.",
     "Put that pile into your hand and the other into your graveyard."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Teste triagem_steam_augury_splits_hand_and_graveyard: nenhuma pilha é oferecida e os cinco cards ficam no grimório."
   },
   {
    "carta": "Stumpsquall Hydra",
@@ -864,8 +864,8 @@
    "trechos": [
     "When this creature enters, distribute X +1/+1 counters among it and any number of commanders."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: a distribuição não tem alvos."
   },
   {
    "carta": "Summons of Saruman",
@@ -874,8 +874,8 @@
     "You may cast an instant or sorcery spell with mana value X or less from among them without paying its mana cost.",
     "Flashback—{3}{U}{R}, Exile X cards from your graveyard."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelos testes de mill_cast_from_among_them."
   },
   {
    "carta": "Tawnos, Urza's Apprentice",
@@ -883,8 +883,8 @@
    "trechos": [
     "{U}{R}, {T}: Copy target activated or triggered ability you control from an artifact source."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Leitura: copia habilidade ativada ou desencadeada sua de fonte artefato, com novos alvos opcionais."
   },
   {
    "carta": "Tenza, Godo's Maul",
@@ -893,8 +893,8 @@
     "As long as it's legendary, it gets an additional +2/+2.",
     "As long as it's red, it has trample."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelos testes de mf_relatos_20261112."
   },
   {
    "carta": "The Black Gate",
@@ -903,8 +903,8 @@
     "{1}{B}, {T}: Choose a player with the most life or tied for most life.",
     "Target creature can't be blocked by creatures that player controls this turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o alvo aceita qualquer jogador e o filtro usa You."
   },
   {
    "carta": "The Peregrine Dynamo",
@@ -912,8 +912,8 @@
    "trechos": [
     "{1}, {T}: Copy target activated or triggered ability you control from another legendary source that's not a commander."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: falta a exigência de que a criatura não seja comandante."
   },
   {
    "carta": "Transforming Flourish",
@@ -922,8 +922,8 @@
     "Destroy target artifact or creature you don't control.",
     "then they may cast that card without paying its mana cost."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_transforming_flourish_lets_the_controller_cast (3 jogadores): o controlador da criatura destruída exila até um não-terreno e o conjura de graça."
   },
   {
    "carta": "Trouble in Pairs",
@@ -931,8 +931,8 @@
    "trechos": [
     "If an opponent would begin an extra turn, that player skips that turn instead."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: a condição OnlyExtraTurn não confere qual jogador começa o turno."
   },
   {
    "carta": "Vanish into Memory",
@@ -940,8 +940,8 @@
    "trechos": [
     "At the beginning of your next upkeep, return that card to the battlefield under its owner's control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_vanish_into_memory_returns_at_your_upkeep: compra pelo poder e a criatura volta sob o dono na sua manutenção."
   },
   {
    "carta": "Varchild, Betrayer of Kjeldor",
@@ -950,8 +950,8 @@
     "Survivors your opponents control can't block",
     "and they can't attack you or planeswalkers you control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelos testes de mf_relatos_20261120_19."
   },
   {
    "carta": "Vrondiss, Rage of Ancients",
@@ -959,8 +959,8 @@
    "trechos": [
     "Whenever you roll one or more dice, you may have Vrondiss deal 1 damage to itself."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Leitura: ao rolar dados, pode causar 1 de dano a si mesmo."
   },
   {
    "carta": "Waker of the Wilds",
@@ -968,8 +968,8 @@
    "trechos": [
     "It's still a land."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_waker_of_the_wilds_animates_a_land: o terreno vira criatura 0/0 com X marcadores e continua terreno."
   },
   {
    "carta": "Wall of Stolen Identity",
@@ -978,8 +978,8 @@
     "When you do, tap the copied creature",
     "and it doesn't untap during its controller's untap step for as long as you control this creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o CantUntap recai em SelfRef em vez da criatura copiada."
   },
   {
    "carta": "War Cadence",
@@ -987,8 +987,8 @@
    "trechos": [
     "{X}{R}: This turn, creatures can't block unless their controller pays {X} for each blocking creature they control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: só criaturas de oponentes; deveria valer para todas as que bloqueiam."
   },
   {
    "carta": "Warbriar Blessing",
@@ -996,8 +996,8 @@
    "trechos": [
     "When this Aura enters, enchanted creature fights up to one target creature you don't control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_warbriar_blessing_fights_with_the_enchanted_creature (3 jogadores): a criatura encantada luta com a do oponente."
   },
   {
    "carta": "Whip of Erebos",
@@ -1005,8 +1005,8 @@
    "trechos": [
     "If it would leave the battlefield, exile it instead of putting it anywhere else."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_whip_of_erebos_exiles_the_returned_creature: a criatura que volta é exilada ao sair."
   },
   {
    "carta": "Zombie Master",
@@ -1014,8 +1014,8 @@
    "trechos": [
     "Other Zombies have \"{B}: Regenerate this permanent.\""
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: o sujeito ficou restrito a Zumbis criatura, como a nota já registrada para Hungry Lynx."
   },
   {
    "carta": "Angel of Salvation",
@@ -1023,8 +1023,8 @@
    "trechos": [
     "When this creature enters, prevent the next 5 damage that would be dealt this turn to any number of targets, divided as you choose."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: a prevenção não tem divisão nem alvos."
   },
   {
    "carta": "Arwen, Weaver of Hope",
@@ -1032,8 +1032,8 @@
    "trechos": [
     "Each other creature you control enters with a number of additional +1/+1 counters on it equal to Arwen's toughness."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Nota já registrada em census_release_batch_12: a resistência lida fica velha num caso de borda."
   },
   {
    "carta": "Blink",
@@ -1042,8 +1042,8 @@
     "Its owner shuffles it into their library, then investigates.",
     "II, IV — Create a 2/2 black Alien Angel artifact creature token with first strike, vigilance, and \"Whenever an opponent casts a creature spell, this token isn't a creature until end of turn.\""
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: quem investiga é o controlador, não o dono."
   },
   {
    "carta": "Dalek Drone",
@@ -1051,8 +1051,8 @@
    "trechos": [
     "That player loses 3 life."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Leitura: destrói a criatura do oponente e o controlador dela perde 3."
   },
   {
    "carta": "Dromoka's Command",
@@ -1061,8 +1061,8 @@
     "Prevent all damage target instant or sorcery spell would deal this turn.",
     "Target creature you control fights target creature you don't control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Modo de prevenção coberto por dromokas_command_spell_prevention."
   },
   {
    "carta": "Ensnared by the Mara",
@@ -1071,8 +1071,8 @@
     "Each opponent faces a villainous choice",
     "or that player exiles the top four cards of their library"
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: exila o topo do grimório do Controller em vez do jogador escolhido."
   },
   {
    "carta": "Genesis of the Daleks",
@@ -1080,8 +1080,8 @@
    "trechos": [
     "IV — Target opponent faces a villainous choice — Destroy all Dalek creatures and each of your opponents loses life equal to the total power of Daleks that died this turn, or destroy all non-Dalek creatures."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: falta o alvo oponente."
   },
   {
    "carta": "Goblin Kaboomist",
@@ -1089,8 +1089,8 @@
    "trechos": [
     "If you lose the flip, this creature deals 2 damage to itself."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Leitura: perdendo o cara ou coroa, causa 2 de dano a si mesmo."
   },
   {
    "carta": "Mogg Assassin",
@@ -1098,8 +1098,8 @@
    "trechos": [
     "If you win the flip, destroy the creature you chose. If you lose the flip, destroy the creature your opponent chose."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: os dois resultados destroem ParentTarget."
   },
   {
    "carta": "Pack Leader",
@@ -1107,8 +1107,8 @@
    "trechos": [
     "Whenever this creature attacks, prevent all combat damage that would be dealt this turn to Dogs you control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Coberta pelos testes de mf_relatos_20261111."
   },
   {
    "carta": "Planeswalker's Mischief",
@@ -1118,8 +1118,8 @@
     "You may cast it without paying its mana cost for as long as it remains exiled.",
     "At the beginning of the next end step, if you haven't cast it, return it to its owner's hand."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: falta conferir \"if you haven't cast it\"; e o conjunto exilado fica vazio (nota já registrada em lasting_play_from_exile_permission)."
   },
   {
    "carta": "The Curse of Fenric",
@@ -1127,8 +1127,8 @@
    "trechos": [
     "For each creature destroyed this way, its controller creates a 3/3 green Mutant creature token with deathtouch."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: não força uma criatura por jogador e o dono da ficha está errado."
   },
   {
    "carta": "The Dalek Emperor",
@@ -1137,8 +1137,8 @@
     "Other Daleks you control have haste.",
     "At the beginning of combat on your turn, each opponent faces a villainous choice — That player sacrifices a creature of their choice, or you create a 3/3 black Dalek artifact creature token with menace."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Leitura: não é por oponente."
   },
   {
    "carta": "Yannik, Scavenging Sentinel",
@@ -1146,8 +1146,8 @@
    "trechos": [
     "When you do, distribute X +1/+1 counters among any number of target creatures, where X is the exiled creature's power."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Teste triagem_yannik_distributes_the_exiled_power: a criatura 3/3 é exilada e os 3 marcadores vão para o alvo."
   }
  ]
 }

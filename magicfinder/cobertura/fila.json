@@ -5146,9 +5146,10 @@
   },
   {
    "carta": "Lethal Exploit",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 7,
-   "motivo": "\"for each modified creature you controlled as you cast this spell\" precisa da contagem do momento da conjuração, que o motor não guarda"
+   "motivo": "lido e jogado: a criatura alvo recebe -2/-2 e mais -1/-1 para cada criatura modificada que você controlava ao conjurar a mágica (antes o adicional ficava sem efeito); a contagem é fixada na conjuração, então uma criatura modificada que sai antes da resolução continua contando; testes lethal_exploit_counts_modified_creatures_you_control e lethal_exploit_keeps_the_count_from_casting",
+   "branch": "card/mf-cobertura-20261230-cel62"
   },
   {
    "carta": "Tangle Wire",
@@ -5400,9 +5401,10 @@
   },
   {
    "carta": "Suncleanser",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 174,
-   "motivo": "\"It can't have counters put on it for as long as ~ remains on the battlefield\" e \"That player can't get counters …\" precisam de proibição de marcadores criada por efeito com duração ligada à fonte"
+   "motivo": "lido e jogado: ao entrar, no primeiro modo tira todos os marcadores da criatura alvo e ela não pode receber marcadores enquanto o Suncleanser estiver no campo; no segundo, o oponente alvo perde todos os marcadores e não pode receber marcadores pelo mesmo tempo (antes as duas proibições ficavam sem efeito); a proibição acaba quando o Suncleanser sai do campo ou fica em fase; testes suncleanser_keeps_counters_off_the_chosen_creature, suncleanser_prohibition_ends_when_it_leaves_the_battlefield, suncleanser_prohibition_ends_when_it_phases_out, suncleanser_keeps_counters_off_the_chosen_opponent e suncleanser_player_prohibition_ends_when_it_leaves_the_battlefield, em mesa de 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-cel62"
   },
   {
    "carta": "Vastwood Hydra",
@@ -9229,9 +9231,9 @@
   },
   {
    "carta": "O-Kagachi Made Manifest",
-   "estado": "bloqueada",
-   "motivo": "\"where X is the mana value of that card\": \"that card\" é o card que o jogador defensor escolheu no cemitério e que já voltou para a mão (CR 400.7); falta ligar o X a esse card escolhido, e o parser recusa de propósito ler o \"that card\" solto como alvo",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: quando ataca, o jogador defensor escolhe um card que não é terreno no seu cemitério, ele volta para a sua mão, e o O-Kagachi recebe +X/+0, onde X é o valor de mana desse card (antes o X não tinha de onde ler); teste o_kagachi_gets_the_mana_value_of_the_returned_card, em mesa de 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-cel62"
   },
   {
    "carta": "Trial of Agony",
@@ -9253,15 +9255,15 @@
   },
   {
    "carta": "To the Slaughter",
-   "estado": "bloqueada",
-   "motivo": "\"sacrifices a creature and a planeswalker of their choice\" (delírio) pede uma escolha conjunta: pela regra oficial, um permanente que é criatura e planeswalker só conta para uma das duas exigências e o jogador tem de sacrificar outro se puder; o motor só tem sacrifícios em sequência, que deixariam o jogador escapar de um deles",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o jogador alvo sacrifica uma criatura ou um planeswalker à escolha dele; com delírio, sacrifica uma criatura e um planeswalker (antes o segundo sacrifício ficava sem efeito); testes to_the_slaughter_takes_one_without_delirium e to_the_slaughter_takes_both_with_delirium, em mesa de 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-cel62"
   },
   {
    "carta": "Holy Frazzle-Cannon",
-   "estado": "bloqueada",
-   "motivo": "\"that creature and each other creature you control that shares a creature type with it\": falta o segundo destinatário em massa do mesmo verbo, com o \"other\" relativo à criatura equipada",
-   "branch": "card/mf-cobertura-20261225-cel49"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: quando a criatura equipada ataca, ela e cada outra criatura sua que compartilha um tipo de criatura com ela recebem um marcador +1/+1 (antes o resto do grupo ficava sem efeito); a atacante recebe só um, e a criatura do oponente com o mesmo tipo não recebe; teste holy_frazzle_cannon_counters_the_attacker_and_its_kin",
+   "branch": "card/mf-cobertura-20261230-cel62"
   },
   {
    "carta": "Shanna, Sisay's Legacy",
@@ -10733,8 +10735,9 @@
   },
   {
    "carta": "Henry Wu, InGen Geneticist",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Whenever a creature you control exploits a non-Human creature, draw a card. If the exploited creature had power 3 or greater, create a Treasure token."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o Henry e os outros Humanos seus têm exploit; quando uma criatura sua explora uma criatura não Humana, você compra um card e, se a criatura explorada tinha poder 3 ou mais, cria um Tesouro (antes a condição do Tesouro não lia a criatura sacrificada); o poder é o da última vez que ela esteve no campo, marcadores incluídos; testes henry_wu_makes_a_treasure_from_a_power_three_victim, henry_wu_makes_no_treasure_from_a_small_victim e henry_wu_reads_the_victims_last_known_power",
+   "branch": "card/mf-cobertura-20261230-cel62"
   },
   {
    "carta": "Magnetic Web",
@@ -12602,8 +12605,9 @@
   },
   {
    "carta": "Structural Collapse",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: a land of their choice"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o jogador alvo sacrifica um artefato e um terreno à escolha dele (antes o terreno ficava sem efeito) e sofre 2 de dano; as permanentes dos outros jogadores e a criatura do alvo ficam; teste structural_collapse_sacrifices_an_artifact_and_a_land, em mesa de 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-cel62"
   },
   {
    "carta": "Clockwork Avian",
@@ -14879,6 +14883,408 @@
    "carta": "Zoyowa Lava-Tongue",
    "estado": "bloqueada",
    "motivo": "o trecho \"Zoyowa deals 3 damage to each opponent who didn't\" não é reconhecido pelo parser (damage_player_relative_clause); o dano não sai para quem não descartou nem sacrificou."
+  },
+  {
+   "carta": "Orim's Thunder",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: O dano do chute vai para ParentTarget (o artefato/encantamento destruído); falta o alvo \"target creature\".",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Aethermage's Touch",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: a criatura entra, mas a habilidade concedida fica na própria mágica (SelfRef) e a criatura não volta no fim do turno.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Sunbird's Invocation",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: não oferece conjurar o card revelado; só pede um card para pôr no fundo (contagem 1 em vez do resto).",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Wildfire Devils",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: quem escolhe o card exilado é o controlador, não o jogador sorteado.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Cobra Trap",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: O custo alternativo {G} virou um efeito PayCost na resolução; falta o custo alternativo com a condição de permanente destruída por oponente.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Halo Fountain",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: o custo \"untap ... creatures\" não é pagável (Effect-as-cost not yet resolvable) e \"two\"/\"fifteen\" perdem a contagem.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Spectacular Showdown",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: goad em todas as criaturas, não só na que recebeu o marcador.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Stranglehold",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: A substituição OnlyExtraTurn não confere o jogador: pula também os turnos extras do próprio controlador.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Thieving Skydiver",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: Pela leitura: \"X can't be 0\" é descartado e o chute {X} aceita X=0 (tomaria artefato de valor 0, como Tesouro). Conferir em teste ao corrigir.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Aerial Extortionist",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: O gatilho de conjurar não restringe a \"another player\" (o controlador também compra) e \"for as long as that card remains exiled\" fica Unrecognized.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Hungry Lynx",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: Teste existente hungry_lynx_protects_its_cats_and_rewards_a_rat_death: só criaturas Cat recebem proteção; um Cat não criatura fica de fora (CR 109.2).",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Vial Smasher the Fierce",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: O planeswalker alternativo é filtrado por controller You, não pelo oponente sorteado.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Arcane Artisan",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: Ao sair do campo exila todos os tokens, não só os criados com ele.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Aspiring Champion",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: O dano usa o poder da própria Champion (Source) e sai dela; deveria ser a criatura revelada, se for Demon.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Behemoth of Vault 0",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: A energia paga é um X sem vínculo ao valor de mana e o Destroy aponta para ParentTarget sem alvo declarado.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Bladegriff Prototype",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: O alvo é escolhido pelo controlador entre quaisquer permanentes; falta \"of that player's choice\" e \"that one of your opponents controls\".",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Boltbender",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: O filtro StackSpell aceita só mágicas; \"and/or abilities\" fica de fora.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Breathkeeper Seraph",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: a criatura pareada recebe a habilidade, mas ao morrer o gatilho não dispara e ela não volta.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Disorienting Choice",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o efeito sobre as permanentes escolhidas usa controlador You em vez de cada oponente.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Durnan of the Yawning Portal",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: o card exilado pode ser conjurado, mas sem o desconto de undaunted ({3} não baixa para {1}).",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Endless Detour",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o filtro do alvo não corresponde a \"spell, activated or triggered ability, or card in a graveyard\".",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Goblin Cadets",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: falta o alvo \"target opponent\" que ganha o controle.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Indulgent Tormentor",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o sacrifício recai em You e falta a opção \"or pay 3 life\" do oponente.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Into the Pit",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: a habilidade de conjurar do topo não leva o custo de sacrificar uma criatura.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Lavabrink Floodgates",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: quem escolhe é o Controller em vez do jogador ativo.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Ludevic, Necrogenius // Olag, Ludevic's Hubris",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: o custo de exilar X cards de criatura não tem contagem e o motor entra em pânico (\"non-self sacrifice/exile cost unhandled\").",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Maddening Hex",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o Attach da troca de jogador encantado aceita qualquer objeto em vez de outro oponente.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Magus of the Arena",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o segundo alvo usa controlador You; deveria ser criatura de um oponente.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Mogis, God of Slaughter",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o sacrifício recai em You e quem paga é o Controller, não o oponente.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Parnesse, the Subtle Brush",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: falta o alvo oponente e o controle da cópia.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Perception Bobblehead",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o Dig só olha os cards, mas a conjuração busca ExiledBySource; nada é exilado, então nada pode ser conjurado.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Pollen Lullaby",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o CantUntap usa controlador You em vez do jogador da moeda.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Ravenous Slime",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: a criatura do oponente é exilada, mas o Slime fica com 0 marcadores.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Reincarnation",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: falta a restrição de que o card venha do cemitério do dono da criatura morta.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "River Song's Diary",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o conjunto de candidatas é todo card seu exilado, não só os exilados pelo Diary.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Runic Repetition",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: o alvo é aceito, mas o card fica no exílio ao resolver.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Shellshock",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o efeito usa controlador You.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Sizzling Soloist",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o \"must attack\" dura até o próximo combate do controlador do gatilho, não do controlador da criatura.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Sorin, Lord of Innistrad",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o -6 não inclui planeswalkers.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Spirit of Resilience",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: as candidatas da cópia não se limitam a \"those cards\".",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Steam Augury",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando: nenhuma pilha é oferecida e os cinco cards ficam no grimório.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Stumpsquall Hydra",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: a distribuição não tem alvos.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "The Black Gate",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o alvo aceita qualquer jogador e o filtro usa You.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "The Peregrine Dynamo",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: falta a exigência de que a criatura não seja comandante.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Trouble in Pairs",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: a condição OnlyExtraTurn não confere qual jogador começa o turno.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Wall of Stolen Identity",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o CantUntap recai em SelfRef em vez da criatura copiada.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "War Cadence",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: só criaturas de oponentes; deveria valer para todas as que bloqueiam.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Zombie Master",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: o sujeito ficou restrito a Zumbis criatura, como a nota já registrada para Hungry Lynx.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Angel of Salvation",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: a prevenção não tem divisão nem alvos.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Arwen, Weaver of Hope",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: Nota já registrada em census_release_batch_12: a resistência lida fica velha num caso de borda.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Blink",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: quem investiga é o controlador, não o dono.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Ensnared by the Mara",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: exila o topo do grimório do Controller em vez do jogador escolhido.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Genesis of the Daleks",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: falta o alvo oponente.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Mogg Assassin",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: os dois resultados destroem ParentTarget.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Planeswalker's Mischief",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: falta conferir \"if you haven't cast it\"; e o conjunto exilado fica vazio (nota já registrada em lasting_play_from_exile_permission).",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "The Curse of Fenric",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: não força uma criatura por jogador e o dono da ficha está errado.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "The Dalek Emperor",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou lendo: não é por oponente.",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Divine Reckoning",
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito jogando; lido e jogado: cada jogador escolhe uma criatura que controla e todas as outras são destruídas, as escolhidas ficam; teste divine_reckoning_keeps_one_creature_per_player, em mesa de 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Gavel of the Righteous",
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito jogando; lido e jogado: o golpe duplo depende dos marcadores no próprio equipamento, não na criatura equipada; teste gavel_of_the_righteous_counts_its_own_counters",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Tariel, Reckoner of Souls",
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito jogando; lido e jogado: o oponente alvo é declarado ao ativar, e a criatura sorteada sai do cemitério dele e entra sob o seu controle; teste tariel_reanimates_from_the_target_opponents_graveyard, em mesa de 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Wave of Reckoning",
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito jogando; lido e jogado: cada criatura causa a si mesma dano igual ao próprio poder, todas ao mesmo tempo; teste wave_of_reckoning_each_creature_hits_itself",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Cream of the Crop",
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito jogando; lido e jogado: um card volta ao topo e o resto vai para o fundo na ordem que você escolhe; teste cream_of_the_crop_keeps_one_on_top_and_bottoms_the_rest",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "First Responder",
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito jogando; lido e jogado: a criatura devolvida vai para a mão e os marcadores, iguais ao poder dela, vão no First Responder; teste first_responder_grows_by_the_returned_creatures_power",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Grave Peril",
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito jogando; lido e jogado: o encantamento é sacrificado e a criatura não preta que entrou é destruída; teste grave_peril_destroys_the_entering_creature",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Mandate of Abaddon",
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito jogando; lido e jogado: o limite é o poder da criatura alvo, e as criaturas com poder menor são destruídas; teste mandate_of_abaddon_destroys_creatures_weaker_than_the_target",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Nurgle's Conscription",
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito jogando; lido e jogado: a criatura volta virada sob o seu controle e o cemitério exilado é o do dono dela (o oponente), não o dos outros jogadores; teste nurgles_conscription_exiles_the_card_owners_graveyard, em mesa de 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "Ordeal of Nylea",
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito jogando; lido e jogado: a contagem é lida na criatura encantada, e a Aura (não a criatura) é sacrificada no terceiro marcador; teste ordeal_of_nylea_sacrifices_at_three_counters_on_the_creature",
+   "branch": "card/mf-cobertura-20261230-cel62"
   }
  ]
 }
