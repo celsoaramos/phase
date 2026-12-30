@@ -45615,6 +45615,61 @@ fn triagem_cycle_to(runner: &mut GameRunner, player: PlayerId, phase: Phase) {
     panic!("não chegou à fase pedida");
 }
 
+/// CR 722.3a: a Naktamun Lorespinner with its prepare spell, at the start of
+/// the scenario's main phase, with `hands` cards in each player's hand.
+fn naktamun_runner(hands: [usize; 3]) -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new_n_player(3, 65);
+    s.at_phase(Phase::PreCombatMain);
+    let lorespinner = s
+        .add_creature(P0, "Naktamun Lorespinner", 3, 3)
+        .with_subtypes(vec!["Jackal", "Wizard"])
+        .from_oracle_text(T_NAKTAMUN)
+        .id();
+    for (player, count) in [P0, P1, P2].into_iter().zip(hands) {
+        for n in 0..count {
+            s.add_card_to_hand(player, &format!("H{n}"));
+        }
+        for n in ["L1", "L2", "L3"] {
+            s.add_card_to_library_top(player, n);
+        }
+    }
+    let mut runner = s.build();
+    // CR 722.3a: only a permanent with a prepare spell can become prepared;
+    // the printed card's prepare spell is Wheel of Fortune.
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&lorespinner)
+        .unwrap()
+        .back_face = Some(engine::game::game_object::BackFaceData {
+        layout_kind: Some(engine::types::card::LayoutKind::Prepare),
+        ..engine::game::game_object::BackFaceData::default()
+    });
+    (runner, lorespinner)
+}
+
+/// CR 603.4 + CR 722.3a: "if a player has one or fewer cards in hand" reads
+/// every player's own hand — an opponent's near-empty hand prepares it, and no
+/// such hand leaves it unprepared.
+#[test]
+fn naktamun_lorespinner_prepares_when_any_player_hand_is_nearly_empty() {
+    let (mut runner, lorespinner) = naktamun_runner([4, 4, 0]);
+    triagem_cycle_to(&mut runner, P0, Phase::PreCombatMain);
+    assert!(
+        runner.state().objects[&lorespinner].prepared.is_some(),
+        "P2 has one or fewer cards in hand at P0's upkeep"
+    );
+
+    let (mut runner, lorespinner) = naktamun_runner([4, 4, 4]);
+    triagem_cycle_to(&mut runner, P0, Phase::PreCombatMain);
+    assert!(
+        runner.state().objects[&lorespinner].prepared.is_none(),
+        "every player holds two or more cards at P0's upkeep"
+    );
+}
+
+const T_NAKTAMUN: &str = "At the beginning of your upkeep, if a player has one or fewer cards in hand, this creature becomes prepared. (While it's prepared, you may cast a copy of its spell. Doing so unprepares it.)";
+
 /// CR 702.83a + CR 506.1: a lone attacker in the first combat untaps.
 #[test]
 fn triagem_finest_hour_untaps_the_lone_attacker() {
