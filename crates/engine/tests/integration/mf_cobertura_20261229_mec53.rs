@@ -1454,3 +1454,97 @@ fn contaminant_grafter_triggers_once_for_damage_to_two_players() {
 fn contaminant_grafter_ignores_combat_damage_to_a_planeswalker() {
     assert_eq!(grafter_triggers_after_damage(false), 0);
 }
+
+const ROAR_OF_RESISTANCE: &str = "Creature tokens you control have haste.\nWhenever one or more creatures attack, you may pay {1}{R}. If you do, creatures attacking your opponents and/or planeswalkers they control get +2/+0 until end of turn.";
+
+/// P0 controls Roar of Resistance and two Mountains. On P1's turn (an
+/// opponent's attack) one 2/2 attacks P2's planeswalker, one attacks P0 and
+/// one attacks a battle P2 protects. P0 pays {1}{R}. Returns the attackers'
+/// power (walker-attacker, P0-attacker, battle-attacker).
+fn roar_on_an_opponents_attack() -> (i32, i32, i32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::ChosenAttribute;
+    use engine::types::card_type::CoreType;
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Roar of Resistance", ROAR_OF_RESISTANCE);
+    scenario.add_basic_land(P0, ManaColor::Red);
+    scenario.add_basic_land(P0, ManaColor::Red);
+    let walker = scenario
+        .add_planeswalker_from_oracle(P2, "Walker B", "Chandra", 9, "+1: You gain 1 life.")
+        .id();
+    let siege = scenario.add_creature(P0, "Placeholder Siege", 0, 0).id();
+    let at_walker = scenario.add_creature(P1, "Raider A", 2, 2).id();
+    let at_p0 = scenario.add_creature(P1, "Raider B", 2, 2).id();
+    let at_battle = scenario.add_creature(P1, "Raider C", 2, 2).id();
+    for player in [P0, P1, P2] {
+        scenario.with_library_top(player, &["Card A", "Card B"]);
+    }
+    let mut runner = scenario.build();
+    {
+        // CR 310.9b: a Siege P0 controls, protected by P2.
+        let obj = runner.state_mut().objects.get_mut(&siege).unwrap();
+        obj.card_types.core_types = vec![CoreType::Battle];
+        obj.card_types.subtypes = vec!["Siege".to_string()];
+        obj.base_card_types = obj.card_types.clone();
+        obj.power = None;
+        obj.toughness = None;
+        obj.base_power = None;
+        obj.base_toughness = None;
+        obj.defense = Some(5);
+        obj.base_defense = Some(5);
+        obj.counters.insert(CounterType::Defense, 5);
+        obj.chosen_attributes.push(ChosenAttribute::Player(P2));
+    }
+    for id in [at_walker, at_p0, at_battle] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    give_turn(&mut runner, P1);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (at_walker, AttackTarget::Planeswalker(walker)),
+            (at_p0, AttackTarget::Player(P0)),
+            (at_battle, AttackTarget::Battle(siege)),
+        ])
+        .expect("the attack is accepted");
+    let mut paid = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                assert_eq!(player, P0);
+                paid = true;
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("P0 pays {1}{R}");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("auto-pay");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority passes");
+            }
+            _ => break,
+        }
+    }
+    assert!(paid, "Roar triggers on an opponent's attack");
+    let power = |id: ObjectId| runner.state().objects[&id].power.unwrap_or(0);
+    (power(at_walker), power(at_p0), power(at_battle))
+}
+
+/// CR 508.3d + CR 603.2 + CR 506.3: Roar watches every player's attack.
+/// Paying gives +2/+0 to the creature attacking an opponent's planeswalker;
+/// the one attacking P0 (not P0's opponent) and the one attacking a battle
+/// (neither an opponent nor a planeswalker) stay 2/2.
+#[test]
+fn roar_of_resistance_pumps_attackers_of_your_opponents_planeswalkers() {
+    assert_eq!(roar_on_an_opponents_attack(), (4, 2, 2));
+}

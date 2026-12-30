@@ -13875,6 +13875,14 @@ fn matches_filter_prop(
                             Some((AttackTarget::Battle(_), _))
                         )
                         .then_some(attacker.defending_player),
+                        // CR 506.3 + CR 506.2: a player or a planeswalker,
+                        // never a battle; a planeswalker's controller is the
+                        // defending player.
+                        AttackDefenderMatch::PlayerOrPlaneswalker => matches!(
+                            combat::active_attack_target(state, attacker),
+                            Some((AttackTarget::Player(_) | AttackTarget::Planeswalker(_), _))
+                        )
+                        .then_some(attacker.defending_player),
                     };
                     defending_player.is_some_and(|player| {
                         attacking_defender_matches(state, source, player, defender.as_ref())
@@ -15498,6 +15506,14 @@ fn zone_change_record_matches_property(
                 AttackDefenderMatch::Battle => matches!(
                     record.combat_status.attack_target,
                     Some(AttackTarget::Battle(_))
+                )
+                .then_some(record.combat_status.defending_player)
+                .flatten(),
+                // CR 506.3: the snapshot's attack target must be a player or
+                // a planeswalker.
+                AttackDefenderMatch::PlayerOrPlaneswalker => matches!(
+                    record.combat_status.attack_target,
+                    Some(AttackTarget::Player(_) | AttackTarget::Planeswalker(_))
                 )
                 .then_some(record.combat_status.defending_player)
                 .flatten(),

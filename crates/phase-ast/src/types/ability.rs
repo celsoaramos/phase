@@ -27389,6 +27389,12 @@ pub enum AttackDefenderMatch {
     /// a battle" — Rampaging Geoderm). A named `defender` is matched against
     /// the defending player, the player who protects that battle (CR 506.2).
     Battle,
+    /// CR 506.3 + CR 508.1b: the creature is attacking a player or a
+    /// planeswalker, not a battle ("attacking you or a planeswalker you
+    /// control", "attacking your opponents and/or planeswalkers they control"
+    /// — Roar of Resistance). A named `defender` is matched against the
+    /// defending player, a planeswalker's controller (CR 506.2).
+    PlayerOrPlaneswalker,
 }
 
 impl AttackDefenderMatch {

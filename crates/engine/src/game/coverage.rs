@@ -1077,6 +1077,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     AttackDefenderMatch::DirectPlayer => format!("{attacker} directly"),
                     // CR 506.3: the attack target is a battle.
                     AttackDefenderMatch::Battle => format!("{attacker} a battle"),
+                    // CR 506.3: a player or a planeswalker, not a battle.
+                    AttackDefenderMatch::PlayerOrPlaneswalker => {
+                        format!("{attacker} or a planeswalker")
+                    }
                 });
             }
             FilterProp::Blocking => parts.push("blocking".into()),

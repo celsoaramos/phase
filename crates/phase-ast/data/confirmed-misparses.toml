@@ -1727,7 +1727,6 @@ face = [
   { key = "riverfall mimic", class = "dropped_qualifier", clauses = ["Whenever you cast a spell that's both blue and red, this creature has base power and toughness 3/3 until end of turn and can't be blocked this turn."] },
   { key = "riveteers ascendancy", class = "wrong_object", clauses = ["Whenever you sacrifice a creature, you may return target creature card with lesser mana value from your graveyard to the battlefield tapped."] },
   { key = "roar of jukai", class = "cost_wrong", clauses = ["Splice onto Arcane—An opponent gains 5 life."] },
-  { key = "roar of resistance", class = "trigger_wrong", clauses = ["Whenever one or more creatures attack, you may pay {1}{R}. If you do, creatures attacking your opponents and/or planeswalkers they control get +2/+0 until end of turn."] },
   { key = "robby, another dwarf", class = "missing_effect", clauses = ["Dwarf creature spells, legendary creature spells, and Equipment spells you cast have squad 2.", "Tokens created this way aren't legendary."] },
   { key = "rohirrim chargers", class = "missing_effect", clauses = ["You may exert this creature as it attacks.", "Whenever you exert a creature, reveal cards from the top of your library until you reveal an Equipment card. Put that card onto the battlefield attached to that creature, then put the rest on the bottom of your library in a random order."] },
   { key = "romulan bird-of-prey", class = "wrong_object", clauses = ["Whenever you cast a noncreature spell, if this Spacecraft isn't a creature, put two charge counters on it."] },

@@ -10116,7 +10116,7 @@ fn effect_pump_creatures_attacking_opponents_and_planeswalkers() {
         panic!("expected typed target, got {target:?}");
     };
     assert!(typed.properties.contains(&FilterProp::Attacking {
-        scope: Default::default(),
+        scope: phase_ast::types::ability::AttackDefenderMatch::PlayerOrPlaneswalker,
         defender: Some(ControllerRef::Opponent),
     }));
     assert_eq!(power, PtValue::Fixed(2));

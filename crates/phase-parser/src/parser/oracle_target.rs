@@ -9798,20 +9798,20 @@ fn parse_attacking_defender_suffix(
             "attacking you or a planeswalker you control",
             None,
             ControllerRef::You,
-            AttackDefenderMatch::DefendingSide,
+            AttackDefenderMatch::PlayerOrPlaneswalker,
         ),
         (
             "attacking you and/or planeswalkers you control",
             None,
             ControllerRef::You,
-            AttackDefenderMatch::DefendingSide,
+            AttackDefenderMatch::PlayerOrPlaneswalker,
         ),
         ("attacking you", None, ControllerRef::You, scope),
         (
             "attacking your opponents and/or planeswalkers",
             Some(&[ControllerPhrase::THEY_CONTROL]),
             ControllerRef::Opponent,
-            AttackDefenderMatch::DefendingSide,
+            AttackDefenderMatch::PlayerOrPlaneswalker,
         ),
         (
             "attacking your opponents",
@@ -17789,7 +17789,7 @@ mod tests {
             ),
             Some((
                 FilterProp::Attacking {
-                    scope: Default::default(),
+                    scope: AttackDefenderMatch::PlayerOrPlaneswalker,
                     defender: Some(ControllerRef::Opponent),
                 },
                 text.len()
@@ -20314,7 +20314,7 @@ mod tests {
         };
         assert!(typed.type_filters.contains(&TypeFilter::Creature));
         assert!(typed.properties.contains(&FilterProp::Attacking {
-            scope: Default::default(),
+            scope: AttackDefenderMatch::PlayerOrPlaneswalker,
             defender: Some(ControllerRef::Opponent),
         }));
     }
