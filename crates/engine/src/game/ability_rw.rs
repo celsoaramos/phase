@@ -2139,6 +2139,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::IsDefendingPlayer { .. }
         | TriggerCondition::HasBoon { .. }
         | TriggerCondition::IsInitiative
+        | TriggerCondition::AttackingDesignationHolder { .. }
         | TriggerCondition::NoMonarch
         | TriggerCondition::HasCityBlessing
         | TriggerCondition::HasEnduringStory
@@ -2591,6 +2592,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
@@ -6235,6 +6237,7 @@ fn rw_effect(
             // The whole-set keep constraint is a fixed printed bound over the
             // looked-at cards (like `filter`); it reads no quantity.
             constraint: _,
+            selection: _,
             conditional_enter_with_counters,
         } => {
             let mut p = ext_write(StateKind::SetMembership);
@@ -8352,6 +8355,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         | TriggerCondition::FirstCombatPhaseOfTurn
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsInitiative
+        | TriggerCondition::AttackingDesignationHolder { .. }
         | TriggerCondition::NoMonarch
         | TriggerCondition::HasCityBlessing
         | TriggerCondition::HasEnduringStory
@@ -8809,6 +8813,7 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }

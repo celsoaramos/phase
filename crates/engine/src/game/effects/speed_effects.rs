@@ -160,6 +160,18 @@ pub(crate) fn players_for_filter(
             })
             .map(|player| player.id)
             .collect(),
+        // CR 725.1 + CR 726.1: the designation's holder; none while vacant
+        // (CR 725.5).
+        PlayerFilter::DesignationHolder { designation } => state
+            .designation_holder(*designation)
+            .into_iter()
+            .filter(|id| {
+                state
+                    .players
+                    .iter()
+                    .any(|p| p.id == *id && !p.is_eliminated)
+            })
+            .collect(),
         PlayerFilter::HighestSpeed => {
             let highest_speed = state
                 .players

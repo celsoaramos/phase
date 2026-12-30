@@ -3443,9 +3443,24 @@ fn parse_filtered_revealed_this_way(lower: &str) -> Option<QuantityRef> {
         if let Ok(("", filter_phrase)) = result {
             let (filter, remainder) =
                 crate::parser::oracle_target::parse_type_phrase_folding(filter_phrase.trim());
-            if !remainder.trim().is_empty() {
-                continue;
-            }
+            // CR 105.4 + CR 608.2c: "cards of that color revealed this way"
+            // (Darigaaz, the Igniter) narrows the revealed set by the chosen
+            // color; the type phrase stops at the qualifier.
+            let filter = if remainder.trim().is_empty() {
+                filter
+            } else {
+                match (
+                    filter,
+                    all_consuming(nom_quantity::parse_pre_controller_chosen_filter_suffix)
+                        .parse(remainder.trim_end()),
+                ) {
+                    (TargetFilter::Typed(mut typed), Ok((_, prop))) => {
+                        typed.properties.push(prop);
+                        TargetFilter::Typed(typed)
+                    }
+                    _ => continue,
+                }
+            };
             if filter_is_nontrivial_for_tracked_set(&filter) {
                 return Some(QuantityRef::FilteredTrackedSetSize {
                     filter: Box::new(filter),
@@ -3483,6 +3498,34 @@ fn parse_filtered_among_those_cards(lower: &str) -> Option<QuantityRef> {
         caused_by: None,
         destination: None,
     })
+}
+
+/// CR 400.7 + CR 608.2c: "of those cards that are still exiled" (Dragonhawk,
+/// Fate's Tempest) — the members of the set an earlier instruction exiled
+/// that are still in exile. A card played or cast from exile has left it and
+/// is a new object, so it is not counted.
+fn parse_those_cards_still_exiled(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = preceded(
+        tag::<_, _, OracleError<'_>>("of "),
+        nom_quantity::parse_bare_card_set_anaphor,
+    )
+    .parse(input)?;
+    let (rest, _) = (
+        opt(tag::<_, _, OracleError<'_>>(" that are")),
+        tag(" still "),
+        alt((tag::<_, _, OracleError<'_>>("exiled"), tag("in exile"))),
+    )
+        .parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::FilteredTrackedSetSize {
+            filter: Box::new(TargetFilter::Typed(
+                TypedFilter::card().properties(vec![FilterProp::InZone { zone: Zone::Exile }]),
+            )),
+            caused_by: None,
+            destination: None,
+        },
+    ))
 }
 
 fn parse_filtered_destroyed_this_way(lower: &str) -> Option<QuantityRef> {
@@ -3998,9 +4041,15 @@ fn parse_drew_arm(input: &str) -> nom::IResult<&str, PlayerActionKind, OracleErr
     Ok((input, PlayerActionKind::Draw))
 }
 
+/// "discarded a card" / "discarded their hand" → `Discard` (CR 701.9a; Snort:
+/// "each opponent who discarded their hand this way").
 fn parse_discarded_arm(input: &str) -> nom::IResult<&str, PlayerActionKind, OracleError<'_>> {
     let (input, _) = tag("discarded ").parse(input)?;
-    value(PlayerActionKind::Discard, tag("a card")).parse(input)
+    value(
+        PlayerActionKind::Discard,
+        alt((tag("a card"), tag("their hand"))),
+    )
+    .parse(input)
 }
 
 /// Normalize the two existing "<object phrase> <verb> this way" tails to a
@@ -4805,6 +4854,10 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
+    if let Ok((_, qty)) = all_consuming(parse_those_cards_still_exiled).parse(lower.as_str()) {
+        return Some(qty);
+    }
+
     if let Ok((_, count)) = all_consuming(parse_die_result_count).parse(lower.as_str()) {
         return Some(QuantityRef::DieRollResults {
             count,
@@ -5135,6 +5188,7 @@ fn parse_for_each_clause_with_they_controller(
         tag::<_, _, OracleError<'_>>("player being attacked"),
         tag("players being attacked"),
         tag("opponent being attacked"),
+        tag("opponents being attacked"),
     )))
     .parse(clause)
     .is_ok()
@@ -10555,6 +10609,35 @@ mod tests {
                     metric: crate::types::ability::CastManaSpentMetric::Total
                 }
             })
+        );
+    }
+
+    /// CR 400.7 + CR 608.2c: "for each of those cards that are still exiled"
+    /// (Dragonhawk, Fate's Tempest) counts the published set's members still in
+    /// exile; the shorter spellings read the same.
+    #[test]
+    fn for_each_of_those_cards_still_exiled() {
+        for clause in [
+            "of those cards that are still exiled",
+            "of those cards still in exile",
+            "of those cards that are still in exile",
+        ] {
+            assert_eq!(
+                parse_for_each_clause(clause),
+                Some(QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(TargetFilter::Typed(
+                        TypedFilter::card()
+                            .properties(vec![FilterProp::InZone { zone: Zone::Exile }]),
+                    )),
+                    caused_by: None,
+                    destination: None,
+                }),
+                "{clause}"
+            );
+        }
+        assert_eq!(
+            parse_for_each_clause("of those cards that are still blue"),
+            None
         );
     }
 

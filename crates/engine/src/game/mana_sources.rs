@@ -1805,6 +1805,7 @@ pub(crate) fn has_unambiguous_self_sacrifice_component(cost: &Option<AbilityCost
                     AbilityCost::Sacrifice(SacrificeCost {
                         target: TargetFilter::SelfRef,
                         requirement,
+                        constraint: None,
                     }) if requirement.fixed_count() == Some(1)
                 )
             }) == 1

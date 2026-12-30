@@ -365,8 +365,10 @@ pub fn resolve(
     if !needs_reveal_choice {
         // CR 701.20a + CR 608.2c: a counted reveal or look publishes the cards
         // it showed, so "from among them" reads exactly those cards — the same
-        // set an owner's pick publishes (`show_owner_selected_hand_cards`).
-        if count.is_some() {
+        // set an owner's pick publishes (`show_owner_selected_hand_cards`). A
+        // whole-hand reveal publishes the hand it revealed, so "the cards of
+        // that color revealed this way" (Darigaaz, the Igniter) counts them.
+        if count.is_some() || is_reveal {
             super::publish_reveal_result(state, hand.clone());
         }
         events.push(GameEvent::EffectResolved {

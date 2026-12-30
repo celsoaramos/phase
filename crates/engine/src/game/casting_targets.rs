@@ -146,6 +146,9 @@ pub(crate) fn handle_select_modes(
         .ok_or_else(|| EngineError::InvalidAction("Modal spell object not found".to_string()))?;
     let abilities = obj.abilities.clone();
 
+    // CR 601.2c: the chosen mode's own group restriction on its targets.
+    pending.target_constraints =
+        super::ability_utils::target_constraints_for_chosen_modes(&modal, &abilities, &indices);
     // Build a chain of ResolvedAbility from chosen modes (in order)
     let mut resolved = build_chained_resolved(&abilities, &indices, pending.object_id, controller)?;
     resolved.set_context_recursive(pending.ability.context.clone());

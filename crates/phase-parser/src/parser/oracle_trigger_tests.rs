@@ -14826,6 +14826,40 @@ fn trigger_you_cast_instant_or_sorcery_spell_you_dont_own() {
         .as_ref()
         .expect("instant or sorcery spell you don't own must carry valid_card");
     assert_not_owned_by_you(valid_card);
+    // CR 205.2a: the type phrase before the ownership qualifier survives.
+    let TargetFilter::Or { filters } = valid_card else {
+        panic!("expected an instant-or-sorcery disjunction, got {valid_card:?}");
+    };
+    let types: Vec<_> = filters
+        .iter()
+        .map(|filter| match filter {
+            TargetFilter::Typed(typed) => typed.type_filters.clone(),
+            other => panic!("expected typed legs, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        types,
+        vec![vec![TypeFilter::Instant], vec![TypeFilter::Sorcery]]
+    );
+}
+
+/// CR 205.2a + CR 108.3: Don Andres, the Renegade — the "noncreature" qualifier
+/// stays on the spell filter beside the ownership qualifier.
+#[test]
+fn trigger_you_cast_noncreature_spell_you_dont_own_keeps_the_type() {
+    let def = parse_trigger_line(
+        "Whenever you cast a noncreature spell you don't own, create two tapped Treasure tokens.",
+        "Don Andres, the Renegade",
+    );
+    let valid_card = def.valid_card.as_ref().expect("valid_card");
+    assert_not_owned_by_you(valid_card);
+    let TargetFilter::Typed(typed) = valid_card else {
+        panic!("expected a typed filter, got {valid_card:?}");
+    };
+    assert_eq!(
+        typed.type_filters,
+        vec![TypeFilter::Non(Box::new(TypeFilter::Creature))]
+    );
 }
 
 #[test]
@@ -34166,6 +34200,46 @@ fn breena_attaches_defending_life_intervening_if() {
         TargetFilter::TriggeringPlayer,
         "that attacking player draws must bind to TriggeringPlayer"
     );
+}
+
+/// CR 113.6m + CR 608.2g: "you may cast this creature from your graveyard"
+/// (Sproutback Trudge) casts the source itself as the trigger resolves, and
+/// the trigger functions from the graveyard.
+#[test]
+fn trigger_cast_this_creature_from_your_graveyard() {
+    let def = parse_trigger_line(
+        "At the beginning of your end step, if you gained life this turn, you may cast this creature from your graveyard.",
+        "Sproutback Trudge",
+    );
+    assert_eq!(def.trigger_zones, vec![Zone::Graveyard]);
+    let execute = def.execute.as_deref().expect("an effect");
+    let Effect::CastFromZone { target, driver, .. } = &*execute.effect else {
+        panic!("expected CastFromZone, got {:?}", execute.effect);
+    };
+    assert_eq!(*target, TargetFilter::SelfRef);
+    assert_eq!(
+        *driver,
+        crate::types::ability::CastFromZoneDriver::DuringResolution
+    );
+}
+
+/// CR 508.3a + CR 102.3: "attacks one or more of your opponents" (Jolene, the
+/// Plunder Queen) scopes the attack to opponents, like "one of your opponents".
+#[test]
+fn trigger_player_attacks_one_or_more_of_your_opponents() {
+    let def = parse_trigger_line(
+        "Whenever a player attacks one or more of your opponents, that attacking player creates a Treasure token.",
+        "Jolene, the Plunder Queen",
+    );
+    assert_eq!(def.mode, TriggerMode::Attacks);
+    assert_eq!(def.valid_source, Some(TargetFilter::Player));
+    assert_eq!(
+        def.valid_target,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::Opponent)
+        ))
+    );
+    assert_eq!(def.attack_target_filter, Some(AttackTargetFilter::Player));
 }
 
 #[test]

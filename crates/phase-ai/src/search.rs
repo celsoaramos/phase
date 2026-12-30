@@ -19615,6 +19615,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             Vec::new(),
@@ -21121,6 +21122,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            selection: Default::default(),
             conditional_enter_with_counters: Vec::new(),
         });
         let spell_id = builder.id();

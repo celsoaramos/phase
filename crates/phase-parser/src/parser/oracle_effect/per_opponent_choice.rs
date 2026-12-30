@@ -714,7 +714,7 @@ fn is_choice_result_reader(effect: &Effect, destination: Zone) -> bool {
 /// CR 701.20a: A plain fixed-count reveal initially lowers to a provisional
 /// Dig. Assembly turns it into RevealTop after this final IR admission pass.
 fn is_controller_library_reveal(effect: &Effect) -> bool {
-    use crate::types::ability::{DigRestOrder, DigSource, QuantityExpr};
+    use crate::types::ability::{CardSelectionMode, DigRestOrder, DigSource, QuantityExpr};
 
     match effect {
         Effect::RevealTop {
@@ -740,6 +740,7 @@ fn is_controller_library_reveal(effect: &Effect) -> bool {
             enter_with_counters,
             second_keep: None,
             constraint: None,
+            selection: CardSelectionMode::Chosen,
             conditional_enter_with_counters,
         } => {
             *value >= 0
@@ -1576,6 +1577,7 @@ mod revealed_choice_tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint,
+            selection: Default::default(),
             conditional_enter_with_counters: Vec::new(),
         };
 

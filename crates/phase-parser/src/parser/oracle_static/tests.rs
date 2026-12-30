@@ -36212,6 +36212,96 @@ fn thats_a_subject_no_controller() {
     }
 }
 
+/// CR 108.3 + CR 601.2f: "Spells you cast but don't own cost {1} less to cast"
+/// (Gonti, Canny Acquisitor) reduces only spells another player owns.
+#[test]
+fn cost_modifier_spells_you_cast_but_dont_own() {
+    let def =
+        parse_static_line("Spells you cast but don't own cost {1} less to cast.").expect("parses");
+    let StaticMode::ModifyCost { spell_filter, .. } = &def.mode else {
+        panic!("expected ModifyCost, got {:?}", def.mode);
+    };
+    let Some(TargetFilter::Typed(tf)) = spell_filter else {
+        panic!("expected a typed spell filter, got {spell_filter:?}");
+    };
+    assert!(tf.properties.contains(&FilterProp::Not {
+        prop: Box::new(FilterProp::Owned {
+            controller: ControllerRef::You,
+        }),
+    }));
+}
+
+/// CR 601.2f + CR 115.1: Monastery Siege — "Spells your opponents cast that
+/// target you or a permanent you control cost {2} more to cast" keeps both
+/// target legs instead of taxing every opponent spell.
+#[test]
+fn cost_modifier_that_target_you_or_a_permanent() {
+    let def = parse_static_line(
+        "Spells your opponents cast that target you or a permanent you control cost {2} more to cast.",
+    )
+    .expect("parses");
+    let StaticMode::ModifyCost { spell_filter, .. } = &def.mode else {
+        panic!("expected ModifyCost, got {:?}", def.mode);
+    };
+    let rendered = format!("{spell_filter:?}");
+    assert!(rendered.contains("Targets"), "{rendered}");
+    assert!(rendered.contains("Controller"), "{rendered}");
+    assert!(rendered.contains("Permanent"), "{rendered}");
+    let def =
+        parse_static_line("Spells your opponents cast that target you cost {1} more to cast.")
+            .expect("parses");
+    let StaticMode::ModifyCost { spell_filter, .. } = &def.mode else {
+        panic!("expected ModifyCost");
+    };
+    assert!(format!("{spell_filter:?}").contains("Controller"));
+}
+
+/// CR 205.3m + CR 111.1: a subject's relative clause keeps every leg. "that's a
+/// Zombie or a token" used to keep only "Zombie"; "that are Zombies and/or
+/// tokens" (On Wings of Gold) used to drop the clause entirely.
+#[test]
+fn static_subject_relative_clause_keeps_every_leg() {
+    let text = "creature you control that's a Zombie or a token";
+    assert!(parse_thats_a_subject_filter(text, &text.to_lowercase()).is_none());
+    for line in [
+        "Creatures you control that are Zombies and/or tokens get +1/+1 and have flying.",
+        "Each creature you control that's a Zombie or a token gets +1/+1.",
+    ] {
+        let def = parse_static_line(line).expect(line);
+        let Some(TargetFilter::Or { filters }) = &def.affected else {
+            panic!("{line}: expected Or legs, got {:?}", def.affected);
+        };
+        assert_eq!(filters.len(), 2, "{line}");
+        let has = |pred: &dyn Fn(&TypedFilter) -> bool| {
+            filters
+                .iter()
+                .any(|f| matches!(f, TargetFilter::Typed(t) if pred(t)))
+        };
+        assert!(
+            has(&|t| t
+                .type_filters
+                .contains(&TypeFilter::Subtype("Zombie".to_string()))),
+            "{line}"
+        );
+        assert!(
+            has(&|t| t.properties.contains(&FilterProp::Token)),
+            "{line}"
+        );
+        assert!(filters.iter().all(|f| matches!(
+            f,
+            TargetFilter::Typed(t) if t.controller == Some(ControllerRef::You)
+                && t.type_filters.contains(&TypeFilter::Creature)
+        )));
+    }
+    let def = parse_static_line("Creatures you control that are Zombies get +1/+1.").unwrap();
+    let Some(TargetFilter::Typed(t)) = &def.affected else {
+        panic!("expected Typed, got {:?}", def.affected);
+    };
+    assert!(t
+        .type_filters
+        .contains(&TypeFilter::Subtype("Zombie".to_string())));
+}
+
 #[test]
 fn static_line_each_other_wolf_werewolf() {
     let def = parse_static_line(

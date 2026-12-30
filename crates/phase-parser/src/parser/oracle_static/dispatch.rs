@@ -125,6 +125,66 @@ fn try_parse_inverted_self_restriction(
 /// permanent itself, gated on the persistent escape marker (CR 702.138b: the
 /// permanent escaped if the spell that became it was cast with escape), which
 /// is not turn-scoped.
+/// CR 205.3m + CR 111.1: "Creatures you control that are Zombies and/or tokens
+/// get +1/+1 and have flying" (On Wings of Gold) — a relative clause the
+/// type-phrase grammar reads whole (a disjunction lowers to `Or` legs over the
+/// base phrase; any leg satisfies the clause). It is taken only when the
+/// grammar consumed the clause up to the predicate verb, so a clause no grammar
+/// reads keeps its previous handling.
+fn relative_clause_subject(original: &str) -> Option<(TargetFilter, &str)> {
+    let (filter, rest) = parse_type_phrase_folding(original);
+    if matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let lower = rest.to_lowercase();
+    peek(alt((
+        tag::<_, _, OracleError<'_>>("get "),
+        tag("gets "),
+        tag("have "),
+        tag("has "),
+    )))
+    .parse(lower.as_str())
+    .ok()?;
+    Some((filter, rest))
+}
+
+/// CR 509.1b + CR 109.5: "your opponents can't block with creatures with even
+/// mana values" (Void Winnower) — a block restriction on the creatures the
+/// named players control that match the object phrase.
+fn parse_players_cant_block_with(
+    original: &str,
+    lower: &str,
+    text: &str,
+) -> Option<StaticDefinition> {
+    let (rest, controller) = terminated(
+        alt((
+            value(
+                ControllerRef::Opponent,
+                alt((
+                    tag::<_, _, OracleError<'_>>("your opponents"),
+                    tag("each opponent"),
+                )),
+            ),
+            value(ControllerRef::You, tag("you")),
+        )),
+        alt((tag(" can't block with "), tag(" cannot block with "))),
+    )
+    .parse(lower)
+    .ok()?;
+    let object = &original[original.len() - rest.len()..];
+    let (filter, remainder) = parse_type_phrase_folding(object);
+    if !matches!(remainder.trim(), "" | ".") || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    let filter = crate::parser::oracle_nom::condition::inject_controller(filter, controller);
+    Some(
+        StaticDefinition::new(StaticMode::CantBlock)
+            .affected(filter)
+            .description(text.to_string()),
+    )
+}
+
 fn parse_escapes_with_quoted_ability(text: &str, lower: &str) -> Option<StaticDefinition> {
     let (rest, _) = (
         parse_self_reference_subject,
@@ -2392,6 +2452,18 @@ pub(crate) fn parse_static_line_inner(
     // `typed_filter_for_subtype` + `parse_subtype` (plural normalization) for the filter
     // construction and `TargetFilter::Or` for the union case.
     if let Some(rest) = nom_tag_tp(&tp, "each creature you control that's a ") {
+        // A leg the capitalized-subtype list cannot read ("that's a Zombie or a
+        // token") is read with the whole clause by the type-phrase grammar
+        // first, so the list does not stop at it and drop it.
+        if let Some((filter, predicate)) = nom_tag_tp(&tp, "each ")
+            .and_then(|after_each| relative_clause_subject(after_each.original))
+        {
+            if let Some(def) =
+                parse_continuous_gets_has(predicate, filter, &text, PrintedSubject::Other)
+            {
+                return Some(def);
+            }
+        }
         if let Some((filter, predicate)) = try_parse_thats_a_subtype_list(rest.original) {
             if let Some(def) =
                 parse_continuous_gets_has(predicate, filter, &text, PrintedSubject::Other)
@@ -2641,6 +2713,8 @@ pub(crate) fn parse_static_line_inner(
                     ),
                     color_rest_original.trim_start(),
                 )
+            } else if let Some(found) = relative_clause_subject(tp.original) {
+                found
             } else {
                 (
                     TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
@@ -3466,6 +3540,13 @@ pub(crate) fn parse_static_line_inner(
             }
             return Some(def);
         }
+    }
+
+    // CR 509.1b: "<players> can't block with <creatures>" (Void Winnower) —
+    // the restriction falls on the matching creatures those players control,
+    // not on this permanent.
+    if let Some(def) = parse_players_cant_block_with(tp.original, tp.lower, &text) {
+        return Some(def);
     }
 
     // --- "~ can't block" ---

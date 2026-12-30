@@ -4563,8 +4563,9 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
         if matches!(grantee, ExileCastGrantee::ActivePlayer) {
             strip_active_player_exile_play_clause(rest)?
         } else {
-            let (after_clause, play_mode) = strip_exile_play_clause(rest, grantee, uses_anaphor)?;
-            (after_clause, play_mode, TargetFilter::Any, frequency)
+            let (after_clause, play_mode, affected) =
+                strip_exile_play_clause(rest, grantee, uses_anaphor)?;
+            (after_clause, play_mode, affected, frequency)
         };
 
     // CR 406.6: An optional "this turn" bound (Uba Mask: "…exiled with ~ this
@@ -4715,20 +4716,33 @@ fn strip_exile_play_clause(
     rest: &str,
     grantee: ExileCastGrantee,
     uses_anaphor: bool,
-) -> Option<(&str, CardPlayMode)> {
-    let (rest, play_mode) = alt((
+) -> Option<(&str, CardPlayMode, TargetFilter)> {
+    let (rest, (play_mode, affected)) = alt((
         value(
-            CardPlayMode::Play,
+            (CardPlayMode::Play, TargetFilter::Any),
             tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
         ),
         // CR 305.1: the singular "play a land or cast a spell" of a
         // once-per-turn grant is the same land-or-spell play.
         value(
-            CardPlayMode::Play,
+            (CardPlayMode::Play, TargetFilter::Any),
             tag("play a land or cast a spell from among "),
         ),
-        value(CardPlayMode::Cast, tag("cast ")),
-        value(CardPlayMode::Play, tag("play ")),
+        // CR 305.1 + CR 406.6: "you may play lands from among cards exiled
+        // with ~" (Hedonist's Trove) is the land half alone — a land play
+        // restricted to the land cards of the pool.
+        value(
+            (CardPlayMode::Play, TargetFilter::Typed(TypedFilter::land())),
+            tag("play lands from among "),
+        ),
+        // CR 601.2a + CR 406.6: the spell half alone ("you may cast spells
+        // from among cards exiled with ~").
+        value(
+            (CardPlayMode::Cast, TargetFilter::Any),
+            tag("cast spells from among "),
+        ),
+        value((CardPlayMode::Cast, TargetFilter::Any), tag("cast ")),
+        value((CardPlayMode::Play, TargetFilter::Any), tag("play ")),
     ))
     .parse(rest)
     .ok()?;
@@ -4739,7 +4753,7 @@ fn strip_exile_play_clause(
     } else {
         strip_exile_play_source_reference(rest, grantee)?
     };
-    Some((after_clause, play_mode))
+    Some((after_clause, play_mode, affected))
 }
 
 /// CR 102.1 + CR 305.1 + CR 601.2a: The core phrase of an active-player

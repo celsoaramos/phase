@@ -1659,6 +1659,12 @@ pub enum Keyword {
         materials: TargetFilter,
         #[serde(default)]
         count: CostObjectCount,
+        /// CR 702.167b + CR 601.2h: a relation the exiled materials must have
+        /// to one another ("a Dinosaur, a Merfolk, a Pirate, and a Vampire" —
+        /// one material for each). `None` when `materials` alone constrains
+        /// each one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<crate::types::ability::ChooseFromZoneConstraint>,
     },
     Offspring(ManaCost),
     /// CR 702.176a: Impending N—{cost} — alternative cast that enters with
@@ -3722,6 +3728,7 @@ impl FromStr for Keyword {
                         cost: parse_keyword_mana_cost(p),
                         materials: craft_materials_default(),
                         count: CostObjectCount::exactly(1),
+                        constraint: None,
                     })
                 }
                 "offspring" => return Ok(Keyword::Offspring(parse_keyword_mana_cost(p))),
@@ -4992,16 +4999,25 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
                             })
                     })
                     .unwrap_or_default();
+                let constraint = data
+                    .get("constraint")
+                    .map(|value| {
+                        serde_json::from_value(value.clone())
+                            .map_err(|e| format!("Craft constraint: {e}"))
+                    })
+                    .transpose()?;
                 Ok(Keyword::Craft {
                     cost: mana(cost_val)?,
                     materials,
                     count,
+                    constraint,
                 })
             } else {
                 Ok(Keyword::Craft {
                     cost: mana(data)?,
                     materials: craft_materials_default(),
                     count: CostObjectCount::exactly(1),
+                    constraint: None,
                 })
             }
         }
@@ -5346,6 +5362,7 @@ pub mod test_helpers {
                 cost: mc("{3}{B}"),
                 materials: TypedFilter::new(TypeFilter::Artifact).into(),
                 count: CostObjectCount::exactly(2),
+                constraint: None,
             },
             Keyword::Offspring(mc("{2}{R}")),
             Keyword::Impending {

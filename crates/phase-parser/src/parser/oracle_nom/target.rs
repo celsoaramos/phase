@@ -17,7 +17,8 @@ use super::primitives::{parse_color, parse_number, scan_preceded};
 use crate::parser::oracle_util::GRANTING_SELF_PLACEHOLDER;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
-    Comparator, ControllerRef, FilterProp, StackAbilityKind, TargetFilter, TypeFilter, TypedFilter,
+    Comparator, ControllerRef, Designation, FilterProp, StackAbilityKind, TargetFilter, TypeFilter,
+    TypedFilter,
 };
 use crate::types::card_type::Supertype;
 use crate::types::mana::ManaColor;
@@ -535,6 +536,21 @@ pub(crate) fn controller_phrase_among_mixed_case<'a>(
 ///
 /// Anaphors are declined: they need the parse context to bind, which this
 /// context-free combinator does not have.
+/// CR 725.1 + CR 726.1: the player named by the designation they hold — "the
+/// monarch" / "the player who has the initiative". Shared by the attack-target
+/// grammar ("attacks the monarch") and the object controller predicate
+/// ("creatures the monarch controls").
+pub fn parse_designation_holder(input: &str) -> OracleResult<'_, Designation> {
+    alt((
+        value(Designation::Monarch, tag("the monarch")),
+        value(
+            Designation::Initiative,
+            tag("the player who has the initiative"),
+        ),
+    ))
+    .parse(input)
+}
+
 pub fn parse_controller_suffix(input: &str) -> OracleResult<'_, ControllerRef> {
     map_opt(parse_controller_phrase, |phrase| match phrase {
         ControllerPhrase {

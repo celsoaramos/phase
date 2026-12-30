@@ -35,11 +35,11 @@ use super::oracle_util::CountWord;
 use super::oracle_util::TextPair;
 use crate::types::ability::{
     AbilityCost, AggregateFunction, AttachmentReferent, BeholdCostAction, BlightCount, ChoiceType,
-    Comparator, ControllerRef, CostObjectCount, CostReduction, CounterCostSelection, FilterProp,
-    ObjectProperty, PlayerFilter, PlayerRelation, PlayerScope, QuantityExpr, QuantityRef,
-    SacrificeCost, SacrificeRequirement, TapCreaturesRequirement, TargetFilter, TypedFilter,
-    EXILE_COST_ANY_NUMBER, EXILE_COST_X, REMOVE_COUNTER_COST_ALL, REMOVE_COUNTER_COST_ANY_NUMBER,
-    REMOVE_COUNTER_COST_X,
+    ChooseFromZoneConstraint, Comparator, ControllerRef, CostObjectCount, CostReduction,
+    CounterCostSelection, FilterProp, ObjectProperty, PlayerFilter, PlayerRelation, PlayerScope,
+    QuantityExpr, QuantityRef, SacrificeCost, SacrificeRequirement, TapCreaturesRequirement,
+    TargetFilter, TypedFilter, EXILE_COST_ANY_NUMBER, EXILE_COST_X, REMOVE_COUNTER_COST_ALL,
+    REMOVE_COUNTER_COST_ANY_NUMBER, REMOVE_COUNTER_COST_X,
 };
 use crate::types::counter::parse_counter_match;
 use crate::types::zones::Zone;
@@ -1424,12 +1424,21 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
         // cost has nowhere to put a remainder and a lost restriction WIDENS the
         // set of permanents that may pay. `parse_sacrifice_cost_filter` carries
         // that rule and the two measured exemptions that keep it narrow.
+        //
+        // CR 601.2h + CR 602.2b: "with different names" relates the sacrificed
+        // permanents to one another instead of narrowing each one, so it is
+        // split off as a constraint on the chosen set (Transmutation Font).
+        let (filter_text, constraint) = split_sacrifice_set_constraint(&filter_text);
         let Some(filter) = parse_sacrifice_cost_filter(&filter_text) else {
             return AbilityCost::Unimplemented {
                 description: text.to_string(),
             };
         };
-        return AbilityCost::Sacrifice(SacrificeCost::new(filter, requirement));
+        let cost = SacrificeCost::new(filter, requirement);
+        return AbilityCost::Sacrifice(match constraint {
+            Some(constraint) => cost.with_constraint(constraint),
+            None => cost,
+        });
     }
 
     // "Pay N life" / "Pay life equal to <dynamic quantity>" / "N life"
@@ -2803,8 +2812,9 @@ fn ensure_another_sacrifice_filter(filter: TargetFilter, phrase: &str) -> Target
 /// casting rules to an activated ability's cost) says the player pays the total
 /// cost and unpayable costs can't be paid; a filter wider than the text lets a
 /// payment through that the card never authorized. Transmutation Font
-/// ("Sacrifice three artifact tokens with different names") is the live case:
-/// the rider vanished and ANY three artifact tokens paid.
+/// ("Sacrifice three artifact tokens with different names") was the live case
+/// — the rider vanished and ANY three artifact tokens paid — until its rider
+/// became a set constraint (`split_sacrifice_set_constraint`).
 ///
 /// Declining makes the caller emit `AbilityCost::Unimplemented`, which
 /// `game::costs` turns into a payment failure, so the ability cannot be
@@ -2859,6 +2869,32 @@ fn parse_fractional_sacrifice_cost(rest: &str) -> Option<SacrificeCost> {
         filter,
         SacrificeRequirement::Quantity { count },
     ))
+}
+
+/// CR 601.2h + CR 602.2b: split a trailing whole-set relation ("three artifact
+/// tokens with different names") off a counted sacrifice's object phrase. The
+/// relation is checked against the chosen set as the cost is paid, so it never
+/// joins the per-permanent filter.
+fn split_sacrifice_set_constraint(filter_text: &str) -> (String, Option<ChooseFromZoneConstraint>) {
+    let lower = filter_text.to_lowercase();
+    let parsed = (
+        take_until::<_, _, OracleError<'_>>(" with different "),
+        preceded(
+            tag(" "),
+            super::oracle_effect::parse_distinct_qualities_budget,
+        ),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower.as_str());
+    match parsed {
+        Ok((_, (head, constraint, _, _)))
+            if lower.len() == filter_text.len() && filter_text.is_char_boundary(head.len()) =>
+        {
+            (filter_text[..head.len()].to_string(), Some(constraint))
+        }
+        _ => (filter_text.to_string(), None),
+    }
 }
 
 fn parse_sacrifice_cost_filter(filter_text: &str) -> Option<TargetFilter> {
@@ -3923,8 +3959,8 @@ mod tests {
     ///
     /// A cost has nowhere to put a remainder: a MODIFIER left behind is a
     /// restriction that silently vanishes from the filter, widening the set of
-    /// permanents that can pay it (CR 601.2h via CR 602.2b). Transmutation Font
-    /// ("Sacrifice three artifact tokens with different names") is the live case.
+    /// permanents that can pay it (CR 601.2h via CR 602.2b). "Sacrifice three
+    /// artifact tokens with the same artist" is the pinned case.
     ///
     /// The FOLD's own remainder is a separate source and keeps its pre-existing
     /// treatment — fall back to the unfolded left conjunct, which is strictly
@@ -3942,21 +3978,49 @@ mod tests {
     ///     (Dusk Mangler, Kaervek's Spite).
     ///
     /// Revert-failing: drop the `sacrifice_filter_lost_a_restriction` call and
-    /// Transmutation Font's case folds back to a bare `Typed{[Artifact], [Token]}`
-    /// that admits three of ANY artifact token regardless of name. Drop either
-    /// exemption and the matching case below becomes `Unimplemented`.
+    /// the unread "with the same artist" rider folds back to a bare
+    /// `Typed{[Artifact], [Token]}` that admits three of ANY artifact token.
+    /// Drop either exemption and the matching case below becomes
+    /// `Unimplemented`.
     #[test]
     fn sacrifice_cost_declines_only_a_lost_filter_restriction() {
-        // Transmutation Font — the rider modifies a filter the grammar DID build,
-        // and it has no filter home, so the cost declines.
-        let font_text = "Sacrifice three artifact tokens with different names";
-        let font = parse_oracle_cost(font_text);
-        let AbilityCost::Unimplemented { description } = &font else {
-            panic!("an unreadable rider must stay an honest Unimplemented, got {font:?}");
+        // The rider modifies a filter the grammar DID build, and it has no
+        // filter home, so the cost declines.
+        let rider_text = "Sacrifice three artifact tokens with the same artist";
+        let rider = parse_oracle_cost(rider_text);
+        let AbilityCost::Unimplemented { description } = &rider else {
+            panic!("an unreadable rider must stay an honest Unimplemented, got {rider:?}");
         };
         assert_eq!(
-            description, font_text,
+            description, rider_text,
             "the decline must carry the cost's own text"
+        );
+
+        // CR 601.2h + CR 602.2b: Transmutation Font's "with different names" is
+        // not lost — it relates the sacrificed tokens to one another, so it is
+        // kept as a constraint on the chosen set.
+        let font = parse_oracle_cost("Sacrifice three artifact tokens with different names");
+        let AbilityCost::Sacrifice(SacrificeCost {
+            target: font_t,
+            requirement: font_requirement,
+            constraint: Some(font_constraint),
+        }) = &font
+        else {
+            panic!("expected a constrained Sacrifice cost, got {font:?}");
+        };
+        assert_eq!(font_requirement.fixed_count(), Some(3));
+        assert!(
+            matches!(font_t, TargetFilter::Typed(tf)
+                if tf.type_filters == vec![TypeFilter::Artifact]
+                    && tf.properties == vec![FilterProp::Token]),
+            "{font_t:?}"
+        );
+        assert_eq!(
+            **font_constraint,
+            ChooseFromZoneConstraint::SharesQualities {
+                qualities: vec![crate::types::ability::SharedQuality::Name],
+                relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+            }
         );
 
         // Discriminator for the case above: the rider-FREE twin still parses, so
@@ -4003,6 +4067,7 @@ mod tests {
         let AbilityCost::Sacrifice(SacrificeCost {
             target,
             requirement,
+            constraint: None,
         }) = &baba
         else {
             panic!("expected a Sacrifice cost, got {baba:?}");

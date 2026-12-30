@@ -23,6 +23,7 @@ use crate::parser::oracle_ir::diagnostic::{
 };
 use crate::parser::oracle_util::{apply_bracket_mode, normalize_card_name_refs, BracketMode};
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::Designation;
 use crate::types::ability::LabelChoiceRecord;
 use crate::types::ability::LinkedExileSelector;
 use crate::types::ability::{
@@ -2903,6 +2904,10 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
             }
             .to_string();
         }
+        PlayerFilter::DesignationHolder { designation } => match designation {
+            Designation::Monarch => "the monarch",
+            Designation::Initiative => "the player who has the initiative",
+        },
         PlayerFilter::DieRollRankThisWay { relation, function } => {
             let who = match relation {
                 PlayerRelation::Controller => "you",
@@ -4264,6 +4269,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             enter_with_counters,
             second_keep,
             constraint,
+            selection,
             // The remaining fields are bound with leading underscores rather
             // than projected; the pattern is fully destructured (no `..`) so a
             // newly added parser field is a compile error, not a silent
@@ -4321,6 +4327,11 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             // byte-identical.
             if let Some(constraint) = constraint {
                 d.push(("constraint".into(), format!("{constraint:?}")));
+            }
+            // A random keep ("a random creature card from among them") is
+            // parser-alterable; the chosen default emits no row.
+            if selection.is_random() {
+                d.push(("selection".into(), "random".into()));
             }
             // The second from-among selection (Wakanda Forever!'s hand
             // keep, Choco's land keep) projects one row per active sub-field
@@ -6131,6 +6142,9 @@ fn fmt_trigger_condition(
         } => "has a boon".into(),
         TC::HasBoon { .. } => "that player has a boon".into(),
         TC::IsInitiative => "has the initiative".into(),
+        TC::AttackingDesignationHolder { designation } => {
+            format!("a player you're attacking holds the {designation:?}")
+        }
         TC::NoMonarch => "no monarch".into(),
         TC::WasStartingPlayer { .. } => "was the starting player".into(),
         TC::SpellCastWithVariantThisTurn { .. } => {
@@ -13282,6 +13296,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::IsDefendingPlayer { .. }
         | TriggerCondition::HasBoon { .. }
         | TriggerCondition::IsInitiative
+        | TriggerCondition::AttackingDesignationHolder { .. }
         | TriggerCondition::NoMonarch
         | TriggerCondition::WasStartingPlayer { .. }
         | TriggerCondition::SpellCastWithVariantThisTurn { .. }
@@ -14290,6 +14305,8 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
             ("OpponentAttackingEnchantedPlayer", Handled)
         }
         PlayerFilter::HighestSpeed => ("HighestSpeed", Handled),
+        // CR 725.1 + CR 726.1: `GameState::designation_holder`.
+        PlayerFilter::DesignationHolder { .. } => ("DesignationHolder", Handled),
         // CR 706.2: resolved by `players::has_die_roll_rank_this_way`.
         PlayerFilter::DieRollRankThisWay { .. } => ("DieRollRankThisWay", Handled),
         PlayerFilter::DealtDamageThisWay { .. } => ("DealtDamageThisWay", Handled),
@@ -22232,6 +22249,7 @@ mod tests {
                 enter_with_counters: counters,
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             })
         };
@@ -22347,6 +22365,7 @@ mod tests {
                 )],
                 second_keep: second,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             })
         };
@@ -22430,6 +22449,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            selection: Default::default(),
             conditional_enter_with_counters: Vec::new(),
         });
         // Reach-guard: the arm fired (a gutted arm fails here, not
@@ -22497,6 +22517,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: Some(second),
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             })
         };

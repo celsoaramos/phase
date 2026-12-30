@@ -16354,18 +16354,20 @@ fn apply_non_priority_pass_action(
                     }
                     // CR 702.167a/b: Craft materials exile across the
                     // battlefield/graveyard union.
-                    PayCostKind::ExileMaterials { materials } => {
-                        engine_casting::handle_exile_materials_for_cost(
-                            state,
-                            *player,
-                            materials.clone(),
-                            *pending_cast.clone(),
-                            (*min_count, *count),
-                            choices,
-                            &chosen,
-                            &mut events,
-                        )?
-                    }
+                    PayCostKind::ExileMaterials {
+                        materials,
+                        constraint,
+                    } => engine_casting::handle_exile_materials_for_cost(
+                        state,
+                        *player,
+                        materials.clone(),
+                        constraint.as_deref(),
+                        *pending_cast.clone(),
+                        (*min_count, *count),
+                        choices,
+                        &chosen,
+                        &mut events,
+                    )?,
                     // CR 117.1 + CR 601.2b + CR 608.2c: Aggregate-threshold "exile
                     // any number" cost (Baron Helmut Zemo's Boast); the handler
                     // validates the threshold, exiles, publishes the tracked set, and

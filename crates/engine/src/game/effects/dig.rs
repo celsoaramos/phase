@@ -1,9 +1,9 @@
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::types::ability::{
-    ChooseFromZoneConstraint, DigRestOrder, DigRestRemainder, DigSecondKeep, DigSource, Effect,
-    EffectError, EffectKind, ParentTargetMissingReason, QuantityExpr, ResolvedAbility,
-    TargetFilter,
+    CardSelectionMode, ChooseFromZoneConstraint, DigRestOrder, DigRestRemainder, DigSecondKeep,
+    DigSource, Effect, EffectError, EffectKind, ParentTargetMissingReason, QuantityExpr,
+    ResolvedAbility, TargetFilter,
 };
 use crate::types::counter::CounterType;
 use crate::types::events::GameEvent;
@@ -295,6 +295,49 @@ pub fn resolve(
     // form still goes through the choice path below. A pending second keep also
     // takes the choice path: the mass shortcut delivers one partition only, and
     // the prompt below clamps the unbounded first keep to a select-all.
+    // CR 608.2d + CR 701.20e: a random keep ("put a random creature card from
+    // among them onto the battlefield") is the game's pick, so nobody is
+    // prompted. The picked cards take the kept route and every other looked-at
+    // card the rest route: the same delivery as the mass form, over the picked
+    // set. The parser emits it only for a routed first keep.
+    let selection = match &ability.effect {
+        Effect::Dig { selection, .. } => *selection,
+        _ => CardSelectionMode::Chosen,
+    };
+    if selection.is_random() && second_keep.is_none() && rest_split_top.is_none() {
+        if let Some(dest) = kept_dest {
+            use rand::seq::IndexedRandom; // rand 0.9: `choose_multiple` on `[T]`.
+            let count = if raw_keep_num == u32::MAX as usize {
+                selectable_cards.len()
+            } else {
+                raw_keep_count
+            };
+            let picked: Vec<ObjectId> = selectable_cards
+                .choose_multiple(
+                    state
+                        .rng
+                        .draw(crate::types::game_state::RandomDraw::Outcome),
+                    count,
+                )
+                .copied()
+                .collect();
+            resolve_mass_put_all(
+                state,
+                ability,
+                &cards,
+                &picked,
+                dest,
+                rest_dest,
+                rest_remainder,
+                rest_order,
+                enter_tapped,
+                enters_attacking,
+                keep_counters,
+                events,
+            );
+            return Ok(());
+        }
+    }
     if raw_keep_num == u32::MAX as usize && !is_up_to && second_keep.is_none() {
         if let Some(dest) = kept_dest {
             resolve_mass_put_all(
@@ -1099,6 +1142,7 @@ pub(crate) mod constrained_dig_fixture {
             enter_with_counters: vec![],
             second_keep: None,
             constraint,
+            selection: Default::default(),
             conditional_enter_with_counters: Vec::new(),
         }
     }
@@ -1162,6 +1206,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             vec![],
@@ -1223,6 +1268,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             vec![],
@@ -1344,6 +1390,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             vec![crate::types::ability::TargetRef::Player(PlayerId(1))],
@@ -1405,6 +1452,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             vec![],
@@ -1466,6 +1514,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             vec![],
@@ -2254,6 +2303,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             vec![],
@@ -2338,6 +2388,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             vec![],
@@ -2660,6 +2711,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             vec![],
@@ -2724,6 +2776,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             vec![],

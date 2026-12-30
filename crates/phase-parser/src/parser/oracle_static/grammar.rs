@@ -2977,6 +2977,36 @@ pub(crate) fn parse_self_spell_target_cost_filter(lower: &str) -> Option<TargetF
     ])))
 }
 
+/// CR 115.1 + CR 601.2f: a player target named by a cost modifier's "that
+/// target <X>" clause — "you", "an opponent", optionally "or a/an <object>"
+/// (Monastery Siege: "Spells your opponents cast that target you or a
+/// permanent you control cost {2} more to cast"). The article of the first
+/// alternative may already be stripped by the caller.
+fn parse_cost_modifier_player_target(target_text: &str) -> Option<TargetFilter> {
+    type VE<'a> = OracleError<'a>;
+    let (rest, player) = alt((
+        value(TargetFilter::Controller, tag::<_, _, VE>("you")),
+        value(
+            TargetFilter::Opponent,
+            preceded(opt(tag("an ")), tag("opponent")),
+        ),
+    ))
+    .parse(target_text)
+    .ok()?;
+    if rest.is_empty() {
+        return Some(player);
+    }
+    let (object_text, _) = (tag::<_, _, VE>(" or "), opt(nom_primitives::parse_article))
+        .parse(rest)
+        .ok()?;
+    let (object, remainder) = parse_type_phrase_folding(object_text.trim_start());
+    (remainder.trim().is_empty() && !matches!(object, TargetFilter::Any)).then(|| {
+        TargetFilter::Or {
+            filters: vec![player, object],
+        }
+    })
+}
+
 pub(crate) fn parse_cost_modifier_target_filter(lower: &str) -> Option<TargetFilter> {
     type VE<'a> = OracleError<'a>;
 
@@ -3017,14 +3047,16 @@ pub(crate) fn parse_cost_modifier_target_filter(lower: &str) -> Option<TargetFil
     let target_filter = if self_target.is_ok() {
         Some(TargetFilter::SelfRef)
     } else {
-        parse_commander_subject_filter(target_text).or_else(|| {
-            let (filter, remainder) = parse_type_phrase_folding(target_text);
-            if remainder.trim().is_empty() && !matches!(filter, TargetFilter::Any) {
-                Some(filter)
-            } else {
-                None
-            }
-        })
+        parse_commander_subject_filter(target_text)
+            .or_else(|| parse_cost_modifier_player_target(target_text))
+            .or_else(|| {
+                let (filter, remainder) = parse_type_phrase_folding(target_text);
+                if remainder.trim().is_empty() && !matches!(filter, TargetFilter::Any) {
+                    Some(filter)
+                } else {
+                    None
+                }
+            })
     }?;
 
     Some(TargetFilter::Typed(TypedFilter::card().properties(vec![

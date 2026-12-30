@@ -7078,6 +7078,10 @@ fn collect_matching_players(
                             relation,
                         )
                     }
+                    // CR 725.1 + CR 726.1: the current holder of the designation.
+                    PlayerFilter::DesignationHolder { designation } => {
+                        state.designation_holder(designation) == Some(p.id)
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players
@@ -7579,6 +7583,10 @@ fn collect_each_player_damage<'a>(
                             ability.controller,
                             *relation,
                         )
+                    }
+                    // CR 725.1 + CR 726.1: the current holder of the designation.
+                    PlayerFilter::DesignationHolder { designation } => {
+                        state.designation_holder(*designation) == Some(p.id)
                     }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state

@@ -4235,6 +4235,7 @@ pub(crate) fn single_choice_payment(cost: &AbilityCost) -> Option<SingleChoicePa
         AbilityCost::Sacrifice(SacrificeCost {
             target,
             requirement,
+            constraint: _,
         }) if requirement.fixed_count() == Some(1) => {
             Some(SingleChoicePayment::SacrificeOne { target })
         }
@@ -5348,6 +5349,7 @@ mod tests {
             AbilityCost::ExileMaterials { .. } => AbilityCost::ExileMaterials {
                 materials: TargetFilter::Any,
                 count: CostObjectCount::default(),
+                constraint: None,
             },
             AbilityCost::CollectEvidence { .. } => AbilityCost::CollectEvidence { amount: 1 },
             AbilityCost::ExileWithAggregate { .. } => AbilityCost::ExileWithAggregate {
@@ -5475,6 +5477,7 @@ mod tests {
             AbilityCost::ExileMaterials {
                 materials: TargetFilter::Any,
                 count: CostObjectCount::default(),
+                constraint: None,
             },
             AbilityCost::CollectEvidence { amount: 0 },
             AbilityCost::ExileWithAggregate {

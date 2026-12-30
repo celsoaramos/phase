@@ -54173,6 +54173,140 @@ fn suppression_ray_counter_keeps_parent_target_behind_its_choice() {
     assert_eq!(targets, vec![TargetFilter::ParentTarget]);
 }
 
+/// CR 508.5 + CR 205.2a: "exile up to one card of each card type from
+/// defending player's graveyard" (Grime Gorger) is one distinct-types choice
+/// over the cards the defending player owns.
+#[test]
+fn exile_up_to_one_card_of_each_card_type_from_defending_graveyard() {
+    let def = parse_effect_chain(
+        "Exile up to one card of each card type from defending player's graveyard.",
+        AbilityKind::Spell,
+    );
+    let Effect::ChooseFromZone {
+        zone,
+        zone_owner,
+        filter,
+        constraint,
+        up_to,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected ChooseFromZone, got {:?}", def.effect);
+    };
+    assert_eq!(*zone, Zone::Graveyard);
+    assert_eq!(*zone_owner, ZoneOwner::AllOwners);
+    assert!(*up_to);
+    assert!(matches!(
+        constraint,
+        Some(ChooseFromZoneConstraint::DistinctCardTypes { .. })
+    ));
+    assert!(
+        format!("{filter:?}").contains("DefendingPlayer"),
+        "{filter:?}"
+    );
+    let sub = def.sub_ability.as_ref().expect("the chosen cards move");
+    assert!(matches!(
+        &*sub.effect,
+        Effect::ChangeZone {
+            destination: Zone::Exile,
+            ..
+        }
+    ));
+}
+
+/// CR 701.20a + CR 608.2c: "Put an artifact card revealed this way into your
+/// hand and the rest into your graveyard" (Glint Raker) keeps one artifact of
+/// the revealed pile and mills the rest — for a fixed or an event-sized reveal.
+#[test]
+fn revealed_this_way_keep_fuses_into_the_reveal() {
+    for text in [
+        "Reveal the top three cards of your library. Put an artifact card revealed this way into your hand and the rest into your graveyard.",
+        "You may reveal that many cards from the top of your library. Put an artifact card revealed this way into your hand and the rest into your graveyard.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::Dig {
+            keep_count,
+            filter,
+            destination,
+            rest_destination,
+            reveal,
+            ..
+        } = &*def.effect
+        else {
+            panic!("{text}: expected Dig, got {:?}", def.effect);
+        };
+        assert_eq!(*keep_count, Some(1), "{text}");
+        assert!(*reveal);
+        assert_eq!(*destination, Some(Zone::Hand));
+        assert_eq!(*rest_destination, Some(Zone::Graveyard), "{text}");
+        assert!(
+            matches!(filter, TargetFilter::Typed(t) if t.type_filters.contains(&TypeFilter::Artifact)),
+            "{filter:?}"
+        );
+        assert!(def.sub_ability.is_none(), "{text}: {:?}", def.sub_ability);
+    }
+}
+
+/// CR 701.20a + CR 608.2c: "until you reveal a number of Zombie creature cards
+/// equal to the number of Zombies sacrificed this way" (Empty the Laboratory)
+/// counts the sacrificed set, not one card.
+#[test]
+fn reveal_until_a_number_of_cards_equal_to_quantity() {
+    let def = parse_effect_chain(
+        "Sacrifice X Zombies, then reveal cards from the top of your library until you reveal a number of Zombie creature cards equal to the number of Zombies sacrificed this way. Put those cards onto the battlefield and the rest on the bottom of your library in a random order.",
+        AbilityKind::Spell,
+    );
+    let reveal = def
+        .sub_ability
+        .as_ref()
+        .expect("reveal-until follows the sacrifice");
+    let Effect::RevealUntil {
+        filter,
+        count,
+        kept_destination,
+        ..
+    } = &*reveal.effect
+    else {
+        panic!("expected RevealUntil, got {:?}", reveal.effect);
+    };
+    assert!(
+        matches!(count, QuantityExpr::Ref { .. }),
+        "count must read the sacrificed set, got {count:?}"
+    );
+    assert!(
+        matches!(filter, TargetFilter::Typed(t)
+            if t.type_filters.contains(&TypeFilter::Creature)
+                && t.type_filters.contains(&TypeFilter::Subtype("Zombie".to_string()))),
+        "{filter:?}"
+    );
+    assert_eq!(*kept_destination, Zone::Battlefield);
+}
+
+/// CR 115.1 + CR 601.2c: "with different controllers" (Cloud's Limit Break) is
+/// the same target-set relation as "controlled by different players".
+#[test]
+fn any_number_of_targets_with_different_controllers_sets_target_constraints() {
+    let def = parse_effect_chain(
+        "Destroy any number of target tapped creatures with different controllers.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        def.target_constraints,
+        vec![TargetSelectionConstraint::ObjectControllers {
+            relation: SharedQualityRelation::DoesNotShare
+        }]
+    );
+    let Effect::Destroy { target, .. } = &*def.effect else {
+        panic!("expected Destroy, got {:?}", def.effect);
+    };
+    assert!(
+        matches!(target, TargetFilter::Typed(t)
+            if t.type_filters.contains(&TypeFilter::Creature)
+                && t.properties.contains(&FilterProp::Tapped)),
+        "{target:?}"
+    );
+}
+
 #[test]
 fn choose_two_target_creatures_controlled_by_different_players_sets_target_constraints() {
     let def = parse_effect_chain(
@@ -55754,7 +55888,9 @@ fn reveal_until_trepanation_blade_does_not_fold_across_intervening_instruction()
 ///
 /// Because an intervening instruction ("This creature becomes a copy...") sits between
 /// the reveal and the pile placement, "Then that player puts..." must NOT fold into
-/// RevealUntil's destination (CR 608.2c).
+/// RevealUntil's destination (CR 608.2c): the reveal leaves every card in the
+/// library for the copy, and the whole pile then goes to the bottom at random
+/// (CR 401.4).
 #[test]
 fn reveal_until_nascent_metamorph_does_not_fold_across_intervening_instruction() {
     let parsed = crate::parser::oracle::parse_oracle_text(
@@ -55768,12 +55904,109 @@ fn reveal_until_nascent_metamorph_does_not_fold_across_intervening_instruction()
     let trigger = &parsed.triggers[0];
     let exec = trigger.execute.as_ref().expect("trigger execute");
     let Effect::RevealUntil {
-        kept_destination, ..
+        kept_destination,
+        matched_disposition,
+        ..
     } = &*exec.effect
     else {
         panic!("expected RevealUntil, got {:?}", exec.effect);
     };
-    assert_eq!(*kept_destination, Zone::Hand);
+    assert_eq!(*kept_destination, Zone::Library);
+    assert_eq!(*matched_disposition, RevealUntilDisposition::RevealOnly);
+    let copy = exec.sub_ability.as_deref().expect("copy instruction");
+    assert!(matches!(&*copy.effect, Effect::BecomeCopy { .. }));
+    let pile = copy.sub_ability.as_deref().expect("pile placement");
+    let Effect::ChangeZoneAll {
+        destination,
+        target,
+        library_position,
+        random_order,
+        ..
+    } = &*pile.effect
+    else {
+        panic!("expected ChangeZoneAll, got {:?}", pile.effect);
+    };
+    assert_eq!(*destination, Zone::Library);
+    assert_eq!(*target, TargetFilter::LastRevealed);
+    assert_eq!(
+        *library_position,
+        Some(crate::types::ability::LibraryPosition::Bottom)
+    );
+    assert!(*random_order);
+}
+
+/// CR 701.20a + CR 601.2a + CR 401.4: "You may cast that card without paying
+/// its mana cost. Put all revealed cards not cast this way on the bottom of
+/// your library in a random order." (Plargg, Dean of Chaos; Neera, Wild
+/// Mage). The reveal leaves the hit in the library for the cast; the
+/// remainder is the revealed cards still there.
+#[test]
+fn reveal_until_then_cast_bottoms_revealed_cards_not_cast() {
+    for prefix in ["", "Then "] {
+        let text = format!(
+            "Reveal cards from the top of your library until you reveal a nonland card. You may cast that card without paying its mana cost. {prefix}put all revealed cards not cast this way on the bottom of your library in a random order."
+        );
+        let def = parse_effect_chain(&text, AbilityKind::Spell);
+        let Effect::RevealUntil {
+            matched_disposition,
+            kept_destination,
+            ..
+        } = &*def.effect
+        else {
+            panic!("expected RevealUntil, got {:?}", def.effect);
+        };
+        assert_eq!(*matched_disposition, RevealUntilDisposition::RevealOnly);
+        assert_eq!(*kept_destination, Zone::Library);
+        let cast = def.sub_ability.as_deref().expect("cast");
+        assert!(matches!(
+            &*cast.effect,
+            Effect::CastFromZone {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ));
+        let pile = cast.sub_ability.as_deref().expect("pile placement");
+        let Effect::ChangeZoneAll {
+            origin,
+            destination,
+            target,
+            random_order,
+            ..
+        } = &*pile.effect
+        else {
+            panic!("expected ChangeZoneAll, got {:?}", pile.effect);
+        };
+        assert_eq!(*origin, Some(Zone::Library));
+        assert_eq!(*destination, Zone::Library);
+        assert_eq!(*target, TargetFilter::LastRevealed);
+        assert!(*random_order);
+    }
+}
+
+/// CR 608.2c + CR 109.5 + CR 701.9a: "deals 5 damage to each opponent who
+/// discarded their hand this way" (Snort) narrows the recipients to the
+/// opponents who performed the discard during this resolution.
+#[test]
+fn damage_each_opponent_who_discarded_their_hand_this_way() {
+    let def = parse_effect_chain(
+        "Each player may discard their hand and draw five cards. Then Snort deals 5 damage to each opponent who discarded their hand this way.",
+        AbilityKind::Spell,
+    );
+    let mut node = Some(&def);
+    let mut found = None;
+    while let Some(current) = node {
+        if let Effect::DamageEachPlayer { player_filter, .. } = &*current.effect {
+            found = Some(player_filter.clone());
+        }
+        node = current.sub_ability.as_deref();
+    }
+    assert_eq!(
+        found,
+        Some(PlayerFilter::PerformedActionThisWay {
+            relation: crate::types::ability::PlayerRelation::Opponent,
+            action: crate::types::event_kinds::PlayerActionKind::Discard,
+        })
+    );
 }
 
 /// CR 608.2c / CR 701.20a: Thought Dissector — "{X}, {T}: Target opponent reveals
@@ -71924,6 +72157,25 @@ fn attach_just_moved_armored_skyhunter_dig_with_zone_changed_this_way() {
         },
         other => panic!("expected ZoneChangedThisWay condition on Attach, got {other:?}"),
     }
+    // CR 401.4 + CR 608.2c: the attach moves only the kept permanent, so the
+    // trailing "put the rest of those cards on the bottom … in a random order"
+    // is the Dig's own remainder, not a one-card placement after the attach.
+    match &*def.effect {
+        Effect::Dig {
+            rest_destination,
+            rest_order,
+            ..
+        } => {
+            assert_eq!(*rest_destination, Some(Zone::Library));
+            assert_eq!(*rest_order, DigRestOrder::Random);
+        }
+        other => panic!("expected outer Dig, got {other:?}"),
+    }
+    assert!(
+        attach.sub_ability.is_none(),
+        "no trailing placement after the attach, got {:?}",
+        attach.sub_ability
+    );
 }
 
 /// The Invincible Iron Man (issue #4796): "you may put an artifact card from
@@ -83248,10 +83500,9 @@ fn possessive_search_zone_lists_remain_unimplemented() {
             "Reap Intellect",
             "Target opponent reveals their hand. You choose up to X nonland cards from it and exile them. For each card exiled this way, search that player's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles.",
         ),
-        (
-            "Pick the Brain",
-            "Target opponent reveals their hand. You choose a nonland card from it and exile that card.\nDelirium — If there are four or more card types among cards in your graveyard, search that player's graveyard, hand, and library for any number of cards with the same name as the exiled card, exile those cards, then that player shuffles.",
-        ),
+        // Fork: Pick the Brain left this list — "the same name as the exiled
+        // card" names the card its first sentence exiled, so the interactive
+        // multi-zone search reads it (`pick_the_brain_search_reads_the_exiled_cards_name`).
         (
             "Kotose, the Silent Spider",
             "When Kotose enters, exile target card other than a basic land card from an opponent's graveyard. Search that player's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles. For as long as you control Kotose, you may play one of the exiled cards, and you may spend mana as though it were mana of any color to cast it.",
@@ -84744,6 +84995,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
@@ -85293,10 +85545,25 @@ fn anaphor_color_cards_are_unchanged_by_the_printed_qualifier_arm() {
         );
     }
 
-    for (name, parsed) in [
-        ("Sudden Demise", &sudden_demise),
-        ("Dromar, the Banisher", &dromar),
-    ] {
+    // Sudden Demise's "each creature of the chosen color" IS read: the damage
+    // population is limited to the colour its own "Choose a color." named
+    // (CR 105.4 + CR 608.2c), with no clause left unimplemented.
+    {
+        let nodes = all_card_defs(&sudden_demise);
+        assert!(
+            nodes
+                .iter()
+                .any(|d| effect_filter_has_chosen_color(&d.effect)),
+            "Sudden Demise: the damage is limited to the chosen colour"
+        );
+        assert_eq!(
+            nodes.iter().filter(|d| is_unimplemented_def(d)).count(),
+            0,
+            "Sudden Demise: no clause may lower to Unimplemented"
+        );
+    }
+
+    for (name, parsed) in [("Dromar, the Banisher", &dromar)] {
         let nodes = all_card_defs(parsed);
         // POSITIVE REACH-GUARD: the card's own `Choose a color.` is present on
         // whichever surface carries it, so the negatives below are not vacuous
@@ -129705,6 +129972,241 @@ fn whenever_drawn_this_way_is_a_reflexive_watcher_installed_first() {
         );
     };
     assert_eq!(*expiry, WheneverEventExpiry::EndOfTurn);
+}
+
+/// CR 115.7 + CR 707.10c: Chef's Kiss — "Copy it, then reselect the targets at
+/// random for the spell and the copy" reselects both at random, and "The new
+/// targets can't be you or a permanent you control" excludes the copy effect's
+/// controller and their permanents from every reselected target.
+#[test]
+fn chefs_kiss_reselects_the_spell_and_copy_targets_at_random() {
+    use crate::types::ability::{CopyRetargetPermission, RandomReselectScope};
+    let def = parse_effect_chain(
+        "Gain control of target spell that targets only a single permanent or player. Copy it, \
+         then reselect the targets at random for the spell and the copy. The new targets can't \
+         be you or a permanent you control.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::GainControl { .. }),
+        "{def:#?}"
+    );
+    let copy = def.sub_ability.as_deref().expect("the copy");
+    let Effect::CopySpell {
+        target, retarget, ..
+    } = &*copy.effect
+    else {
+        panic!("expected CopySpell, got {:?}", copy.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTarget);
+    let CopyRetargetPermission::ReselectAtRandom {
+        scope: RandomReselectScope::SpellAndCopy,
+        new_target: Some(TargetFilter::Not { filter }),
+    } = retarget
+    else {
+        panic!("expected a random reselection of both, got {retarget:?}");
+    };
+    let TargetFilter::Or { filters } = filter.as_ref() else {
+        panic!("expected you or your permanents, got {filter:?}");
+    };
+    assert_eq!(filters[0], TargetFilter::Controller);
+    assert!(
+        matches!(&filters[1], TargetFilter::Typed(tf)
+            if tf.type_filters == vec![TypeFilter::Permanent]
+                && tf.controller == Some(ControllerRef::You)),
+        "{:?}",
+        filters[1]
+    );
+    assert!(
+        copy.sub_ability.is_none(),
+        "nothing is left unparsed: {copy:#?}"
+    );
+
+    // Reach-guard: a copy with no reselection keeps its original targets.
+    let plain = parse_effect_chain("Copy target spell.", AbilityKind::Spell);
+    assert!(matches!(
+        &*plain.effect,
+        Effect::CopySpell {
+            retarget: CopyRetargetPermission::KeepOriginalTargets,
+            ..
+        }
+    ));
+}
+
+/// CR 705.2 + CR 608.2c: Mana Clash — the damage goes to each player whose
+/// coin came up tails, and the round repeats while any coin of the round came
+/// up tails.
+#[test]
+fn mana_clash_damages_tails_players_and_repeats_until_both_heads() {
+    use crate::types::ability::{CoinFlipResult, PlayerRelation, RepeatContinuation};
+    use crate::types::event_kinds::PlayerActionKind;
+    let def = parse_effect_chain(
+        "You and target opponent each flip a coin. Mana Clash deals 1 damage to each player \
+         whose coin comes up tails. Repeat this process until both players' coins come up heads \
+         on the same flip.",
+        AbilityKind::Spell,
+    );
+    let tails = PlayerFilter::PerformedActionThisWay {
+        relation: PlayerRelation::All,
+        action: PlayerActionKind::FlippedCoin {
+            result: CoinFlipResult::Lost,
+        },
+    };
+    let mut node = Some(&def);
+    let mut damage = None;
+    while let Some(ability) = node {
+        assert!(
+            !matches!(&*ability.effect, Effect::Unimplemented { .. }),
+            "{def:#?}"
+        );
+        if let Effect::DamageEachPlayer { player_filter, .. } = &*ability.effect {
+            damage = Some(player_filter.clone());
+        }
+        node = ability.sub_ability.as_deref();
+    }
+    assert_eq!(
+        damage,
+        Some(tails.clone()),
+        "only the tails players are hit"
+    );
+    let Some(RepeatContinuation::WhileCondition {
+        condition,
+        max_iterations: None,
+    }) = &def.repeat_until
+    else {
+        panic!("expected a repeat while a tails came up: {def:#?}");
+    };
+    assert!(
+        matches!(condition.as_ref(), AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref { qty: QuantityRef::PlayerCount { filter } },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        } if *filter == tails),
+        "{condition:?}"
+    );
+}
+
+/// CR 701.23a + CR 201.2a: Pick the Brain — "search that player's graveyard,
+/// hand, and library for any number of cards with the same name as the exiled
+/// card, exile those cards" names the exiled card's name, so the interactive
+/// multi-zone search reads it even through a player possessive.
+#[test]
+fn pick_the_brain_search_reads_the_exiled_cards_name() {
+    let def = parse_effect_chain(
+        "Search that player's graveyard, hand, and library for any number of cards with the \
+         same name as the exiled card, exile those cards, then that player shuffles.",
+        AbilityKind::Spell,
+    );
+    let Effect::SearchLibrary {
+        source_zones,
+        filter: TargetFilter::Typed(filter),
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected the multi-zone search: {def:#?}");
+    };
+    assert_eq!(
+        source_zones,
+        &vec![Zone::Graveyard, Zone::Hand, Zone::Library]
+    );
+    assert!(filter
+        .properties
+        .contains(&crate::types::ability::FilterProp::SameNameAsParentTarget));
+    // Reach-guard: a player possessive "with that name" (a chosen card name,
+    // Lost Legacy) still declines the object-relative recognizer.
+    assert!(super::imperative::try_parse_multi_zone_same_name_exile(
+        "search target player's graveyard, hand, and library for any number of cards with that \
+         name and exile them"
+    )
+    .is_none());
+}
+
+/// CR 120.3 + CR 608.2c: Spiteful Repossession — the relative clause narrows
+/// the recipients and "the difference" is read per recipient.
+#[test]
+fn damage_each_opponent_who_controls_more_lands_equal_to_the_difference() {
+    let def = parse_effect_chain(
+        "Spiteful Repossession deals damage to each opponent who controls more lands than you \
+         equal to the difference. Then create a number of Treasure tokens equal to the damage \
+         dealt this way.",
+        AbilityKind::Spell,
+    );
+    let Effect::DamageEachPlayer {
+        amount,
+        player_filter,
+        ..
+    } = &*def.effect
+    else {
+        panic!("{def:?}");
+    };
+    assert!(
+        matches!(
+            player_filter,
+            PlayerFilter::ControlsCount {
+                comparator: Comparator::GT,
+                ..
+            }
+        ),
+        "{player_filter:?}"
+    );
+    assert!(
+        matches!(amount, QuantityExpr::Difference { .. }),
+        "{amount:?}"
+    );
+}
+
+/// CR 120.3 + CR 102.1: a fixed amount keeps the relative clause too — "each
+/// opponent who controls more lands than you" is not every opponent.
+#[test]
+fn fixed_damage_to_each_opponent_keeps_the_relative_clause() {
+    let def = parse_effect_chain(
+        "This spell deals 2 damage to each opponent who controls more lands than you.",
+        AbilityKind::Spell,
+    );
+    let Effect::DamageEachPlayer { player_filter, .. } = &*def.effect else {
+        panic!("{def:?}");
+    };
+    assert!(
+        matches!(player_filter, PlayerFilter::ControlsCount { .. }),
+        "{player_filter:?}"
+    );
+}
+
+/// CR 701.20a + CR 201.2a + CR 608.2c: Retraced Image — "a card in your hand"
+/// is the controller's hand reveal, and the trailing same-name rider gates the
+/// put on the revealed card.
+#[test]
+fn reveal_a_card_in_your_hand_then_put_it_if_same_name_as_a_permanent() {
+    let def = parse_effect_chain(
+        "Reveal a card in your hand, then put that card onto the battlefield if it has the \
+         same name as a permanent.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::RevealHand {
+                target: TargetFilter::Controller,
+                card_filter: TargetFilter::Any,
+                ..
+            }
+        ),
+        "{:?}",
+        def.effect
+    );
+    let sub = def.sub_ability.as_deref().expect("put clause");
+    assert!(matches!(&*sub.effect, Effect::ChangeZone { .. }), "{sub:?}");
+    assert!(
+        matches!(
+            sub.condition,
+            Some(AbilityCondition::RevealedHasCardType {
+                subtype_filter: Some(_),
+                ..
+            })
+        ),
+        "{:?}",
+        sub.condition
+    );
 }
 
 /// CR 120.6: "remove all damage [marked] on/from <object>" is the one-shot
