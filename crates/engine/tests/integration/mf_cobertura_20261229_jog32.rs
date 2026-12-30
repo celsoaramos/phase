@@ -970,6 +970,144 @@ fn yunas_decision_takes_a_land_alone_or_nothing() {
 }
 
 // ---------------------------------------------------------------------------
+// Gyrus, Waker of Corpses
+// ---------------------------------------------------------------------------
+
+const GYRUS: &str = "Gyrus enters with a number of +1/+1 counters on it equal to the amount of mana spent to cast it.\n\
+Whenever Gyrus attacks, you may exile target creature card with lesser power from your graveyard. If you do, create a token that's a copy of that card and that's tapped and attacking. Exile the token at end of combat.";
+
+/// Gyrus (0/0 with three +1/+1 counters) attacks P1; the graveyard holds a
+/// 1-power, a 2-power, a 3-power and a 5-power creature card. Returns the runner, the
+/// offered targets and the ids by name, stopped after combat.
+fn attack_with_gyrus(
+    pick: Option<&str>,
+) -> (GameRunner, Vec<TargetRef>, HashMap<&'static str, ObjectId>) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::counter::CounterType;
+    let mut sc = GameScenario::new_n_player(3, 101);
+    sc.at_phase(Phase::PreCombatMain);
+    let mut ids = HashMap::new();
+    let gyrus = sc
+        .add_creature_from_oracle(P0, "Gyrus, Waker of Corpses", 0, 0, GYRUS)
+        .id();
+    sc.with_counter(gyrus, CounterType::Plus1Plus1, 3);
+    ids.insert("gyrus", gyrus);
+    ids.insert(
+        "small",
+        sc.add_creature_to_graveyard(P0, "Pequeno", 2, 2).id(),
+    );
+    // A second lesser card, so the target choice is a real prompt (CR 115.1)
+    // rather than the single legal target the engine picks by itself.
+    ids.insert(
+        "tiny",
+        sc.add_creature_to_graveyard(P0, "Mínimo", 1, 1).id(),
+    );
+    ids.insert(
+        "equal",
+        sc.add_creature_to_graveyard(P0, "Igual", 3, 3).id(),
+    );
+    ids.insert("big", sc.add_creature_to_graveyard(P0, "Grande", 5, 5).id());
+    ids.insert(
+        "theirs",
+        sc.add_creature_to_graveyard(P1, "Alheio", 1, 1).id(),
+    );
+    let mut runner = sc.build();
+    let mut offered = Vec::new();
+    for _ in 0..80 {
+        let state = runner.state();
+        if state.phase == Phase::PostCombatMain {
+            break;
+        }
+        match state.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => act(
+                &mut runner,
+                GameAction::DeclareAttackers {
+                    attacks: vec![(gyrus, AttackTarget::Player(P1))],
+                    bands: Vec::new(),
+                },
+            ),
+            WaitingFor::DeclareBlockers { .. } => act(
+                &mut runner,
+                GameAction::DeclareBlockers {
+                    assignments: Vec::new(),
+                },
+            ),
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                offered = target_slots[0].legal_targets.clone();
+                // CR 603.3d: the target is chosen as the trigger is put on the
+                // stack; the "may" is decided only as it resolves.
+                let target = ids[pick.unwrap_or("small")];
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(target)],
+                    },
+                );
+            }
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalEffect {
+                    accept: pick.is_some(),
+                },
+            ),
+            // CR 508.4: the token enters attacking; its controller picks the
+            // player it attacks — the one Gyrus attacks.
+            WaitingFor::EntryAttackTargetChoice { .. } => act(
+                &mut runner,
+                GameAction::ChooseEntryAttackTarget {
+                    target: AttackTarget::Player(P1),
+                },
+            ),
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    (runner, offered, ids)
+}
+
+/// CR 208.1 + CR 707.2 + CR 508.4: Gyrus may exile only a creature card from
+/// your graveyard with power less than its own; the copy token enters tapped
+/// and attacking, deals its combat damage, and is exiled at end of combat.
+#[test]
+fn gyrus_reanimates_a_lesser_creature_card_as_an_attacking_copy() {
+    let (runner, offered, ids) = attack_with_gyrus(Some("small"));
+    let mut offered_sorted = offered.clone();
+    offered_sorted.sort_by_key(|target| format!("{target:?}"));
+    let mut expected = vec![
+        TargetRef::Object(ids["small"]),
+        TargetRef::Object(ids["tiny"]),
+    ];
+    expected.sort_by_key(|target| format!("{target:?}"));
+    assert_eq!(
+        offered_sorted, expected,
+        "only the 2- and 1-power cards are lesser than Gyrus's 3 power, and only yours"
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&ids["small"]].zone, Zone::Exile);
+    assert_eq!(
+        [0, 1, 2].map(|seat| state.players[seat].life),
+        [20, 15, 20],
+        "Gyrus 3 + the 2-power copy"
+    );
+    assert!(
+        state
+            .battlefield
+            .iter()
+            .all(|id| state.objects[id].name != "Pequeno"),
+        "the token is exiled at end of combat"
+    );
+}
+
+/// Control: declining the "may" exiles nothing and makes no token.
+#[test]
+fn gyrus_declined_leaves_the_graveyard_alone() {
+    let (runner, _, ids) = attack_with_gyrus(None);
+    let state = runner.state();
+    assert_eq!(state.objects[&ids["small"]].zone, Zone::Graveyard);
+    assert_eq!([0, 1, 2].map(|seat| state.players[seat].life), [20, 17, 20]);
+}
+
+// ---------------------------------------------------------------------------
 // Blaster Hulk
 // ---------------------------------------------------------------------------
 
