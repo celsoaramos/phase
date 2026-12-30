@@ -36095,6 +36095,7 @@ enum ActivationStructuralEligibility {
     WrongActivator,
     NinjutsuFamily,
     WrongZone(Zone),
+    PhasedOut,
 }
 
 /// CR 113.6b: True when an activation-restriction condition states `zone` as a
@@ -36131,6 +36132,11 @@ fn activation_structural_eligibility(
     let Some(obj) = state.objects.get(&source_id) else {
         return ActivationStructuralEligibility::WrongActivator;
     };
+    // CR 702.26b: a phased-out permanent is treated as though it does not exist,
+    // so none of its activated abilities can be activated.
+    if obj.is_phased_out_permanent() {
+        return ActivationStructuralEligibility::PhasedOut;
+    }
 
     // CR 602.2 + CR 108.4a: use controller_or_owner so off-zone cards and
     // command-zone emblems retain their respective activation authorities.
@@ -38026,6 +38032,11 @@ fn activate_with_cost_carrier(
                 "Object is not in the correct zone (expected {:?})",
                 required_zone
             )));
+        }
+        ActivationStructuralEligibility::PhasedOut => {
+            return Err(EngineError::InvalidAction(
+                "A phased-out permanent's abilities can't be activated (CR 702.26b)".to_string(),
+            ));
         }
     }
 

@@ -22011,7 +22011,14 @@ fn try_parse_event(
         {
             return Some(unknown_trigger_definition(full_lower));
         }
-        def.valid_target = parse_becomes_blocked_by_filter(after_compound);
+        // CR 509.3b + CR 509.3d: "a creature with deathtouch blocks or becomes blocked by
+        // this creature" (Mirror Shield) names the trigger's own creature as the other half
+        // of the pair, so the subject alone never fires it.
+        def.valid_target = all_consuming(tag::<_, _, OracleError<'_>>(" by ~"))
+            .parse(after_compound.trim_end())
+            .is_ok()
+            .then_some(TargetFilter::SelfRef)
+            .or_else(|| parse_becomes_blocked_by_filter(after_compound));
         return Some((TriggerMode::BlocksOrBecomesBlocked, def));
     }
 

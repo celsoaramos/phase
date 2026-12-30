@@ -61,6 +61,7 @@ use super::oracle_util::{
     parse_ordinal, rewrite_quantity_expr_rounding, strip_after, strip_reminder_text, TextPair,
 };
 use crate::types::ability::filter_contains_filter_prop;
+use crate::types::ability::ObjectScope;
 use crate::types::ability::TargetChoiceTiming;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{AbilityCondition, SiblingCondition, ThisWayCause};
@@ -10201,6 +10202,9 @@ fn parse_creature_die_exile_replacement(
                 record.prepend(super::oracle_ir::history_provenance::InstructionStep::SubAbility);
             }
             history.extend(lowered.history);
+            if names_replacing_permanent(anaphor.continuation.lower) {
+                rebind_counters_to_replacing_permanent(&mut lowered.value);
+            }
             exile_self = exile_self.sub_ability(lowered.value);
         }
         exile_self
@@ -10238,6 +10242,41 @@ fn parse_creature_die_exile_replacement(
         value: def,
         history,
     })
+}
+
+/// Whether a die-exile rider puts its counters "on ~": on the permanent whose text does the
+/// replacing, rather than "on it" (the creature that would have died).
+fn names_replacing_permanent(rider: &str) -> bool {
+    nom_primitives::scan_contains(rider, "on ~")
+        || nom_primitives::scan_contains(rider, "on this creature")
+}
+
+/// CR 614.6 + CR 608.2h: "put a number of +1/+1 counters equal to that creature's power on
+/// this creature" (Ravenous Slime). In a replacement's continuation `SelfRef` is the object
+/// whose event was replaced, so the replacing permanent is named as the granting object, and
+/// "that creature" is the replaced object the continuation carries as its target.
+fn rebind_counters_to_replacing_permanent(rider: &mut AbilityDefinition) {
+    if let Effect::PutCounter { target, count, .. } = rider.effect.as_mut() {
+        if matches!(target, TargetFilter::SelfRef) {
+            *target = TargetFilter::GrantingObject { bound: None };
+            if let QuantityExpr::Ref {
+                qty:
+                    QuantityRef::Power { scope, .. }
+                    | QuantityRef::Toughness { scope }
+                    | QuantityRef::ObjectManaValue { scope },
+            } = count
+            {
+                if matches!(
+                    scope,
+                    ObjectScope::CostPaidObject
+                        | ObjectScope::Demonstrative
+                        | ObjectScope::Anaphoric
+                ) {
+                    *scope = ObjectScope::Target;
+                }
+            }
+        }
+    }
 }
 
 /// CR 614.1a + CR 614.1d + CR 614.12: "If a [filter] would enter and it wasn't
