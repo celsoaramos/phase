@@ -5350,6 +5350,22 @@ pub enum Duration {
     /// [`Self::WhileHostOnBattlefield`]; that is
     /// [`Self::WhileControllingHost`]'s extra leg.
     UntilHostLeavesPlay,
+    /// CR 610.3 + CR 611.2a: "until <object> leaves the battlefield" where the
+    /// object is not the source — "Exile target creature or enchantment you
+    /// don't control until target enchantment you control leaves the
+    /// battlefield" (Calix, Destiny's Hand). `object` names it (a declared
+    /// target slot of the resolving ability, `ParentTargetSlot`); the resolver
+    /// binds `host` to that object as the instruction is carried out, and the
+    /// moved object returns when the host leaves the battlefield. CR 610.3a:
+    /// when the host is already gone by then, the object doesn't move.
+    ///
+    /// [`Self::UntilHostLeavesPlay`] is the source-hosted form; it stays a unit
+    /// variant because the source needs no binding.
+    UntilObjectLeavesPlay {
+        object: Box<TargetFilter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<ObjectId>,
+    },
     /// CR 611.2b + CR 702.26f: "for as long as ~ remains on the battlefield"
     /// (Intet, the Dreamer; The Day of the Doctor; Sower of Temptation;
     /// Tishana's Tidebinder's countered-this-way rider) — the PRESENCE-bound
@@ -5448,6 +5464,9 @@ impl Duration {
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilEvent { .. }
             | Self::Permanent => None,
+            // CR 610.3a: the host is a declared target, not the source; the
+            // resolver finds it gone itself (`change_zone`'s host binding).
+            Self::UntilObjectLeavesPlay { .. } => None,
         }
     }
 
@@ -5475,6 +5494,7 @@ impl Duration {
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
             | Self::UntilEvent { .. }
+            | Self::UntilObjectLeavesPlay { .. }
             | Self::Permanent => {}
         }
     }
@@ -5503,6 +5523,7 @@ impl Duration {
             | Self::UntilEndOfGrantedTurn { .. }
             | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilEvent { .. }
+            | Self::UntilObjectLeavesPlay { .. }
             | Self::Permanent => None,
         }
     }
@@ -5541,6 +5562,10 @@ impl Duration {
             | Self::UntilOpponentBecomesMonarch
             | Self::UntilEvent { .. }
             | Self::Permanent => false,
+            // The host is another object, not the source: the source leaving
+            // ends nothing. Its own host's exit returns the object through the
+            // exile link bound to that host.
+            Self::UntilObjectLeavesPlay { .. } => false,
         }
     }
 
@@ -5567,6 +5592,7 @@ impl Duration {
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
             | Self::UntilEvent { .. }
+            | Self::UntilObjectLeavesPlay { .. }
             | Self::Permanent => false,
         }
     }
@@ -53000,6 +53026,7 @@ pub fn expiry_from_duration(duration: Option<&Duration>) -> ReplacementDurationE
         Some(Duration::ForAsLongAs { .. })
         | Some(Duration::UntilSourceExilesAnotherCard)
         | Some(Duration::UntilOpponentBecomesMonarch)
+        | Some(Duration::UntilObjectLeavesPlay { .. })
         | Some(Duration::Permanent) => ReplacementDurationExpiry::Unsupported,
         // CR 611.2a: the event deadline is ended by the spell-cast expiry in
         // `casting_costs`, which ends transient continuous effects only; no
@@ -59846,6 +59873,14 @@ mod tests {
                 player: PlayerScope::Controller,
             },
             Duration::UntilHostLeavesPlay,
+            Duration::UntilObjectLeavesPlay {
+                object: Box::new(TargetFilter::ParentTargetSlot { index: 1 }),
+                host: None,
+            },
+            Duration::UntilObjectLeavesPlay {
+                object: Box::new(TargetFilter::ParentTargetSlot { index: 1 }),
+                host: Some(ObjectId(7)),
+            },
             Duration::UntilSourceExilesAnotherCard,
             Duration::UntilOpponentBecomesMonarch,
             Duration::Permanent,

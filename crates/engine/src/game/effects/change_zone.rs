@@ -1293,6 +1293,39 @@ pub(crate) fn until_event_already_occurred(
         })
 }
 
+/// The host of an "until <object> leaves the battlefield" duration, as the
+/// zone change is carried out.
+enum UntilObjectHost {
+    /// The instruction's duration names no other object.
+    NotHosted,
+    /// The duration bound to the object it names.
+    Bound(Box<ResolvedAbility>),
+    /// CR 610.3a: the named object is no longer on the battlefield.
+    Gone,
+}
+
+/// CR 610.3 + CR 610.3a: bind `Duration::UntilObjectLeavesPlay`'s host to the
+/// battlefield object it names (a declared target of the resolving ability), so
+/// the exile link the delivery records returns the moved object when THAT
+/// object leaves.
+fn until_object_leaves_host(state: &GameState, ability: &ResolvedAbility) -> UntilObjectHost {
+    let Some(Duration::UntilObjectLeavesPlay { object, host: None }) = &ability.duration else {
+        return UntilObjectHost::NotHosted;
+    };
+    let Some(host) = crate::game::targeting::resolved_object_ids_for_filter(state, ability, object)
+        .into_iter()
+        .find(|id| state.battlefield.contains(id))
+    else {
+        return UntilObjectHost::Gone;
+    };
+    let mut bound = Box::new(ability.clone());
+    bound.duration = Some(Duration::UntilObjectLeavesPlay {
+        object: object.clone(),
+        host: Some(host),
+    });
+    UntilObjectHost::Bound(bound)
+}
+
 /// CR 400.7 + CR 603.2: the zone a move expects its object to be in — the
 /// effect's origin, or for an event referent the zone the trigger event put it
 /// in.
@@ -1980,6 +2013,28 @@ pub(super) fn resolve_with_arrivals(
             return Ok(completed_result(0));
         }
     }
+
+    // CR 610.3 + CR 610.3a: an "until <object> leaves the battlefield" host is
+    // bound to the object it names before anything moves. When that object is
+    // already gone (an illegal target, or off the battlefield), the specified
+    // event has occurred and the object doesn't move.
+    let host_bound_ability;
+    let ability = match until_object_leaves_host(state, ability) {
+        UntilObjectHost::NotHosted => ability,
+        UntilObjectHost::Bound(bound) => {
+            host_bound_ability = bound;
+            &*host_bound_ability
+        }
+        UntilObjectHost::Gone => {
+            state.last_effect_count = Some(0);
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::from(&ability.effect),
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(completed_result(0));
+        }
+    };
 
     // CR 610.3a / CR 610.3b: If the specified event occurred after this ability
     // was put onto the stack (activated) or triggered (triggered) but before its

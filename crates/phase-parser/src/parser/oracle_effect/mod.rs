@@ -8907,6 +8907,7 @@ fn cast_this_way_rider_duration(duration: Duration) -> Option<Duration> {
         | Duration::UntilSourceExilesAnotherCard
         | Duration::UntilOpponentBecomesMonarch
         | Duration::UntilEvent { .. }
+        | Duration::UntilObjectLeavesPlay { .. }
         | Duration::Permanent => None,
     }
 }
@@ -16069,6 +16070,67 @@ fn distinct_card_types_clause_boxed(text: &str) -> Option<Box<ParsedEffectClause
     try_parse_distinct_card_types_from_revealed(TextPair::new(text, &lower)).map(Box::new)
 }
 
+/// CR 610.3 + CR 611.2a: "until target <object> leaves the battlefield" — the
+/// duration's host is a declared target of the ability, not its source.
+fn parse_until_target_leaves_battlefield(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (after_until, _) = tag("until ").parse(input)?;
+    peek(tag("target ")).parse(after_until)?;
+    let (host, after_host) = parse_target(after_until);
+    if matches!(host, TargetFilter::Any) {
+        return Err(oracle_err(after_until));
+    }
+    let (remainder, _) = (tag(" leaves the battlefield"), opt(tag(".")), eof).parse(after_host)?;
+    Ok((remainder, host))
+}
+
+/// CR 610.3 + CR 611.2a + CR 601.2c: "Exile target creature or enchantment you
+/// don't control until target enchantment you control leaves the battlefield"
+/// (Calix, Destiny's Hand). Both objects are targets, announced in the order
+/// written: the moved object is the head instruction's own slot, the host a
+/// `TargetOnly` slot right after it that the duration reads back as its
+/// `ParentTargetSlot` (resolved from the chain root). The moved object returns
+/// when that host leaves the battlefield.
+fn try_parse_until_target_leaves_clause(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.trim().to_lowercase();
+    let (offset, host, _) = nom_primitives::scan_at_word_boundaries_with_offset(
+        &lower,
+        parse_until_target_leaves_battlefield,
+    )?;
+    let head = text.trim().get(..offset)?.trim_end();
+    if head.is_empty() {
+        return None;
+    }
+    let DeclaredSlotRegistry::Known(earlier_slots) = &ctx.chain_declared_slots else {
+        return None;
+    };
+    let host_slot = earlier_slots.len() + 1;
+    let mut clause = parse_effect_clause(head, ctx);
+    let moves_one_target = matches!(
+        &clause.effect,
+        Effect::ChangeZone { target, .. } if !target.is_context_ref()
+            && !matches!(target, TargetFilter::Any)
+    );
+    if !moves_one_target
+        || clause.multi_target.is_some()
+        || clause.duration.is_some()
+        || clause.sub_ability.is_some()
+    {
+        return None;
+    }
+    clause.duration = Some(Duration::UntilObjectLeavesPlay {
+        object: Box::new(TargetFilter::ParentTargetSlot { index: host_slot }),
+        host: None,
+    });
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::TargetOnly { target: host },
+    )));
+    Some(clause)
+}
+
 fn parse_effect_clause_with_damage_context_inner(
     text: &str,
     ctx: &mut ParseContext,
@@ -16128,6 +16190,12 @@ fn parse_effect_clause_with_damage_context_inner(
         {
             return clause;
         }
+    }
+    // CR 610.3 + CR 611.2a: "<move> until target <object> leaves the battlefield"
+    // owns its duration (a declared target hosts it), so it must run before the
+    // clause shell peels the trailing text.
+    if let Some(clause) = try_parse_until_target_leaves_clause(text, ctx) {
+        return clause;
     }
     // CR 611.2a + CR 611.2c + CR 701.26a + CR 508.1f: "Until your next turn, those
     // creatures can't become tapped unless they're being declared as attackers."

@@ -2346,6 +2346,7 @@ fn legacy_duration(x: &Duration) -> bool {
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
         | Duration::UntilNextStepOf { .. } => false,
+        Duration::UntilObjectLeavesPlay { object, .. } => legacy_target_filter(object),
     }
 }
 
@@ -5418,6 +5419,8 @@ fn rw_duration(x: &Duration) -> RwProfile {
         | Duration::UntilEndOfNextTurnOf { player, .. }
         | Duration::UntilNextStepOf { player, .. } => rw_player_scope(player),
         Duration::ForAsLongAs { condition } => rw_static_condition(condition),
+        // CR 610.3: the host is read through its target slot.
+        Duration::UntilObjectLeavesPlay { object, .. } => rw_target_filter(object),
     }
 }
 

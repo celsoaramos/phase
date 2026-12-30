@@ -6637,6 +6637,10 @@ fn scan_duration(x: &Duration, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_static_condition(condition, mode));
             acc
         }
+        // CR 610.3: the host is read through its target slot.
+        Duration::UntilObjectLeavesPlay { object, .. } => {
+            scan_target_filter(object, FilterReadContext::SnapshotOrEvent, mode)
+        }
         Duration::Permanent => Axes::NONE,
     }
 }

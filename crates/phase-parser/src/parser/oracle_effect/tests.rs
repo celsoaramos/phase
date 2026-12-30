@@ -130291,3 +130291,58 @@ fn put_all_but_n_on_the_bottom_reorders_the_looked_at_cards() {
         }
     ));
 }
+
+/// CR 610.3 + CR 611.2a + CR 601.2c: "until target <object> leaves the
+/// battlefield" announces its host as a second target, right after the moved
+/// object's own slot, and the duration reads that slot back; a source-hosted
+/// "until ~ leaves the battlefield" keeps `UntilHostLeavesPlay`.
+#[test]
+fn exile_until_target_object_leaves_names_a_second_target_as_its_host() {
+    const ORACLE: &str = "+1: Look at the top four cards of your library. You may reveal an enchantment card from among them and put that card into your hand. Put the rest on the bottom of your library in a random order.\n−3: Exile target creature or enchantment you don't control until target enchantment you control leaves the battlefield.\n−7: Return all enchantment cards from your graveyard to the battlefield.";
+    let parsed = parse_named_face(ORACLE, "Calix, Destiny's Hand", &["Planeswalker"]);
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let minus_three = parsed
+        .abilities
+        .iter()
+        .find(|ability| {
+            matches!(
+                ability.effect.as_ref(),
+                Effect::ChangeZone {
+                    destination: Zone::Exile,
+                    ..
+                }
+            )
+        })
+        .expect("the −3 exiles");
+    assert_eq!(
+        minus_three.duration,
+        Some(Duration::UntilObjectLeavesPlay {
+            object: Box::new(TargetFilter::ParentTargetSlot { index: 1 }),
+            host: None,
+        })
+    );
+    let host = minus_three.sub_ability.as_deref().expect("the host slot");
+    let Effect::TargetOnly {
+        target: TargetFilter::Typed(host_filter),
+    } = host.effect.as_ref()
+    else {
+        panic!("the host is a declared target: {:?}", host.effect);
+    };
+    assert_eq!(host_filter.controller, Some(ControllerRef::You));
+
+    let control = parse_named_face(
+        "When ~ enters, exile target creature an opponent controls until ~ leaves the battlefield.",
+        "Banisher Priest",
+        &["Creature"],
+    );
+    let etb = control.triggers[0]
+        .execute
+        .as_deref()
+        .expect("enters trigger");
+    assert_eq!(etb.duration, Some(Duration::UntilHostLeavesPlay));
+    assert!(etb.sub_ability.is_none());
+}

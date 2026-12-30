@@ -12507,7 +12507,8 @@ fn duration_outlives_declined_gate(duration: &Duration) -> bool {
         | Duration::ForAsLongAs { condition: _ }
         | Duration::UntilSourceExilesAnotherCard
         | Duration::UntilOpponentBecomesMonarch
-        | Duration::UntilEvent { .. } => false,
+        | Duration::UntilEvent { .. }
+        | Duration::UntilObjectLeavesPlay { .. } => false,
     }
 }
 
@@ -14273,6 +14274,8 @@ fn duration_reads_filter_population(
             static_condition_reads_filter_population(condition, leaf)
         }
         Duration::UntilEvent { event } => trigger_matchers_read_filter_population(event, leaf),
+        // The host is named by the object filter.
+        Duration::UntilObjectLeavesPlay { object, .. } => leaf(object),
         Duration::UntilEndOfTurn
         | Duration::UntilEndOfCombat
         | Duration::UntilNextTurnOf { .. }
