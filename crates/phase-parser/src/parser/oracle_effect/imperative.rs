@@ -3574,6 +3574,17 @@ pub(super) fn parse_targeted_action_ast(
         } else {
             rest
         };
+        // CR 107.1 + CR 608.2d: an exact count in front of an untargeted noun
+        // ("return two creature cards at random from your graveyard to the
+        // battlefield", Moldgraf Monstrosity) is how many cards the
+        // instruction moves; the noun phrase stays for the target grammar.
+        let (rest, return_multi_target) = match return_multi_target {
+            Some(spec) => (rest, Some(spec)),
+            None => match parse_untargeted_count_prefix(rest, &rest.to_ascii_lowercase()) {
+                Some((count, after_count)) => (after_count, Some(MultiTargetSpec::exact(count))),
+                None => (rest, None),
+            },
+        };
         let rest_lower = &lower[lower.len() - rest.len()..];
         let (trailing_target_text, trailing_dest, trailing_dest_remainder) =
             super::strip_return_destination_ext_with_remainder(rest);
@@ -16460,6 +16471,35 @@ fn parse_exile_count_prefix<'a>(text: &'a str, lower: &str) -> Option<(QuantityE
         let (input, _) = space1.parse(input)?;
         let (input, _) = peek(alt((tag("cards"), tag("card")))).parse(input)?;
         Ok((input, quantity))
+    })
+}
+
+/// CR 107.1 + CR 608.2d: the exact count in front of an untargeted noun
+/// phrase — "defending player exiles two permanents they control", "return two
+/// creature cards at random from your graveyard". Two or more only: a singular
+/// "a permanent" is the plain single instruction, "two target …" belongs to the
+/// target grammar, "two cards" to the card-count arms and "two of them" to the
+/// chosen-subset readers.
+pub(super) fn parse_untargeted_count_prefix<'a>(
+    text: &'a str,
+    lower: &str,
+) -> Option<(QuantityExpr, &'a str)> {
+    nom_on_lower(text, lower, |input| {
+        let (input, number) = verify(nom_primitives::parse_number, |n| *n >= 2).parse(input)?;
+        let (input, _) = space1.parse(input)?;
+        let (input, _) = not(alt((
+            tag("target"),
+            tag("other target"),
+            tag("card"),
+            tag("of "),
+        )))
+        .parse(input)?;
+        Ok((
+            input,
+            QuantityExpr::Fixed {
+                value: number as i32,
+            },
+        ))
     })
 }
 

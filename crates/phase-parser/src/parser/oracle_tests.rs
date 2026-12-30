@@ -8784,6 +8784,49 @@ fn you_manifest_the_top_card_of_that_players_library() {
     );
 }
 
+/// CR 107.1 + CR 608.2d: an exact count in front of an untargeted return noun
+/// is how many cards move — at random to the battlefield (Moldgraf Monstrosity)
+/// or chosen to the hand.
+#[test]
+fn return_an_exact_number_of_untargeted_cards() {
+    let r = parse(
+        "When this creature dies, exile it, then return two creature cards at random from your graveyard to the battlefield.",
+        "Moldgraf Monstrosity",
+        &[],
+        &["Creature"],
+        &["Insect"],
+    );
+    let execute = r.triggers[0].execute.as_deref().expect("the dies trigger");
+    let back = find_in_chain(execute, &|effect| {
+        matches!(
+            effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        )
+    })
+    .expect("the return");
+    assert_eq!(
+        back.multi_target,
+        Some(MultiTargetSpec::exact(QuantityExpr::Fixed { value: 2 }))
+    );
+    assert_eq!(
+        back.target_selection_mode,
+        crate::types::ability::TargetSelectionMode::Random
+    );
+
+    let def = parse_effect_chain(
+        "Return two creature cards from your graveyard to your hand.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        def.multi_target,
+        Some(MultiTargetSpec::exact(QuantityExpr::Fixed { value: 2 })),
+        "{def:?}"
+    );
+}
+
 /// CR 608.2d + CR 701.20a: "You choose from it a nonland card with mana value 3
 /// or less and a card with mana value 4 or greater" after a whole-hand reveal
 /// is one choice among the revealed cards, each chosen card filling a

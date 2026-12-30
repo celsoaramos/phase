@@ -1294,3 +1294,44 @@ fn cast_from_anywhere(runner: &mut GameRunner, spell: ObjectId, targets: Vec<Tar
         act(runner, GameAction::SelectTargets { targets });
     }
 }
+
+// ---------------------------------------------------------------------------
+// Moldgraf Monstrosity
+// ---------------------------------------------------------------------------
+
+const MOLDGRAF_MONSTROSITY: &str = "Trample\n\
+When this creature dies, exile it, then return two creature cards at random from your graveyard to the battlefield.";
+
+/// CR 603.10a + CR 701.13a: when it dies the Monstrosity is exiled, then exactly
+/// two of the three creature cards in its owner's graveyard return (chosen at
+/// random); a noncreature card and another player's creature card never do.
+#[test]
+fn moldgraf_monstrosity_returns_two_random_creature_cards() {
+    let mut sc = GameScenario::new_n_player(3, 171);
+    sc.at_phase(Phase::PreCombatMain);
+    let monstrosity = sc
+        .add_creature_from_oracle(P0, "Moldgraf Monstrosity", 8, 8, MOLDGRAF_MONSTROSITY)
+        .id();
+    let dead: Vec<ObjectId> = ["Morto A", "Morto B", "Morto C"]
+        .iter()
+        .map(|name| sc.add_creature_to_graveyard(P0, name, 2, 2).id())
+        .collect();
+    let land = sc.add_land_to_graveyard(P0, "Forest").id();
+    let theirs = sc.add_creature_to_graveyard(P1, "De P1", 2, 2).id();
+    let ruin = sc
+        .add_spell_to_hand_from_oracle(P0, "Ruina", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    cast_from_anywhere(&mut runner, ruin, vec![TargetRef::Object(monstrosity)]);
+    drive_turns(&mut runner, &[], |state| state.stack.is_empty());
+    let state = runner.state();
+    assert_eq!(state.objects[&monstrosity].zone, Zone::Exile);
+    let returned = dead
+        .iter()
+        .filter(|id| state.objects[id].zone == Zone::Battlefield)
+        .count();
+    assert_eq!(returned, 2, "exactly two of the three");
+    assert_eq!(state.objects[&land].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&theirs].zone, Zone::Graveyard);
+}

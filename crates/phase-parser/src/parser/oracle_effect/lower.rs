@@ -13408,13 +13408,13 @@ pub(super) fn strip_any_number_quantifier(text: &str) -> (String, Option<MultiTa
         return (text.to_string(), None);
     }
 
-    let quantity_head = if (
+    let is_return = (
         opt(tag::<_, _, OracleError<'_>>("you ")),
         tag::<_, _, OracleError<'_>>("return "),
     )
         .parse(lower.as_str())
-        .is_ok()
-    {
+        .is_ok();
+    let quantity_head = if is_return {
         strip_leading_return_destination_ext(after_verb_tp.original).0
     } else {
         after_verb_tp.original
@@ -13425,6 +13425,19 @@ pub(super) fn strip_any_number_quantifier(text: &str) -> (String, Option<MultiTa
         text.trim_end().len() - quantity_head.len()
     };
     let (rest, spec) = strip_leading_quantifier(quantity_head);
+    // CR 107.1 + CR 608.2d: an exact count in front of an untargeted noun is
+    // how many cards the return moves ("return two creature cards at random
+    // from your graveyard to the battlefield" — Moldgraf Monstrosity).
+    let (rest, spec) = match spec {
+        None if is_return => match super::imperative::parse_untargeted_count_prefix(
+            quantity_head,
+            &quantity_head.to_lowercase(),
+        ) {
+            Some((count, after_count)) => (after_count, Some(MultiTargetSpec::exact(count))),
+            None => (rest, None),
+        },
+        spec => (rest, spec),
+    };
     match spec {
         Some(spec) => (format!("{}{rest}", &text[..prefix_len]), Some(spec)),
         None => (text.to_string(), None),

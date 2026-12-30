@@ -2332,6 +2332,28 @@ pub(super) fn resolve_with_arrivals(
             return Ok(completed_result(0));
         }
 
+        // CR 608.2d: several cards "at random" ("return two creature cards at
+        // random from your graveyard" — Moldgraf Monstrosity) are selected by
+        // the game as the effect is applied, each equally likely; they then
+        // move together as the instruction's objects.
+        if matches!(ability.target_selection_mode, TargetSelectionMode::Random)
+            && !choice_up_to
+            && choice_count > 1
+        {
+            let mut pool = eligible.clone();
+            let mut picked = Vec::with_capacity(choice_count);
+            while picked.len() < choice_count && !pool.is_empty() {
+                let index = state
+                    .rng
+                    .draw(RandomDraw::Outcome)
+                    .random_range(0..pool.len());
+                picked.push(pool.swap_remove(index));
+            }
+            let mut chosen = ability.clone();
+            chosen.targets = picked.into_iter().map(TargetRef::Object).collect();
+            return resolve_with_arrivals(state, &chosen, events, arrivals, parked_group);
+        }
+
         if matches!(ability.target_selection_mode, TargetSelectionMode::Random)
             && !choice_up_to
             && choice_count == 1
