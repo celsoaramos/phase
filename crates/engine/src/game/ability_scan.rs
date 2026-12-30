@@ -897,7 +897,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                         acc = acc.or(scan_target_filter(filter, target_ctx, mode));
                     }
                 }
-                EachDamageRecipient::EachController => {}
+                EachDamageRecipient::EachController | EachDamageRecipient::EachSelf => {}
             }
             acc
         }

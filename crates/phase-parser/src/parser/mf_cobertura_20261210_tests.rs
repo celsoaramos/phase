@@ -8493,3 +8493,61 @@ fn each_player_chooses_then_destroy_the_rest_spares_the_chosen() {
         .iter()
         .any(|prop| matches!(prop, FilterProp::Not { .. })));
 }
+
+/// CR 120.1 + CR 120.3e: "Each creature deals damage to itself equal to its
+/// power." Every creature is the source of its own damage and its own recipient.
+#[test]
+fn each_creature_deals_damage_to_itself_equal_to_its_power() {
+    use crate::types::ability::{EachDamageRecipient, ObjectScope, QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "Each creature deals damage to itself equal to its power.",
+        "Wave of Reckoning",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let Effect::EachSourceDealsDamage {
+        sources,
+        amount,
+        recipient,
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("{:?}", parsed.abilities[0].effect);
+    };
+    assert!(matches!(sources, TargetFilter::Typed(_)), "{sources:?}");
+    assert_eq!(*recipient, EachDamageRecipient::EachSelf);
+    assert!(
+        matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::BatchSource,
+                    ..
+                }
+            }
+        ),
+        "{amount:?}"
+    );
+    // The Akroan War's chapter III restricts the sources to tapped creatures.
+    let saga = parse(
+        "Each tapped creature deals damage to itself equal to its power.",
+        "The Akroan War",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let Effect::EachSourceDealsDamage {
+        sources: TargetFilter::Typed(tapped),
+        recipient: EachDamageRecipient::EachSelf,
+        ..
+    } = &*saga.abilities[0].effect
+    else {
+        panic!("{:?}", saga.abilities[0].effect);
+    };
+    assert!(
+        tapped
+            .properties
+            .contains(&crate::types::ability::FilterProp::Tapped),
+        "{tapped:?}"
+    );
+}

@@ -11250,11 +11250,15 @@ pub(super) fn try_parse_each_source_deals_damage(
         }
     };
 
+    // CR 120.1 + CR 120.3e: "deals damage to itself equal to <quantity>" /
+    // "deals N damage to itself" — each source is its own recipient.
+    let self_recipient_amount = parse_damage_to_itself_amount(&predicate_lower, ctx);
     // Delegate the predicate to the shared damage parser so the amount and the
     // recipient anaphora (`ParentTarget`, `TriggeringSource`, `Any`) resolve
     // identically to the `DealDamage` the misparse produced — no re-implementation.
-    let (mut amount, target, damage_source) =
-        match super::lower::try_parse_damage(&predicate_lower, predicate, ctx)? {
+    let (mut amount, target, damage_source) = match self_recipient_amount.clone() {
+        Some(amount) => (amount, TargetFilter::SelfRef, None),
+        None => match super::lower::try_parse_damage(&predicate_lower, predicate, ctx)? {
             Effect::DealDamage {
                 amount,
                 target,
@@ -11262,7 +11266,8 @@ pub(super) fn try_parse_each_source_deals_damage(
                 ..
             } => (amount, target, damage_source),
             _ => return None,
-        };
+        },
+    };
     // The source set comes from the filter, never a `Target` damage source.
     if damage_source.is_some() {
         return None;
@@ -11287,6 +11292,8 @@ pub(super) fn try_parse_each_source_deals_damage(
     // recipient is the shared announced/context target produced above.
     let recipient = if let Some(source_filters) = pairwise_filters {
         EachDamageRecipient::OtherBatchSource { source_filters }
+    } else if self_recipient_amount.is_some() {
+        EachDamageRecipient::EachSelf
     } else if recipient_phrase.is_some_and(is_its_controller_recipient) {
         EachDamageRecipient::EachController
     } else {
@@ -11298,6 +11305,35 @@ pub(super) fn try_parse_each_source_deals_damage(
         amount,
         recipient,
     }))
+}
+
+/// CR 120.1 + CR 120.3e: the amount of a damage predicate whose recipient is the
+/// source itself — "deals damage to itself equal to its power" (Wave of
+/// Reckoning) or "deals N damage to itself". `None` for any other recipient.
+fn parse_damage_to_itself_amount(
+    predicate_lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<QuantityExpr> {
+    let (after_verb, _) = alt((tag::<_, _, OracleError<'_>>("deals "), tag("deal ")))
+        .parse(predicate_lower)
+        .ok()?;
+    if let Ok((quantity, _)) =
+        tag::<_, _, OracleError<'_>>("damage to itself equal to ").parse(after_verb)
+    {
+        return crate::parser::oracle_util::parse_equal_to_count(quantity, ctx);
+    }
+    let (_, (count, _)) = all_consuming(terminated(
+        (
+            nom_primitives::parse_number,
+            tag::<_, _, OracleError<'_>>(" damage to itself"),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(after_verb)
+    .ok()?;
+    Some(QuantityExpr::Fixed {
+        value: i32::try_from(count).ok()?,
+    })
 }
 
 /// Return the recipient phrase of a "deals N damage to <recipient>" predicate —

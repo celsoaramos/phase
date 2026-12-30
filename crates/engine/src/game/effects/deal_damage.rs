@@ -8007,7 +8007,9 @@ fn resolve_each_source_deals_damage_portions(
                 .then_some(*id)
             })
             .collect(),
-        EachDamageRecipient::Shared(_) | EachDamageRecipient::EachController => {
+        EachDamageRecipient::Shared(_)
+        | EachDamageRecipient::EachController
+        | EachDamageRecipient::EachSelf => {
             let resolved_sources =
                 crate::game::effects::resolved_object_filter(state, ability, sources);
             let filter_ctx = filter::FilterContext::from_ability(ability);
@@ -8029,9 +8031,9 @@ fn resolve_each_source_deals_damage_portions(
         EachDamageRecipient::Shared(filter) => {
             resolve_effect_recipients(state, ability, filter, false)
         }
-        EachDamageRecipient::EachController | EachDamageRecipient::OtherBatchSource { .. } => {
-            Vec::new()
-        }
+        EachDamageRecipient::EachController
+        | EachDamageRecipient::EachSelf
+        | EachDamageRecipient::OtherBatchSource { .. } => Vec::new(),
     };
 
     // Build every (source, context, recipient, amount) entry up front, before any
@@ -8078,6 +8080,10 @@ fn resolve_each_source_deals_damage_portions(
                     .map(|obj| obj.controller)
                     .unwrap_or(ctx.controller);
                 entries.push((source_id, ctx, TargetRef::Player(controller), amt));
+            }
+            // CR 120.1 + CR 120.3e: each source is also its own recipient.
+            EachDamageRecipient::EachSelf => {
+                entries.push((source_id, ctx, TargetRef::Object(source_id), amt));
             }
             // CR 120.1 + CR 608.2c: the relation exists only for an exact
             // two-object batch. With zero/one surviving choices there is no

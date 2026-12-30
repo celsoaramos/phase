@@ -46519,3 +46519,27 @@ fn divine_reckoning_keeps_one_creature_per_player() {
     assert_eq!(alive(&theirs), 1);
     assert_eq!(alive(&thirds), 1);
 }
+
+const WAVE_OF_RECKONING: &str = "Each creature deals damage to itself equal to its power.";
+
+/// CR 120.3: every creature is dealt damage equal to its own power.
+#[test]
+fn wave_of_reckoning_each_creature_hits_itself() {
+    let mut s = GameScenario::new_n_player(2, 28);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Wave of Reckoning", false)
+        .with_mana_cost(free())
+        .from_oracle_text(WAVE_OF_RECKONING)
+        .id();
+    let strong = s.add_vanilla(P0, 4, 3);
+    let wall = s.add_vanilla(P1, 0, 4);
+    let even = s.add_vanilla(P1, 2, 2);
+    let mut runner = s.build();
+    runner.cast(spell).resolve();
+    resolve_stack(&mut runner);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(strong), Zone::Graveyard);
+    assert_eq!(zone(even), Zone::Graveyard);
+    assert_eq!(zone(wall), Zone::Battlefield);
+}
