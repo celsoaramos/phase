@@ -520,3 +520,83 @@ fn calix_minus_seven_returns_only_your_enchantment_cards() {
     assert_eq!(state.objects[&grave_bear].zone, Zone::Graveyard);
     assert_eq!(state.objects[&rival_rune].zone, Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// Sinister Waltz
+// ---------------------------------------------------------------------------
+
+const SINISTER_WALTZ: &str = "Choose three target creature cards in your graveyard. Return two of them at random to the battlefield and put the other on the bottom of your library.";
+
+/// CR 115.1 + CR 608.2d + CR 110.2a: Sinister Waltz targets three creature
+/// cards in its caster's graveyard; two of them, chosen at random, return to
+/// the battlefield under the caster's control and the third goes to the
+/// bottom of the library. Another player's creature card and a noncreature
+/// card are not legal targets.
+#[test]
+fn sinister_waltz_returns_two_of_three_at_random_and_bottoms_the_other() {
+    let mut sc = GameScenario::new_n_player(3, 4120);
+    sc.at_phase(Phase::PreCombatMain);
+    let corpses: Vec<ObjectId> = (0..3)
+        .map(|i| {
+            sc.add_creature_to_graveyard(P0, &format!("Waltz Corpse {i}"), 2, 2)
+                .id()
+        })
+        .collect();
+    let rival_corpse = sc.add_creature_to_graveyard(P1, "Rival Corpse", 2, 2).id();
+    let land = sc.add_land_to_graveyard(P0, "Buried Land").id();
+    sc.with_library_top(P0, &["Library Top"]);
+    let waltz = sc
+        .add_spell_to_hand_from_oracle(P0, "Sinister Waltz", false, SINISTER_WALTZ)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+
+    // Control: another player's creature card and a land card are not targets.
+    let card_id = runner.state().objects[&waltz].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: waltz,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        },
+    );
+    let WaitingFor::TargetSelection { target_slots, .. } = &runner.state().waiting_for else {
+        panic!("expected targets, got {:?}", runner.state().waiting_for);
+    };
+    for slot in target_slots {
+        for corpse in &corpses {
+            assert!(slot.legal_targets.contains(&TargetRef::Object(*corpse)));
+        }
+        assert!(!slot
+            .legal_targets
+            .contains(&TargetRef::Object(rival_corpse)));
+        assert!(!slot.legal_targets.contains(&TargetRef::Object(land)));
+    }
+    act(
+        &mut runner,
+        GameAction::SelectTargets {
+            targets: corpses.iter().map(|id| TargetRef::Object(*id)).collect(),
+        },
+    );
+    settle(&mut runner);
+    let state = runner.state();
+    let returned: Vec<_> = corpses
+        .iter()
+        .filter(|id| state.objects[id].zone == Zone::Battlefield)
+        .collect();
+    assert_eq!(returned.len(), 2, "two of the three return");
+    assert!(returned.iter().all(|id| state.objects[id].controller == P0));
+    let other = corpses
+        .iter()
+        .find(|id| state.objects[id].zone != Zone::Battlefield)
+        .expect("the third card");
+    assert_eq!(state.objects[other].zone, Zone::Library);
+    assert_eq!(
+        state.players[0].library.last(),
+        Some(other),
+        "the third card is on the bottom"
+    );
+    assert_eq!(state.objects[&rival_corpse].zone, Zone::Graveyard);
+}

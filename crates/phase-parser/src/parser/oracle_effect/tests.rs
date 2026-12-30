@@ -130346,3 +130346,70 @@ fn exile_until_target_object_leaves_names_a_second_target_as_its_host() {
     assert_eq!(etb.duration, Some(Duration::UntilHostLeavesPlay));
     assert!(etb.sub_ability.is_none());
 }
+
+/// CR 608.2c + CR 608.2d: "return <N> of them [at random] to <zone>" after an
+/// instruction that announced more than N targets in a graveyard is a pick
+/// among those targets (the game's when "at random"), handed to the move; "the
+/// other" in the next instruction is the target not picked, so the move
+/// forwards no result of its own.
+#[test]
+fn return_counted_group_of_announced_graveyard_targets_partitions_them() {
+    for (text, selection) in [
+        (
+            "Choose three target creature cards in your graveyard. Return two of them at random to the battlefield and put the other on the bottom of your library.",
+            crate::types::ability::CardSelectionMode::Random,
+        ),
+        (
+            "Choose three target creature cards in your graveyard. Return two of them to the battlefield and put the other on the bottom of your library.",
+            crate::types::ability::CardSelectionMode::Chosen,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, "Waltz Test", &[], &["Sorcery".to_string()], &[]);
+        let head = &parsed.abilities[0];
+        assert!(matches!(&*head.effect, Effect::TargetOnly { .. }), "{text}");
+        let pick = head.sub_ability.as_deref().expect("pick");
+        assert!(
+            matches!(
+                &*pick.effect,
+                Effect::ChooseFromZone {
+                    count: 2,
+                    zone: Zone::Graveyard,
+                    candidate_source: crate::types::ability::ZoneChoiceCandidateSource::ParentTargets,
+                    selection: chosen,
+                    ..
+                } if *chosen == selection
+            ),
+            "{text}: {:?}",
+            pick.effect
+        );
+        assert!(pick.target_selection_mode.is_chosen(), "{text}");
+        let mover = pick.sub_ability.as_deref().expect("move");
+        assert!(
+            matches!(
+                &*mover.effect,
+                Effect::ChangeZone {
+                    origin: Some(Zone::Graveyard),
+                    destination: Zone::Battlefield,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            mover.effect
+        );
+        assert!(!mover.forward_result, "{text}");
+        let other = mover.sub_ability.as_deref().expect("the other");
+        assert!(
+            matches!(
+                &*other.effect,
+                Effect::PutAtLibraryPosition {
+                    target: TargetFilter::ParentTarget,
+                    position: crate::types::ability::LibraryPosition::Bottom,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            other.effect
+        );
+    }
+}

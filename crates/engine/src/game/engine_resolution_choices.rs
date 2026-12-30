@@ -102,6 +102,87 @@ fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
     ) && chain.target_choice_timing == TargetChoiceTiming::Resolution)
 }
 
+/// CR 700.2 + CR 608.2c: The "unchosen" partition of a zone choice is forwarded
+/// to the continuation's sub-ability ONLY for the zone-partition pattern
+/// (`ChooseFromZone`: chosen cards go one place, the rest go another). A
+/// counter-placement continuation (Bolster keyword action; Gluntch's "they put
+/// counters on a creature they control") is NOT a partition — its
+/// `sub_ability` is an independent trailing clause (e.g. the next `Choose`)
+/// and must not have the non-picked objects forced into its target list.
+/// Neither is a parked untargeted `TargetOnly` chooser ("choose a creature you
+/// control", CR 115.10a): the pick is the whole choice, and the unchosen
+/// candidates are not "the rest". Gate the forward on the continuation's own
+/// effect.
+/// CR 608.2c: a head that forwards its result (`forward_result`) hands its sub
+/// the objects IT moved — the sub is a further step of that instruction acting
+/// on the pick (assimilate's "It's a Borg artifact creature" after the move,
+/// Gift of Perfection), not the other half of a partition, so the unchosen
+/// complement must not be forced onto it.
+/// `empty_binding` is the completed empty complement's record, present exactly
+/// when `unchosen` is empty.
+pub(crate) fn forward_unchosen_complement(
+    cont: &mut ResolvedAbility,
+    unchosen: &[ObjectId],
+    empty_binding: Option<Box<ForwardedResultContext>>,
+) {
+    if !continuation_forwards_unchosen_complement(cont) || cont.forward_result {
+        return;
+    }
+    let Some(next_sub) = cont.sub_ability.as_deref_mut() else {
+        return;
+    };
+    // CR 707.12a: A `CastCopyOfCard` continuation casts the copies the player
+    // selected ("may cast" is decided individually per copy), never the ones
+    // declined. It is the buried consumer of a copy-cast choice whose
+    // continuation head is an unrelated prepended sibling (Mizzix's Mastery's
+    // "Exile Mizzix's Mastery" self-exile), so forcing the un-selected copies
+    // onto it as a partition would cast exactly the copies the player declined
+    // — declining every copy (empty selection) would otherwise re-derive and
+    // cast the whole exiled set. The chosen copies still reach it by inheriting
+    // the head's `targets` (set to `chosen` above) down the chain.
+    // CR 608.2c: a sub that reads a tracked set computes its own population
+    // (Dance, Pathetic Marionette's sweep reads the reveal set minus the pick
+    // via `DistinctFrom`) — forcing the offered-pool complement onto its
+    // targets would bind the wrong population (a filtered pool's complement
+    // omits un-offered members) AND clobber the pick inheritance its exclusion
+    // reads. Skip the forward; the sub keeps the inherited pick targets. A sub
+    // whose own target IS the bare set ("exile the other" — Karn, Scion of Urza)
+    // computes nothing: the complement is exactly its referent, so it still
+    // takes the forward.
+    let sub_computes_own_population = effects::ability_node_references_tracked_set(next_sub)
+        && !matches!(
+            next_sub.effect.target_filter(),
+            Some(crate::types::ability::TargetFilter::TrackedSet { .. })
+        );
+    // CR 608.2c: nor is a continuous effect on "it" — a `GenericEffect` whose
+    // subject is the parent's object is a further step of the instruction that
+    // moved the CHOSEN card (assimilate's "It's a Borg artifact creature", Gift
+    // of Perfection), never "the rest".
+    let sub_affects_chosen_card = matches!(
+        &next_sub.effect,
+        crate::types::ability::Effect::GenericEffect {
+            target: Some(crate::types::ability::TargetFilter::ParentTarget),
+            ..
+        }
+    );
+    if matches!(
+        next_sub.effect,
+        crate::types::ability::Effect::CastCopyOfCard { .. }
+    ) || sub_computes_own_population
+        || sub_affects_chosen_card
+    {
+        return;
+    }
+    next_sub.set_unpinned_targets(unchosen.iter().map(|&id| TargetRef::Object(id)).collect());
+    // CR 608.2c + CR 609.3: hand the sub the completed empty complement so it
+    // is bound to nothing rather than left unbound. `resolve_chain_body` reads
+    // this marker before any inheritance seam can substitute the chosen half
+    // (or the ability source) for the complement that does not exist.
+    if let Some(binding) = empty_binding {
+        next_sub.context.forwarded_result_context = Some(binding);
+    }
+}
+
 /// CR 115.1a + CR 601.2c + CR 702.47d: Dig's selected result cannot replace
 /// an instruction's announced targets. Result-dependent instructions bind the
 /// settled selection, including clearing a previous result on an empty choice.
@@ -8371,94 +8452,14 @@ pub(super) fn handle_resolution_choice(
                         cont.chain.context.forwarded_result_context = Some(binding);
                     }
                 }
-                // CR 700.2 + CR 608.2c: The "unchosen" partition is forwarded
-                // to the sub-ability ONLY for the zone-partition pattern
-                // (`ChooseFromZone`: chosen cards go one place, the rest go
-                // another). A counter-placement continuation (Bolster keyword
-                // action; Gluntch's "they put counters on a creature they
-                // control") is NOT a partition — its `sub_ability` is an
-                // independent trailing clause (e.g. the next `Choose`) and
-                // must not have the non-picked objects forced into its target
-                // list. Neither is a parked untargeted `TargetOnly` chooser
-                // ("choose a creature you control", CR 115.10a): the pick is
-                // the whole choice, and the unchosen candidates are not "the
-                // rest". A sticker-recipient answer selects only that
-                // recipient, so it forwards nothing either. Gate the forward
-                // on the continuation's own effect.
-                // CR 608.2c: a head that forwards its result
-                // (`forward_result`) hands its sub the objects IT moved — the
-                // sub is a further step of that instruction acting on the pick
-                // (assimilate's "It's a Borg artifact creature" after the move,
-                // Gift of Perfection), not the other half of a partition, so
-                // the unchosen complement must not be forced onto it.
-                let is_partition = continuation_forwards_unchosen_complement(&cont.chain)
-                    && !cont.chain.forward_result
-                    && sticker_recipient.is_none();
-                if is_partition {
-                    if let Some(ref mut next_sub) = cont.chain.sub_ability {
-                        // CR 707.12a: A `CastCopyOfCard` continuation casts the
-                        // copies the player selected ("may cast" is decided
-                        // individually per copy), never the ones declined. It is
-                        // the buried consumer of a copy-cast choice whose
-                        // continuation head is an unrelated prepended sibling
-                        // (Mizzix's Mastery's "Exile Mizzix's Mastery"
-                        // self-exile), so forcing the un-selected copies onto it
-                        // as a partition would cast exactly the copies the player
-                        // declined — declining every copy (empty selection) would
-                        // otherwise re-derive and cast the whole exiled set. The
-                        // chosen copies still reach it by inheriting the head's
-                        // `targets` (set to `chosen` above) down the chain.
-                        // CR 608.2c: a sub that reads a tracked set computes its
-                        // own population (Dance, Pathetic Marionette's sweep
-                        // reads the reveal set minus the pick via
-                        // `DistinctFrom`) — forcing the offered-pool
-                        // complement onto its targets would bind the wrong
-                        // population (a filtered pool's complement omits
-                        // un-offered members) AND clobber the pick
-                        // inheritance its exclusion reads. Skip the forward;
-                        // the sub keeps the inherited pick targets. A sub whose
-                        // own target IS the bare set ("exile the other" — Karn,
-                        // Scion of Urza) computes nothing: the complement is
-                        // exactly its referent, so it still takes the forward.
-                        let sub_computes_own_population =
-                            effects::ability_node_references_tracked_set(next_sub)
-                                && !matches!(
-                                    next_sub.effect.target_filter(),
-                                    Some(crate::types::ability::TargetFilter::TrackedSet { .. })
-                                );
-                        //
-                        // CR 608.2c: nor is a continuous effect on "it" — a
-                        // `GenericEffect` whose subject is the parent's object is
-                        // a further step of the instruction that moved the CHOSEN
-                        // card (assimilate's "It's a Borg artifact creature",
-                        // Gift of Perfection), never "the rest".
-                        let sub_affects_chosen_card = matches!(
-                            &next_sub.effect,
-                            crate::types::ability::Effect::GenericEffect {
-                                target: Some(crate::types::ability::TargetFilter::ParentTarget),
-                                ..
-                            }
-                        );
-                        if !matches!(
-                            next_sub.effect,
-                            crate::types::ability::Effect::CastCopyOfCard { .. }
-                        ) && !sub_computes_own_population
-                            && !sub_affects_chosen_card
-                        {
-                            next_sub.set_unpinned_targets(
-                                unchosen.iter().map(|&id| TargetRef::Object(id)).collect(),
-                            );
-                            // CR 608.2c + CR 609.3: hand the sub the completed
-                            // empty complement so it is bound to nothing rather
-                            // than left unbound. `resolve_chain_body` reads this
-                            // marker before any inheritance seam can substitute
-                            // the chosen half (or the ability source) for the
-                            // complement that does not exist.
-                            if let Some(binding) = empty_complement_binding {
-                                next_sub.context.forwarded_result_context = Some(binding);
-                            }
-                        }
-                    }
+                // CR 700.2 + CR 608.2c: a sticker-recipient answer selects only
+                // that recipient, so it forwards nothing.
+                if sticker_recipient.is_none() {
+                    forward_unchosen_complement(
+                        &mut cont.chain,
+                        &unchosen,
+                        empty_complement_binding,
+                    );
                 }
             }
             // CR 608.2: Restore the paused resolution's trigger context (captured

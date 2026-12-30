@@ -4849,8 +4849,28 @@ pub(super) fn rewire_result_anchored_subchain(def: &mut AbilityDefinition) {
             }
         }
     }
+    // CR 608.2c + CR 608.2d: the move that follows a pick among the targets an
+    // earlier instruction announced hands the instruction after it the targets
+    // NOT picked (Cannibalize's and Sinister Waltz's "the other"), never the
+    // cards it moved, so that move forwards no result of its own.
+    let sub_is_partition_move = matches!(
+        *def.effect,
+        Effect::ChooseFromZone {
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::ParentTargets,
+            ..
+        }
+    );
     if let Some(sub) = def.sub_ability.as_mut() {
-        rewire_result_anchored_subchain(sub);
+        if sub_is_partition_move {
+            if let Some(next) = sub.sub_ability.as_mut() {
+                rewire_result_anchored_subchain(next);
+            }
+            if let Some(else_branch) = sub.else_ability.as_mut() {
+                rewire_result_anchored_subchain(else_branch);
+            }
+        } else {
+            rewire_result_anchored_subchain(sub);
+        }
     }
     if let Some(else_branch) = def.else_ability.as_mut() {
         rewire_result_anchored_subchain(else_branch);

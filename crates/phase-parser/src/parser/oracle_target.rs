@@ -2243,17 +2243,19 @@ fn parse_target_with_referent<'a>(
         return (filter, rest, syntax);
     }
 
-    // CR 608.2c + CR 608.2d: "the other" after a single-card pick among the
-    // targets the preceding instruction announced (Cannibalize: "Exile one of
-    // those creatures and put two +1/+1 counters on the other") is the target
-    // NOT picked. The pick publishes the unchosen complement on the
-    // continuation's immediate `sub_ability` targets (`ParentTarget`); the
-    // bare tracked-set reading below would name the picked (exiled) object.
+    // CR 608.2c + CR 608.2d: "the other" after a pick among the targets the
+    // preceding instruction announced (Cannibalize: "Exile one of those
+    // creatures and put two +1/+1 counters on the other"; Sinister Waltz:
+    // "Return two of them at random to the battlefield and put the other on the
+    // bottom of your library") is the target NOT picked. The pick publishes the
+    // unchosen complement on the continuation's immediate `sub_ability`
+    // targets (`ParentTarget`); the bare tracked-set reading below would name
+    // the picked object.
     if matches!(
         ctx.prior_zone_choice_partition,
         Some(PriorZoneChoicePartition {
             candidate_source: ZoneChoiceCandidateSource::ParentTargets,
-            zone: Zone::Battlefield,
+            ..
         })
     ) {
         if let Some((filter, rest)) = nom_on_lower(text, &lower, |input| {

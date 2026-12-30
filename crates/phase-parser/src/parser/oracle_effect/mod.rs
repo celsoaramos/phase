@@ -42376,33 +42376,54 @@ fn counted_group_noun(input: &str) -> OracleResult<'_, CountedGroupNoun> {
     .parse(input)
 }
 
+/// The verb of a counted-group instruction: "exile <N> of them" moves the pick
+/// to exile; "return <N> of them to <zone>" moves it where the return says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CountedGroupDestination {
+    Exile,
+    Return,
+}
+
+/// CR 608.2d (override): a trailing " at random" makes the game pick the
+/// counted group ("return two of them at random"); otherwise the controller
+/// chooses.
+fn counted_group_selection(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::CardSelectionMode> {
+    use crate::types::ability::CardSelectionMode;
+    map(opt(tag(" at random")), |random| {
+        random.map_or(CardSelectionMode::Chosen, |_| CardSelectionMode::Random)
+    })
+    .parse(input)
+}
+
 /// CR 608.2c + CR 608.2d: the pool a counted-group exile selects from, as
 /// proven by the chain that precedes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CountedGroupPool {
     /// A looked-at library pile whose unchosen cards stay in the library.
     LookedAtLibraryPile,
-    /// The battlefield objects an earlier instruction announced as targets.
-    AnnouncedTargets,
+    /// The objects an earlier instruction announced as targets, in the zone
+    /// they were announced in.
+    AnnouncedTargets(Zone),
 }
 
-/// CR 601.2c + CR 115.1: whether the chain's nearest chosen-target clause
-/// announced an exact number of battlefield targets greater than `count`, so
-/// "<count> of those" names a strict subset of them. A graveyard/exile target
-/// filter or an "up to" count is not proof of that pool.
-fn chain_announces_battlefield_targets_beyond(clauses: &[ClauseIr], count: u32) -> bool {
-    let Some((announcing, _)) = chain_prior_chosen_target_clause(clauses) else {
-        return false;
-    };
+/// CR 601.2c + CR 115.1: the zone of the targets the chain's nearest
+/// chosen-target clause announced, when it announced an exact number of them
+/// greater than `count`, so "<count> of those" names a strict subset of them
+/// (battlefield targets for Cannibalize, graveyard cards for Sinister Waltz).
+/// An "up to" count is not proof of that pool.
+fn chain_announced_target_zone_beyond(clauses: &[ClauseIr], count: u32) -> Option<Zone> {
+    let (announcing, _) = chain_prior_chosen_target_clause(clauses)?;
     let Effect::TargetOnly { target } = &announcing.parsed.effect else {
-        return false;
+        return None;
     };
-    if !matches!(target.extract_in_zone(), None | Some(Zone::Battlefield)) {
-        return false;
-    }
-    extract_exact_target_multi_target(announcing.source.fragment().unwrap_or_default()).is_some_and(
-        |spec| matches!(spec.min, QuantityExpr::Fixed { value } if value > count as i32),
-    )
+    let zone = target.extract_in_zone().unwrap_or(Zone::Battlefield);
+    extract_exact_target_multi_target(announcing.source.fragment().unwrap_or_default())
+        .is_some_and(
+            |spec| matches!(spec.min, QuantityExpr::Fixed { value } if value > count as i32),
+        )
+        .then_some(zone)
 }
 
 /// CR 115.1 + CR 608.2c: a prior `TargetOnly` naming an object controlled
@@ -57765,6 +57786,19 @@ fn chain_prior_zone_choice_partition(clauses: &[ClauseIr]) -> Option<PriorZoneCh
         .iter()
         .rev()
         .find_map(|clause| match &clause.parsed.effect {
+            // CR 608.2c + CR 608.2d: a pick among the targets the preceding
+            // instruction announced, chosen (Cannibalize) or made by the game
+            // (Sinister Waltz's "Return two of them at random"), in whatever
+            // zone they were announced: either way the targets not picked are
+            // handed to the instruction after the move.
+            Effect::ChooseFromZone {
+                zone,
+                candidate_source: ZoneChoiceCandidateSource::ParentTargets,
+                ..
+            } => Some(Some(PriorZoneChoicePartition {
+                candidate_source: ZoneChoiceCandidateSource::ParentTargets,
+                zone: *zone,
+            })),
             // CR 608.2c + CR 608.2d: a single-card partition of an exile pile, or
             // of the battlefield targets the preceding instruction announced
             // (Cannibalize's "Exile one of those creatures").
@@ -75072,15 +75106,29 @@ fn parse_effect_chain_ir_body(
         //   than N targets (Cannibalize: "Choose two target creatures … Exile
         //   one of those creatures"). The runtime forwards the unpicked targets
         //   to the exile's continuation, the referent of "the other".
-        if let Some((count, noun)) =
+        // CR 608.2d (override): "return <N> of them at random to <zone>"
+        // (Sinister Waltz) is the same selection from the announced targets,
+        // made by the game: the pick is random and the move goes where the
+        // return says.
+        if let Some((destination, count, noun, selection)) =
             nom_on_lower(normalized_text, &normalized_text.to_lowercase(), |input| {
-                all_consuming(preceded(
-                    tag("exile "),
+                all_consuming(alt((
                     (
+                        value(CountedGroupDestination::Exile, tag("exile ")),
                         imperative::parse_counted_group_anaphor,
                         opt(counted_group_noun),
+                        counted_group_selection,
                     ),
-                ))
+                    terminated(
+                        (
+                            value(CountedGroupDestination::Return, tag("return ")),
+                            imperative::parse_counted_group_anaphor,
+                            opt(counted_group_noun),
+                            counted_group_selection,
+                        ),
+                        (tag(" to "), rest),
+                    ),
+                )))
                 .parse(input)
             })
             .map(|(parsed, _)| parsed)
@@ -75097,18 +75145,30 @@ fn parse_effect_chain_ir_body(
                 && looked_at_pile_stays_in_library()
             {
                 Some(CountedGroupPool::LookedAtLibraryPile)
-            } else if matches!(noun, None | Some(CountedGroupNoun::Permanents))
-                && chain_announces_battlefield_targets_beyond(builder.clauses(), count)
-            {
-                Some(CountedGroupPool::AnnouncedTargets)
             } else {
-                None
+                chain_announced_target_zone_beyond(builder.clauses(), count)
+                    .filter(|zone| match noun {
+                        None => true,
+                        Some(CountedGroupNoun::Permanents) => *zone == Zone::Battlefield,
+                        Some(CountedGroupNoun::Cards) => *zone != Zone::Battlefield,
+                    })
+                    .map(CountedGroupPool::AnnouncedTargets)
             };
+            // "exile <N> of them" is a move to exile; a return names its own zone.
+            let pool = pool.filter(|_| {
+                destination == CountedGroupDestination::Return
+                    || matches!(
+                        clause.effect,
+                        Effect::ChangeZone {
+                            destination: Zone::Exile,
+                            ..
+                        }
+                    )
+            });
             if let (
                 Some(pool),
                 Effect::ChangeZone {
                     origin,
-                    destination: Zone::Exile,
                     target: TargetFilter::ParentTarget,
                     ..
                 },
@@ -75124,11 +75184,9 @@ fn parse_effect_chain_ir_body(
                         ))),
                         ZoneChoiceCandidateSource::Tracked,
                     ),
-                    CountedGroupPool::AnnouncedTargets => (
-                        Zone::Battlefield,
-                        None,
-                        ZoneChoiceCandidateSource::ParentTargets,
-                    ),
+                    CountedGroupPool::AnnouncedTargets(zone) => {
+                        (zone, None, ZoneChoiceCandidateSource::ParentTargets)
+                    }
                 };
                 *origin = Some(zone);
                 let move_effect = std::mem::replace(
@@ -75144,11 +75202,14 @@ fn parse_effect_chain_ir_body(
                         reciprocal_role: None,
                         gather_role: None,
                         up_to: false,
-                        selection: Default::default(),
+                        selection,
                         constraint: None,
                     },
                 );
                 clause.sub_ability = Some(Box::new(AbilityDefinition::new(kind, move_effect)));
+                // The game's pick is the choice's own selection mode; the move
+                // it hands the pick to selects nothing.
+                ctx.target_selection_mode = TargetSelectionMode::Chosen;
             }
         }
         if let Effect::GrantCastingPermission { target, .. } = &mut clause.effect {

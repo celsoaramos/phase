@@ -1809,7 +1809,6 @@ face = [
   { key = "singing towers of darillium", class = "dropped_qualifier", clauses = ["Whenever chaos ensues, you may cast a foretold card you own from exile without paying its mana cost this turn."] },
   { key = "sinister concierge", class = "dropped_qualifier", clauses = ["Each card exiled this way that doesn't have suspend gains suspend."] },
   { key = "sinister strength", class = "missing_effect", clauses = ["Enchanted creature gets +3/+1 and is black."] },
-  { key = "sinister waltz", class = "wrong_count", clauses = ["Return two of them at random to the battlefield"] },
   { key = "sins of the past", class = "condition_wrong", clauses = ["If that spell would be put into your graveyard, exile it instead."] },
   { key = "sirocco", class = "wrong_object", clauses = ["For each blue instant card revealed this way, that player discards that card unless they pay 4 life."] },
   { key = "sisters of stone death avatar", class = "dropped_qualifier", clauses = ["Each creature you control must be blocked if able.", "{4}: Exile target creature that's blocking a creature you control."] },
