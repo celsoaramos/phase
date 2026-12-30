@@ -1076,10 +1076,10 @@
   },
   {
    "carta": "Aurelia's Fury",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 130,
-   "motivo": "duas peças — \"Tap each creature dealt damage this way\" precisa do filtro And[ParentTarget, Creature] no parser, e \"Players dealt damage this way can't cast noncreature spells\" pede um escopo de restrição para VÁRIOS jogadores danificados pela instrução anterior (RestrictionPlayerScope só fixa um jogador: SpecificPlayer/ParentTargetedPlayer).",
-   "branch": "card/mf-cobertura-20261224-cel46"
+   "motivo": "lido e jogado: o dano X dividido entre qualquer número de alvos; depois vira cada criatura que sofreu dano desta forma (antes virava todas as criaturas) e os jogadores que sofreram dano desta forma não podem conjurar mágicas que não sejam de criatura neste turno (antes a frase ficava sem efeito); dano dado antes, no mesmo turno, por outra mágica não conta; testes aurelias_fury_taps_damaged_creatures_and_silences_damaged_players e dealt_damage_this_way_players_scope_the_following_instruction",
+   "branch": "card/mf-cobertura-20261230-cel60"
   },
   {
    "carta": "Terrifying Presence",
@@ -3403,9 +3403,9 @@
   },
   {
    "carta": "Dino DNA",
-   "estado": "bloqueada",
-   "motivo": "Segue bloqueada: \"target creature card exiled with this artifact\" não vira alvo porque todo filtro que inclui o vínculo de exílio da fonte é tratado como referência de contexto (resolvido sem declarar alvo). Fazer dele um alvo de verdade pede um tipo de alvo para cards do exílio ligado à fonte (a varredura de alvos legais no exílio restrita à pilha daquela fonte), e isso muda também cerca de dez cartas que hoje escolhem na resolução (The Darkness Crystal, Rasaad, Quintorius, as Viconia).",
-   "branch": "card/mf-cobertura-20261224-cel37"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a primeira habilidade exila um card de criatura alvo de um cemitério; a de {6} cria uma ficha cópia de um card de criatura alvo exilado com o artefato, só que 6/6 verde Dinossauro com atropelar, e o alvo é escolhido ao ativar entre os cards que este artefato exilou (um card exilado por outro motivo não é alvo); se o alvo sair do exílio antes de resolver, nada é criado; testes dino_dna_targets_a_card_it_exiled_and_copies_that_card e dino_dna_does_nothing_when_its_target_left_exile",
+   "branch": "card/mf-cobertura-20261230-cel60"
   },
   {
    "carta": "Mr. House, President and CEO",
@@ -4818,10 +4818,10 @@
   },
   {
    "carta": "Demonlord Belzenlok",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 117,
-   "motivo": "o \"If the card's mana value is 4 or greater, repeat this process\" é lido, mas a carta continuaria jogando errado: o dano vem depois da diretiva e cairia dentro do laço (vários eventos de 1 em vez de um só), o laço zera o conjunto rastreado a cada volta (\"each card put into your hand this way\" não acumula), e a condição lê o primeiro card exilado em vez do posto na mão. Falta no motor uma cauda depois do laço e uma contagem que acumule entre as voltas.",
-   "branch": "card/mf-cobertura-20261223-cel30"
+   "motivo": "lido e jogado: ao entrar, exila do topo até um card que não seja terreno e o põe na mão; se o valor de mana desse card for 4 ou mais, repete o processo inteiro; o dano de 1 por card posto na mão desta forma vem uma vez só, depois do laço, contando todas as passadas (o dano não cai mais dentro do laço, a contagem acumula entre as passadas e a condição lê o card posto na mão); os terrenos exilados ficam no exílio, e sem card que não seja terreno o processo termina; testes demonlord_belzenlok_repeats_until_a_cheap_card_then_deals_damage_once, demonlord_belzenlok_stops_after_one_card_with_low_mana_value e demonlord_belzenlok_stops_when_no_nonland_card_is_left",
+   "branch": "card/mf-cobertura-20261230-cel60"
   },
   {
    "carta": "Belt of Giant Strength",
@@ -5506,9 +5506,10 @@
   },
   {
    "carta": "Desolation",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 322,
-   "motivo": "\"each player who tapped a land for mana this turn\" precisa de um histórico por jogador de terrenos virados para mana no turno, que o motor não guarda"
+   "motivo": "lido e jogado: no início de cada etapa final, cada jogador que virou um terreno para obter mana neste turno sacrifica um terreno à escolha dele, e o encantamento causa 2 de dano a cada jogador que sacrificou uma Planície desta forma (antes o dano ia para todos e o sacrifício ficava sem efeito); o histórico vale mesmo que o encantamento tenha entrado depois do toque; testes desolation_punishes_players_who_tapped_a_land_for_mana e desolation_damages_each_player_who_sacrificed_a_plains, em mesa de 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-cel60"
   },
   {
    "carta": "Mariposa Military Base",
@@ -6561,9 +6562,10 @@
   },
   {
    "carta": "Nine-Fingers Keene",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 30,
-   "motivo": "o resto vai sempre para a mão; \"Then if you control nine or more Gates, put the rest into your hand. Otherwise, … bottom … random\" precisa do resto do Dig dividido por condição (Dig não tem destino de resto condicional)."
+   "motivo": "lido e jogado: ao causar dano de combate a um jogador, olha os nove cards do topo e pode pôr um card de Portão no campo; depois, se controla nove ou mais Portões, o resto vai para a mão, senão vai para o fundo do grimório em ordem aleatória (o resto é só o que ficou dos nove; antes ia sempre para a mão); testes nine_fingers_keene_with_nine_gates_puts_the_rest_into_hand, nine_fingers_keene_short_of_nine_gates_puts_the_rest_on_the_bottom e nine_fingers_keene_declining_the_gate_moves_it_with_the_rest",
+   "branch": "card/mf-cobertura-20261230-cel60"
   },
   {
    "carta": "Waking the Trolls",
@@ -7848,8 +7850,9 @@
   },
   {
    "carta": "Sanctum Lurker",
-   "estado": "bloqueada",
-   "motivo": "'Planeswalkers you control aren't put into their owners' graveyards for having 0 loyalty' muda a ação baseada em estado da lealdade 0 (CR 704.5i); o motor não tem estática que isente permanente dessa checagem"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: planeswalkers que você controla com 0 de lealdade não vão para o cemitério (a linha antes sumia), só os seus, e eles ganham o [+2] que causa 1 de dano a cada oponente e faz você ganhar 1 de vida; testes sanctum_lurker_keeps_a_zero_loyalty_planeswalker, sanctum_lurker_absent_zero_loyalty_planeswalker_dies, sanctum_lurker_does_not_protect_an_opponents_planeswalker e sanctum_lurker_grants_planeswalkers_a_damage_ability, em mesa de 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-cel60"
   },
   {
    "carta": "Sin, Unending Cataclysm",
@@ -12101,8 +12104,9 @@
   },
   {
    "carta": "Rally the Horde",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: repeat this process"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: exila o card do topo três vezes; se o último exilado não for terreno, repete o processo; depois cria um Guerreiro 1/1 vermelho para cada card que não seja terreno exilado desta forma em todas as passadas (antes o \"repeat this process\" ficava sem efeito); testes rally_the_horde_repeats_and_counts_every_nonland_card_exiled e rally_the_horde_stops_when_the_last_card_exiled_is_a_land",
+   "branch": "card/mf-cobertura-20261230-cel60"
   },
   {
    "carta": "Vizier of the Anointed",
@@ -12166,8 +12170,9 @@
   },
   {
    "carta": "Thirsting Axe",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if equipped creature didn't deal combat damage to a creature this turn, sacrifice it"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: no início da sua etapa final, se a criatura equipada não causou dano de combate a uma criatura neste turno, você a sacrifica (o \"it\" é a criatura equipada, não o Equipamento); o dano causado no turno antes de o Machado ser anexado também conta; testes thirsting_axe_keeps_a_creature_that_dealt_combat_damage_to_a_creature, thirsting_axe_sacrifices_a_creature_that_dealt_no_combat_damage_to_a_creature e thirsting_axe_reads_damage_dealt_before_it_was_attached",
+   "branch": "card/mf-cobertura-20261230-cel60"
   },
   {
    "carta": "Arcum's Whistle",
