@@ -22813,6 +22813,40 @@ fn shared_target_tap_or_untap_uses_resolution_choice() {
     ));
 }
 
+/// CR 115.1 + CR 115.10a + CR 301.5a: "tap or untap equipped creature" (Sword
+/// of the Paruns) has no "target": no target slot is declared, and each branch
+/// names the attachment host, chosen as the instruction resolves. Control:
+/// "tap or untap target creature" keeps its target head.
+#[test]
+fn descriptor_tap_or_untap_declares_no_target() {
+    let def = parse_effect_chain("Tap or untap equipped creature", AbilityKind::Spell);
+    let Effect::ChooseOneOf { branches, .. } = &*def.effect else {
+        panic!("expected a ChooseOneOf head, got {:?}", def.effect);
+    };
+    assert!(def.sub_ability.is_none(), "{def:#?}");
+    let states: Vec<_> = branches
+        .iter()
+        .map(|branch| {
+            assert_eq!(
+                branch.target_choice_timing,
+                crate::types::ability::TargetChoiceTiming::Resolution
+            );
+            match &*branch.effect {
+                Effect::SetTapState {
+                    target,
+                    scope: EffectScope::Single,
+                    state,
+                } if target.contains_source_attachment_host() => *state,
+                other => panic!("expected the equipped creature, got {other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(states, vec![TapStateChange::Tap, TapStateChange::Untap]);
+
+    let targeted = parse_effect_chain("Tap or untap target creature", AbilityKind::Spell);
+    assert!(matches!(*targeted.effect, Effect::TargetOnly { .. }));
+}
+
 #[test]
 fn shared_target_tap_or_untap_preserves_up_to_target_count() {
     let def = parse_effect_chain(

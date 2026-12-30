@@ -13005,31 +13005,44 @@ fn try_parse_tap_or_untap_choice(
         value((), alt((tag("tap or untap "), tag("untap or tap ")))).parse(i)
     })?;
     let (target_text, multi_target) = strip_optional_target_prefix(rest.trim_start());
-    let (target, _rem) = parse_target_with_ctx(target_text, ctx);
+    let (target, _rem, syntax) =
+        crate::parser::oracle_target::parse_target_with_syntax(target_text, ctx);
     if matches!(target, TargetFilter::Any) {
         return None;
     }
     #[cfg(debug_assertions)]
     assert_no_compound_remainder(_rem, tp.original);
 
-    let mut tap_branch = AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::SetTapState {
-            target: TargetFilter::ParentTarget,
-            scope: EffectScope::Single,
-            state: TapStateChange::Tap,
-        },
+    // CR 115.1 + CR 115.10a: only the word "target" makes the object a target.
+    // A descriptor ("tap or untap equipped creature" — Sword of the Paruns)
+    // names its object as the chosen instruction resolves: no target is
+    // declared, so shroud, hexproof and protection don't stop it.
+    let descriptor = matches!(
+        syntax,
+        crate::parser::oracle_target::TargetSyntax::Descriptor
     );
-    tap_branch.description = Some("tap".to_string());
-    let mut untap_branch = AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::SetTapState {
-            target: TargetFilter::ParentTarget,
-            scope: EffectScope::Single,
-            state: TapStateChange::Untap,
-        },
-    );
-    untap_branch.description = Some("untap".to_string());
+    let branch_target = if descriptor {
+        target.clone()
+    } else {
+        TargetFilter::ParentTarget
+    };
+    let branch = |state: TapStateChange, description: &str| {
+        let mut branch = AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::SetTapState {
+                target: branch_target.clone(),
+                scope: EffectScope::Single,
+                state,
+            },
+        );
+        branch.description = Some(description.to_string());
+        if descriptor {
+            branch.target_choice_timing = TargetChoiceTiming::Resolution;
+        }
+        branch
+    };
+    let tap_branch = branch(TapStateChange::Tap, "tap");
+    let untap_branch = branch(TapStateChange::Untap, "untap");
 
     let mut choice = AbilityDefinition::new(
         AbilityKind::Spell,
@@ -13041,6 +13054,23 @@ fn try_parse_tap_or_untap_choice(
     );
     choice.description = Some("tap or untap".to_string());
 
+    if descriptor {
+        let Effect::ChooseOneOf {
+            chooser,
+            branches,
+            kind,
+        } = *choice.effect
+        else {
+            unreachable!("built as ChooseOneOf above");
+        };
+        let mut clause = parsed_clause(Effect::ChooseOneOf {
+            chooser,
+            branches,
+            kind,
+        });
+        clause.multi_target = multi_target;
+        return Some(clause);
+    }
     let mut clause = parsed_clause(Effect::TargetOnly { target });
     clause.multi_target = multi_target;
     clause.sub_ability = Some(Box::new(choice));

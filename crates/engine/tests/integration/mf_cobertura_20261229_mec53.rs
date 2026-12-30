@@ -1815,3 +1815,88 @@ fn nettling_nuisance_ignores_damage_from_a_non_faerie() {
     let (_, pirate) = nettling_hits_p1(false);
     assert_eq!(pirate, None);
 }
+
+// ---------------------------------------------------------- Sword of the Paruns
+
+const SWORD_OF_THE_PARUNS: &str = "As long as equipped creature is tapped, tapped creatures you control get +2/+0.\nAs long as equipped creature is untapped, untapped creatures you control get +0/+2.\n{3}: You may tap or untap equipped creature.\nEquip {3}";
+
+/// The Sword attached to a 2/2 with shroud; P1 has an untapped 2/2 too.
+/// Activates "{3}: You may tap or untap equipped creature." choosing `branch`
+/// (0 tap, 1 untap) and returns whether the equipped creature and P1's
+/// creature are tapped afterwards, with the equipped creature's power and
+/// toughness.
+fn paruns_activation(start_tapped: bool, branch: usize) -> (bool, bool, (i32, i32)) {
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_mana_pool(P0, colorless(3));
+    let sword = scenario
+        .add_artifact_from_oracle(P0, "Sword of the Paruns", SWORD_OF_THE_PARUNS)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let shrouded = scenario
+        .add_creature(P0, "Shrouded", 2, 2)
+        .with_keyword(Keyword::Shroud)
+        .id();
+    let other = scenario.add_creature(P1, "Other", 2, 2).id();
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.objects.get_mut(&sword).unwrap().attached_to = Some(AttachTarget::Object(shrouded));
+        let host = state.objects.get_mut(&shrouded).unwrap();
+        host.attachments.push(sword);
+        host.tapped = start_tapped;
+        state.layers_dirty.mark_full();
+    }
+    let index = runner.state().objects[&sword]
+        .abilities
+        .iter()
+        .position(|a| {
+            a.description.as_deref() == Some("{3}: You may tap or untap equipped creature.")
+        })
+        .expect("the tap-or-untap ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: sword,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the ability needs no target, so shroud doesn't stop it");
+    for _ in 0..8 {
+        match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept");
+            }
+            WaitingFor::ChooseOneOfBranch { .. } => {
+                runner
+                    .act(GameAction::ChooseBranch { index: branch })
+                    .expect("branch");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.pass_both_players();
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    evaluate_layers(runner.state_mut());
+    let state = runner.state();
+    let host = &state.objects[&shrouded];
+    (
+        host.tapped,
+        state.objects[&other].tapped,
+        (host.power.unwrap_or(0), host.toughness.unwrap_or(0)),
+    )
+}
+
+/// CR 115.1 + CR 115.10a + CR 702.18a: "tap or untap equipped creature" names
+/// no target, so the equipped creature's shroud doesn't stop the ability, and
+/// its controller chooses tap or untap as it resolves; P1's creature is
+/// untouched. CR 611.3a: the Sword's statics follow the new tap state —
+/// tapped, +2/+0; untapped, +0/+2.
+#[test]
+fn sword_of_the_paruns_taps_or_untaps_a_shrouded_equipped_creature() {
+    assert_eq!(paruns_activation(false, 0), (true, false, (4, 2)), "tap");
+    assert_eq!(paruns_activation(true, 1), (false, false, (2, 4)), "untap");
+}
