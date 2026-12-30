@@ -4816,6 +4816,11 @@ fn parse_target_anaphoric_subject(
             // names the creature that died (Anax, Hardened in the Forge: "If the
             // creature had power 4 or greater, create two of those tokens instead").
             tag("the creature"),
+            // CR 702.110b + CR 603.2: "the exploited creature" in an exploit
+            // trigger's rider names the sacrificed creature, the trigger
+            // event's object (Henry Wu, InGen Geneticist: "If the exploited
+            // creature had power 3 or greater, create a Treasure token").
+            tag("the exploited creature"),
         )),
     )
     .parse(input)

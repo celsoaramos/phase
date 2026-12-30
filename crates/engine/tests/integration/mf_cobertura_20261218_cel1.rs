@@ -44830,3 +44830,111 @@ fn suncleanser_keeps_counters_off_the_chosen_opponent() {
 fn suncleanser_player_prohibition_ends_when_it_leaves_the_battlefield() {
     assert_eq!(suncleanser_on_an_opponent(true), (0, [2, 2, 3]));
 }
+
+// ---------------------------------------------------------------------------
+// "the exploited creature": the creature an exploit trigger's event sacrificed.
+// ---------------------------------------------------------------------------
+
+const HENRY_WU: &str = "Henry Wu and other Human creatures you control have exploit. (When a creature with exploit enters, you may sacrifice a creature.)\nWhenever a creature you control exploits a non-Human creature, draw a card. If the exploited creature had power 3 or greater, create a Treasure token.";
+const PROFANER_OF_THE_DEAD: &str = "Exploit (When this creature enters, you may sacrifice a creature.)\nWhen this creature exploits a creature, return to their owners' hands all creatures your opponents control with toughness less than the exploited creature's toughness.";
+
+fn treasure_tokens(state: &engine::types::game_state::GameState, player: PlayerId) -> usize {
+    state
+        .objects
+        .values()
+        .filter(|object| {
+            object.zone == Zone::Battlefield
+                && object.is_token
+                && object.controller == player
+                && object
+                    .card_types
+                    .subtypes
+                    .iter()
+                    .any(|subtype| subtype == "Treasure")
+        })
+        .count()
+}
+
+/// Henry Wu enters, exploits a non-Human victim of the given printed power
+/// (plus `counters` +1/+1 counters), and returns (cards drawn, Treasures made).
+fn henry_wu_exploits(power: i32, counters: u32) -> (usize, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_card_to_library_top(P0, "Library Card");
+    let henry = scenario
+        .add_creature_to_hand(P0, "Henry Wu, InGen Geneticist", 1, 4)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Human", "Scientist"])
+        .from_oracle_text(HENRY_WU)
+        .id();
+    let victim = scenario
+        .add_creature(P0, "Exploit Victim", power, 2)
+        .with_subtypes(vec!["Beast"])
+        .id();
+    if counters > 0 {
+        scenario.with_counter(
+            victim,
+            engine::types::counter::CounterType::Plus1Plus1,
+            counters,
+        );
+    }
+    let mut runner = scenario.build();
+    let hand_before = runner.state().players[0].hand.len();
+    let outcome = runner
+        .cast(henry)
+        .target_object(victim)
+        .accept_optional()
+        .effect_zone(&[victim])
+        .resolve();
+    assert_eq!(outcome.zone_of(victim), Zone::Graveyard);
+    // Henry left the hand; the draw brings the hand back up by one.
+    let drawn = outcome.state().players[0].hand.len() + 1 - hand_before;
+    (drawn, treasure_tokens(outcome.state(), P0))
+}
+
+#[test]
+fn henry_wu_makes_a_treasure_from_a_power_three_victim() {
+    assert_eq!(henry_wu_exploits(3, 0), (1, 1));
+}
+
+#[test]
+fn henry_wu_makes_no_treasure_from_a_small_victim() {
+    assert_eq!(henry_wu_exploits(2, 0), (1, 0));
+}
+
+/// CR 400.7: the victim's power is read as it last existed on the
+/// battlefield, counters included.
+#[test]
+fn henry_wu_reads_the_victims_last_known_power() {
+    assert_eq!(henry_wu_exploits(2, 1), (1, 1));
+}
+
+#[test]
+fn profaner_bounces_opposing_creatures_smaller_than_the_exploited_creature() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let profaner = scenario
+        .add_creature_to_hand(P0, "Profaner of the Dead", 3, 3)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Naga", "Wizard"])
+        .from_oracle_text_with_keywords(&["Exploit"], PROFANER_OF_THE_DEAD)
+        .id();
+    let victim = scenario.add_creature(P0, "Exploit Victim", 1, 3).id();
+    let own_small = scenario.add_creature(P0, "Own Small", 1, 1).id();
+    let p1_small = scenario.add_creature(P1, "P1 Small", 1, 2).id();
+    let p1_equal = scenario.add_creature(P1, "P1 Equal", 1, 3).id();
+    let p2 = PlayerId(2);
+    let p2_small = scenario.add_creature(p2, "P2 Small", 3, 1).id();
+    let mut runner = scenario.build();
+    let outcome = runner
+        .cast(profaner)
+        .target_object(victim)
+        .accept_optional()
+        .effect_zone(&[victim])
+        .resolve();
+    assert_eq!(outcome.zone_of(victim), Zone::Graveyard);
+    assert_eq!(outcome.zone_of(p1_small), Zone::Hand);
+    assert_eq!(outcome.zone_of(p2_small), Zone::Hand);
+    assert_eq!(outcome.zone_of(p1_equal), Zone::Battlefield);
+    assert_eq!(outcome.zone_of(own_small), Zone::Battlefield);
+}

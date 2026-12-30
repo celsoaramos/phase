@@ -3062,7 +3062,7 @@ fn classify_possessive_referent(prefix: &str) -> Option<ObjectScope> {
 ///
 /// - cost participles: `sacrificed`, `tapped`, `exiled`, `discarded`, `milled`, `targeted`
 /// - trigger-condition participles: `destroyed`, `countered`, `returned`,
-///   `revealed`, `drawn`, `copied`, `discovered`
+///   `revealed`, `drawn`, `copied`, `discovered`, `exploited`
 ///
 /// The combinator only consumes the participle word; callers MUST follow with
 /// a whitespace boundary + an object type (via [`parse_possessive_object_type`])
@@ -3088,6 +3088,9 @@ fn parse_possessive_participle(input: &str) -> OracleResult<'_, ()> {
                 tag("drawn"),
                 tag("copied"),
                 tag("discovered"),
+                // CR 702.110b: the creature an exploit trigger's event names
+                // ("the exploited creature's toughness" — Profaner of the Dead).
+                tag("exploited"),
             )),
         )),
     )

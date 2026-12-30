@@ -7985,3 +7985,72 @@ fn counter_prohibition_riders_bind_to_the_chosen_target() {
         Some(CounterMatch::OfType(_))
     ));
 }
+
+/// CR 702.110b + CR 400.7: "the exploited creature" names the creature the
+/// exploit trigger's event sacrificed — a past-tense power gate reads its last
+/// known information (Henry Wu), and a possessive toughness reads the same
+/// object (Profaner of the Dead).
+#[test]
+fn exploited_creature_references_bind_to_the_sacrificed_creature() {
+    use crate::types::ability::{
+        AbilityCondition, Comparator, FilterProp, ObjectScope, PtStat, QuantityExpr, QuantityRef,
+    };
+    let henry = parse(
+        "Whenever a creature you control exploits a non-Human creature, draw a card. If the exploited creature had power 3 or greater, create a Treasure token.",
+        "Henry Wu, InGen Geneticist",
+        &[],
+        &["Creature"],
+        &["Human", "Scientist"],
+    );
+    let draw = henry.triggers[0].execute.as_ref().expect("the draw");
+    let treasure = draw.sub_ability.as_ref().expect("the Treasure rider");
+    assert!(
+        matches!(&*treasure.effect, Effect::Token { .. }),
+        "{:?}",
+        treasure.effect
+    );
+    let Some(AbilityCondition::TargetMatchesFilter {
+        use_lki, subject, ..
+    }) = &treasure.condition
+    else {
+        panic!("power gate: {:?}", treasure.condition);
+    };
+    assert!(*use_lki);
+    assert_eq!(*subject, ObjectScope::Target);
+
+    let profaner = parse(
+        "When this creature exploits a creature, return to their owners' hands all creatures your opponents control with toughness less than the exploited creature's toughness.",
+        "Profaner of the Dead",
+        &[],
+        &["Creature"],
+        &["Naga", "Wizard"],
+    );
+    let bounce = profaner.triggers[0].execute.as_ref().expect("the bounce");
+    let Effect::BounceAll {
+        target: TargetFilter::Typed(filter),
+        ..
+    } = &*bounce.effect
+    else {
+        panic!("mass bounce: {:?}", bounce.effect);
+    };
+    let expected = QuantityExpr::Offset {
+        inner: Box::new(QuantityExpr::Ref {
+            qty: QuantityRef::Toughness {
+                scope: ObjectScope::CostPaidObject,
+            },
+        }),
+        offset: -1,
+    };
+    assert!(
+        filter.properties.iter().any(|prop| matches!(
+            prop,
+            FilterProp::PtComparison {
+                stat: PtStat::Toughness,
+                comparator: Comparator::LE,
+                value,
+                ..
+            } if *value == expected
+        )),
+        "{filter:?}"
+    );
+}
