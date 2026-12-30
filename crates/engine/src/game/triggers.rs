@@ -3128,9 +3128,14 @@ fn contextual_batched_trigger_event(
             TriggerMode::Attacks,
         ) => (
             *defending_player,
-            super::trigger_matchers::matching_attack_events(event, trig_def, source_context, state)
+            // CR 603.2c + CR 508.3d: a batched firing's subjects are its
+            // ADMITTED attackers. A player-led head ("whenever a player attacks
+            // you with one or more creatures") narrows each firing's context to
+            // one attacker per attacked player, while `admitted` keeps every
+            // attacker grouped under that player — the set "that many" counts.
+            super::trigger_matchers::attack_firings(event, trig_def, source_context, state)
                 .into_iter()
-                .flat_map(|event| match event {
+                .flat_map(|firing| match firing.admitted {
                     GameEvent::AttackersDeclared { attacks, .. } => attacks,
                     _ => Vec::new(),
                 })

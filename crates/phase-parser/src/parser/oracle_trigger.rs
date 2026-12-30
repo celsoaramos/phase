@@ -26326,7 +26326,15 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
         // "exactly one" / "one or fewer" (EQ/LE) must enforce the count exactly and
         // therefore fall through to the `AttackersDeclaredCount` path below instead
         // of firing on 2+ attackers.
-        def.valid_card = Some(filter);
+        // CR 508.3e + CR 508.1b: "attacks YOU with one or more creatures"
+        // (Struggle for Project Purity) gates on the creatures attacking you —
+        // which also makes the batch's subject count ("that many") the number
+        // of creatures attacking you, not every attacker declared.
+        def.valid_card = Some(if attacks_you {
+            attacking_you_filter(filter)?
+        } else {
+            filter
+        });
         return Some((mode, def));
     }
 
@@ -26364,6 +26372,20 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
     });
 
     Some((mode, def))
+}
+
+/// CR 508.1b: narrow an attacker head noun to the creatures attacking the
+/// trigger's controller directly (not a planeswalker or battle). `None` for a
+/// head noun that is not a typed filter, so the head declines.
+fn attacking_you_filter(filter: TargetFilter) -> Option<TargetFilter> {
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    typed.properties.push(FilterProp::Attacking {
+        defender: Some(ControllerRef::You),
+        scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
+    });
+    Some(TargetFilter::Typed(typed))
 }
 
 /// CR 508.3c + CR 603.2: "whenever [a player] attacks with [a creature]" triggers

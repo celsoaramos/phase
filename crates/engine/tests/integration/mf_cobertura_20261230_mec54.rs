@@ -6,7 +6,7 @@ use engine::game::combat::AttackTarget;
 use engine::game::game_object::AttachTarget;
 use engine::game::merge::MergeSide;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::ability::TargetRef;
+use engine::types::ability::{ChosenAttribute, TargetRef};
 use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
@@ -15,7 +15,7 @@ use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
-use engine::types::player::PlayerId;
+use engine::types::player::{PlayerCounterKind, PlayerId};
 use engine::types::statics::StaticMode;
 use engine::types::zones::Zone;
 
@@ -1184,4 +1184,66 @@ fn kaalia_attacking_a_planeswalker_does_not_trigger() {
         AttackTarget::Planeswalker(walker)
     });
     assert_eq!(runner.state().objects[&dragon].zone, Zone::Hand);
+}
+
+// ---------------------------------------------------------------------------
+// Struggle for Project Purity (Enclave)
+// ---------------------------------------------------------------------------
+
+const STRUGGLE: &str = "As this enchantment enters, choose Brotherhood or Enclave.\n• Brotherhood — At the beginning of your upkeep, each opponent draws a card. You draw a card for each card drawn this way.\n• Enclave — Whenever a player attacks you with one or more creatures, that player gets twice that many rad counters.";
+
+/// Three players. P0 controls Struggle for Project Purity with Enclave chosen;
+/// on P1's turn, two of P1's creatures attack `defender`. Returns the rad
+/// counters P1 has once the stack is empty.
+fn enclave_rad_after_attack(defender: PlayerId) -> u32 {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let struggle = scenario
+        .add_enchantment_from_oracle(P0, "Struggle for Project Purity", STRUGGLE)
+        .id();
+    let first = scenario.add_creature(P1, "Raider One", 2, 2).id();
+    let second = scenario.add_creature(P1, "Raider Two", 2, 2).id();
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&struggle)
+        .unwrap()
+        .chosen_attributes
+        .push(ChosenAttribute::Label("Enclave".to_string()));
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(defender)),
+            (second, AttackTarget::Player(defender)),
+        ])
+        .expect("P1 attacks");
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    assert!(
+        runner.state().stack.is_empty(),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    runner.state().players[1].player_counter(&PlayerCounterKind::Rad)
+}
+
+/// CR 122.1 + CR 508.1: two creatures attack P0, so P1 gets twice two rad
+/// counters.
+#[test]
+fn enclave_gives_twice_as_many_rad_counters_as_attackers() {
+    assert_eq!(enclave_rad_after_attack(P0), 4);
+}
+
+/// Control: attacking another player does not trigger P0's Enclave.
+#[test]
+fn enclave_ignores_attacks_on_another_player() {
+    assert_eq!(enclave_rad_after_attack(P2), 0);
 }

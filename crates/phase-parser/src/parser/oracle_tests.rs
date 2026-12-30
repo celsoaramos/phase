@@ -4685,6 +4685,38 @@ fn bile_blight_target_and_same_name_creatures_emit_pump_plus_pumpall() {
     assert_eq!(sub.duration, None);
 }
 
+/// CR 508.3e + CR 508.1b: "a player attacks you with one or more creatures"
+/// gates on the creatures attacking you; "a player attacks with one or more
+/// creatures" stays a bare creature gate.
+#[test]
+fn player_attacks_you_with_creatures_gates_on_creatures_attacking_you() {
+    let def = crate::parser::oracle_trigger::parse_trigger_line(
+        "Whenever a player attacks you with one or more creatures, that player gets twice that many rad counters.",
+        "Struggle for Project Purity",
+    );
+    assert_eq!(def.mode, TriggerMode::Attacks);
+    assert!(
+        matches!(
+            &def.valid_card,
+            Some(TargetFilter::Typed(tf)) if tf.properties.contains(&FilterProp::Attacking {
+                defender: Some(ControllerRef::You),
+                scope: AttackDefenderMatch::DirectPlayer,
+            })
+        ),
+        "{:?}",
+        def.valid_card
+    );
+    let control = crate::parser::oracle_trigger::parse_trigger_line(
+        "Whenever a player attacks with one or more creatures, you gain 1 life.",
+        "Synthetic Watcher",
+    );
+    assert!(
+        matches!(&control.valid_card, Some(TargetFilter::Typed(tf)) if tf.properties.is_empty()),
+        "{:?}",
+        control.valid_card
+    );
+}
+
 /// CR 102.3 + CR 508.1b: "Whenever ~ attacks an opponent" scopes the trigger to
 /// a player attack on an opponent, like "attacks one of your opponents".
 #[test]
