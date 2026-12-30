@@ -422,6 +422,51 @@ fn seal_of_the_guildpact_discounts_per_chosen_color_of_the_spell() {
 }
 
 // ---------------------------------------------------------------------------
+// Replicating Ring
+// ---------------------------------------------------------------------------
+
+const REPLICATING_RING: &str = "{T}: Add one mana of any color.\n\
+At the beginning of your upkeep, put a night counter on this artifact. Then if it has eight or more night counters on it, remove all of them and create eight colorless snow artifact tokens named Replicated Ring with \"{T}: Add one mana of any color.\"";
+
+/// The ring's upkeep with `night` counters already on it: returns the ring's
+/// night counters afterwards and the Replicated Ring tokens P0 controls.
+fn replicating_ring_upkeep(night: u32) -> (u32, usize) {
+    use engine::types::counter::CounterType;
+    let mut sc = GameScenario::new_n_player(3, 351);
+    sc.at_phase(Phase::Untap);
+    let ring = sc
+        .add_artifact_from_oracle(P0, "Replicating Ring", REPLICATING_RING)
+        .id();
+    sc.with_counter(ring, CounterType::Generic("night".to_string()), night);
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    let left = state.objects[&ring]
+        .counters
+        .get(&CounterType::Generic("night".to_string()))
+        .copied()
+        .unwrap_or_default();
+    let tokens = state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let object = &state.objects[*id];
+            object.is_token && object.name == "Replicated Ring" && object.controller == P0
+        })
+        .count();
+    (left, tokens)
+}
+
+/// CR 122.1 + CR 111.4: the eighth night counter makes the ring remove them
+/// all and create eight Replicated Ring tokens; the seventh does nothing more.
+#[test]
+fn replicating_ring_makes_eight_rings_on_the_eighth_night_counter() {
+    assert_eq!(replicating_ring_upkeep(7), (0, 8));
+    assert_eq!(replicating_ring_upkeep(5), (6, 0));
+}
+
+// ---------------------------------------------------------------------------
 // Champion of Stray Souls
 // ---------------------------------------------------------------------------
 
