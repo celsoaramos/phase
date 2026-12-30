@@ -17231,7 +17231,21 @@ pub(super) fn activation_cost_needs_x_choice(
     ability: &ResolvedAbility,
     cost: &AbilityCost,
 ) -> bool {
-    ability.chosen_x.is_none() && cost_needs_activation_x_announcement(cost)
+    ability.chosen_x.is_none()
+        && (cost_needs_activation_x_announcement(cost)
+            || variable_sacrifice_sets_target_x(ability, cost))
+}
+
+/// CR 107.3a + CR 601.2b: "Sacrifice X other creatures: Return X target
+/// creature cards …" (Champion of Stray Souls) — the X in the sacrifice is the
+/// X the targets count, so it is announced before targets are chosen and the
+/// sacrifice then takes exactly that many (`sacrifice_cost_bounds`). A
+/// variable sacrifice whose ability reads no X ("sacrifice any number of …")
+/// announces nothing; its count is chosen as the cost is paid.
+fn variable_sacrifice_sets_target_x(ability: &ResolvedAbility, cost: &AbilityCost) -> bool {
+    super::casting::find_non_self_sacrifice_cost(cost).is_some_and(|sacrifice| {
+        sacrifice.requirement == crate::types::ability::SacrificeRequirement::Variable
+    }) && super::ability_utils::ability_target_legality_needs_chosen_x(ability, None)
 }
 
 /// True when an activated ability's cost carries a symbolic X that must be

@@ -214,3 +214,69 @@ fn seal_of_the_guildpact_discounts_per_chosen_color_of_the_spell() {
         runner.state_mut().players[0].mana_pool.clear();
     }
 }
+
+// ---------------------------------------------------------------------------
+// Champion of Stray Souls
+// ---------------------------------------------------------------------------
+
+const CHAMPION_OF_STRAY_SOULS: &str = "{3}{B}{B}, {T}, Sacrifice X other creatures: Return X target creature cards from your graveyard to the battlefield.\n\
+{5}{B}{B}: Put this card from your graveyard on top of your library.";
+
+/// CR 107.3a + CR 601.2c: sacrificing two other creatures returns exactly two
+/// targeted creature cards from P0's graveyard; the third stays, and P1's
+/// graveyard card is not a legal target.
+#[test]
+fn champion_of_stray_souls_returns_as_many_cards_as_creatures_sacrificed() {
+    let mut sc = GameScenario::new_n_player(3, 361);
+    sc.at_phase(Phase::PreCombatMain);
+    let champion = sc
+        .add_creature_from_oracle(P0, "Champion of Stray Souls", 4, 4, CHAMPION_OF_STRAY_SOULS)
+        .id();
+    let fodder: Vec<ObjectId> = ["Isca A", "Isca B"]
+        .iter()
+        .map(|name| sc.add_creature(P0, name, 1, 1).id())
+        .collect();
+    let souls: Vec<ObjectId> = ["Alma A", "Alma B", "Alma C"]
+        .iter()
+        .map(|name| sc.add_creature_to_graveyard(P0, name, 2, 2).id())
+        .collect();
+    let foreign = sc.add_creature_to_graveyard(P1, "Alma de P1", 2, 2).id();
+    let mut runner = sc.build();
+    add_mana(&mut runner, P0, &[(ManaType::Black, 5)]);
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: champion,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut legal = Vec::new();
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::ChooseXValue { .. } => Some(GameAction::ChooseX { value: 2 }),
+            WaitingFor::TargetSelection { target_slots, .. } => {
+                legal = target_slots[0].legal_targets.clone();
+                Some(GameAction::SelectTargets {
+                    targets: souls[..2].iter().map(|id| TargetRef::Object(*id)).collect(),
+                })
+            }
+            WaitingFor::PayCost { .. } => Some(GameAction::SelectCards {
+                cards: fodder.clone(),
+            }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    assert!(!legal.contains(&TargetRef::Object(foreign)), "{legal:?}");
+    let state = runner.state();
+    for id in &fodder {
+        assert_eq!(state.objects[id].zone, Zone::Graveyard, "sacrificed");
+    }
+    assert_eq!(state.objects[&souls[0]].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&souls[1]].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&souls[2]].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&champion].zone, Zone::Battlefield);
+}
