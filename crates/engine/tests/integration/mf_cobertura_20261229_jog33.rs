@@ -2865,6 +2865,79 @@ fn felix_five_boots_doubles_only_its_controllers_combat_damage_triggers() {
 }
 
 // ---------------------------------------------------------------------------
+// Panoptic Projektor
+// ---------------------------------------------------------------------------
+
+const PANOPTIC_PROJEKTOR: &str = "{T}: The next face-down creature spell you cast this turn costs {3} less to cast.\n\
+If turning a face-down permanent face up causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.";
+
+/// Casts a morph creature face down (after tapping the Projektor when present)
+/// and turns it face up; its "turned face up" trigger gains 2 life. Returns
+/// (generic mana left after the face-down cast, P0 life at the end).
+fn projektor_face_up(with_projektor: bool, seed: u64) -> (usize, i32) {
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    let projektor = with_projektor.then(|| {
+        sc.add_artifact_from_oracle(P0, "Panoptic Projektor", PANOPTIC_PROJEKTOR)
+            .id()
+    });
+    let hidden = sc
+        .add_creature_to_hand_from_oracle(
+            P0,
+            "Escondido",
+            3,
+            3,
+            "Morph {1}\nWhen this creature is turned face up, you gain 2 life.",
+        )
+        .id();
+    let mut runner = sc.build();
+    if let Some(projektor) = projektor {
+        act(
+            &mut runner,
+            GameAction::ActivateAbility {
+                source_id: projektor,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        );
+        drive(&mut runner, &[], no_prompts, stack_empty);
+    }
+    add_mana(&mut runner, P0, &[(ManaType::Colorless, 3)]);
+    let card_id = runner.state().objects[&hidden].card_id;
+    act(
+        &mut runner,
+        GameAction::PlayFaceDown {
+            object_id: hidden,
+            card_id,
+        },
+    );
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    assert!(runner.state().objects[&hidden].face_down);
+    let left = runner.state().players[0].mana_pool.total();
+    runner.state_mut().players[0].mana_pool.clear();
+    add_mana(&mut runner, P0, &[(ManaType::Colorless, 1)]);
+    act(
+        &mut runner,
+        GameAction::TurnFaceUp {
+            object_id: hidden,
+            x: 0,
+        },
+    );
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    assert!(!runner.state().objects[&hidden].face_down);
+    (left, runner.state().players[0].life)
+}
+
+/// CR 702.37c + CR 601.2f + CR 603.2d: the tapped Projektor makes the face-down
+/// cast free ({3} less), and turning the creature face up triggers its ability
+/// twice.
+#[test]
+fn panoptic_projektor_discounts_the_face_down_cast_and_doubles_the_face_up_trigger() {
+    assert_eq!(projektor_face_up(false, 741), (0, 22), "control");
+    assert_eq!(projektor_face_up(true, 742), (3, 24));
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
