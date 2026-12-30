@@ -10318,9 +10318,17 @@ fn resolve_object_color_count(
     // the same antecedent, read as it last existed (CR 608.2h): the
     // sacrificed creature's colors, not the graveyard card's.
     if matches!(scope, ObjectScope::Anaphoric | ObjectScope::Demonstrative) {
-        return match ability.and_then(|a| a.effect_context_object.as_ref()) {
-            Some(snapshot) => distinct_color_count(&snapshot.lki.colors, pool),
-            None => resolve_object_color_count(
+        // CR 601.2f: while a spell's total cost is determined, the "it" of a
+        // cost modifier ("costs {1} less to cast for each of the chosen colors
+        // it is" — Seal of the Guildpact) is the spell being cast.
+        let cast_spell = ctx.spell.and_then(|spell| state.objects.get(&spell));
+        return match (
+            ability.and_then(|a| a.effect_context_object.as_ref()),
+            cast_spell,
+        ) {
+            (Some(snapshot), _) => distinct_color_count(&snapshot.lki.colors, pool),
+            (None, Some(spell)) => distinct_color_count(&spell.color, pool),
+            (None, None) => resolve_object_color_count(
                 state,
                 ObjectScope::EventSource,
                 ctx,

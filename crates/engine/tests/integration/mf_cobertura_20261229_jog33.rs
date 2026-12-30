@@ -1,0 +1,216 @@
+//! Cobertura 29/12, faixa A (jogadores e escolhas), bloco 33: cartas da triagem
+//! cuja leitura parecia certa. Cada teste joga a carta pelo motor com o texto
+//! Oracle verbatim, em mesa de três jogadores, para confirmar a leitura.
+
+use engine::game::combat::AttackTarget;
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
+use engine::types::actions::GameAction;
+use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+
+const P2: PlayerId = PlayerId(2);
+
+fn act(runner: &mut GameRunner, action: GameAction) {
+    let waiting = runner.state().waiting_for.clone();
+    runner
+        .act(action.clone())
+        .unwrap_or_else(|err| panic!("{action:?} at {waiting:?} failed: {err:?}"));
+}
+
+fn add_mana(runner: &mut GameRunner, player: PlayerId, mana: &[(ManaType, usize)]) {
+    for (kind, count) in mana {
+        for _ in 0..*count {
+            let unit = ManaUnit::new(*kind, ObjectId(0), false, vec![]);
+            runner.state_mut().players[player.0 as usize]
+                .mana_pool
+                .add(unit);
+        }
+    }
+}
+
+/// Casts `spell`; when the cast asks for targets, answers with `targets`
+/// (one per prompt slot, in order).
+fn cast(runner: &mut GameRunner, spell: ObjectId, targets: Vec<TargetRef>) {
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) && !targets.is_empty()
+    {
+        act(runner, GameAction::SelectTargets { targets });
+    }
+}
+
+/// Answers every prompt until `done` holds: attackers come from `attacks`
+/// (keyed by the attacking player), nobody blocks, priority is passed, and any
+/// other prompt goes to `answer`, which returns the action to take.
+fn drive(
+    runner: &mut GameRunner,
+    attacks: &[(ObjectId, AttackTarget)],
+    mut answer: impl FnMut(&GameState, &WaitingFor) -> Option<GameAction>,
+    done: impl Fn(&GameState) -> bool,
+) {
+    for _ in 0..300 {
+        if done(runner.state()) {
+            return;
+        }
+        let waiting = runner.state().waiting_for.clone();
+        let action = match &waiting {
+            WaitingFor::DeclareAttackers { player, .. } => GameAction::DeclareAttackers {
+                attacks: attacks
+                    .iter()
+                    .filter(|(id, _)| runner.state().objects[id].controller == *player)
+                    .filter(|(id, _)| runner.state().battlefield.contains(id))
+                    .cloned()
+                    .collect(),
+                bands: Vec::new(),
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: Vec::new(),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OrderTriggers { triggers, .. } => match answer(runner.state(), &waiting) {
+                Some(action) => action,
+                None => GameAction::OrderTriggers {
+                    order: (0..triggers.len()).collect(),
+                },
+            },
+            other => answer(runner.state(), other)
+                .unwrap_or_else(|| panic!("unexpected prompt {other:?}")),
+        };
+        act(runner, action);
+    }
+    panic!("the game never reached the expected point");
+}
+
+/// Accepts a cast offer with the action its kind takes (CR 702.85a cascade,
+/// CR 608.2g resolution casts).
+/// `GameScenario::at_phase` starts the game on turn 2; a later turn of P0
+/// is any turn past it.
+const SCENARIO_TURN: u32 = 2;
+
+fn accept_cast_offer(waiting: &WaitingFor) -> Option<GameAction> {
+    use engine::types::actions::CastChoice;
+    use engine::types::game_state::CastOfferKind;
+    let WaitingFor::CastOffer { kind, .. } = waiting else {
+        return None;
+    };
+    Some(match kind {
+        CastOfferKind::Cascade { .. } => GameAction::CascadeChoice {
+            choice: CastChoice::Cast,
+        },
+        CastOfferKind::Discover { .. } => GameAction::DiscoverChoice {
+            choice: CastChoice::Cast,
+        },
+        CastOfferKind::GraveyardPaidCast { .. } => GameAction::GraveyardPaidCastChoice {
+            choice: CastChoice::Cast,
+        },
+        CastOfferKind::FreeCastWindow { candidates, .. } => GameAction::FreeCastWindowChoice {
+            selection: candidates.first().copied(),
+        },
+        _ => return None,
+    })
+}
+
+fn no_prompts(_: &GameState, _: &WaitingFor) -> Option<GameAction> {
+    None
+}
+
+fn stack_empty(state: &GameState) -> bool {
+    state.stack.is_empty() && matches!(state.waiting_for, WaitingFor::Priority { .. })
+}
+
+// ---------------------------------------------------------------------------
+// Seal of the Guildpact
+// ---------------------------------------------------------------------------
+
+const SEAL_OF_THE_GUILDPACT: &str = "As this artifact enters, choose two colors.\n\
+Each spell you cast costs {1} less to cast for each of the chosen colors it is.";
+
+/// CR 601.2f + CR 105.2: with white and blue chosen, a white-and-blue spell
+/// costs {2} less, a white one {1} less and a red one full price.
+#[test]
+fn seal_of_the_guildpact_discounts_per_chosen_color_of_the_spell() {
+    use engine::types::mana::ManaCostShard;
+    let mut sc = GameScenario::new_n_player(3, 341);
+    sc.at_phase(Phase::PreCombatMain);
+    let seal = sc
+        .add_artifact_to_hand_from_oracle(P0, "Seal of the Guildpact", SEAL_OF_THE_GUILDPACT)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    // CR 202.2: a spell's colors come from its mana cost, so each spell's cost
+    // carries its colored symbols; the Seal reduces only the generic part.
+    let spells: Vec<(ObjectId, Vec<ManaCostShard>)> = [
+        ("Azorio", vec![ManaCostShard::White, ManaCostShard::Blue]),
+        ("Branco", vec![ManaCostShard::White]),
+        ("Vermelho", vec![ManaCostShard::Red]),
+    ]
+    .into_iter()
+    .map(|(name, shards)| {
+        let id = sc
+            .add_spell_to_hand_from_oracle(P0, name, false, "You gain 1 life.")
+            .with_mana_cost(ManaCost::Cost {
+                shards: shards.clone(),
+                generic: 2,
+            })
+            .id();
+        (id, shards)
+    })
+    .collect();
+    let mut runner = sc.build();
+    cast(&mut runner, seal, Vec::new());
+    // CR 105.2: the two colors are chosen together, as one pair.
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::NamedChoice { options, .. } => {
+                assert!(
+                    options.iter().any(|option| option == "White, Blue"),
+                    "{options:?}"
+                );
+                Some(GameAction::ChooseOption {
+                    choice: "White, Blue".to_string(),
+                })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    // Generic mana paid: {2} less for white-and-blue, {1} less for white, none
+    // for red.
+    for ((spell, shards), expected_generic) in spells.iter().zip([0usize, 1, 2]) {
+        let colored: Vec<(ManaType, usize)> = shards
+            .iter()
+            .map(|shard| {
+                let mana = match shard {
+                    ManaCostShard::White => ManaType::White,
+                    ManaCostShard::Blue => ManaType::Blue,
+                    _ => ManaType::Red,
+                };
+                (mana, 1)
+            })
+            .collect();
+        add_mana(&mut runner, P0, &colored);
+        add_mana(&mut runner, P0, &[(ManaType::Colorless, 2)]);
+        cast(&mut runner, *spell, Vec::new());
+        let left = runner.state().players[0].mana_pool.total();
+        assert_eq!(2 - left, expected_generic, "{spell:?}");
+        drive(&mut runner, &[], no_prompts, stack_empty);
+        runner.state_mut().players[0].mana_pool.clear();
+    }
+}
