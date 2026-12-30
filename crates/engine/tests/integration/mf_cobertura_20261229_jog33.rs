@@ -2938,6 +2938,80 @@ fn panoptic_projektor_discounts_the_face_down_cast_and_doubles_the_face_up_trigg
 }
 
 // ---------------------------------------------------------------------------
+// Bloodthirster
+// ---------------------------------------------------------------------------
+
+const BLOODTHIRSTER: &str = "Flying, trample\n\
+Whenever this creature deals combat damage to a player, untap it. After this phase, there is an additional combat phase.\n\
+This creature can't attack a player it has already attacked this turn.";
+
+/// CR 500.8 + CR 508.1c: after hitting P1, the Bloodthirster untaps and gets an
+/// additional combat in which it may attack P2 but not P1 again; after hitting
+/// P2 too, the third combat offers it no player at all.
+#[test]
+fn bloodthirster_attacks_each_player_once_across_extra_combats() {
+    let mut sc = GameScenario::new_n_player(3, 751);
+    sc.at_phase(Phase::PreCombatMain);
+    let thirster = sc
+        .add_creature_from_oracle(P0, "Bloodthirster", 6, 6, BLOODTHIRSTER)
+        .id();
+    let mut runner = sc.build();
+    let mut offered: Vec<Vec<AttackTarget>> = Vec::new();
+    for _ in 0..400 {
+        let state = runner.state();
+        if state.phase == Phase::End || state.active_player != P0 {
+            break;
+        }
+        let waiting = state.waiting_for.clone();
+        let action = match &waiting {
+            WaitingFor::DeclareAttackers {
+                valid_attack_targets_by_attacker,
+                ..
+            } => {
+                let targets: Vec<AttackTarget> = valid_attack_targets_by_attacker
+                    .as_ref()
+                    .and_then(|by| by.get(&thirster).cloned())
+                    .unwrap_or_default();
+                offered.push(targets.clone());
+                let pick = [P1, P2]
+                    .into_iter()
+                    .map(AttackTarget::Player)
+                    .find(|target| targets.contains(target));
+                GameAction::DeclareAttackers {
+                    attacks: pick.map(|t| vec![(thirster, t)]).unwrap_or_default(),
+                    bands: Vec::new(),
+                }
+            }
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: Vec::new(),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    let state = runner.state();
+    assert_eq!(state.players[1].life, 14, "first combat hits P1");
+    assert_eq!(state.players[2].life, 14, "second combat hits P2");
+    // The third combat (from the second hit) may skip the declaration when
+    // nothing can attack; when it is offered, neither player is.
+    assert!((2..=3).contains(&offered.len()), "{offered:?}");
+    assert!(offered[0].contains(&AttackTarget::Player(P1)));
+    assert!(
+        !offered[1].contains(&AttackTarget::Player(P1)),
+        "{offered:?}"
+    );
+    assert!(offered[1].contains(&AttackTarget::Player(P2)));
+    if let Some(third) = offered.get(2) {
+        assert!(
+            !third.contains(&AttackTarget::Player(P1))
+                && !third.contains(&AttackTarget::Player(P2)),
+            "{offered:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
