@@ -1466,6 +1466,83 @@ fn murkfiend_liege_pumps_by_color_and_untaps_on_other_players_turns() {
 }
 
 // ---------------------------------------------------------------------------
+// Port Razer
+// ---------------------------------------------------------------------------
+
+const PORT_RAZER: &str = "Whenever this creature deals combat damage to a player, untap each creature you control. After this phase, there is an additional combat phase.\n\
+This creature can't attack a player it has already attacked this turn.";
+
+/// CR 500.8 + CR 508.1c: after hitting P1, Port Razer untaps and gets an extra
+/// combat in which P1 is no longer a legal player to attack but P2 is.
+#[test]
+fn port_razer_attacks_again_but_only_a_player_it_has_not_attacked() {
+    let mut sc = GameScenario::new_n_player(3, 511);
+    sc.at_phase(Phase::PreCombatMain);
+    let razer = sc
+        .add_creature_from_oracle(P0, "Port Razer", 4, 4, PORT_RAZER)
+        .id();
+    let mut runner = sc.build();
+    let mut combats = 0;
+    let mut second_targets = Vec::new();
+    let mut third_targets = vec![AttackTarget::Player(P1)];
+    for _ in 0..200 {
+        let state = runner.state();
+        if combats >= 2 && state.phase == Phase::PostCombatMain && stack_empty(state) {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::DeclareAttackers {
+                valid_attack_targets_by_attacker,
+                ..
+            } => {
+                combats += 1;
+                if combats == 1 {
+                    GameAction::DeclareAttackers {
+                        attacks: vec![(razer, AttackTarget::Player(P1))],
+                        bands: Vec::new(),
+                    }
+                } else if combats >= 3 {
+                    // Hitting P2 earned a third combat, but both players have
+                    // now been attacked this turn.
+                    third_targets = valid_attack_targets_by_attacker
+                        .as_ref()
+                        .and_then(|map| map.get(&razer).cloned())
+                        .unwrap_or_default();
+                    GameAction::DeclareAttackers {
+                        attacks: Vec::new(),
+                        bands: Vec::new(),
+                    }
+                } else {
+                    second_targets = valid_attack_targets_by_attacker
+                        .as_ref()
+                        .and_then(|map| map.get(&razer).cloned())
+                        .unwrap_or_default();
+                    GameAction::DeclareAttackers {
+                        attacks: vec![(razer, AttackTarget::Player(P2))],
+                        bands: Vec::new(),
+                    }
+                }
+            }
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: Vec::new(),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    assert_eq!(combats, 3, "each hit adds an additional combat phase");
+    assert!(
+        !second_targets.contains(&AttackTarget::Player(P1)),
+        "{second_targets:?}"
+    );
+    assert!(second_targets.contains(&AttackTarget::Player(P2)));
+    assert!(third_targets.is_empty(), "{third_targets:?}");
+    let life: Vec<i32> = runner.state().players.iter().map(|p| p.life).collect();
+    assert_eq!(life, vec![20, 16, 16]);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
