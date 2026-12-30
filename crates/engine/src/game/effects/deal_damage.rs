@@ -7191,6 +7191,7 @@ fn collect_matching_players(
                     | PlayerFilter::ScopedPlayer
                     | PlayerFilter::DeclaredPlayers { .. }
                     | PlayerFilter::GrantingObjectCaster
+                    | PlayerFilter::GrantingEffectController { .. }
                     | PlayerFilter::ChosenPlayer { .. } => false,
                     // CR 109.4 + CR 109.5: "each [player class] who controls
                     // [comparator] [count] [filter]" — candidate satisfies both
@@ -7692,6 +7693,7 @@ fn collect_each_player_damage<'a>(
                     | PlayerFilter::ScopedPlayer
                     | PlayerFilter::DeclaredPlayers { .. }
                     | PlayerFilter::GrantingObjectCaster
+                    | PlayerFilter::GrantingEffectController { .. }
                     | PlayerFilter::ChosenPlayer { .. } => false,
                     // CR 109.4 + CR 109.5: "each [player class] who controls
                     // [comparator] [count] [filter]" — candidate satisfies both

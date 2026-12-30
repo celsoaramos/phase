@@ -5140,7 +5140,8 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
             | PlayerFilter::TargetPlayer
             | PlayerFilter::ScopedPlayer
             | PlayerFilter::DeclaredPlayers { .. }
-            | PlayerFilter::GrantingObjectCaster => false,
+            | PlayerFilter::GrantingObjectCaster
+            | PlayerFilter::GrantingEffectController { .. } => false,
         },
     }
 }
@@ -5939,7 +5940,8 @@ fn player_filter_reads_life(pf: &PlayerFilter) -> bool {
         | PlayerFilter::TargetPlayer
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
-        | PlayerFilter::GrantingObjectCaster => false,
+        | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. } => false,
     }
 }
 
@@ -15291,6 +15293,17 @@ fn apply_continuous_effect_filtered(
             // mana-spend concession keeps independent copies distinct (CR 113.2c).
             ContinuousModification::GrantAbility { definition } => {
                 let mut granted = *definition.clone();
+                // CR 109.5 + CR 602.2: "Only you may activate this ability"
+                // written by the granting effect names that effect's
+                // controller — bound here, as the grant is installed, so the
+                // permission stays with that player when the recipient changes
+                // control.
+                if let Some(crate::types::ability::PlayerFilter::GrantingEffectController {
+                    player,
+                }) = granted.activator_filter.as_mut()
+                {
+                    *player = Some(effect.controller);
+                }
                 // CR 609.4b: A previously bound concession applies to the
                 // original grant's activation costs.
                 if granted.kind == AbilityKind::Activated {

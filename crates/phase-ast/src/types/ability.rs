@@ -3109,6 +3109,11 @@ pub enum DamageRedirectTarget {
     /// captured at resolution. Outside that normalization, the live recipient
     /// resolver reads the replacement host's current controller.
     Controller,
+    /// CR 108.3 + CR 614.9: "...to its owner instead" — the owner of the
+    /// creating ability's source (Personal Incarnation). Ownership never
+    /// changes, so a resolving instruction captures it like `Controller`; the
+    /// live recipient resolver reads the replacement host's owner.
+    SourceOwner,
     /// "...to its/that source's/that spell's controller instead" — the
     /// prospective damage source's controller, read when the damage event is
     /// replaced (Mirror Strike, Reverberation, Reflect Damage). This is distinct
@@ -3119,6 +3124,13 @@ pub enum DamageRedirectTarget {
     /// "...to ~ instead" / "...dealt to this creature instead" — the replacement
     /// source object itself (Beacon of Destiny).
     SourceObject,
+    /// CR 614.9 + CR 109.4: "All damage that would be dealt to enchanted
+    /// creature is dealt to its controller instead" — the controller of the
+    /// permanent the replaced damage would have been dealt to, read when the
+    /// damage event is replaced (Treacherous Link). The recipient-side
+    /// counterpart of `DamageSourceController`; meaningful only when the
+    /// replaced damage is dealt to a permanent.
+    DamageRecipientController,
     /// CR 614.9: "...that creature deals that damage to itself instead" — the
     /// prospective damage source object, read when the damage event is
     /// replaced (Shield Dancer). The object counterpart of
@@ -11584,6 +11596,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::TriggeringSpellTargetController
@@ -11931,6 +11944,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::TriggeringSpellTargetController
@@ -12763,6 +12777,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::TriggeringSpellTargetController
@@ -15550,6 +15565,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::TriggeringSpellTargetController
@@ -19336,6 +19352,17 @@ pub enum PlayerFilter {
     /// other than this artifact's owner" (Crown of Doom). Read from the source
     /// live, else from its last known information (CR 608.2h).
     SourceOwner,
+    /// CR 109.5 + CR 602.2: "you" written OUTSIDE the quotes of a granted
+    /// ability — the controller of the effect that grants it, not of the
+    /// object that has it ("… gains "{0}: …" Only you may activate this
+    /// ability." — Martyrdom). The parser leaves `player` unset; the layer pass
+    /// that installs the grant binds it to the granting effect's controller,
+    /// so the permission stays with that player when the creature changes
+    /// control. Unbound, it names nobody.
+    GrantingEffectController {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<PlayerId>,
+    },
     /// CR 607.2d: the players chosen for the source by its linked "choose two
     /// players" ability, read from the source live, else from its last known
     /// information (CR 608.2h). `except` drops the players it names: "the
@@ -30565,6 +30592,14 @@ pub enum Effect {
         /// matching event, leaving the remainder on the original recipient.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         redirect_amount: Option<PreventionAmount>,
+        /// CR 614.9 + CR 107.3a: a variable redirect cap ("the next X damage
+        /// that would be dealt … is dealt to … instead" — Hazduhr the Abbot).
+        /// When set, it is resolved as the effect is created and overrides the
+        /// placeholder in `redirect_amount` with a static `Next(n)` cap,
+        /// mirroring `PreventDamage::amount_dynamic`. `None` for fixed and
+        /// whole-event redirections.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        redirect_amount_dynamic: Option<QuantityExpr>,
         /// CR 115.1: The redirect recipient's target filter for the
         /// `ChosenTarget` form ("...deals that damage to target creature
         /// instead" — Soltari Guerrillas; "...is dealt to any target instead" —
@@ -34400,6 +34435,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
             | PlayerFilter::SourceOwner
+            | PlayerFilter::GrantingEffectController { .. }
             | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController

@@ -9,11 +9,11 @@ use nom::Parser;
 use std::ops::Range;
 
 use crate::types::ability::{
-    AbilityCondition, AbilityDefinition, AbilityKind, AdditionalCostOrigin,
-    AdditionalCostPaymentSource, ChoiceType, ControllerRef, Effect, ModalChoice,
-    ModalSelectionCondition, ModalSelectionConstraint, PlayerFilter, QuantityExpr, QuantityRef,
-    ReplacementDefinition, StackAbilityKind, StaticCondition, TargetFilter, TargetSelectionMode,
-    TriggerCondition, TypedFilter,
+    AbilityCondition, AbilityDefinition, AbilityKind, ActivationManaPaymentRestriction,
+    AdditionalCostOrigin, AdditionalCostPaymentSource, ChoiceType, ControllerRef, Effect,
+    ModalChoice, ModalSelectionCondition, ModalSelectionConstraint, PlayerFilter, QuantityExpr,
+    QuantityRef, ReplacementDefinition, StackAbilityKind, StaticCondition, TargetFilter,
+    TargetSelectionMode, TriggerCondition, TypedFilter,
 };
 use crate::types::replacements::ReplacementEvent;
 use crate::types::triggers::TriggerMode;
@@ -1636,6 +1636,39 @@ fn report_unsupported_pawprint_budget(header: &ModalHeaderAst, ctx: &mut ParseCo
     }
 }
 
+/// CR 107.3 + CR 601.2b + CR 601.2h: a modal activated ability whose every
+/// mode ends in the same "Spend only <color> mana on X." rider (Atalya, Samite
+/// Master). X is announced for the ability, not for a mode, so a rider shared
+/// by all modes is one activation-wide gate on the X payment: strip it from
+/// each mode body and lift it onto the ability. The per-line authority
+/// (`strip_activated_x_color_restriction`) still requires a pure-`{X}` mana
+/// cost; a rider carried by only some modes stays in their text as an
+/// explicit gap.
+fn lift_shared_x_color_restriction(
+    modes: &mut [ModeAst],
+    cost_text: &str,
+) -> Option<ActivationManaPaymentRestriction> {
+    let stripped: Vec<(String, Option<ActivationManaPaymentRestriction>)> = modes
+        .iter()
+        .map(|mode| {
+            let (body, restriction) =
+                super::oracle::strip_activated_x_color_restriction(&mode.body, cost_text);
+            (body.to_string(), restriction)
+        })
+        .collect();
+    let shared = stripped.first()?.1?;
+    if !stripped
+        .iter()
+        .all(|(_, restriction)| *restriction == Some(shared))
+    {
+        return None;
+    }
+    for (mode, (body, _)) in modes.iter_mut().zip(stripped) {
+        mode.body = body;
+    }
+    Some(shared)
+}
+
 pub(crate) fn lower_oracle_block_ir(
     block: OracleBlockAst,
     card_name: &str,
@@ -1656,9 +1689,11 @@ pub(crate) fn lower_oracle_block_ir(
         OracleBlockAst::ActivatedModal {
             cost_text,
             header,
-            modes,
+            mut modes,
             constraints,
         } => {
+            let activation_mana_payment_restriction =
+                lift_shared_x_color_restriction(&mut modes, &cost_text);
             let payload = ModalPayloadIr {
                 choice: build_modal_choice(&header, &modes),
                 modes: parse_modal_mode_irs(None, &modes, AbilityKind::Activated, ctx),
@@ -1666,6 +1701,7 @@ pub(crate) fn lower_oracle_block_ir(
             let mut ability = modal_marker_ir(&header, AbilityKind::Activated, payload, ctx);
             ability.shell.cost = Some(parse_activation_cost(&cost_text));
             ability.shell.activation_restrictions = constraints.restrictions;
+            ability.shell.activation_mana_payment_restriction = activation_mana_payment_restriction;
             OracleBlockIr::Activated(ability)
         }
         OracleBlockAst::Modal { header, modes } => OracleBlockIr::Modal {

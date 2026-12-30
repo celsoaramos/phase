@@ -155,7 +155,7 @@ where
         .any(|&id| state.objects.get(&id).is_some_and(&pred))
 }
 
-fn is_fast_mana_object(obj: &engine::game::GameObject) -> bool {
+pub(super) fn is_fast_mana_object(obj: &engine::game::GameObject) -> bool {
     is_mana_dork_parts(&obj.card_types.core_types, &obj.abilities)
         || is_ritual_parts(&obj.card_types.core_types, &obj.abilities)
 }

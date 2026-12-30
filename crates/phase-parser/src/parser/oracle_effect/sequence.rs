@@ -44,7 +44,7 @@ use crate::types::ability::{
     MultiTargetSpec, ObjectScope, PermissionGrantee, PlayerFilter, PtValue, QuantityExpr,
     QuantityRef, RevealUntilDisposition, SpellStackToGraveyardReplacement, StaticDefinition,
     SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause, TokenAttackDestination,
-    TypeFilter, TypedFilter,
+    TypeFilter, TypedFilter, ZoneChoiceChooser,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
@@ -186,8 +186,17 @@ fn is_search_result_reveal_clause(lower: &str) -> bool {
 }
 
 pub(super) fn search_result_reveal_number(lower: &str) -> Option<AnaphorNumber> {
-    all_consuming(delimited(
-        tag::<_, _, OracleError<'_>>("reveal "),
+    all_consuming(parse_search_result_reveal)
+        .parse(lower.trim())
+        .ok()
+        .map(|(_, number)| number)
+}
+
+/// "reveal <it | that card | the card | them | those cards>[.]" — the reveal of a
+/// search's found cards, with the grammatical number of its anaphor.
+fn parse_search_result_reveal(input: &str) -> OracleResult<'_, AnaphorNumber> {
+    delimited(
+        tag("reveal "),
         alt((
             value(
                 AnaphorNumber::Singular,
@@ -199,10 +208,21 @@ pub(super) fn search_result_reveal_number(lower: &str) -> Option<AnaphorNumber> 
             ),
         )),
         opt(tag(".")),
-    ))
-    .parse(lower.trim())
-    .ok()
-    .map(|(_, number)| number)
+    )
+    .parse(input)
+}
+
+/// CR 701.20a + CR 701.23a: the number of a reveal written as the last item of
+/// the search's own sentence ("search your library … for up to five Doctor cards,
+/// reveal them"), where the reveal is folded into the search clause instead of
+/// standing as a clause of its own.
+pub(super) fn trailing_search_reveal_number(lower: &str) -> Option<AnaphorNumber> {
+    let lower = lower.trim();
+    let (offset, number, _) =
+        nom_primitives::scan_last_at_word_boundaries_with_offset(lower, |input| {
+            terminated(parse_search_result_reveal, eof).parse(input)
+        })?;
+    lower[..offset].trim_end().ends_with(',').then_some(number)
 }
 
 /// CR 701.23a + CR 406.3: compose the optional continuation connector, the
@@ -548,6 +568,46 @@ fn has_choice_partition_destinations(lower: &str) -> bool {
     .is_some()
 }
 
+/// CR 608.2c + CR 608.2d: "An/Target opponent chooses <N>." right after a search
+/// (Intuition) — the elided partitive names the cards that search found, so it
+/// is the same choice as "chooses <N> of those cards". Returns the count.
+fn parse_bare_opponent_choice(lower: &str) -> Option<u32> {
+    all_consuming(delimited(
+        alt((
+            tag::<_, _, OracleError<'_>>("an opponent chooses "),
+            tag("target opponent chooses "),
+        )),
+        nom_primitives::parse_number,
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()
+    .map(|(_, count)| count)
+}
+
+/// CR 608.2c + CR 608.2d: the whole "An/Target opponent chooses one. Put that
+/// card into <zone> and the rest into <zone>" pair (Intuition) inside a search
+/// body. "That card" is the chosen card only because the choice comes right
+/// before it; after a bare search it would be the found card instead.
+fn has_bare_opponent_choice_partition(lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(lower, |input| {
+        value(
+            (),
+            (
+                alt((
+                    tag::<_, _, OracleError<'_>>("an opponent chooses "),
+                    tag("target opponent chooses "),
+                )),
+                nom_primitives::parse_number,
+                tag(". "),
+                map_opt(rest, parse_put_that_card_partition_destinations),
+            ),
+        )
+        .parse(input)
+    })
+    .is_some()
+}
+
 /// CR 608.2c + CR 701.23a: a later "choose <N> of them[ at random] and put that
 /// card into <zone>" instruction (Signal the Clans) owns where the chosen found
 /// card goes; the unchosen found cards stay in the library.
@@ -754,6 +814,22 @@ fn parse_put_chosen_cards_at_library_position(lower: &str) -> Option<LibraryPosi
 fn parse_put_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone, bool)> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("put ").parse(lower).ok()?;
     let (rest, _) = parse_chosen_cards_reference(rest).ok()?;
+    parse_put_partition_tail(rest)
+}
+
+/// CR 608.2c: "Put that card into <zone> and the rest <destination>" right
+/// after a choice (Intuition), where "that card" is the card just chosen.
+fn parse_put_that_card_partition_destinations(lower: &str) -> Option<(Zone, Zone, bool)> {
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("put that card"),
+        tag("put those cards"),
+    ))
+    .parse(lower)
+    .ok()?;
+    parse_put_partition_tail(rest)
+}
+
+fn parse_put_partition_tail(rest: &str) -> Option<(Zone, Zone, bool)> {
     let (rest, chosen_destination) = parse_choice_partition_destination(rest).ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" and ").parse(rest).ok()?;
     let (rest, _) = opt(tag::<_, _, OracleError<'_>>("put ")).parse(rest).ok()?;
@@ -1718,6 +1794,30 @@ fn parse_rest_on_bottom_tail(input: &str) -> OracleResult<'_, DigRestOrder> {
     let (input, _) = opt(tag(".")).parse(input)?;
     let (input, _) = eof(input)?;
     Ok((input, rest_order.unwrap_or(DigRestOrder::Preserve)))
+}
+
+/// CR 401.4 + CR 701.20e: "[you] put all but N of them on the bottom of
+/// <library> [in a random/any order]" — N of the looked-at cards stay on top.
+fn parse_put_all_but_n_on_bottom_line(input: &str) -> OracleResult<'_, (u32, DigRestOrder)> {
+    let (input, (_, _, kept, _)) = (
+        opt(tag("you ")),
+        tag("put all but "),
+        nom_primitives::parse_number,
+        tag(" of them on the bottom of "),
+    )
+        .parse(input)?;
+    let (input, _) = alt((
+        value((), tag("that library")),
+        value((), (parse_partition_owner_possessive, tag("library"))),
+    ))
+    .parse(input)?;
+    let (input, rest_order) = opt(alt((
+        value(DigRestOrder::Random, tag(" in a random order")),
+        value(DigRestOrder::PlayerChoice, tag(" in any order")),
+    )))
+    .parse(input)?;
+    let (input, _) = (opt(tag(".")), eof).parse(input)?;
+    Ok((input, (kept, rest_order.unwrap_or(DigRestOrder::Preserve))))
 }
 
 /// Whole-line dig continuation matcher — delegates to [`parse_put_rest_on_bottom_line`]
@@ -9433,6 +9533,34 @@ pub(super) fn apply_clause_continuation(
                 previous.face_down_in_exile = ExileConcealment::FaceDown;
             }
         }
+        ContinuationAst::DigAllButOnBottom {
+            kept_on_top,
+            rest_order: order,
+        } => {
+            // CR 401.4 + CR 701.20e: the kept cards go back on top and the
+            // remainder on the bottom — the Dig library reorder form.
+            if let Some(previous) = defs.last_mut() {
+                if let Effect::Dig {
+                    destination,
+                    keep_count,
+                    keep_count_expr,
+                    up_to,
+                    rest_destination,
+                    rest_remainder,
+                    rest_order,
+                    ..
+                } = &mut *previous.effect
+                {
+                    *destination = Some(Zone::Library);
+                    *keep_count = Some(kept_on_top);
+                    *keep_count_expr = None;
+                    *up_to = false;
+                    *rest_destination = Some(Zone::Library);
+                    *rest_remainder = crate::types::ability::DigRestRemainder::Route;
+                    *rest_order = order;
+                }
+            }
+        }
         ContinuationAst::PutChoiceRemainderOnBottom { chosen_destination } => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -10879,6 +11007,8 @@ pub(super) fn continuation_absorbs_current(
         ContinuationAst::TieBreakChoiceRestated => true,
         ContinuationAst::ExileSearchResultFaceDown => true,
         ContinuationAst::PutChoiceRemainderOnBottom { .. } => true,
+        // Recognition is gated on a preceding `Dig`, which lowering patches.
+        ContinuationAst::DigAllButOnBottom { .. } => true,
         ContinuationAst::PutChosenLibraryCardsIntoHand => true,
         ContinuationAst::ChoicePartitionDestinations { .. } => true,
         ContinuationAst::PutChosenCardsAtLibraryPosition { .. } => true,
@@ -10974,6 +11104,7 @@ pub(super) fn parse_intrinsic_continuation_ast(
             }
             // CR 701.24b: the found cards stay in the library until that partition moves them.
             if has_choice_partition_destinations(&full_lower)
+                || has_bare_opponent_choice_partition(&full_lower)
                 || has_found_set_choice_delivery(&full_lower)
             {
                 return None;
@@ -13917,7 +14048,13 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         } if parse_put_chosen_cards_into_hand_line(lower.trim()).is_ok() => {
             Some(ContinuationAst::PutChosenLibraryCardsIntoHand)
         }
-        Effect::ChooseFromZone { .. } => parse_choice_partition_destinations(&lower)
+        Effect::ChooseFromZone { chooser, .. } => parse_choice_partition_destinations(&lower)
+            .or_else(|| {
+                (*chooser == ZoneChoiceChooser::Opponent)
+                    .then(|| parse_put_that_card_partition_destinations(&lower))
+                    .flatten()
+                    .map(|(chosen, rest, tapped)| (Some(chosen), rest, tapped))
+            })
             .map(|(chosen_destination, rest_destination, rest_enter_tapped)| {
                 ContinuationAst::ChoicePartitionDestinations {
                     chosen_destination,
@@ -14009,6 +14146,14 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 Chooser::Controller
             };
             Some(ContinuationAst::ChooseFromExile { count, chooser })
+        }
+        // CR 608.2c + CR 608.2d: "Target opponent chooses one." (Intuition) —
+        // the found cards wait in the library exactly as in the arm above.
+        Effect::SearchLibrary { .. } if parse_bare_opponent_choice(&lower).is_some() => {
+            parse_bare_opponent_choice(&lower).map(|count| ContinuationAst::ChooseFromExile {
+                count,
+                chooser: Chooser::Opponent,
+            })
         }
         // CR 701.23a + CR 701.20a: a search-to-hand result restated as "reveal it"
         // / "put it into your hand" — or the third-person "reveals it" / "puts it
@@ -14162,6 +14307,17 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // reveal elides "of them" (Eye of Yawgmoth).
         Effect::Dig { .. } if elided_of_them_keep_head(lower.trim()).is_some() => {
             parse_dig_from_among(&lower, text, ctx)
+        }
+        // CR 401.4 + CR 701.20e: "put all but N of them on the bottom of your
+        // library [in a random order]" (Aladdin's Lamp).
+        Effect::Dig { .. }
+            if let Ok((_, (kept_on_top, rest_order))) =
+                parse_put_all_but_n_on_bottom_line(lower.trim()) =>
+        {
+            Some(ContinuationAst::DigAllButOnBottom {
+                kept_on_top,
+                rest_order,
+            })
         }
         // "Put/return up to N [filter] from among them/those cards onto the
         // battlefield/into your hand/to your hand"
@@ -17042,8 +17198,18 @@ mod tests {
         let mut saw_originless_exile = false;
         let mut saw_face_down_intent = false;
         while let Some(current) = node {
-            if let Effect::SearchLibrary { source_zones, .. } = &*current.effect {
-                saw_multi_zone_search = source_zones.iter().any(|zone| *zone != Zone::Library);
+            // CR 608.2d: "and/or" makes the zone list an election between
+            // branches; each branch keeps the searched non-library zones.
+            let searches: Vec<&Effect> = match &*current.effect {
+                Effect::ChooseOneOf { branches, .. } => {
+                    branches.iter().map(|branch| &*branch.effect).collect()
+                }
+                effect => vec![effect],
+            };
+            for effect in searches {
+                if let Effect::SearchLibrary { source_zones, .. } = effect {
+                    saw_multi_zone_search |= source_zones.iter().any(|zone| *zone != Zone::Library);
+                }
             }
             if let Effect::ChangeZone {
                 origin: None,
