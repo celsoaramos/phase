@@ -14206,8 +14206,9 @@
   },
   {
    "carta": "Dimir Keyrune",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'não pode ser bloqueado neste turno'."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. A Keyrune animada não pode ser bloqueada no turno (CR 613.1f + CR 509.1a).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Kaalia of the Vast",
@@ -14236,13 +14237,15 @@
   },
   {
    "carta": "Sword of the Paruns",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Os bônus estáticos estão certos, mas '{3}: vire ou desvire a criatura equipada' vira alvo: com Shroud a ativação é recusada."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"{3}: You may tap or untap equipped creature\" não tem alvo: funciona com a criatura equipada com Shroud, e a escolha virar/desvirar é na resolução (CR 115.10a + CR 301.5a).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Tectonic Edge",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: ativa com 2+2 terrenos em oponentes diferentes; a condição é por oponente (algum oponente com 4 ou mais)."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. Só ativa quando um mesmo oponente controla quatro ou mais terrenos (CR 102.3 + CR 602.1b).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Vizier of Many Faces",
@@ -14256,8 +14259,9 @@
   },
   {
    "carta": "Yennett, Cryptic Sovereign",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta a condição de valor de mana ímpar."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. Só conjura de graça se o valor de mana for ímpar; senão compra (CR 107.1 + CR 202.3).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Archivist of Gondor",
@@ -14271,13 +14275,15 @@
   },
   {
    "carta": "Arterial Alchemy",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta conceder 'Equip {2}' aos Blood."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"and equip {2}\" depois da habilidade entre aspas é concedido: os Blood viram Equipamento com um equip {2} (CR 702.6a).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Avatar of Fury",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Soma os terrenos de todos os oponentes; a condição é 'um oponente controla sete ou mais'."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. O desconto vale quando um mesmo oponente controla sete ou mais terrenos, não a soma dos oponentes (CR 102.3).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Bounty of Skemfar",
@@ -14286,8 +14292,9 @@
   },
   {
    "carta": "Brotherhood Scribe",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho de ganhar energia não exige 'durante o seu turno'."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. O gatilho de ganhar energia só dispara \"during your turn\" (CR 603.2).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Cephalid Facetaker",
@@ -14306,8 +14313,9 @@
   },
   {
    "carta": "Contaminant Grafter",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho dispara por criatura e por qualquer dano; o texto é um gatilho só, por dano de combate a jogadores."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. Prolifera uma vez por passo de dano de combate em que criaturas suas causam dano a jogadores (CR 603.2c + CR 510.2).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Cosima, God of the Voyage",
@@ -14316,8 +14324,9 @@
   },
   {
    "carta": "Dan Lewis",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta conceder Equip {1} aos artefatos."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"and equip {1}\" depois da habilidade entre aspas é concedido aos artefatos não-criatura, com +1/+0 (CR 702.6a + CR 613.6).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Demonic Covenant",
@@ -14376,8 +14385,9 @@
   },
   {
    "carta": "Immovable Rod",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'não pode atacar nem bloquear'; só perde as habilidades."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. O alvo perde as habilidades e também não pode atacar nem bloquear até a Rod desvirar (CR 613.1f + CR 611.2a + CR 509.1a).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Imposter Mech",
@@ -14406,13 +14416,15 @@
   },
   {
    "carta": "March of the Canonized",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A condição de devoção fica só na resolução; falta checar quando o gatilho dispara (intervening if)."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. A devoção a branco e preto 7+ é intervening-if: checada no início da manutenção e de novo na resolução (CR 700.5 + CR 603.4).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Mila, Crafty Companion",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho dispara em qualquer ataque de um oponente; falta 'ataca um ou mais planeswalkers que você controla'."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. Só dispara quando um oponente ataca planeswalkers seus, uma vez por declaração (CR 506.2 + CR 508.3d).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Molten Disaster",
@@ -14431,8 +14443,9 @@
   },
   {
    "carta": "Nettling Nuisance",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'o token fica provocado (goad) pelo resto do jogo'."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. O token Pirate fica provocado (goad) por você pelo resto do jogo: ataca a cada combate um jogador que não seja você (CR 701.15a + CR 111.3).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Nightshade Assassin",
@@ -14446,8 +14459,9 @@
   },
   {
    "carta": "Picklock Prankster",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O 'pôr na mão' é opcional (até um); pelo texto, se houver instantânea, feitiço ou Fada entre os cards moídos, um deles vai para a mão."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. Em Free the Fae, se houver instantânea, feitiço ou Fada entre os cards moídos, um deles vai para a mão: a escolha sobre o cemitério (zona pública) é obrigatória (CR 400.2 + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Quintorius, Loremaster",
@@ -14461,8 +14475,9 @@
   },
   {
    "carta": "Roar of Resistance",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só dispara nos seus ataques e só para atacantes de jogador; o texto vale para o ataque de qualquer jogador e inclui planeswalkers dos oponentes."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. O bônus vai aos atacantes de oponentes e de planeswalkers deles, não de batalhas (CR 506.3 + CR 508.1b + CR 506.2).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Rory Williams",
@@ -14481,18 +14496,21 @@
   },
   {
    "carta": "The Eleventh Hour",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O capítulo III só troca o nome para Prisoner Zero; falta 'lendário' e o tipo Alien."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. No capítulo III, \"except it's a legendary Alien named Prisoner Zero\" troca os subtipos por Alien e mantém os tipos de card (CR 707.9b + CR 205.1a).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "The Ninth Doctor",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho dispara em qualquer desvirada; falta 'durante a sua etapa de desvirar'."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. O gatilho só vale quando desvira \"during your untap step\": dá uma etapa de manutenção a mais; desvirada por mágica não dispara (CR 502.3 + CR 603.2 + CR 500.9).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "The Parting of the Ways",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O capítulo II viaja no tempo uma vez só; o texto diz duas ('time travel, then time travel')."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. Capítulo I: cada carta não terreno exilada recebe marcadores de tempo iguais ao próprio valor de mana e ganha suspend se não tiver; capítulo II viaja no tempo duas vezes; capítulo III destrói até um artefato por oponente (CR 608.2c + CR 702.62a + CR 701.56a).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "The Ruinous Powers",
@@ -14501,8 +14519,9 @@
   },
   {
    "carta": "Urza's Rage",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Com kicker vira uma escolha entre 10 de dano e 'dano não pode ser prevenido'; o certo é 10 de dano ao mesmo alvo, sem prevenção, no lugar dos 3."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. Com kicker causa 10 de dano ao mesmo alvo no lugar dos 3, e esse dano não pode ser prevenido (CR 702.33d + CR 608.2c + CR 615.12). A mesma peça cobre Arrow Storm e Lightning Surge.",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Valgavoth, Harrower of Souls",
@@ -14521,8 +14540,9 @@
   },
   {
    "carta": "Vraska the Unseen",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O +1 destrói qualquer criatura que cause dano a qualquer coisa; falta 'dano de combate à Vraska'."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. O +1 só dispara com dano de combate a ela, e destrói a criatura que causou o dano (CR 120.1 + CR 603.2 + CR 608.2k).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Waste Management",
@@ -14536,8 +14556,9 @@
   },
   {
    "carta": "Armed with Proof",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta conceder Equip {2} às Clues."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"and equip {2}\" depois da habilidade entre aspas é concedido: a Clue vira Equipamento com um equip {2} e dá +2/+0 (CR 702.6a).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Death in Heaven",
@@ -14546,8 +14567,9 @@
   },
   {
    "carta": "Haldir, Lórien Lieutenant",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'os outros Elfos ganham vigilância'; só o +1/+1 por marcador está lá."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. Os outros Elfos ganham vigilância junto do +1/+1 por marcador no Haldir (CR 613.1f + CR 613.4c).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Nacatl War-Pride",
@@ -14556,8 +14578,9 @@
   },
   {
    "carta": "Planar Chaos",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Anula a mágica sempre; falta a condição 'se perder a moeda'."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec53): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"If they lose the flip, counter that spell\" fala de quem jogou a moeda: o conjurador perde e a mágica é anulada; ganha e ela resolve (CR 705.1 + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261229-mec53"
   },
   {
    "carta": "Soulflayer",
