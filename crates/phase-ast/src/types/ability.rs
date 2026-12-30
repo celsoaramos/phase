@@ -11580,6 +11580,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -11926,6 +11927,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -12757,6 +12759,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -15543,6 +15546,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -19129,6 +19133,11 @@ pub enum PlayerFilter {
     },
     /// CR 702.179f: Each player whose speed is tied for the highest speed among players.
     HighestSpeed,
+    /// CR 725.1 + CR 726.1: the player who currently holds `designation` —
+    /// "the monarch" / "the player who has the initiative" ("creatures the
+    /// monarch controls", Azure Fleet Admiral). CR 725.5: while the designation
+    /// is vacant no player matches.
+    DesignationHolder { designation: Designation },
     /// CR 706.2 + CR 608.2c: players matching `relation` whose die result this
     /// resolution is tied for the `function` (`Max` "highest" / `Min`
     /// "lowest") result among every die the resolution rolled — "if one or
@@ -23433,6 +23442,12 @@ impl TapCreaturesRequirement {
 pub struct SacrificeCost {
     pub target: TargetFilter,
     pub requirement: SacrificeRequirement,
+    /// CR 601.2h + CR 602.2b: a relation the sacrificed permanents must have
+    /// to one another ("three artifact tokens with different names"),
+    /// checked against the whole chosen set. `None` when only `target`
+    /// constrains each permanent. Boxed: rarely present, and `SacrificeCost`
+    /// is held inline in every cost.
+    pub constraint: Option<Box<ChooseFromZoneConstraint>>,
 }
 
 impl SacrificeCost {
@@ -23440,7 +23455,14 @@ impl SacrificeCost {
         Self {
             target,
             requirement,
+            constraint: None,
         }
+    }
+
+    /// The same cost with a whole-set constraint on the sacrificed permanents.
+    pub fn with_constraint(mut self, constraint: ChooseFromZoneConstraint) -> Self {
+        self.constraint = Some(Box::new(constraint));
+        self
     }
 
     pub fn count(target: TargetFilter, count: u32) -> Self {
@@ -23454,8 +23476,11 @@ impl serde::Serialize for SacrificeCost {
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct;
-        let mut st = serializer.serialize_struct("SacrificeCost", 2)?;
+        let mut st = serializer.serialize_struct("SacrificeCost", 3)?;
         st.serialize_field("target", &self.target)?;
+        if let Some(constraint) = &self.constraint {
+            st.serialize_field("constraint", constraint)?;
+        }
         match &self.requirement {
             SacrificeRequirement::Variable => st.serialize_field("count", &u32::MAX)?,
             SacrificeRequirement::ObjectCount {
@@ -23493,9 +23518,11 @@ impl<'de> serde::Deserialize<'de> for SacrificeCost {
                 let mut target: Option<TargetFilter> = None;
                 let mut count: Option<u32> = None;
                 let mut requirement: Option<SacrificeRequirement> = None;
+                let mut constraint: Option<Box<ChooseFromZoneConstraint>> = None;
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "target" => target = Some(map.next_value()?),
+                        "constraint" => constraint = Some(map.next_value()?),
                         "count" => count = Some(map.next_value()?),
                         "requirement" => requirement = Some(map.next_value()?),
                         "printed_additional_cost_ordinal" => {
@@ -23510,6 +23537,7 @@ impl<'de> serde::Deserialize<'de> for SacrificeCost {
                                     "target",
                                     "count",
                                     "requirement",
+                                    "constraint",
                                     "printed_additional_cost_ordinal",
                                 ],
                             ))
@@ -23522,6 +23550,7 @@ impl<'de> serde::Deserialize<'de> for SacrificeCost {
                     requirement: requirement.unwrap_or_else(|| {
                         SacrificeRequirement::from_legacy_count(count.unwrap_or(1))
                     }),
+                    constraint,
                 })
             }
         }
@@ -23729,6 +23758,13 @@ pub enum AbilityCost {
         materials: TargetFilter,
         #[serde(default)]
         count: CostObjectCount,
+        /// CR 702.167b + CR 601.2h: a relation the exiled materials must have
+        /// to one another (one for each listed material), checked against the
+        /// whole chosen set. `None` when `materials` alone constrains each one.
+        /// Boxed: rarely present, and `AbilityCost` is held inline in every
+        /// cost and condition.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<Box<ChooseFromZoneConstraint>>,
     },
     /// CR 701.59a / CR 702.163a: Exile cards from your graveyard with total mana value
     /// at least N as a collect evidence cost.
@@ -28503,6 +28539,13 @@ pub enum Effect {
         /// has no whole-set constraint.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         constraint: Option<ChooseFromZoneConstraint>,
+        /// CR 608.2d + CR 701.20e: who picks the kept cards. `Chosen` (the
+        /// default) prompts the looking player; `Random` ("put a random
+        /// creature card from among them …") has the game pick the kept cards
+        /// uniformly from the matching ones, with no prompt — the analogue of
+        /// CR 701.9b's random discard.
+        #[serde(default, skip_serializing_if = "CardSelectionMode::is_chosen")]
+        selection: CardSelectionMode,
     },
     GainControl {
         #[serde(default = "default_target_filter_any")]
@@ -34411,6 +34454,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::All
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DesignationHolder { .. }
             | PlayerFilter::DieRollRankThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
@@ -35536,6 +35580,25 @@ pub enum CopyRetargetPermission {
     /// target for each of its instances of the word "target"; every target of
     /// that copy is that player or object.
     EachOtherTargetItCouldTarget { among: TargetFilter },
+    /// CR 115.7 + CR 707.10c: "reselect the targets at random for the spell
+    /// and the copy" (Chef's Kiss) — every target of each stack object
+    /// `scope` names is reselected uniformly at random among its legal targets
+    /// that `new_target` admits ("The new targets can't be you or a permanent
+    /// you control", read for the copy effect's controller). An instance with
+    /// no such target keeps its target. No player choice.
+    ReselectAtRandom {
+        scope: RandomReselectScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_target: Option<TargetFilter>,
+    },
+}
+
+/// CR 115.7 + CR 707.10c: which stack objects a random target reselection
+/// covers — the copy alone, or the copied spell and the copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RandomReselectScope {
+    Copy,
+    SpellAndCopy,
 }
 
 /// CR 611.2c: Which of a donor object's abilities a resolution-time
@@ -37769,7 +37832,17 @@ impl AbilityDefinition {
                 .or_else(|| mass_all_target_filter(effect))
                 .is_some_and(|f| f.delayed_set_operand(false)),
         };
+        // CR 603.7c + CR 608.2c: a count of the creating resolution's set ("deals
+        // 2 damage to each opponent for each of those cards that are still
+        // exiled" — Dragonhawk, Fate's Tempest) names those objects as well, so
+        // the delayed ability binds the set when it is created.
+        let mut counts_set = false;
+        effect.for_each_quantity_expr(&mut |expr| {
+            counts_set |=
+                crate::types::tracked_set_refs::quantity_expr_references_tracked_set(expr);
+        });
         reads
+            || counts_set
             || self
                 .else_ability
                 .as_deref()
@@ -48046,6 +48119,14 @@ pub enum TriggerCondition {
         )]
         player: PlayerScope,
     },
+    /// CR 506.2 + CR 508.1 + CR 725.1 + CR 726.1: "if … a player you're
+    /// attacking has the initiative / is the monarch" (Undercellar Sweep) —
+    /// true when one of the controller's attackers in the triggering
+    /// declaration attacks the player who now holds `designation`. Attacking a
+    /// planeswalker or battle that player controls is not attacking the
+    /// player. Read from the trigger event at fire time and again as the
+    /// ability resolves (CR 603.4).
+    AttackingDesignationHolder { designation: Designation },
     /// Digital-only Alchemy (no CR entry): "if you have a boon" is true when
     /// `player` holds at least one unconsumed one-time boon (a
     /// `DelayedTriggerKind::Boon` entry they control). Checked at fire time
@@ -48531,6 +48612,7 @@ impl TriggerCondition {
             | TriggerCondition::IsDefendingPlayer { .. }
             | TriggerCondition::HasBoon { .. }
             | TriggerCondition::IsInitiative
+            | TriggerCondition::AttackingDesignationHolder { .. }
             | TriggerCondition::NoMonarch
             | TriggerCondition::WasStartingPlayer { .. }
             | TriggerCondition::SpellCastWithVariantThisTurn { .. }
@@ -48685,6 +48767,7 @@ impl TriggerCondition {
             | TriggerCondition::QuantityQuality { .. }
             | TriggerCondition::HasMaxSpeed
             | TriggerCondition::IsInitiative
+            | TriggerCondition::AttackingDesignationHolder { .. }
             | TriggerCondition::NoMonarch
             | TriggerCondition::WasStartingPlayer { .. }
             | TriggerCondition::SpellCastWithVariantThisTurn { .. }

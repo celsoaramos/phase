@@ -169,6 +169,7 @@ fn player_filter_has_x_mana_value_constraint(player: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -1723,7 +1724,15 @@ impl AbilityCostLegPayability for AbilityCost {
                         None,
                     )
                     .expect("exact and variable sacrifices have selection bounds");
-                    eligible.len() >= min_count
+                    // CR 601.2h + CR 118.3: with a whole-set constraint ("with
+                    // different names"), enough eligible permanents is not
+                    // enough — some `min_count` of them must satisfy it together.
+                    super::effects::choose_from_zone::constraint_admits_selection_of(
+                        state,
+                        &eligible,
+                        min_count,
+                        cost.constraint.as_deref(),
+                    )
                 }
                 SacrificeRequirement::ObjectCount {
                     bounds: bounds @ CostObjectCount::AtLeast { .. },
@@ -1884,10 +1893,19 @@ impl AbilityCostLegPayability for AbilityCost {
             // CR 702.167a/b: Craft's materials cost — payable iff enough
             // eligible objects exist across the battlefield/graveyard union
             // (excluding the source, whose self-exile is a separate cost).
-            AbilityCost::ExileMaterials { materials, count } => {
-                eligible_craft_materials(state, player, source, materials).len()
-                    >= count.min_count()
-            }
+            // CR 702.167b + CR 601.2h: with a whole-set constraint ("a
+            // Dinosaur, a Merfolk, a Pirate, and a Vampire"), some
+            // `min_count` of them must satisfy it together.
+            AbilityCost::ExileMaterials {
+                materials,
+                count,
+                constraint,
+            } => super::effects::choose_from_zone::constraint_admits_selection_of(
+                state,
+                &eligible_craft_materials(state, player, source, materials),
+                count.min_count(),
+                constraint.as_deref(),
+            ),
             // CR 701.59b: Can't collect evidence if the total mana value of the
             // graveyard cards that can be exiled as evidence is less than N.
             // CR 601.2a vs CR 602.2a: a spell being priced is one of them only

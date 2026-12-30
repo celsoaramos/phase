@@ -3703,6 +3703,7 @@ fn player_filter_contains_input(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -12641,7 +12642,17 @@ fn read_parent_target_name<T>(
     live_name: impl FnOnce(&GameObject) -> T,
     captured_name: impl FnOnce(&LKISnapshot) -> T,
 ) -> Option<T> {
-    let id = first_object_target(ability)?;
+    // CR 608.2c + CR 608.2h: a node whose own targets name no object ("search
+    // that player's graveyard, hand, and library for … cards with the same name
+    // as the exiled card" — Pick the Brain, whose node targets the player)
+    // reads the object an earlier instruction of the same resolution chose or
+    // moved, through that object's last known information.
+    let Some(id) = first_object_target(ability) else {
+        return ability
+            .effect_context_object
+            .as_ref()
+            .map(|snapshot| captured_name(&snapshot.lki));
+    };
     if let Some(snapshot) = ability
         .effect_context_object
         .as_ref()

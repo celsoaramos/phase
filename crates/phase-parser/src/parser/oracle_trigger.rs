@@ -157,7 +157,9 @@ fn strip_spell_not_owned_qualifier(payload: &str) -> (&str, bool) {
     ));
     parser
         .parse(payload)
-        .map(|(body, _)| (body.trim(), true))
+        // nom yields `(remainder, output)`: the type phrase is the output
+        // before the qualifier, not the remainder after it.
+        .map(|(_, body)| (body.trim(), true))
         .unwrap_or((payload, false))
 }
 
@@ -173,7 +175,9 @@ fn strip_spell_they_dont_own_qualifier(payload: &str) -> (&str, bool) {
     ));
     parser
         .parse(payload)
-        .map(|(body, _)| (body.trim(), true))
+        // nom yields `(remainder, output)`: the type phrase is the output
+        // before the qualifier, not the remainder after it.
+        .map(|(_, body)| (body.trim(), true))
         .unwrap_or((payload, false))
 }
 
@@ -298,10 +302,12 @@ fn becomes_target_source_filter(controller: ControllerRef) -> TargetFilter {
 fn parse_self_return_origin_zone(lower: &str) -> Option<Zone> {
     nom_primitives::scan_preceded(lower, |input| {
         let (rest, _) = (
+            alt((tag::<_, _, OracleError<'_>>("return "), tag("cast "))),
             alt((
-                tag::<_, _, OracleError<'_>>("return this card "),
-                tag("return ~ "),
-                tag("return it "),
+                tag::<_, _, OracleError<'_>>("this card "),
+                tag("this creature "),
+                tag("~ "),
+                tag("it "),
             )),
             tag("from "),
         )
@@ -332,6 +338,13 @@ pub(super) fn self_recursion_trigger_zone(
         } if destination.is_none_or(|zone| zone == Zone::Hand) => {
             parse_self_return_origin_zone(source_lower)
         }
+        // CR 113.6m + CR 601.2a: casting the source moves it from the zone the
+        // text names to the stack ("you may cast this creature from your
+        // graveyard" — Sproutback Trudge), so the ability functions there.
+        crate::types::ability::Effect::CastFromZone {
+            target: TargetFilter::SelfRef,
+            ..
+        } => parse_self_return_origin_zone(source_lower),
         // CR 603.10a + CR 603.7a: A trigger whose effect schedules a delayed
         // self-return ("return this card from your graveyard ... at the
         // beginning of the next end step", Prized Amalgam) fires while the
@@ -1364,13 +1377,22 @@ fn parse_attack_verb(input: &str) -> OracleResult<'_, ()> {
 }
 
 fn parse_one_of_your_opponents(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
-        (
-            opt(tag::<_, _, OracleError<'_>>("another ")),
-            tag("one of your opponents"),
+    alt((
+        // CR 508.3a + CR 102.3: "attacks one or more of your opponents" (Jolene,
+        // the Plunder Queen) names the same opponent scope as "one of your
+        // opponents"; the batched attack head fires once for the declaration.
+        value(
+            (),
+            tag::<_, _, OracleError<'_>>("one or more of your opponents"),
         ),
-    )
+        value(
+            (),
+            (
+                opt(tag::<_, _, OracleError<'_>>("another ")),
+                tag("one of your opponents"),
+            ),
+        ),
+    ))
     .parse(input)
 }
 
@@ -1789,16 +1811,10 @@ fn parse_you_attack_player_object(rest: &str) -> OracleResult<'_, AttackTargetFi
 /// holder check is stateful and lives in `attack_target_matches`.
 fn parse_attacked_designation_holder(rest: &str) -> OracleResult<'_, AttackTargetFilter> {
     map(
-        alt((
-            value(
-                Designation::Monarch,
-                tag::<_, _, OracleError<'_>>(" the monarch"),
-            ),
-            value(
-                Designation::Initiative,
-                tag(" the player who has the initiative"),
-            ),
-        )),
+        preceded(
+            tag::<_, _, OracleError<'_>>(" "),
+            super::oracle_nom::target::parse_designation_holder,
+        ),
         |designation| AttackTargetFilter::DesignationHolder { designation },
     )
     .parse(rest)
@@ -11338,6 +11354,55 @@ fn extract_if_condition_with_card_name(
     )
     .parse(&lower[leading_if_start..]);
     if let Ok((rest, condition)) = crewed_by_count {
+        let consumed = lower.len() - leading_if_start - rest.len();
+        return IfExtraction::hoisted(
+            strip_condition_clause(text, leading_if_start, consumed),
+            condition,
+        );
+    }
+
+    // CR 506.2 + CR 726.1 + CR 603.4: "if you or a player you're attacking has
+    // the initiative" (Undercellar Sweep) — the controller holds the
+    // designation, or one of the attackers attacks the player who does. The
+    // "you or" disjunct is optional; "is the monarch" is the same axis.
+    let attacking_designation_holder: OracleResult<'_, TriggerCondition> = map(
+        delimited(
+            tag("if "),
+            (
+                opt(tag("you or ")),
+                preceded(
+                    alt((
+                        tag("a player you're attacking"),
+                        tag("a player you are attacking"),
+                    )),
+                    alt((
+                        value(Designation::Initiative, tag(" has the initiative")),
+                        value(Designation::Monarch, tag(" is the monarch")),
+                    )),
+                ),
+            ),
+            peek(tag(", ")),
+        ),
+        |(you, designation)| {
+            let attacked = TriggerCondition::AttackingDesignationHolder { designation };
+            match you {
+                None => attacked,
+                Some(_) => TriggerCondition::Or {
+                    conditions: vec![
+                        match designation {
+                            Designation::Initiative => TriggerCondition::IsInitiative,
+                            Designation::Monarch => TriggerCondition::IsMonarch {
+                                player: PlayerScope::Controller,
+                            },
+                        },
+                        attacked,
+                    ],
+                },
+            }
+        },
+    )
+    .parse(&lower[leading_if_start..]);
+    if let Ok((rest, condition)) = attacking_designation_holder {
         let consumed = lower.len() - leading_if_start - rest.len();
         return IfExtraction::hoisted(
             strip_condition_clause(text, leading_if_start, consumed),
@@ -35335,5 +35400,96 @@ mod attached_set_trigger_tests {
                 to: AttachmentReferent::Host { filter }
             } if **filter == TargetFilter::Typed(TypedFilter::creature())
         ));
+    }
+
+    /// CR 506.2 + CR 726.1 + CR 603.4: Undercellar Sweep — "if you or a player
+    /// you're attacking has the initiative" hoists to the trigger condition as
+    /// "you have it" OR "an attacked player has it".
+    #[test]
+    fn you_or_attacked_player_has_the_initiative_hoists() {
+        let trigger = parse_trigger_line(
+            "Whenever you attack, if you or a player you're attacking has the initiative, you \
+             create two 1/1 white Soldier creature tokens that are tapped and attacking.",
+            "Undercellar Sweep",
+        );
+        assert_eq!(
+            trigger.condition,
+            Some(TriggerCondition::Or {
+                conditions: vec![
+                    TriggerCondition::IsInitiative,
+                    TriggerCondition::AttackingDesignationHolder {
+                        designation: Designation::Initiative,
+                    },
+                ],
+            })
+        );
+        let execute = trigger.execute.expect("the token instruction");
+        assert!(
+            matches!(*execute.effect, Effect::Token { .. }),
+            "{execute:?}"
+        );
+    }
+
+    /// CR 608.2d + CR 115.1d: Ballroom Brawlers — one choice applies to the
+    /// source and the declared "up to one other target creature you control".
+    #[test]
+    fn source_and_target_both_gain_one_keyword_choice() {
+        let trigger = parse_trigger_line(
+            "Whenever this creature attacks, this creature and up to one other target creature \
+             you control both gain your choice of first strike or lifelink until end of turn.",
+            "Ballroom Brawlers",
+        );
+        let execute = trigger.execute.expect("the grant");
+        assert!(
+            matches!(*execute.effect, Effect::TargetOnly { .. }),
+            "{execute:?}"
+        );
+        assert!(execute.multi_target.is_some(), "up to one target");
+        let choice = execute.sub_ability.as_deref().expect("the choice");
+        let Effect::ChooseOneOf { branches, .. } = &*choice.effect else {
+            panic!("expected one choice, got {choice:?}");
+        };
+        assert_eq!(branches.len(), 2);
+        for branch in branches {
+            let Effect::GenericEffect { target, .. } = &*branch.effect else {
+                panic!("{branch:?}");
+            };
+            assert_eq!(*target, Some(TargetFilter::SelfRef));
+            let second = branch.sub_ability.as_deref().expect("the ally half");
+            let Effect::GenericEffect { target, .. } = &*second.effect else {
+                panic!("{second:?}");
+            };
+            assert_eq!(*target, Some(TargetFilter::ParentTarget));
+        }
+    }
+
+    /// CR 105.4 + CR 608.2c: Darigaaz, the Igniter — "the number of cards of that
+    /// color revealed this way" counts the revealed cards of the chosen color.
+    #[test]
+    fn revealed_cards_of_the_chosen_color_count() {
+        let trigger = parse_trigger_line(
+            "Whenever Darigaaz deals combat damage to a player, you may pay {2}{R}. If you do, \
+             choose a color, then that player reveals their hand and Darigaaz deals damage to the \
+             player equal to the number of cards of that color revealed this way.",
+            "Darigaaz, the Igniter",
+        );
+        let mut node = trigger.execute.as_deref();
+        let mut amount = None;
+        while let Some(def) = node {
+            if let Effect::DealDamage { amount: a, .. } = &*def.effect {
+                amount = Some(a.clone());
+            }
+            node = def.sub_ability.as_deref();
+        }
+        let Some(QuantityExpr::Ref {
+            qty: QuantityRef::FilteredTrackedSetSize { filter, .. },
+        }) = amount
+        else {
+            panic!("expected a filtered revealed count, got {amount:?}");
+        };
+        let TargetFilter::Typed(typed) = *filter else {
+            panic!("{filter:?}");
+        };
+        assert!(typed.properties.contains(&FilterProp::IsChosenColor));
     }
 }

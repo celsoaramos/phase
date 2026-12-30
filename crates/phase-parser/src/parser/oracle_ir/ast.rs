@@ -478,6 +478,14 @@ pub(crate) enum RevealChoiceBinding {
     RevealedThisWay,
 }
 
+/// CR 608.2d: the pick a three-way choice partition makes among the chosen
+/// cards — `count` of them, chosen by the controller, go to `destination`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct ChosenPrimary {
+    pub(crate) count: u32,
+    pub(crate) destination: Zone,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) enum ContinuationAst {
     SearchDestination {
@@ -678,6 +686,11 @@ pub(crate) enum ContinuationAst {
     /// hand").
     ChoicePartitionDestinations {
         chosen_destination: Option<Zone>,
+        /// CR 608.2d: "put one of the chosen cards onto the battlefield, the
+        /// other chosen cards into your hand, …" (Selective Adaptation) — a
+        /// pick among the chosen cards sends that many to their own
+        /// destination; the other chosen cards take `chosen_destination`.
+        chosen_primary: Option<ChosenPrimary>,
         rest_destination: Zone,
         /// "the rest onto the battlefield tapped" (Elemental Teachings).
         rest_enter_tapped: bool,
@@ -855,6 +868,13 @@ pub(crate) enum ContinuationAst {
         /// mana value 4 or less"), bound to the first-keep Dig by the patch arm.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         constraint: Option<crate::types::ability::ChooseFromZoneConstraint>,
+        /// CR 608.2d + CR 701.20e: "a random <filter> from among them" — the game
+        /// picks the kept cards; `Chosen` everywhere else.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::ability::CardSelectionMode::is_chosen"
+        )]
+        selection: crate::types::ability::CardSelectionMode,
     },
     /// A bounded selection filter could not be read completely.
     DigFromAmongFilterUnreadable { fragment: String },
@@ -1062,12 +1082,15 @@ pub(crate) enum PutCount {
     Up(QuantityExpr),
     /// "exactly N" — dynamic form ("put X cards from among them", Stargaze).
     Exactly(QuantityExpr),
-    /// "put a/an <quality> card from among …" with no "you may": one card with
-    /// the stated quality. CR 400.2 + CR 608.2c: from a public set (the cards a
-    /// mill put into a graveyard — Free the Fae, Patient Naturalist) the
-    /// instruction is mandatory, so one is taken whenever one is there; from a
-    /// library look it keeps the Dig's up-to-one keep, as before.
-    OneWithQuality,
+    /// "a/an <filter> card" with no "you may" — one card. CR 701.20a: from a
+    /// REVEALED pool every player sees whether a qualifying card is there, so
+    /// the instruction must take one when one is present (Cavalier of Thorns:
+    /// "Put a land card from among them onto the battlefield"). From a pool
+    /// only looked at it keeps the existing may-pick lowering. CR 400.2: the
+    /// same holds for the cards a mill just put into a graveyard, a public
+    /// zone (Free the Fae, Patient Naturalist: "Put a land card from among the
+    /// milled cards into your hand").
+    One,
 }
 
 impl PutCount {
@@ -1095,7 +1118,7 @@ impl PutCount {
             PutCount::Up(e) => (None, Some(e.clone()), true),
             PutCount::Exactly(QuantityExpr::Fixed { value }) => (Some(*value as u32), None, false),
             PutCount::Exactly(e) => (None, Some(e.clone()), false),
-            PutCount::OneWithQuality => (Some(1), None, true),
+            PutCount::One => (Some(1), None, true),
         }
     }
 }

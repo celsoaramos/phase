@@ -1165,6 +1165,7 @@ fn cross_player_split_cast_revealing(
         enter_with_counters: vec![],
         second_keep: None,
         constraint: None,
+        selection: Default::default(),
         conditional_enter_with_counters: Vec::new(),
     });
     let spell_id = builder.id();

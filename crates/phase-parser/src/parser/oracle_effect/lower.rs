@@ -6077,6 +6077,66 @@ pub(super) fn relink_gated_tracked_set_consumers(defs: &mut [AbilityDefinition])
     }
 }
 
+/// CR 608.2c: Re-link the clause whose pronoun names the set a GATED
+/// instruction acted on, so it is skipped together with its gate.
+///
+/// "If this spell was kicked, untap all Forests put onto the battlefield this
+/// way. They become 3/3 green creatures with haste that are still lands."
+/// (Hunting Wilds). "They" is introduced only by the gated sentence, so when the
+/// spell wasn't kicked there is nothing for it to name and the Forests stay
+/// lands. Left a `SequentialSibling`, the resolver's condition-false descent
+/// resolves the animation anyway and its `ParentTarget` binds the searched
+/// Forests.
+///
+/// Narrow by construction: the gated publisher acts on a set this resolution
+/// defined (`TrackedSet` / `TrackedSetFiltered` — "… this way"), the consumer
+/// has no gate of its own and reads only that publisher's objects through
+/// `ParentTarget`, and [`gated_instruction_reaches`] holds. A chosen target
+/// ("If …, tap target creature. Put a stun counter on it.") is not a set this
+/// resolution defined, so it keeps its linkage.
+pub(super) fn relink_gated_this_way_set_consumers(defs: &mut [AbilityDefinition]) {
+    fn acts_on_this_way_set(effect: &Effect) -> bool {
+        effect
+            .target_filter()
+            .or_else(|| crate::types::ability::mass_all_target_filter(effect))
+            .is_some_and(|filter| {
+                matches!(
+                    filter,
+                    TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+                )
+            })
+    }
+    fn reads_parent_target(def: &AbilityDefinition) -> bool {
+        match &*def.effect {
+            Effect::GenericEffect {
+                static_abilities, ..
+            } => {
+                !static_abilities.is_empty()
+                    && static_abilities
+                        .iter()
+                        .all(|s| matches!(s.affected, Some(TargetFilter::ParentTarget)))
+            }
+            effect => matches!(effect.target_filter(), Some(TargetFilter::ParentTarget)),
+        }
+    }
+    for i in 1..defs.len() {
+        let publisher = &defs[i - 1];
+        if publisher.condition.is_none() || !acts_on_this_way_set(&publisher.effect) {
+            continue;
+        }
+        if !gated_instruction_reaches(&defs[i - 1..i]) {
+            continue;
+        }
+        let consumer = &defs[i];
+        if consumer.sub_link == SubAbilityLink::SequentialSibling
+            && consumer.condition.is_none()
+            && reads_parent_target(consumer)
+        {
+            defs[i].sub_link = SubAbilityLink::ContinuationStep;
+        }
+    }
+}
+
 /// CR 608.2c: Is the clause following `slice` still inside the gated
 /// publisher's own instruction?
 ///
@@ -10157,7 +10217,7 @@ fn strip_coin_flip_result_clause(
     base: &PlayerFilter,
     rest: &str,
 ) -> Option<(PlayerFilter, String)> {
-    use crate::types::ability::{CoinFlipResult, PlayerRelation};
+    use crate::types::ability::PlayerRelation;
     use crate::types::event_kinds::PlayerActionKind;
     let relation = match base {
         PlayerFilter::Opponent => PlayerRelation::Opponent,
@@ -10166,22 +10226,7 @@ fn strip_coin_flip_result_clause(
     };
     let lower = rest.to_lowercase();
     let (result, after) = nom_on_lower(rest, &lower, |i| {
-        preceded(
-            (
-                tag("whose "),
-                alt((tag("coins "), tag("coin "))),
-                alt((tag("comes "), tag("come "), tag("came "))),
-                tag("up "),
-            ),
-            terminated(
-                alt((
-                    value(CoinFlipResult::Lost, tag("tails")),
-                    value(CoinFlipResult::Won, tag("heads")),
-                )),
-                tag(" "),
-            ),
-        )
-        .parse(i)
+        terminated(parse_coin_flip_result_relative, tag(" ")).parse(i)
     })?;
     Some((
         PlayerFilter::PerformedActionThisWay {
@@ -10189,6 +10234,51 @@ fn strip_coin_flip_result_clause(
             action: PlayerActionKind::FlippedCoin { result },
         },
         after.to_string(),
+    ))
+}
+
+/// CR 705.1 + CR 705.2: "whose coin comes up {tails|heads}" — the relative
+/// clause naming the players whose flip of this resolution came up with that
+/// result. In the engine's flip vocabulary heads is `Won` and tails is `Lost`.
+pub(crate) fn parse_coin_flip_result_relative(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::CoinFlipResult> {
+    use crate::types::ability::CoinFlipResult;
+    preceded(
+        (
+            tag("whose "),
+            alt((tag("coins "), tag("coin "))),
+            alt((tag("comes "), tag("come "), tag("came "))),
+            tag("up "),
+        ),
+        alt((
+            value(CoinFlipResult::Lost, tag("tails")),
+            value(CoinFlipResult::Won, tag("heads")),
+        )),
+    )
+    .parse(input)
+}
+
+/// CR 120.3 + CR 705.2: "each player whose coin comes up tails" as a damage
+/// recipient (Mana Clash) — the players of that relation whose flip of this
+/// resolution came up with that result.
+pub(crate) fn parse_damage_each_coin_flip_scope(input: &str) -> OracleResult<'_, PlayerFilter> {
+    use crate::types::ability::PlayerRelation;
+    use crate::types::event_kinds::PlayerActionKind;
+    let (rest, base) = preceded(tag("each "), parse_damage_player_scope).parse(input)?;
+    let relation = match base {
+        PlayerFilter::Opponent => PlayerRelation::Opponent,
+        PlayerFilter::All => PlayerRelation::All,
+        _ => return Err(oracle_err(input)),
+    };
+    let (rest, result) = preceded(multispace1, parse_coin_flip_result_relative).parse(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    Ok((
+        rest,
+        PlayerFilter::PerformedActionThisWay {
+            relation,
+            action: PlayerActionKind::FlippedCoin { result },
+        },
     ))
 }
 
@@ -10213,6 +10303,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::AllExcept { .. }
         | PlayerFilter::AnyOf { .. }
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -10582,6 +10673,81 @@ fn strip_linked_exile_owner_subject(text: &str) -> (Option<PlayerFilter>, String
 /// Parse the player noun used by damage-to-players phrases.
 /// Shared by simple `each player/opponent` damage routing and compound
 /// `each opponent and each creature ...` damage clauses.
+/// The `PlayerRelation` a bare damage-recipient scope names, for composing a
+/// `who`-headed relative clause onto it (`parse_player_relative_clause`).
+fn damage_player_relation(scope: &PlayerFilter) -> Option<crate::types::ability::PlayerRelation> {
+    use crate::types::ability::PlayerRelation;
+    match scope {
+        PlayerFilter::Opponent => Some(PlayerRelation::Opponent),
+        PlayerFilter::All => Some(PlayerRelation::All),
+        _ => None,
+    }
+}
+
+/// CR 120.3 + CR 608.2c: "damage to each opponent who controls more lands than
+/// you equal to the difference" (Spiteful Repossession). The recipients are the
+/// players the relative clause admits, and "the difference" is read per
+/// recipient as the two sides of that comparison: what the recipient controls
+/// minus the count it is compared against. Only the "controls more <type> than"
+/// comparison names such a difference; any other relative clause declines.
+fn parse_damage_each_relative_player_difference(
+    target_phrase: &str,
+    amount_phrase: &str,
+    ctx: &mut ParseContext,
+) -> Option<Effect> {
+    all_consuming(tag::<_, _, OracleError<'_>>("the difference"))
+        .parse(amount_phrase)
+        .ok()?;
+    let (rest, base) = preceded(
+        tag::<_, _, OracleError<'_>>("each "),
+        parse_damage_player_scope,
+    )
+    .parse(target_phrase)
+    .ok()?;
+    let relation = damage_player_relation(&base)?;
+    let (_, player_filter) = all_consuming(preceded(tag(" "), |input| {
+        super::parse_player_relative_clause(input, relation, ctx)
+    }))
+    .parse(rest)
+    .ok()?;
+    let PlayerFilter::ControlsCount {
+        filter: TargetFilter::Typed(typed),
+        comparator: crate::types::ability::Comparator::GT,
+        count,
+        ..
+    } = &player_filter
+    else {
+        return None;
+    };
+    let amount = QuantityExpr::Difference {
+        left: Box::new(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(typed.clone().controller(ControllerRef::ScopedPlayer)),
+            },
+        }),
+        right: count.clone(),
+    };
+    Some(Effect::DamageEachPlayer {
+        amount,
+        player_filter,
+        damage_source: None,
+    })
+}
+
+/// CR 608.2c + CR 109.5: "who discarded their hand this way" (Snort) — the
+/// recipients are the players of `relation` who performed the instruction's
+/// action during this resolution.
+fn damage_recipient_performed_this_way(
+    input: &str,
+    relation: crate::types::ability::PlayerRelation,
+) -> OracleResult<'_, PlayerFilter> {
+    let (rest, action) = crate::parser::oracle_quantity::parse_who_action_this_way(input)?;
+    Ok((
+        rest,
+        PlayerFilter::PerformedActionThisWay { relation, action },
+    ))
+}
+
 pub(super) fn parse_damage_player_scope(
     input: &str,
 ) -> nom::IResult<&str, PlayerFilter, OracleError<'_>> {
@@ -12559,6 +12725,23 @@ fn equal_quality_target_bound(input: &str) -> OracleResult<'_, TargetSelectionCo
     .parse(input)
 }
 
+/// CR 115.1 + CR 601.2c: a "with <relation>" target-set bound — "with equal
+/// toughness", or "with different controllers" (Cloud's Limit Break: "any
+/// number of target tapped creatures with different controllers"), which is
+/// the same relation as "controlled by different players".
+fn with_relation_target_bound(input: &str) -> OracleResult<'_, TargetSelectionConstraint> {
+    alt((
+        equal_quality_target_bound,
+        value(
+            TargetSelectionConstraint::ObjectControllers {
+                relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+            },
+            tag("with different controllers"),
+        ),
+    ))
+    .parse(input)
+}
+
 /// CR 115.1 + CR 601.2c: the target-set relation printed after the target noun
 /// ("target creatures with equal toughness"), found at a word boundary.
 pub(super) fn parse_equal_quality_target_constraint(
@@ -12566,7 +12749,7 @@ pub(super) fn parse_equal_quality_target_constraint(
 ) -> Option<TargetSelectionConstraint> {
     let lower = text.to_lowercase();
     let (before, constraint, _) =
-        nom_primitives::scan_preceded(&lower, equal_quality_target_bound)?;
+        nom_primitives::scan_preceded(&lower, with_relation_target_bound)?;
     nom_primitives::scan_contains(before, "target ").then_some(constraint)
 }
 
@@ -12577,7 +12760,7 @@ pub(super) fn is_assembly_target_set_constraint(remainder: &str) -> bool {
         value((), tag(CONTROLLED_BY_SAME_PLAYER)),
         value((), preceded(tag(" "), tag(SAME_ZONE_OWNER_GRAVEYARD))),
         value((), preceded(tag(" "), total_target_bound)),
-        value((), preceded(tag(" "), equal_quality_target_bound)),
+        value((), preceded(tag(" "), with_relation_target_bound)),
     ))
     .parse(lower.as_str());
     matches!(constraint, Ok((rest, ())) if super::imperative::terminal_punctuation_only(rest))
@@ -14975,6 +15158,11 @@ fn try_parse_damage_with_remainder_body<'a>(
                 parse_event_context_quantity_with_context(amount_phrase, amount_ctx)
                     .or_else(|| parse_cda_quantity_with_context(amount_phrase, amount_ctx))
             };
+            if let Some(effect) =
+                parse_damage_each_relative_player_difference(target_phrase, amount_phrase, ctx)
+            {
+                return Some((effect, ""));
+            }
             let qty = recipient_zone_count
                 .or_else(|| match scope {
                     Some(scope) => ctx.with_player_scope(scope, parse_amount),
@@ -15293,6 +15481,20 @@ fn try_parse_damage_with_remainder_body<'a>(
         // `amount`, never by re-reading the Oracle phrase. Tried before the plain
         // each-player scope so the relative clause is consumed rather than left as
         // a remainder that would widen the damage to every player.
+        // CR 120.3 + CR 705.2: "… to each player whose coin comes up tails"
+        // (Mana Clash) — only the players whose flip came up tails.
+        if let Ok((_, player_filter)) =
+            all_consuming(parse_damage_each_coin_flip_scope).parse(after_to_for_classification)
+        {
+            return Some((
+                Effect::DamageEachPlayer {
+                    amount,
+                    player_filter,
+                    damage_source: None,
+                },
+                "",
+            ));
+        }
         if let Some(player_filter) = parse_damage_each_chosen_number_scope(
             after_to_for_classification,
             chosen_number_extremum_of(&amount),
@@ -15331,6 +15533,44 @@ fn try_parse_damage_with_remainder_body<'a>(
             after_to_for_classification,
             ctx.chain_prior_targeted_player,
         ) {
+            // CR 120.3 + CR 102.1: "to each opponent who controls more lands than
+            // you" — the relative clause narrows the recipients. It must be read
+            // or the clause fails closed; handing it back to the chain loop would
+            // widen the damage to every opponent.
+            if peek(preceded(multispace0::<_, OracleError<'_>>, tag("who ")))
+                .parse(rem)
+                .is_ok()
+            {
+                let narrowed = damage_player_relation(&player_filter).and_then(|relation| {
+                    all_consuming(terminated(
+                        preceded(
+                            multispace0,
+                            alt((
+                                |input| damage_recipient_performed_this_way(input, relation),
+                                |input| super::parse_player_relative_clause(input, relation, ctx),
+                            )),
+                        ),
+                        opt(tag(".")),
+                    ))
+                    .parse(rem)
+                    .ok()
+                    .map(|(_, narrowed)| narrowed)
+                });
+                return Some(match narrowed {
+                    Some(player_filter) => (
+                        Effect::DamageEachPlayer {
+                            amount,
+                            player_filter,
+                            damage_source: None,
+                        },
+                        "",
+                    ),
+                    None => (
+                        Effect::unimplemented("damage_player_relative_clause", after_to),
+                        "",
+                    ),
+                });
+            }
             let consumed = after_to_for_classification.len() - rem.len();
             let rem_full = &after_to[consumed..];
             return Some((
@@ -23861,6 +24101,7 @@ mod where_x_tests {
                                 enter_with_counters: vec![],
                                 second_keep: None,
                                 constraint: None,
+                                selection: Default::default(),
                                 conditional_enter_with_counters: Vec::new(),
                             },
                         ),

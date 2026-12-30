@@ -2937,7 +2937,7 @@ pub(crate) fn try_parse_inline_modal_ir(effect_body: &str, ctx: &ParseContext) -
 /// - "choose two —" → (2, 2)
 /// - "choose one or both —" → (1, 2)
 /// - "choose one or more —" → (1, usize::MAX) (capped to mode_count at construction)
-/// - "choose any number of —" → (1, usize::MAX)
+/// - "choose any number —" → (0, usize::MAX)
 // `ModalCountSpec` is module-private; this helper is only ever called from
 // within `oracle_modal.rs` (header parsing + its own tests), so it is module-
 // private to keep the return type's visibility consistent (CR-neutral — no
@@ -3609,7 +3609,17 @@ fn scan_modal_count_override(text: &str) -> Option<ModalCountSpec> {
                     min: 1,
                     max: usize::MAX,
                 },
-                alt((tag("one or more"), tag("any number"))),
+                tag("one or more"),
+            ),
+            // CR 700.2b: "choose any number —" admits choosing no mode, in which
+            // case the triggered ability is removed from the stack (Rankle,
+            // Master of Pranks ruling 2019-10-04: "you can choose zero modes").
+            value(
+                ModalCountSpec::Fixed {
+                    min: 0,
+                    max: usize::MAX,
+                },
+                tag("any number"),
             ),
             // CR 700.2 + CR 700.2d + CR 601.2b: "choose up to X, where X is <expr>"
             // REDEFINES the modal maximum to a dynamic quantity other than the cast
@@ -4132,7 +4142,7 @@ mod tests {
         );
         assert_eq!(
             parse_modal_choose_count("choose any number of —"),
-            fixed(1, usize::MAX)
+            fixed(0, usize::MAX)
         );
     }
 

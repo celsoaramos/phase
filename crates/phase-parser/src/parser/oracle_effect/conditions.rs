@@ -538,14 +538,15 @@ pub(crate) fn strip_routed_leading_general_conditional(
 }
 
 pub(super) enum LeadingCondition {
-    Ordinary(AbilityCondition, LeadingConditionRoute),
+    /// Boxed: the condition is far larger than the token-creation guard.
+    Ordinary(Box<AbilityCondition>, LeadingConditionRoute),
     TokenCreationResult(TokenCreationResultGuard),
 }
 
 impl LeadingCondition {
     fn ordinary(self) -> Option<(AbilityCondition, LeadingConditionRoute)> {
         match self {
-            Self::Ordinary(condition, route) => Some((condition, route)),
+            Self::Ordinary(condition, route) => Some((*condition, route)),
             Self::TokenCreationResult(_) => None,
         }
     }
@@ -571,7 +572,8 @@ fn strip_routed_leading_conditional(
     ctx: &mut ParseContext,
     scope: ConditionScope,
 ) -> (Option<LeadingCondition>, String) {
-    let general = |condition| LeadingCondition::Ordinary(condition, LeadingConditionRoute::General);
+    let general =
+        |condition| LeadingCondition::Ordinary(Box::new(condition), LeadingConditionRoute::General);
     // CR 508.4 + CR 608.2c + CR 701.42: this condition contains an internal
     // comma before its second conjunct ("are attacking, and you both own and
     // control them"). Peel it through the shared condition production before
@@ -636,7 +638,7 @@ fn strip_routed_leading_conditional(
             let body = hoist_condition_target_player(cond_text, &body).unwrap_or(body);
             return (
                 Some(LeadingCondition::Ordinary(
-                    condition,
+                    Box::new(condition),
                     LeadingConditionRoute::General,
                 )),
                 body,
@@ -653,7 +655,10 @@ fn strip_routed_leading_conditional(
             .or_else(|| parse_and_conjunction_condition(cond_text, ctx, scope))
         {
             let body = hoist_condition_target_player(cond_text, &body).unwrap_or(body);
-            return (Some(LeadingCondition::Ordinary(routed.0, routed.1)), body);
+            return (
+                Some(LeadingCondition::Ordinary(Box::new(routed.0), routed.1)),
+                body,
+            );
         }
     }
     (None, text.to_string())
@@ -7580,6 +7585,38 @@ pub(crate) fn condition_text_is_rehomeable(condition_text: &str) -> bool {
     })
 }
 
+/// CR 201.2a + CR 608.2c: the trailing "if it has the same name as <object>"
+/// rider on an instruction that acts on the revealed card ("put that card onto
+/// the battlefield", Retraced Image). Declines unless the instruction names the
+/// revealed card, so "it" has that referent.
+fn parse_revealed_card_same_name_suffix(
+    instruction: &str,
+    condition_text: &str,
+) -> Option<AbilityCondition> {
+    nom_primitives::scan_at_word_boundaries(instruction, |i| {
+        alt((
+            tag::<_, _, OracleError<'_>>("that card"),
+            tag("the revealed card"),
+        ))
+        .parse(i)
+    })?;
+    let (rest, prop) = preceded(tag::<_, _, OracleError<'_>>("it "), |i| {
+        crate::parser::oracle_effect::parse_search_name_reference_suffix(i, None)
+    })
+    .parse(condition_text)
+    .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(AbilityCondition::RevealedHasCardType {
+        card_types: vec![],
+        additional_filter: None,
+        subtype_filter: Some(Box::new(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![prop]),
+        ))),
+    })
+}
+
 /// CR 707.10c: When a suffix condition is immediately followed by a copy-retarget
 /// rider (", and you may choose new targets for the copy"), peel the rider off so
 /// the condition parser sees only the predicate (Shiko and Narset, Unified).
@@ -7808,6 +7845,14 @@ pub(super) fn strip_routed_suffix_conditional(
             general(AbilityCondition::TriggerEventTargetExploitedBySource),
             text[..if_pos].trim().to_string(),
         );
+    }
+    // CR 201.2a + CR 608.2c: "<instruction on that card> if it has the same
+    // name as <object>" (Retraced Image) — the revealed card shares a name with
+    // a described object. Lowered like the leading form ("If it has the same
+    // name as …, …") to `RevealedHasCardType` over the revealed card. "it has "
+    // is in NON_REHOMEABLE_CONDITION_PREFIXES, so this runs before that bail.
+    if let Some(cond) = parse_revealed_card_same_name_suffix(&lower[..if_pos], condition_text) {
+        return (general(cond), text[..if_pos].trim().to_string());
     }
     // CR 608.2d: "it has " is in NON_REHOMEABLE_CONDITION_PREFIXES, so this
     // source-referential mana-symbol eligibility check must be recognized BEFORE
@@ -10344,6 +10389,7 @@ pub(crate) fn try_parse_dig_instead_alternative(
         second_keep: prev_second_keep.clone(),
         constraint: None,
         conditional_enter_with_counters: Vec::new(),
+        selection: Default::default(),
     };
     // CR 608.2d: no printed "instead" alternative carries a budget; fail
     // closed rather than accept a shape no card exercises.

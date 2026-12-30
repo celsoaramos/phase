@@ -8817,6 +8817,91 @@ fn choose_each_description_from_revealed_library() {
     ));
 }
 
+/// CR 608.2c + CR 608.2d: "Choose from among them a card with flying, a card
+/// with first strike, and so on for …" lists one description per keyword, and
+/// "put one of the chosen cards onto the battlefield, the other chosen cards
+/// into your hand, and the rest into your graveyard" picks one chosen card for
+/// the battlefield, sends the other chosen cards to the hand, and sweeps the
+/// revealed cards left in the library into the graveyard.
+#[test]
+fn choose_a_card_per_keyword_then_split_the_chosen_cards_three_ways() {
+    use crate::types::ability::{ChooseFromZoneConstraint, FilterProp, ZoneChoiceCandidateSource};
+    use crate::types::keywords::{Keyword, KeywordKind};
+    let r = parse(
+        "Reveal the top seven cards of your library. Choose from among them a card with flying, a card with first strike, and so on for double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, reach, trample, and vigilance. Put one of the chosen cards onto the battlefield, the other chosen cards into your hand, and the rest into your graveyard.",
+        "Selective Adaptation",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let reveal = r.abilities[0].clone();
+    assert!(matches!(*reveal.effect, Effect::RevealTop { count: 7, .. }));
+    let choose = reveal.sub_ability.as_ref().expect("the choice");
+    let Effect::ChooseFromZone {
+        count: 12,
+        zone: Zone::Library,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*choose.effect
+    else {
+        panic!(
+            "expected one description per keyword, got {:?}",
+            choose.effect
+        );
+    };
+    let keyword_of = |filter: &TargetFilter| match filter {
+        TargetFilter::Typed(typed) => typed.properties.iter().find_map(|prop| match prop {
+            FilterProp::WithKeyword { value } => Some(value.kind()),
+            FilterProp::HasKeywordKind { value } => Some(*value),
+            _ => None,
+        }),
+        _ => None,
+    };
+    assert_eq!(keyword_of(&filters[0]), Some(Keyword::Flying.kind()));
+    assert_eq!(keyword_of(&filters[2]), Some(KeywordKind::DoubleStrike));
+    assert_eq!(keyword_of(&filters[11]), Some(Keyword::Vigilance.kind()));
+    let pick = choose
+        .sub_ability
+        .as_ref()
+        .expect("the pick among the chosen cards");
+    assert!(matches!(
+        &*pick.effect,
+        Effect::ChooseFromZone {
+            count: 1,
+            candidate_source: ZoneChoiceCandidateSource::ParentTargets,
+            ..
+        }
+    ));
+    let onto_battlefield = pick.sub_ability.as_ref().expect("the battlefield leg");
+    assert!(matches!(
+        &*onto_battlefield.effect,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+    let into_hand = onto_battlefield.sub_ability.as_ref().expect("the hand leg");
+    assert!(matches!(
+        &*into_hand.effect,
+        Effect::ChangeZone {
+            destination: Zone::Hand,
+            ..
+        }
+    ));
+    let sweep = into_hand.sub_ability.as_ref().expect("the graveyard leg");
+    assert!(matches!(
+        &*sweep.effect,
+        Effect::ChangeZoneAll {
+            origin: Some(Zone::Library),
+            destination: Zone::Graveyard,
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        }
+    ));
+}
+
 /// CR 700.8d + CR 701.21a: "Each player chooses a party from among creatures
 /// they control, then sacrifices the rest" keeps up to one creature per party
 /// type (Cleric, Rogue, Warrior, Wizard) for each player.
@@ -41870,7 +41955,9 @@ fn fixed_mana_value_parity_conjunct_reaches_every_filter_call_site() {
             name: "Void Winnower",
             types: &["Creature"],
             subtypes: &["Eldrazi"],
-            expected: &["Fixed(Even)"],
+            // TWO conjuncts: the cast prohibition's spells and the block
+            // restriction's creatures (CR 509.1b).
+            expected: &["Fixed(Even)", "Fixed(Even)"],
         },
         Case {
             name: "Desecrate Reality",

@@ -17,8 +17,8 @@ use super::primitives::{
 };
 use super::quantity::{parse_number_disjunction, parse_quantity_expr_number, parse_quantity_ref};
 use crate::types::ability::{
-    AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty, PtStat, PtValueScope,
-    QuantityExpr, SourceExclusion,
+    AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty, ObjectScope,
+    PowerTargetSlot, PtStat, PtValueScope, QuantityExpr, QuantityRef, SourceExclusion,
 };
 use crate::types::card_type::CoreType;
 #[cfg(test)]
@@ -407,6 +407,16 @@ pub fn parse_pt_comparison(input: &str) -> OracleResult<'_, FilterProp> {
                 .collect()
         }),
         map(parse_pt_comparison_tail, |threshold| vec![threshold]),
+        // CR 208.1: "power less than ~'s" (Mirko, Obsessive Theorist) — the
+        // stat noun is elided after an explicit self-possessive and names the
+        // same stat. Only a single stat has one noun to elide.
+        map(
+            |i| match stats {
+                [stat] => parse_pt_elided_self_tail(i, *stat),
+                _ => Err(super::error::oracle_err(i)),
+            },
+            |threshold| vec![threshold],
+        ),
     ))
     .parse(input)?;
     let props: Vec<FilterProp> = stats
@@ -626,17 +636,7 @@ fn parse_pt_equal_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExp
 /// with the inclusive half also printed first: "equal to or greater than <qty>"
 /// (Ironclaw Curse) / "equal to or less than <qty>".
 fn parse_pt_infix_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExpr)> {
-    let (input, equal_first) =
-        map(opt((tag("equal to or"), space1)), |e| e.is_some()).parse(input)?;
-    let (rest, base_cmp) = alt((
-        value(Comparator::LT, tag("less than")),
-        value(Comparator::GT, tag("greater than")),
-    ))
-    .parse(input)?;
-    let rest = rest.trim_start();
-    let (rest, equal_last) = map(opt(tag("or equal to")), |e| e.is_some()).parse(rest)?;
-    let includes_equal = equal_first || equal_last;
-    let rest = rest.trim_start();
+    let (rest, (base_cmp, includes_equal)) = parse_pt_infix_comparator(input)?;
     // CR 208.1: Power and toughness are creature characteristics, so this
     // grammar preserves their comparison threshold as a typed quantity.
     // The threshold may be a dynamic quantity ("less than the number of …") OR a
@@ -658,9 +658,73 @@ fn parse_pt_infix_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExp
         parse_quantity_expr_number,
     ))
     .parse(rest)?;
-    // Strict `<`/`>` lower to LE/GE by shifting the threshold by ∓1 (CR 107.1:
-    // integers only, so "less than N" ≡ "≤ N-1").
-    let (comparator, value) = match (base_cmp, includes_equal) {
+    Ok((rest, lower_pt_infix(base_cmp, includes_equal, value)))
+}
+
+/// The comparator head of the infix form: "less than [or equal to]",
+/// "greater than [or equal to]", or the inclusive-first "equal to or
+/// less/greater than". Returns the strict comparator and whether equality is
+/// included; the remainder starts at the threshold.
+fn parse_pt_infix_comparator(input: &str) -> OracleResult<'_, (Comparator, bool)> {
+    let (input, equal_first) =
+        map(opt((tag("equal to or"), space1)), |e| e.is_some()).parse(input)?;
+    let (rest, base_cmp) = alt((
+        value(Comparator::LT, tag("less than")),
+        value(Comparator::GT, tag("greater than")),
+    ))
+    .parse(input)?;
+    let rest = rest.trim_start();
+    let (rest, equal_last) = map(opt(tag("or equal to")), |e| e.is_some()).parse(rest)?;
+    Ok((rest.trim_start(), (base_cmp, equal_first || equal_last)))
+}
+
+/// CR 208.1: "<stat> less than ~'s" — the threshold is the source's own value
+/// of the same stat, its noun elided ("power less than Mirko's"). A following
+/// characteristic noun is the full form, which the general infix tail reads.
+fn parse_pt_elided_self_tail(
+    input: &str,
+    stat: PtStat,
+) -> OracleResult<'_, (Comparator, QuantityExpr)> {
+    let (rest, (base_cmp, includes_equal)) = parse_pt_infix_comparator(input.trim_start())?;
+    let (rest, _) = terminated(
+        alt((tag("~'s"), tag("this creature's"))),
+        not(preceded(
+            space1,
+            alt((
+                tag("power"),
+                tag("toughness"),
+                tag("loyalty"),
+                tag("mana value"),
+            )),
+        )),
+    )
+    .parse(rest)?;
+    let qty = match stat {
+        PtStat::Power => QuantityRef::Power {
+            scope: ObjectScope::Source,
+            target_slot: PowerTargetSlot::Derived,
+        },
+        PtStat::Toughness => QuantityRef::Toughness {
+            scope: ObjectScope::Source,
+        },
+        PtStat::TotalPowerToughness => {
+            return Err(super::error::oracle_err(input));
+        }
+    };
+    Ok((
+        rest,
+        lower_pt_infix(base_cmp, includes_equal, QuantityExpr::Ref { qty }),
+    ))
+}
+
+/// Strict `<`/`>` lower to LE/GE by shifting the threshold by ∓1 (CR 107.1:
+/// integers only, so "less than N" ≡ "≤ N-1").
+fn lower_pt_infix(
+    base_cmp: Comparator,
+    includes_equal: bool,
+    value: QuantityExpr,
+) -> (Comparator, QuantityExpr) {
+    match (base_cmp, includes_equal) {
         (Comparator::LT, true) => (Comparator::LE, value),
         (Comparator::GT, true) => (Comparator::GE, value),
         (Comparator::LT, false) => (
@@ -678,8 +742,7 @@ fn parse_pt_infix_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExp
             },
         ),
         _ => unreachable!("base_cmp is only LT or GT"),
-    };
-    Ok((rest, (comparator, value)))
+    }
 }
 
 /// Postfix form: "<qty> or less" / "<qty> or greater".
@@ -1412,6 +1475,51 @@ mod tests {
                 value: QuantityExpr::Fixed { value: 5 },
             }
         );
+    }
+
+    /// CR 208.1: "power less than ~'s" (Mirko, Obsessive Theorist) elides the
+    /// noun after the self-possessive; the threshold is the source's power. The
+    /// full "~'s power" form keeps reading through the general tail.
+    #[test]
+    fn test_parse_pt_comparison_elided_self_possessive() {
+        let source_power = QuantityExpr::Offset {
+            inner: Box::new(QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::Source,
+                    target_slot: PowerTargetSlot::Derived,
+                },
+            }),
+            offset: -1,
+        };
+        for text in [
+            "power less than ~'s from your graveyard",
+            "power less than ~'s power from your graveyard",
+        ] {
+            let (rest, p) = parse_pt_comparison(text).unwrap();
+            assert_eq!(rest.trim_start(), "from your graveyard", "{text}");
+            assert_eq!(
+                p,
+                FilterProp::PtComparison {
+                    stat: PtStat::Power,
+                    scope: PtValueScope::Current,
+                    comparator: Comparator::LE,
+                    value: source_power.clone(),
+                },
+                "{text}"
+            );
+        }
+        // A different noun after the possessive is not read as the elided power.
+        if let Ok((_, p)) = parse_pt_comparison("power less than ~'s mana value") {
+            assert_ne!(
+                p,
+                FilterProp::PtComparison {
+                    stat: PtStat::Power,
+                    scope: PtValueScope::Current,
+                    comparator: Comparator::LE,
+                    value: source_power,
+                }
+            );
+        }
     }
 
     #[test]

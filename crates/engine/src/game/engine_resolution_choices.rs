@@ -75,8 +75,14 @@ pub(super) fn advance_after_cleanup_settlement(
 /// the chosen card and leaves it where it is, so the next instruction ("If you
 /// reveal a creature card this way, put it onto the battlefield" — Eladamri,
 /// Korvecdal) still acts on the chosen card, never on the cards left unpicked.
+/// Nor for a continuation that is itself a choice among the pick (CR 608.2d:
+/// "put one of the chosen cards onto the battlefield, the other chosen cards
+/// into your hand" — Selective Adaptation): the instructions after it act on
+/// that second pick and its own complement, never on the first choice's.
 fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
-    use crate::types::ability::{Effect, TargetChoiceTiming, TargetFilter};
+    use crate::types::ability::{
+        Effect, TargetChoiceTiming, TargetFilter, ZoneChoiceCandidateSource,
+    };
     !matches!(
         chain.effect,
         Effect::PutCounter { .. }
@@ -84,6 +90,10 @@ fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
             | Effect::Bolster { .. }
             | Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                ..
+            }
+            | Effect::ChooseFromZone {
+                candidate_source: ZoneChoiceCandidateSource::ParentTargets,
                 ..
             }
     ) && !(matches!(
@@ -7504,6 +7514,18 @@ pub(super) fn handle_resolution_choice(
             // CR 608.2d: a post-reveal choice takes exactly the published
             // number of distinct eligible cards (one, historically).
             effects::reveal_hand::validate_reveal_selection(&cards, cardinality, &chosen)?;
+            // CR 701.20a: "reveal a card from your hand" — the hand's owner
+            // picked the card it reveals, so that card is this instruction's
+            // revealed result ("if it has the same name as a permanent",
+            // Retraced Image). A pick from another player's revealed hand
+            // leaves the revealed set as it was.
+            if !chosen.is_empty()
+                && chosen
+                    .iter()
+                    .all(|id| state.objects.get(id).is_some_and(|obj| obj.owner == player))
+            {
+                effects::record_revealed_result(state, chosen.clone());
+            }
 
             state
                 .resolve_and_apply_information(

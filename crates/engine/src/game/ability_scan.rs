@@ -1353,6 +1353,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             enter_with_counters,
             second_keep,
             constraint: _,
+            selection: _,
             conditional_enter_with_counters,
         } => {
             let mut acc = Axes::NONE;
@@ -6199,6 +6200,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         // subject scope classifies exactly like the monarch's.
         TriggerCondition::HasBoon { player } => scan_player_scope(player),
         TriggerCondition::IsInitiative => Axes::NONE,
+        TriggerCondition::AttackingDesignationHolder { .. } => Axes::NONE,
         TriggerCondition::NoMonarch => Axes::NONE,
         TriggerCondition::WasStartingPlayer { controller, .. } => {
             let mut acc = Axes::NONE;
@@ -7275,6 +7277,7 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { group: _ } => Axes::NONE,
         PlayerFilter::HighestSpeed => Axes::NONE,
+        PlayerFilter::DesignationHolder { .. } => Axes::NONE,
         PlayerFilter::DieRollRankThisWay { .. } => Axes::NONE,
         PlayerFilter::ZoneChangedThisWay => Axes::NONE,
         PlayerFilter::PerformedActionThisWay {
@@ -8950,6 +8953,7 @@ fn scan_keyword(kw: &Keyword, mode: ScanMode) -> Axes<'_> {
             cost: _,
             materials,
             count: _,
+            constraint: _,
         } => Axes::CONSERVATIVE.or(scan_target_filter(
             materials,
             FilterReadContext::LiveBoardCensus,

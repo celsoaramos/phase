@@ -74,15 +74,15 @@ use super::lower::{
     patch_choose_from_zone_counter_continuation_target, patch_population_head_tap_anaphor,
     patch_self_ref_head_tap_anaphor, read_this_way_list_gate_once,
     rebind_revealed_card_type_pronoun_to_moved_object,
-    rebind_zone_changed_this_way_pronoun_to_moved_object, relink_gated_token_referent_consumers,
-    relink_gated_tracked_set_consumers, resolve_populated_token_anaphors,
-    resolve_populated_unsuspect_anaphors, resolve_those_tokens_anaphors,
-    rewire_result_anchored_subchain, rewrite_counter_instead_target_from_antecedent,
-    rewrite_else_event_context_to_stable, rewrite_else_parent_target_to_self_ref,
-    rewrite_player_anaphor_targets_in_definition, rewrite_target_subject_damage_sacrifice_anaphor,
-    rewrite_those_tokens_from_antecedent, rewrite_two_target_counter_chain,
-    target_choice_timing_for_clause, thread_chosen_damage_source_into_oneshot_effects,
-    timed_clause_sub_chain,
+    rebind_zone_changed_this_way_pronoun_to_moved_object, relink_gated_this_way_set_consumers,
+    relink_gated_token_referent_consumers, relink_gated_tracked_set_consumers,
+    resolve_populated_token_anaphors, resolve_populated_unsuspect_anaphors,
+    resolve_those_tokens_anaphors, rewire_result_anchored_subchain,
+    rewrite_counter_instead_target_from_antecedent, rewrite_else_event_context_to_stable,
+    rewrite_else_parent_target_to_self_ref, rewrite_player_anaphor_targets_in_definition,
+    rewrite_target_subject_damage_sacrifice_anaphor, rewrite_those_tokens_from_antecedent,
+    rewrite_two_target_counter_chain, target_choice_timing_for_clause,
+    thread_chosen_damage_source_into_oneshot_effects, timed_clause_sub_chain,
 };
 use super::sequence::{
     apply_clause_continuation, clause_is_dig_lookback_transparent, def_bears_retargetable_copy,
@@ -2688,6 +2688,7 @@ fn bind_those_cards_placement_to_prior_look(
         enter_with_counters: vec![],
         second_keep: None,
         constraint: None,
+        selection: Default::default(),
         conditional_enter_with_counters: Vec::new(),
     };
     if current.description.is_none() {
@@ -6016,6 +6017,11 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 609.3: the same rule for a gated zone choice's tracked set
     // ("If …, for each opponent, choose …. Destroy the chosen permanents.").
     relink_gated_tracked_set_consumers(&mut defs);
+
+    // CR 608.2c: the same rule for a pronoun naming a gated instruction's
+    // "this way" set (Hunting Wilds: "If …, untap all Forests put onto the
+    // battlefield this way. They become …").
+    relink_gated_this_way_set_consumers(&mut defs);
 
     // CR 707.12 + CR 608.2c: "Create a copy of the card with the chosen name.
     // You may cast the copy." — bind the cast to the copy this chain created
