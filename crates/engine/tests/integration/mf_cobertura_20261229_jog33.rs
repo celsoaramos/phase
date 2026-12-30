@@ -203,6 +203,54 @@ fn steel_hellkite_destroys_only_the_damaged_players_permanents_of_mana_value_x()
 }
 
 // ---------------------------------------------------------------------------
+// Deflecting Palm
+// ---------------------------------------------------------------------------
+
+const DEFLECTING_PALM: &str = "The next time a source of your choice would deal damage to you this turn, prevent that damage. If damage is prevented this way, Deflecting Palm deals that much damage to that source's controller.";
+
+/// CR 615.7 + CR 615.5: P0 chooses P1's bolt as the source; the 3 damage to P0
+/// is prevented and dealt back to P1. P2 is untouched.
+#[test]
+fn deflecting_palm_reflects_the_chosen_source_to_its_controller() {
+    let mut sc = GameScenario::new_n_player(3, 311);
+    sc.at_phase(Phase::PreCombatMain);
+    let bolt = sc
+        .add_spell_to_hand_from_oracle(P1, "Raio", true, "Raio deals 3 damage to target player.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let palm = sc
+        .add_spell_to_hand_from_oracle(P0, "Deflecting Palm", true, DEFLECTING_PALM)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    act(&mut runner, GameAction::PassPriority);
+    cast(&mut runner, bolt, vec![TargetRef::Player(P0)]);
+    drive(
+        &mut runner,
+        &[],
+        no_prompts,
+        |state| matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0),
+    );
+    cast(&mut runner, palm, Vec::new());
+    let mut offered = Vec::new();
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::DamageSourceChoice { options, .. } => {
+                offered = options.clone();
+                Some(GameAction::ChooseDamageSource { source: bolt })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    assert!(offered.contains(&bolt), "{offered:?}");
+    let life: Vec<i32> = runner.state().players.iter().map(|p| p.life).collect();
+    assert_eq!(life, vec![20, 17, 20]);
+}
+
+// ---------------------------------------------------------------------------
 // Seal of the Guildpact
 // ---------------------------------------------------------------------------
 
