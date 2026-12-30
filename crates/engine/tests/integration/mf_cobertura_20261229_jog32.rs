@@ -1748,6 +1748,45 @@ fn ghastly_conscription_manifests_every_creature_card_of_the_target() {
 }
 
 // ---------------------------------------------------------------------------
+// Jeskai Infiltrator
+// ---------------------------------------------------------------------------
+
+const JESKAI_INFILTRATOR: &str = "This creature can't be blocked as long as you control no other creatures.\n\
+When this creature deals combat damage to a player, exile it and the top card of your library in a face-down pile, shuffle that pile, then manifest those cards. (To manifest a card, put it onto the battlefield face down as a 2/2 creature. Turn it face up any time for its mana cost if it's a creature card.)";
+
+/// CR 701.40a: after its combat damage the Infiltrator itself and the top card
+/// of its controller's library are exiled and both manifested: two face-down
+/// 2/2s, one of them the Infiltrator's own card.
+#[test]
+fn jeskai_infiltrator_manifests_itself_and_the_top_card() {
+    use engine::game::combat::AttackTarget;
+    let mut sc = GameScenario::new_n_player(3, 221);
+    sc.at_phase(Phase::PreCombatMain);
+    let infiltrator = sc
+        .add_creature_from_oracle(P0, "Jeskai Infiltrator", 2, 3, JESKAI_INFILTRATOR)
+        .id();
+    sc.with_library_top(P0, &["Island"]);
+    let top = sc.add_creature_to_library_top(P0, "Topo", 1, 1).id();
+    let mut runner = sc.build();
+    drive_turns(&mut runner, &[(infiltrator, P1)], |state| {
+        state.phase == Phase::PostCombatMain
+    });
+    let state = runner.state();
+    assert_eq!(state.players[1].life, 18);
+    for id in [infiltrator, top] {
+        let object = &state.objects[&id];
+        assert_eq!(object.zone, Zone::Battlefield, "{id:?} manifested");
+        assert!(object.face_down, "{id:?} face down");
+        assert_eq!(object.controller, P0);
+    }
+    assert_eq!(
+        state.players[0].library.len(),
+        1,
+        "only the top card left the library"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Chaos Mutation
 // ---------------------------------------------------------------------------
 
