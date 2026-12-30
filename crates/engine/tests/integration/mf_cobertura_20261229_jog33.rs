@@ -2113,6 +2113,45 @@ fn raffines_guidance_is_cast_from_the_graveyard_for_its_alternative_cost() {
 }
 
 // ---------------------------------------------------------------------------
+// Spellbinding Soprano
+// ---------------------------------------------------------------------------
+
+const SPELLBINDING_SOPRANO: &str = "Whenever this creature attacks, instant and sorcery spells you cast this turn cost {1} less to cast.\n\
+Encore {3}{R} ({3}{R}, Exile this card from your graveyard: For each opponent, create a token copy that attacks that opponent this turn if able. They gain haste. Sacrifice them at the beginning of the next end step. Activate only as a sorcery.)";
+
+/// CR 601.2f + CR 611.2a: after the Soprano attacks, a {2} instant costs {1}
+/// for the rest of the turn; a creature spell does not get cheaper.
+#[test]
+fn spellbinding_soprano_discounts_instants_and_sorceries_after_attacking() {
+    let mut sc = GameScenario::new_n_player(3, 631);
+    sc.at_phase(Phase::PreCombatMain);
+    let soprano = sc
+        .add_creature_from_oracle(P0, "Spellbinding Soprano", 2, 2, SPELLBINDING_SOPRANO)
+        .id();
+    let instant = sc
+        .add_spell_to_hand_from_oracle(P0, "Instantaneo", true, "You gain 1 life.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let creature = sc
+        .add_creature_to_hand(P0, "Criatura", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let mut runner = sc.build();
+    drive(
+        &mut runner,
+        &[(soprano, AttackTarget::Player(P1))],
+        no_prompts,
+        |state| state.phase == Phase::PostCombatMain && stack_empty(state),
+    );
+    add_mana(&mut runner, P0, &[(ManaType::Colorless, 4)]);
+    cast(&mut runner, instant, Vec::new());
+    assert_eq!(runner.state().players[0].mana_pool.total(), 3, "paid {{1}}");
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    cast(&mut runner, creature, Vec::new());
+    assert_eq!(runner.state().players[0].mana_pool.total(), 1, "paid {{2}}");
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
