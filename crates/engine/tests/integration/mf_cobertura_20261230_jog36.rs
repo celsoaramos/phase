@@ -4,6 +4,7 @@
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
+use engine::types::attack_target::AttackTarget;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
@@ -935,4 +936,342 @@ fn cass_dying_moves_its_own_equipment() {
     assert_eq!(offers.equipment, vec![table.cass_equipment]);
     assert_eq!(attached(&table.runner, table.cass_equipment), Some(heir));
     assert_eq!(attached(&table.runner, table.equipment), Some(table.bearer));
+}
+// ---------------------------------------------------------------------------
+// Zara, Renegade Recruiter
+// ---------------------------------------------------------------------------
+
+const P2: engine::types::player::PlayerId = engine::types::player::PlayerId(2);
+
+/// Plays from the main phase: declares `attacks` when attackers are asked,
+/// answers other prompts with `answer` (None = pass/skip what it can), and
+/// stops once `done` holds.
+fn drive(
+    runner: &mut GameRunner,
+    attacks: &[(ObjectId, AttackTarget)],
+    mut answer: impl FnMut(&GameRunner, &WaitingFor) -> Option<GameAction>,
+    done: impl Fn(&engine::types::game_state::GameState) -> bool,
+) {
+    let mut declared = false;
+    for _ in 0..200 {
+        if done(runner.state()) {
+            return;
+        }
+        let waiting = runner.state().waiting_for.clone();
+        let action = match &waiting {
+            WaitingFor::DeclareAttackers { .. } => {
+                let attacks = if declared {
+                    Vec::new()
+                } else {
+                    attacks.to_vec()
+                };
+                declared = true;
+                GameAction::DeclareAttackers {
+                    attacks,
+                    bands: Vec::new(),
+                }
+            }
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: Vec::new(),
+            },
+            other => match answer(runner, other) {
+                Some(action) => action,
+                None => match other {
+                    WaitingFor::Priority { .. } => GameAction::PassPriority,
+                    other => panic!("unexpected prompt {other:?}"),
+                },
+            },
+        };
+        act(runner, action);
+    }
+    panic!("the game never reached the expected state");
+}
+
+const ZARA: &str = "Flying\nWhenever Zara attacks, look at defending player's hand. You may put a creature card from it onto the battlefield under your control tapped and attacking that player or a planeswalker they control. Return that creature to its owner's hand at the beginning of the next end step.";
+
+/// A three-player table where Zara attacks P1: P1 holds a creature card and a
+/// noncreature card and controls a planeswalker; P2 holds a creature card and
+/// controls a planeswalker.
+fn zara_table(
+    seed: u64,
+) -> (
+    GameRunner,
+    ObjectId,
+    ObjectId,
+    ObjectId,
+    ObjectId,
+    ObjectId,
+    ObjectId,
+) {
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    let zara = sc
+        .add_creature(P0, "Zara, Renegade Recruiter", 4, 3)
+        .from_oracle_text_with_keywords(&["Flying"], ZARA)
+        .id();
+    let recruit = sc.add_creature_to_hand(P1, "Hand Recruit", 3, 3).id();
+    let hand_spell = sc
+        .add_spell_to_hand_from_oracle(
+            P1,
+            "Hand Shock",
+            true,
+            "Hand Shock deals 2 damage to any target.",
+        )
+        .id();
+    let other_recruit = sc.add_creature_to_hand(P2, "Other Recruit", 5, 5).id();
+    let p1_walker = sc
+        .add_planeswalker_from_oracle(P1, "Defending Walker", "Test", 3, "+1: You gain 1 life.")
+        .id();
+    let p2_walker = sc
+        .add_planeswalker_from_oracle(P2, "Other Walker", "Test", 3, "+1: You gain 1 life.")
+        .id();
+    (
+        sc.build(),
+        zara,
+        recruit,
+        hand_spell,
+        other_recruit,
+        p1_walker,
+        p2_walker,
+    )
+}
+
+/// CR 508.4 + CR 110.2a + CR 603.7: Zara attacks P1; its controller looks at
+/// P1's hand and puts P1's creature card onto the battlefield under their own
+/// control, tapped and attacking P1 or a planeswalker P1 controls (never P2's
+/// planeswalker). P1's noncreature card and P2's creature card are not
+/// offered. At the beginning of the next end step the creature returns to
+/// P1's hand.
+#[test]
+fn zara_steals_a_creature_card_from_the_defending_players_hand_until_end_step() {
+    let (mut runner, zara, recruit, hand_spell, other_recruit, p1_walker, p2_walker) =
+        zara_table(4121);
+    let mut offered = Vec::new();
+    let mut asked_may = false;
+    let mut attack_options = None;
+    drive(
+        &mut runner,
+        &[(zara, AttackTarget::Player(P1))],
+        |_, waiting| match waiting {
+            WaitingFor::RevealChoice { cards, .. } => {
+                offered.extend(cards.iter().copied());
+                Some(GameAction::SelectCards {
+                    cards: vec![recruit],
+                })
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                asked_may = true;
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            WaitingFor::EntryAttackTargetChoice { valid_targets, .. } => {
+                attack_options = Some(valid_targets.clone());
+                Some(GameAction::ChooseEntryAttackTarget {
+                    target: AttackTarget::Planeswalker(p1_walker),
+                })
+            }
+            _ => None,
+        },
+        |state| {
+            state
+                .combat
+                .as_ref()
+                .is_some_and(|combat| combat.attackers.iter().any(|a| a.object_id == recruit))
+        },
+    );
+    assert!(offered.contains(&recruit), "{offered:?}");
+    assert!(!offered.contains(&hand_spell), "{offered:?}");
+    assert!(!offered.contains(&other_recruit), "{offered:?}");
+    assert!(asked_may, "\"You may put\" asks Zara's controller");
+    let options = attack_options.expect("the entering attacker's choice");
+    assert!(options.contains(&AttackTarget::Player(P1)), "{options:?}");
+    assert!(
+        options.contains(&AttackTarget::Planeswalker(p1_walker)),
+        "{options:?}"
+    );
+    assert!(
+        !options.contains(&AttackTarget::Planeswalker(p2_walker)),
+        "{options:?}"
+    );
+    assert!(!options.contains(&AttackTarget::Player(P2)), "{options:?}");
+    let state = runner.state();
+    let recruit_obj = &state.objects[&recruit];
+    assert_eq!(recruit_obj.zone, Zone::Battlefield);
+    assert_eq!(recruit_obj.controller, P0);
+    assert!(recruit_obj.tapped);
+    let attack = state
+        .combat
+        .as_ref()
+        .and_then(|combat| combat.attackers.iter().find(|a| a.object_id == recruit))
+        .expect("attacking");
+    assert_eq!(attack.defending_player, P1);
+    assert_eq!(attack.attack_target, AttackTarget::Planeswalker(p1_walker));
+
+    drive(
+        &mut runner,
+        &[],
+        |_, _| None,
+        |state| state.objects[&recruit].zone == Zone::Hand,
+    );
+    assert!(runner.state().players[1].hand.contains(&recruit));
+}
+
+/// Control: declining "You may put" leaves the creature card in P1's hand.
+#[test]
+fn zara_controller_may_decline_to_put_the_creature_card() {
+    let (mut runner, zara, recruit, _, _, _, _) = zara_table(4122);
+    let mut declined = false;
+    drive(
+        &mut runner,
+        &[(zara, AttackTarget::Player(P1))],
+        |_, waiting| match waiting {
+            WaitingFor::RevealChoice { .. } => Some(GameAction::SelectCards {
+                cards: vec![recruit],
+            }),
+            WaitingFor::OptionalEffectChoice { .. } => {
+                declined = true;
+                Some(GameAction::DecideOptionalEffect { accept: false })
+            }
+            _ => None,
+        },
+        |state| state.phase == Phase::EndCombat || state.phase == Phase::PostCombatMain,
+    );
+    assert!(declined);
+    let state = runner.state();
+    assert_eq!(state.objects[&recruit].zone, Zone::Hand);
+    assert!(state.players[1].hand.contains(&recruit));
+}
+
+// ---------------------------------------------------------------------------
+// The class: "… onto the battlefield tapped and attacking that player"
+// ---------------------------------------------------------------------------
+
+const KAALIA: &str = "Flying\nWhenever Kaalia attacks an opponent, you may put an Angel, Demon, or Dragon creature card from your hand onto the battlefield tapped and attacking that opponent.";
+
+const HANS: &str = "Whenever Hans Eriksson attacks, reveal the top card of your library. If it's a creature card, put it onto the battlefield tapped and attacking defending player or a planeswalker they control. Otherwise, put that card into your hand. When you put a creature card onto the battlefield this way, it fights Hans Eriksson.";
+
+fn attacker_of(runner: &GameRunner, id: ObjectId) -> Option<AttackTarget> {
+    runner
+        .state()
+        .combat
+        .as_ref()
+        .and_then(|combat| combat.attackers.iter().find(|a| a.object_id == id))
+        .map(|a| a.attack_target)
+}
+
+/// CR 508.4: Kaalia attacks P1 at a three-player table; the Dragon it puts
+/// onto the battlefield attacks that opponent, never P2 (no choice is asked,
+/// the instruction names one player). P2's planeswalker is never offered.
+#[test]
+fn kaalia_puts_the_dragon_attacking_the_opponent_kaalia_attacks() {
+    let mut sc = GameScenario::new_n_player(3, 4131);
+    sc.at_phase(Phase::PreCombatMain);
+    let kaalia = sc
+        .add_creature(P0, "Kaalia of the Vast", 2, 2)
+        .from_oracle_text_with_keywords(&["Flying"], KAALIA)
+        .id();
+    let dragon = sc
+        .add_creature_to_hand(P0, "Hand Dragon", 5, 5)
+        .with_subtypes(vec!["Dragon"])
+        .id();
+    sc.add_planeswalker_from_oracle(P2, "Other Walker", "Test", 3, "+1: You gain 1 life.");
+    let mut runner = sc.build();
+    let mut entry_choice = false;
+    drive(
+        &mut runner,
+        &[(kaalia, AttackTarget::Player(P1))],
+        |_, waiting| match waiting {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } if cards.contains(&dragon) => {
+                Some(GameAction::SelectCards {
+                    cards: vec![dragon],
+                })
+            }
+            WaitingFor::EntryAttackTargetChoice { .. } => {
+                entry_choice = true;
+                None
+            }
+            _ => None,
+        },
+        |state| state.objects[&dragon].zone == Zone::Battlefield,
+    );
+    assert!(!entry_choice, "\"that opponent\" names one destination");
+    assert!(runner.state().objects[&dragon].tapped);
+    assert_eq!(attacker_of(&runner, dragon), Some(AttackTarget::Player(P1)));
+}
+
+/// CR 508.4 + CR 701.14a: Hans Eriksson attacks P1; the revealed creature
+/// enters tapped and attacking P1 or a planeswalker P1 controls (P2 and P2's
+/// planeswalker are not offered), then fights Hans.
+#[test]
+fn hans_eriksson_puts_the_creature_attacking_defending_player_or_their_planeswalker() {
+    let mut sc = GameScenario::new_n_player(3, 4132);
+    sc.at_phase(Phase::PreCombatMain);
+    let hans = sc
+        .add_creature_from_oracle(P0, "Hans Eriksson", 1, 4, HANS)
+        .id();
+    let top = sc.add_creature_to_library_top(P0, "Top Beast", 3, 3).id();
+    let p1_walker = sc
+        .add_planeswalker_from_oracle(P1, "Defending Walker", "Test", 3, "+1: You gain 1 life.")
+        .id();
+    let p2_walker = sc
+        .add_planeswalker_from_oracle(P2, "Other Walker", "Test", 3, "+1: You gain 1 life.")
+        .id();
+    let mut runner = sc.build();
+    let mut options = None;
+    drive(
+        &mut runner,
+        &[(hans, AttackTarget::Player(P1))],
+        |_, waiting| match waiting {
+            WaitingFor::EntryAttackTargetChoice { valid_targets, .. } => {
+                options = Some(valid_targets.clone());
+                Some(GameAction::ChooseEntryAttackTarget {
+                    target: AttackTarget::Planeswalker(p1_walker),
+                })
+            }
+            _ => None,
+        },
+        |state| {
+            state.objects[&top].zone == Zone::Battlefield
+                && state.stack.is_empty()
+                && matches!(state.waiting_for, WaitingFor::Priority { .. })
+        },
+    );
+    let options = options.expect("P0 chooses between P1 and P1's planeswalker");
+    assert_eq!(
+        options.len(),
+        2,
+        "only P1 and P1's planeswalker: {options:?}"
+    );
+    assert!(options.contains(&AttackTarget::Player(P1)));
+    assert!(options.contains(&AttackTarget::Planeswalker(p1_walker)));
+    assert!(!options.contains(&AttackTarget::Planeswalker(p2_walker)));
+    assert_eq!(
+        attacker_of(&runner, top),
+        Some(AttackTarget::Planeswalker(p1_walker))
+    );
+    // CR 701.14a: it fights Hans: 3 damage to Hans (1/4), 1 damage to it.
+    assert_eq!(runner.state().objects[&hans].damage_marked, 3);
+    assert_eq!(runner.state().objects[&top].damage_marked, 1);
+}
+
+/// Control: a noncreature card on top goes to the hand; nothing fights.
+#[test]
+fn hans_eriksson_puts_a_noncreature_card_into_the_hand() {
+    let mut sc = GameScenario::new_n_player(3, 4133);
+    sc.at_phase(Phase::PreCombatMain);
+    let hans = sc
+        .add_creature_from_oracle(P0, "Hans Eriksson", 1, 4, HANS)
+        .id();
+    let top = sc.add_card_to_library_top(P0, "Top Rock");
+    let mut runner = sc.build();
+    drive(
+        &mut runner,
+        &[(hans, AttackTarget::Player(P1))],
+        |_, _| None,
+        |state| state.objects[&top].zone == Zone::Hand && state.stack.is_empty(),
+    );
+    assert_eq!(runner.state().objects[&hans].damage_marked, 0);
+    assert!(runner.state().players[0].hand.contains(&top));
 }

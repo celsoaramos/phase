@@ -31866,6 +31866,83 @@ fn bind_subjectless_zone_owner(effect: &mut Effect, ctx: &ParseContext, original
     }
 }
 
+/// CR 508.4 + CR 506.2: the player a "put … onto the battlefield … tapped and
+/// attacking" instruction names after "attacking": "that player", "that
+/// opponent" or "defending player", optionally "or a planeswalker they control".
+/// In every such instruction the named player is the one the attack trigger's
+/// creature is attacking (Kaalia of the Vast, The Vast Scrier, Zara, Renegade
+/// Recruiter, Hans Eriksson). Input starts at the space after "attacking"; the
+/// phrase must end the clause.
+pub(super) fn parse_named_entry_attack_destination(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::EntryAttackDestination> {
+    let (rest, _) = preceded(
+        tag(" "),
+        alt((
+            preceded(tag("that "), alt((tag("player"), tag("opponent")))),
+            tag("defending player"),
+        )),
+    )
+    .parse(input)?;
+    let (rest, scope) = alt((
+        value(
+            crate::types::ability::NamedDefenderScope::PlayerOrPlaneswalker,
+            tag(" or a planeswalker they control"),
+        ),
+        success(crate::types::ability::NamedDefenderScope::Player),
+    ))
+    .parse(rest)?;
+    let (rest, ()) = nom_primitives::peek_clause_terminator(rest)?;
+    Ok((
+        rest,
+        crate::types::ability::EntryAttackDestination::Player {
+            player: PlayerFilter::DefendingPlayer,
+            scope,
+        },
+    ))
+}
+
+/// CR 508.4: "put … onto the battlefield … tapped and attacking that player [or
+/// a planeswalker they control]" specifies what the creature attacks, so its
+/// controller chooses only among the destinations the instruction names. The
+/// entry keeps its tapped rider and the named destination is carried by an
+/// `Effect::BecomeAttacking` on the entered object, which offers exactly those
+/// destinations (and none when the creature can't attack, CR 506.3b / CR
+/// 508.4a).
+fn name_entry_attack_destination(clause: &mut ParsedEffectClause, text: &str) {
+    if clause.sub_ability.is_some() {
+        return;
+    }
+    let Effect::ChangeZone {
+        destination: Zone::Battlefield,
+        enters_attacking,
+        ..
+    } = &mut clause.effect
+    else {
+        return;
+    };
+    if !*enters_attacking {
+        return;
+    }
+    let lower = text.to_lowercase();
+    let Some((_, destination, _)) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |i| {
+            preceded(tag("attacking"), parse_named_entry_attack_destination).parse(i)
+        })
+    else {
+        return;
+    };
+    *enters_attacking = false;
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::BecomeAttacking {
+            target: TargetFilter::ParentTarget,
+            destination,
+            attacked_by: None,
+        },
+    )));
+}
+
 fn lower_clause_ast(
     ast: ClauseAst,
     ctx: &mut ParseContext,
@@ -31888,6 +31965,7 @@ fn lower_clause_ast_with_damage_context(
     match ast {
         ClauseAst::Imperative { text } => {
             let mut clause = lower_imperative_clause(&text, ctx, damage_context);
+            name_entry_attack_destination(&mut clause, &text);
             // CR 608.2c: the controller of the spell or ability follows an
             // imperative instruction.
             let placement_target_set = refine_put_at_library_position(

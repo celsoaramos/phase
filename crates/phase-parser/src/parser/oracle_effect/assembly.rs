@@ -137,10 +137,19 @@ fn is_multi_target_player_subject_definition(def: &AbilityDefinition) -> bool {
 
 /// CR 701.3a + CR 303.4f: Stamp `forward_result` on a ChangeZone→Battlefield that
 /// nests Attach, including when that return sits under TargetOnly (Necrotic Plague).
+/// CR 508.4: likewise for the `BecomeAttacking` that names what the entered
+/// creature attacks ("… tapped and attacking that player"): it acts on the
+/// object the move put onto the battlefield.
 fn stamp_forward_result_on_battlefield_attach_return(def: &mut AbilityDefinition) {
     let nests_attach = matches!(
         def.sub_ability.as_deref().map(|s| &*s.effect),
-        Some(Effect::Attach { .. })
+        Some(
+            Effect::Attach { .. }
+                | Effect::BecomeAttacking {
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+        )
     );
     if nests_attach
         && matches!(
@@ -6088,6 +6097,23 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // CR 608.2c: an independent sentence after an if/otherwise choice
             // resolves after either branch (for example, Wedding Announcement's
             // three-counter transform also follows its Human-token branch).
+            // CR 608.2c: continuation steps belong to the gated branch's own
+            // instruction ("put it onto the battlefield tapped and attacking
+            // defending player …", Hans Eriksson); the independent sentence after
+            // them still resolves after either branch, so the "Otherwise" branch
+            // takes it too.
+            if chain.sub_link == SubAbilityLink::ContinuationStep {
+                if let (Some(else_chain), Some(sibling)) = (
+                    prev.else_ability.as_mut(),
+                    sequential_sibling_after_continuation(&chain),
+                ) {
+                    // A branch that already carries the shared tail (the
+                    // additional-cost search fold) keeps the one copy.
+                    if !sub_chain_contains(else_chain, sibling) {
+                        append_to_deepest_sub_ability(else_chain, Some(Box::new(sibling.clone())));
+                    }
+                }
+            }
             if chain.sub_link == SubAbilityLink::SequentialSibling {
                 // CR 603.12: a "When you do" reflexive is not independent — it
                 // keys off the action the resolution offered. When only the
@@ -6903,6 +6929,31 @@ pub(super) fn bind_repeat_directives(root: &mut AbilityDefinition) -> bool {
 /// CR 603.12: whether a branch's own instruction chain (its `sub_ability`
 /// links, not its otherwise branch) offers an action a "When you do" reflexive
 /// can key off: an optional instruction or a cost payment.
+/// Whether `node` is `def` or one of the nodes of its `sub_ability` chain.
+fn sub_chain_contains(def: &AbilityDefinition, node: &AbilityDefinition) -> bool {
+    let mut cursor = Some(def);
+    while let Some(current) = cursor {
+        if current == node {
+            return true;
+        }
+        cursor = current.sub_ability.as_deref();
+    }
+    false
+}
+
+/// The first independent sentence (`SequentialSibling`) below a run of
+/// continuation steps headed by `def`, if any.
+fn sequential_sibling_after_continuation(def: &AbilityDefinition) -> Option<&AbilityDefinition> {
+    let mut cursor = def.sub_ability.as_deref();
+    while let Some(node) = cursor {
+        match node.sub_link {
+            SubAbilityLink::SequentialSibling => return Some(node),
+            SubAbilityLink::ContinuationStep => cursor = node.sub_ability.as_deref(),
+        }
+    }
+    None
+}
+
 fn branch_offers_reflexive_action(def: &AbilityDefinition) -> bool {
     let mut cursor = Some(def);
     while let Some(node) = cursor {

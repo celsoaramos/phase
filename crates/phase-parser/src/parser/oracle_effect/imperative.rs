@@ -19556,6 +19556,7 @@ pub(super) fn parse_become_attacking(
         value(
             EntryAttackDestination::Player {
                 player: PlayerFilter::DefendingPlayer,
+                scope: crate::types::ability::NamedDefenderScope::Player,
             },
             tag(" attacking that player"),
         ),

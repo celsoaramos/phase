@@ -26717,7 +26717,28 @@ fn zone_change_reflexive_after_otherwise_follows_each_branch() {
             } => assert_eq!(*d, destination),
             other => panic!("{other:?}"),
         }
-        let reflexive = branch.sub_ability.as_deref().expect("reflexive");
+        // CR 508.4: the put names what the creature attacks ("defending player
+        // or a planeswalker they control"), a step of that put; the reflexive
+        // follows it.
+        let mut reflexive = branch.sub_ability.as_deref().expect("reflexive");
+        if destination == Zone::Battlefield {
+            assert!(
+                matches!(
+                    &*reflexive.effect,
+                    Effect::BecomeAttacking {
+                        target: TargetFilter::ParentTarget,
+                        destination: crate::types::ability::EntryAttackDestination::Player {
+                            player: crate::types::ability::PlayerFilter::DefendingPlayer,
+                            scope: crate::types::ability::NamedDefenderScope::PlayerOrPlaneswalker,
+                        },
+                        attacked_by: None,
+                    }
+                ),
+                "{:?}",
+                reflexive.effect
+            );
+            reflexive = reflexive.sub_ability.as_deref().expect("reflexive");
+        }
         assert!(
             reflexive
                 .condition
@@ -37373,9 +37394,26 @@ fn excluded_attacking_that_player_positions_are_not_stolen() {
     else {
         unreachable!("matched above");
     };
+    // CR 508.4: "tapped and attacking that player" lands as the tapped entry
+    // flag plus the entered creature's named destination (the player The Vast
+    // Scrier attacks), never as a filter suffix.
     assert!(
-        matches!(enter_tapped, crate::types::zones::EtbTapState::Tapped) && *enters_attacking,
+        matches!(enter_tapped, crate::types::zones::EtbTapState::Tapped) && !*enters_attacking,
         "\"tapped and attacking that player\" must land as entry flags: {entry:#?}"
+    );
+    assert!(
+        matches!(
+            entry.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::BecomeAttacking {
+                target: TargetFilter::ParentTarget,
+                destination: crate::types::ability::EntryAttackDestination::Player {
+                    player: crate::types::ability::PlayerFilter::DefendingPlayer,
+                    scope: crate::types::ability::NamedDefenderScope::Player,
+                },
+                attacked_by: None,
+            })
+        ),
+        "the entered creature attacks that player: {entry:#?}"
     );
     assert!(
         !target_filter_has_defending_player_anaphor(target),

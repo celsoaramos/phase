@@ -21712,10 +21712,15 @@ fn moved_object_step_keeps_ledger_for_this_way_head(ability: &ResolvedAbility) -
         };
         unwrapped.zone_changed_this_way_head().is_some()
     };
+    // CR 508.4: making the entered creature attack the destination the put
+    // named ("… tapped and attacking that player") is part of that put.
     matches!(
         ability.effect,
         Effect::GenericEffect {
             target: Some(TargetFilter::ParentTarget),
+            ..
+        } | Effect::BecomeAttacking {
+            target: TargetFilter::ParentTarget,
             ..
         }
     ) && ability
