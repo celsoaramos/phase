@@ -19875,6 +19875,33 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
             return true;
         }
     }
+    // CR 607.1d: a triggered ability this effect grants whose "the exiled card"
+    // names what this resolution exiled (Timothar's Bat, Hofri Ghostforge's copy
+    // token) reads the chain's set when it is granted.
+    let grants_created_exile_reader = |modifications: &[ContinuousModification]| {
+        modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantTrigger { trigger }
+                    if crate::game::targeting::trigger_reads_created_exile(trigger)
+            )
+        })
+    };
+    match effect {
+        Effect::GenericEffect {
+            static_abilities, ..
+        } if static_abilities
+            .iter()
+            .any(|static_def| grants_created_exile_reader(&static_def.modifications)) =>
+        {
+            return true;
+        }
+        Effect::CopyTokenOf {
+            additional_modifications,
+            ..
+        } if grants_created_exile_reader(additional_modifications) => return true,
+        _ => {}
+    }
     if let Effect::ChangeZoneAll { target, .. } = effect {
         // CR 608.2c: a mass zone move can consume the selected set through a
         // typed property as well as a bare `TrackedSet` leg. In particular,

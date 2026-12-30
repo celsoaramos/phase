@@ -3805,7 +3805,10 @@ pub(super) fn parse_targeted_action_ast(
         // CR 400.3: a population whose legs each name their own zone scans the
         // union of those zones (`origin: None`); one origin would drop a leg.
         let spans_zones = is_mass && target.population_zones().len() > 1;
-        let origin = (!spans_zones)
+        // CR 406.6 + CR 607.2a: "the exiled card(s)" are in exile, so the zone
+        // word of the destination ("to its owner's graveyard") is not where
+        // they come from.
+        let origin = (!spans_zones && exiled_anaphor.is_none())
             .then(|| super::infer_origin_zone(rest_lower))
             .flatten()
             .or_else(|| {

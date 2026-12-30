@@ -534,9 +534,10 @@ pub(crate) enum LinkedExileReturnHost {
     /// printed on the source (CR 607.1). For Timothar's Bat, a token the
     /// source's ability created, CR 607.1d links the grant to that ability.
     /// The phrase names the cards exiled by the resolution that created it
-    /// (Timothar's ruling, 2021-11-19), which only a creation-time binding can
-    /// fix; until #11123 (Timothar's creation-time binding) lands, it narrows the
-    /// resolving chain's set to its `Exiled`-caused members.
+    /// (Timothar's ruling, 2021-11-19): the parser narrows the chain sentinel to
+    /// its `Exiled`-caused members, and the engine binds it to the creating
+    /// resolution's set when the ability is granted
+    /// (`targeting::bind_created_exile_returns`).
     CreatedByEffect,
 }
 
@@ -550,11 +551,12 @@ pub(crate) enum LinkedExileReturnHost {
 ///   `ExiledBySource`, the binding the O-ring class and Tidehollow Sculler use;
 /// - created by an effect (CR 607.1d; Timothar's ruling 2021-11-19, "Timothar's
 ///   last ability is linked to the ability it grants the Bat token"): the
-///   creating resolution's `Exiled`-caused members, pending creation-time
-///   binding (#11123).
+///   creating resolution's `Exiled`-caused members, bound when the ability is
+///   granted — also with no prior publisher (Hofri Ghostforge's copy token).
 ///
-/// `None` keeps the sentinel: with no prior publisher (the O-ring LTB shape
-/// `detect_etb_exile_ltb_return` pairs) or over a same-chain exile producer.
+/// `None` keeps the sentinel: a printed return with no prior publisher (the
+/// O-ring LTB shape `detect_etb_exile_ltb_return` pairs) or a return over a
+/// same-chain exile producer.
 pub(crate) fn linked_exile_return_binding(
     chain: ChainPriorPublishers,
     host: LinkedExileReturnHost,
@@ -563,13 +565,19 @@ pub(crate) fn linked_exile_return_binding(
         (ChainPriorPublishers::NonExileOnly, LinkedExileReturnHost::PrintedOnSource) => {
             Some(TargetFilter::ExiledBySource)
         }
-        (ChainPriorPublishers::NonExileOnly, LinkedExileReturnHost::CreatedByEffect) => {
-            Some(exiled_caused_tracked_set())
-        }
+        // CR 607.1d + CR 607.2a: with nothing exiled earlier on its own line, a
+        // return in a created ability names what the creating resolution exiled
+        // (Hofri Ghostforge's copy token); the engine binds the set when the
+        // ability is granted.
+        (
+            ChainPriorPublishers::NonExileOnly | ChainPriorPublishers::Absent,
+            LinkedExileReturnHost::CreatedByEffect,
+        ) => Some(exiled_caused_tracked_set()),
         (
             ChainPriorPublishers::Absent | ChainPriorPublishers::IncludesExile,
-            LinkedExileReturnHost::PrintedOnSource | LinkedExileReturnHost::CreatedByEffect,
-        ) => None,
+            LinkedExileReturnHost::PrintedOnSource,
+        )
+        | (ChainPriorPublishers::IncludesExile, LinkedExileReturnHost::CreatedByEffect) => None,
     }
 }
 
@@ -17772,8 +17780,10 @@ mod tests {
     }
 
     /// U2 — CR 607.2a + CR 406.6: only the bare chain sentinel carries the
-    /// linked-exile mark, numbered by the anaphor; and only a chain of non-exile
-    /// publishers rebinds a marked return to the `Exiled`-caused subset.
+    /// linked-exile mark, numbered by the anaphor. A printed return is rebound only
+    /// over a chain of non-exile publishers; a return in a created ability is
+    /// rebound to the `Exiled`-caused subset unless its own chain exiled first
+    /// (CR 607.1d).
     #[test]
     fn linked_exile_mark_and_binding_cover_only_the_bare_sentinel_over_non_exile_chains() {
         let bindings = [
@@ -17799,22 +17809,17 @@ mod tests {
             }
         }
         for chain in CHAIN_STATES {
-            for (host, bound) in [
-                (
-                    LinkedExileReturnHost::PrintedOnSource,
-                    TargetFilter::ExiledBySource,
-                ),
-                (
-                    LinkedExileReturnHost::CreatedByEffect,
-                    exiled_caused_tracked_set(),
-                ),
-            ] {
-                assert_eq!(
-                    linked_exile_return_binding(chain, host),
-                    (chain == ChainPriorPublishers::NonExileOnly).then_some(bound),
-                    "{chain:?} × {host:?}"
-                );
-            }
+            assert_eq!(
+                linked_exile_return_binding(chain, LinkedExileReturnHost::PrintedOnSource),
+                (chain == ChainPriorPublishers::NonExileOnly)
+                    .then_some(TargetFilter::ExiledBySource),
+                "{chain:?} × PrintedOnSource"
+            );
+            assert_eq!(
+                linked_exile_return_binding(chain, LinkedExileReturnHost::CreatedByEffect),
+                (chain != ChainPriorPublishers::IncludesExile).then(exiled_caused_tracked_set),
+                "{chain:?} × CreatedByEffect"
+            );
         }
     }
 

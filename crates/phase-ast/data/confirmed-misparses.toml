@@ -893,7 +893,6 @@ face = [
   { key = "hive of the eye tyrant", class = "missing_effect", clauses = ["{3}{B}: Until end of turn, this land becomes a 3/3 black Beholder creature with menace", "Whenever this creature attacks, exile target card from defending player's graveyard."] },
   { key = "hivis of the scale", class = "wrong_duration", clauses = ["{T}: Gain control of target Dragon for as long as you control Hivis and Hivis remains tapped."] },
   { key = "hobble", class = "wrong_object", clauses = ["Enchanted creature can't block if it's black."] },
-  { key = "hofri ghostforge", class = "wrong_zone", clauses = ["and it has \"When this token leaves the battlefield, return the exiled card to its owner's graveyard.\""] },
   { key = "hold the perimeter", class = "trigger_wrong", clauses = ["At the beginning of your first upkeep, create a 1/2 white Soldier creature token with defender.", "At the beginning of each other player's first upkeep, that player creates a 1/1 red Goblin creature token with \"This token can't block.\""] },
   { key = "holy avenger", class = "missing_effect", clauses = ["Whenever equipped creature deals combat damage, you may put an Aura card from your hand onto the battlefield attached to it."] },
   { key = "homing lightning", class = "missing_effect", clauses = ["Homing Lightning deals 4 damage to target creature and each other creature with the same name as that creature."] },

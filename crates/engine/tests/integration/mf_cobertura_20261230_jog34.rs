@@ -318,3 +318,158 @@ fn fortune_tellers_talent_shows_its_controller_their_library_top() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Hofri Ghostforge and Timothar, Baron of Bats
+// ---------------------------------------------------------------------------
+
+const HOFRI_GHOSTFORGE: &str = "Spirits you control get +1/+1 and have trample and haste.\nWhenever another nontoken creature you control dies, exile it. If you do, create a token that's a copy of that creature, except it's a Spirit in addition to its other types and it has \"When this token leaves the battlefield, return the exiled card to its owner's graveyard.\"";
+const TIMOTHAR: &str = "Ward\u{2014}Discard a card.\nWhenever another nontoken Vampire you control dies, you may pay {1} and exile it. If you do, create a 1/1 black Bat creature token with flying. It gains \"When this token deals combat damage to a player, sacrifice it and return the exiled card to the battlefield tapped.\"";
+const DESTROY_TARGET_CREATURE: &str = "Destroy target creature.";
+
+/// Drives priority, accepting optional effects and costs, until the stack is
+/// empty again.
+fn settle(runner: &mut GameRunner) {
+    for _ in 0..80 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OrderTriggers { triggers, .. } => GameAction::OrderTriggers {
+                order: (0..triggers.len()).collect(),
+            },
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost { index: 0 },
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(runner, action);
+    }
+    panic!("the stack never emptied");
+}
+
+fn destroy(runner: &mut GameRunner, caster: PlayerId, spell: ObjectId, victim: ObjectId) {
+    for _ in 0..10 {
+        if priority_holder(runner.state()) == Some(caster) {
+            break;
+        }
+        act(runner, GameAction::PassPriority);
+    }
+    runner.cast(spell).target_object(victim).resolve();
+    settle(runner);
+}
+
+fn zone(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+/// CR 607.1d + CR 607.2a + CR 707.9a: each creature of Hofri's controller that
+/// dies is exiled and comes back as a Spirit copy; when a copy leaves, the
+/// card exiled for THAT copy goes to its owner's graveyard and the other stays
+/// in exile. Another player's creature makes no copy.
+#[test]
+fn hofri_ghostforge_copy_returns_only_its_own_exiled_card() {
+    let mut sc = GameScenario::new_n_player(3, 4105);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature(P0, "Hofri Ghostforge", 4, 5)
+        .from_oracle_text(HOFRI_GHOSTFORGE)
+        .with_subtypes(vec!["Dwarf", "Cleric"]);
+    let bear = sc.add_creature(P0, "Urso Pardo", 2, 2).id();
+    let wolf = sc.add_creature(P0, "Lobo Cinzento", 3, 3).id();
+    let rival = sc.add_creature(P1, "Gato Rival", 1, 1).id();
+    let mut spells = Vec::new();
+    for _ in 0..4 {
+        spells.push(
+            sc.add_spell_to_hand_from_oracle(P0, "Destruir", true, DESTROY_TARGET_CREATURE)
+                .with_mana_cost(ManaCost::generic(0))
+                .id(),
+        );
+    }
+    let mut runner = sc.build();
+
+    // Control: an opponent's creature dying is not Hofri's trigger.
+    destroy(&mut runner, P0, spells[0], rival);
+    assert_eq!(zone(&runner, rival), Zone::Graveyard);
+    assert!(tokens_named(runner.state(), "Gato Rival").is_empty());
+
+    destroy(&mut runner, P0, spells[1], bear);
+    destroy(&mut runner, P0, spells[2], wolf);
+    assert_eq!(zone(&runner, bear), Zone::Exile);
+    assert_eq!(zone(&runner, wolf), Zone::Exile);
+    let [bear_copy] = tokens_named(runner.state(), "Urso Pardo")[..] else {
+        panic!("one Spirit copy of the bear");
+    };
+    let copy = &runner.state().objects[&bear_copy];
+    assert!(copy.card_types.subtypes.iter().any(|s| s == "Spirit"));
+    assert_eq!(copy.power, Some(3), "Hofri's static pumps the Spirit");
+    assert_eq!(tokens_named(runner.state(), "Lobo Cinzento").len(), 1);
+
+    destroy(&mut runner, P0, spells[3], bear_copy);
+    assert_eq!(
+        zone(&runner, bear),
+        Zone::Graveyard,
+        "the copy's exiled card"
+    );
+    assert_eq!(
+        zone(&runner, wolf),
+        Zone::Exile,
+        "another copy's card stays"
+    );
+}
+
+/// CR 607.1d + CR 607.2a: Timothar's Bat, created for the Vampire it exiled,
+/// returns that Vampire to the battlefield tapped when it deals combat damage
+/// to a player, and is sacrificed.
+#[test]
+fn timothar_bat_returns_the_vampire_it_was_made_for() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::{ManaType, ManaUnit};
+
+    let mut sc = GameScenario::new_n_player(3, 4107);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature(P0, "Timothar, Baron of Bats", 4, 4)
+        .from_oracle_text(TIMOTHAR)
+        .with_subtypes(vec!["Vampire", "Noble"]);
+    let vampire = sc
+        .add_creature(P0, "Vampiro Jovem", 2, 1)
+        .with_subtypes(vec!["Vampire"])
+        .id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Destruir", true, DESTROY_TARGET_CREATURE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    sc.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![])],
+    );
+    let mut runner = sc.build();
+
+    runner
+        .cast(spell)
+        .target_object(vampire)
+        .accept_optional()
+        .resolve();
+    settle(&mut runner);
+    assert_eq!(zone(&runner, vampire), Zone::Exile);
+    let [bat] = tokens_named(runner.state(), "Bat")[..] else {
+        panic!("Timothar made one Bat");
+    };
+    {
+        let turn = runner.state().turn_number;
+        let object = runner.state_mut().objects.get_mut(&bat).unwrap();
+        object.summoning_sick = false;
+        object.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bat, AttackTarget::Player(P1))])
+        .expect("declare");
+    let _ = runner.combat_damage();
+    settle(&mut runner);
+
+    assert!(
+        !runner.state().battlefield.contains(&bat),
+        "the Bat is sacrificed"
+    );
+    assert_eq!(zone(&runner, vampire), Zone::Battlefield);
+    assert!(runner.state().objects[&vampire].tapped);
+}

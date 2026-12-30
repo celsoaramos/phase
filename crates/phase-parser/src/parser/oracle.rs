@@ -12573,7 +12573,30 @@ fn bind_linked_exile_returns(out: &mut ParsedAbilities) {
             // Every root walk has run before the sweep reaches the nodes below its root,
             // so a mark still here sits in a delayed-trigger payload (or another node no
             // root walk enters) and keeps the sentinel.
-            DefinitionNodeMut::Ability(def) => def.linked_exile_return = None,
+            DefinitionNodeMut::Ability(def) => {
+                def.linked_exile_return = None;
+                // CR 607.1d + CR 707.9a: a copy exception's quoted triggered ability
+                // (Hofri Ghostforge's "When this token leaves the battlefield, ...")
+                // is created by the effect, and the node walk treats the copy's
+                // modifications as leaves.
+                if let Effect::CopyTokenOf {
+                    additional_modifications,
+                    ..
+                } = &mut *def.effect
+                {
+                    for modification in additional_modifications {
+                        if let ContinuousModification::GrantTrigger { trigger } = modification {
+                            if let Some(execute) = trigger.execute.as_deref_mut() {
+                                bind_linked_exile_returns_on_line(
+                                    execute,
+                                    Some(ChainPriorPublishers::Absent),
+                                    LinkedExileReturnHost::CreatedByEffect,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             DefinitionNodeMut::Trigger(trigger) => {
                 if let Some(execute) = trigger.execute.as_deref_mut() {
                     bind_linked_exile_returns_on_line(

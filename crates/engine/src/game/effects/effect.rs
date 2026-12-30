@@ -545,6 +545,13 @@ fn install_transient(
                 .map(|occurrence| occurrence.caster),
         );
     }
+    // CR 607.1d + CR 608.2c: a granted trigger's "the exiled card" names what
+    // this resolution exiled (Timothar's Bat).
+    for modification in &mut modifications {
+        if let ContinuousModification::GrantTrigger { trigger } = modification {
+            crate::game::targeting::bind_created_exile_returns(state, trigger);
+        }
+    }
     // CR 400.7 + CR 611.2c: These object rules and keyword removals apply to
     // the recipient's incarnation at resolution, including when the
     // recipient was selected as part of a battlefield-wide effect.
