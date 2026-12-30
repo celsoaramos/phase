@@ -775,6 +775,85 @@ fn the_war_doctor_counts_exiles_and_exiles_what_its_attack_kills() {
 }
 
 // ---------------------------------------------------------------------------
+// Vivien, Champion of the Wilds
+// ---------------------------------------------------------------------------
+
+const VIVIEN: &str = "You may cast creature spells as though they had flash.\n\
++1: Until your next turn, up to one target creature gains reach and vigilance.\n\
+−2: Look at the top three cards of your library. Exile one face down and put the rest on the bottom of your library in any order. For as long as it remains exiled, you may cast it if it's a creature spell.";
+
+/// CR 702.8a + CR 601.2: the −2 exiles one of the top three face down and
+/// bottoms the other two; the exiled creature card can then be cast from exile,
+/// at instant speed during an opponent's turn thanks to the static.
+#[test]
+fn vivien_exiles_a_creature_and_lets_it_be_cast_at_flash_speed() {
+    let mut sc = GameScenario::new_n_player(3, 411);
+    sc.at_phase(Phase::PreCombatMain);
+    let vivien = sc
+        .add_planeswalker_from_oracle(P0, "Vivien, Champion of the Wilds", "Vivien", 4, VIVIEN)
+        .id();
+    let land_a = sc.add_land_to_library_top(P0, "Forest").id();
+    let beast = sc
+        .add_creature_to_library_top(P0, "Fera", 4, 4)
+        .with_mana_cost(ManaCost::generic(4))
+        .id();
+    let land_b = sc.add_land_to_library_top(P0, "Forest").id();
+    sc.with_library_top(P0, &["Island"]);
+    let mut runner = sc.build();
+    // The Island was put on top last; move it below so the three on top are
+    // Forest, Fera, Forest.
+    let island = *runner.state().players[0].library.front().unwrap();
+    {
+        let library = &mut runner.state_mut().players[0].library;
+        library.retain(|id| *id != island);
+        library.push_back(island);
+    }
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: vivien,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::DigChoice { .. } => Some(GameAction::SelectCards { cards: vec![beast] }),
+            WaitingFor::DigBottomOrder { .. } => Some(GameAction::SelectCards {
+                cards: vec![land_a, land_b],
+            }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    {
+        let state = runner.state();
+        assert_eq!(state.objects[&beast].zone, Zone::Exile);
+        assert!(state.objects[&beast].face_down);
+        let library = &state.players[0].library;
+        let bottom: Vec<ObjectId> = library.iter().rev().take(2).copied().collect();
+        assert!(bottom.contains(&land_a) && bottom.contains(&land_b));
+    }
+    drive(&mut runner, &[], no_prompts, |state| {
+        state.active_player == P1 && state.phase == Phase::PreCombatMain
+    });
+    add_mana(&mut runner, P0, &[(ManaType::Green, 4)]);
+    drive(
+        &mut runner,
+        &[],
+        no_prompts,
+        |state| matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0),
+    );
+    cast(&mut runner, beast, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let state = runner.state();
+    assert_eq!(state.objects[&beast].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&beast].controller, P0);
+}
+
+// ---------------------------------------------------------------------------
 // Blue Mage's Cane
 // ---------------------------------------------------------------------------
 
