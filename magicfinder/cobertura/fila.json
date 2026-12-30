@@ -14811,45 +14811,45 @@
   },
   {
    "carta": "Night Soil",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; o custo exila duas criaturas de qualquer cemitério; o custo de exílio não tem restrição de grupo (\"from a single graveyard\")",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "o custo exige duas cartas de criatura de um mesmo cemitério, de qualquer jogador; teste com 3 jogadores, par dividido entre cemitérios é recusado e com uma só não ativa",
+   "branch": "card/mf-cobertura-20261229-jog32"
   },
   {
    "carta": "Hofri Ghostforge",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; o gatilho concedido à ficha precisa ligar a carta exilada pelo gatilho pai (CR 607); o conjunto rastreado não persiste até lá",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "quando a cópia Espírito sai, a carta exilada para ESSA cópia vai ao cemitério e a outra fica no exílio; teste com 3 jogadores, criatura de outro jogador não vira cópia",
+   "branch": "card/mf-cobertura-20261229-jog32"
   },
   {
    "carta": "Faerie Artisans",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; \"tokens created with this creature\": o objeto não registra a fonte que o criou; precisa de campo novo e filtro",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "a ficha guarda a fonte que a criou e a cópia nova exila só as fichas antigas feitas pela Artisans; teste com 3 jogadores, ficha de outra fonte fica",
+   "branch": "card/mf-cobertura-20261229-jog32"
   },
   {
    "carta": "One with the Multiverse",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; a conjuração grátis só percorre a mão; \"or the top of your library\" precisa de origem mão-ou-topo no fluxo inteiro",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "a conjuração grátis uma vez por turno vale da mão ou do topo do grimório; teste com 3 jogadores, a segunda do turno é recusada e a carta abaixo do topo não é alcançada",
+   "branch": "card/mf-cobertura-20261229-jog32"
   },
   {
    "carta": "Zimone's Hypothesis",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; \"with power of the chosen quality\" some: falta um predicado de paridade de poder no filtro",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "\"power of the chosen quality\" lê a paridade do poder depois do marcador; teste com 3 jogadores, criatura de poder ímpar fica",
+   "branch": "card/mf-cobertura-20261229-jog32"
   },
   {
    "carta": "Bag of Devouring",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; \"from among cards exiled with this artifact\" vira qualquer carta no exílio",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "o próprio sacrifício não é \"another\" e a última habilidade devolve só cartas exiladas com o Bag, mesmo depois de sacrificado como custo; teste com 3 jogadores, carta exilada por outra fonte fica",
+   "branch": "card/mf-cobertura-20261229-jog32"
   },
   {
    "carta": "Calix, Destiny's Hand",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; o −3 perde o segundo alvo e a duração \"until target enchantment you control leaves the battlefield\" (exílio preso a outra permanente)",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "o −3 exila até o encantamento-alvo (segundo alvo) sair, não até Calix sair; se o encantamento já saiu, nada é exilado; teste com 3 jogadores, outro encantamento ou Calix saindo não devolve",
+   "branch": "card/mf-cobertura-20261229-jog32"
   },
   {
    "carta": "Cass, Hand of Vengeance",
@@ -14859,21 +14859,21 @@
   },
   {
    "carta": "Gollum, Obsessed Stalker",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; \"dealt combat damage this game by a creature named Gollum\" some: falta histórico de dano de combate por nome no jogo",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "drena só oponentes que tomaram dano de combate de criatura chamada Gollum neste jogo; teste com 3 jogadores, oponente ferido por outra criatura fica",
+   "branch": "card/mf-cobertura-20261229-jog32"
   },
   {
    "carta": "Phyrexian Revoker",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; a escolha de nome não carrega \"nonland\" (CR 201.4a)",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "\"choose a nonland card name\" recusa nome de terreno; o nome escolhido trava as ativações de fontes com esse nome para todo jogador; teste com 3 jogadores, outra fonte mantém a habilidade",
+   "branch": "card/mf-cobertura-20261229-jog32"
   },
   {
    "carta": "Vault 21: House Gambit",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; \"up to five nonland cards\" e \"same mana value as another card revealed this way\" somem",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "revela até cinco cartas não terreno e conta as que dividem valor de mana com outra revelada; teste com 3 jogadores, terreno não é oferecido e a carta sozinha não conta",
+   "branch": "card/mf-cobertura-20261229-jog32"
   },
   {
    "carta": "Zoyowa Lava-Tongue",
