@@ -1933,6 +1933,50 @@ fn green_slime_counters_an_artifacts_ability_and_destroys_it() {
 }
 
 // ---------------------------------------------------------------------------
+// Skyhunter Strike Force
+// ---------------------------------------------------------------------------
+
+const SKYHUNTER_STRIKE_FORCE: &str = "Flying\n\
+Melee (Whenever this creature attacks, it gets +1/+1 until end of turn for each opponent you attacked this combat.)\n\
+Lieutenant — As long as you control your commander, other creatures you control have melee.";
+
+/// CR 702.121a + CR 506.2: attacking P1 with the Strike Force and P2 with
+/// another creature, melee counts two opponents: +2/+2. Without a commander
+/// the other creature has no melee and stays 2/2.
+#[test]
+fn skyhunter_strike_force_melee_counts_each_opponent_attacked() {
+    let mut sc = GameScenario::new_n_player(3, 591);
+    sc.at_phase(Phase::PreCombatMain);
+    let force = sc
+        .add_creature_from_oracle(P0, "Skyhunter Strike Force", 2, 2, SKYHUNTER_STRIKE_FORCE)
+        .id();
+    let partner = sc.add_creature(P0, "Parceiro", 2, 2).id();
+    let mut runner = sc.build();
+    drive(
+        &mut runner,
+        &[
+            (force, AttackTarget::Player(P1)),
+            (partner, AttackTarget::Player(P2)),
+        ],
+        no_prompts,
+        |state| {
+            (state.phase == Phase::DeclareBlockers || state.phase == Phase::CombatDamage)
+                && state.stack.is_empty()
+        },
+    );
+    let state = runner.state();
+    assert_eq!(
+        (state.objects[&force].power, state.objects[&force].toughness),
+        (Some(4), Some(4))
+    );
+    assert_eq!(
+        state.objects[&partner].power,
+        Some(2),
+        "no melee without a commander"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
