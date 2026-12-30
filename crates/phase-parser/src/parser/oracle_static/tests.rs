@@ -3647,6 +3647,45 @@ fn mid_list_cant_attack_keeps_its_static_after_the_trailing_cut() {
         .any(|d| d.mode == StaticMode::Other("CantBeSacrificed".to_string())));
 }
 
+/// CR 205.1a + CR 702.122a: "Enchanted permanent is a Vehicle artifact with
+/// crew 5 and it loses all other card types" (Swift Reconfiguration) grants
+/// crew 5 with the new type line. Control: without the `with` clause no
+/// keyword is granted.
+#[test]
+fn enchanted_is_a_vehicle_with_crew_grants_the_keyword() {
+    let def = parse_static_line(
+        "Enchanted permanent is a Vehicle artifact with crew 5 and it loses all other card types.",
+    )
+    .expect("type-changing aura");
+    assert!(def
+        .modifications
+        .contains(&ContinuousModification::SetCardTypes {
+            core_types: vec![CoreType::Artifact],
+        }));
+    assert!(def
+        .modifications
+        .contains(&ContinuousModification::AddKeyword {
+            keyword: Keyword::Crew {
+                power: 5,
+                once_per_turn: None,
+            },
+        }));
+    assert!(def
+        .modifications
+        .contains(&ContinuousModification::AddSubtype {
+            subtype: "Vehicle".to_string(),
+        }));
+
+    let control = parse_static_line(
+        "Enchanted permanent is a Vehicle artifact and it loses all other card types.",
+    )
+    .expect("type-changing aura");
+    assert!(!control
+        .modifications
+        .iter()
+        .any(|m| matches!(m, ContinuousModification::AddKeyword { .. })));
+}
+
 /// CR 701.21: A simple pump compounded with the sacrifice prohibition also
 /// splits, with `CantBeSacrificed` sharing the grant's affected set.
 #[test]

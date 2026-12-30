@@ -6,8 +6,10 @@ use engine::game::combat::AttackTarget;
 use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
+use engine::types::card_type::CoreType;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 
@@ -164,4 +166,88 @@ fn archivist_of_gondor_gives_the_monarch_an_extra_card_in_their_end_step() {
 fn archivist_of_gondor_ignores_an_end_step_that_is_not_the_monarchs() {
     assert_eq!(archivist_end_step(Some(P1)), [0, 0, 0]);
     assert_eq!(archivist_end_step(None), [0, 0, 0]);
+}
+
+// ---------------------------------------------------------------------------
+// Swift Reconfiguration
+// ---------------------------------------------------------------------------
+
+const SWIFT_RECONFIGURATION: &str = "Flash\nEnchant creature or Vehicle\nEnchanted permanent is a Vehicle artifact with crew 5 and it loses all other card types. (It's not a creature unless it's crewed.)";
+
+fn crew_5() -> Keyword {
+    Keyword::Crew {
+        power: 5,
+        once_per_turn: None,
+    }
+}
+
+/// P0's main phase: Swift Reconfiguration on P0's Bear, plus Ox (5 power) and
+/// Pup (2 power) to crew with. Returns the runner, the Bear, the Ox and the Pup.
+fn reconfigured_bear() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let aura = scenario
+        .add_enchantment_to_hand_from_oracle(P0, "Swift Reconfiguration", "")
+        .with_subtypes(vec!["Aura"])
+        // The card-data pipeline hands the parser MTGJSON's keyword names in
+        // lowercase.
+        .from_oracle_text_with_keywords(&["flash", "enchant"], SWIFT_RECONFIGURATION)
+        .id();
+    let bear = scenario.add_creature(P0, "Bear", 3, 3).id();
+    let ox = scenario.add_creature(P0, "Ox", 5, 5).id();
+    let pup = scenario.add_creature(P0, "Pup", 2, 2).id();
+    let mut runner = scenario.build();
+    runner.cast(aura).target_object(bear).commit();
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&aura].attached_to,
+        Some(AttachTarget::Object(bear))
+    );
+    (runner, bear, ox, pup)
+}
+
+/// CR 205.1a + CR 702.122a: the enchanted creature becomes a noncreature
+/// Vehicle artifact with crew 5, and crewing it with 5 power makes it a
+/// creature again.
+#[test]
+fn swift_reconfiguration_makes_a_vehicle_with_crew_5() {
+    let (mut runner, bear, ox, _) = reconfigured_bear();
+    let obj = &runner.state().objects[&bear];
+    assert_eq!(obj.card_types.core_types, vec![CoreType::Artifact]);
+    assert!(obj.card_types.subtypes.iter().any(|s| s == "Vehicle"));
+    assert!(obj.keywords.contains(&crew_5()));
+
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: bear,
+            creature_ids: vec![],
+        })
+        .expect("the granted crew ability is activatable");
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: bear,
+            creature_ids: vec![ox],
+        })
+        .expect("5 power crews it");
+    runner.advance_until_stack_empty();
+    let obj = &runner.state().objects[&bear];
+    assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+}
+
+/// Control: crew 5 is not met by 2 power.
+#[test]
+fn swift_reconfiguration_crew_needs_5_power() {
+    let (mut runner, bear, _, pup) = reconfigured_bear();
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: bear,
+            creature_ids: vec![],
+        })
+        .expect("the granted crew ability is activatable");
+    assert!(runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: bear,
+            creature_ids: vec![pup],
+        })
+        .is_err());
 }
