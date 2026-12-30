@@ -53,8 +53,8 @@ use super::copy_value::{
 use super::effect_classify::{
     aggregate_player_impact, aura_polarity, effect_polarity, effect_targets_object,
     exact_pending_player_impact, extract_target_filter, is_spell_beneficial, lethal_to_creature,
-    targeted_object_impact, targeted_player_impact, targets_creatures, targets_creatures_only,
-    EffectPolarity, PLAYER_IMPACT_PREFERENCE_BAND,
+    only_takes_the_target_players_permanents, targeted_object_impact, targeted_player_impact,
+    targets_creatures, targets_creatures_only, EffectPolarity, PLAYER_IMPACT_PREFERENCE_BAND,
 };
 use super::registry::{
     DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy, CRITICAL_MAX,
@@ -878,6 +878,11 @@ fn is_hostile_or_neutral_bounce(effect: &&Effect) -> bool {
 /// `is_spell_beneficial` (which additionally resolves Mutate, mass-effect
 /// survivors and Aura statics), and the veto stands down entirely.
 fn slot_polarity(ctx: &PolicyContext<'_>, targeted_impact: Option<f64>) -> EffectPolarity {
+    // The aggregate below would count the caster's own card for the player who loses
+    // permanents to the spell (Leadership Vacuum).
+    if only_takes_the_target_players_permanents(&ctx.effects()) {
+        return EffectPolarity::Harmful;
+    }
     if let Some(impact) = targeted_impact {
         if impact > PLAYER_IMPACT_PREFERENCE_BAND {
             return EffectPolarity::Beneficial;
