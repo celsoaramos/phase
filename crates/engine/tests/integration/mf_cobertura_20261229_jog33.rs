@@ -2464,6 +2464,66 @@ fn experimental_augury_keeps_one_of_three_and_proliferates_the_chosen() {
 }
 
 // ---------------------------------------------------------------------------
+// Territorial Hellkite
+// ---------------------------------------------------------------------------
+
+const TERRITORIAL_HELLKITE: &str = "Flying, haste\n\
+At the beginning of combat on your turn, choose an opponent at random that this creature didn't attack during your last combat. This creature attacks that player this combat if able. If you can't choose an opponent this way, tap this creature.";
+
+/// Plays P0's combat with the Hellkite: returns the opponent the engine
+/// accepted as the attacked player after trying the other one first (which
+/// the attack requirement refuses).
+fn territorial_hellkite_combat(runner: &mut GameRunner, hellkite: ObjectId) -> PlayerId {
+    drive(runner, &[], no_prompts, |state| {
+        state.active_player == P0
+            && matches!(state.waiting_for, WaitingFor::DeclareAttackers { .. })
+    });
+    let mut accepted = None;
+    for defender in [P1, P2] {
+        let attempt = runner.act(GameAction::DeclareAttackers {
+            attacks: vec![(hellkite, AttackTarget::Player(defender))],
+            bands: Vec::new(),
+        });
+        if attempt.is_ok() {
+            accepted = Some(defender);
+            break;
+        }
+    }
+    let defender = accepted.expect("one of the two opponents is the chosen one");
+    drive(runner, &[], no_prompts, |state| {
+        state.phase == Phase::PostCombatMain && stack_empty(state)
+    });
+    defender
+}
+
+/// CR 508.1d: the Hellkite must attack the randomly chosen
+/// opponent; on the next turn the chosen opponent is the other one, since the
+/// first was attacked during P0's last combat.
+#[test]
+fn territorial_hellkite_attacks_a_different_opponent_each_turn() {
+    let mut sc = GameScenario::new_n_player(3, 691);
+    sc.at_phase(Phase::PreCombatMain);
+    let hellkite = sc
+        .add_creature_from_oracle(P0, "Territorial Hellkite", 6, 5, TERRITORIAL_HELLKITE)
+        .id();
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest"; 6]);
+    }
+    let mut runner = sc.build();
+    let first = territorial_hellkite_combat(&mut runner, hellkite);
+    drive(&mut runner, &[], no_prompts, |state| {
+        state.active_player == P1
+    });
+    let second = territorial_hellkite_combat(&mut runner, hellkite);
+    assert_ne!(
+        first, second,
+        "it can't pick the opponent it attacked last combat"
+    );
+    let life: Vec<i32> = runner.state().players.iter().map(|p| p.life).collect();
+    assert_eq!(life, vec![20, 14, 14]);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
