@@ -2324,6 +2324,77 @@ fn tato_farmer_takes_a_land_card_milled_this_turn() {
 }
 
 // ---------------------------------------------------------------------------
+// The Master, Transcendent
+// ---------------------------------------------------------------------------
+
+const THE_MASTER_TRANSCENDENT: &str = "When The Master enters, target player gets two rad counters.\n\
+{T}: Put target creature card in a graveyard that was milled this turn onto the battlefield under your control. It's a green Mutant with base power and toughness 3/3. (It loses its other colors and creature types.)";
+
+/// CR 613.1d + CR 613.4b: a creature card P2 milled this turn enters under
+/// P0's control as a green 3/3 Mutant, losing its other colors and types.
+#[test]
+fn the_master_transcendent_reanimates_a_milled_creature_as_a_green_mutant() {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 671);
+    sc.at_phase(Phase::PreCombatMain);
+    let master = sc
+        .add_creature_from_oracle(
+            P0,
+            "The Master, Transcendent",
+            2,
+            4,
+            THE_MASTER_TRANSCENDENT,
+        )
+        .id();
+    let milled = sc
+        .add_creature_to_library_top(P2, "Dragao Moido", 6, 6)
+        .with_color(vec![ManaColor::Red])
+        .with_subtypes(vec!["Dragon"])
+        .id();
+    let mill = sc
+        .add_spell_to_hand_from_oracle(P0, "Moer", true, "Target player mills a card.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    // The creature-type catalog the card database supplies in a real game
+    // (CR 205.3m), so "loses its other creature types" knows Dragon is one.
+    runner.state_mut().all_creature_types = vec![
+        "Dragon".into(),
+        "Mutant".into(),
+        "Time Lord".into(),
+        "Rogue".into(),
+    ];
+    cast(&mut runner, mill, vec![TargetRef::Player(P2)]);
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: master,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::TargetSelection { .. } => Some(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(milled)],
+            }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    let mutant = &runner.state().objects[&milled];
+    assert_eq!(mutant.zone, Zone::Battlefield);
+    assert_eq!(mutant.controller, P0);
+    assert_eq!((mutant.power, mutant.toughness), (Some(3), Some(3)));
+    assert_eq!(mutant.color, vec![ManaColor::Green]);
+    assert!(mutant.card_types.subtypes.iter().any(|s| s == "Mutant"));
+    assert!(!mutant.card_types.subtypes.iter().any(|s| s == "Dragon"));
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
