@@ -9623,15 +9623,14 @@ pub(super) fn apply_clause_continuation(
                                     filter: Box::new(card_filter),
                                     caused_by,
                                 },
-                                // "a <filter> card" is a may-pick (CR 608.2d):
-                                // the resolver offers 0..=N of the milled cards.
+                                // "up to N" stays a may-pick (CR 608.2d); the
+                                // bare "a <filter> card" (`One`) takes one when
+                                // one is there, since the milled cards sit in a
+                                // public zone (CR 400.2 + CR 608.2c).
                                 count: match &quantity {
                                     PutCount::Up(max) => QuantityExpr::up_to(max.clone()),
                                     PutCount::Exactly(n) => n.clone(),
-                                    PutCount::One => {
-                                        QuantityExpr::up_to(QuantityExpr::Fixed { value: 1 })
-                                    }
-                                    PutCount::All | PutCount::AnyNumber => {
+                                    PutCount::One | PutCount::All | PutCount::AnyNumber => {
                                         QuantityExpr::Fixed { value: 1 }
                                     }
                                 },
@@ -9640,15 +9639,15 @@ pub(super) fn apply_clause_continuation(
                             },
                         )));
                     }
+                    // CR 400.2 + CR 608.2c: the milled cards sit in a public
+                    // zone, so "put a <quality> card from among the milled
+                    // cards" (`One`) takes one whenever one is there.
                     PutCount::AnyNumber
                     | PutCount::Up(_)
                     | PutCount::Exactly(_)
                     | PutCount::One => {
                         let is_any_number = matches!(quantity, PutCount::AnyNumber);
-                        let is_up_to = matches!(
-                            quantity,
-                            PutCount::AnyNumber | PutCount::Up(_) | PutCount::One
-                        );
+                        let is_up_to = matches!(quantity, PutCount::AnyNumber | PutCount::Up(_));
                         let mut def = AbilityDefinition::new(
                             kind,
                             Effect::ChangeZone {
