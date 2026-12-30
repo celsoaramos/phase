@@ -14284,6 +14284,17 @@ pub fn effect_parent_ref_slots(effect: &Effect) -> Vec<&TargetFilter> {
             slots.push(target);
         }
     }
+    // CR 701.20a + CR 608.2c: likewise the player who reveals ("for each
+    // creature exiled this way, its controller reveals cards from the top of
+    // their library until …" — Chaos Mutation).
+    if let Effect::RevealUntil { player, .. } = effect {
+        if matches!(
+            player,
+            TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner
+        ) {
+            slots.push(player);
+        }
+    }
     slots
 }
 

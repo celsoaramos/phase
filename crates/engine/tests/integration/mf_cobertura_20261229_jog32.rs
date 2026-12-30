@@ -1403,3 +1403,53 @@ fn bane_of_bala_ged_makes_the_defender_exile_two_permanents() {
     assert_eq!(state.objects[&p1[2]].zone, Zone::Exile);
     assert_eq!(state.objects[&p2_land].zone, Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Chaos Mutation
+// ---------------------------------------------------------------------------
+
+const CHAOS_MUTATION: &str = "Exile any number of target creatures controlled by different players. For each creature exiled this way, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then puts the rest on the bottom of their library in a random order.";
+
+/// CR 115.1 + CR 701.20a: each exiled creature's controller digs their own
+/// library to a creature card and puts it onto the battlefield under their
+/// control; the lands revealed on the way go to that library's bottom.
+#[test]
+fn chaos_mutation_makes_each_controller_dig_their_own_library() {
+    let mut sc = GameScenario::new_n_player(3, 241);
+    sc.at_phase(Phase::PreCombatMain);
+    let p1_creature = sc.add_creature(P1, "Velho P1", 2, 2).id();
+    let p2_creature = sc.add_creature(P2, "Velho P2", 2, 2).id();
+    let mut fresh = HashMap::new();
+    for (seat, name) in [(P1, "Novo P1"), (P2, "Novo P2")] {
+        sc.with_library_top(seat, &["Island"]);
+        fresh.insert(seat, sc.add_creature_to_library_top(seat, name, 4, 4).id());
+        sc.with_library_top(seat, &["Forest"]);
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Chaos Mutation", true, CHAOS_MUTATION)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    cast_from_anywhere(
+        &mut runner,
+        spell,
+        vec![
+            TargetRef::Object(p1_creature),
+            TargetRef::Object(p2_creature),
+        ],
+    );
+    drive_turns(&mut runner, &[], |state| state.stack.is_empty());
+    let state = runner.state();
+    for (seat, old) in [(P1, p1_creature), (P2, p2_creature)] {
+        assert_eq!(state.objects[&old].zone, Zone::Exile);
+        let new = &state.objects[&fresh[&seat]];
+        assert_eq!(new.zone, Zone::Battlefield, "{seat:?} found its creature");
+        assert_eq!(new.controller, seat);
+        let library = &state.players[seat.0 as usize].library;
+        assert_eq!(
+            state.objects[library.back().unwrap()].name,
+            "Forest",
+            "{seat:?}: the revealed land is on the bottom"
+        );
+    }
+}
