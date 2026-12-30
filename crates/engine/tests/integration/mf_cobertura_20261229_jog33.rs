@@ -3012,6 +3012,75 @@ fn bloodthirster_attacks_each_player_once_across_extra_combats() {
 }
 
 // ---------------------------------------------------------------------------
+// Captain Kirk, Boldly Going
+// ---------------------------------------------------------------------------
+
+const CAPTAIN_KIRK: &str = "Vigilance\n\
+Spacecraft creatures you control get +3/+3.\n\
+Whenever Captain Kirk enters or attacks, search your library and/or graveyard for a basic land card or a card named Starship Enterprise, reveal it, and put it into your hand. If you search your library this way, shuffle.";
+
+/// CR 701.23a + CR 613.4c: the enters trigger finds a card named Starship
+/// Enterprise in the graveyard or a basic land in the library (a nonbasic land
+/// and another card are not offered); a Spacecraft creature gets +3/+3.
+#[test]
+fn captain_kirk_finds_a_basic_land_or_the_enterprise_in_library_or_graveyard() {
+    use engine::types::card_type::Supertype;
+    let mut sc = GameScenario::new_n_player(3, 761);
+    sc.at_phase(Phase::PreCombatMain);
+    let kirk = sc
+        .add_creature_to_hand_from_oracle(P0, "Captain Kirk, Boldly Going", 3, 4, CAPTAIN_KIRK)
+        .with_mana_cost(ManaCost::generic(4))
+        .as_legendary()
+        .id();
+    // CR 205.3d: Spacecraft is an artifact subtype, so the ship is an
+    // artifact creature.
+    let ship = sc
+        .add_creature(P0, "Nave", 2, 2)
+        .as_artifact_creature()
+        .with_subtypes(vec!["Spacecraft"])
+        .id();
+    let enterprise = sc.add_artifact_to_graveyard(P0, "Starship Enterprise").id();
+    let other_grave = sc.add_artifact_to_graveyard(P0, "Outro Artefato").id();
+    let rare_land = sc.add_land_to_library_top(P0, "Terreno Raro").id();
+    let forest = sc.add_land_to_library_top(P0, "Forest").id();
+    let mut runner = sc.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&forest).unwrap();
+        obj.card_types.supertypes.push(Supertype::Basic);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    add_mana(&mut runner, P0, &[(ManaType::Green, 4)]);
+    cast(&mut runner, kirk, Vec::new());
+    let mut offered = Vec::new();
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::SearchChoice { cards, .. }
+            | WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                offered.extend(cards.iter().copied());
+                Some(GameAction::SelectCards {
+                    cards: vec![enterprise],
+                })
+            }
+            _ => None,
+        },
+        |state| stack_empty(state) && state.objects[&enterprise].zone == Zone::Hand,
+    );
+    let state = runner.state();
+    assert!(offered.contains(&enterprise), "{offered:?}");
+    assert!(offered.contains(&forest), "{offered:?}");
+    assert!(!offered.contains(&other_grave), "{offered:?}");
+    assert!(
+        !offered.contains(&rare_land),
+        "a nonbasic land is not offered: {offered:?}"
+    );
+    assert_eq!(state.objects[&ship].power, Some(5), "Spacecraft gets +3/+3");
+    assert_eq!(state.objects[&enterprise].zone, Zone::Hand);
+    assert_eq!(state.objects[&forest].zone, Zone::Library);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
