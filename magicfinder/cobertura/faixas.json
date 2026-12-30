@@ -758,6 +758,7 @@
      "Plague of Vermin",
      "Teferi, Temporal Pilgrim",
      "Power Sink",
+     "Zoyowa Lava-Tongue",
      "You Meet in a Tavern",
      "Averna, the Chaos Bloom",
      "Chef's Kiss",
@@ -840,6 +841,7 @@
      "Vedalken Squirrel-Whacker",
      "Worldpurge",
      "Alhammarret, High Arbiter",
+     "Primitive Justice",
      "Descent into Madness"
     ],
     "fase2": [
@@ -855,7 +857,9 @@
      "Darigaaz, the Igniter",
      "Booby Trap",
      "Lost Legacy",
-     "Clarion Ultimatum"
+     "Clarion Ultimatum",
+     "Sphere of Annihilation",
+     "Standard Bearer"
     ],
     "fase3": [
      "Amzu, Swarm's Hunger",
@@ -905,12 +909,10 @@
      "Flesh",
      "Phyrexian Portal",
      "Covenant of Minds",
-     "Sphere of Annihilation",
      "Invoke the Ancients",
      "Wumpus Aberration",
      "Extirpate",
      "Custodi Soulcaller",
-     "Primitive Justice",
      "Meletis Charlatan",
      "Withering Wisps",
      "Mohiam, Imperial Truthsayer",
@@ -923,7 +925,6 @@
      "Dimensional Breach",
      "Jagged Poppet",
      "Clay Champion",
-     "Standard Bearer",
      "Chaos Moon",
      "Rowdy Crew",
      "Unified Strike",
@@ -2015,7 +2016,8 @@
      "Word of Command",
      "Tawnos's Coffin",
      "Cyclopean Tomb",
-     "Nivea, Beloved Battlemage"
+     "Nivea, Beloved Battlemage",
+     "Curse of Leeches"
     ],
     "fase2": [
      "Aven Soulgazer",
@@ -2031,7 +2033,9 @@
      "Ink-Treader Nephilim",
      "Celestial Convergence",
      "Sulu, Heroic Helmsman",
-     "The Madcap Jester"
+     "The Madcap Jester",
+     "Creepy Puppeteer",
+     "Aquamorph Entity"
     ],
     "fase3": [
      "Plague Reaver",
@@ -2046,7 +2050,6 @@
      "Dermotaxi",
      "Delif's Cone",
      "Gor Muldrak, Amphinologist",
-     "Curse of Leeches",
      "Aegis of the Legion",
      "Vessel of the All-Consuming",
      "Vazi, Keen Negotiator",
@@ -2124,7 +2127,6 @@
      "Bioplasm",
      "Sword of the Ages",
      "Remove Enchantments",
-     "Creepy Puppeteer",
      "Monstrous War-Leech",
      "Forget",
      "Bull-Rush Bruiser",
@@ -2155,7 +2157,6 @@
      "Razor Boomerang",
      "Rebound",
      "Rhystic Scrying",
-     "Aquamorph Entity",
      "Encase in Ice",
      "Glass Asp",
      "Coral Fighters",
@@ -3429,7 +3430,8 @@
      "Faceless One",
      "Flitwing, Lyev Detective",
      "Phosphorescent Feast",
-     "Unpredictable Cyclone"
+     "Unpredictable Cyclone",
+     "Circling Vultures"
     ],
     "fase3": [
      "Thran Turbine",
@@ -3553,7 +3555,6 @@
      "Glarecaster",
      "Howling Galefang",
      "Inferno Trap",
-     "Circling Vultures",
      "Anti-Magic Aura",
      "Artifact Ward",
      "Snowfall",
