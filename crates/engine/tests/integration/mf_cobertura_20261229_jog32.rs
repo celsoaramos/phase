@@ -968,3 +968,112 @@ fn yunas_decision_takes_a_land_alone_or_nothing() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Blaster Hulk
+// ---------------------------------------------------------------------------
+
+const BLASTER_HULK: &str = "This spell costs {1} less to cast for each {E} (energy counter) you've paid or lost this turn.\n\
+Haste\n\
+Whenever this creature attacks, you get {E}{E}, then you may pay eight {E}. When you do, this creature deals 8 damage divided as you choose among up to eight targets.";
+
+/// The Hulk attacks P1 with `energy` energy; the payment is accepted. Returns
+/// the runner, the announced targets and the energy left.
+fn blaster_hulk_attacks(energy: u32) -> (GameRunner, Vec<TargetRef>, ObjectId) {
+    use engine::game::combat::AttackTarget;
+    let mut sc = GameScenario::new_n_player(3, 121);
+    sc.at_phase(Phase::PreCombatMain);
+    let hulk = sc
+        .add_creature_from_oracle(P0, "Blaster Hulk", 6, 6, BLASTER_HULK)
+        .id();
+    let ogre = sc.add_creature(P1, "Ogro", 3, 3).id();
+    let mut runner = sc.build();
+    runner.state_mut().players[0].energy = energy;
+    let mut announced = Vec::new();
+    for _ in 0..80 {
+        let state = runner.state();
+        if state.phase == Phase::DeclareBlockers || state.phase == Phase::PostCombatMain {
+            break;
+        }
+        match state.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => act(
+                &mut runner,
+                GameAction::DeclareAttackers {
+                    attacks: vec![(hulk, AttackTarget::Player(P1))],
+                    bands: Vec::new(),
+                },
+            ),
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalEffect { accept: true },
+            ),
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                let legal = &target_slots[0].legal_targets;
+                for target in [
+                    TargetRef::Player(P1),
+                    TargetRef::Player(P2),
+                    TargetRef::Object(ogre),
+                ] {
+                    assert!(legal.contains(&target), "{target:?} is a legal target");
+                }
+                announced = vec![
+                    TargetRef::Player(P1),
+                    TargetRef::Player(P2),
+                    TargetRef::Object(ogre),
+                ];
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: announced.clone(),
+                    },
+                );
+            }
+            WaitingFor::DistributeAmong { total, targets, .. } => {
+                assert_eq!(total, 8);
+                assert_eq!(targets.len(), 3);
+                act(
+                    &mut runner,
+                    GameAction::DistributeAmong {
+                        distribution: vec![
+                            (TargetRef::Player(P1), 3),
+                            (TargetRef::Player(P2), 2),
+                            (TargetRef::Object(ogre), 3),
+                        ],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    (runner, announced, ogre)
+}
+
+/// CR 601.2d + CR 107.14: with six energy the Hulk's attack gives two more,
+/// eight are paid, and its 8 damage is divided among the three targets chosen
+/// ("up to eight targets"), each dealt at least 1.
+#[test]
+fn blaster_hulk_divides_eight_damage_among_up_to_eight_targets() {
+    let (runner, announced, ogre) = blaster_hulk_attacks(6);
+    assert_eq!(announced.len(), 3);
+    let state = runner.state();
+    assert_eq!(state.players[0].energy, 0, "6 + 2 - 8");
+    assert_eq!([0, 1, 2].map(|seat| state.players[seat].life), [20, 17, 18]);
+    assert_eq!(
+        state.objects[&ogre].zone,
+        Zone::Graveyard,
+        "3 damage to the 3/3"
+    );
+}
+
+/// Control: with four energy the Hulk gets two (six) and cannot pay eight, so
+/// no damage is dealt and the energy stays.
+#[test]
+fn blaster_hulk_without_eight_energy_deals_nothing() {
+    let (runner, announced, ogre) = blaster_hulk_attacks(4);
+    assert!(announced.is_empty());
+    let state = runner.state();
+    assert_eq!(state.players[0].energy, 6);
+    assert_eq!([0, 1, 2].map(|seat| state.players[seat].life), [20, 20, 20]);
+    assert_eq!(state.objects[&ogre].zone, Zone::Battlefield);
+}

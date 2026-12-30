@@ -13197,6 +13197,22 @@ fn strip_bounded_targets_placeholder(text: &str) -> Option<(&str, MultiTargetSpe
     None
 }
 
+/// CR 115.1d + CR 601.2d: the bare "up to <N> targets" pool of a division
+/// ("deals 8 damage divided as you choose among up to eight targets", Blaster
+/// Hulk) — any target, from zero to N of them, each given at least one.
+fn strip_up_to_targets_placeholder(text: &str) -> Option<(&str, MultiTargetSpec)> {
+    let lower = text.to_ascii_lowercase();
+    let (rest, (_, max, _)) = (
+        tag::<_, _, OracleError<'_>>("up to "),
+        parse_multi_target_count_expr,
+        tag(" targets"),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let consumed = lower.len() - rest.len();
+    Some((text[consumed..].trim_start(), MultiTargetSpec::up_to(max)))
+}
+
 /// CR 115.1d: "one or two target X" / "one, two, or three target X" before a
 /// targeted phrase (Electrolyze: "among one or two target creatures and/or
 /// players"). The count may also precede "other target" / "another target"
@@ -13246,6 +13262,9 @@ fn strip_distribute_among_target_quantifier<'a>(
         return (&text[skip..], Some(multi_target_for_distribute_among(pool)));
     }
     if let Some((rest, spec)) = strip_bounded_targets_placeholder(text) {
+        return (rest, Some(spec));
+    }
+    if let Some((rest, spec)) = strip_up_to_targets_placeholder(text) {
         return (rest, Some(spec));
     }
     if let Some((rest, spec)) = strip_bounded_target_prefix(text) {

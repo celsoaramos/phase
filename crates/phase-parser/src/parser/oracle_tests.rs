@@ -46633,6 +46633,33 @@ fn each_player_gains_neighbor_permanent_parses_as_choice_then_handoff() {
         );
     }
 }
+
+/// CR 115.1d + CR 601.2d: "deals 8 damage divided as you choose among up to
+/// eight targets" (Blaster Hulk) announces zero to eight targets of any kind.
+#[test]
+fn divided_damage_among_up_to_n_bare_targets_keeps_the_count() {
+    let r = parse(
+        "Whenever this creature attacks, you get {E}{E}, then you may pay eight {E}. When you do, this creature deals 8 damage divided as you choose among up to eight targets.",
+        "Blaster Hulk",
+        &[],
+        &["Artifact", "Creature"],
+        &["Pirate"],
+    );
+    fn find_damage(def: &AbilityDefinition) -> Option<&AbilityDefinition> {
+        if matches!(&*def.effect, Effect::DealDamage { .. }) {
+            return Some(def);
+        }
+        def.sub_ability.as_deref().and_then(find_damage)
+    }
+    let execute = r.triggers[0].execute.as_ref().expect("the attack trigger");
+    let damage = find_damage(execute).expect("the divided damage");
+    assert_eq!(
+        damage.multi_target,
+        Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 8 })),
+        "{damage:?}"
+    );
+}
+
 /// CR 120.9 + CR 500.1: "each opponent dealt combat damage this game by a
 /// creature named Gollum, Obsessed Stalker loses life …" names the damaged
 /// opponents over the whole game, by a source with that name.
