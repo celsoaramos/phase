@@ -1837,6 +1837,114 @@ fn chaos_mutation_makes_each_controller_dig_their_own_library() {
 }
 
 // ---------------------------------------------------------------------------
+// Mirror Match
+// ---------------------------------------------------------------------------
+
+const MIRROR_MATCH: &str = "Cast this spell only during the declare blockers step.\n\
+For each creature attacking you or a planeswalker you control, create a token that's a copy of that creature and that's blocking that creature. Exile those tokens at end of combat.";
+
+/// CR 506.3 + CR 509.1: P1 attacks P0, P0's planeswalker and P2. Mirror Match,
+/// cast by P0 in the declare blockers step, copies only the two creatures
+/// attacking P0 or P0's planeswalker, each copy blocking its original; the
+/// creature attacking P2 is not copied. The tokens are exiled at end of combat.
+#[test]
+fn mirror_match_copies_only_the_creatures_attacking_you_or_your_planeswalkers() {
+    use engine::game::combat::AttackTarget;
+    let mut sc = GameScenario::new_n_player(3, 261);
+    sc.at_phase(Phase::PreCombatMain);
+    let at_me = sc.add_creature(P1, "Contra Mim", 3, 3).id();
+    let at_walker = sc.add_creature(P1, "Contra Planeswalker", 2, 2).id();
+    let at_p2 = sc.add_creature(P1, "Contra P2", 4, 4).id();
+    let walker = sc
+        .add_planeswalker_from_oracle(P0, "Andarilho", "Jace", 5, "+1: Draw a card.")
+        .id();
+    let mirror = sc
+        .add_spell_to_hand_from_oracle(P0, "Mirror Match", true, MIRROR_MATCH)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest"; 3]);
+    }
+    let mut runner = sc.build();
+    let mut copies_blocking = Vec::new();
+    let mut cast = false;
+    for _ in 0..200 {
+        let state = runner.state();
+        if cast && state.phase == Phase::PostCombatMain {
+            break;
+        }
+        // Read the blocks once the spell has resolved, before combat damage
+        // kills the copies and their originals.
+        if cast && state.stack.is_empty() && copies_blocking.is_empty() {
+            if let Some(combat) = &state.combat {
+                copies_blocking = combat
+                    .blocker_to_attacker
+                    .iter()
+                    .flat_map(|(blocker, attackers)| {
+                        attackers.iter().map(move |attacker| (*blocker, *attacker))
+                    })
+                    .map(|(blocker, attacker)| {
+                        // The token copies the creature it blocks.
+                        assert_eq!(state.objects[&blocker].name, state.objects[&attacker].name);
+                        assert!(state.objects[&blocker].is_token);
+                        (blocker, attacker)
+                    })
+                    .collect();
+            }
+        }
+        match state.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { player, .. } => act(
+                &mut runner,
+                GameAction::DeclareAttackers {
+                    attacks: if player == P1 {
+                        vec![
+                            (at_me, AttackTarget::Player(P0)),
+                            (at_walker, AttackTarget::Planeswalker(walker)),
+                            (at_p2, AttackTarget::Player(P2)),
+                        ]
+                    } else {
+                        Vec::new()
+                    },
+                    bands: Vec::new(),
+                },
+            ),
+            WaitingFor::DeclareBlockers { .. } => act(
+                &mut runner,
+                GameAction::DeclareBlockers {
+                    assignments: Vec::new(),
+                },
+            ),
+            WaitingFor::Priority { player }
+                if player == P0
+                    && state.active_player == P1
+                    && state.phase == Phase::DeclareBlockers
+                    && !cast =>
+            {
+                cast = true;
+                cast_from_anywhere(&mut runner, mirror, Vec::new());
+            }
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert!(cast, "P0 reached the declare blockers step with priority");
+    let state = runner.state();
+    let originals: Vec<ObjectId> = copies_blocking
+        .iter()
+        .map(|(_, attacker)| *attacker)
+        .collect();
+    assert_eq!(copies_blocking.len(), 2, "{copies_blocking:?}");
+    assert!(originals.contains(&at_me) && originals.contains(&at_walker));
+    assert!(!originals.contains(&at_p2));
+    for (copy, _) in &copies_blocking {
+        assert!(
+            !state.battlefield.contains(copy),
+            "the token is exiled at end of combat"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Necromantic Selection
 // ---------------------------------------------------------------------------
 
