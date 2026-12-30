@@ -299,6 +299,13 @@
 //! result") came with boxing `pending_miracle_offers` (24 B → 8 B, filled only
 //! between a first draw and its miracle offer).
 //!
+//! Two lanes merged (2026-12-30): the player damage ledger
+//! (`player_damage_this_game`, `Box<im::Vector<_>>`, 8 B inline) on one side,
+//! the repeated-process passes (`Option<Box<_>>`, 8 B) and the damage-this-way
+//! start (`usize`, 8 B) on the other, measured 16,944 B on x86_64 Linux.
+//! Boxing `pending_pregame_color_choices` (24 B → 8 B, filled only before the
+//! game begins) brings it back to 16,928 B.
+//!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.
 //!

@@ -10034,6 +10034,19 @@ pub(crate) fn handle_exile_for_cost(
     paid_cost: Option<&AbilityCost>,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
+    // CR 118.3 + CR 601.2h: the exiled cards must relate to one another as
+    // the cost says ("two creature cards from a single graveyard"). An
+    // activation's fixed leg resumes without the cost attached; the pending
+    // activation carries it.
+    let constraint = paid_cost
+        .or(pending.activation_cost.as_ref())
+        .and_then(super::casting::find_non_self_exile_constraint);
+    if !super::effects::choose_from_zone::selection_satisfies_constraint(state, chosen, constraint)
+    {
+        return Err(EngineError::InvalidAction(
+            "Selected cards don't satisfy the exile cost's selection constraint".to_string(),
+        ));
+    }
     let (bounds, paid_filter, this_way_cause) =
         match paid_cost.and_then(exile_any_number_cost_parts) {
             Some((_, filter)) => ((0, expected), filter, Some(ThisWayCause::Exiled)),
@@ -10059,12 +10072,18 @@ pub(crate) fn handle_exile_for_cost(
         "Selected card not eligible for exile",
         |state, player, id, _pending| {
             // Re-validate: chosen cards must still be in the cost's source zone.
+            // CR 404.1: a graveyard cost may name any player's graveyard
+            // ("from a graveyard"); eligibility already held the card to the
+            // graveyard the cost names.
             let still_in_zone = state
                 .players
                 .get(player.0 as usize)
                 .is_some_and(|p| match zone {
                     ExileCostSourceZone::Hand => p.hand.contains(&id),
-                    ExileCostSourceZone::Graveyard => state.graveyard_of(p.id).contains(&id),
+                    ExileCostSourceZone::Graveyard => state
+                        .objects
+                        .get(&id)
+                        .is_some_and(|object| state.graveyard_of(object.owner).contains(&id)),
                 });
             if !still_in_zone {
                 return Err(EngineError::InvalidAction(format!(
@@ -10949,13 +10968,20 @@ fn surface_next_interactive_activation_cost_leg(
     if let Some((count, zone, filter)) = super::casting::find_non_self_exile(cost) {
         let zone = ExileCostSourceZone::try_from_zone(zone)
             .expect("non-self activation exile costs use hand or graveyard");
-        let eligible = super::casting::find_eligible_exile_for_cost_targets(
+        // CR 118.3: with a "from a single graveyard" relation, only a
+        // graveyard holding enough cards by itself can pay.
+        let eligible = super::cost_payability::exile_cost_candidates_within_constraint(
             state,
-            player,
-            source_id,
-            granting_object,
-            zone,
-            filter,
+            super::casting::find_eligible_exile_for_cost_targets(
+                state,
+                player,
+                source_id,
+                granting_object,
+                zone,
+                filter,
+            ),
+            super::casting::find_non_self_exile_constraint(cost),
+            count,
         );
         // CR 601.2b via CR 602.2b: the any-number sentinel chooses its count
         // here — the whole eligible set is the maximum and zero is legal.
@@ -10981,6 +11007,9 @@ fn surface_next_interactive_activation_cost_leg(
                     count,
                     zone: Some(zone.as_zone()),
                     filter: filter.cloned(),
+                    constraint: super::casting::find_non_self_exile_constraint(cost)
+                        .cloned()
+                        .map(Box::new),
                 }),
                 source: SpellCostSource::Other,
             }
@@ -11202,6 +11231,7 @@ fn surface_next_interactive_activation_cost_leg(
             exile_zone,
             effective_filter.as_ref(),
             count,
+            None,
         );
         if eligible.len() < count as usize {
             return Err(EngineError::ActionNotAllowed(
@@ -12273,10 +12303,12 @@ fn concretize_chosen_x_cost(cost: &AbilityCost, chosen_x: u32) -> AbilityCost {
             count: EXILE_COST_X,
             zone: Some(Zone::Graveyard),
             filter,
+            constraint,
         } => AbilityCost::Exile {
             count: chosen_x,
             zone: Some(Zone::Graveyard),
             filter: filter.clone(),
+            constraint: constraint.clone(),
         },
         // CR 107.3a + CR 601.2b: once X is announced, a variable "Pay X {E}"
         // activation cost (Chthonian Nightmare, issue #1092) becomes a fixed
@@ -16193,6 +16225,7 @@ fn pay_additional_cost_with_source(
             count,
             zone,
             ref filter,
+            ..
         } if super::cost_payability::exile_cost_effective_zone(zone, filter.as_ref())
             == Zone::Battlefield =>
         {
@@ -16206,6 +16239,7 @@ fn pay_additional_cost_with_source(
                 Zone::Battlefield,
                 effective_filter.as_ref(),
                 count,
+                None,
             );
             if eligible.len() < count as usize {
                 return Err(EngineError::ActionNotAllowed(
@@ -16231,6 +16265,7 @@ fn pay_additional_cost_with_source(
             count,
             zone: Some(zone),
             ref filter,
+            ref constraint,
         } if matches!(zone, Zone::Hand | Zone::Graveyard) => {
             // CR 118.9a + CR 601.2b + CR 601.2h: Exile N cards from `zone` as
             // part of an alternative or additional casting cost. Covers escape
@@ -16246,13 +16281,20 @@ fn pay_additional_cost_with_source(
             // EffectCost arm above.
             let narrow_zone = ExileCostSourceZone::try_from_zone(zone)
                 .expect("match guard restricts zone to Hand or Graveyard");
-            let eligible = super::casting::find_eligible_exile_for_cost_targets(
+            // CR 118.3: with a "from a single graveyard" relation, only a
+            // graveyard holding enough cards by itself can pay.
+            let eligible = super::cost_payability::exile_cost_candidates_within_constraint(
                 state,
-                player,
-                pending.object_id,
-                pending.ability.context.granting_object,
-                narrow_zone,
-                filter.as_ref(),
+                super::casting::find_eligible_exile_for_cost_targets(
+                    state,
+                    player,
+                    pending.object_id,
+                    pending.ability.context.granting_object,
+                    narrow_zone,
+                    filter.as_ref(),
+                ),
+                constraint.as_deref(),
+                count,
             );
             let maximum = if count == EXILE_COST_ANY_NUMBER {
                 eligible.len()
@@ -16664,6 +16706,7 @@ fn exile_any_number_typed_cost_parts(
         count,
         zone: Some(zone),
         filter,
+        ..
     } = cost
     else {
         return None;
@@ -17231,7 +17274,21 @@ pub(super) fn activation_cost_needs_x_choice(
     ability: &ResolvedAbility,
     cost: &AbilityCost,
 ) -> bool {
-    ability.chosen_x.is_none() && cost_needs_activation_x_announcement(cost)
+    ability.chosen_x.is_none()
+        && (cost_needs_activation_x_announcement(cost)
+            || variable_sacrifice_sets_target_x(ability, cost))
+}
+
+/// CR 107.3a + CR 601.2b: "Sacrifice X other creatures: Return X target
+/// creature cards …" (Champion of Stray Souls) — the X in the sacrifice is the
+/// X the targets count, so it is announced before targets are chosen and the
+/// sacrifice then takes exactly that many (`sacrifice_cost_bounds`). A
+/// variable sacrifice whose ability reads no X ("sacrifice any number of …")
+/// announces nothing; its count is chosen as the cost is paid.
+fn variable_sacrifice_sets_target_x(ability: &ResolvedAbility, cost: &AbilityCost) -> bool {
+    super::casting::find_non_self_sacrifice_cost(cost).is_some_and(|sacrifice| {
+        sacrifice.requirement == crate::types::ability::SacrificeRequirement::Variable
+    }) && super::ability_utils::ability_target_legality_needs_chosen_x(ability, None)
 }
 
 /// True when an activated ability's cost carries a symbolic X that must be
@@ -28918,6 +28975,7 @@ mod tests {
                         zone: Zone::Graveyard,
                     }]),
             )),
+            constraint: None,
         })
     }
 
@@ -29676,6 +29734,7 @@ mod tests {
             count: EXILE_COST_X,
             zone: Some(Zone::Graveyard),
             filter: None,
+            constraint: None,
         };
         assert_eq!(
             additional_cost_x_max(&state, PlayerId(0), source, None, &cost),
@@ -29738,6 +29797,7 @@ mod tests {
                 count: EXILE_COST_X,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             },
             pending,
             &mut events,
@@ -36229,6 +36289,7 @@ mod tests {
                         color: ManaColor::Blue,
                     }],
                 })),
+                constraint: None,
             },
             pending,
             &mut events,
@@ -36390,6 +36451,7 @@ mod tests {
                         color: ManaColor::Blue,
                     }],
                 })),
+                constraint: None,
             },
             pending,
             &mut events,
@@ -36789,6 +36851,7 @@ mod tests {
                         color: ManaColor::Blue,
                     }],
                 })),
+                constraint: None,
             },
             pending,
             &mut events,
@@ -40176,6 +40239,7 @@ its replicate cost was paid.)\nDraw a card.";
                     count: 1,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 },
             ),
             (
@@ -40426,6 +40490,7 @@ its replicate cost was paid.)\nDraw a card.";
                     count: 1,
                     zone: Some(Zone::Hand),
                     filter: None,
+                    constraint: None,
                 },
             ),
             (
@@ -40434,6 +40499,7 @@ its replicate cost was paid.)\nDraw a card.";
                     count: 1,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 },
             ),
             (
@@ -40442,6 +40508,7 @@ its replicate cost was paid.)\nDraw a card.";
                     count: 1,
                     zone: Some(Zone::Battlefield),
                     filter: Some(battlefield_filter.clone()),
+                    constraint: None,
                 },
             ),
         ] {
@@ -41767,6 +41834,7 @@ its replicate cost was paid.)\nDraw a card.";
             count: EXILE_COST_ANY_NUMBER,
             zone: Some(Zone::Hand),
             filter: Some(white_filter),
+            constraint: None,
         };
 
         for (label, cost) in [("legacy", legacy), ("typed", typed)] {

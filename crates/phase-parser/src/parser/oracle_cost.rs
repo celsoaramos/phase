@@ -608,6 +608,7 @@ fn fixup_bare_noun_continuations(costs: &mut [AbilityCost]) {
                                 count,
                                 zone: extract_filter_zone(&filter).or(zone),
                                 filter: Some(filter),
+                                constraint: None,
                             },
                             PrecedingVerb::TapCreatures => AbilityCost::TapCreatures {
                                 requirement: TapCreaturesRequirement::count(count),
@@ -656,6 +657,7 @@ fn fixup_bare_noun_continuations(costs: &mut [AbilityCost]) {
                         count: 1,
                         zone,
                         filter: Some(filter),
+                        constraint: None,
                     },
                     PrecedingVerb::TapCreatures => AbilityCost::TapCreatures {
                         requirement: TapCreaturesRequirement::count(1),
@@ -1595,6 +1597,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                 count: 1,
                 zone,
                 filter: Some(filter),
+                constraint: None,
             };
         }
         // "Exile the top card of your library" / "Exile the top N cards of your library"
@@ -1603,6 +1606,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                 count,
                 zone: Some(Zone::Library),
                 filter: None,
+                constraint: None,
             };
         }
         // CR 107.3a + CR 118.8: "Exile X card(s) from your graveyard" — variable
@@ -1631,6 +1635,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                     count: EXILE_COST_X,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 };
             }
             // CR 118.8 + CR 107.3a + CR 601.2b: only a spell's additional cost
@@ -1651,6 +1656,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                         count: EXILE_COST_X,
                         zone: Some(Zone::Graveyard),
                         filter: Some(filter),
+                        constraint: None,
                     };
                 }
             }
@@ -1689,6 +1695,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                     count: EXILE_COST_ANY_NUMBER,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 };
             }
             let (filter, remainder) = parse_type_phrase_folding(rest_after_any);
@@ -1698,6 +1705,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                     count: EXILE_COST_ANY_NUMBER,
                     zone,
                     filter: Some(filter),
+                    constraint: None,
                 };
             }
         }
@@ -1720,6 +1728,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                     count,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 };
             }
         }
@@ -1737,10 +1746,19 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
             let zone = extract_filter_zone(&filter).or_else(|| {
                 filter_text_names_spell(&filter_text.to_lowercase()).then_some(Zone::Stack)
             });
+            // CR 118.3 + CR 400.3: "Exile two creature cards from a single
+            // graveyard" (Night Soil) — every exiled card comes from one
+            // player's graveyard, so the cards share an owner.
+            let constraint =
+                nom_primitives::scan_at_word_boundaries(&filter_text.to_lowercase(), |i| {
+                    tag::<_, _, OracleError<'_>>("from a single graveyard").parse(i)
+                })
+                .map(|_| Box::new(ChooseFromZoneConstraint::SameOwner));
             return AbilityCost::Exile {
                 count,
                 zone,
                 filter: Some(filter),
+                constraint,
             };
         }
     }
@@ -1909,6 +1927,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                     count: 3,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 },
                 AbilityCost::Sacrifice(SacrificeCost::count(
                     TargetFilter::Typed(TypedFilter::permanent().subtype("Food".to_string())),
@@ -4488,6 +4507,7 @@ mod tests {
                     count: 4,
                     zone: Some(Zone::Graveyard),
                     filter: Some(_),
+                    ..
                 }
             ),
             "Demilich's exile-four rider must lower to an Exile-from-graveyard cost, got {:?}",
@@ -4500,6 +4520,7 @@ mod tests {
                     count: 1,
                     zone: Some(Zone::Graveyard),
                     filter: Some(_),
+                    ..
                 }
             ),
             "Helbrute's exile-another-creature rider must lower to an Exile-from-graveyard cost, got {:?}",
@@ -4695,6 +4716,7 @@ mod tests {
                     count: 1,
                     zone: Some(Zone::Graveyard),
                     filter: Some(TargetFilter::SelfRef),
+                    ..
                 }
             ),
             "{costs:#?}"
@@ -4703,6 +4725,7 @@ mod tests {
             count: 2,
             zone: Some(Zone::Graveyard),
             filter: Some(TargetFilter::Typed(typed)),
+            ..
         } = &costs[1]
         else {
             panic!("expected two named cards from the graveyard: {costs:#?}");
@@ -5216,6 +5239,7 @@ mod tests {
             count: 1,
             zone: None,
             filter: Some(TargetFilter::SelfRef),
+            constraint: None,
         };
         assert_eq!(
             parse_oracle_cost_in("Exile it", CostChannel::SourceCost),
@@ -5315,6 +5339,7 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             }
         );
     }
@@ -5535,6 +5560,7 @@ mod tests {
                 count: EXILE_COST_X,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             }
         );
     }
@@ -5551,6 +5577,7 @@ mod tests {
                     count,
                     zone,
                     filter,
+                    ..
                 }) = costs
                     .iter()
                     .find(|cost| matches!(cost, AbilityCost::Exile { .. }))
@@ -5585,6 +5612,7 @@ mod tests {
                 count,
                 zone,
                 filter,
+                ..
             } => {
                 assert_ne!(count, EXILE_COST_X);
                 assert_ne!(zone, Some(Zone::Graveyard));
@@ -5602,6 +5630,7 @@ mod tests {
                 count: 2,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             }
         );
     }
@@ -6137,6 +6166,7 @@ mod tests {
                 count,
                 zone,
                 filter,
+                ..
             } => {
                 assert_eq!(count, 1);
                 assert_eq!(zone, Some(crate::types::zones::Zone::Hand));
@@ -6162,6 +6192,7 @@ mod tests {
                 count,
                 zone,
                 filter,
+                ..
             } => {
                 assert_eq!(count, EXILE_COST_ANY_NUMBER);
                 assert_eq!(zone, Some(crate::types::zones::Zone::Hand));
@@ -6193,6 +6224,7 @@ mod tests {
                 count,
                 zone,
                 filter,
+                ..
             } => {
                 assert_eq!(count, EXILE_COST_ANY_NUMBER);
                 assert_eq!(zone, Some(crate::types::zones::Zone::Graveyard));
@@ -6203,6 +6235,48 @@ mod tests {
                     .type_filters
                     .iter()
                     .any(|t| matches!(t, crate::types::ability::TypeFilter::Creature)));
+            }
+            other => panic!("Expected Exile, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn cost_exile_from_a_single_graveyard_requires_one_owner() {
+        // Night Soil's cost phrase, verbatim: the cards come out of any
+        // graveyard, all out of the same one, so they share an owner. The
+        // "your graveyard" sibling carries no relation.
+        match parse_oracle_cost("Exile two creature cards from a single graveyard") {
+            AbilityCost::Exile {
+                count,
+                zone,
+                filter,
+                constraint,
+            } => {
+                assert_eq!(count, 2);
+                assert_eq!(zone, Some(crate::types::zones::Zone::Graveyard));
+                let Some(TargetFilter::Typed(typed)) = filter else {
+                    panic!("expected a typed exile filter");
+                };
+                assert_eq!(typed.controller, None, "any player's graveyard");
+                assert!(typed
+                    .type_filters
+                    .iter()
+                    .any(|t| matches!(t, crate::types::ability::TypeFilter::Creature)));
+                assert_eq!(
+                    constraint.as_deref(),
+                    Some(&ChooseFromZoneConstraint::SameOwner)
+                );
+            }
+            other => panic!("Expected Exile, got {:?}", other),
+        }
+        match parse_oracle_cost("Exile two creature cards from your graveyard") {
+            AbilityCost::Exile {
+                filter: Some(TargetFilter::Typed(typed)),
+                constraint,
+                ..
+            } => {
+                assert_eq!(typed.controller, Some(ControllerRef::You));
+                assert_eq!(constraint, None);
             }
             other => panic!("Expected Exile, got {:?}", other),
         }
@@ -6221,6 +6295,7 @@ mod tests {
                             count,
                             zone: Some(crate::types::zones::Zone::Graveyard),
                             filter: None,
+                            ..
                         } if *count == EXILE_COST_ANY_NUMBER
                     )),
                     "expected a bare any-number exile leg, got {costs:?}"
@@ -6406,6 +6481,7 @@ mod tests {
                 count: 1,
                 zone: Some(Zone::Graveyard),
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             }
         );
     }
@@ -6418,6 +6494,7 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             }
         );
     }
@@ -6430,6 +6507,7 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             }
         );
     }
@@ -6442,6 +6520,7 @@ mod tests {
                 count: 1,
                 zone: Some(Zone::Hand),
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             }
         );
     }
@@ -6454,6 +6533,7 @@ mod tests {
                 count: 1,
                 zone: Some(Zone::Library),
                 filter: None,
+                constraint: None,
             }
         );
     }

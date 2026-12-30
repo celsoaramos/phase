@@ -6418,6 +6418,7 @@ mod tests {
                 count: 1,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             }))
             .id();
         scenario.with_mana_pool(P0, pooled_mana(ManaType::Colorless, 4));
@@ -7949,6 +7950,7 @@ mod tests {
                         count: 1,
                         zone: Some(Zone::Graveyard),
                         filter: None,
+                        constraint: None,
                     });
                 }
                 MetadataCase::OptionalPlayerFilter => {

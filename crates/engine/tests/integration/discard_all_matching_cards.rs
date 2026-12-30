@@ -133,9 +133,10 @@ fn add_sorcery(scenario: &mut GameScenario, name: &str, text: &str) -> ObjectId 
 }
 
 fn with_card_names(runner: &mut GameRunner) {
-    runner.state_mut().all_card_names = ["Lightning Bolt", "Shock", "Opt", "Forest"]
-        .map(String::from)
-        .into();
+    crate::support::with_nameable_cards(
+        runner.state_mut(),
+        &["Lightning Bolt", "Shock", "Opt", "Forest"],
+    );
 }
 
 /// R1. CR 701.9a + CR 608.2c: Amnesia's target discards every nonland card in their
@@ -425,10 +426,11 @@ fn reveal_is_followed_by_a_discard<'a>(
 /// R6. CR 201.4a + CR 608.2c: Cabal Therapy's "discards all cards with that name"
 /// follows a "nonland card name" choice. Fork (MagicFinder): upstream fenced the
 /// discard (it moved no card for any name); the discard now carries the "nonland"
-/// characteristic, so a legal nonland name discards every nonland card with it and
-/// a land name (still accepted by the unrestricted name prompt) discards nothing —
-/// never the Forests. Reach-guards: the name was chosen, the target revealed their
-/// hand, and the live spell's reveal is followed by a real discard.
+/// characteristic, so a legal nonland name discards every nonland card with it,
+/// and the name prompt refuses a land's name, so nothing is revealed or
+/// discarded for it — never the Forests. Reach-guards: the name was chosen, the
+/// target revealed their hand, and the live spell's reveal is followed by a real
+/// discard.
 #[test]
 fn cabal_therapy_discard_takes_named_nonland_cards_and_never_lands() {
     for name in ["Forest", "Lightning Bolt"] {
@@ -454,11 +456,37 @@ fn cabal_therapy_discard_takes_named_nonland_cards_and_never_lands() {
             runner.state().objects[&spell].abilities
         );
 
-        let outcome = runner
+        let cast = runner
             .cast(spell)
             .target_player(P1)
             .choose_option(name)
-            .resolve();
+            .try_resolve();
+        if name == "Forest" {
+            // CR 201.4a: a land's name is not a nonland card name, so the
+            // prompt refuses it: the name stays unchosen and nothing is
+            // revealed or discarded.
+            assert!(cast.is_err(), "{name}: a land's name is refused");
+            assert!(
+                matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::NamedChoice { player, .. } if player == P0
+                ),
+                "{name}: the name prompt stays open: {:?}",
+                runner.state().waiting_for
+            );
+            assert_zones(
+                &runner,
+                &[
+                    ("P1 first Lightning Bolt", bolt_a, Zone::Hand),
+                    ("P1 second Lightning Bolt", bolt_b, Zone::Hand),
+                    ("P1 Shock", shock, Zone::Hand),
+                    ("P1 Forest", forest, Zone::Hand),
+                    ("caster's Lightning Bolt", casters_bolt, Zone::Hand),
+                ],
+            );
+            continue;
+        }
+        let outcome = cast.expect("a nonland card's name is accepted");
 
         assert_resolved(&runner);
         assert!(
@@ -476,23 +504,17 @@ fn cabal_therapy_discard_takes_named_nonland_cards_and_never_lands() {
             )),
             "{name}: reach-guard: P1 revealed their hand"
         );
-        // Naming a land (out of the "nonland" characteristic) discards nothing;
-        // naming Lightning Bolt discards both of P1's Bolts and nothing else.
-        let bolt_zone = if name == "Forest" {
-            Zone::Hand
-        } else {
-            Zone::Graveyard
-        };
+        // Naming Lightning Bolt discards both of P1's Bolts and nothing else.
         assert_eq!(
             discarded(outcome.events()).len(),
-            if name == "Forest" { 0 } else { 2 },
+            2,
             "{name}: discarded cards"
         );
         assert_zones(
             &runner,
             &[
-                ("P1 first Lightning Bolt", bolt_a, bolt_zone),
-                ("P1 second Lightning Bolt", bolt_b, bolt_zone),
+                ("P1 first Lightning Bolt", bolt_a, Zone::Graveyard),
+                ("P1 second Lightning Bolt", bolt_b, Zone::Graveyard),
                 ("P1 Shock", shock, Zone::Hand),
                 ("P1 Forest", forest, Zone::Hand),
                 ("caster's Lightning Bolt", casters_bolt, Zone::Hand),

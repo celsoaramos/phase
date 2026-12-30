@@ -8710,6 +8710,7 @@ fn parse_unless_exile_cost(rest: &str) -> Option<AbilityCost> {
         count,
         zone: filter.extract_in_zone(),
         filter: Some(filter),
+        constraint: None,
     })
 }
 
@@ -8735,6 +8736,7 @@ fn parse_unless_exile_top_of_graveyard(branch: &str) -> Option<AbilityCost> {
         count: 1,
         zone: Some(Zone::Graveyard),
         filter: Some(filter),
+        constraint: None,
     })
 }
 
@@ -23250,12 +23252,20 @@ fn try_parse_event(
             SimpleEvent::BecomesTargetSpell { qualifier } => {
                 def.mode = TriggerMode::BecomesTarget;
                 set_trigger_subject(&mut def, subject);
-                def.valid_source = Some(if let Some(extra_filter) = qualifier {
-                    TargetFilter::And {
-                        filters: vec![TargetFilter::StackSpell, extra_filter],
-                    }
-                } else {
+                // CR 115.1 + CR 405.4: "a spell an opponent controls" / "a spell
+                // you control" (Tectonic Giant) restricts the targeting spell's
+                // controller — the same controller-scoped `Typed` leg the
+                // spell-or-ability source filter pairs with `StackSpell`.
+                let (controller, _) = parse_target_source_controller_tail(remaining);
+                let mut filters = vec![TargetFilter::StackSpell];
+                filters.extend(qualifier);
+                filters.extend(controller.map(|controller| {
+                    TargetFilter::Typed(TypedFilter::default().controller(controller))
+                }));
+                def.valid_source = Some(if filters.len() == 1 {
                     TargetFilter::StackSpell
+                } else {
+                    TargetFilter::And { filters }
                 });
             }
             // CR 702.165a + CR 115.1: the targeting source must be a Backup

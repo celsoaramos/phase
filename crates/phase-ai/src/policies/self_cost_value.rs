@@ -1448,6 +1448,7 @@ mod tests {
             count: 1,
             zone: Some(Zone::Graveyard),
             filter: Some(TargetFilter::SelfRef),
+            constraint: None,
         };
         let source = source_with(
             &mut state,
@@ -1475,6 +1476,7 @@ mod tests {
             count: 1,
             zone: Some(Zone::Hand),
             filter: None,
+            constraint: None,
         };
         let source = source_with(
             &mut state,
@@ -1503,6 +1505,7 @@ mod tests {
                 count: EXILE_COST_ANY_NUMBER,
                 zone: Some(Zone::Hand),
                 filter: None,
+                constraint: None,
             },
             &penalties,
         );
@@ -1522,11 +1525,13 @@ mod tests {
             count: 1,
             zone: Some(Zone::Library),
             filter: None,
+            constraint: None,
         }));
         assert!(!self_cost_in_scope(&AbilityCost::Exile {
             count: 1,
             zone: None,
             filter: None,
+            constraint: None,
         }));
         // A Composite of only out-of-scope costs stays out of scope.
         assert!(!self_cost_in_scope(&AbilityCost::Composite {
@@ -1537,6 +1542,7 @@ mod tests {
             count: 1,
             zone: Some(Zone::Graveyard),
             filter: None,
+            constraint: None,
         }));
     }
 

@@ -353,6 +353,7 @@ fn a_direct_activation_affects_the_card_its_own_cost_exiled() {
         count: 1,
         zone: Some(Zone::Library),
         filter: None,
+        constraint: None,
     });
     {
         let obj = runner
@@ -454,6 +455,7 @@ fn a_targetful_activation_affects_the_card_its_own_cost_exiled() {
         count: 1,
         zone: Some(Zone::Library),
         filter: None,
+        constraint: None,
     })
     .sub_ability(AbilityDefinition::new(
         AbilityKind::Spell,
@@ -594,6 +596,7 @@ fn a_replacement_paused_library_exile_cost_still_publishes_its_requested_count()
         count: 2,
         zone: Some(Zone::Library),
         filter: None,
+        constraint: None,
     });
     {
         let obj = runner

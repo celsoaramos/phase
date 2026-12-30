@@ -268,7 +268,11 @@ pub(crate) fn deliver_outside_game_card_entry(
         card.reset_for_battlefield_entry(state.turn_number, state.next_timestamp());
         card.controller = controller;
         card.tapped = enter_tapped.resolve(false);
-        card.entered_via_ability_source = Some(source_id);
+        // CR 603.6a + CR 400.7: the source's current incarnation.
+        card.entered_via_ability_source = Some(state.objects.get(&source_id).map_or(
+            ObjectIncarnationRef::of(source_id, crate::types::identifiers::LEGACY_INCARNATION),
+            ObjectIncarnationRef::from_object,
+        ));
     }
     let owner = card.owner;
     zones::place_new_object(state, card);
@@ -8840,7 +8844,19 @@ pub(crate) fn apply_zone_delivery_tail(
     // this_turn` rolling list stays in lockstep — matching the behavior of callers
     // that previously pushed via `push_tracked_by_source` (e.g. `ExileTop`).
     if to == Zone::Exile {
-        if let Some(source_id) = cause.or(source_id) {
+        // CR 610.3: "until <object> leaves the battlefield" — the object the
+        // duration is bound to hosts the return, not the moving ability's source.
+        if let Some(Duration::UntilObjectLeavesPlay {
+            host: Some(host), ..
+        }) = duration
+        {
+            crate::game::exile_links::push_with_kind(
+                state,
+                object_id,
+                *host,
+                ExileLinkKind::UntilSourceLeaves { return_zone: from },
+            );
+        } else if let Some(source_id) = cause.or(source_id) {
             let kind = match duration {
                 Some(d) if d.ends_when_host_leaves_play() => {
                     Some(ExileLinkKind::UntilSourceLeaves { return_zone: from })

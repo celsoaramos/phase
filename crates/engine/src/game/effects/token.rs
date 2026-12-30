@@ -3727,6 +3727,16 @@ pub(crate) fn finalize_committed_liminal_token_entry_from_action(
     // `entry_events` match below (directly on the `Emit` route, via the parked entry's flush on
     // the `Suppress` route) — recording it here too double-counts.
     crate::game::restrictions::record_token_created(state, object_id);
+    // CR 701.7a + CR 607.2c: creating a token puts it onto the battlefield, so
+    // the token carries the source of the effect that created it ("all other
+    // tokens created with this creature", Faerie Artisans).
+    if state
+        .objects
+        .get(&object_id)
+        .is_some_and(|token| token.zone == Zone::Battlefield)
+    {
+        crate::game::zones::stamp_battlefield_entry_provenance(state, object_id, source_id);
+    }
 
     if enters_attacking {
         let enter_attacking = match ability_injection {

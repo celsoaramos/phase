@@ -3365,6 +3365,7 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::CardName {
             options: _,
             distinctness: _,
+            characteristic: _,
         }
         | ChoiceType::NumberRange { .. }
         | ChoiceType::Labeled { options: _ }
@@ -6639,6 +6640,10 @@ fn scan_duration(x: &Duration, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_static_condition(condition, mode));
             acc
         }
+        // CR 610.3: the host is read through its target slot.
+        Duration::UntilObjectLeavesPlay { object, .. } => {
+            scan_target_filter(object, FilterReadContext::SnapshotOrEvent, mode)
+        }
         Duration::Permanent => Axes::NONE,
     }
 }
@@ -6970,6 +6975,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
@@ -6983,6 +6989,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         // read like `SameNameAsParentTarget`, no player resource.
         | FilterProp::AttachedTo { to: AttachmentReferent::DeclaredTarget { .. } }
         | FilterProp::Another
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::HasColor { .. }
@@ -7215,6 +7222,9 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             // like `kind` — not an event-context, sibling, or projected-growth
             // resource, so it carries no axis.
             relation: _,
+            // The look-back window (this turn / this game) narrows which
+            // recorded damage counts; like `kind` it is no scan axis.
+            window: _,
         } => {
             let mut acc = Axes {
                 event: false,

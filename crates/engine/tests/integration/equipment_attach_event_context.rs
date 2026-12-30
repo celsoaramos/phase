@@ -1,5 +1,6 @@
 //! Public-resolution regressions for Equipment attachment continuations.
 
+use crate::support::with_nameable_cards;
 use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::{
@@ -275,7 +276,7 @@ fn attached_replacement_between_bound_attachments_preserves_remaining_attachment
         )
         .id();
     let mut runner = scenario.build();
-    runner.state_mut().all_card_names = vec!["Llanowar Elves".to_string()].into();
+    with_nameable_cards(runner.state_mut(), &["Llanowar Elves"]);
     let life_before = runner.life(P0);
 
     let card_id = runner.state().objects[&spell].card_id;
@@ -400,7 +401,7 @@ fn bound_attachments_with_a_synchronous_prefix_do_not_replay_the_final_attachmen
         )
         .id();
     let mut runner = scenario.build();
-    runner.state_mut().all_card_names = vec!["Llanowar Elves".to_string()].into();
+    with_nameable_cards(runner.state_mut(), &["Llanowar Elves"]);
     let life_before = runner.life(P0);
     let card_id = runner.state().objects[&spell].card_id;
     runner
@@ -516,7 +517,7 @@ fn singleton_bound_attachment_replacement_preserves_trailing_effect_once() {
         )
         .id();
     let mut runner = scenario.build();
-    runner.state_mut().all_card_names = vec!["Llanowar Elves".to_string()].into();
+    with_nameable_cards(runner.state_mut(), &["Llanowar Elves"]);
     let life_before = runner.life(P0);
 
     let card_id = runner.state().objects[&spell].card_id;
@@ -854,7 +855,7 @@ fn gilgamesh_host_choice_then_singleton_equipment_completes_to_priority() {
     equipment_object.base_card_types = equipment_object.card_types.clone();
     equipment_object.replacement_definitions = psychic_paper_replacements;
     equipment_object.base_replacement_definitions = psychic_paper_base_replacements;
-    runner.state_mut().all_card_names = vec!["Llanowar Elves".to_string()].into();
+    with_nameable_cards(runner.state_mut(), &["Llanowar Elves"]);
 
     cast_for_free(&mut runner, gilgamesh);
     let mut saw_dig_choice = false;

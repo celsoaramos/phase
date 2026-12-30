@@ -744,7 +744,7 @@ fn parse_manifest_a_number_equal_to(lower: &str) -> Option<QuantityExpr> {
     Some(QuantityExpr::Ref { qty })
 }
 
-fn parse_direct_manifest_clause<'a>(
+pub(super) fn parse_direct_manifest_clause<'a>(
     input: &'a str,
     ctx: &ParseContext,
 ) -> OracleResult<'a, (TargetFilter, QuantityExpr, Option<ControllerRef>)> {
@@ -3574,6 +3574,17 @@ pub(super) fn parse_targeted_action_ast(
         } else {
             rest
         };
+        // CR 107.1 + CR 608.2d: an exact count in front of an untargeted noun
+        // ("return two creature cards at random from your graveyard to the
+        // battlefield", Moldgraf Monstrosity) is how many cards the
+        // instruction moves; the noun phrase stays for the target grammar.
+        let (rest, return_multi_target) = match return_multi_target {
+            Some(spec) => (rest, Some(spec)),
+            None => match parse_untargeted_count_prefix(rest, &rest.to_ascii_lowercase()) {
+                Some((count, after_count)) => (after_count, Some(MultiTargetSpec::exact(count))),
+                None => (rest, None),
+            },
+        };
         let rest_lower = &lower[lower.len() - rest.len()..];
         let (trailing_target_text, trailing_dest, trailing_dest_remainder) =
             super::strip_return_destination_ext_with_remainder(rest);
@@ -3794,7 +3805,10 @@ pub(super) fn parse_targeted_action_ast(
         // CR 400.3: a population whose legs each name their own zone scans the
         // union of those zones (`origin: None`); one origin would drop a leg.
         let spans_zones = is_mass && target.population_zones().len() > 1;
-        let origin = (!spans_zones)
+        // CR 406.6 + CR 607.2a: "the exiled card(s)" are in exile, so the zone
+        // word of the destination ("to its owner's graveyard") is not where
+        // they come from.
+        let origin = (!spans_zones && exiled_anaphor.is_none())
             .then(|| super::infer_origin_zone(rest_lower))
             .flatten()
             .or_else(|| {
@@ -6687,6 +6701,20 @@ fn parse_hand_reveal_target_and_card_filter(
                 " cards from ",
             ),
             tag::<_, _, OracleError<'_>>("any number of "),
+        ),
+        // CR 608.2d: "up to <N> [type] cards from your hand" (Vault 21: House
+        // Gambit) — the bounded form of "any number": zero through N matching
+        // cards, and only the chosen ones are revealed.
+        map(
+            delimited(tag("up to "), nom_primitives::parse_number, tag(" ")),
+            |count| {
+                (
+                    ObjectSelectionCardinality::UpTo { count },
+                    " cards",
+                    " cards in ",
+                    " cards from ",
+                )
+            },
         ),
         value(
             (
@@ -11646,10 +11674,29 @@ pub(super) fn parse_utility_imperative_ast(
         let (input, _) = tag("equipment that ").parse(input)?;
         let (input, _) = alt((tag("was "), tag("were "))).parse(input)?;
         let (input, _) = tag("attached to ").parse(input)?;
-        let (input, _) = alt((tag("~"), tag("it"), tag("this equipment"))).parse(input)?;
+        let (input, anaphoric) = alt((
+            value(false, tag("~")),
+            value(true, tag("it")),
+            value(false, tag("this equipment")),
+        ))
+        .parse(input)?;
         let (input, _) = tag(" to ").parse(input)?;
-        Ok((input, multi_target))
+        Ok((input, (multi_target, anaphoric)))
     }) {
+        let (multi_target, anaphoric) = multi_target;
+        // CR 400.7f + CR 603.10a: an anaphoric "it" naming the trigger object
+        // ("Whenever Cass or another creature you control dies, … Equipment that
+        // were attached to it") reads THAT object's attachments as it left, not
+        // the ability source's — the source is Cass even when another creature
+        // died.
+        let former_host = if anaphoric && resolve_it_pronoun(ctx) == TargetFilter::TriggeringSource
+        {
+            AttachmentReferent::Host {
+                filter: Box::new(TargetFilter::TriggeringSource),
+            }
+        } else {
+            AttachmentReferent::Source
+        };
         // CR 608.2c: "to that creature" names the chosen Aura host from the prior
         // return/attach clause (Cass), not the dying creature. Force ParentTarget
         // for that demonstrative; other recipients keep attach-recipient dispatch.
@@ -11686,9 +11733,7 @@ pub(super) fn parse_utility_imperative_ast(
                 attachment: TargetFilter::Typed(
                     TypedFilter::default()
                         .subtype("Equipment".to_string())
-                        .properties(vec![FilterProp::AttachedTo {
-                            to: AttachmentReferent::Source,
-                        }]),
+                        .properties(vec![FilterProp::AttachedTo { to: former_host }]),
                 ),
                 target,
                 multi_target,
@@ -16520,6 +16565,35 @@ fn parse_exile_count_prefix<'a>(text: &'a str, lower: &str) -> Option<(QuantityE
     })
 }
 
+/// CR 107.1 + CR 608.2d: the exact count in front of an untargeted noun
+/// phrase — "defending player exiles two permanents they control", "return two
+/// creature cards at random from your graveyard". Two or more only: a singular
+/// "a permanent" is the plain single instruction, "two target …" belongs to the
+/// target grammar, "two cards" to the card-count arms and "two of them" to the
+/// chosen-subset readers.
+pub(super) fn parse_untargeted_count_prefix<'a>(
+    text: &'a str,
+    lower: &str,
+) -> Option<(QuantityExpr, &'a str)> {
+    nom_on_lower(text, lower, |input| {
+        let (input, number) = verify(nom_primitives::parse_number, |n| *n >= 2).parse(input)?;
+        let (input, _) = space1.parse(input)?;
+        let (input, _) = not(alt((
+            tag("target"),
+            tag("other target"),
+            tag("card"),
+            tag("of "),
+        )))
+        .parse(input)?;
+        Ok((
+            input,
+            QuantityExpr::Fixed {
+                value: number as i32,
+            },
+        ))
+    })
+}
+
 /// CR 107.1 + CR 402.3 + CR 608.2c + CR 609.3: "exile cards from <a hand or
 /// graveyard> equal to <quantity>" — a hand-or-graveyard exile whose exact
 /// count trails the zone phrase. The quantity goes through the shared "equal
@@ -17596,6 +17670,30 @@ pub(super) fn parse_exile_ast(
                     multi_target: Some(MultiTargetSpec::exact(count)),
                 });
             }
+        }
+    }
+
+    // CR 107.1 + CR 608.2d + CR 701.13a: a counted exile of permanents a
+    // player controls ("defending player exiles two permanents they control",
+    // Bane of Bala Ged) is chosen on resolution by that player; the exact count
+    // rides the instruction so the choice asks for all of them. Only a
+    // battlefield phrase with a printed controller and nothing after it binds.
+    if let Some((count, target_text)) = parse_untargeted_count_prefix(rest_text, rest_lower) {
+        let (target, remainder) = parse_target_with_ctx(target_text, ctx);
+        let controlled_permanents = matches!(
+            &target,
+            TargetFilter::Typed(filter) if filter.controller.is_some()
+        ) && target
+            .extract_in_zone()
+            .is_none_or(|zone| zone == Zone::Battlefield);
+        if controlled_permanents && terminal_punctuation_only(remainder) {
+            return Some(ZoneCounterImperativeAst::Exile {
+                origin: None,
+                target,
+                all: false,
+                enter_with_counters: vec![],
+                multi_target: Some(MultiTargetSpec::exact(count)),
+            });
         }
     }
 
@@ -23495,6 +23593,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 ),
                 // The removal leads ("each of N", "any number of") never yield
                 // a one-per-quality selection; it would carry no fixed count.
+                ObjectSelectionCardinality::UpTo { count } => (0, Some(count), None),
                 ObjectSelectionCardinality::AnyNumber
                 | ObjectSelectionCardinality::AtRandom { .. }
                 | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None, None),
@@ -24008,6 +24107,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
         )) => {
             let (min, max) = match selection {
                 ObjectSelectionCardinality::Exactly { count } => (count, Some(count)),
+                ObjectSelectionCardinality::UpTo { count } => (0, Some(count)),
                 ObjectSelectionCardinality::AnyNumber
                 | ObjectSelectionCardinality::AtRandom { .. }
                 | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None),

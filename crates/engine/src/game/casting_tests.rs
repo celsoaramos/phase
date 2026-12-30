@@ -7286,6 +7286,7 @@ fn composite_tap_self_exile_activation_moves_battlefield_source_to_exile() {
                 count: 1,
                 zone: None,
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             },
         ],
     };
@@ -23785,6 +23786,7 @@ fn mana_leg_battlefield_exile_pays_mana_before_exile_prompt() {
                                     .controller(ControllerRef::You)
                                     .properties(vec![FilterProp::Another]),
                             )),
+                            constraint: None,
                         },
                     ],
                 },
@@ -32991,6 +32993,7 @@ fn chosen_muldrotha_variant_requests_and_consumes_permanent_type_slot() {
                     count: 3,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 },
             ],
         }));
@@ -34327,6 +34330,7 @@ fn ai_escape_cast_from_graveyard_pays_mana_and_exiles_five_cards() {
                     count: 5,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 },
             ],
         }));
@@ -41001,6 +41005,7 @@ mod alt_cost_reduction_509 {
             count: 1,
             zone: Some(Zone::Hand),
             filter: Some(white_card_filter),
+            constraint: None,
         };
 
         // Solitude-shaped fixture — printed {3}{W}{W}, non-mana evoke.
@@ -41086,6 +41091,7 @@ mod alt_cost_reduction_509 {
             count: 1,
             zone: Some(Zone::Hand),
             filter: Some(white_card_filter),
+            constraint: None,
         };
 
         let solitude = create_evoke_spell_non_mana(
@@ -41218,6 +41224,7 @@ mod alt_cost_reduction_509 {
             count: 1,
             zone: Some(Zone::Hand),
             filter: Some(white_card_filter),
+            constraint: None,
         };
         let solitude = create_evoke_spell_non_mana(
             &mut state,
@@ -54115,6 +54122,7 @@ fn doc_aurlock_reduces_plot_special_action_cost() {
                     count: 1,
                     zone: Some(Zone::Hand),
                     filter: Some(TargetFilter::SelfRef),
+                    constraint: None,
                 },
             ],
         });
@@ -54748,6 +54756,7 @@ fn plot_special_action_ignores_generic_activated_ability_cost_modifiers() {
                     count: 1,
                     zone: Some(Zone::Hand),
                     filter: Some(TargetFilter::SelfRef),
+                    constraint: None,
                 },
             ],
         });
@@ -65116,6 +65125,7 @@ fn foretell_probe_admits_a_source_whose_own_cost_pauses() {
                         count: 1,
                         zone: None,
                         filter: Some(TargetFilter::SelfRef),
+                        constraint: None,
                     },
                 ],
             }),

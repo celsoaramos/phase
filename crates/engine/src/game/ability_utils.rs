@@ -7916,6 +7916,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::CanEnchant { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -7937,6 +7938,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -8315,6 +8317,9 @@ fn filter_needs_trigger_source(filter: &TargetFilter) -> bool {
             // relative to the event object, so enumeration must carry the
             // current trigger event into the filter context.
             | FilterProp::OtherThanTriggerObject
+            // CR 607.2c + CR 400.7: "created with [this object]" names the
+            // incarnation the trigger captured, even after it left.
+            | FilterProp::PutOntoBattlefieldWithSource
             // CR 603.2c: batch membership reads the resolving trigger's events.
             | FilterProp::TriggerBatchMember => true,
             FilterProp::AnyOf { props } => props.iter().any(prop_needs),

@@ -24201,6 +24201,7 @@ fn effect_target_graveyard_card_gains_escape_compound_cost() {
                     count,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 },
             ],
         }))
@@ -62321,15 +62322,17 @@ fn parse_next_spell_has_improvise() {
     );
 }
 
-// CR 201.3: "choose a land card name" is a CardName choice scoped to the
+// CR 201.4a: "choose a land card name" is a CardName choice scoped to the
 // land type (Petrified Hamlet). The alt-list accepts the land-qualified
 // form just like the existing creature-qualified and nonland-qualified
-// variants.
+// variants, and the choice carries the characteristic.
 #[test]
 fn named_choice_accepts_land_card_name() {
     assert_eq!(
         super::try_parse_named_choice("choose a land card name"),
-        Some(ChoiceType::card_name())
+        Some(ChoiceType::card_name_with_characteristic(Some(
+            TypeFilter::Land
+        )))
     );
     assert_eq!(
         super::try_parse_named_choice("choose a card name"),
@@ -62337,11 +62340,15 @@ fn named_choice_accepts_land_card_name() {
     );
     assert_eq!(
         super::try_parse_named_choice("choose a nonland card name"),
-        Some(ChoiceType::card_name())
+        Some(ChoiceType::card_name_with_characteristic(Some(
+            TypeFilter::Non(Box::new(TypeFilter::Land))
+        )))
     );
     assert_eq!(
         super::try_parse_named_choice("choose a creature card name"),
-        Some(ChoiceType::card_name())
+        Some(ChoiceType::card_name_with_characteristic(Some(
+            TypeFilter::Creature
+        )))
     );
 }
 
@@ -79155,7 +79162,9 @@ fn named_choice_accepts_any_card_name() {
     );
     assert_eq!(
         super::try_parse_named_choice("choose a nonland card name"),
-        Some(ChoiceType::card_name())
+        Some(ChoiceType::card_name_with_characteristic(Some(
+            TypeFilter::Non(Box::new(TypeFilter::Land))
+        )))
     );
     // Negatives: no "name" head → not a CardName choice.
     assert_ne!(
@@ -84871,6 +84880,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         FilterProp::ControllerMatches { player } => player_filter_has_chosen_color(player),
         FilterProp::Token
         | FilterProp::NonToken
+        | FilterProp::PtParity { .. }
         | FilterProp::RepresentedByCard
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::WasPlayed
@@ -84925,6 +84935,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
@@ -118107,7 +118118,7 @@ fn card_name_characteristic_record_gates_the_all_discard() {
         assert_eq!(characteristic, *expected, "{phrase}");
         assert_eq!(
             parse_named_choice_object(phrase),
-            Some(ChoiceType::card_name()),
+            Some(ChoiceType::card_name_with_characteristic(expected.clone())),
             "{phrase}"
         );
         assert_eq!(
@@ -127822,6 +127833,7 @@ fn target_player_who_was_dealt_combat_damage_by_self_narrows_the_slot() {
                 source: Some(Box::new(TargetFilter::SelfRef)),
                 min_sources: 1,
                 relation: PlayerRelation::All,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
             }),
         }
     );
@@ -130326,6 +130338,128 @@ fn put_all_but_n_on_the_bottom_reorders_the_looked_at_cards() {
             ..
         }
     ));
+}
+
+/// CR 610.3 + CR 611.2a + CR 601.2c: "until target <object> leaves the
+/// battlefield" announces its host as a second target, right after the moved
+/// object's own slot, and the duration reads that slot back; a source-hosted
+/// "until ~ leaves the battlefield" keeps `UntilHostLeavesPlay`.
+#[test]
+fn exile_until_target_object_leaves_names_a_second_target_as_its_host() {
+    const ORACLE: &str = "+1: Look at the top four cards of your library. You may reveal an enchantment card from among them and put that card into your hand. Put the rest on the bottom of your library in a random order.\n−3: Exile target creature or enchantment you don't control until target enchantment you control leaves the battlefield.\n−7: Return all enchantment cards from your graveyard to the battlefield.";
+    let parsed = parse_named_face(ORACLE, "Calix, Destiny's Hand", &["Planeswalker"]);
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let minus_three = parsed
+        .abilities
+        .iter()
+        .find(|ability| {
+            matches!(
+                ability.effect.as_ref(),
+                Effect::ChangeZone {
+                    destination: Zone::Exile,
+                    ..
+                }
+            )
+        })
+        .expect("the −3 exiles");
+    assert_eq!(
+        minus_three.duration,
+        Some(Duration::UntilObjectLeavesPlay {
+            object: Box::new(TargetFilter::ParentTargetSlot { index: 1 }),
+            host: None,
+        })
+    );
+    let host = minus_three.sub_ability.as_deref().expect("the host slot");
+    let Effect::TargetOnly {
+        target: TargetFilter::Typed(host_filter),
+    } = host.effect.as_ref()
+    else {
+        panic!("the host is a declared target: {:?}", host.effect);
+    };
+    assert_eq!(host_filter.controller, Some(ControllerRef::You));
+
+    let control = parse_named_face(
+        "When ~ enters, exile target creature an opponent controls until ~ leaves the battlefield.",
+        "Banisher Priest",
+        &["Creature"],
+    );
+    let etb = control.triggers[0]
+        .execute
+        .as_deref()
+        .expect("enters trigger");
+    assert_eq!(etb.duration, Some(Duration::UntilHostLeavesPlay));
+    assert!(etb.sub_ability.is_none());
+}
+
+/// CR 608.2c + CR 608.2d: "return <N> of them [at random] to <zone>" after an
+/// instruction that announced more than N targets in a graveyard is a pick
+/// among those targets (the game's when "at random"), handed to the move; "the
+/// other" in the next instruction is the target not picked, so the move
+/// forwards no result of its own.
+#[test]
+fn return_counted_group_of_announced_graveyard_targets_partitions_them() {
+    for (text, selection) in [
+        (
+            "Choose three target creature cards in your graveyard. Return two of them at random to the battlefield and put the other on the bottom of your library.",
+            crate::types::ability::CardSelectionMode::Random,
+        ),
+        (
+            "Choose three target creature cards in your graveyard. Return two of them to the battlefield and put the other on the bottom of your library.",
+            crate::types::ability::CardSelectionMode::Chosen,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, "Waltz Test", &[], &["Sorcery".to_string()], &[]);
+        let head = &parsed.abilities[0];
+        assert!(matches!(&*head.effect, Effect::TargetOnly { .. }), "{text}");
+        let pick = head.sub_ability.as_deref().expect("pick");
+        assert!(
+            matches!(
+                &*pick.effect,
+                Effect::ChooseFromZone {
+                    count: 2,
+                    zone: Zone::Graveyard,
+                    candidate_source: crate::types::ability::ZoneChoiceCandidateSource::ParentTargets,
+                    selection: chosen,
+                    ..
+                } if *chosen == selection
+            ),
+            "{text}: {:?}",
+            pick.effect
+        );
+        assert!(pick.target_selection_mode.is_chosen(), "{text}");
+        let mover = pick.sub_ability.as_deref().expect("move");
+        assert!(
+            matches!(
+                &*mover.effect,
+                Effect::ChangeZone {
+                    origin: Some(Zone::Graveyard),
+                    destination: Zone::Battlefield,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            mover.effect
+        );
+        assert!(!mover.forward_result, "{text}");
+        let other = mover.sub_ability.as_deref().expect("the other");
+        assert!(
+            matches!(
+                &*other.effect,
+                Effect::PutAtLibraryPosition {
+                    target: TargetFilter::ParentTarget,
+                    position: crate::types::ability::LibraryPosition::Bottom,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            other.effect
+        );
+    }
 }
 
 /// CR 701.56a: "Time travel, then time travel." (The Parting of the Ways) is two

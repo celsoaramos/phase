@@ -2425,6 +2425,7 @@ fn pay_ability_cost_inner(
             filter: Some(TargetFilter::SelfRef),
             zone,
             count: 1,
+            ..
         } => {
             let obj = state.objects.get(&source_id).ok_or_else(|| {
                 EngineError::InvalidAction("Source object not found for exile cost".to_string())
@@ -2462,6 +2463,7 @@ fn pay_ability_cost_inner(
             count,
             zone,
             filter,
+            ..
         } if !matches!(filter, Some(TargetFilter::SelfRef))
             && matches!(scope, PaymentScope::Resolution { .. }) =>
         {
@@ -3299,6 +3301,7 @@ fn pay_ability_cost_inner(
             count,
             zone: Some(Zone::Library),
             filter: None,
+            ..
         } if matches!(scope, PaymentScope::Activation { .. }) => {
             let count = *count as usize;
             let top: Vec<ObjectId> = state
@@ -5345,6 +5348,7 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             },
             AbilityCost::ExileMaterials { .. } => AbilityCost::ExileMaterials {
                 materials: TargetFilter::Any,
@@ -5473,6 +5477,7 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: None,
+                constraint: None,
             },
             AbilityCost::ExileMaterials {
                 materials: TargetFilter::Any,
@@ -5608,6 +5613,7 @@ mod tests {
                 count: 1,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             },
         ];
         assert!(accepted
@@ -5631,6 +5637,7 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: None,
+                constraint: None,
             },
             AbilityCost::PayLife {
                 amount: QuantityExpr::Fixed { value: 1 },
@@ -6506,6 +6513,7 @@ mod tests {
                     count: 1,
                     zone: None,
                     filter: Some(card_filter),
+                    constraint: None,
                 },
             ],
         };
@@ -6560,6 +6568,7 @@ mod tests {
                     count: 1,
                     zone: Some(Zone::Library),
                     filter: None,
+                    constraint: None,
                 },
                 AbilityCost::Mana {
                     cost: ManaCost::generic(1),
@@ -6609,6 +6618,7 @@ mod tests {
                     count: 2,
                     zone: Some(Zone::Battlefield),
                     filter: Some(TargetFilter::Typed(TypedFilter::new(TypeFilter::Artifact))),
+                    constraint: None,
                 },
             ],
         };
@@ -6655,6 +6665,7 @@ mod tests {
             count: 1,
             zone: None,
             filter: Some(TargetFilter::SelfRef),
+            constraint: None,
         };
         assert!(
             crate::game::casting::find_non_self_battlefield_removal_cost(&self_exile).is_none(),

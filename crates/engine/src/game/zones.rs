@@ -4532,10 +4532,13 @@ pub fn apply_resolved_controller_override(
     Ok(())
 }
 
-/// CR 603.6a: Stamps the entering permanent with the ability that put it onto
-/// the battlefield, so anti-recursion intervening-ifs ("if it wasn't put onto
-/// the battlefield with this ability") can exclude the permanents that very
-/// ability placed.
+/// CR 603.6a + CR 607.2c: Stamps the entering permanent with the source of the
+/// effect that put it onto the battlefield, so anti-recursion intervening-ifs
+/// ("if it wasn't put onto the battlefield with this ability") can exclude the
+/// permanents that very ability placed, and "created with" / "put onto the
+/// battlefield with [this object]" can name them. The source is recorded as
+/// its current incarnation (CR 400.7); a source no longer present is recorded
+/// with the legacy sentinel, which names no current object.
 ///
 /// This is the single authority for the stamp: the delivery tail wrote the field
 /// raw, leaving a CR 733 replay with no record that the permanent's entry was
@@ -4550,6 +4553,10 @@ pub(crate) fn stamp_battlefield_entry_provenance(
     };
     let reference = ObjectIncarnationRef::from_object(object);
     let expected_old_source = object.entered_via_ability_source;
+    let source_id = state.objects.get(&source_id).map_or(
+        ObjectIncarnationRef::of(source_id, crate::types::identifiers::LEGACY_INCARNATION),
+        ObjectIncarnationRef::from_object,
+    );
     // CR 603.6a: re-stamping the source already recorded changes nothing.
     if expected_old_source == Some(source_id) {
         return;

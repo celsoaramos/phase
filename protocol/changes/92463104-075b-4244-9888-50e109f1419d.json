@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "AbilityCost::Exile carries an optional selection constraint and ChooseFromZoneConstraint gains SameOwner (exile two cards from a single graveyard)"
+}

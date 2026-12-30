@@ -25006,9 +25006,9 @@ fn academic_probation(named: &str) -> bool {
     s.add_spell_to_hand_from_oracle(P1, "Shock", true, "Shock deals 2 damage to any target.")
         .with_mana_cost(free());
     let mut runner = s.build();
-    // CR 201.4: a nomeação aberta aceita nomes do catálogo de cartas.
-    runner.state_mut().all_card_names =
-        std::sync::Arc::from(["Lightning Bolt".to_string(), "Shock".to_string()]);
+    // CR 201.4 + CR 201.4a: a nomeação aberta aceita nomes do catálogo de
+    // cartas, e "a nonland card name" pede a face de uma carta que não é terreno.
+    crate::support::with_nameable_cards(runner.state_mut(), &["Lightning Bolt", "Shock"]);
     let card_id = runner.state().objects[&probation].card_id;
     runner
         .act(GameAction::CastSpell {

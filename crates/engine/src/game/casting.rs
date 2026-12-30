@@ -1414,9 +1414,11 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -4934,6 +4936,15 @@ pub(crate) fn castable_from_current_zone(
             variant_override,
         )
         .is_some()
+        // CR 601.3 + CR 118.9: a free-cast permission that names the top of the
+        // library ("cast a spell from your hand or the top of your library without
+        // paying its mana cost") itself allows casting that card from there.
+        || (obj.zone == Zone::Library
+            && matches!(
+                variant_override,
+                Some(CastingVariant::HandPermission { source, .. })
+                    if cast_free_permission_from_source(state, player, obj, source).is_some()
+            ))
         )
 }
 
@@ -9595,6 +9606,12 @@ fn cast_free_origin_admits_object(
     }
     match origin {
         CastFreeOrigin::Hand => obj.zone == Zone::Hand,
+        // CR 401.2 + CR 601.3: the hand, or the card currently on top of the
+        // caster's own library.
+        CastFreeOrigin::HandOrLibraryTop => {
+            obj.zone == Zone::Hand
+                || (obj.zone == Zone::Library && state.library_of(player).front() == Some(&obj.id))
+        }
         CastFreeOrigin::DefaultCastPermission => match obj.zone {
             Zone::Hand => true,
             Zone::Command => {
@@ -17690,6 +17707,10 @@ impl<'a> SpellCostView<'a> {
                     value: QuantityExpr::Fixed { .. },
                     ..
                 }
+                | FilterProp::PtParity {
+                    parity: crate::types::ability::ParitySource::Fixed(_),
+                    ..
+                }
                 | FilterProp::ToughnessGTPower
                 | FilterProp::PowerEqualsToughness
                 | FilterProp::PowerExceedsBase => true,
@@ -17699,6 +17720,7 @@ impl<'a> SpellCostView<'a> {
                 | // A dynamic threshold can change when the spell leaves its
                 // origin, and every other property keeps the projection.
                 FilterProp::PtComparison { .. }
+                | FilterProp::PtParity { .. }
                 | FilterProp::Token
                 | FilterProp::NonToken
                 | FilterProp::RepresentedByCard
@@ -17746,6 +17768,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::Unpaired
                 | FilterProp::OtherThanEarlierTargets
                 | FilterProp::OtherThanTriggerObject
+                | FilterProp::PutOntoBattlefieldWithSource
                 | FilterProp::TriggerBatchMember
                 | FilterProp::HasColor { .. }
                 | FilterProp::PowerGTSource
@@ -22583,10 +22606,11 @@ pub fn handle_cast_spell_for_free_with_payment_mode(
             "Object {object_id:?} does not match card_id {card_id:?}"
         )));
     }
-    // CR 601.2b: Spell must be in the caster's hand.
-    if obj.zone != Zone::Hand || obj.owner != player {
+    // CR 601.2b + CR 601.3: the spell is the caster's own card; which zone it
+    // may come from is the named permission's origin, checked below.
+    if obj.owner != player {
         return Err(EngineError::ActionNotAllowed(
-            "CastSpellForFree requires a hand card owned by the caster".to_string(),
+            "CastSpellForFree requires a card owned by the caster".to_string(),
         ));
     }
     // CR 601.2b + CR 400.7: The named granting source's permission must be
@@ -26960,7 +26984,10 @@ pub fn hand_cast_free_candidates_with_probe(
     let Some(player_data) = state.players.iter().find(|p| p.id == player) else {
         return out;
     };
-    for &hand_id in &player_data.hand {
+    // CR 401.2 + CR 601.3: an origin that names the top of the library reaches
+    // that card too; `cast_free_origin_admits_object` decides per permission.
+    let library_top = state.library_of(player).front().copied();
+    for hand_id in player_data.hand.iter().copied().chain(library_top) {
         for (src_id, filter, frequency, origin) in &sources {
             let Some(obj) = state.objects.get(&hand_id) else {
                 continue;
@@ -32983,6 +33010,7 @@ pub(super) fn find_battlefield_exile_cost(cost: &AbilityCost) -> Option<(u32, &T
             count,
             zone,
             filter,
+            ..
         } if super::cost_payability::exile_cost_effective_zone(*zone, filter.as_ref())
             == Zone::Battlefield =>
         {
@@ -33003,6 +33031,7 @@ pub(crate) fn find_stack_exile_cost(cost: &AbilityCost) -> Option<(u32, &TargetF
             count,
             zone: Some(Zone::Stack),
             filter: Some(filter),
+            ..
         } if !matches!(filter, TargetFilter::SelfRef) => Some((*count, filter)),
         AbilityCost::Composite { costs } => costs.iter().find_map(find_stack_exile_cost),
         _ => None,
@@ -33383,6 +33412,7 @@ fn top_library_exile_cost_count(cost: &AbilityCost) -> Option<u32> {
             count,
             zone: Some(Zone::Library),
             filter: None,
+            ..
         } => Some(*count),
         AbilityCost::Composite { costs } => costs.iter().find_map(top_library_exile_cost_count),
         _ => None,
@@ -33427,8 +33457,33 @@ pub(super) fn find_non_self_exile(
             count,
             zone: Some(z @ (Zone::Hand | Zone::Graveyard)),
             filter,
+            ..
         } => Some((*count, *z, filter.as_ref())),
         AbilityCost::Composite { costs } => costs.iter().find_map(find_non_self_exile),
+        _ => None,
+    }
+}
+
+/// CR 118.3 + CR 601.2h: the relation the cards of the leg
+/// [`find_non_self_exile`] finds must have to one another ("two creature cards
+/// from a single graveyard" — Night Soil), when the cost states one.
+pub(crate) fn find_non_self_exile_constraint(
+    cost: &AbilityCost,
+) -> Option<&crate::types::ability::ChooseFromZoneConstraint> {
+    match cost {
+        AbilityCost::Exile {
+            filter: Some(TargetFilter::SelfRef),
+            ..
+        } => None,
+        AbilityCost::Exile {
+            zone: Some(Zone::Hand | Zone::Graveyard),
+            constraint,
+            ..
+        } => constraint.as_deref(),
+        AbilityCost::Composite { costs } => costs
+            .iter()
+            .find(|cost| find_non_self_exile(cost).is_some())
+            .and_then(find_non_self_exile_constraint),
         _ => None,
     }
 }
@@ -33837,23 +33892,19 @@ pub(crate) fn find_eligible_exile_for_cost_targets(
             // activated ability).
             let ctx = super::filter::FilterContext::from_source_with_controller(source, player)
                 .with_granting_object(granting_object);
-            state
-                .players
-                .get(player.0 as usize)
-                .map(|p| {
-                    state
-                        .graveyard_of(p.id)
-                        .iter()
-                        .copied()
-                        .filter(|&id| {
-                            id != source
-                                && filter_ref.is_none_or(|f| {
-                                    super::filter::matches_target_filter(state, id, f, &ctx)
-                                })
+            if state.players.get(player.0 as usize).is_none() {
+                return Vec::new();
+            }
+            // CR 404.1: the filter names the graveyard ("your" / "a").
+            super::cost_payability::exile_cost_graveyard_cards(state, player, filter_ref)
+                .into_iter()
+                .filter(|&id| {
+                    id != source
+                        && filter_ref.is_none_or(|f| {
+                            super::filter::matches_target_filter(state, id, f, &ctx)
                         })
-                        .collect()
                 })
-                .unwrap_or_default()
+                .collect()
         }
     }
 }
@@ -39045,13 +39096,20 @@ fn activate_with_cost_carrier(
             if let Some((count, zone, filter)) = find_non_self_exile(cost) {
                 let narrow_zone = ExileCostSourceZone::try_from_zone(zone)
                     .expect("find_non_self_exile restricts zone to Hand or Graveyard");
-                let eligible = find_eligible_exile_for_cost_targets(
+                // CR 118.3: with a "from a single graveyard" relation, only a
+                // graveyard holding enough cards by itself can pay.
+                let eligible = super::cost_payability::exile_cost_candidates_within_constraint(
                     state,
-                    player,
-                    source_id,
-                    ability_def.granting_object,
-                    narrow_zone,
-                    filter,
+                    find_eligible_exile_for_cost_targets(
+                        state,
+                        player,
+                        source_id,
+                        ability_def.granting_object,
+                        narrow_zone,
+                        filter,
+                    ),
+                    find_non_self_exile_constraint(cost),
+                    count,
                 );
                 if eligible.len() < count as usize {
                     return Err(EngineError::ActionNotAllowed(
@@ -41390,6 +41448,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
@@ -41407,6 +41466,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -43720,6 +43780,7 @@ fn suspend_descriptor_count(
         count: 1,
         zone: Some(Zone::Hand),
         filter: Some(TargetFilter::SelfRef),
+        ..
     }] = costs.as_slice()
     else {
         return None;
@@ -47402,7 +47463,7 @@ mod card_hold_scratch_tests {
         let (counted, exilable) = scratch.probe_holding(&held, |probe| {
             (
                 resolve_quantity(probe, &count, P0, crypt),
-                eligible_exile_cost_objects(probe, P0, crypt, None, Zone::Graveyard, None, 1),
+                eligible_exile_cost_objects(probe, P0, crypt, None, Zone::Graveyard, None, 1, None),
             )
         });
         assert_eq!(counted, 5, "the held card is still a card in the graveyard");
@@ -47441,8 +47502,16 @@ mod card_hold_scratch_tests {
                 assert!(probe.graveyard_of(P0).contains(&in_graveyard));
                 assert_eq!(probe.objects[&in_graveyard].zone, Zone::Graveyard);
                 // CR 118.3: no other cost can take them.
-                let exilable =
-                    eligible_exile_cost_objects(probe, P0, in_hand, None, Zone::Graveyard, None, 1);
+                let exilable = eligible_exile_cost_objects(
+                    probe,
+                    P0,
+                    in_hand,
+                    None,
+                    Zone::Graveyard,
+                    None,
+                    1,
+                    None,
+                );
                 for &id in &graveyard {
                     assert_eq!(exilable.contains(&id), id != in_graveyard);
                 }

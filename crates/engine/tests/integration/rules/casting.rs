@@ -437,6 +437,7 @@ fn setup_escape_scenario(
                         count: 2,
                         zone: Some(Zone::Graveyard),
                         filter: None,
+                        constraint: None,
                     },
                 ],
             },
@@ -623,11 +624,13 @@ fn escape_multi_clause_exiles_land_then_graveyard_cards() {
                         count: 1,
                         zone: None,
                         filter: Some(land_you_control),
+                        constraint: None,
                     },
                     AbilityCost::Exile {
                         count: 2,
                         zone: Some(Zone::Graveyard),
                         filter: None,
+                        constraint: None,
                     },
                 ],
             },
@@ -773,11 +776,13 @@ fn escape_multi_clause_not_castable_without_land() {
                         count: 1,
                         zone: None,
                         filter: Some(land_you_control),
+                        constraint: None,
                     },
                     AbilityCost::Exile {
                         count: 2,
                         zone: Some(Zone::Graveyard),
                         filter: None,
+                        constraint: None,
                     },
                 ],
             },
@@ -844,6 +849,7 @@ fn escape_variant_preserved_through_mana_payment() {
                         count: 2,
                         zone: Some(Zone::Graveyard),
                         filter: None,
+                        constraint: None,
                     },
                 ],
             },
@@ -1025,6 +1031,7 @@ fn setup_pitch_scenario() -> (
             count: 1,
             zone: Some(engine::types::zones::Zone::Hand),
             filter: Some(pitch_filter),
+            constraint: None,
         }))
         .id();
 

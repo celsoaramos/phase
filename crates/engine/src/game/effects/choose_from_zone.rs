@@ -9,10 +9,10 @@ use crate::game::players;
 use crate::game::topology;
 use crate::types::ability::{
     CardSelectionMode, ChoiceRepetition, ChooseFromZoneConstraint, Comparator, Effect, EffectError,
-    EffectKind, ForEachCategoryAction, InstructionResultDeclaration, ParentTargetMissingReason,
-    PerPlayerScope, QuantityExpr, ReciprocalZoneChoiceRole, ResolvedAbility, TargetFilter,
-    TargetRef, TurnOrderAnchor, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser,
-    ZoneChoiceGatherRole, ZoneOwner,
+    EffectKind, ForEachCategoryAction, ForwardedResultContext, InstructionResultDeclaration,
+    ParentTargetMissingReason, PerPlayerScope, QuantityExpr, ReciprocalZoneChoiceRole,
+    ResolvedAbility, TargetFilter, TargetRef, TurnOrderAnchor, TypedFilter,
+    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
@@ -1035,6 +1035,28 @@ pub(crate) fn resolve_random_in_chain(
         .copied()
         .collect();
     ability.set_unpinned_targets(picked.iter().map(|&id| TargetRef::Object(id)).collect());
+    // CR 608.2c + CR 608.2d: a random pick among the targets the chain
+    // announced partitions them exactly as a chosen pick does ("Return two of
+    // them at random to the battlefield and put the other on the bottom of your
+    // library" — Sinister Waltz): the instruction after the move acts on the
+    // targets the game did not pick.
+    if candidate_source == ZoneChoiceCandidateSource::ParentTargets {
+        let unpicked: Vec<ObjectId> = cards
+            .iter()
+            .copied()
+            .filter(|id| !picked.contains(id))
+            .collect();
+        let empty_binding = unpicked
+            .is_empty()
+            .then(|| Box::new(ForwardedResultContext::from_object_ids(state, &unpicked)));
+        if let Some(cont) = ability.sub_ability.as_deref_mut() {
+            crate::game::engine_resolution_choices::forward_unchosen_complement(
+                cont,
+                &unpicked,
+                empty_binding,
+            );
+        }
+    }
     // CR 608.2c + CR 707.12: "choose one of them at random and copy it" — the
     // copy is of the card the game picked. As an answered zone choice does, the
     // pick reaches a `CastCopyOfCard` step by target, and the chain's set keeps
@@ -3100,7 +3122,8 @@ pub(crate) fn fix_choice_constraint_bound(
         }
         ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
-        | ChooseFromZoneConstraint::SharesQualities { .. } => constraint.clone(),
+        | ChooseFromZoneConstraint::SharesQualities { .. }
+        | ChooseFromZoneConstraint::SameOwner => constraint.clone(),
     })
 }
 
@@ -3154,6 +3177,15 @@ pub fn selection_satisfies_constraint(
                 total.checked_add(mana_value)
             });
             total.is_some_and(|total| comparator.evaluate(total, *value))
+        }
+        // CR 108.3 + CR 400.3: every chosen card has the same owner; a missing
+        // object authorizes nothing.
+        Some(ChooseFromZoneConstraint::SameOwner) => {
+            let owners = chosen
+                .iter()
+                .map(|id| state.objects.get(id).map(|object| object.owner))
+                .collect::<Option<Vec<_>>>();
+            owners.is_some_and(|owners| owners.windows(2).all(|pair| pair[0] == pair[1]))
         }
     }
 }
