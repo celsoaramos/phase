@@ -302,6 +302,45 @@ fn theoretical_duplication_copies_opponents_creatures_this_turn_only() {
 }
 
 // ---------------------------------------------------------------------------
+// Temporal Cleansing
+// ---------------------------------------------------------------------------
+
+const TEMPORAL_CLEANSING: &str = "Convoke (Your creatures can help cast this spell. Each creature you tap while casting this spell pays for {1} or one mana of that creature's color.)\n\
+The owner of target nonland permanent puts it into their library second from the top or on the bottom.";
+
+/// CR 401.7 + CR 608.2c: the owner (P1) — not the caster — chooses; picking
+/// the top option puts the permanent second from the top of P1's library.
+#[test]
+fn temporal_cleansing_lets_the_owner_choose_second_from_top() {
+    let mut sc = GameScenario::new_n_player(3, 331);
+    sc.at_phase(Phase::PreCombatMain);
+    let target = sc.add_creature(P1, "Alvo", 3, 3).id();
+    sc.with_library_top(P1, &["Island", "Island", "Island"]);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Temporal Cleansing", false, TEMPORAL_CLEANSING)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, spell, vec![TargetRef::Object(target)]);
+    let mut chooser = None;
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::TopOrBottomChoice { player, .. } => {
+                chooser = Some(*player);
+                Some(GameAction::ChooseTopOrBottom { top: true })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    assert_eq!(chooser, Some(P1), "the owner chooses");
+    let library = &runner.state().players[1].library;
+    assert_eq!(library.get(1), Some(&target), "second from the top");
+}
+
+// ---------------------------------------------------------------------------
 // Seal of the Guildpact
 // ---------------------------------------------------------------------------
 
