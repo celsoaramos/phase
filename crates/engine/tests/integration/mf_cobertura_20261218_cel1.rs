@@ -46491,3 +46491,31 @@ fn tariel_reanimates_from_the_target_opponents_graveyard() {
     assert_eq!(obj.controller, P0);
     assert_eq!(runner.state().objects[&other].zone, Zone::Graveyard);
 }
+
+const DIVINE_RECKONING: &str = "Each player chooses a creature they control. Destroy the rest.\nFlashback {5}{W}{W} (You may cast this card from your graveyard for its flashback cost. Then exile it.)";
+
+/// CR 608.2c: each player keeps one creature; every other creature dies.
+#[test]
+fn divine_reckoning_keeps_one_creature_per_player() {
+    let mut s = GameScenario::new_n_player(3, 27);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Divine Reckoning", false)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Flashback"], DIVINE_RECKONING)
+        .id();
+    let mine = [s.add_vanilla(P0, 1, 1), s.add_vanilla(P0, 2, 2)];
+    let theirs = [s.add_vanilla(P1, 1, 1), s.add_vanilla(P1, 2, 2)];
+    let thirds = [s.add_vanilla(P2, 3, 3)];
+    let mut runner = s.build();
+    runner.cast(spell).resolve();
+    resolve_stack(&mut runner);
+    let alive = |ids: &[ObjectId]| {
+        ids.iter()
+            .filter(|id| runner.state().objects[*id].zone == Zone::Battlefield)
+            .count()
+    };
+    assert_eq!(alive(&mine), 1);
+    assert_eq!(alive(&theirs), 1);
+    assert_eq!(alive(&thirds), 1);
+}

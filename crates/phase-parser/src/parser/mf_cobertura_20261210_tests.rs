@@ -8448,3 +8448,48 @@ fn choose_from_target_opponents_zone_declares_the_opponent() {
         put.effect
     );
 }
+
+/// CR 608.2c + CR 701.8a: "Each player chooses a creature they control. Destroy
+/// the rest." Each player picks into the shared set; the destruction hits every
+/// creature outside it. "Destroy all other <X>" names its own population.
+#[test]
+fn each_player_chooses_then_destroy_the_rest_spares_the_chosen() {
+    use crate::types::ability::{FilterProp, PerPlayerScope, ZoneOwner};
+    let parsed = parse(
+        "Each player chooses a creature they control. Destroy the rest.",
+        "Divine Reckoning",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let ability = &parsed.abilities[0];
+    assert!(
+        matches!(
+            &*ability.effect,
+            Effect::ChooseFromZone {
+                zone_owner: ZoneOwner::Each(PerPlayerScope::AllPlayers),
+                count: 1,
+                ..
+            }
+        ),
+        "{:?}",
+        ability.effect
+    );
+    assert!(ability.player_scope.is_none(), "{:?}", ability.player_scope);
+    let destroy = ability.sub_ability.as_ref().expect("destroy the rest");
+    let Effect::DestroyAll {
+        target: TargetFilter::Typed(typed),
+        ..
+    } = &*destroy.effect
+    else {
+        panic!("{:?}", destroy.effect);
+    };
+    assert_eq!(
+        typed.type_filters,
+        vec![crate::types::ability::TypeFilter::Creature]
+    );
+    assert!(typed
+        .properties
+        .iter()
+        .any(|prop| matches!(prop, FilterProp::Not { .. })));
+}

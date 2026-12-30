@@ -501,7 +501,6 @@ face = [
   { key = "dissonant wave", class = "dropped_qualifier", clauses = ["Counter target activated or triggered ability from a noncreature source."] },
   { key = "divine deflection", class = "wrong_count", clauses = ["Prevent the next X damage that would be dealt to you and/or permanents you control this turn.", "If damage is prevented this way, Divine Deflection deals that much damage to any target."] },
   { key = "divine light", class = "wrong_object", clauses = ["Prevent all damage that would be dealt this turn to creatures you control."] },
-  { key = "divine reckoning", class = "wrong_object", clauses = ["Destroy the rest."] },
   { key = "divining dive", class = "dropped_qualifier", clauses = ["Secretly choose land or nonland."] },
   { key = "dizzying gaze", class = "wrong_object", clauses = ["{R}: Enchanted creature deals 1 damage to target creature with flying."] },
   { key = "doc samson, super psychiatrist", class = "dropped_qualifier", clauses = ["If you would put one or more counters on a permanent you control, put that many plus one of each of those kinds of counters on that permanent instead."] },
