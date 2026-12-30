@@ -8197,3 +8197,39 @@ fn that_creatures_power_in_a_filter_reads_the_sole_declared_target() {
     assert!(rendered.contains("ReadsAnnounced"), "{rendered}");
     assert!(!rendered.contains("CostPaidObject"), "{rendered}");
 }
+
+/// CR 401.4: "put one of those cards on top of your library and the rest on
+/// the bottom [of your library] in any order / in a random order" keeps one
+/// card on top and sends the remainder to the bottom.
+#[test]
+fn dig_keep_on_top_and_rest_on_the_bottom_in_any_order() {
+    for (name, text, order) in [
+        (
+            "Cream of the Crop",
+            "Whenever a creature you control enters, you may look at the top X cards of your library, where X is that creature's power. If you do, put one of those cards on top of your library and the rest on the bottom of your library in any order.",
+            crate::types::ability::DigRestOrder::PlayerChoice,
+        ),
+        (
+            "Nael, Avizoa Aeronaut",
+            "Flying\nDomain — Whenever Nael deals combat damage to a player, look at the top X cards of your library, where X is the number of basic land types among lands you control. Put up to one of them on top of your library and the rest on the bottom in a random order. Then if there are five basic land types among lands you control, draw a card.",
+            crate::types::ability::DigRestOrder::Random,
+        ),
+    ] {
+        let parsed = parse(text, name, &[], &["Creature"], &[]);
+        let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+        let Effect::Dig {
+            destination,
+            keep_count,
+            rest_destination,
+            rest_order,
+            ..
+        } = &*execute.effect
+        else {
+            panic!("{name}: {:?}", execute.effect);
+        };
+        assert_eq!(*destination, Some(crate::types::zones::Zone::Library), "{name}");
+        assert_eq!(*keep_count, Some(1), "{name}");
+        assert_eq!(*rest_destination, Some(crate::types::zones::Zone::Library), "{name}");
+        assert_eq!(*rest_order, order, "{name}");
+    }
+}

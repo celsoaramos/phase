@@ -46265,3 +46265,87 @@ fn mandate_of_abaddon_destroys_creatures_weaker_than_the_target() {
         assert_eq!(zone(id), Zone::Battlefield);
     }
 }
+
+const T_CREAM: &str = "Whenever a creature you control enters, you may look at the top X cards of your library, where X is that creature's power. If you do, put one of those cards on top of your library and the rest on the bottom of your library in any order.";
+
+/// CR 401.4: one looked-at card goes back on top, the rest to the bottom.
+#[test]
+fn cream_of_the_crop_keeps_one_on_top_and_bottoms_the_rest() {
+    let mut s = GameScenario::new_n_player(2, 40);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Cream of the Crop", T_CREAM);
+    let bear = s
+        .add_creature_to_hand(P0, "Bear", 3, 3)
+        .with_mana_cost(free())
+        .id();
+    let lower: Vec<ObjectId> = ["E", "D"]
+        .iter()
+        .map(|n| s.add_card_to_library_top(P0, n))
+        .collect();
+    for n in ["C", "B", "A"] {
+        s.add_card_to_library_top(P0, n);
+    }
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(bear).commit();
+    }
+    resolve_triagem(&mut runner);
+    let library = runner.state().players[0].library.clone();
+    assert_eq!(library.len(), 5);
+    assert_eq!(
+        library[1], lower[1],
+        "D sobe para logo abaixo do card escolhido"
+    );
+    assert_eq!(library[2], lower[0]);
+}
+
+const NAEL_AVIZOA_AERONAUT: &str = "Flying\nDomain — Whenever Nael deals combat damage to a player, look at the top X cards of your library, where X is the number of basic land types among lands you control. Put up to one of them on top of your library and the rest on the bottom in a random order. Then if there are five basic land types among lands you control, draw a card.";
+
+/// CR 305.6 + CR 401.4: with two basic land types X is 2; one looked-at card
+/// stays on top and the other goes to the bottom.
+#[test]
+fn nael_keeps_one_on_top_and_bottoms_the_rest() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(2, 83);
+    s.at_phase(Phase::PreCombatMain);
+    let nael = s
+        .add_creature(P0, "Nael, Avizoa Aeronaut", 4, 4)
+        .with_subtypes(vec!["Bird", "Wizard"])
+        .from_oracle_text(NAEL_AVIZOA_AERONAUT)
+        .id();
+    s.add_land(P0, "Forest").with_subtypes(vec!["Forest"]);
+    s.add_land(P0, "Island").with_subtypes(vec!["Island"]);
+    let cards: Vec<ObjectId> = ["C", "B", "A"]
+        .iter()
+        .map(|n| s.add_card_to_library_top(P0, n))
+        .collect();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(nael, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..40 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: vec![],
+                    })
+                    .expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => resolve_triagem(&mut runner),
+        }
+    }
+    let library = runner.state().players[0].library.clone();
+    assert_eq!(library.len(), 3);
+    // C (third from the top) was not looked at: it is now second.
+    assert_eq!(library[1], cards[0]);
+    assert!(library[0] == cards[1] || library[0] == cards[2]);
+    assert!(library[2] == cards[1] || library[2] == cards[2]);
+}
