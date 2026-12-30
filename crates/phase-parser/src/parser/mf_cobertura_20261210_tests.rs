@@ -8233,3 +8233,72 @@ fn dig_keep_on_top_and_rest_on_the_bottom_in_any_order() {
         assert_eq!(*rest_order, order, "{name}");
     }
 }
+
+/// CR 608.2k + CR 701.8a: an untargeted "destroy that creature" in an
+/// enters trigger names the creature that entered.
+#[test]
+fn enters_trigger_destroy_that_creature_names_the_entering_creature() {
+    let parsed = parse(
+        "When a nonblack creature enters, sacrifice this enchantment. If you do, destroy that creature.",
+        "Grave Peril",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let destroy = execute.sub_ability.as_ref().expect("destroy");
+    assert!(
+        matches!(
+            &*destroy.effect,
+            Effect::Destroy {
+                target: TargetFilter::TriggeringSource,
+                ..
+            }
+        ),
+        "{:?}",
+        destroy.effect
+    );
+}
+
+/// CR 122.1 + CR 608.2k: after "put a +1/+1 counter on it" names the
+/// trigger's object, the gate "if it has three or more +1/+1 counters on it"
+/// reads that object, while a counter on the source keeps the source reading.
+#[test]
+fn counter_threshold_gate_follows_the_counter_recipient() {
+    use crate::types::ability::{AbilityCondition, ObjectScope, QuantityExpr, QuantityRef};
+    let scope_of = |text: &str, name: &str, types: &[&str]| {
+        let parsed = parse(text, name, &[], types, &[]);
+        let execute = parsed.triggers[0]
+            .execute
+            .as_ref()
+            .expect("execute")
+            .clone();
+        let sub = execute.sub_ability.expect("gated sub-ability");
+        match sub.condition {
+            Some(AbilityCondition::QuantityCheck {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::CountersOn { scope, .. },
+                    },
+                ..
+            }) => scope,
+            other => panic!("{name}: {other:?}"),
+        }
+    };
+    assert_eq!(
+        scope_of(
+            "Enchant creature\nWhenever enchanted creature attacks, put a +1/+1 counter on it. Then if it has three or more +1/+1 counters on it, sacrifice this Aura.",
+            "Ordeal of Nylea",
+            &["Enchantment"],
+        ),
+        ObjectScope::EventSource
+    );
+    assert_eq!(
+        scope_of(
+            "Whenever a creature you control deals combat damage to a player, put a quest counter on this enchantment. Then if it has four or more quest counters on it, draw a card.",
+            "Waterbender Ascension",
+            &["Enchantment"],
+        ),
+        ObjectScope::Source
+    );
+}

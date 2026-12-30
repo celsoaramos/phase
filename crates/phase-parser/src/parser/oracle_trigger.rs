@@ -4635,6 +4635,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         {
             rebind_aura_fetch_subject(execute, &TargetFilter::SelfRef);
         }
+        rebind_counter_recipient_threshold_to_event_source(execute);
         if mode_carries_event_source_object(&def.mode)
             && !valid_target_blocks_event_source_lift(
                 &def.mode,
@@ -5565,6 +5566,56 @@ fn battlefield_permanent_target_mut(effect: &mut Effect) -> Option<&mut TargetFi
     }
 }
 
+/// CR 122.1 + CR 608.2k: "Whenever enchanted creature attacks, put a +1/+1
+/// counter on it. Then if it has three or more +1/+1 counters on it, …" (the
+/// Ordeal cycle). The gate's bare "it" is the object that just received the
+/// counter — here the trigger's event object — so a counter threshold the
+/// condition parser read on the source is re-scoped to that object. A counter
+/// placed on the source (Waterbender Ascension, Strixhaven Stadium) keeps the
+/// source reading; a chosen target names its own scope ("that creature").
+fn rebind_counter_recipient_threshold_to_event_source(ability: &mut AbilityDefinition) {
+    fn rebind_condition(condition: &mut AbilityCondition) {
+        match condition {
+            AbilityCondition::QuantityCheck { lhs, .. } => {
+                if let QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::CountersOn {
+                            scope: scope @ ObjectScope::Source,
+                            ..
+                        },
+                } = lhs
+                {
+                    *scope = ObjectScope::EventSource;
+                }
+            }
+            AbilityCondition::And { conditions } => {
+                conditions.iter_mut().for_each(rebind_condition);
+            }
+            _ => {}
+        }
+    }
+    let mut node = Some(ability);
+    while let Some(link) = node {
+        let recipient_is_event_object = matches!(
+            link.effect.as_ref(),
+            Effect::PutCounter {
+                target: TargetFilter::TriggeringSource,
+                ..
+            }
+        );
+        if recipient_is_event_object {
+            if let Some(condition) = link
+                .sub_ability
+                .as_deref_mut()
+                .and_then(|sub| sub.condition.as_mut())
+            {
+                rebind_condition(condition);
+            }
+        }
+        node = link.sub_ability.as_deref_mut();
+    }
+}
+
 /// Top-level target rewrite: `ParentTarget` → `TriggeringSource` on the
 /// effects whose primary `target` field is the just-acted-on object.
 ///
@@ -5578,6 +5629,10 @@ fn lift_parent_target_to_triggering_source(effect: &mut Effect, allow_set_tap_li
     let target = match effect {
         Effect::ChangeZone { target, .. } => target,
         Effect::Sacrifice { target, .. } => target,
+        // CR 608.2k + CR 701.8a: "When a nonblack creature enters, sacrifice
+        // ~. If you do, destroy that creature." (Grave Peril) — the untargeted
+        // demonstrative names the creature the trigger condition referred to.
+        Effect::Destroy { target, .. } => target,
         // "create a token that's a copy of that creature" (Necroduality) — the
         // copy source is the entering object, not the trigger's own source.
         Effect::CopyTokenOf { target, .. } => target,

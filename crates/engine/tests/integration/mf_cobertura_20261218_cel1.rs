@@ -46349,3 +46349,58 @@ fn nael_keeps_one_on_top_and_bottoms_the_rest() {
     assert!(library[0] == cards[1] || library[0] == cards[2]);
     assert!(library[2] == cards[1] || library[2] == cards[2]);
 }
+
+const T_PERIL: &str = "When a nonblack creature enters, sacrifice this enchantment. If you do, destroy that creature.";
+
+/// CR 603.2 + CR 701.8a: the entering nonblack creature is destroyed.
+#[test]
+fn grave_peril_destroys_the_entering_creature() {
+    let mut s = GameScenario::new_n_player(2, 44);
+    s.at_phase(Phase::PreCombatMain);
+    let peril = s
+        .add_enchantment_from_oracle(P0, "Grave Peril", T_PERIL)
+        .id();
+    let bear = s
+        .add_creature_to_hand(P0, "Bear", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(bear).commit();
+    }
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&peril].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Graveyard);
+}
+
+const T_ORDEAL: &str = "Enchant creature\nWhenever enchanted creature attacks, put a +1/+1 counter on it. Then if it has three or more +1/+1 counters on it, sacrifice this Aura.\nWhen you sacrifice this Aura, search your library for up to two basic land cards, put them onto the battlefield tapped, then shuffle.";
+
+/// CR 122.1: the enchanted creature's counters decide the sacrifice.
+#[test]
+fn ordeal_of_nylea_sacrifices_at_three_counters_on_the_creature() {
+    use engine::game::combat::AttackTarget;
+    use engine::game::game_object::AttachTarget;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new_n_player(2, 53);
+    s.at_phase(Phase::PreCombatMain);
+    let ordeal = s
+        .add_enchantment_from_oracle(P0, "Ordeal of Nylea", T_ORDEAL)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let hero = s.add_vanilla(P0, 2, 2);
+    s.with_counter(hero, CounterType::Plus1Plus1, 2);
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&ordeal).unwrap().attached_to = Some(AttachTarget::Object(hero));
+        st.objects.get_mut(&hero).unwrap().attachments.push(ordeal);
+        st.layers_dirty.mark_full();
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(hero, AttackTarget::Player(P1))])
+        .expect("ataca");
+    resolve_triagem(&mut runner);
+    assert_eq!(p1p1(&runner, hero), 3);
+    assert_eq!(runner.state().objects[&ordeal].zone, Zone::Graveyard);
+}
