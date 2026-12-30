@@ -8302,3 +8302,35 @@ fn counter_threshold_gate_follows_the_counter_recipient() {
         ObjectScope::Source
     );
 }
+
+/// CR 608.2c + CR 108.3: "that player's graveyard" after a card taken from an
+/// opponent's graveyard is the card owner's graveyard; after a player target
+/// it stays that player's (Go Blank).
+#[test]
+fn that_players_graveyard_after_a_graveyard_card_is_its_owners() {
+    let exile_target = |text: &str, name: &str| {
+        let parsed = parse(text, name, &[], &["Sorcery"], &[]);
+        let mut node = parsed.abilities[0].sub_ability.as_deref();
+        while let Some(link) = node {
+            if let Effect::ChangeZoneAll { target, .. } = &*link.effect {
+                return target.clone();
+            }
+            node = link.sub_ability.as_deref();
+        }
+        panic!("{name}: no mass exile in {:?}", parsed.abilities[0]);
+    };
+    assert_eq!(
+        exile_target(
+            "Put target creature card from an opponent's graveyard onto the battlefield tapped under your control, then exile that player's graveyard.",
+            "Nurgle's Conscription",
+        ),
+        TargetFilter::ParentTargetOwner
+    );
+    assert_eq!(
+        exile_target(
+            "Target player discards two cards. Then exile that player's graveyard.",
+            "Go Blank",
+        ),
+        TargetFilter::ParentTarget
+    );
+}

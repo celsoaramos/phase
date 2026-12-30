@@ -46404,3 +46404,33 @@ fn ordeal_of_nylea_sacrifices_at_three_counters_on_the_creature() {
     assert_eq!(p1p1(&runner, hero), 3);
     assert_eq!(runner.state().objects[&ordeal].zone, Zone::Graveyard);
 }
+
+const T_NURGLE: &str = "Put target creature card from an opponent's graveyard onto the battlefield tapped under your control, then exile that player's graveyard.";
+
+/// CR 400.7: after taking the creature, "that player's graveyard" is the
+/// creature card's owner's graveyard.
+#[test]
+fn nurgles_conscription_exiles_the_card_owners_graveyard() {
+    let mut s = GameScenario::new_n_player(3, 50);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Nurgle's Conscription", true)
+        .with_mana_cost(free())
+        .from_oracle_text(T_NURGLE)
+        .id();
+    let dead = s.add_creature_to_graveyard(P1, "Dead Giant", 5, 5).id();
+    let other = s.add_land_to_graveyard(P1, "Old Land").id();
+    let elsewhere = s.add_land_to_graveyard(P2, "Far Land").id();
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(spell).target_object(dead).commit();
+    }
+    resolve_triagem(&mut runner);
+    let obj = &runner.state().objects[&dead];
+    assert_eq!(
+        (obj.zone, obj.controller, obj.tapped),
+        (Zone::Battlefield, P0, true)
+    );
+    assert_eq!(runner.state().objects[&other].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&elsewhere].zone, Zone::Graveyard);
+}

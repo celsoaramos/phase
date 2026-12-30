@@ -4948,6 +4948,40 @@ fn operand_dropped_player_possessive_source(rest_lower: &str, target: &TargetFil
     names_anaphoric_zone && !binds_a_player(target)
 }
 
+/// CR 608.2c + CR 108.3: "Put target creature card from an opponent's
+/// graveyard onto the battlefield …, then exile that player's graveyard"
+/// (Nurgle's Conscription). When the chain declared no player and its one
+/// declared target is a card named by its owner's zone, "that player" is that
+/// card's owner, who keeps owning it wherever it went. Any other shape keeps
+/// the parsed referent (Go Blank's "that player" is its player target).
+fn that_player_zone_of_declared_card_owner(
+    zone_lower: &str,
+    target: TargetFilter,
+    ctx: &ParseContext,
+) -> TargetFilter {
+    let names_that_player = tag::<_, _, OracleError<'_>>("that player's ")
+        .parse(zone_lower)
+        .is_ok();
+    let declared_owned_card = matches!(
+        &ctx.chain_declared_object_target,
+        Some(TargetFilter::Typed(typed))
+            if typed
+                .properties
+                .iter()
+                .any(|prop| matches!(prop, FilterProp::Owned { .. }))
+    );
+    if names_that_player
+        && matches!(target, TargetFilter::ParentTarget)
+        && ctx.declared_player_scope.is_none()
+        && !ctx.chain_prior_targeted_player
+        && declared_owned_card
+    {
+        TargetFilter::ParentTargetOwner
+    } else {
+        target
+    }
+}
+
 /// CR 400.12 + CR 115.1 + CR 115.6: strip the "up to <N> " infix between
 /// "from " and a targeted owner possessive — "all cards from up to one
 /// target opponent's graveyard" (Into the Earthen Maw leg 3; the only corpus
@@ -17322,6 +17356,7 @@ pub(super) fn parse_exile_ast(
         }
         #[cfg(debug_assertions)]
         assert_no_compound_remainder(_rem, text);
+        let target = that_player_zone_of_declared_card_owner(zone_lower, target, ctx);
         let origin = super::infer_origin_zone(zone_lower).or(head_zone);
         let (origin, target) = super::compose_exile_graveyard_origin_and_target(
             origin,
