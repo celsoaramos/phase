@@ -6654,6 +6654,20 @@ fn parse_hand_reveal_target_and_card_filter(
             ),
             tag::<_, _, OracleError<'_>>("any number of "),
         ),
+        // CR 608.2d: "up to <N> [type] cards from your hand" (Vault 21: House
+        // Gambit) — the bounded form of "any number": zero through N matching
+        // cards, and only the chosen ones are revealed.
+        map(
+            delimited(tag("up to "), nom_primitives::parse_number, tag(" ")),
+            |count| {
+                (
+                    ObjectSelectionCardinality::UpTo { count },
+                    " cards",
+                    " cards in ",
+                    " cards from ",
+                )
+            },
+        ),
         value(
             (
                 ObjectSelectionCardinality::SINGLE,
@@ -23422,6 +23436,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 ),
                 // The removal leads ("each of N", "any number of") never yield
                 // a one-per-quality selection; it would carry no fixed count.
+                ObjectSelectionCardinality::UpTo { count } => (0, Some(count), None),
                 ObjectSelectionCardinality::AnyNumber
                 | ObjectSelectionCardinality::AtRandom { .. }
                 | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None, None),
@@ -23922,6 +23937,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
         )) => {
             let (min, max) = match selection {
                 ObjectSelectionCardinality::Exactly { count } => (count, Some(count)),
+                ObjectSelectionCardinality::UpTo { count } => (0, Some(count)),
                 ObjectSelectionCardinality::AnyNumber
                 | ObjectSelectionCardinality::AtRandom { .. }
                 | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None),

@@ -349,6 +349,13 @@ pub enum ObjectSelectionCardinality {
     /// CR 107.1c: "any number" — the player may choose any positive number of
     /// the eligible objects, or zero.
     AnyNumber,
+    /// CR 608.2d: "up to <count>" — the player chooses as many of the eligible
+    /// objects as they like, from zero to `count` ("Reveal up to five nonland
+    /// cards from your hand", Vault 21: House Gambit). The bounded form of
+    /// [`Self::AnyNumber`].
+    UpTo {
+        count: u32,
+    },
     /// "<count> of them chosen at random" (Chaos Defiler): the game picks
     /// `count` eligible objects uniformly at random; no player chooses
     /// (analogous to CR 701.9b's random discard).
@@ -383,6 +390,24 @@ impl ObjectSelectionCardinality {
         *self == Self::SINGLE
     }
 
+    /// CR 107.1c + CR 608.2d: whether zero is a legal selection and any smaller
+    /// selection is too — "any number" and "up to N". These are the selections
+    /// the reveal itself is made of (only the chosen cards are revealed).
+    pub fn is_open_ended(&self) -> bool {
+        matches!(self, Self::AnyNumber | Self::UpTo { .. })
+    }
+
+    /// CR 608.2d: the most objects this selection may take, if it is bounded
+    /// by its own count ("up to N"; an exact or random count).
+    pub fn max_count(&self) -> Option<u32> {
+        match self {
+            Self::Exactly { count } | Self::UpTo { count } | Self::AtRandom { count } => {
+                Some(*count)
+            }
+            Self::AnyNumber | Self::OnePerDistinct { .. } => None,
+        }
+    }
+
     /// CR 608.2d: whether a submitted selection of `chosen` objects satisfies
     /// this cardinality.
     pub fn admits(&self, chosen: usize) -> bool {
@@ -391,6 +416,7 @@ impl ObjectSelectionCardinality {
                 usize::try_from(*count).is_ok_and(|count| chosen == count)
             }
             Self::AnyNumber => true,
+            Self::UpTo { count } => usize::try_from(*count).is_ok_and(|count| chosen <= count),
             // The count depends on the objects' qualities, which the
             // resolver publishes as the prompt's exact range.
             Self::OnePerDistinct { .. } => true,
@@ -408,6 +434,7 @@ impl ObjectSelectionCardinality {
                 usize::try_from(*count).is_ok_and(|count| 0 < count && count < eligible)
             }
             Self::AnyNumber => eligible >= 1,
+            Self::UpTo { count } => eligible >= 1 && *count >= 1,
             // The game picks: no player has a selection to make.
             Self::AtRandom { .. } => false,
             // Two objects either share the quality (two answers: either one)
@@ -424,7 +451,10 @@ impl ObjectSelectionCardinality {
             Self::Exactly { count } => {
                 eligible > 0 && usize::try_from(*count).is_ok_and(|count| count == eligible)
             }
-            Self::AnyNumber | Self::AtRandom { .. } | Self::OnePerDistinct { .. } => false,
+            Self::AnyNumber
+            | Self::UpTo { .. }
+            | Self::AtRandom { .. }
+            | Self::OnePerDistinct { .. } => false,
         }
     }
 }
@@ -32523,7 +32553,7 @@ pub fn effect_parks_reveal_card_choice(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::RevealHand { card_filter, choice_optional, cardinality, .. }
-            if *cardinality == ObjectSelectionCardinality::AnyNumber
+            if cardinality.is_open_ended()
                 || reveal_hand_parks_card_choice(card_filter, *choice_optional)
     )
 }

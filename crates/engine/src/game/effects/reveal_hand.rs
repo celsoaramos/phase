@@ -163,7 +163,7 @@ pub fn resolve(
     // choice, and the chosen cards become the tracked set ("for each card
     // revealed this way"). Revealing is the hand owner's action, so the hand
     // owner chooses.
-    if cardinality == ObjectSelectionCardinality::AnyNumber {
+    if cardinality.is_open_ended() {
         // CR 400.2: hand size is public, eligibility is not — so the prompt
         // exists for every non-empty hand, even when no card matches (the
         // empty selection is then the only legal answer). Only an empty hand
@@ -562,8 +562,7 @@ pub(crate) fn optional_reveal_from_hand_is_infeasible(
     else {
         return false;
     };
-    if matches!(card_filter, TargetFilter::Any | TargetFilter::None)
-        || *cardinality == ObjectSelectionCardinality::AnyNumber
+    if matches!(card_filter, TargetFilter::Any | TargetFilter::None) || cardinality.is_open_ended()
     {
         return false;
     }
@@ -603,7 +602,8 @@ fn achievable_cardinality(
         ObjectSelectionCardinality::Exactly { count } => ObjectSelectionCardinality::Exactly {
             count: count.min(u32::try_from(available).unwrap_or(u32::MAX)),
         },
-        ObjectSelectionCardinality::AnyNumber => ObjectSelectionCardinality::AnyNumber,
+        open
+        @ (ObjectSelectionCardinality::AnyNumber | ObjectSelectionCardinality::UpTo { .. }) => open,
         ObjectSelectionCardinality::AtRandom { count } => ObjectSelectionCardinality::AtRandom {
             count: count.min(u32::try_from(available).unwrap_or(u32::MAX)),
         },

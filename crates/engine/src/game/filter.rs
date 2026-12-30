@@ -16684,9 +16684,19 @@ fn source_context_from_spell_filter(context: SpellFilterContext<'_>) -> SourceCo
 /// `layers.rs` (game must not reach across modules for a private predicate,
 /// and `layers.rs` is out of bounds for this change).
 fn typed_reference_names_zone(tf: &TypedFilter) -> bool {
-    tf.properties
-        .iter()
-        .any(|p| matches!(p, FilterProp::InZone { .. } | FilterProp::InAnyZone { .. }))
+    // CR 608.2c: membership in the chain's tracked set ("another card revealed
+    // this way", Vault 21: House Gambit) names its population directly — the
+    // members are wherever the earlier instruction left them (a hand reveal
+    // leaves them in the hand), so the CR 109.2 battlefield default does not
+    // apply.
+    tf.properties.iter().any(|p| {
+        matches!(
+            p,
+            FilterProp::InZone { .. }
+                | FilterProp::InAnyZone { .. }
+                | FilterProp::InTrackedSet { .. }
+        )
+    })
 }
 
 /// CR 109.2 + CR 109.2a/b: decide whether `reference_obj` is admitted as the

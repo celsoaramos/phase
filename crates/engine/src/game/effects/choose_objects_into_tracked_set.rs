@@ -126,6 +126,11 @@ pub fn resolve(
         Some(ObjectSelectionCardinality::AnyNumber) => {
             (0, Some(u32::try_from(eligible.len()).unwrap_or(u32::MAX)))
         }
+        // CR 608.2d: "up to N" — zero through N of the eligible objects.
+        Some(ObjectSelectionCardinality::UpTo { count }) => (
+            0,
+            Some(count.min(u32::try_from(eligible.len()).unwrap_or(u32::MAX))),
+        ),
         // Handled above, before any prompt.
         Some(ObjectSelectionCardinality::AtRandom { .. }) => {
             unreachable!("a random pick never prompts")
@@ -167,6 +172,7 @@ pub fn resolve(
         Some(
             ObjectSelectionCardinality::Exactly { .. }
             | ObjectSelectionCardinality::AnyNumber
+            | ObjectSelectionCardinality::UpTo { .. }
             | ObjectSelectionCardinality::AtRandom { .. },
         )
         | None => constraint,

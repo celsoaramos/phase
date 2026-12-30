@@ -1575,11 +1575,21 @@ pub fn candidate_actions_broad_with_probe(
                 | ObjectSelectionCardinality::OnePerDistinct { .. } => {
                     select_cards_variants(*player, cards, None)
                 }
+                // CR 608.2d: "up to N" admits only the subsets no larger than N.
+                ObjectSelectionCardinality::UpTo { count } => {
+                    select_cards_variants(*player, cards, None)
+                        .into_iter()
+                        .filter(|variant| {
+                            matches!(&variant.action, GameAction::SelectCards { cards }
+                                if cards.len() <= *count as usize)
+                        })
+                        .collect()
+                }
             };
             // CR 701.20a: an optional reveal (e.g., reveal-lands) additionally
             // permits an empty selection to signal "I decline to reveal" — the
             // source's decline branch fires.
-            if *optional && !matches!(cardinality, ObjectSelectionCardinality::AnyNumber) {
+            if *optional && !cardinality.is_open_ended() {
                 variants.push(candidate(
                     GameAction::SelectCards { cards: vec![] },
                     TacticalClass::Selection,

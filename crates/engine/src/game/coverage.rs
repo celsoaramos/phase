@@ -4526,8 +4526,14 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             if selection.is_random() {
                 d.push(("selection".into(), "random".into()));
             }
-            if *cardinality == ObjectSelectionCardinality::AnyNumber {
-                d.push(("cardinality".into(), "any number".into()));
+            match cardinality {
+                ObjectSelectionCardinality::AnyNumber => {
+                    d.push(("cardinality".into(), "any number".into()));
+                }
+                ObjectSelectionCardinality::UpTo { count } => {
+                    d.push(("cardinality".into(), format!("up to {count}")));
+                }
+                _ => {}
             }
         }
         Effect::RevealFromHand { filter, on_decline } => {
@@ -4951,6 +4957,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
                 Some(ObjectSelectionCardinality::AnyNumber) => {
                     d.push(("cardinality".into(), "any number".to_string()));
+                }
+                Some(ObjectSelectionCardinality::UpTo { count }) => {
+                    d.push(("cardinality".into(), format!("up to {count}")));
                 }
                 Some(ObjectSelectionCardinality::AtRandom { count }) => {
                     d.push(("cardinality".into(), format!("{count} at random")));

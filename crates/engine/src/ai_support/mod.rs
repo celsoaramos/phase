@@ -928,6 +928,7 @@ fn cheap_reject_candidate(state: &GameState, action: &GameAction) -> bool {
                         Some(*count as usize)
                     }
                     crate::types::ability::ObjectSelectionCardinality::AnyNumber
+                    | crate::types::ability::ObjectSelectionCardinality::UpTo { .. }
                     | crate::types::ability::ObjectSelectionCardinality::OnePerDistinct {
                         ..
                     } => None,

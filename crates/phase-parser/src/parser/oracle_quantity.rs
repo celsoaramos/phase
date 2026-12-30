@@ -3502,6 +3502,59 @@ fn parse_those_cards_still_exiled(input: &str) -> OracleResult<'_, QuantityRef> 
     ))
 }
 
+/// CR 608.2c + CR 202.3: "of those cards that has/have the same <quality> as
+/// another card <verb> this way" (Vault 21: House Gambit — "For each of those
+/// cards that has the same mana value as another card revealed this way") —
+/// the members of the published set that share the quality with a DIFFERENT
+/// member. The reference is the same set; "another" excludes the compared card
+/// itself, so a lone card of its mana value does not count.
+fn parse_those_cards_sharing_quality_with_another(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = preceded(
+        tag::<_, _, OracleError<'_>>("of "),
+        nom_quantity::parse_bare_card_set_anaphor,
+    )
+    .parse(input)?;
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>(" that "),
+        alt((tag("has "), tag("have "))),
+        tag("the same "),
+    )
+        .parse(rest)?;
+    let (rest, quality) = crate::parser::oracle_target::parse_shared_quality(rest)?;
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>(" as another card "),
+        alt((
+            tag("revealed"),
+            tag("exiled"),
+            tag("milled"),
+            tag("discarded"),
+            tag("chosen"),
+        )),
+        tag(" this way"),
+    )
+        .parse(rest)?;
+    let reference = TargetFilter::Typed(TypedFilter::card().properties(vec![
+        FilterProp::InTrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        },
+        FilterProp::Another,
+    ]));
+    Ok((
+        rest,
+        QuantityRef::FilteredTrackedSetSize {
+            filter: Box::new(TargetFilter::Typed(TypedFilter::card().properties(vec![
+                FilterProp::SharesQuality {
+                    quality,
+                    reference: Some(Box::new(reference)),
+                    relation: crate::types::ability::SharedQualityRelation::Shares,
+                },
+            ]))),
+            caused_by: None,
+            destination: None,
+        },
+    ))
+}
+
 fn parse_filtered_destroyed_this_way(lower: &str) -> Option<QuantityRef> {
     match parse_destroyed_or_sacrificed_this_way_filter(lower)? {
         (Some(filter), cause) if filter_is_nontrivial_for_tracked_set(&filter) => {
@@ -4780,6 +4833,12 @@ fn parse_for_each_clause_with_they_controller(
     }
 
     if let Ok((_, qty)) = all_consuming(parse_those_cards_still_exiled).parse(lower.as_str()) {
+        return Some(qty);
+    }
+
+    if let Ok((_, qty)) =
+        all_consuming(parse_those_cards_sharing_quality_with_another).parse(lower.as_str())
+    {
         return Some(qty);
     }
 
@@ -10534,6 +10593,45 @@ mod tests {
                     metric: crate::types::ability::CastManaSpentMetric::Total
                 }
             })
+        );
+    }
+
+    /// CR 608.2c + CR 202.3: "for each of those cards that has the same mana
+    /// value as another card revealed this way" (Vault 21: House Gambit) counts
+    /// the published set's members sharing the quality with another member.
+    #[test]
+    fn for_each_of_those_cards_sharing_quality_with_another() {
+        let shared = |quality| {
+            Some(QuantityRef::FilteredTrackedSetSize {
+                filter: Box::new(TargetFilter::Typed(TypedFilter::card().properties(vec![
+                    FilterProp::SharesQuality {
+                        quality,
+                        reference: Some(Box::new(TargetFilter::Typed(
+                            TypedFilter::card().properties(vec![
+                                FilterProp::InTrackedSet {
+                                    id: crate::types::identifiers::TrackedSetId(0),
+                                },
+                                FilterProp::Another,
+                            ]),
+                        ))),
+                        relation: crate::types::ability::SharedQualityRelation::Shares,
+                    },
+                ]))),
+                caused_by: None,
+                destination: None,
+            })
+        };
+        assert_eq!(
+            parse_for_each_clause(
+                "of those cards that has the same mana value as another card revealed this way"
+            ),
+            shared(crate::types::ability::SharedQuality::ManaValue)
+        );
+        assert_eq!(
+            parse_for_each_clause(
+                "of those cards that have the same name as another card exiled this way"
+            ),
+            shared(crate::types::ability::SharedQuality::Name)
         );
     }
 

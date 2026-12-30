@@ -524,3 +524,136 @@ fn zimones_hypothesis_odd_without_a_counter_keeps_the_even_creatures() {
         assert_eq!(h.runner.state().objects[&id].zone, Zone::Battlefield);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Vault 21: House Gambit
+// ---------------------------------------------------------------------------
+
+const VAULT_21: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\n\
+I, II — Discard a card, then draw a card.\n\
+III — Reveal up to five nonland cards from your hand. For each of those cards that has the same mana value as another card revealed this way, create a Treasure token.";
+
+/// Plays Vault 21's chapter III: the Saga sits at two lore counters during
+/// P0's draw step; the precombat main's lore counter (CR 714.3c) triggers
+/// chapter III, and `pick` chooses which of the offered cards to reveal.
+/// Returns the offered cards, the hand cards by name and P0's Treasures.
+fn play_vault_21_chapter_three(
+    pick: &[&str],
+) -> (Vec<ObjectId>, HashMap<&'static str, ObjectId>, usize) {
+    use engine::types::counter::CounterType;
+
+    let mut sc = GameScenario::new_n_player(3, 61);
+    sc.at_phase(Phase::PreCombatMain);
+    let saga = sc
+        .add_enchantment_from_oracle(P0, "Vault 21: House Gambit", VAULT_21)
+        .with_subtypes(vec!["Saga"])
+        // CR 714.2: the chapter abilities are read with the Saga subtype in place.
+        .from_oracle_text(VAULT_21)
+        .id();
+    sc.with_counter(saga, CounterType::Lore, 2);
+    let mut hand = HashMap::new();
+    for (name, mana_value) in [
+        ("Dois A", 2),
+        ("Dois B", 2),
+        ("Tres A", 3),
+        ("Tres B", 3),
+        ("Cinco", 5),
+        ("Seis", 6),
+    ] {
+        let id = sc
+            .add_spell_to_hand_from_oracle(P0, name, false, "Draw a card.")
+            .with_mana_cost(ManaCost::generic(mana_value))
+            .id();
+        hand.insert(name, id);
+    }
+    let forest = sc.add_land_to_hand(P0, "Forest").id();
+    hand.insert("Forest", forest);
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P0;
+        state.phase = Phase::Draw;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+
+    let chosen: Vec<ObjectId> = pick.iter().map(|name| hand[name]).collect();
+    let mut offered = Vec::new();
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::RevealChoice { player, cards, .. } => {
+                assert_eq!(player, P0);
+                offered = cards.clone();
+                // CR 608.2d: six cards are more than "up to five".
+                assert!(
+                    runner
+                        .act(GameAction::SelectCards {
+                            cards: cards.clone()
+                        })
+                        .is_err(),
+                    "revealing six cards must be refused"
+                );
+                act(
+                    &mut runner,
+                    GameAction::SelectCards {
+                        cards: chosen.clone(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. }
+                if runner.state().stack.is_empty() && !offered.is_empty() =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert!(
+        !offered.is_empty(),
+        "chapter III never asked for the reveal"
+    );
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&saga].zone,
+        Zone::Graveyard,
+        "sacrificed after III"
+    );
+    for id in hand.values() {
+        assert_eq!(
+            state.objects[id].zone,
+            Zone::Hand,
+            "revealing keeps the cards in hand"
+        );
+    }
+    let treasures = state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &state.objects[id];
+            obj.name == "Treasure" && obj.controller == P0
+        })
+        .count();
+    (offered, hand, treasures)
+}
+
+/// CR 608.2d + CR 202.3: Vault 21 III — of the five revealed cards, the two of
+/// mana value 2 and the two of mana value 3 each share a mana value with
+/// another revealed card; the lone 5 does not. Four Treasures. The land is not
+/// offered.
+#[test]
+fn vault_21_makes_a_treasure_per_revealed_card_sharing_a_mana_value() {
+    let (offered, hand, treasures) =
+        play_vault_21_chapter_three(&["Dois A", "Dois B", "Tres A", "Tres B", "Cinco"]);
+    assert_eq!(offered.len(), 6, "the six nonland cards are offered");
+    assert!(!offered.contains(&hand["Forest"]), "a land is not offered");
+    assert_eq!(treasures, 4);
+}
+
+/// Control: revealed cards with pairwise different mana values make nothing,
+/// and an unrevealed card of a matching mana value does not count.
+#[test]
+fn vault_21_makes_nothing_when_no_revealed_mana_values_match() {
+    let (_, _, treasures) = play_vault_21_chapter_three(&["Dois A", "Tres A", "Cinco"]);
+    assert_eq!(treasures, 0);
+}

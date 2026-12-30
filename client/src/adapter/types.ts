@@ -1992,7 +1992,10 @@ export type SharedQualityRelation = "Shares" | "DoesNotShare";
 
 // Mirrors Rust `ObjectSelectionCardinality` (CR 608.2d resolution-time choice
 // cardinality). Omitted on the wire when it is the single-card default.
-export type ObjectSelectionCardinality = "AnyNumber" | { Exactly: { count: number } };
+export type ObjectSelectionCardinality =
+  | "AnyNumber"
+  | { Exactly: { count: number } }
+  | { UpTo: { count: number } };
 
 export type SearchSelectionConstraint =
   | { type: "None" }

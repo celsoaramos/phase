@@ -7461,7 +7461,7 @@ pub(super) fn handle_resolution_choice(
             // the selection is the reveal. Any subset (including none) is legal;
             // the chosen cards are revealed and become the tracked set the
             // continuation counts ("for each card revealed this way").
-            if cardinality == crate::types::ability::ObjectSelectionCardinality::AnyNumber {
+            if cardinality.is_open_ended() {
                 effects::reveal_hand::validate_reveal_selection(&cards, cardinality, &chosen)?;
                 if effects::record_player_scope_reveal(state, player, chosen.clone(), events)
                     .is_none()
