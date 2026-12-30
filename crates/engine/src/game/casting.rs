@@ -5,12 +5,13 @@ use crate::types::ability::{
     ActivationManaPaymentRestriction, AdditionalCost, AttachmentReferent, BoardWideCostModifier,
     CardPlayMode, CardSelectionMode, CardTypeSetSource, CastCostModifier, CastTimingPermission,
     CastingPermission, ChoiceType, CombatRelationSubject, ContinuousModification, ControllerRef,
-    CostMoveOutcome, CostObjectCount, CostPaidObjectSnapshot, CostReduction, CounterCostSelection,
-    Duration, Effect, EffectKind, FilterProp, GameRestriction, ModalSelectionCondition,
-    NameStickerSet, ObjectScope, ParsedCondition, PlayFromExileProvenance, PlayPermissionStart,
-    PlayerFilter, PlayerScope, ProhibitedActivity, QuantityExpr, QuantityRef, ResolvedAbility,
-    RestrictionPlayerScope, SacrificeCost, SacrificeRequirement, StaticCondition, StaticDefinition,
-    SubAbilityLink, TapCreaturesRequirement, TargetFilter, TargetRef, TypeFilter, TypedFilter,
+    CostMoveOutcome, CostObjectCount, CostPaidObjectSnapshot, CostReduction, CountScope,
+    CounterCostSelection, Duration, Effect, EffectKind, FilterProp, GameRestriction,
+    ModalSelectionCondition, NameStickerSet, ObjectScope, ParsedCondition, PlayFromExileProvenance,
+    PlayPermissionStart, PlayerFilter, PlayerRelation, PlayerScope, ProhibitedActivity,
+    QuantityExpr, QuantityRef, ResolvedAbility, RestrictionPlayerScope, SacrificeCost,
+    SacrificeRequirement, StaticCondition, StaticDefinition, SubAbilityLink,
+    TapCreaturesRequirement, TargetFilter, TargetRef, TypeFilter, TypedFilter,
 };
 use crate::types::actions::{AlternativeCastDecision, GameAction};
 use crate::types::card::LayoutKind;
@@ -36763,6 +36764,24 @@ fn quantity_expr_is_board_state_relative(expr: &QuantityExpr) -> bool {
     }
 }
 
+/// "An opponent", "you", "a player": a player set fixed by the controller alone, with no
+/// chosen target or event to bind.
+fn names_players_by_controller(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Player | TargetFilter::Controller => true,
+        TargetFilter::Typed(typed) => {
+            typed.type_filters.is_empty()
+                && typed.properties.is_empty()
+                && matches!(
+                    typed.controller,
+                    Some(ControllerRef::You | ControllerRef::Opponent)
+                )
+        }
+        TargetFilter::And { filters } => filters.iter().all(names_players_by_controller),
+        _ => false,
+    }
+}
+
 fn quantity_ref_is_board_state_relative(qty: &QuantityRef) -> bool {
     // Keep the existing sibling-ref admission rule; StartingLifeTotal has its
     // own player-axis check below because its quantity resolver cannot read
@@ -36823,6 +36842,39 @@ fn quantity_ref_is_board_state_relative(qty: &QuantityRef) -> bool {
         | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ObjectKeywordKindCount { scope, .. } => {
             matches!(scope, ObjectScope::Source)
+        }
+        // The hideaway lands' own look-backs: "if an opponent was dealt 7 or more damage
+        // this turn" (Spinerock Knoll), "if you attacked with three or more creatures this
+        // turn" (Windbrisk Heights), "if each player has no cards in hand" (Howltooth
+        // Hollow), "if a library has twenty or fewer cards in it" (Shelldock Isle).
+        QuantityRef::DamageDealtThisTurn { source, target, .. } => {
+            matches!(source.as_ref(), TargetFilter::Any | TargetFilter::SelfRef)
+                && names_players_by_controller(target)
+        }
+        QuantityRef::AttackedThisTurn {
+            scope: CountScope::Controller,
+            filter,
+        } => !filter.as_ref().is_some_and(filter_references_target_player),
+        QuantityRef::PlayerCount {
+            filter:
+                PlayerFilter::PlayerAttribute {
+                    relation:
+                        PlayerRelation::All | PlayerRelation::Opponent | PlayerRelation::Controller,
+                    attr,
+                    value,
+                    ..
+                },
+        } => {
+            matches!(
+                attr.as_ref(),
+                QuantityRef::HandSize { .. }
+                    | QuantityRef::LifeTotal { .. }
+                    | QuantityRef::ZoneCardCount {
+                        filter: None,
+                        scope: CountScope::Controller,
+                        ..
+                    }
+            ) && quantity_expr_is_board_state_relative(value)
         }
         // Conservative default: any ref not positively known to be
         // board/controller-relative (Variable/X, target-relative scopes,

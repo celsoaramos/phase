@@ -125,6 +125,7 @@ mod mf_flags_1229;
 mod mf_flags_1229b;
 mod mf_flags_1229d;
 mod mf_flags_1230;
+mod mf_flags_1230b;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -312,7 +313,11 @@ pub(crate) fn gate_prepared_candidates(
                     cast_facts: None,
                     search_depth: crate::policies::context::SearchDepth::Root,
                 };
-                if declining_strands_linked_exile_mana(&policy_ctx) {
+                // 30/12/2026 (flag 9d79208d): Mana Vault left tapped into Sanguine Bond +
+                // Exquisite Blood.
+                if declining_strands_linked_exile_mana(&policy_ctx)
+                    || mf_flags_1230b::declining_leaves_lethal_tapped_damage(&policy_ctx)
+                {
                     GateDecision::Reject
                 } else {
                     assess_candidate(&policy_ctx)
@@ -678,6 +683,8 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         // 66fdb20f: Goblin Bombardment fed the only creature for 1 damage.
         .or_else(|| mf_flags_1230::assess_counter_removal_for_nothing(ctx))
         .or_else(|| mf_flags_1230::assess_last_body_for_a_ping(ctx))
+        // 30/12/2026 (flag 1fe895a9): Spinerock Knoll with no damage dealt.
+        .or_else(|| mf_flags_1230b::assess_payoff_condition_unmet(ctx))
     {
         return decision;
     }
