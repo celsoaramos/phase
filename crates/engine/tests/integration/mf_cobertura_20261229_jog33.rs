@@ -2395,6 +2395,75 @@ fn the_master_transcendent_reanimates_a_milled_creature_as_a_green_mutant() {
 }
 
 // ---------------------------------------------------------------------------
+// Experimental Augury
+// ---------------------------------------------------------------------------
+
+const EXPERIMENTAL_AUGURY: &str = "Look at the top three cards of your library. Put one of them into your hand and the rest on the bottom of your library in any order. Proliferate. (Choose any number of permanents and/or players, then give each another counter of each kind already there.)";
+
+/// CR 701.34a + CR 701.20a: one of three goes to the hand, two to the bottom;
+/// proliferate adds a counter to the chosen permanent and player only (P2's
+/// poison is left alone).
+#[test]
+fn experimental_augury_keeps_one_of_three_and_proliferates_the_chosen() {
+    use engine::types::counter::CounterType;
+    let mut sc = GameScenario::new_n_player(3, 681);
+    sc.at_phase(Phase::PreCombatMain);
+    let fourth = sc.add_land_to_library_top(P0, "Quarta").id();
+    let top: Vec<ObjectId> = ["A", "B", "C"]
+        .iter()
+        .map(|name| sc.add_land_to_library_top(P0, name).id())
+        .collect();
+    let mine = sc.add_creature(P0, "Com Marcador", 2, 2).id();
+    sc.with_counter(mine, CounterType::Plus1Plus1, 1);
+    let theirs = sc.add_creature(P1, "Marcado de P1", 2, 2).id();
+    sc.with_counter(theirs, CounterType::Plus1Plus1, 1);
+    let augury = sc
+        .add_spell_to_hand_from_oracle(P0, "Experimental Augury", true, EXPERIMENTAL_AUGURY)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().players[2].poison_counters = 1;
+    runner.state_mut().players[1].poison_counters = 1;
+    cast(&mut runner, augury, Vec::new());
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::DigChoice { .. } => Some(GameAction::SelectCards {
+                cards: vec![top[0]],
+            }),
+            WaitingFor::DigBottomOrder { cards, .. } => Some(GameAction::SelectCards {
+                cards: cards.clone(),
+            }),
+            WaitingFor::ProliferateChoice { .. } => Some(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(mine), TargetRef::Player(P1)],
+            }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&top[0]].zone, Zone::Hand);
+    assert_eq!(state.players[0].library.front(), Some(&fourth));
+    assert_eq!(
+        state.objects[&mine]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(2)
+    );
+    assert_eq!(
+        state.objects[&theirs]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(1)
+    );
+    assert_eq!(state.players[1].poison_counters, 2);
+    assert_eq!(state.players[2].poison_counters, 1);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
