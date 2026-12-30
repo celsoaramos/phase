@@ -2810,6 +2810,61 @@ fn sunforger_unattaches_and_casts_a_cheap_red_or_white_instant_free() {
 }
 
 // ---------------------------------------------------------------------------
+// Felix Five-Boots
+// ---------------------------------------------------------------------------
+
+const FELIX_FIVE_BOOTS: &str = "Menace, ward {2}\n\
+If a creature you control dealing combat damage to a player causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.";
+
+/// Attacks P1 with a creature whose own trigger gains 1 life on combat damage
+/// to a player; P2 has a permanent that gains 1 life whenever any creature
+/// deals combat damage to a player. Returns (P0 life, P2 life).
+fn felix_combat_lives(with_felix: bool, seed: u64) -> (i32, i32) {
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    if with_felix {
+        sc.add_creature_from_oracle(P0, "Felix Five-Boots", 5, 4, FELIX_FIVE_BOOTS)
+            .as_legendary();
+    }
+    let striker = sc
+        .add_creature_from_oracle(
+            P0,
+            "Golpeador",
+            2,
+            2,
+            "Whenever this creature deals combat damage to a player, you gain 1 life.",
+        )
+        .id();
+    sc.add_enchantment_from_oracle(
+        P2,
+        "Vigia de P2",
+        "Whenever a creature deals combat damage to a player, you gain 1 life.",
+    );
+    let mut runner = sc.build();
+    drive(
+        &mut runner,
+        &[(striker, AttackTarget::Player(P1))],
+        no_prompts,
+        |state| state.phase == Phase::PostCombatMain && stack_empty(state),
+    );
+    let state = runner.state();
+    assert_eq!(state.players[1].life, 18, "the striker hits P1");
+    (state.players[0].life, state.players[2].life)
+}
+
+/// CR 603.2d + CR 510.2: with Felix, the striker's own trigger (a permanent
+/// P0 controls) triggers twice; P2's permanent still triggers once.
+#[test]
+fn felix_five_boots_doubles_only_its_controllers_combat_damage_triggers() {
+    assert_eq!(
+        felix_combat_lives(false, 731),
+        (21, 21),
+        "control: once each"
+    );
+    assert_eq!(felix_combat_lives(true, 732), (22, 21));
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
