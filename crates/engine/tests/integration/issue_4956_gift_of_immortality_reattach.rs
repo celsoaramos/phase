@@ -2174,12 +2174,16 @@ fn cass_preserves_equipment_reattach_continuation() {
         find_equipment_attach(execute).expect("Equipment Attach in Cass chain");
     match &attachment {
         TargetFilter::Typed(tf) => {
+            // CR 400.7f + CR 603.10a: "attached to it" is the creature that
+            // died (Cass or another), not Cass as the ability's source.
             assert!(
                 tf.properties
                     .contains(&engine::types::ability::FilterProp::AttachedTo {
-                        to: engine::types::ability::AttachmentReferent::Source
+                        to: engine::types::ability::AttachmentReferent::Host {
+                            filter: Box::new(TargetFilter::TriggeringSource),
+                        }
                     }),
-                "Equipment must look back via AttachedToSource LKI, got {tf:?}"
+                "Equipment must look back at the dying creature's attachments, got {tf:?}"
             );
         }
         other => panic!("expected Typed Equipment, got {other:?}"),

@@ -711,3 +711,228 @@ fn good_king_mog_chapter_ii_trigger_ends_with_the_turn() {
     assert_eq!(tokens_named(&table.runner, "Soldier"), 1);
     assert_eq!(tokens_named(&table.runner, "Moogle"), 1);
 }
+
+const CASS: &str = "Vigilance\nWhenever Cass or another creature you control dies, if it was enchanted or equipped, return any number of Aura cards that were attached to it from your graveyard to the battlefield attached to target creature, then attach any number of Equipment that were attached to it to that creature.";
+const HOLY_STRENGTH: &str = "Enchant creature\nEnchanted creature gets +1/+2.";
+
+struct CassTable {
+    runner: GameRunner,
+    cass: ObjectId,
+    bearer: ObjectId,
+    heir: ObjectId,
+    aura: ObjectId,
+    stray: ObjectId,
+    equipment: ObjectId,
+    cass_equipment: ObjectId,
+    murder: ObjectId,
+}
+
+fn add_aura(sc: &mut GameScenario, name: &str) -> ObjectId {
+    sc.add_enchantment_from_oracle(P0, name, HOLY_STRENGTH)
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text(HOLY_STRENGTH)
+        .id()
+}
+
+fn add_equipment(sc: &mut GameScenario, name: &str) -> ObjectId {
+    sc.add_creature(P0, name, 0, 0)
+        .as_artifact()
+        .with_subtypes(vec!["Equipment"])
+        .id()
+}
+
+/// Three players. P0's Cass is equipped; P0's Bearer is enchanted and equipped;
+/// P0's Heir is bare; another Aura card was already in P0's graveyard. P0
+/// holds Murder.
+fn cass_table() -> CassTable {
+    use engine::game::effects::attach::attach_to;
+    use engine::types::card_type::CoreType;
+
+    let mut sc = GameScenario::new_n_player(3, 67);
+    sc.at_phase(Phase::PreCombatMain);
+    let cass = sc
+        .add_creature_from_oracle(P0, "Cass, Hand of Vengeance", 2, 3, CASS)
+        .id();
+    let bearer = sc.add_creature(P0, "Bearer", 2, 2).id();
+    let heir = sc.add_creature(P0, "Heir", 1, 1).id();
+    sc.add_creature(P1, "Rival", 2, 2);
+    let aura = add_aura(&mut sc, "Holy Strength");
+    let stray = add_aura(&mut sc, "Stray Strength");
+    let equipment = add_equipment(&mut sc, "Bonesplitter");
+    let cass_equipment = add_equipment(&mut sc, "Cass's Blade");
+    let murder = sc
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
+        .id();
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        for id in [equipment, cass_equipment] {
+            if let Some(obj) = state.objects.get_mut(&id) {
+                obj.card_types
+                    .core_types
+                    .retain(|t| *t != CoreType::Creature);
+            }
+        }
+        attach_to(state, aura, bearer);
+        attach_to(state, equipment, bearer);
+        attach_to(state, cass_equipment, cass);
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(state, stray, Zone::Graveyard, &mut events);
+    }
+    CassTable {
+        runner,
+        cass,
+        bearer,
+        heir,
+        aura,
+        stray,
+        equipment,
+        cass_equipment,
+        murder,
+    }
+}
+
+/// What the Cass trigger offered: its stack targets, the Aura cards and the
+/// Equipment chosen at resolution.
+#[derive(Default)]
+struct CassOffers {
+    hosts: Vec<ObjectId>,
+    auras: Vec<ObjectId>,
+    equipment: Vec<ObjectId>,
+}
+
+/// Murders `victim`, answers the Cass trigger with `host` and takes every
+/// offered Aura and Equipment when `take` holds (none otherwise).
+fn murder_with_cass(
+    table: &mut CassTable,
+    victim: ObjectId,
+    host: ObjectId,
+    take: bool,
+) -> CassOffers {
+    use engine::types::ability::EffectKind;
+
+    let runner = &mut table.runner;
+    fund(runner, &[ManaType::Black, ManaType::Black]);
+    cast(runner, table.murder, vec![]);
+    let mut offers = CassOffers::default();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return offers,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            WaitingFor::TargetSelection { .. } => act(
+                runner,
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(victim)],
+                },
+            ),
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                assert_eq!(target_slots.len(), 1, "only the host is a target");
+                offers.hosts = target_slots[0]
+                    .legal_targets
+                    .iter()
+                    .filter_map(|t| match t {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                act(
+                    runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(host)],
+                    },
+                );
+            }
+            WaitingFor::EffectZoneChoice {
+                cards, effect_kind, ..
+            } => {
+                match effect_kind {
+                    EffectKind::ChangeZone => offers.auras = cards.clone(),
+                    EffectKind::Attach => offers.equipment = cards.clone(),
+                    other => panic!("unexpected choice {other:?}"),
+                }
+                let pick = if take { cards } else { vec![] };
+                act(runner, GameAction::SelectCards { cards: pick });
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the stack never emptied");
+}
+
+fn attached(runner: &GameRunner, id: ObjectId) -> Option<ObjectId> {
+    match runner.state().objects[&id].attached_to {
+        Some(engine::game::game_object::AttachTarget::Object(host)) => Some(host),
+        _ => None,
+    }
+}
+
+/// CR 400.7f + CR 603.10a: the dead creature's Aura card (in the graveyard by
+/// CR 704.5m) and Equipment (left unattached) are found as they were attached
+/// to it. CR 115.1: "target creature" is announced with the trigger; the Aura
+/// cards and Equipment carry no "target" and are chosen as it resolves
+/// (CR 608.2d). Both end attached to the target.
+#[test]
+fn cass_returns_the_dead_creatures_aura_and_equipment_onto_the_target() {
+    let mut table = cass_table();
+    let (bearer, heir) = (table.bearer, table.heir);
+    let offers = murder_with_cass(&mut table, bearer, heir, true);
+    assert!(
+        !offers.hosts.contains(&bearer),
+        "the dead creature is no host"
+    );
+    assert!(offers.hosts.contains(&heir));
+    assert_eq!(
+        offers.auras,
+        vec![table.aura],
+        "only the Aura that was on it"
+    );
+    assert_eq!(
+        offers.equipment,
+        vec![table.equipment],
+        "only the Equipment that was on it, not Cass's own"
+    );
+    let runner = &table.runner;
+    assert_eq!(zone(runner, table.aura), Zone::Battlefield);
+    assert_eq!(attached(runner, table.aura), Some(heir));
+    assert_eq!(attached(runner, table.equipment), Some(heir));
+    assert_eq!(attached(runner, table.cass_equipment), Some(table.cass));
+    assert_eq!(zone(runner, table.stray), Zone::Graveyard);
+}
+
+/// CR 107.1c: "any number" includes zero — taking nothing leaves the Aura card
+/// in the graveyard and the Equipment unattached.
+#[test]
+fn cass_any_number_may_be_none() {
+    let mut table = cass_table();
+    let (bearer, heir) = (table.bearer, table.heir);
+    let offers = murder_with_cass(&mut table, bearer, heir, false);
+    assert_eq!(offers.auras, vec![table.aura]);
+    let runner = &table.runner;
+    assert_eq!(zone(runner, table.aura), Zone::Graveyard);
+    assert_eq!(attached(runner, table.equipment), None);
+}
+
+/// CR 603.4: "if it was enchanted or equipped" — a bare creature dying does
+/// not trigger Cass at all.
+#[test]
+fn cass_ignores_a_creature_that_was_neither_enchanted_nor_equipped() {
+    let mut table = cass_table();
+    let heir = table.heir;
+    let offers = murder_with_cass(&mut table, heir, heir, true);
+    assert!(offers.hosts.is_empty(), "no trigger, no target");
+    assert!(offers.auras.is_empty() && offers.equipment.is_empty());
+    assert_eq!(attached(&table.runner, table.equipment), Some(table.bearer));
+}
+
+/// CR 400.7f + CR 603.10a: when Cass itself dies, "it" is Cass: its own
+/// Equipment moves to the target.
+#[test]
+fn cass_dying_moves_its_own_equipment() {
+    let mut table = cass_table();
+    let (cass, heir) = (table.cass, table.heir);
+    let offers = murder_with_cass(&mut table, cass, heir, true);
+    assert!(offers.auras.is_empty(), "Cass carried no Aura");
+    assert_eq!(offers.equipment, vec![table.cass_equipment]);
+    assert_eq!(attached(&table.runner, table.cass_equipment), Some(heir));
+    assert_eq!(attached(&table.runner, table.equipment), Some(table.bearer));
+}
