@@ -35239,8 +35239,10 @@ declare_game_state! {
     /// CR 903.4b + CR 103.2c: commanders whose pre-game color choice the deck left open,
     /// in seat order, each answered before the game begins. Filled when the commanders
     /// are put into the command zone and drained by the pre-game color prompts.
+    /// Boxed to keep `GameState`'s inline size under its stack budget
+    /// (`game_state_size.rs`): it is filled only before the game begins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_pregame_color_choices: Vec<OpenPregameColorChoice>,
+    pub pending_pregame_color_choices: Box<Vec<OpenPregameColorChoice>>,
 
     /// CR 120.3 + CR 702.11b: Battlefield objects that have actually
     /// dealt damage (combat or noncombat) since entering the battlefield. Sticky
@@ -47950,7 +47952,7 @@ impl GameState {
             cancelled_casts: Vec::new(),
             pending_activations: Vec::new(),
             commander_declined_zone_return: HashSet::new(),
-            pending_pregame_color_choices: Vec::new(),
+            pending_pregame_color_choices: Box::default(),
             objects_that_dealt_damage: HashSet::new(),
             debug_mode: false,
             debug_permitted: BTreeSet::new(),
