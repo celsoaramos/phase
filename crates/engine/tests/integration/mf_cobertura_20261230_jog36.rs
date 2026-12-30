@@ -431,3 +431,283 @@ fn sinister_concierge_granted_suspend_casts_it_with_haste() {
         "a creature spell cast this way has haste"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Summon: Good King Mog XII
+// ---------------------------------------------------------------------------
+
+const GOOD_KING_MOG: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\n\
+I — Create two 1/2 white Moogle creature tokens with lifelink.\n\
+II, III — Whenever you cast a noncreature spell this turn, create a token that's a copy of a non-Saga token you control.\n\
+IV — Put two +1/+1 counters on each other Moogle you control.\n\
+Flying, lifelink";
+
+struct MogTable {
+    runner: GameRunner,
+    saga: ObjectId,
+    moogle: ObjectId,
+    soldier: ObjectId,
+    saga_token: ObjectId,
+    rival_token: ObjectId,
+    opt: ObjectId,
+}
+
+const SAGA_TOKEN: &str = "(As this Saga enters and after your draw step, add a lore counter.)\n\
+I, II, III — You gain 1 life.";
+
+/// P0's Good King Mog XII sits at one lore counter during P0's draw step; the
+/// precombat main's lore counter (CR 714.3c) triggers chapter II. P0 controls
+/// a Moogle token, a Soldier token and a Saga token, P1 a token of its own,
+/// and P0 holds a noncreature spell.
+fn mog_table() -> MogTable {
+    use engine::types::counter::CounterType;
+
+    let mut sc = GameScenario::new_n_player(3, 61);
+    sc.at_phase(Phase::PreCombatMain);
+    let saga = sc
+        .add_enchantment_from_oracle(P0, "Summon: Good King Mog XII", GOOD_KING_MOG)
+        .as_creature()
+        .with_subtypes(vec!["Saga", "Moogle"])
+        // CR 714.2: the chapter abilities are read with the Saga subtype in place.
+        .from_oracle_text(GOOD_KING_MOG)
+        .id();
+    sc.with_counter(saga, CounterType::Lore, 1);
+    let moogle = sc
+        .add_creature(P0, "Moogle", 1, 2)
+        .with_subtypes(vec!["Moogle"])
+        .with_keyword(Keyword::Lifelink)
+        .id();
+    let soldier = sc.add_creature(P0, "Soldier", 1, 1).id();
+    let saga_token = sc
+        .add_enchantment_from_oracle(P0, "Saga Token", SAGA_TOKEN)
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(SAGA_TOKEN)
+        .id();
+    let rival_token = sc.add_creature(P1, "Rival Spirit", 1, 1).id();
+    let opt = sc
+        .add_spell_to_hand_from_oracle(P0, "Opt", true, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 0,
+        })
+        .id();
+    sc.with_library_top(P0, &["Top A", "Top B", "Top C"]);
+    for seat in [P1, engine::types::player::PlayerId(2)] {
+        sc.with_library_top(seat, &["Their A", "Their B"]);
+    }
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        for token in [moogle, soldier, saga_token, rival_token] {
+            state.objects.get_mut(&token).unwrap().is_token = true;
+        }
+        let mog = state.objects.get_mut(&saga).unwrap();
+        mog.power = Some(4);
+        mog.toughness = Some(4);
+        mog.base_power = Some(4);
+        mog.base_toughness = Some(4);
+        state.active_player = P0;
+        state.phase = Phase::Draw;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    MogTable {
+        runner,
+        saga,
+        moogle,
+        soldier,
+        saga_token,
+        rival_token,
+        opt,
+    }
+}
+
+/// Tokens P0 controls on the battlefield named `name`.
+fn tokens_named(runner: &GameRunner, name: &str) -> usize {
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|obj| {
+            obj.is_token
+                && obj.zone == Zone::Battlefield
+                && obj.controller == P0
+                && obj.name == name
+        })
+        .count()
+}
+
+/// Passes priority from P0's draw step until the precombat main's stack is
+/// empty: the main phase's lore counter triggers the next chapter (CR 714.3c),
+/// which resolves.
+fn to_precombat_main(runner: &mut GameRunner) {
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. }
+                if runner.state().phase == Phase::PreCombatMain
+                    && runner.state().stack.is_empty() =>
+            {
+                return
+            }
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            // CR 603.3b: Mog's chapter and the Saga token's chapter trigger
+            // together.
+            WaitingFor::OrderTriggers { triggers, .. } => act(
+                runner,
+                GameAction::OrderTriggers {
+                    order: (0..triggers.len()).collect(),
+                },
+            ),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("never reached the precombat main");
+}
+
+/// Casts Opt and resolves the stack. When the copy trigger asks which token to
+/// copy, records the offered tokens and picks `copy`.
+fn cast_opt_copying(table: &mut MogTable, copy: Option<ObjectId>) -> Option<Vec<ObjectId>> {
+    use engine::types::ability::TargetRef;
+
+    let runner = &mut table.runner;
+    fund(runner, &[ManaType::Blue]);
+    cast(runner, table.opt, vec![]);
+    let mut offered = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return offered,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            WaitingFor::ChooseObjectsSelection {
+                player,
+                eligible,
+                min,
+                max,
+                ..
+            } => {
+                assert_eq!(player, P0);
+                assert_eq!((min, max), (1, Some(1)), "exactly one token");
+                offered = Some(
+                    eligible
+                        .iter()
+                        .filter_map(|choice| match choice {
+                            TargetRef::Object(id) => Some(*id),
+                            TargetRef::Player(_) => None,
+                        })
+                        .collect(),
+                );
+                let pick = copy.expect("a copy was offered");
+                act(
+                    runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(pick)],
+                    },
+                );
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the stack never emptied");
+}
+
+/// CR 714.2b + CR 115.1 + CR 608.2d: chapter II sets up "whenever you cast a
+/// noncreature spell this turn"; the copy names no target, so the token is
+/// chosen as the trigger resolves, among the non-Saga tokens P0 controls only.
+/// The copy is a token copy of the chosen one (CR 707.2 + CR 111.1).
+#[test]
+fn good_king_mog_chapter_ii_copies_the_chosen_non_saga_token() {
+    use engine::types::counter::CounterType;
+
+    let mut table = mog_table();
+    to_precombat_main(&mut table.runner);
+    assert_eq!(
+        table.runner.state().objects[&table.saga]
+            .counters
+            .get(&CounterType::Lore)
+            .copied(),
+        Some(2)
+    );
+    assert_eq!(zone(&table.runner, table.saga_token), Zone::Battlefield);
+    let soldier = table.soldier;
+    let mut offered =
+        cast_opt_copying(&mut table, Some(soldier)).expect("the copy asks which token");
+    offered.sort();
+    let mut expected = vec![table.moogle, table.soldier];
+    expected.sort();
+    assert_eq!(
+        offered, expected,
+        "only the non-Saga tokens P0 controls are offered (not the Saga token, \
+         not P1's token)"
+    );
+    let runner = &table.runner;
+    assert_eq!(tokens_named(runner, "Soldier"), 2, "the Soldier was copied");
+    assert_eq!(tokens_named(runner, "Moogle"), 1);
+    assert_eq!(tokens_named(runner, "Saga Token"), 1);
+    assert_eq!(zone(runner, table.rival_token), Zone::Battlefield);
+    assert_eq!(hand_size(runner), 1, "Opt drew a card");
+}
+
+/// CR 707.2 + CR 111.1: copying the Moogle token makes another 1/2 Moogle
+/// with lifelink.
+#[test]
+fn good_king_mog_chapter_ii_copy_keeps_the_copied_moogles_values() {
+    let mut table = mog_table();
+    to_precombat_main(&mut table.runner);
+    let moogle = table.moogle;
+    cast_opt_copying(&mut table, Some(moogle)).expect("the copy asks which token");
+    let runner = &table.runner;
+    let moogles: Vec<_> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|obj| obj.is_token && obj.zone == Zone::Battlefield && obj.name == "Moogle")
+        .collect();
+    assert_eq!(moogles.len(), 2);
+    for obj in moogles {
+        assert_eq!((obj.power, obj.toughness), (Some(1), Some(2)));
+        assert!(obj.keywords.contains(&Keyword::Lifelink));
+    }
+}
+
+/// CR 603.7b + CR 714.2b: "this turn" — the copy trigger chapter II set up
+/// is gone on a later turn, so an instant P0 casts then copies nothing.
+#[test]
+fn good_king_mog_chapter_ii_trigger_ends_with_the_turn() {
+    let mut table = mog_table();
+    to_precombat_main(&mut table.runner);
+    let turn = table.runner.state().turn_number;
+    // Mog stays at two lore counters only until the next draw step, so the
+    // check runs in the opponent's turn, when chapter III cannot trigger.
+    for _ in 0..400 {
+        let state = table.runner.state();
+        if state.active_player == P1
+            && state.phase == Phase::PreCombatMain
+            && matches!(state.waiting_for, WaitingFor::Priority { player: P0 })
+        {
+            break;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(&mut table.runner, action);
+    }
+    assert!(table.runner.state().turn_number > turn);
+    assert!(
+        table.runner.state().delayed_triggers.is_empty(),
+        "the delayed trigger ended with its turn"
+    );
+    assert_eq!(
+        cast_opt_copying(&mut table, None),
+        None,
+        "nothing to choose"
+    );
+    assert_eq!(tokens_named(&table.runner, "Soldier"), 1);
+    assert_eq!(tokens_named(&table.runner, "Moogle"), 1);
+}

@@ -1935,7 +1935,6 @@ face = [
   { key = "sulfuric vapors", class = "dropped_qualifier", clauses = ["If a red spell would deal damage to a permanent or player, it deals that much damage plus 1 to that permanent or player instead."] },
   { key = "summon: brynhildr", class = "wrong_duration", clauses = ["During any turn you put a lore counter on this Saga, you may play that card."] },
   { key = "summon: g.f. cerberus", class = "wrong_duration", clauses = ["III — Triple — When you next cast an instant or sorcery spell this turn, copy it twice."] },
-  { key = "summon: good king mog xii", class = "wrong_duration", clauses = ["II, III — Whenever you cast a noncreature spell this turn, create a token that's a copy of a non-Saga token you control."] },
   { key = "summoner's egg", class = "dropped_qualifier", clauses = ["Imprint — When this creature enters, you may exile a card from your hand face down."] },
   { key = "summoner's sending", class = "condition_wrong", clauses = ["Put a +1/+1 counter on it if the exiled card's mana value is 4 or greater."] },
   { key = "summoning trap", class = "cost_wrong", clauses = ["If a creature spell you cast this turn was countered by a spell or ability an opponent controlled, you may pay {0} rather than pay this spell's mana cost.", "Put the rest on the bottom of your library in any order."] },

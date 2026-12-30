@@ -55807,6 +55807,39 @@ fn parse_imperative_effect_inner(tp: TextPair, ctx: &mut ParseContext) -> Parsed
                 );
                 copy.sub_ability = clause.sub_ability.take();
                 clause.sub_ability = Some(Box::new(copy));
+            } else if token::chooses_indefinite_copy_source(tp.lower)
+                && matches!(target, TargetFilter::Typed(_))
+                && target.extract_zones().is_empty()
+            {
+                // CR 115.1 + CR 608.2d: "a copy of a <permanent> you control"
+                // names no target: the controller chooses the permanent as the
+                // effect resolves, then copies it. The copy is a continuation
+                // of the choice, so declining an optional choice ("you may
+                // create …") creates nothing, and a choice with no candidate
+                // copies nothing (CR 609.3).
+                let filter = std::mem::replace(
+                    target,
+                    TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    },
+                );
+                let choose = Effect::ChooseObjectsIntoTrackedSet {
+                    chooser: TargetFilter::Controller,
+                    filter,
+                    min: 1,
+                    max: Some(1),
+                    cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly {
+                        count: 1,
+                    }),
+                    eligibility: None,
+                    constraint: None,
+                };
+                let mut copy = AbilityDefinition::new(
+                    AbilityKind::Spell,
+                    std::mem::replace(&mut clause.effect, choose),
+                );
+                copy.sub_ability = clause.sub_ability.take();
+                clause.sub_ability = Some(Box::new(copy));
             }
         }
         return clause;

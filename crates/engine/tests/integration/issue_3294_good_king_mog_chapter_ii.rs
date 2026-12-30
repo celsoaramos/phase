@@ -44,17 +44,37 @@ fn chapter_ii_copy_token_parses_non_saga_source_filter() {
     let Effect::CreateDelayedTrigger { effect, .. } = &*def.effect else {
         panic!("expected CreateDelayedTrigger, got {:?}", def.effect);
     };
+    // CR 115.1 + CR 608.2d: "a non-Saga token you control" names no target —
+    // the token is chosen as the trigger resolves, then copied.
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter, min, max, ..
+    } = &*effect.effect
+    else {
+        panic!("expected a resolution-time choice, got {:?}", effect.effect);
+    };
+    assert_eq!((*min, *max), (1, Some(1)));
+    let copy = effect
+        .sub_ability
+        .as_deref()
+        .expect("the copy follows the choice");
     let Effect::CopyTokenOf {
         target,
         source_filter,
         ..
-    } = &*effect.effect
+    } = &*copy.effect
     else {
-        panic!("expected CopyTokenOf inner effect, got {:?}", effect.effect);
+        panic!(
+            "expected CopyTokenOf after the choice, got {:?}",
+            copy.effect
+        );
     };
     assert!(source_filter.is_none());
-    let TargetFilter::Typed(tf) = target else {
-        panic!("expected Typed copy source filter, got {target:?}");
+    assert!(
+        matches!(target, TargetFilter::TrackedSet { .. }),
+        "the copy reads the chosen token, got {target:?}"
+    );
+    let TargetFilter::Typed(tf) = filter else {
+        panic!("expected Typed copy source filter, got {filter:?}");
     };
     assert!(
         tf.type_filters
