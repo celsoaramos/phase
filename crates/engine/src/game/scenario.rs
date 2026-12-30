@@ -2283,6 +2283,7 @@ impl GameRunner {
             WaitingFor::ArrangePlanarDeckTopChoice { .. } => "ArrangePlanarDeckTopChoice",
             WaitingFor::RedistributeLifeTotals { .. } => "RedistributeLifeTotals",
             WaitingFor::CoinFlipKeepChoice { .. } => "CoinFlipKeepChoice",
+            WaitingFor::CoinFlipContinueChoice { .. } => "CoinFlipContinueChoice",
             WaitingFor::DieKeepChoice { .. } => "DieKeepChoice",
             WaitingFor::DigChoice { .. } => "DigChoice",
             WaitingFor::DigRestSplitChoice { .. } => "DigRestSplitChoice",
@@ -2311,6 +2312,7 @@ impl GameRunner {
             WaitingFor::OpponentGuess { .. } => "OpponentGuess",
             WaitingFor::SpellbookDraft { .. } => "SpellbookDraft",
             WaitingFor::DamageSourceChoice { .. } => "DamageSourceChoice",
+            WaitingFor::ShieldPreventionSplit { .. } => "ShieldPreventionSplit",
             WaitingFor::ModeChoice { .. } => "ModeChoice",
             WaitingFor::DiscardToHandSize { .. } => "DiscardToHandSize",
             WaitingFor::OptionalCostChoice { .. } => "OptionalCostChoice",
@@ -2472,6 +2474,7 @@ impl GameRunner {
                 ..
             } => "ParadigmCastOffer",
             WaitingFor::MiracleReveal { .. } => "MiracleReveal",
+            WaitingFor::FirstDrawRevealChoice { .. } => "FirstDrawRevealChoice",
             WaitingFor::CastOffer {
                 kind: CastOfferKind::Miracle { .. },
                 ..
@@ -3473,6 +3476,7 @@ fn waiting_for_variant_name(waiting: &WaitingFor) -> &'static str {
         WaitingFor::SurveilChoice { .. } => "SurveilChoice",
         WaitingFor::RedistributeLifeTotals { .. } => "RedistributeLifeTotals",
         WaitingFor::CoinFlipKeepChoice { .. } => "CoinFlipKeepChoice",
+        WaitingFor::CoinFlipContinueChoice { .. } => "CoinFlipContinueChoice",
         WaitingFor::DieKeepChoice { .. } => "DieKeepChoice",
         WaitingFor::ReplacementChoice { .. } => "ReplacementChoice",
         WaitingFor::NamedChoice { .. } => "NamedChoice",

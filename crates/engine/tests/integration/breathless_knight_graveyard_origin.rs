@@ -70,6 +70,7 @@ fn parses_that_creature_split_a_graveyard_form() {
                     zone: Some(Zone::Graveyard),
                     controller: Some(ControllerRef::You),
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
             ],
         }

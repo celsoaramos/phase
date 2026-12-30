@@ -8,10 +8,11 @@ use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::players;
 use crate::game::topology;
 use crate::types::ability::{
-    CardSelectionMode, ChoiceRepetition, ChooseFromZoneConstraint, Effect, EffectError, EffectKind,
-    ForEachCategoryAction, InstructionResultDeclaration, ParentTargetMissingReason, PerPlayerScope,
-    ReciprocalZoneChoiceRole, ResolvedAbility, TargetFilter, TargetRef, TurnOrderAnchor,
-    TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
+    CardSelectionMode, ChoiceRepetition, ChooseFromZoneConstraint, Comparator, Effect, EffectError,
+    EffectKind, ForEachCategoryAction, ForwardedResultContext, InstructionResultDeclaration,
+    ParentTargetMissingReason, PerPlayerScope, QuantityExpr, ReciprocalZoneChoiceRole,
+    ResolvedAbility, TargetFilter, TargetRef, TurnOrderAnchor, TypedFilter,
+    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
@@ -145,7 +146,7 @@ pub fn resolve(
             *candidate_source,
             *reciprocal_role,
             *up_to,
-            constraint.clone(),
+            fix_choice_constraint_bound(state, ability, constraint.as_ref()),
         ),
         _ => return Err(EffectError::MissingParam("ChooseFromZone".to_string())),
     };
@@ -217,7 +218,9 @@ pub fn resolve(
             | ZoneChoiceChooser::Opponent
             | ZoneChoiceChooser::OwningPlayer
             | ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. }
-            | ZoneChoiceChooser::DeclaredPlayer { .. } => None,
+            | ZoneChoiceChooser::DeclaredPlayer { .. }
+            | ZoneChoiceChooser::DefendingPlayer { .. }
+            | ZoneChoiceChooser::TriggeringPlayer => None,
         };
         let mut cursor = PerPlayerCursor {
             prior_choices: Default::default(),
@@ -367,7 +370,7 @@ pub(crate) fn resolve_with_choosing_player(
                 filter.clone(),
                 *candidate_source,
                 *up_to,
-                constraint.clone(),
+                fix_choice_constraint_bound(state, ability, constraint.as_ref()),
             ),
             _ => return Err(EffectError::MissingParam("ChooseFromZone".to_string())),
         };
@@ -447,7 +450,11 @@ pub(crate) fn present_bound_reciprocal_consumer(
             constraint,
             reciprocal_role: Some(ReciprocalZoneChoiceRole::Consume),
             ..
-        } => (*count as usize, *up_to, constraint.clone()),
+        } => (
+            *count as usize,
+            *up_to,
+            fix_choice_constraint_bound(state, ability, constraint.as_ref()),
+        ),
         _ => {
             return Err(EffectError::MissingParam(
                 "expected bound reciprocal ChooseFromZone consumer".to_string(),
@@ -503,6 +510,15 @@ fn present_zone_choice(
             trigger_context.or_else(|| frame.pending.trigger_context.clone());
     }
 
+    // CR 608.2d: a choice of one card per description can fill no more
+    // descriptions than the offered cards admit at once; a mandatory one must
+    // fill exactly that many.
+    let clamped_count = match &constraint {
+        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) => clamped_count.min(
+            super::search_library::max_each_filter_assignment(state, &cards, filters),
+        ),
+        _ => clamped_count,
+    };
     state.waiting_for = WaitingFor::ChooseFromZoneChoice {
         prior_choices: Default::default(),
         player: choosing_player,
@@ -1019,6 +1035,38 @@ pub(crate) fn resolve_random_in_chain(
         .copied()
         .collect();
     ability.set_unpinned_targets(picked.iter().map(|&id| TargetRef::Object(id)).collect());
+    // CR 608.2c + CR 608.2d: a random pick among the targets the chain
+    // announced partitions them exactly as a chosen pick does ("Return two of
+    // them at random to the battlefield and put the other on the bottom of your
+    // library" — Sinister Waltz): the instruction after the move acts on the
+    // targets the game did not pick.
+    if candidate_source == ZoneChoiceCandidateSource::ParentTargets {
+        let unpicked: Vec<ObjectId> = cards
+            .iter()
+            .copied()
+            .filter(|id| !picked.contains(id))
+            .collect();
+        let empty_binding = unpicked
+            .is_empty()
+            .then(|| Box::new(ForwardedResultContext::from_object_ids(state, &unpicked)));
+        if let Some(cont) = ability.sub_ability.as_deref_mut() {
+            crate::game::engine_resolution_choices::forward_unchosen_complement(
+                cont,
+                &unpicked,
+                empty_binding,
+            );
+        }
+    }
+    // CR 608.2c + CR 707.12: "choose one of them at random and copy it" — the
+    // copy is of the card the game picked. As an answered zone choice does, the
+    // pick reaches a `CastCopyOfCard` step by target, and the chain's set keeps
+    // every card the pick was made among (a gate on how many were exiled
+    // still reads it).
+    if let Some(sub) = ability.sub_ability.as_deref_mut() {
+        if matches!(sub.effect, Effect::CastCopyOfCard { .. }) {
+            sub.set_unpinned_targets(picked.iter().map(|&id| TargetRef::Object(id)).collect());
+        }
+    }
     publish_gathered_pick(state, gather_role, picked);
 
     events.push(GameEvent::EffectResolved {
@@ -1238,7 +1286,9 @@ fn per_player_order_chooser(
         // A single-pool reciprocal consumer, never a per-player population.
         ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. } => None,
         // No per-player producer announces a player for its choice.
-        ZoneChoiceChooser::DeclaredPlayer { .. } => None,
+        ZoneChoiceChooser::DeclaredPlayer { .. }
+        | ZoneChoiceChooser::DefendingPlayer { .. }
+        | ZoneChoiceChooser::TriggeringPlayer => None,
     }
 }
 
@@ -1611,7 +1661,9 @@ fn advance_per_player_iteration(
         ZoneChoiceChooser::Opponent => Some(base_maker),
         // A single-pool reciprocal consumer, never a per-player population.
         ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. } => Some(base_maker),
-        ZoneChoiceChooser::DeclaredPlayer { .. } => Some(base_maker),
+        ZoneChoiceChooser::DeclaredPlayer { .. }
+        | ZoneChoiceChooser::DefendingPlayer { .. }
+        | ZoneChoiceChooser::TriggeringPlayer => Some(base_maker),
     };
     let cursor = PerPlayerCursor {
         prior_choices,
@@ -1634,7 +1686,7 @@ fn advance_per_player_iteration(
                 count: spec.count.min(cards.len()),
                 cards,
                 up_to: spec.up_to,
-                constraint: spec.constraint.clone(),
+                constraint: fix_choice_constraint_bound(state, ability, spec.constraint.as_ref()),
                 source_id: ability.source_id,
                 reciprocal_role: None,
             };
@@ -3004,6 +3056,36 @@ fn resolve_chooser(
                 },
             )
         }
+        // CR 508.5 + CR 608.2d: the defending player, read through the single
+        // `ControllerRef` attack-relation authority. No defending player (the
+        // source left combat with no captured trigger context) offers no choice.
+        ZoneChoiceChooser::DefendingPlayer { reading } => {
+            crate::game::filter::controller_ref_player(
+                state,
+                ability.source_id,
+                Some(ability.controller),
+                Some(ability),
+                &crate::types::ability::ControllerRef::DefendingPlayer { reading },
+            )
+            .ok_or_else(|| {
+                EffectError::MissingParam(
+                    "ChooseFromZone defending-player chooser names no player".to_string(),
+                )
+            })
+        }
+        // CR 603.2 + CR 608.2d: the player the trigger event names, read through
+        // the shared effect player-ref resolver. No event player (the trigger
+        // context is gone) offers no choice.
+        ZoneChoiceChooser::TriggeringPlayer => crate::game::targeting::resolve_effect_player_ref(
+            state,
+            ability,
+            &crate::types::ability::TargetFilter::TriggeringPlayer,
+        )
+        .ok_or_else(|| {
+            EffectError::MissingParam(
+                "ChooseFromZone triggering-player chooser names no player".to_string(),
+            )
+        }),
     }
 }
 
@@ -3017,6 +3099,34 @@ fn resolve_empty_reciprocal_producer(
     Ok(())
 }
 
+/// CR 608.2h: a whole-set bound that reads the game ("total mana value less
+/// than or equal to the sacrificed artifact's mana value") is determined once,
+/// when the choice is offered. The single authority every resolver routes an
+/// effect's constraint through before it reaches a pending choice, so a
+/// `WaitingFor` only ever carries a literal bound.
+pub(crate) fn fix_choice_constraint_bound(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    constraint: Option<&ChooseFromZoneConstraint>,
+) -> Option<ChooseFromZoneConstraint> {
+    constraint.map(|constraint| match constraint {
+        ChooseFromZoneConstraint::TotalManaValue { comparator, value } => {
+            ChooseFromZoneConstraint::TotalManaValue {
+                comparator: *comparator,
+                value: Box::new(QuantityExpr::Fixed {
+                    value: crate::game::quantity::resolve_quantity_with_targets(
+                        state, value, ability,
+                    ),
+                }),
+            }
+        }
+        ChooseFromZoneConstraint::DistinctCardTypes { .. }
+        | ChooseFromZoneConstraint::MatchEachFilter { .. }
+        | ChooseFromZoneConstraint::SharesQualities { .. }
+        | ChooseFromZoneConstraint::SameOwner => constraint.clone(),
+    })
+}
+
 pub fn selection_satisfies_constraint(
     state: &GameState,
     chosen: &[ObjectId],
@@ -3026,6 +3136,12 @@ pub fn selection_satisfies_constraint(
         None => true,
         Some(ChooseFromZoneConstraint::DistinctCardTypes { categories }) => {
             selected_cards_cover_distinct_card_types(state, chosen, categories)
+        }
+        // CR 608.2d: each chosen card stands for a different printed
+        // description — the same assignment a library search's
+        // `MatchEachFilter` makes (single authority in `search_library`).
+        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) => {
+            super::search_library::selection_matches_each_filter(state, chosen, filters)
         }
         Some(ChooseFromZoneConstraint::SharesQualities {
             qualities,
@@ -3048,6 +3164,11 @@ pub fn selection_satisfies_constraint(
             })
         }),
         Some(ChooseFromZoneConstraint::TotalManaValue { comparator, value }) => {
+            // CR 608.2h: the offered choice carries its bound fixed
+            // (`fix_choice_constraint_bound`); an unfixed bound authorizes nothing.
+            let QuantityExpr::Fixed { value } = value.as_ref() else {
+                return false;
+            };
             // CR 202.3 + CR 608.2d: validate the whole set before moving any
             // card. Missing objects and arithmetic overflow cannot authorize a pick.
             let total = chosen.iter().try_fold(0_i32, |total, id| {
@@ -3057,7 +3178,81 @@ pub fn selection_satisfies_constraint(
             });
             total.is_some_and(|total| comparator.evaluate(total, *value))
         }
+        // CR 108.3 + CR 400.3: every chosen card has the same owner; a missing
+        // object authorizes nothing.
+        Some(ChooseFromZoneConstraint::SameOwner) => {
+            let owners = chosen
+                .iter()
+                .map(|id| state.objects.get(id).map(|object| object.owner))
+                .collect::<Option<Vec<_>>>();
+            owners.is_some_and(|owners| owners.windows(2).all(|pair| pair[0] == pair[1]))
+        }
     }
+}
+
+/// CR 601.2h + CR 118.3: whether `pool` holds `count` objects whose set
+/// satisfies `constraint`. A cost with a whole-set constraint ("three
+/// artifact tokens with different names") can be paid only then; unpayable
+/// costs can't be paid.
+///
+/// Depth-first over combinations. A set is grown only while it still satisfies
+/// a constraint that every subset of a satisfying set also satisfies (shared or
+/// distinct qualities, distinct card types, one filter each, a total at most a
+/// bound), so a dead branch is cut at once; a lower bound on a total is checked
+/// on complete sets only.
+pub(crate) fn constraint_admits_selection_of(
+    state: &GameState,
+    pool: &[ObjectId],
+    count: usize,
+    constraint: Option<&ChooseFromZoneConstraint>,
+) -> bool {
+    if pool.len() < count {
+        return false;
+    }
+    let Some(constraint) = constraint else {
+        return true;
+    };
+    let prunes = !matches!(
+        constraint,
+        ChooseFromZoneConstraint::TotalManaValue {
+            comparator: Comparator::GE | Comparator::GT | Comparator::EQ | Comparator::NE,
+            ..
+        }
+    );
+    fn grow(
+        state: &GameState,
+        pool: &[ObjectId],
+        start: usize,
+        count: usize,
+        chosen: &mut Vec<ObjectId>,
+        constraint: &ChooseFromZoneConstraint,
+        prunes: bool,
+    ) -> bool {
+        if chosen.len() == count {
+            return selection_satisfies_constraint(state, chosen, Some(constraint));
+        }
+        for index in start..pool.len() {
+            if pool.len() - index < count - chosen.len() {
+                break;
+            }
+            chosen.push(pool[index]);
+            let viable = !prunes || selection_satisfies_constraint(state, chosen, Some(constraint));
+            if viable && grow(state, pool, index + 1, count, chosen, constraint, prunes) {
+                return true;
+            }
+            chosen.pop();
+        }
+        false
+    }
+    grow(
+        state,
+        pool,
+        0,
+        count,
+        &mut Vec::with_capacity(count),
+        constraint,
+        prunes,
+    )
 }
 
 fn selected_cards_cover_distinct_card_types(
@@ -3146,7 +3341,7 @@ mod tests {
             .collect();
         let constraint = ChooseFromZoneConstraint::TotalManaValue {
             comparator: crate::types::ability::Comparator::LE,
-            value: 6,
+            value: Box::new(QuantityExpr::Fixed { value: 6 }),
         };
         // CR 202.3 + CR 608.2d: validate totals, including zero and missing IDs.
         assert!(selection_satisfies_constraint(
@@ -3190,7 +3385,7 @@ mod tests {
     fn total_mana_value_constraint_tagged_serde_and_existing_form_decode() {
         let constraint = ChooseFromZoneConstraint::TotalManaValue {
             comparator: crate::types::ability::Comparator::LE,
-            value: 6,
+            value: Box::new(QuantityExpr::Fixed { value: 6 }),
         };
         let json = serde_json::to_value(&constraint).unwrap();
         assert_eq!(
@@ -7095,7 +7290,8 @@ mod tests {
             Zone::Graveyard,
         );
         let mut ability = each_player_choice_with_gain_life_tail(ObjectId(320));
-        ability.repeat_until = Some(crate::types::ability::RepeatContinuation::ControllerChoice);
+        ability.repeat_until =
+            Some(crate::types::ability::RepeatContinuation::PlayerChoice { decider: None });
         let mut events = Vec::new();
         install_test_carrier(&mut state, ObjectId(320), PlayerId(0));
 

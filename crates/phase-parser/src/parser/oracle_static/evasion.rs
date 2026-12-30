@@ -9,7 +9,7 @@ use crate::parser::oracle_nom::defender_exception::DefenderExceptionSegment;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::parser::oracle_target::scope_target_spell_phrase;
 #[allow(unused_imports)]
-use crate::types::ability::AttachmentReferent;
+use crate::types::ability::{AttachmentReferent, ProtectionDoesNotRemove};
 
 /// CR 509.1b / CR 702.111b: "<N> or more creatures" minimum-blocker phrase.
 /// Composed from `parse_number` + `tag(" or more creatures")`.
@@ -596,6 +596,30 @@ pub(crate) fn parse_compound_subject_keyword_static(
     Some(vec![object_def, player_def])
 }
 
+/// CR 109.2 + CR 115.1: Resolve a two-conjunct object subject whose halves are
+/// each a COMPLETE subject phrase with its own clause — Tomik, Distinguished
+/// Advokist: "Lands on the battlefield and land cards in graveyards can't be the
+/// targets of …" names a battlefield set and a graveyard set, each read by
+/// [`parse_rule_static_subject_filter`], into one `Or`.
+///
+/// Callers try the whole subject first and reach this only when it does not
+/// resolve, so a phrase whose "and" belongs to one conjunct ("white and black
+/// creatures", a trailing suffix distributed over bare nouns) is never split
+/// here. Declines when either half fails to resolve or is a player scope — a
+/// partial resolve would silently drop a disjunct.
+pub(crate) fn parse_two_object_subjects(text: &str) -> Option<TargetFilter> {
+    let (_, (first, second)) = nom_primitives::split_once_on(text, " and ").ok()?;
+    let mut filters = Vec::with_capacity(2);
+    for conjunct in [first, second] {
+        let filter = parse_rule_static_subject_filter(conjunct.trim())?;
+        if rule_static_affected_is_player_scope(&filter) {
+            return None;
+        }
+        filters.push(filter);
+    }
+    Some(TargetFilter::Or { filters })
+}
+
 /// CR 611.3a: Resolve an Oxford-comma object-subject list (`"<A>, <B>, and
 /// <C>"`) into an `Or` of per-conjunct filters for
 /// [`parse_compound_subject_keyword_static`]'s N-item form. Shalai, Voice of
@@ -768,7 +792,11 @@ fn parse_and_can_block_extra_blockers_predicate(input: &str) -> OracleResult<'_,
     preceded(tag("and "), parse_can_block_extra_blockers_predicate).parse(input)
 }
 
-fn extra_blockers_static_definition(
+/// CR 604.1 + CR 613.1f: a per-creature rule mode for `affected`. On the
+/// source itself it is the static's own mode; for a class of creatures it is
+/// granted to each member (`AddStaticMode`), because combat reads these modes
+/// off the creature that carries them.
+fn subject_static_mode_definition(
     affected: TargetFilter,
     mode: StaticMode,
     text: &str,
@@ -810,11 +838,68 @@ pub(crate) fn parse_extra_blockers_static(text: &str) -> Option<StaticDefinition
         return None;
     }
     let affected = parse_rule_static_subject_filter(subject).unwrap_or(TargetFilter::SelfRef);
-    Some(extra_blockers_static_definition(
+    Some(subject_static_mode_definition(
         affected,
         StaticMode::ExtraBlockers { count },
         text,
     ))
+}
+
+/// CR 302.6 + CR 702.10b: "<subject> can attack as though it had haste
+/// [unless <condition>]" (Chaos Lord: "This creature can attack as though it
+/// had haste unless it entered this turn"). Haste is the keyword that lifts the
+/// CR 302.6 attack restriction, so the grant is `AddKeyword(Haste)`; a trailing
+/// "unless" gate becomes the negated condition and the line fails closed when
+/// the condition is not typed (CR 611.3a).
+pub(crate) fn parse_haste_attack_static(text: &str) -> Option<StaticDefinition> {
+    let lower = text.to_lowercase();
+    let (before, (), rest) = nom_primitives::scan_preceded(&lower, |i| {
+        value(
+            (),
+            tag::<_, _, OracleError<'_>>("can attack as though it had haste"),
+        )
+        .parse(i)
+    })?;
+    let rest = rest.trim_end();
+    let rest = rest.strip_suffix('.').unwrap_or(rest);
+    let subject_len = before.trim_end().len();
+    let subject = text[..subject_len].trim();
+    if subject.is_empty() {
+        return None;
+    }
+    let affected = parse_rule_static_subject_filter(subject)?;
+    let gate = if rest.is_empty() {
+        None
+    } else {
+        let (condition_text, _) = tag::<_, _, OracleError<'_>>(" unless ").parse(rest).ok()?;
+        // The gate's "it" is the line's own subject; for a self-subject bind it
+        // to `~` so the condition authority reads the source ("unless it entered
+        // this turn" → `SourceEnteredThisTurn`).
+        let bound = match (
+            &affected,
+            tag::<_, _, OracleError<'_>>("it ").parse(condition_text),
+        ) {
+            (TargetFilter::SelfRef, Ok((after_it, _))) => format!("~ {after_it}"),
+            _ => condition_text.to_string(),
+        };
+        Some(StaticCondition::Not {
+            condition: Box::new(parse_static_condition(&bound)?),
+        })
+    };
+    let mut def = StaticDefinition::continuous()
+        .affected(affected)
+        .modifications(vec![ContinuousModification::AddKeyword {
+            keyword: Keyword::Haste,
+        }])
+        .description(text.to_string());
+    if let Some(condition) = gate {
+        def.condition = Some(accept_enforceable_condition(&def.mode, condition)?);
+    }
+    Some(def)
+}
+
+pub(crate) fn is_haste_attack_static_candidate(lower: &str) -> bool {
+    parse_haste_attack_static(lower).is_some()
 }
 
 pub(crate) fn is_extra_blockers_static_candidate(lower: &str) -> bool {
@@ -918,6 +1003,130 @@ pub(crate) fn parse_forced_block_static(text: &str) -> Option<StaticDefinition> 
 
 pub(crate) fn is_forced_block_static_candidate(lower: &str) -> bool {
     parse_forced_block_static(lower).is_some()
+}
+
+/// CR 508.1d ("…or that it attacks if some condition is met"): the conditional
+/// attack requirement "If a creature <controller> attacks, all creatures <same
+/// controller> attack if able" (War's Toll). The two controller phrases must name
+/// the same player: "an opponent controls" pairs with "that opponent controls" /
+/// "that player controls", "you control" with "you control", and "a player
+/// controls" with "that player controls". Produces
+/// `StaticMode::MustAttackIfControllerAttacks` affecting creatures of that
+/// controller; the engine counts the requirement as obeyed when none of that
+/// player's creatures attacks.
+#[inline(never)]
+pub(crate) fn parse_conditional_attack_requirement_static(text: &str) -> Option<StaticDefinition> {
+    let lower = text.to_lowercase();
+    let (rest, lead) = preceded(
+        tag::<_, _, OracleError<'_>>("if a creature "),
+        alt((
+            value(Some(ControllerRef::Opponent), tag("an opponent controls")),
+            value(Some(ControllerRef::You), tag("you control")),
+            value(None, tag("a player controls")),
+        )),
+    )
+    .parse(lower.as_str())
+    .ok()?;
+    // CR 508.1d: "If a creature you control attacks, this creature also attacks
+    // if able" (Ekundu Cyclops) — the same requirement, borne by the source
+    // alone; its cohort is the creatures its controller controls.
+    if lead == Some(ControllerRef::You) {
+        if all_consuming((
+            tag::<_, _, OracleError<'_>>(" attacks, "),
+            alt((tag("~"), tag("this creature"))),
+            tag(" also attacks if able"),
+            opt(tag(".")),
+            space0,
+        ))
+        .parse(rest)
+        .is_ok()
+        {
+            return Some(
+                StaticDefinition::new(StaticMode::MustAttackIfControllerAttacks)
+                    .affected(TargetFilter::SelfRef)
+                    .description(text.to_string()),
+            );
+        }
+    }
+    let (rest, back) = preceded(
+        tag::<_, _, OracleError<'_>>(" attacks, all creatures "),
+        alt((
+            value(Some(ControllerRef::You), tag("you control")),
+            value(Some(ControllerRef::Opponent), tag("that opponent controls")),
+            value(None, tag("that player controls")),
+        )),
+    )
+    .parse(rest)
+    .ok()?;
+    // "that player" refers back to whichever player the lead names.
+    let anaphor_matches = lead == back || (lead == Some(ControllerRef::Opponent) && back.is_none());
+    if !anaphor_matches {
+        return None;
+    }
+    all_consuming((
+        tag::<_, _, OracleError<'_>>(" attack if able"),
+        opt(tag(".")),
+        space0,
+    ))
+    .parse(rest)
+    .ok()?;
+    let mut creatures = TypedFilter::creature();
+    if let Some(controller) = lead {
+        creatures = creatures.controller(controller);
+    }
+    Some(
+        StaticDefinition::new(StaticMode::MustAttackIfControllerAttacks)
+            .affected(TargetFilter::Typed(creatures))
+            .description(text.to_string()),
+    )
+}
+
+pub(crate) fn is_conditional_attack_requirement_static_candidate(lower: &str) -> bool {
+    parse_conditional_attack_requirement_static(lower).is_some()
+}
+
+/// CR 508.1d: the PLAYER-level attack requirement "Each opponent must attack
+/// [you or a planeswalker you control] with at least one creature each combat
+/// if able" (Seeker of Slaanesh, Trove of Temptation). The subject names the
+/// affected players (the `CantGainLife` player-population shape); the optional
+/// defender phrase narrows which attacks obey it, read relative to the
+/// carrier's controller.
+#[inline(never)]
+pub(crate) fn parse_player_attack_requirement_static(text: &str) -> Option<StaticDefinition> {
+    let lower = text.to_lowercase();
+    let (_, (players, defended)) = all_consuming((
+        alt((
+            value(
+                ControllerRef::Opponent,
+                tag::<_, _, OracleError<'_>>("each opponent"),
+            ),
+            value(ControllerRef::Opponent, tag("your opponents")),
+        )),
+        preceded(
+            tag(" must attack"),
+            opt(value(
+                crate::types::triggers::AttackTargetFilter::PlayerOrPlaneswalker,
+                tag(" you or a planeswalker you control"),
+            )),
+        ),
+        tag(" with at least one creature each combat if able"),
+        opt(tag(".")),
+        space0,
+    ))
+    .map(|(players, defended, ..)| (players, defended))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::MustAttackWithAtLeastOneCreature { defended })
+            .affected(TargetFilter::Typed(
+                TypedFilter::default().controller(players),
+            ))
+            .description(text.to_string()),
+    )
+}
+
+pub(crate) fn is_player_attack_requirement_static_candidate(lower: &str) -> bool {
+    parse_player_attack_requirement_static(lower).is_some()
 }
 
 /// CR 702.3b + CR 611.3a + CR 613: Decompose `"<predicate_1> and can attack
@@ -1118,12 +1327,14 @@ pub(crate) fn try_split_and_must_attack_block(text: &str) -> Option<Vec<StaticDe
                     tag("must block if able"),
                 )),
             ),
-            value(
-                vec![StaticMode::MustBeBlocked { by: None }],
-                alt((
-                    tag::<_, _, VE>("must be blocked each combat if able"),
-                    tag("must be blocked if able"),
-                )),
+            map(
+                super::shared::parse_must_be_blocked_requirement,
+                |min_blockers| {
+                    vec![StaticMode::MustBeBlocked {
+                        by: None,
+                        min_blockers,
+                    }]
+                },
             ),
             value(
                 vec![StaticMode::Goaded],
@@ -1132,11 +1343,44 @@ pub(crate) fn try_split_and_must_attack_block(text: &str) -> Option<Vec<StaticDe
         ))
         .parse(i)
     })?;
-    let tail_predicates = parse_rule_static_tail_predicates(rest)?;
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    // CR 508.1d: the requirement may sit in the MIDDLE of a three-item list
+    // ("Each Skeleton you control has trample, attacks each combat if able,
+    // and gets +X/+0, where X is …", Skeletal Swarming). Splice it out and keep
+    // the other two conjuncts as one continuous line ("… has trample and gets
+    // +X/+0, where X is …"); otherwise the trailing items are rule-static
+    // predicates as before.
+    let (line_a, tail_predicates) = match parse_rule_static_tail_predicates(rest) {
+        Some(tail) => (format!("{}.", text[..cut_end].trim_end_matches('.')), tail),
+        None => {
+            let (after_and, _) = (
+                tag::<_, _, VE>(","),
+                nom::character::complete::multispace0,
+                tag("and "),
+            )
+                .parse(rest)
+                .ok()?;
+            let tail_text = text.get(text.len() - after_and.len()..)?;
+            if tail_text.trim().is_empty() {
+                return None;
+            }
+            if let Some(defs) =
+                repeated_subject_requirement_conjunction(text, before, &modes, after_and, tail_text)
+            {
+                return Some(defs);
+            }
+            (
+                format!(
+                    "{} and {}",
+                    text[..cut_end].trim_end_matches('.'),
+                    tail_text.trim()
+                ),
+                Vec::new(),
+            )
+        }
+    };
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -1164,6 +1408,42 @@ pub(crate) fn try_split_and_must_attack_block(text: &str) -> Option<Vec<StaticDe
             companion = companion.condition(condition);
         }
         defs.push(companion);
+    }
+    Some(defs)
+}
+
+/// CR 508.1d + CR 509.1c: "<subject> <requirement>, and <subject> <static>":
+/// the combat requirement is the whole first conjunct and the second conjunct
+/// repeats the subject (Gorm the Great: "~ must be blocked if able, and ~ must
+/// be blocked by two or more creatures if able"). The second conjunct is parsed
+/// as its own static line, and the first conjunct's requirement modes take its
+/// subject. Each requirement stays a separate static, so the blocker
+/// declaration obeys as many of them as it can.
+#[inline(never)]
+fn repeated_subject_requirement_conjunction(
+    text: &str,
+    subject_lower: &str,
+    modes: &[StaticMode],
+    after_and_lower: &str,
+    tail_text: &str,
+) -> Option<Vec<StaticDefinition>> {
+    let subject = subject_lower.trim();
+    if subject.is_empty() {
+        return None;
+    }
+    (tag::<_, _, OracleError<'_>>(subject), tag(" "))
+        .parse(after_and_lower)
+        .ok()?;
+    let mut tail_defs = parse_static_line_multi(tail_text.trim());
+    let affected = tail_defs.first()?.affected.clone()?;
+    let mut defs: Vec<StaticDefinition> = modes
+        .iter()
+        .cloned()
+        .map(|mode| StaticDefinition::new(mode).affected(affected.clone()))
+        .collect();
+    defs.append(&mut tail_defs);
+    for def in &mut defs {
+        def.description = Some(text.to_string());
     }
     Some(defs)
 }
@@ -1204,7 +1484,7 @@ pub(crate) fn try_split_and_can_block_additional(text: &str) -> Option<Vec<Stati
     let affected = defs[0].affected.clone()?;
     let condition = defs[0].condition.clone();
     let mut companion =
-        extra_blockers_static_definition(affected, StaticMode::ExtraBlockers { count }, text);
+        subject_static_mode_definition(affected, StaticMode::ExtraBlockers { count }, text);
     if let Some(condition) = condition {
         companion = companion.condition(condition);
     }
@@ -1630,13 +1910,20 @@ pub(crate) fn try_split_and_cant_be_attached(text: &str) -> Option<Vec<StaticDef
         def.description = Some(text.to_string());
     }
 
+    // CR 303.4c: "can't be enchanted by other Auras" never bars the Aura
+    // that carries the prohibition (Anti-Magic Aura, Consecrate Land).
+    let other_auras_only = nom_primitives::scan_contains(attach_clause, "by other auras");
     let affected = defs[0].affected.clone()?;
     for mode in modes {
-        defs.push(
-            StaticDefinition::new(mode)
-                .affected(affected.clone())
-                .description(text.to_string()),
-        );
+        let exempts_source = other_auras_only
+            && matches!(&mode, StaticMode::Other(name) if name == "CantBeEnchanted");
+        let mut def = StaticDefinition::new(mode)
+            .affected(affected.clone())
+            .description(text.to_string());
+        if exempts_source {
+            def.protection_does_not_remove = Some(ProtectionDoesNotRemove::Source);
+        }
+        defs.push(def);
     }
     Some(defs)
 }
@@ -2367,6 +2654,32 @@ fn parse_assign_damage_unblocked_tail(input: &str) -> OracleResult<'_, ()> {
     Ok((rest, ()))
 }
 
+/// CR 510.1c + CR 609.4: One-shot predicate "assign(s) <its> combat damage
+/// <this turn | this combat> as though <it> weren't blocked" (Predatory Focus,
+/// Gurzigost, Outmaneuver). Returns the transient grant's duration; the whole
+/// remainder (bar a terminal period) must be consumed.
+pub(crate) fn parse_assign_damage_unblocked_duration_predicate(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::Duration> {
+    use crate::types::ability::Duration;
+    let (rest, _) = alt((tag("assigns "), tag("assign "))).parse(input)?;
+    let (rest, _) = parse_possessive_pronoun(rest)?;
+    let (rest, _) = tag(" combat damage ").parse(rest)?;
+    // CR 511.3 + CR 514.2: "this combat" ends with the combat phase; "this turn"
+    // ends at the cleanup step.
+    let (rest, duration) = alt((
+        value(Duration::UntilEndOfTurn, tag("this turn")),
+        value(Duration::UntilEndOfCombat, tag("this combat")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" as though ").parse(rest)?;
+    let (rest, _) = parse_nominative_pronoun(rest)?;
+    let (rest, _) = tag(" weren't blocked").parse(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    let (rest, _) = eof(rest)?;
+    Ok((rest, duration))
+}
+
 /// CR 510.1c + CR 609.4 + CR 508.1k + CR 611.3a: Parse the per-creature class grant
 /// "[As long as <condition>, ]for each <creature class> you control, you may have
 /// that creature assign its combat damage as though it weren't blocked." (Siege
@@ -2418,7 +2731,11 @@ pub(crate) fn parse_for_each_assign_damage_as_though_unblocked(
 
     let mut def = StaticDefinition::continuous()
         .affected(subject)
-        .modifications(vec![ContinuousModification::AssignDamageAsThoughUnblocked])
+        .modifications(vec![
+            ContinuousModification::AssignDamageAsThoughUnblocked {
+                assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+            },
+        ])
         .description(text.to_string());
     def.condition = condition;
     Some(def)
@@ -2449,7 +2766,11 @@ pub(crate) fn parse_assign_damage_as_though_unblocked(
     Some(
         StaticDefinition::continuous()
             .affected(TargetFilter::SelfRef)
-            .modifications(vec![ContinuousModification::AssignDamageAsThoughUnblocked])
+            .modifications(vec![
+                ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                },
+            ])
             .description(text.to_string()),
     )
 }
@@ -2489,7 +2810,11 @@ pub(crate) fn parse_attached_creature_assign_damage_as_though_unblocked(
     Some(
         StaticDefinition::continuous()
             .affected(affected)
-            .modifications(vec![ContinuousModification::AssignDamageAsThoughUnblocked])
+            .modifications(vec![
+                ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                },
+            ])
             .description(text.to_string()),
     )
 }
@@ -2627,27 +2952,41 @@ pub(crate) fn try_parse_ignore_landwalk_for_blocking(
     tp: &TextPair<'_>,
     text: &str,
 ) -> Option<StaticDefinition> {
-    let ((q1, q2), rest) = nom_on_lower(tp.original, tp.lower, |i| {
+    // CR 702.14a: "landwalk abilities ... those abilities" names every landwalk
+    // (Staff of the Ages) — the `None` qualifier.
+    let (qualifier, rest) = nom_on_lower(tp.original, tp.lower, |i| {
         let (i, _) = tag::<_, _, OracleError<'_>>("creatures with ").parse(i)?;
-        let (i, q1) = parse_basic_landwalk_qualifier(i)?;
-        let (i, _) = tag(" can be blocked as though they didn't have ").parse(i)?;
-        let (i, q2) = parse_basic_landwalk_qualifier(i)?;
+        let (i, qualifier) = alt((
+            value(
+                None,
+                tag("landwalk abilities can be blocked as though they didn't have those abilities"),
+            ),
+            map(
+                (
+                    parse_basic_landwalk_qualifier,
+                    tag(" can be blocked as though they didn't have "),
+                    parse_basic_landwalk_qualifier,
+                ),
+                |(q1, _, q2)| Some((q1, q2)),
+            ),
+        ))
+        .parse(i)?;
         let (i, _) = opt(tag(".")).parse(i)?;
-        Ok((i, (q1, q2)))
+        Ok((i, qualifier))
     })?;
     if !rest.trim().is_empty() {
         return None;
     }
-    // CR 702.14d: qualifiers don't cancel cross-type. Printed cards always
-    // reference the same qualifier on both sides; guard against false matches.
-    if q1 != q2 {
-        return None;
-    }
+    let qualifier = match qualifier {
+        None => None,
+        // CR 702.14d: qualifiers don't cancel cross-type. Printed cards always
+        // reference the same qualifier on both sides; guard against false matches.
+        Some((q1, q2)) if q1 == q2 => Some(q1.to_string()),
+        Some(_) => return None,
+    };
     Some(
-        StaticDefinition::new(StaticMode::IgnoreLandwalkForBlocking {
-            qualifier: Some(q1.to_string()),
-        })
-        .description(text.to_string()),
+        StaticDefinition::new(StaticMode::IgnoreLandwalkForBlocking { qualifier })
+            .description(text.to_string()),
     )
 }
 
@@ -2798,6 +3137,17 @@ pub(crate) fn parse_subject_combat_rule_static(text: &str) -> Option<StaticDefin
     if trailing.is_empty() {
         return Some(def);
     }
+    // CR 506.5: "can't attack/block alone [unless …]" is a different restriction
+    // (attacking or blocking alone), owned by the `CombatAlone` arm. The
+    // whole-line `unless` scan below would otherwise attach the gate to a
+    // blanket `CantAttack`/`CantBlock` and drop "alone" (Pipsqueak, Rebel
+    // Strongarm), so decline and let that arm read the line.
+    if tag::<_, _, OracleError<'_>>("alone")
+        .parse(trailing)
+        .is_ok()
+    {
+        return None;
+    }
     let tp = TextPair::new(text, &lower);
     if let Some(unless_cond) =
         super::shared::parse_unless_static_condition(&tp, def.affected.as_ref())
@@ -2856,6 +3206,33 @@ pub(crate) fn parse_subject_combat_rule_static(text: &str) -> Option<StaticDefin
 /// `parse_opponent_most_life_restriction` selector rather than re-deriving the
 /// `PlayerAttribute` shape.
 fn parse_required_defender_selector(input: &str) -> OracleResult<'_, PlayerFilter> {
+    // CR 303.4 + CR 301.5 + CR 109.4: "enchanted/equipped creature's controller"
+    // (Public Enemy) — the player who controls the creature the source is
+    // attached to, re-evaluated each declare-attackers step like any other
+    // `Matching` class. An unattached source names no one, so the requirement
+    // has no defender and is dropped (CR 508.1d).
+    if let Ok((rest, host)) = terminated(
+        alt((
+            value(
+                FilterProp::EnchantedBy,
+                tag::<_, _, OracleError<'_>>("enchanted creature"),
+            ),
+            value(FilterProp::EquippedBy, tag("equipped creature")),
+        )),
+        tag("'s controller"),
+    )
+    .parse(input)
+    {
+        return Ok((
+            rest,
+            PlayerFilter::ControlsCount {
+                relation: PlayerRelation::All,
+                filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![host])),
+                comparator: Comparator::GE,
+                count: Box::new(QuantityExpr::Fixed { value: 1 }),
+            },
+        ));
+    }
     let (input, _) = alt((tag::<_, _, OracleError<'_>>("an "), tag("a "))).parse(input)?;
     let (input, _) = tag("opponent").parse(input)?;
     // Optional "with the most life [among your opponents]" qualifier; fall back to
@@ -2870,7 +3247,10 @@ fn parse_required_defender_selector(input: &str) -> OracleResult<'_, PlayerFilte
 /// predicate. Consumes the verb, the defender selector, and the recurring-combat
 /// suffix, returning the selected `PlayerFilter` for the required defender.
 fn parse_attacks_required_defender_nom(input: &str) -> OracleResult<'_, PlayerFilter> {
-    let (input, _) = tag::<_, _, OracleError<'_>>("attacks ").parse(input)?;
+    // "attacks" for a singular subject (Galactus), "attack" for a plural one
+    // ("All creatures attack …", Public Enemy).
+    let (input, _) =
+        alt((tag::<_, _, OracleError<'_>>("attacks "), tag("attack "))).parse(input)?;
     let (input, filter) = parse_required_defender_selector(input)?;
     let (input, _) = alt((
         tag::<_, _, OracleError<'_>>(" each combat if able"),
@@ -2912,11 +3292,10 @@ fn parse_forced_attack_defender_static_body(text: &str) -> Option<StaticDefiniti
         nom_primitives::scan_preceded(&lower, parse_attacks_required_defender_nom)?;
     let subject = text[..subject_lower.len()].trim();
     let affected = parse_rule_static_subject_filter(subject)?;
-    let mut def = StaticDefinition::new(StaticMode::MustAttackDefender {
+    let mode = StaticMode::MustAttackDefender {
         defender: RequiredDefender::Matching { filter },
-    })
-    .affected(affected)
-    .description(text.to_string());
+    };
+    let mut def = subject_static_mode_definition(affected, mode.clone(), text);
     // Consume an optional trailing period; any remaining tail MUST be a recognized
     // `unless` gate (CR 604.1) — otherwise decline so an unrecognized rider cannot
     // yield a half-parsed static (coverage stays honest / red).
@@ -2952,8 +3331,7 @@ fn parse_forced_attack_defender_static_body(text: &str) -> Option<StaticDefiniti
     // gate first turns such a leaf into the same `Not(Unrecognized)` shape, so
     // the `contains_unrecognized` decline below catches both classes with one
     // check instead of letting the un-satisfiable one through.
-    let condition =
-        gate_static_condition(&def.mode, condition, gap_text.trim().trim_end_matches('.'));
+    let condition = gate_static_condition(&mode, condition, gap_text.trim().trim_end_matches('.'));
     if condition.contains_unrecognized() {
         return None;
     }
@@ -3558,6 +3936,92 @@ pub(crate) fn parse_block_shadow_as_though(
     )
 }
 
+/// CR 509.1a + CR 609.4: parse "<subject> can block as though <they were | it
+/// were> untapped" (Masako the Humorless: "Tapped creatures you control can
+/// block as though they were untapped.") into a `StaticMode::CanBlockWhileTapped`
+/// on `affected`. Declines (graceful fall-through) when the tail is not exactly
+/// the untapped permission or the subject is not a continuous subject.
+#[inline(never)]
+pub(crate) fn parse_block_as_though_untapped(
+    tp: &TextPair<'_>,
+    description: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+
+    let (subject_prefix, after_block) = nom_primitives::scan_split_at_phrase(tp.lower, |i| {
+        tag::<_, _, VE>("can block as though ").parse(i)
+    })?;
+    let (rest, _) = (
+        tag::<_, _, VE>("can block as though "),
+        alt((tag("they were"), tag("it were"))),
+        tag(" untapped"),
+        opt(tag(".")),
+        space0,
+    )
+        .parse(after_block)
+        .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+
+    let subject_original = tp.original[..subject_prefix.len()].trim();
+    let affected = parse_continuous_subject_filter(subject_original)?;
+
+    Some(
+        StaticDefinition::new(StaticMode::CanBlockWhileTapped)
+            .affected(affected)
+            .description(description.to_string()),
+    )
+}
+
+/// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: parse "<subject> can block
+/// <attackers> as though <it|they> had reach" (Dragon Hunter: "This creature
+/// can block Dragons as though it had reach.") into a
+/// `StaticMode::CanBlockAsThoughReach` on `affected`. The attacker class goes
+/// through the shared block-object grammar; `creatures with flying` names every
+/// flier and lowers to `attackers: None`. Declines (graceful fall-through) when
+/// the tail is not exactly the reach permission.
+#[inline(never)]
+pub(crate) fn parse_block_as_though_reach(
+    tp: &TextPair<'_>,
+    description: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+
+    let (subject_prefix, after_block) =
+        nom_primitives::scan_split_at_phrase(tp.lower, |i| tag::<_, _, VE>("can block ").parse(i))?;
+    let (rest, attackers) = preceded(
+        tag::<_, _, VE>("can block "),
+        alt((
+            value(None, tag("creatures with flying")),
+            map(super::shared::parse_block_object_filter, Some),
+        )),
+    )
+    .parse(after_block)
+    .ok()?;
+    let (rest, _) = (
+        tag::<_, _, VE>(" as though "),
+        alt((tag("it"), tag("they"))),
+        tag(" had reach"),
+        opt(tag(".")),
+        space0,
+    )
+        .parse(rest)
+        .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+
+    let subject_original = tp.original[..subject_prefix.len()].trim();
+    let affected = parse_continuous_subject_filter(subject_original)?;
+
+    Some(
+        StaticDefinition::new(StaticMode::CanBlockAsThoughReach { attackers })
+            .affected(affected)
+            .description(description.to_string()),
+    )
+}
+
 /// CR 508.1d / CR 509.1c: Parse subject-scoped "attack/block each combat if able" patterns.
 ///
 /// Handles "All creatures attack each combat if able", "Creatures you control attack each
@@ -3845,7 +4309,9 @@ mod assign_damage_pronoun_tests {
         assert_eq!(def.affected, Some(TargetFilter::SelfRef));
         assert_eq!(
             def.modifications,
-            vec![ContinuousModification::AssignDamageAsThoughUnblocked]
+            vec![ContinuousModification::AssignDamageAsThoughUnblocked {
+                assignment: crate::types::ability::UnblockedAssignment::MayChoose
+            }]
         );
     }
 

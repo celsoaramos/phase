@@ -75,6 +75,7 @@ fn momir_state(pool: &[(u32, &str)]) -> (GameState, ObjectId) {
         Vec::new(),
         Vec::new(),
         vec![momir_emblem_ability()],
+        Vec::new(),
     );
 
     (state, emblem_id)
@@ -469,6 +470,7 @@ fn grant_emblem_installs_command_zone_activated_ability() {
         Vec::new(),
         Vec::new(),
         vec![momir_emblem_ability()],
+        Vec::new(),
     );
     let emblem = &state.objects[&emblem_id];
     assert!(emblem.is_emblem);
@@ -610,6 +612,7 @@ fn create_token_copy_from_pool_instant_sorcery_guard() {
         Vec::new(),
         Vec::new(),
         vec![momir_emblem_ability()],
+        Vec::new(),
     );
 
     let effect = Effect::CreateTokenCopyFromPool {

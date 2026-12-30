@@ -40,6 +40,7 @@ use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
 
+pub use crate::game::effects::choose_and_sacrifice_rest::keeper_choice_baseline;
 /// The engine owns copy-source enumeration: which zone the filter names
 /// (`FilterProp::InZone`, battlefield by default), the `ExiledCardByIndex`
 /// resolution, the source exclusion, and the mana-value ceiling. Surfaced here
@@ -66,7 +67,8 @@ pub use copy::{
     project_copy_mana_spent_for_x,
 };
 pub use evoke::{
-    evoke_prompt_facts, EvokeImmediateOutcome, EvokePromptDescriptor, EvokePromptFacts,
+    evoke_only_cast_outcome, evoke_prompt_facts, EvokeImmediateOutcome, EvokePromptDescriptor,
+    EvokePromptFacts,
 };
 pub use filter::{
     BasicLegalityFilter, CandidateFilter, FilterCost, FilterPipeline, SimulationFilter,
@@ -139,10 +141,24 @@ pub fn validated_candidate_actions_for_semantic_owner(
     state: &GameState,
     semantic_owner: PlayerId,
 ) -> Vec<CandidateAction> {
+    validated_candidate_actions_for_semantic_owner_with_probe(state, semantic_owner, None)
+}
+
+/// [`validated_candidate_actions_for_semantic_owner`] sharing one
+/// `PriorityCastProbe` (mana sources, routes and verdicts) across the whole
+/// enumeration. `probe` must be built from `state` itself
+/// (`PriorityCastProbe::is_for_state`); the list is the same with or without it.
+pub(crate) fn validated_candidate_actions_for_semantic_owner_with_probe(
+    state: &GameState,
+    semantic_owner: PlayerId,
+    probe: Option<&crate::game::casting::PriorityCastProbe>,
+) -> Vec<CandidateAction> {
+    debug_assert!(probe.is_none_or(|probe| probe.is_for_state(state)));
     let pipeline = FilterPipeline::default_pipeline();
-    let mut actions = pipeline.apply(
+    let mut actions = pipeline.apply_with_probe(
         state,
-        candidates::candidate_actions_for_semantic_owner_with_probe(state, semantic_owner, None),
+        candidates::candidate_actions_for_semantic_owner_with_probe(state, semantic_owner, probe),
+        probe,
     );
     actions.sort_by(|a, b| a.action.cmp_stable(&b.action));
     actions
@@ -778,6 +794,10 @@ fn cheap_reject_candidate(state: &GameState, action: &GameAction) -> bool {
         | (WaitingFor::RevealUntilKeptChoice { .. }, GameAction::DecideOptionalEffect { .. })
         | (WaitingFor::RepeatDecision { .. }, GameAction::DecideOptionalEffect { .. })
         | (
+            WaitingFor::CoinFlipContinueChoice { .. },
+            GameAction::DecideOptionalEffect { .. },
+        )
+        | (
             WaitingFor::CastOffer {
                 kind: CastOfferKind::Cascade { .. },
                 ..
@@ -828,9 +848,11 @@ fn cheap_reject_candidate(state: &GameState, action: &GameAction) -> bool {
             false
         }
         // CR 107.1c + CR 107.14: Submitted amount must fall within [min, max].
-        (WaitingFor::PayAmountChoice { min, max, .. }, GameAction::SubmitPayAmount { amount }) => {
-            *amount < *min || *amount > *max
-        }
+        (
+            WaitingFor::PayAmountChoice { min, max, .. }
+            | WaitingFor::ShieldPreventionSplit { min, max, .. },
+            GameAction::SubmitPayAmount { amount },
+        ) => *amount < *min || *amount > *max,
         // CR 103.5: SelectCards is invalid if (a) no pending entry exists for
         // any player whose hand contains all the selected cards, or (b) the
         // count doesn't match the pending entry's owed bottom count. Because
@@ -901,10 +923,15 @@ fn cheap_reject_candidate(state: &GameState, action: &GameAction) -> bool {
                 // CR 608.2d: the published cardinality bounds the selection —
                 // exactly `count` cards, or (CR 107.1c) any subset for "any number".
                 let exact_count = match cardinality {
-                    crate::types::ability::ObjectSelectionCardinality::Exactly { count } => {
+                    crate::types::ability::ObjectSelectionCardinality::Exactly { count }
+                    | crate::types::ability::ObjectSelectionCardinality::AtRandom { count } => {
                         Some(*count as usize)
                     }
-                    crate::types::ability::ObjectSelectionCardinality::AnyNumber => None,
+                    crate::types::ability::ObjectSelectionCardinality::AnyNumber
+                    | crate::types::ability::ObjectSelectionCardinality::UpTo { .. }
+                    | crate::types::ability::ObjectSelectionCardinality::OnePerDistinct {
+                        ..
+                    } => None,
                 };
                 selection_mismatch(chosen, cards, exact_count)
             }
@@ -1098,6 +1125,31 @@ fn cheap_reject_candidate(state: &GameState, action: &GameAction) -> bool {
             let ctx = crate::game::filter::FilterContext::from_source(state, *source_id);
             selection_mismatch(chosen, cards, Some(1))
                 || !crate::game::filter::matches_target_filter(state, chosen[0], filter, &ctx)
+        }
+        // CR 608.2d + CR 107.3: a ChangeZone selection's aggregate budget
+        // ("total mana value X or less") makes an over-budget set illegal.
+        (
+            WaitingFor::EffectZoneChoice {
+                player: _,
+                cards,
+                count,
+                up_to,
+                effect_kind: crate::types::ability::EffectKind::ChangeZone,
+                mass_library_order: None,
+                is_cost_payment: false,
+                ..
+            },
+            GameAction::SelectCards { cards: chosen },
+        ) if !state.zone_choice_selection_constraints.is_empty() => {
+            let exact = if *up_to { None } else { Some(*count) };
+            selection_mismatch(chosen, cards, exact)
+                || (*up_to && chosen.len() > *count)
+                || crate::game::ability_utils::validate_selection_budget(
+                    state,
+                    chosen,
+                    state.zone_choice_selection_constraints.as_slice(),
+                )
+                .is_err()
         }
         (
             WaitingFor::EffectZoneChoice {
@@ -1511,7 +1563,7 @@ fn flat_actions_have_meaningful_priority(state: &GameState, actions: &[GameActio
                 ability_index,
             } => activate_ability_is_meaningful_priority(state, source_id, ability_index),
             FlatPriorityActionClass::CastSpell
-            | FlatPriorityActionClass::EndContinuousEffect
+            | FlatPriorityActionClass::EffectSpecialAction
             | FlatPriorityActionClass::Other => true,
         })
 }
@@ -1524,7 +1576,8 @@ enum FlatPriorityActionClass {
         source_id: ObjectId,
         ability_index: usize,
     },
-    EndContinuousEffect,
+    /// CR 116.2c / CR 116.2d: an optional payment to end or ignore an effect.
+    EffectSpecialAction,
     Other,
 }
 
@@ -1547,7 +1600,11 @@ fn classify_flat_priority_action(action: &GameAction) -> FlatPriorityActionClass
         // CR 116.2c + CR 732.4 + CR 104.4b: paying to end an effect is
         // optional, so it is meaningful to the loop firewall even though the
         // own-upkeep/draw classifier below deliberately auto-passes it.
-        GameAction::EndContinuousEffect { .. } => FlatPriorityActionClass::EndContinuousEffect,
+        // CR 116.2d: paying to ignore a static's effect is the same kind of
+        // optional, always-available payment.
+        GameAction::EndContinuousEffect { .. } | GameAction::IgnoreStaticEffect { .. } => {
+            FlatPriorityActionClass::EffectSpecialAction
+        }
         GameAction::ChooseMeldPair { .. }
         | GameAction::ChooseEntryAttackTarget { .. }
         | GameAction::PlayLand { .. }
@@ -1713,7 +1770,7 @@ fn flat_actions_have_meaningful_noncast_priority(
         .any(|action| match classify_flat_priority_action(action) {
             FlatPriorityActionClass::Pass
             | FlatPriorityActionClass::CastSpell
-            | FlatPriorityActionClass::EndContinuousEffect => false,
+            | FlatPriorityActionClass::EffectSpecialAction => false,
             FlatPriorityActionClass::ActivateAbility {
                 source_id,
                 ability_index,
@@ -2244,6 +2301,12 @@ fn ordinary_pass_recommended(
     // non-mana triggers, and issue #544 sac-for-mana on an opponent's turn are
     // held below by the same engine-authoritative legality predicates.
     if !on_own_turn {
+        // Every rung below this point holds on a meaningful flat action, and the
+        // caller already has that list: read it before the castability sweep and
+        // before simulating every mana source (a large board pays for each one).
+        if flat_actions_have_meaningful_priority(state, actions) {
+            return false;
+        }
         let probe: &_ = cast_probe.get_or_insert_with(|| {
             crate::game::casting::PriorityCastProbe::from_flushed_state(state.clone(), player)
         });
@@ -2286,6 +2349,10 @@ fn ordinary_pass_recommended(
     }
 
     if on_own_turn {
+        // The final hold below is the same answer; see the opposing-turn rung.
+        if flat_actions_have_meaningful_priority(state, actions) {
+            return false;
+        }
         let probe: &_ = cast_probe.get_or_insert_with(|| {
             crate::game::casting::PriorityCastProbe::from_flushed_state(state.clone(), player)
         });
@@ -2304,9 +2371,8 @@ fn ordinary_pass_recommended(
     // no downstream use is not a meaningful priority window — let auto-pass fire.
     // Short-circuit order preserves perf: the followup scan runs only when the
     // flat list is not already meaningful AND a sac-for-mana source is present.
-    let holds = flat_actions_have_meaningful_priority(state, actions)
-        || *grouped_mana_priority
-            .get_or_insert_with(|| grouped_mana_requires_priority(state, player))
+    let holds = *grouped_mana_priority
+        .get_or_insert_with(|| grouped_mana_requires_priority(state, player))
         || {
             // Short-circuit: only sweep (or reuse the rung-5 sweep) when the flat
             // list is not already meaningful AND a sac-for-mana source is present.
@@ -2387,7 +2453,7 @@ pub(crate) fn viewer_pass_recommendation_with_reason(
         } else if owner == player {
             match holder_actions {
                 Some(actions) => auto_pass_recommended(state, actions),
-                None => auto_pass_recommended(state, &flat_priority_actions(state)),
+                None => auto_pass_recommended(state, &legal_actions(state)),
             }
         } else {
             // Both flat and grouped action queries need this seat's hand,
@@ -2516,44 +2582,71 @@ fn target_selection_actions_without_simulation(state: &GameState) -> Option<Vec<
     Some(actions)
 }
 
+/// Whether choosing `action`'s target leaves another target to choose, so it cannot
+/// complete target declaration. Decided without cloning the game state.
+fn advances_target_selection(state: &GameState, action: &GameAction) -> bool {
+    let (
+        WaitingFor::TargetSelection {
+            pending_cast,
+            target_slots,
+            selection,
+            ..
+        },
+        GameAction::ChooseTarget { target },
+    ) = (&state.waiting_for, action)
+    else {
+        return false;
+    };
+    matches!(
+        choose_target_for_ability(
+            state,
+            &pending_cast.ability,
+            target_slots,
+            &pending_cast.target_constraints,
+            selection,
+            target.clone(),
+        ),
+        Ok(TargetSelectionAdvance::InProgress(_))
+    )
+}
+
 /// Returns target choices that cannot complete target declaration without
 /// cloning the game state. Terminal choices and cancellation remain on the
 /// validation pipeline because they can immediately advance into cost payment.
+///
+/// The pipeline runs over the whole list, so interchangeable targets share one
+/// simulation. Asked one candidate at a time, an Equip in front of 1,200 tokens cloned the
+/// game 1,200 times for each snapshot of the table (MagicFinder, 27/12/2026).
 fn target_selection_actions_with_nonterminal_fast_path(
     state: &GameState,
 ) -> Option<Vec<GameAction>> {
-    let WaitingFor::TargetSelection {
-        pending_cast,
-        target_slots,
-        selection,
-        ..
-    } = &state.waiting_for
-    else {
+    if !matches!(state.waiting_for, WaitingFor::TargetSelection { .. }) {
         return None;
-    };
-
-    let pipeline = FilterPipeline::default_pipeline();
-    let mut actions = Vec::new();
-    for candidate in candidate_actions(state) {
-        let advances_without_completion = match &candidate.action {
-            GameAction::ChooseTarget { target } => matches!(
-                choose_target_for_ability(
-                    state,
-                    &pending_cast.ability,
-                    target_slots,
-                    &pending_cast.target_constraints,
-                    selection,
-                    target.clone(),
-                ),
-                Ok(TargetSelectionAdvance::InProgress(_))
-            ),
-            _ => false,
-        };
-        if advances_without_completion || pipeline.accepts(state, &candidate) {
-            actions.push(candidate.action);
-        }
     }
+    let actions = FilterPipeline::default_pipeline()
+        .apply_unless(state, candidate_actions(state), None, |candidate| {
+            advances_target_selection(state, &candidate.action)
+        })
+        .into_iter()
+        .map(|candidate| candidate.action)
+        .collect();
     Some(actions)
+}
+
+/// Whether a target choice has at least one legal answer, stopping at the first. `None`
+/// when `legal_actions` would first have to prepare the state (a staged payment, dirty
+/// layers) or the decision is not a target choice.
+fn target_selection_has_a_legal_action(state: &GameState) -> Option<bool> {
+    if !matches!(state.waiting_for, WaitingFor::TargetSelection { .. })
+        || state.payment_transaction.is_some()
+        || state.layers_dirty.is_dirty()
+    {
+        return None;
+    }
+    let pipeline = FilterPipeline::default_pipeline();
+    Some(candidate_actions(state).iter().any(|candidate| {
+        advances_target_selection(state, &candidate.action) || pipeline.accepts(state, candidate)
+    }))
 }
 
 /// The flat priority-action list: validated candidate actions minus mana
@@ -3262,7 +3355,11 @@ pub fn stuck_decision_diagnostic(state: &GameState) -> Option<StuckDecisionDiagn
     // `legal_actions`, for any of them), so compute the emptiness once rather
     // than per submitter. When empty, no submitter can act and all submitter
     // seats are stuck.
-    if !legal_actions(state).is_empty() {
+    // Only the emptiness matters: a target choice answers it at the first legal target
+    // instead of validating every one, for every viewer's snapshot.
+    let actionable = target_selection_has_a_legal_action(state)
+        .unwrap_or_else(|| !legal_actions(state).is_empty());
+    if actionable {
         return None;
     }
     Some(StuckDecisionDiagnostic {
@@ -4349,6 +4446,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(1),
+            declaring_for: None,
             valid_attacker_ids: Vec::new(),
             valid_attack_targets: Vec::new(),
             valid_attack_targets_by_attacker: None,
@@ -6858,12 +6956,14 @@ mod tests {
                         destination: None,
                         destination_constraint: OriginConstraint::Any,
                         valid_card: None,
+                        caused_by: None,
                     },
                     ZoneChangeClause {
                         origin: OriginConstraint::NotEquals(Zone::Battlefield),
                         destination: Some(Zone::Graveyard),
                         destination_constraint: OriginConstraint::Any,
                         valid_card: None,
+                        caused_by: None,
                     },
                 ]),
             );
@@ -7256,6 +7356,7 @@ mod tests {
                     destination: None,
                     destination_constraint: OriginConstraint::Any,
                     valid_card: None,
+                    caused_by: None,
                 },
             ])
         ));
@@ -7267,6 +7368,7 @@ mod tests {
                     destination: Some(Zone::Graveyard),
                     destination_constraint: OriginConstraint::Any,
                     valid_card: None,
+                    caused_by: None,
                 },
             ])
         ));
@@ -7519,6 +7621,7 @@ mod tests {
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,
@@ -7628,6 +7731,7 @@ mod tests {
                 mode: StaticMode::CastFromHandFree {
                     frequency: CastFrequency::Unlimited,
                     origin: CastFreeOrigin::Hand,
+                    grantee: crate::types::statics::ProhibitionScope::Controller,
                 },
                 affected: Some(TargetFilter::Any),
                 modifications: vec![],
@@ -7646,6 +7750,7 @@ mod tests {
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,
@@ -8181,6 +8286,7 @@ mod tests {
                         zone: Zone::Graveyard,
                     }]),
             )),
+            constraint: None,
         });
         {
             let object = state.objects.get_mut(&source).unwrap();

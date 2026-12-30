@@ -3848,6 +3848,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
             .filter(|dynamic_count| reads_projected(dynamic_count)),
         // All other variants do not carry a projected-resource-reading dynamic_count.
         StaticMode::ImposeAdditionalCost { .. }
+        | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::CastWithAlternativeCost { .. }
         | StaticMode::TopOfLibraryCastPermission { .. }
@@ -3875,7 +3876,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::CantCauseSacrificeOrExile { .. }
         | StaticMode::CantCauseForcedAction { .. }
         | StaticMode::CastWithFlash
-        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }
@@ -3883,6 +3884,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantSacrifice { .. }
         | StaticMode::CantGainLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::CantLoseLife
         | StaticMode::PlayerProtection(..)
         | StaticMode::MustAttack
@@ -3895,6 +3897,9 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
+        | StaticMode::RevealFirstDraw { .. }
+        | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
         | StaticMode::CastFromHandFree { .. }
@@ -3903,6 +3908,9 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::CountersCantBeRemoved { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::CantChooseAsCastTarget { .. }
+        | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -3937,11 +3945,15 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::MustBeBlockedByAll { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::NoteAsPutInto { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -3950,11 +3962,14 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::BlockRestriction { .. }
         | StaticMode::NoMaximumHandSize
         | StaticMode::MaximumHandSize { .. }
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantHaveKeyword { .. }
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
         | StaticMode::LegendRuleDoesntApply
+        | StaticMode::StateBasedActionDoesntApply { .. }
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
@@ -3968,6 +3983,8 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockWhileTapped
+        | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -7996,6 +8013,9 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         StaticMode::ImposeAdditionalCost { cost, .. }
         | StaticMode::AlternativeKeywordCost { cost, .. }
         | StaticMode::CastWithAlternativeCost { cost, .. } => cost_reads(cost),
+        // CR 601.2b: an elective granted additional cost routes each payment it
+        // can ask for through the same AbilityCost scanner.
+        StaticMode::GrantSpellAdditionalCost { cost, .. } => cost.ability_costs().any(cost_reads),
         // CR 118.9 + CR 601.2f: cast-permission riders carrying an optional
         // `AbilityCost` payment (Bolas's Citadel's `alt_cost`, the graveyard/exile
         // permissions' `extra_cost`). Same fail-closed AbilityCost routing so a
@@ -8058,7 +8078,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::CantCauseSacrificeOrExile { .. }
         | StaticMode::CantCauseForcedAction { .. }
         | StaticMode::CastWithFlash
-        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }
@@ -8066,6 +8086,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantSacrifice { .. }
         | StaticMode::CantGainLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::CantLoseLife
         | StaticMode::PlayerProtection(..)
         | StaticMode::MustAttack
@@ -8078,6 +8099,9 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
+        | StaticMode::RevealFirstDraw { .. }
+        | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
         | StaticMode::CastFromHandFree { .. }
@@ -8089,6 +8113,9 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::CountersCantBeRemoved { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::CantChooseAsCastTarget { .. }
+        | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -8123,11 +8150,15 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::MustBeBlockedByAll { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::NoteAsPutInto { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -8136,11 +8167,14 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::BlockRestriction { .. }
         | StaticMode::NoMaximumHandSize
         | StaticMode::MaximumHandSize { .. }
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantHaveKeyword { .. }
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
         | StaticMode::LegendRuleDoesntApply
+        | StaticMode::StateBasedActionDoesntApply { .. }
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
@@ -8154,6 +8188,8 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockWhileTapped
+        | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -9285,6 +9321,8 @@ fn project_out_player_consumables(p: &mut Player) {
         cards_drawn_this_turn,
         cards_drawn_this_step,
         cards_drawn_last_turn,
+        turn_start,
+        noncombat_damage_taken_last_turn,
         opponent_spells_cast_since_own_last_turn,
         // Strict-equality fields (NOT projected) — bound `_`, NO `..`:
         id: _,
@@ -9344,6 +9382,10 @@ fn project_out_player_consumables(p: &mut Player) {
     // other draw consumables; the live counter is still read by
     // intervening-if checks on the real (post-collapse) state.
     *cards_drawn_last_turn = 0;
+    // CR 500.1: the turn-start snapshot is window-shifted the same way — each
+    // turn re-latches it — so it is projected out with the last-turn counts.
+    *turn_start = crate::types::player::TurnStartRecord::default();
+    *noncombat_damage_taken_last_turn = false;
     // CR 601.2i + CR 603.4: the last-turn spell snapshot is the same window-shifted count, and at
     // base the table-wide snapshot was projected out here (`GameState::spells_cast_last_turn`
     // reset), so a cast-bearing recurrence that crosses a turn boundary is not refused by strict
@@ -9804,6 +9846,12 @@ fn project_out_resources(state: &GameState) -> ResourceProjectedFrame {
     // `state.objects` it is redundant, since the damage writer keeps the set and
     // the latch in lockstep, and it matters only for set entries without an object.
     s.objects_that_dealt_damage.clear();
+    // CR 120.1 + CR 104.4b: the game-long record of damage dealt to players is the
+    // same append-only journal a damage loop pumps every period, like the per-game
+    // cast journals below. Its one reader, `PlayerFilter::OpponentDealtDamage`, is
+    // classified `projected: true` in `ability_scan`, which keeps the fire-time
+    // projected-read gate fail-closed while such a trigger is live.
+    s.player_damage_this_game.clear();
     // CR 601: per-turn / per-game cast journals.
     s.spells_cast_this_turn_by_player.clear();
     s.spells_cast_this_game.clear();
@@ -9826,6 +9874,9 @@ fn project_out_resources(state: &GameState) -> ResourceProjectedFrame {
     // boundary advances it every period.
     s.instruction_boundary_marks.clear();
     s.battlefield_entries_this_turn.clear();
+    // CR 500.1: the previous turn's entry ledger, latched at each turn boundary,
+    // is the same pumped journal one turn later.
+    s.battlefield_entries_last_turn.clear();
     s.created_tokens_this_turn.clear();
     s.players_who_created_token_this_turn.clear();
     s.sacrificed_permanents_this_turn.clear();
@@ -9923,6 +9974,8 @@ fn projected_player_axes(p: &Player) -> Vec<i64> {
         life_lost_last_turn: _,
         spells_cast_last_turn: _,
         cards_drawn_last_turn: _,
+        turn_start: _,
+        noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
         descended_this_turn: _,
         speed: _,
@@ -9989,6 +10042,8 @@ fn projected_player_maps(
         life_lost_last_turn: _,
         spells_cast_last_turn: _,
         cards_drawn_last_turn: _,
+        turn_start: _,
+        noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
         descended_this_turn: _,
         speed: _,
@@ -13834,7 +13889,7 @@ mod tests {
 
     #[test]
     fn phase4_v2_resource_comparison_retains_cycling_ledger_shape() {
-        use crate::types::ability::{CountScope, CyclingHistoryWindow::*};
+        use crate::types::ability::{CountScope, HistoryWindow::*};
         let caster = PlayerId(0);
         let other = PlayerId(1);
         let yidaro = "Yidaro, Wandering Monster";
@@ -18002,6 +18057,7 @@ mod tests {
             spell_filter: None,
             dynamic_count,
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         };
         assert!(
             !cover_with_static_on_stable(modify(Some(object_count_ref()))),
@@ -18033,6 +18089,7 @@ mod tests {
             spell_filter: None,
             dynamic_count,
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         };
         // `cover_with_static_on_stable`'s board with the period's energy journal as the only
         // variable: the source stays put, one inert fodder token is minted, and the CURRENT
@@ -18146,6 +18203,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }));
             state
         };
@@ -18189,6 +18247,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count: Some(QuantityRef::EnergyPaidOrLostThisTurn),
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }));
             let mut state = GameState::new_two_player(7);
             state.objects.insert(oid, object);
@@ -18245,6 +18304,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }));
             state.players[0].energy_paid_or_lost_this_turn = 2;
             state
@@ -18291,6 +18351,7 @@ mod tests {
                 spell_filter: None,
                 dynamic_count: Some(QuantityRef::EnergyPaidOrLostThisTurn),
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(TargetFilter::SelfRef);
             def.active_zones = crate::types::zones::self_spell_cost_mod_active_zones();
@@ -18363,6 +18424,7 @@ mod tests {
                         window: TurnWindow::ThisTurn,
                     }),
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }));
             state
         };
@@ -19140,6 +19202,7 @@ mod tests {
             Effect::RememberCard {
                 target: TargetFilter::SelfRef,
                 retention: crate::types::ability::RememberRetention::Replace,
+                remembered_as: crate::types::ability::RememberedAs::Chosen,
             },
         );
         {
@@ -22166,6 +22229,7 @@ mod tests {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(TargetFilter::SelfRef)
             .condition(StaticCondition::QuantityComparison {
@@ -23453,6 +23517,7 @@ mod tests {
             amount: 1,
             applied: Default::default(),
             damage_source: Default::default(),
+            cause: None,
         }];
         assert!(
             crate::game::replacement::proposed_event_prompt_cause(
@@ -26362,7 +26427,7 @@ mod tests {
 
     #[test]
     fn phase4_v3_turn_cycle_preserves_current_turn_membership() {
-        use crate::types::ability::{CountScope, CyclingHistoryWindow::*};
+        use crate::types::ability::{CountScope, HistoryWindow::*};
         use crate::types::format::FormatConfig;
         let caster = PlayerId(0);
         let other = PlayerId(1);
@@ -27238,6 +27303,7 @@ mod tests {
             object_id: member,
             caused_by: None,
             incarnation: Some(incarnation),
+            occasion: Default::default(),
         });
         state.deferred_triggers.clear();
         state
@@ -27272,6 +27338,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     extra_keywords: vec![],
                     additional_modifications: vec![],
+                    attach_to: None,
                 },
                 vec![],
                 member,
@@ -27807,6 +27874,8 @@ mod tests {
                         stack_entry: Some(activation),
                         activation_cost: BoundActivationCost::Unknown,
                         loyalty_counters_removed: None,
+                        permanents_sacrificed: None,
+                        life_paid: None,
                     }),
                     description: None,
                     source_name: String::new(),
@@ -29150,6 +29219,7 @@ mod tests {
                 kind: crate::types::ability::DamageKindFilter::Any,
                 source: Some(Box::new(TargetFilter::SourceController)),
                 min_sources: 1,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
                 relation: crate::types::ability::PlayerRelation::Opponent,
             },
         };

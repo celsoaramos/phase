@@ -226,7 +226,10 @@ pub fn classify_payment_continuation(state: &GameState) -> PaymentContinuationSt
             } => classify_pending_mana_ability(state, pending_mana_ability),
             CollectEvidenceResume::Casting { .. }
             | CollectEvidenceResume::Effect { .. }
-            | CollectEvidenceResume::Resolution { .. } => PaymentContinuationState::NotAffiliated,
+            | CollectEvidenceResume::Resolution { .. }
+            | CollectEvidenceResume::UnlessPayment { .. } => {
+                PaymentContinuationState::NotAffiliated
+            }
         },
         _ => classify_parked_cost_move_root(state),
     }
@@ -584,6 +587,7 @@ fn announced_spell_id(state: &GameState, action: &GameAction) -> Option<ObjectId
         | GameAction::DeclineShortcut
         | GameAction::PrecastCopyShortcut { .. }
         | GameAction::EndContinuousEffect { .. }
+        | GameAction::IgnoreStaticEffect { .. }
         | GameAction::BeginResolveAll { .. }
         | GameAction::RespondResolveAllConsent { .. }
         | GameAction::RevokeResolveAllConsent { .. } => None,
@@ -790,14 +794,18 @@ fn witness_payment_continuations_inner(
             .then_with(|| left.cmp_stable(right))
             .then_with(|| left_index.cmp(right_index))
     });
-    let direct_root_count = order
+    let partial_direct_payment_search = order
         .iter()
-        .take_while(|(_, action)| payment_action_priority(action) == 0)
-        .count();
-    let partial_direct_payment_search = direct_root_count > 0;
+        .any(|(_, action)| payment_action_priority(action) == 0);
     if partial_direct_payment_search {
-        order.truncate(direct_root_count);
+        // CR 601.2h: finishing the payment stays among the certified roots. When the
+        // only taps left are refused by the AI (a Talisman whose colored mana the cost
+        // still needs, next to Inspiring Statuary), it is the one that casts the spell.
+        order.retain(|(_, action)| {
+            payment_action_priority(action) == 0 || matches!(action, GameAction::PassPriority)
+        });
     }
+    let direct_root_count = order.len();
     let attempt_budget = match policy {
         SearchPolicy::EveryRoot => (if partial_direct_payment_search {
             direct_root_count * 4
@@ -1323,9 +1331,10 @@ fn classify_parked_cost_move_root(state: &GameState) -> PaymentContinuationState
             CollectEvidenceResume::ManaAbility {
                 pending_mana_ability,
             } => classify_pending_mana_ability(state, pending_mana_ability),
-            CollectEvidenceResume::Casting { .. } | CollectEvidenceResume::Effect { .. } | CollectEvidenceResume::Resolution { .. } => {
-                PaymentContinuationState::NotAffiliated
-            }
+            CollectEvidenceResume::Casting { .. }
+            | CollectEvidenceResume::Effect { .. }
+            | CollectEvidenceResume::Resolution { .. }
+            | CollectEvidenceResume::UnlessPayment { .. } => PaymentContinuationState::NotAffiliated,
         },
         PendingCostMoveResume::Cast {
             player, pending: Some(pending), completion: PendingCostMoveCompletion::FinishPending,
@@ -1435,6 +1444,7 @@ fn classify_deferred_life_root(
             | ManaAbilityResume::CompanionToHand { .. }
             | ManaAbilityResume::PlanarDieRoll { .. }
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             | ManaAbilityResume::RoomUnlock { .. }
             | ManaAbilityResume::Foretell { .. }
             | ManaAbilityResume::TurnFaceUp { .. }
@@ -1543,6 +1553,7 @@ fn record_root_from_resume(
         | ManaAbilityResume::CompanionToHand { .. }
         | ManaAbilityResume::PlanarDieRoll { .. }
         | ManaAbilityResume::EndContinuousEffect { .. }
+        | ManaAbilityResume::IgnoreStaticEffect { .. }
         | ManaAbilityResume::RoomUnlock { .. }
         | ManaAbilityResume::Foretell { .. }
         | ManaAbilityResume::TurnFaceUp { .. }
@@ -1626,9 +1637,9 @@ fn waiting_for_contains_root(waiting_for: &WaitingFor, root: &PaymentContinuatio
             CollectEvidenceResume::ManaAbility {
                 pending_mana_ability,
             } => pending_mana_contains_root(pending_mana_ability, root),
-            CollectEvidenceResume::Effect { .. } | CollectEvidenceResume::Resolution { .. } => {
-                false
-            }
+            CollectEvidenceResume::Effect { .. }
+            | CollectEvidenceResume::Resolution { .. }
+            | CollectEvidenceResume::UnlessPayment { .. } => false,
         },
         _ => false,
     }
@@ -1664,7 +1675,9 @@ fn pending_cost_move_contains_root(
             CollectEvidenceResume::ManaAbility {
                 pending_mana_ability,
             } => pending_mana_contains_root(pending_mana_ability, root),
-            CollectEvidenceResume::Effect { .. } | CollectEvidenceResume::Resolution { .. } => false,
+            CollectEvidenceResume::Effect { .. }
+            | CollectEvidenceResume::Resolution { .. }
+            | CollectEvidenceResume::UnlessPayment { .. } => false,
         },
         Some(PendingCostMoveResume::Cast { pending: None, .. })
         | Some(PendingCostMoveResume::SacrificeForCost { pending: None, .. })

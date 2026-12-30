@@ -1,7 +1,7 @@
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::types::ability::{
     Effect, EffectError, EffectKind, EffectScope, ReplacementDefinition, ResolvedAbility,
-    TargetFilter, TargetRef,
+    SubAbilityLink, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -72,6 +72,25 @@ pub fn resolve(
         _ => vec![],
     };
 
+    // CR 701.19a + CR 614.1a: a rider gated on "if|when it regenerates this
+    // way" (Debt of Loyalty's control change, Matopi Golem's -1/-1 counter) is
+    // folded onto the regeneration as a `ContinuationStep`. It belongs to the
+    // shield, not to this resolution: it runs when, and only when, the shield
+    // regenerates the permanent (`destroy_applier` → the `Prevented` arm stashes
+    // the shield's `runtime_execute`). Bind its parent anaphor ("that creature",
+    // "that player") now, while the parent's targets are live (CR 608.2c), and
+    // install it once so every shield this resolution creates names it.
+    let rider = ability
+        .sub_ability
+        .as_deref()
+        .filter(|sub| sub.sub_link == SubAbilityLink::ContinuationStep)
+        .map(|sub| {
+            let mut rider = sub.clone();
+            crate::game::effects::bind_detached_continuation_to_parent(state, ability, &mut rider);
+            rider
+        });
+    let mut rider_id = None;
+
     // CR 614.8: Regeneration is a destruction-replacement effect. The word "instead"
     // is implicit: "The next time [permanent] would be destroyed this turn, instead
     // remove all damage, tap it, and remove from combat."
@@ -93,10 +112,15 @@ pub fn resolve(
         }
 
         // CR 701.19a: Create a regeneration shield as a replacement definition.
-        let shield = ReplacementDefinition::new(ReplacementEvent::Destroy)
+        let mut shield = ReplacementDefinition::new(ReplacementEvent::Destroy)
             .valid_card(TargetFilter::SelfRef)
             .description("Regenerate".to_string())
             .regeneration_shield();
+        if let Some(rider) = &rider {
+            let id = *rider_id
+                .get_or_insert_with(|| state.install_replacement_continuation(rider.clone()));
+            shield = shield.runtime_execute(id);
+        }
 
         if let Some(obj) = state.objects.get_mut(&obj_id) {
             // CR 701.19a: "If the effect of a resolving spell or ability regenerates

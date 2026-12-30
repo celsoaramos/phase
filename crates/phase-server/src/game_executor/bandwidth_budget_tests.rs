@@ -656,6 +656,7 @@ impl ScriptedGame {
             | WaitingFor::ArrangePlanarDeckTopChoice { .. }
             | WaitingFor::RedistributeLifeTotals { .. }
             | WaitingFor::CoinFlipKeepChoice { .. }
+            | WaitingFor::CoinFlipContinueChoice { .. }
             | WaitingFor::DieKeepChoice { .. }
             | WaitingFor::DigChoice { .. }
             | WaitingFor::DigRestSplitChoice { .. }
@@ -683,6 +684,7 @@ impl ScriptedGame {
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::SpellbookDraft { .. }
             | WaitingFor::DamageSourceChoice { .. }
+            | WaitingFor::ShieldPreventionSplit { .. }
             | WaitingFor::ModeChoice { .. }
             | WaitingFor::DiscardToHandSize { .. }
             | WaitingFor::OptionalCostChoice { .. }
@@ -704,6 +706,7 @@ impl ScriptedGame {
             | WaitingFor::PairChoice { .. }
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }

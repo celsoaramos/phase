@@ -1315,6 +1315,33 @@ pub fn target_constraints_from_modal(modal: &ModalChoice) -> Vec<TargetSelection
         .collect()
 }
 
+/// CR 700.2 + CR 601.2c: the group restrictions on the targets of a chosen
+/// mode set — the modal's own target constraints plus, when exactly one mode is
+/// chosen, that mode's own ("Destroy any number of target tapped creatures
+/// with different controllers" — Cloud's Limit Break's Blade Beam). A group
+/// restriction spans the whole selection, so a mode's constraint is exact only
+/// when that mode's targets are the whole selection; with several modes chosen
+/// the mode-level constraint has no per-mode scope here and is not applied.
+pub fn target_constraints_for_chosen_modes(
+    modal: &ModalChoice,
+    mode_abilities: &[AbilityDefinition],
+    indices: &[usize],
+) -> Vec<TargetSelectionConstraint> {
+    let mut constraints = target_constraints_from_modal(modal);
+    if let [only] = indices {
+        for constraint in mode_abilities
+            .get(*only)
+            .map(|mode| mode.target_constraints.as_slice())
+            .unwrap_or_default()
+        {
+            if !constraints.contains(constraint) {
+                constraints.push(constraint.clone());
+            }
+        }
+    }
+    constraints
+}
+
 pub fn modal_choice_for_player(
     state: &GameState,
     player: crate::types::player::PlayerId,
@@ -1976,6 +2003,7 @@ pub(crate) fn emit_face_dilemma_event(
         look_count: None,
         scry_bottom_count: None,
         scry_top_count: None,
+        source_id: None,
     });
 }
 
@@ -2486,7 +2514,8 @@ fn constraint_can_prune_prefix(constraint: &TargetSelectionConstraint) -> bool {
         TargetSelectionConstraint::DifferentTargetPlayers
         | TargetSelectionConstraint::ObjectControllers { .. }
         | TargetSelectionConstraint::SameZoneOwner { .. }
-        | TargetSelectionConstraint::DistinctCardTypes => true,
+        | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::SharesQualities { .. } => true,
     }
 }
 
@@ -5839,10 +5868,21 @@ fn validate_targets_in_chain_inner(
                     )
                     .collect()
             };
+            // CR 603.12 + CR 608.2c + CR 400.7j: a materialized reflexive's "it"
+            // ("When you put a creature card onto the battlefield this way, it
+            // fights ~" — Hans Eriksson) resolves with no ancestor in its chain;
+            // its own occurrence, bound to the object the instruction moved, is
+            // the referent. An anaphor names an object rather than a set to
+            // choose from, so it has no legal-target pool (`ParentTarget`
+            // enumerates none) and only its currency is checked here; whether
+            // it can fight is checked with the other fighter (CR 701.14b).
+            let detached_anaphor =
+                matches!(target, TargetFilter::ParentTarget) && parent_block.is_empty();
             let explicit: Vec<(Option<usize>, Occurrence)> = explicit_pool
                 .into_iter()
                 .filter(|(_, occurrence)| {
-                    legal.contains(&occurrence.0) && occurrence_is_current(occurrence)
+                    (detached_anaphor || legal.contains(&occurrence.0))
+                        && occurrence_is_current(occurrence)
                 })
                 .collect();
 
@@ -6189,6 +6229,19 @@ fn validate_targets_in_chain_inner(
                 .effect
                 .target_filter()
                 .is_some_and(|f| f.is_context_ref()) =>
+            {
+                vec![OccurrenceVerdict::PassThrough; occurrence_count]
+            }
+            // CR 603.7c + CR 115.1: creating a delayed triggered ability targets
+            // nothing. The entries a `CreateDelayedTrigger` node carries without a
+            // declaration of its own are the referent its payload reads ("When it
+            // dies this turn, return that card … at the beginning of the next end
+            // step": the dead card is a new object in the graveyard, CR 400.7),
+            // not targets it announced, so they cannot make it fail to resolve.
+            // Whether the payload can still affect that object is the payload's
+            // own question when it resolves.
+            None if matches!(validated.effect, Effect::CreateDelayedTrigger { .. })
+                && !node_has_stack_target_declaration(&validated) =>
             {
                 vec![OccurrenceVerdict::PassThrough; occurrence_count]
             }
@@ -7678,9 +7731,11 @@ fn quantity_expr_has_unresolved_variable(
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_expr_has_unresolved_variable(state, ability, inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .any(|expr| quantity_expr_has_unresolved_variable(state, ability, expr)),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .any(|expr| quantity_expr_has_unresolved_variable(state, ability, expr))
+        }
         QuantityExpr::Difference { left, right } => {
             quantity_expr_has_unresolved_variable(state, ability, left)
                 || quantity_expr_has_unresolved_variable(state, ability, right)
@@ -7850,11 +7905,14 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::CanEnchant { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -7869,6 +7927,8 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
@@ -7876,9 +7936,12 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -7889,6 +7952,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -7899,32 +7963,49 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
+        | FilterProp::ActivatedThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
+        | FilterProp::CardsAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -8224,7 +8305,12 @@ fn filter_needs_trigger_source(filter: &TargetFilter) -> bool {
             // CR 115.1d + CR 400.7: "other" in a triggered target clause is
             // relative to the event object, so enumeration must carry the
             // current trigger event into the filter context.
-            | FilterProp::OtherThanTriggerObject => true,
+            | FilterProp::OtherThanTriggerObject
+            // CR 607.2c + CR 400.7: "created with [this object]" names the
+            // incarnation the trigger captured, even after it left.
+            | FilterProp::PutOntoBattlefieldWithSource
+            // CR 603.2c: batch membership reads the resolving trigger's events.
+            | FilterProp::TriggerBatchMember => true,
             FilterProp::AnyOf { props } => props.iter().any(prop_needs),
             FilterProp::Not { prop } => prop_needs(prop),
             _ => false,
@@ -9093,6 +9179,10 @@ pub(crate) fn collect_player_targets(
             .filter(|p| match controller {
                 Some(ControllerRef::You) => p.id == ability.controller,
                 Some(ControllerRef::Opponent) => p.id != ability.controller,
+                // CR 102.4: you or a teammate.
+                Some(ControllerRef::YourTeam) => {
+                    super::players::is_on_team_of(state, ability.controller, p.id)
+                }
                 Some(ControllerRef::ScopedPlayer) => {
                     p.id == ability.scoped_player.unwrap_or(ability.controller)
                 }
@@ -10145,30 +10235,75 @@ pub(crate) fn per_player_target_fanout_population(
     if let (
         Some(ControllerRef::TargetPlayer),
         Some(QuantityExpr::Ref {
-            qty:
-                QuantityRef::PlayerCount {
-                    filter: population @ (PlayerFilter::All | PlayerFilter::Opponent),
-                },
+            qty: QuantityRef::PlayerCount { filter: population },
         }),
     ) = (&controller, maximum)
     {
-        return Some(population);
+        if is_target_fanout_population(population) {
+            return Some(population);
+        }
     }
 
     // Shape B preserves the legacy opponent-only repeat with an implicit controller.
+    // CR 102.2 + CR 122.1: the population may also be a qualified subset of the
+    // opponents ("for each opponent who has three or more poison counters" —
+    // Geth's Summons); `per_player_fanout_players` then seats only its members.
     match (controller, maximum, ability.repeat_for.as_ref()) {
         (
             None | Some(ControllerRef::You),
             Some(QuantityExpr::Fixed { value: 1 }),
             Some(QuantityExpr::Ref {
-                qty:
-                    QuantityRef::PlayerCount {
-                        filter: population @ PlayerFilter::Opponent,
-                    },
+                qty: QuantityRef::PlayerCount { filter: population },
             }),
-        ) => Some(population),
+        ) if is_opponent_fanout_population(population) => Some(population),
         _ => None,
     }
+}
+
+/// CR 102.2 + CR 102.3: a Shape A fanout seats every player, every opponent, or
+/// every player other than the controller ("for each other player, exile up to
+/// one target creature that player controls" — Kaya, Spirits' Justice).
+/// CR 404.1: it may also seat the players selected by an attribute of their
+/// own zone ("for each graveyard with an instant or sorcery card in it" —
+/// Mysterious Stranger); `per_player_fanout_players` seats only its members.
+fn is_target_fanout_population(population: &PlayerFilter) -> bool {
+    match population {
+        PlayerFilter::All | PlayerFilter::Opponent => true,
+        PlayerFilter::AllExcept { exclude, relation } => {
+            **exclude == PlayerFilter::Controller
+                && *relation == crate::types::ability::PlayerRelation::All
+        }
+        PlayerFilter::PlayerAttribute { relation, .. } => {
+            *relation == crate::types::ability::PlayerRelation::All
+        }
+        _ => false,
+    }
+}
+
+/// CR 102.1: whether a fanout population can seat the ability's controller —
+/// every player, or the players of every relation selected by an attribute.
+fn fanout_population_seats_controller(population: &PlayerFilter) -> bool {
+    match population {
+        PlayerFilter::All => true,
+        PlayerFilter::PlayerAttribute { relation, .. } => {
+            *relation == crate::types::ability::PlayerRelation::All
+        }
+        _ => false,
+    }
+}
+
+/// CR 102.2: a Shape B fanout population is the opponents, or a subset of them
+/// selected by a per-candidate attribute (`PlayerFilter::PlayerAttribute` with
+/// the opponent relation).
+fn is_opponent_fanout_population(population: &PlayerFilter) -> bool {
+    matches!(
+        population,
+        PlayerFilter::Opponent
+            | PlayerFilter::PlayerAttribute {
+                relation: crate::types::ability::PlayerRelation::Opponent,
+                ..
+            }
+    )
 }
 
 /// CR 115.1: Order the available seats for presentation, active seat first.
@@ -10178,10 +10313,19 @@ fn per_player_fanout_players(state: &GameState, ability: &ResolvedAbility) -> Ve
     let Some(population) = per_player_target_fanout_population(ability) else {
         return Vec::new();
     };
+    // CR 102.2 + CR 122.1: a qualified population seats only the players it
+    // counts, read through the same authority as its `PlayerCount`.
+    let members = match population {
+        PlayerFilter::All | PlayerFilter::Opponent => None,
+        qualified => Some(super::quantity::player_count_matching_ids_for_ability(
+            state, qualified, ability,
+        )),
+    };
     players::apnap_order_from(state, None, ability.controller)
         .into_iter()
         .filter(|&id| {
-            (*population == PlayerFilter::All || id != ability.controller)
+            (fanout_population_seats_controller(population) || id != ability.controller)
+                && members.as_ref().is_none_or(|members| members.contains(&id))
                 && players::player_exists_for_choice(state, id)
         })
         .collect()
@@ -10362,6 +10506,25 @@ fn collect_per_player_target_fanout_slots(
     }
 
     Ok(())
+}
+
+/// CR 115.1 + CR 601.2c: how many announcement slots a per-player fanout node
+/// contributes — a player header and an object slot per seated player, with
+/// the seats `collect_per_player_target_fanout_slots` builds (an optional
+/// fanout omits a seat whose object pool is empty).
+fn per_player_fanout_announced_slot_count(state: &GameState, ability: &ResolvedAbility) -> usize {
+    let Some(object_filter) = per_player_fanout_object_filter(ability) else {
+        return 0;
+    };
+    per_player_fanout_players(state, ability)
+        .into_iter()
+        .filter(|&player| {
+            !ability.targeting_is_optional()
+                || !legal_object_targets_for_fanout_seat(state, ability, &object_filter, player)
+                    .is_empty()
+        })
+        .count()
+        * 2
 }
 
 fn collect_per_player_target_fanout_specs(
@@ -10959,9 +11122,9 @@ fn effect_slot_denotes_damage_any_target(effect: &Effect, slot: AbilityTargetSlo
         Effect::DealDamage { target, .. } => is_any_target_filter(target),
         // CR 115.1c: a draw replacement's slot is its substitute head's slot
         // (Words of War) — see `extract_target_filter_from_effect`.
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            effect_slot_denotes_damage_any_target(&replacement_effect.effect, slot)
-        }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => effect_slot_denotes_damage_any_target(&replacement_effect.effect, slot),
         // CR 115.4 + CR 615.7: a single, declared recipient for a finite
         // "next N damage" shield uses the same creature/player/planeswalker/
         // battle domain as any other damage target. Broadcast and source-scoped
@@ -11040,6 +11203,31 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
             && !matches!(
                 sub.effect,
                 Effect::PutSticker { .. } | Effect::TargetOnly { .. }
+            )
+            // CR 601.2c + CR 608.2c: a zone move of its parent's referent
+            // ("exile it instead") makes no choice of its own, so it defers
+            // nothing — following targeted instructions ("You may shuffle up to
+            // four target cards from your graveyard" — Devious Cover-Up) are
+            // still announced as the spell is cast. Other parent-referent nodes
+            // ("you may cast that card" after a reveal) still choose at
+            // resolution and keep deferring.
+            && !matches!(
+                sub.effect,
+                Effect::ChangeZone {
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+            )
+            // CR 601.2c + CR 608.2d: "you may exile a card from your hand"
+            // (The Wedding of River Song) picks only its own card while it
+            // resolves; the targets of the instructions after it are still
+            // announced as the spell is cast.
+            && !matches!(
+                sub.effect,
+                Effect::ChangeZone {
+                    origin: Some(Zone::Hand),
+                    ..
+                }
             ))
 }
 
@@ -13417,6 +13605,33 @@ fn assign_selected_slots_recursive(
         return Ok(());
     }
 
+    // CR 115.1 + CR 601.2c: a per-player fanout below the chain root ("Corrupted
+    // — For each opponent who has three or more poison counters ..., put up to
+    // one target creature card from that player's graveyard" — Geth's Summons)
+    // consumes its header and object slots here, exactly as the root fanout
+    // stores them; a declined optional object slot stores nothing.
+    if per_player_target_fanout_population(ability).is_some() {
+        for _ in 0..per_player_fanout_announced_slot_count(state, ability) {
+            let Some(selected_slot) = selected_slots.get(*next_slot) else {
+                return Err(EngineError::InvalidAction(
+                    "Missing target selection".to_string(),
+                ));
+            };
+            match selected_slot {
+                Some(target) => ability.push_chosen_target(target.clone()),
+                None if ability.targeting_is_optional() => {}
+                None => {
+                    return Err(EngineError::InvalidAction(
+                        "Missing required target".to_string(),
+                    ));
+                }
+            }
+            *next_slot += 1;
+        }
+        assign_sub_chain_selected_slots(state, ability, selected_slots, next_slot, announced)?;
+        return Ok(());
+    }
+
     if let Effect::MoveCounters {
         source,
         target,
@@ -14064,30 +14279,30 @@ fn pinned_occurrences_satisfy_constraints<'a>(
 /// those when a stateful validation path is available.
 /// CR 205.2a: can each set be assigned a distinct card type from its own types
 /// (a bipartite matching; the sets are small — one per announced target)?
-pub(crate) fn admits_distinct_card_type_assignment(
-    type_sets: &[Vec<crate::types::card_type::CoreType>],
+pub(crate) fn admits_distinct_member_assignment<T: PartialEq + Copy>(
+    member_sets: &[Vec<T>],
 ) -> bool {
-    fn assign(
+    fn assign<T: PartialEq + Copy>(
         index: usize,
-        type_sets: &[Vec<crate::types::card_type::CoreType>],
-        used: &mut Vec<crate::types::card_type::CoreType>,
+        member_sets: &[Vec<T>],
+        used: &mut Vec<T>,
     ) -> bool {
-        let Some(types) = type_sets.get(index) else {
+        let Some(members) = member_sets.get(index) else {
             return true;
         };
-        for core_type in types {
-            if used.contains(core_type) {
+        for member in members {
+            if used.contains(member) {
                 continue;
             }
-            used.push(*core_type);
-            if assign(index + 1, type_sets, used) {
+            used.push(*member);
+            if assign(index + 1, member_sets, used) {
                 return true;
             }
             used.pop();
         }
         false
     }
-    assign(0, type_sets, &mut Vec::new())
+    assign(0, member_sets, &mut Vec::new())
 }
 
 fn validate_target_constraints(
@@ -14099,6 +14314,23 @@ fn validate_target_constraints(
     let occurrences: Vec<ConstraintOccurrence<'_>> =
         targets.iter().map(|target| (target, None)).collect();
     validate_occurrence_constraints(state, &occurrences, constraints, ability)
+}
+
+/// CR 608.2d + CR 107.3: whether a resolution-time selection of `chosen`
+/// objects keeps every aggregate budget offered with the choice. The caps are
+/// fixed when the choice is offered, so no ability context is read here; the
+/// totals use the same signed, current-or-departing characteristics the
+/// announcement-time check reads.
+pub(crate) fn validate_selection_budget(
+    state: &GameState,
+    chosen: &[ObjectId],
+    constraints: &[TargetSelectionConstraint],
+) -> Result<(), EngineError> {
+    if constraints.is_empty() {
+        return Ok(());
+    }
+    let targets: Vec<TargetRef> = chosen.iter().copied().map(TargetRef::Object).collect();
+    validate_target_constraints(Some(state), &targets, constraints, None)
 }
 
 /// CR 115.3 + CR 601.2c: the group restrictions over a list of target
@@ -14151,28 +14383,72 @@ fn validate_occurrence_constraints(
                     SharedQualityRelation::DoesNotShare | SharedQualityRelation::Shares => {}
                 }
             }
-            // CR 115.1 + CR 205.2a + CR 601.2c: "up to one target … of each card
-            // type" (Uldaros Theorix) — the chosen objects need an injective
-            // assignment to distinct card types. Checked on every prefix, so a third
-            // creature-only card is refused as soon as it is picked.
-            TargetSelectionConstraint::DistinctCardTypes => {
+            // CR 115.1 + CR 601.2c: "target creatures with equal toughness"
+            // (CR 208.1) / "two target permanents that share a card type" — the
+            // chosen objects must have one value of each quality in common
+            // (`Shares`), or no two of them may (`DoesNotShare`). Both hold on
+            // every prefix of a legal set, so a target that breaks the relation
+            // is refused as soon as it is picked.
+            TargetSelectionConstraint::SharesQualities {
+                qualities,
+                relation,
+            } => {
                 let Some(state) = state else {
                     continue;
                 };
-                let type_sets: Vec<Vec<crate::types::card_type::CoreType>> = occurrences
+                let ids: Vec<ObjectId> = occurrences
                     .iter()
                     .filter_map(|(target, _)| match target {
-                        TargetRef::Object(id) => state
-                            .objects
-                            .get(id)
-                            .map(|obj| obj.card_types.core_types.clone()),
+                        TargetRef::Object(id) => Some(*id),
                         TargetRef::Player(_) => None,
                     })
                     .collect();
-                if !admits_distinct_card_type_assignment(&type_sets) {
-                    return Err(EngineError::InvalidAction(
-                        "Selected targets must each have a different card type".to_string(),
-                    ));
+                let holds = qualities.iter().all(|quality| match relation {
+                    SharedQualityRelation::Shares => {
+                        super::filter::objects_have_common_quality_value(state, &ids, quality)
+                    }
+                    SharedQualityRelation::DoesNotShare => {
+                        super::effects::search_library::selection_has_distinct_quality(
+                            state, &ids, quality,
+                        )
+                    }
+                });
+                if !holds {
+                    return Err(EngineError::InvalidAction(format!(
+                        "Selected object targets must {relation:?} {qualities:?}"
+                    )));
+                }
+            }
+            // CR 115.1 + CR 601.2c: one target per category member — "up to one
+            // target … of each card type" (Uldaros Theorix, CR 205.2a) and "for
+            // each color, up to one target … of that color" (Rogues' Gallery,
+            // CR 105.1). The chosen objects need an injective assignment to
+            // distinct members. Checked on every prefix, so a target that no
+            // free member can stand for is refused as soon as it is picked.
+            TargetSelectionConstraint::DistinctCategoryMembers { category } => {
+                let Some(state) = state else {
+                    continue;
+                };
+                let objects = occurrences.iter().filter_map(|(target, _)| match target {
+                    TargetRef::Object(id) => state.objects.get(id),
+                    TargetRef::Player(_) => None,
+                });
+                let admits = match category {
+                    crate::types::ability::IterationCategory::CardType => {
+                        let sets: Vec<_> = objects
+                            .map(|obj| obj.card_types.core_types.clone())
+                            .collect();
+                        admits_distinct_member_assignment(&sets)
+                    }
+                    crate::types::ability::IterationCategory::Color => {
+                        let sets: Vec<_> = objects.map(|obj| obj.color.clone()).collect();
+                        admits_distinct_member_assignment(&sets)
+                    }
+                };
+                if !admits {
+                    return Err(EngineError::InvalidAction(format!(
+                        "Selected targets must each stand for a different {category:?}"
+                    )));
                 }
             }
             TargetSelectionConstraint::SameZoneOwner { zone } => {
@@ -17118,6 +17394,7 @@ mod tests {
                 target: TargetFilter::Typed(
                     TypedFilter::creature().controller(ControllerRef::TargetPlayer),
                 ),
+                recipient: TargetFilter::Controller,
             },
             vec![],
             ObjectId(900),
@@ -17648,6 +17925,7 @@ mod tests {
                 target: TargetFilter::Typed(
                     TypedFilter::creature().controller(ControllerRef::TargetPlayer),
                 ),
+                recipient: TargetFilter::Controller,
             },
             1,
             1,
@@ -22196,6 +22474,7 @@ mod tests {
                     activity: ProhibitedActivity::ActivateAbilities {
                         exemption: ActivationExemption::ManaAbilities,
                         only_tag: None,
+                        kind: None,
                     },
                 },
             },
@@ -22921,6 +23200,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             ObjectId(1),
@@ -22999,6 +23279,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             ObjectId(1),
@@ -28400,6 +28681,7 @@ mod tests {
         let ledger = QuantityRef::BattlefieldEntriesThisTurn {
             player: PlayerScope::Controller,
             filter: filter.clone(),
+            window: TurnWindow::ThisTurn,
         };
         let live = QuantityRef::EnteredThisTurn { filter };
 
@@ -28852,7 +29134,9 @@ mod tests {
             .affected(TargetFilter::Typed(
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }]);
         let mut ability = ResolvedAbility::new(
             Effect::GenericEffect {
                 static_abilities: vec![static_def],
@@ -28904,7 +29188,9 @@ mod tests {
             .affected(TargetFilter::Typed(
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }]);
         let ability = ResolvedAbility::new(
             Effect::GenericEffect {
                 static_abilities: vec![static_def],
@@ -30478,12 +30764,14 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: crate::types::ability::RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: Some(creature_filter()),
                 recipient_object_filter: None,
             },
@@ -30537,12 +30825,14 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: crate::types::ability::RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
                 combat_scope: None,
                 target_filter: None,
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: Some(creature_filter()),
             },
@@ -30591,12 +30881,14 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: crate::types::ability::RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: Some(creature_filter()),
                 recipient_object_filter: Some(creature_filter()),
             },
@@ -30667,12 +30959,14 @@ mod tests {
         };
         let redirect = Effect::CreateDamageReplacement {
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
             source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
             combat_scope: None,
             target_filter: None,
             modification: None,
             redirect_to: Some(DamageRedirectTarget::ChosenTarget),
             redirect_amount: Some(PreventionAmount::Next(2)),
+            redirect_amount_dynamic: None,
             redirect_object_filter: Some(TargetFilter::Any),
             recipient_object_filter: None,
         };
@@ -30738,12 +31032,14 @@ mod tests {
         use crate::types::ability::{DamageRedirectTarget, PreventionAmount, RedirectionLifetime};
         Effect::CreateDamageReplacement {
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
             source_filter: None,
             combat_scope: None,
             target_filter: None,
             modification: None,
             redirect_to: Some(DamageRedirectTarget::ChosenTarget),
             redirect_amount: Some(PreventionAmount::Next(1)),
+            redirect_amount_dynamic: None,
             redirect_object_filter: Some(creature_filter()),
             recipient_object_filter: Some(TargetFilter::Any),
         }
@@ -30965,6 +31261,7 @@ mod tests {
             original_recipient_any_fixture();
         let effect = Effect::CreateDamageReplacement {
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
             source_filter: Some(TargetFilter::And {
                 filters: vec![
                     TargetFilter::ParentTargetSlot { index: 0 },
@@ -30976,6 +31273,7 @@ mod tests {
             modification: None,
             redirect_to: Some(DamageRedirectTarget::ChosenTarget),
             redirect_amount: Some(PreventionAmount::Next(1)),
+            redirect_amount_dynamic: None,
             redirect_object_filter: Some(TargetFilter::Any),
             recipient_object_filter: None,
         };
@@ -31600,6 +31898,7 @@ mod tests {
                 target: TargetFilter::Typed(
                     TypedFilter::creature().controller(ControllerRef::TargetPlayer),
                 ),
+                recipient: TargetFilter::Controller,
             },
             vec![],
             ObjectId(900),

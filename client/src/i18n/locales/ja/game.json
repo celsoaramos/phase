@@ -192,6 +192,7 @@
       "title": "選択済み",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "プレイヤー{{id}}",
+      "playerLabelValue": "プレイヤー{{id}}：{{label}}",
       "twoColorsValue": "{{first}}、{{second}}",
       "unknown": "不明",
       "kind": {
@@ -649,6 +650,8 @@
     "pendingHasKeyword": "次の呪文は{{keyword}}を持つ",
     "pendingFlash": "次の呪文を瞬速を持つかのように唱えられる",
     "pendingFree": "次の呪文をマナ・コストを支払わずに唱える",
+    "pendingAlternativeCost": "次の呪文は代替コストを支払って唱えられる",
+    "pendingEntersWithCounter": "次の呪文は追加の{{counter}}カウンターが置かれた状態で戦場に出る",
     "pendingCheaper": "次の呪文のコストは{{amount}}少なくなる",
     "companion": "相棒",
     "unboundedTooltip": "無制限の{{resource}}（∞）",
@@ -701,6 +704,7 @@
     "onlyForSpellProperty": "特定の特性を持つ呪文を唱えるためだけに使う",
     "impossible": "このマナは使えません",
     "convokePayment": "召集による支払い",
+    "notForGenericMana": "不特定マナ・コストには支払えない",
     "grantsProperty": "呪文に特性を与える",
     "grantCantBeCountered": "この呪文に使うと打ち消されなくなる"
   },
@@ -1358,6 +1362,7 @@
       },
       "impossible": "このマナは使用できません。",
       "convokePayment": "この召集の支払いにのみ使用可能。",
+      "notForGenericMana": "不特定マナ・コストの支払いには使えない。",
       "anySpell": "任意の"
     },
     "defiler": {
@@ -1540,6 +1545,8 @@
     "eachPlayerCopyChosen": {
       "singleTitle": "コピーするクリーチャーを1体選択",
       "singlePrompt": "選んだクリーチャーをコピーします。",
+      "gainControlTitle": "コントロールを得るクリーチャーを選ぶ",
+      "gainControlPrompt": "選んだクリーチャーのコントロールを得ます。",
       "title": "コピーするクリーチャーを選択",
       "prompt": "最初に選んだクリーチャーをコピーします。2体目も選んだ場合、そのパワーに等しい数の+1/+1カウンターをコピーの上に置きます。",
       "confirm": "確認",
@@ -1840,6 +1847,11 @@
       "subtitle": "カウンターを取り除くパーマネントを選択",
       "label": "取り除く"
     },
+    "effectOnChosen": {
+      "title": "コストを支払う",
+      "subtitle": "コストの対象を選ぶ（{{current}}/{{total}}）",
+      "label": "選ぶ"
+    },
     "blight": {
       "title": "荒廃",
       "subtitle_one": "あなたがコントロールする{{count}}体のクリーチャーに-1/-1カウンターを置く",
@@ -2003,6 +2015,13 @@
     "damageSource": {
       "title": "ダメージの発生源",
       "subtitle": "発生源を選択"
+    },
+    "shieldSplit": {
+      "title": "軽減の割り振り",
+      "subtitle": "{{shield}}（残り{{remaining}}）のうち、{{source}}からのダメージをいくつ軽減しますか？残りは他の発生源に割り振られます。",
+      "inputAria": "軽減するダメージ",
+      "confirm": "決定",
+      "prevent": "{{source}}から{{value}}軽減"
     },
     "manifestDread": {
       "title": "戦慄予示",
@@ -2285,6 +2304,7 @@
         "treasure": "宝物1つ",
         "food": "食物1つ",
         "tappedFish": "タップ状態の魚1体",
+        "octopus": "タコ1体",
         "extraTurn": "追加ターン1つ"
       }
     }
@@ -2792,7 +2812,8 @@
     "titleVote": "投票",
     "subtitleLabel": "{{name}}のラベルを選択",
     "subtitleVoteRemaining": "投票する（残り{{count}}）",
-    "subtitleVote": "投票する"
+    "subtitleVote": "投票する",
+    "skipVote": "投票をしない"
   },
   "advance": {
     "resolve": "解決",
@@ -2849,7 +2870,8 @@
   "counterRemoval": {
     "title": "{{counter}}カウンターを取り除く",
     "subtitle": "{{source}}には{{count}}個あります。残り：{{remaining}}",
-    "removeLabel": "取り除く"
+    "removeLabel": "取り除く",
+    "minimum": "少なくとも{{min}}個取り除いてください。"
   },
   "coinFlip": {
     "keep": {
@@ -2859,7 +2881,13 @@
       "tails": "裏"
     },
     "buttons": {
-      "keep": "これを保持"
+      "keep": "これを保持",
+      "flipAgain": "もう一度投げる",
+      "stop": "やめる"
+    },
+    "continue": {
+      "title": "投げ続けますか？",
+      "subtitle": "これまでに勝った回数：{{count}}。もう一度投げますか、それともやめて結果を確定しますか？"
     }
   },
   "dieRoll": {
@@ -2973,6 +3001,13 @@
     "reveal_one": "{{count}}枚を公開",
     "reveal_other": "{{count}}枚を公開",
     "decline": "公開しない"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
+    "decline": "Don't reveal"
   },
   "sandboxTools": {
     "permissionDenied": "この席ではデバッグ操作が無効です。ホストのデバッグパネルから権限を付与できます。",

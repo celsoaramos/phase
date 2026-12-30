@@ -73,7 +73,7 @@ impl<'a> StackTriggerContext<'a> {
 /// this context bridge makes its identity predicate answer the event object
 /// during both initial target selection and resolution-time rechecks, while
 /// preserving the ability source as the separate `source_id` authority.
-fn ability_target_filter_context<'a>(
+pub(crate) fn ability_target_filter_context<'a>(
     state: &GameState,
     ability: &'a ResolvedAbility,
 ) -> super::filter::FilterContext<'a> {
@@ -432,17 +432,36 @@ pub fn player_is_legal_target_with_source_name(
 /// construction; a nested `And`/`Or` leg fails `is_player_scope` and therefore
 /// fails CLOSED (no legal targets, CR 603.3d) rather than being enumerated with
 /// half its restriction dropped.
+///
+/// An [`is_earlier_target_exclusion`] leg is also admitted: it states no object
+/// characteristic, so "another target player" stays a player population.
 fn denotes_player_predicate_target(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::PlayerMatching { .. } => true,
         TargetFilter::And { filters } => {
-            filters.iter().all(TargetFilter::is_player_scope)
+            filters
+                .iter()
+                .all(|leg| leg.is_player_scope() || is_earlier_target_exclusion(leg))
                 && filters
                     .iter()
                     .any(|leg| matches!(leg, TargetFilter::PlayerMatching { .. }))
         }
         _ => false,
     }
+}
+
+/// CR 115.3 + CR 115.4: a leg that only says "other than the targets already
+/// chosen" ("another target player"). The slot authority
+/// (`ability_utils::legal_targets_for_selected_slot`) removes the earlier
+/// choices; the leg itself restricts neither players nor objects.
+fn is_earlier_target_exclusion(filter: &TargetFilter) -> bool {
+    matches!(
+        filter,
+        TargetFilter::Typed(tf)
+            if tf.type_filters.is_empty()
+                && tf.controller.is_none()
+                && matches!(tf.properties.as_slice(), [FilterProp::OtherThanEarlierTargets])
+    )
 }
 
 fn find_legal_targets_with_context(
@@ -612,6 +631,10 @@ fn find_legal_targets_with_context(
                 let include = match controller {
                     Some(ControllerRef::Opponent) => {
                         super::players::is_opponent(state, source_controller, player.id)
+                    }
+                    // CR 102.4: you or a teammate.
+                    Some(ControllerRef::YourTeam) => {
+                        super::players::is_on_team_of(state, source_controller, player.id)
                     }
                     Some(ControllerRef::You) => player.id == source_controller,
                     // CR 109.4: TargetPlayer is nonsensical when enumerating target
@@ -891,24 +914,69 @@ pub fn check_fizzle(original_targets: &[TargetRef], legal_targets: &[TargetRef])
     legal_targets.is_empty()
 }
 
+/// CR 603.4: the trigger event an intervening-if or a resolving trigger reads —
+/// the detection-time candidate while a trigger condition is being checked
+/// (`state.current_trigger_event` is not yet set then), else the event of the
+/// trigger now resolving.
+fn current_or_detection_trigger_event(state: &GameState) -> Option<GameEvent> {
+    crate::game::quantity::detection_trigger_event().or_else(|| state.current_trigger_event.clone())
+}
+
+/// CR 115.1 + CR 603.2: the controllers of the objects the spell that triggered
+/// the current `SpellCast` event targets — "an opponent controls" in "a spell
+/// that targets only a single nonland permanent an opponent controls", which a
+/// later "another opponent" excludes (Exterminator Magmarch). Empty outside a
+/// spell-cast trigger. A targeted object that left the battlefield answers with
+/// its last known controller.
+pub(crate) fn triggering_spell_target_controllers(state: &GameState) -> Vec<PlayerId> {
+    let Some(GameEvent::SpellCast { object_id, .. }) = current_or_detection_trigger_event(state)
+    else {
+        return Vec::new();
+    };
+    let Some(targets) = super::restrictions::triggering_spell_targets(state, object_id) else {
+        return Vec::new();
+    };
+    let mut controllers = Vec::new();
+    for target in targets {
+        let TargetRef::Object(id) = target else {
+            continue;
+        };
+        if let Some(controller) =
+            crate::game::ability_utils::last_known_permanent_controller(state, id)
+        {
+            if !controllers.contains(&controller) {
+                controllers.push(controller);
+            }
+        }
+    }
+    controllers
+}
+
 /// CR 115.1 + CR 707.10: True when `candidate_id` could be chosen as a target of
-/// the spell that triggered the current `SpellCast` event (Zada copy-count filter).
+/// the spell that triggered the current `SpellCast` event (Zada copy-count
+/// filter), or of the ability whose targeting triggered the current
+/// `BecomesTarget` event (Agrus Kos, Eternal Soldier).
 pub(crate) fn object_could_be_targeted_by_triggering_spell(
     state: &GameState,
     candidate_id: ObjectId,
 ) -> bool {
-    let Some(event) = state.current_trigger_event.as_ref() else {
+    let Some(event) = current_or_detection_trigger_event(state) else {
         return false;
     };
-    let Some(spell_id) = extract_source_from_event(event) else {
+    let Some(spell_id) = extract_source_from_event(&event) else {
         return false;
     };
-    let spell_controller = match event {
-        GameEvent::SpellCast { controller, .. } => *controller,
-        _ => return false,
+    let spell_ability = match &event {
+        GameEvent::SpellCast { controller, .. } => {
+            triggering_spell_resolved_ability(state, spell_id, *controller)
+        }
+        GameEvent::BecomesTarget {
+            targeter: Some(crate::types::events::Targeter::Ability(_)),
+            ..
+        } => targeting_ability_on_stack(state, spell_id).cloned(),
+        _ => None,
     };
-    let Some(spell_ability) = triggering_spell_resolved_ability(state, spell_id, spell_controller)
-    else {
+    let Some(spell_ability) = spell_ability else {
         return false;
     };
     let Ok(slots) = crate::game::ability_utils::build_target_slots(state, &spell_ability) else {
@@ -918,6 +986,22 @@ pub(crate) fn object_could_be_targeted_by_triggering_spell(
         slot.legal_targets
             .contains(&TargetRef::Object(candidate_id))
     })
+}
+
+/// CR 113.8 + CR 115.1: The ability on the stack whose targeting produced a
+/// `BecomesTarget` event naming `source_id` — the newest non-spell entry the
+/// event's source announced (the same id-or-source match the becomes-target
+/// matcher uses for an ability targeter).
+fn targeting_ability_on_stack(state: &GameState, source_id: ObjectId) -> Option<&ResolvedAbility> {
+    state
+        .stack
+        .iter()
+        .rev()
+        .find(|entry| {
+            !matches!(entry.kind, StackEntryKind::Spell { .. })
+                && (entry.id == source_id || entry.source_id == source_id)
+        })
+        .and_then(|entry| entry.ability())
 }
 
 /// CR 608.2h + CR 400.7: What a spell-cast trigger's "that spell" / self-cast
@@ -2654,6 +2738,21 @@ fn target_ref_matches_resolved_filter(
     target_ref_matches_resolved_filter_with_context(state, &target_filter, target, &ctx)
 }
 
+/// CR 115.7a: whether `target` satisfies an effect's restriction on a new
+/// target ("The new target must be a creature."), read for `controller` and
+/// `source_id` through the same zone- and player-aware legality door explicit
+/// targets use.
+pub(crate) fn target_ref_matches_restriction(
+    state: &GameState,
+    restriction: &TargetFilter,
+    target: &TargetRef,
+    source_id: ObjectId,
+    controller: PlayerId,
+) -> bool {
+    let ctx = super::filter::FilterContext::from_source_with_controller(source_id, controller);
+    target_ref_matches_resolved_filter_with_context(state, restriction, target, &ctx)
+}
+
 fn target_ref_matches_resolved_filter_with_context(
     state: &GameState,
     target_filter: &TargetFilter,
@@ -2914,7 +3013,10 @@ pub(crate) fn resolution_bound_attachment_hosts(
 fn names_resolution_bound_host(ability: &ResolvedAbility, recipient: &TargetFilter) -> bool {
     ability.target_choice_timing == TargetChoiceTiming::Resolution
         && ability.targets.is_empty()
-        && recipient.contains_source_attachment_host()
+        && (recipient.contains_source_attachment_host()
+            // CR 303.4b + CR 400.7j: an attached-set population ("enchanted
+            // creature and all Auras attached to it") binds its host leg.
+            || recipient.attached_set_host_leg().is_some())
 }
 
 fn live_host_meets_recipient(
@@ -2931,7 +3033,10 @@ fn live_host_meets_recipient(
         && super::filter::matches_target_filter(
             state,
             host,
-            &recipient.without_source_attachment_host(),
+            &recipient
+                .attached_set_host_leg()
+                .unwrap_or(recipient)
+                .without_source_attachment_host(),
             &ctx,
         )
 }
@@ -2981,9 +3086,12 @@ pub(crate) fn bind_resolution_attachment_hosts(
     state: &GameState,
     ability: &ResolvedAbility,
 ) -> ResolutionHostBinding {
+    // CR 303.4b + CR 400.7j: an attached-set mass move keeps its population
+    // in the hidden mass target; its host leg is the host it binds.
     let Some(recipient) = ability
         .effect
         .target_filter()
+        .or_else(|| crate::types::ability::mass_population_target(&ability.effect))
         .filter(|recipient| names_resolution_bound_host(ability, recipient))
     else {
         return ResolutionHostBinding::NotApplicable;
@@ -3238,6 +3346,19 @@ pub(crate) fn event_referent_controller(state: &GameState, event: &GameEvent) ->
             }
         });
     }
+    // CR 510.2 + CR 603.2c + CR 109.4: a batched combat-damage event ("one or
+    // more creatures … deal combat damage to a player") has no single source.
+    // "The controller of those creatures" is the player who controls every
+    // source in the batch (Nelly Borca, Impulsive Accuser), live or last
+    // known. Sources under different controllers name nobody rather than one
+    // of them by order.
+    if let GameEvent::CombatDamageDealtToPlayer { source_amounts, .. } = event {
+        let mut controllers = source_amounts
+            .iter()
+            .map(|(id, _)| crate::game::ability_utils::last_known_permanent_controller(state, *id));
+        let first = controllers.next()??;
+        return controllers.all(|c| c == Some(first)).then_some(first);
+    }
     let id = extract_source_from_event(event)?;
     // CR 400.7 + CR 509.3a: a narrowed block firing carries the blocker
     // incarnation alongside its object id. Resolve only that exact object, so
@@ -3466,6 +3587,12 @@ pub(crate) fn resolve_event_context_target_for_event_or_state(
                     crate::types::events::GameEvent::ZoneChanged { object_id, .. }
                         if *object_id != source_id =>
                     {
+                        return Some(TargetRef::Object(*object_id));
+                    }
+                    // CR 701.20a + CR 603.2: "that card" on a "whenever you reveal
+                    // … this way" trigger of a first-draw reveal is the revealed
+                    // card (God-Eternal Kefnet's "copy that card").
+                    crate::types::events::GameEvent::FirstDrawRevealed { object_id, .. } => {
                         return Some(TargetRef::Object(*object_id));
                     }
                     // CR 701.17c + CR 603.2: "that card" on a mill trigger is the
@@ -3814,6 +3941,33 @@ pub(crate) fn inferred_source_referent_is_unbound(
     })
 }
 
+/// CR 509.3c: the attacker of a "becomes blocked" firing and, when the event
+/// stamps it, the blocked incarnation. The bare once-per-combat firing keeps the
+/// single `(blocker, attacker)` pair; an effect-driven or threshold firing names
+/// the attacker directly; a per-blocker firing carries the pair.
+pub(crate) fn blocked_attacker_of_event(
+    event: &crate::types::events::GameEvent,
+) -> Option<(ObjectId, Option<u64>)> {
+    use crate::types::events::GameEvent;
+    match event {
+        GameEvent::AttackerBecameBlocked {
+            attacker,
+            attacker_incarnation,
+        } => Some((*attacker, *attacker_incarnation)),
+        GameEvent::AttackerBecameBlockedByFilteredBlocker { attacker, .. } => {
+            Some((*attacker, None))
+        }
+        GameEvent::BlockersDeclared { assignments, .. } => {
+            let mut attackers = assignments.iter().map(|(_, attacker)| *attacker);
+            let first = attackers.next()?;
+            attackers
+                .all(|attacker| attacker == first)
+                .then_some((first, None))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn blocked_attacker_from_event(
     event: &crate::types::events::GameEvent,
     source_id: ObjectId,
@@ -3822,11 +3976,18 @@ pub(crate) fn blocked_attacker_from_event(
     // firing carries an unambiguous (attacker, blocker) pair. The trigger source
     // is the attacker (the blocked creature), so "that creature"/"the other
     // creature" is the blocker — returned directly, with no orientation inference.
+    // The mirrored wording, "a creature with deathtouch … becomes blocked by this creature"
+    // (Mirror Shield), has the source as the blocker, so "that creature" is the attacker.
     if let crate::types::events::GameEvent::AttackerBecameBlockedByFilteredBlocker {
-        blocker, ..
+        attacker,
+        blocker,
     } = event
     {
-        return Some(*blocker);
+        return Some(if *blocker == source_id {
+            *attacker
+        } else {
+            *blocker
+        });
     }
     // CR 509.3c: an effect-driven "becomes blocked" carries only the attacker
     // (the blocked creature); "that creature" resolves to that attacker.
@@ -4032,6 +4193,11 @@ pub fn resolve_effect_player_ref(
             let index = filter.chosen_player_index().expect("checked by guard");
             ability.chosen_players.get(index as usize).copied()
         }
+        // CR 102.1: "the player whose turn it is" — the active player, read
+        // live when the reference resolves (Obeka, Brute Chronologist's may).
+        TargetFilter::Typed(_) if filter.is_active_player_ref() => {
+            super::players::is_alive(state, state.active_player).then_some(state.active_player)
+        }
         // CR 115.1 + CR 118.12a: a payer DECLARED as a target inside an unless
         // clause ("unless target opponent/target player pays") resolves to the
         // player chosen at stack placement — read from `ability.targets`,
@@ -4077,6 +4243,9 @@ pub(crate) fn extract_source_from_event(
         GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
         GameEvent::PermanentTapped { object_id, .. } => Some(*object_id),
         GameEvent::PermanentUntapped { object_id } => Some(*object_id),
+        // CR 701.20a + CR 603.2: "that card" in a "Whenever you reveal … this
+        // way" trigger is the revealed first draw.
+        GameEvent::FirstDrawRevealed { object_id, .. } => Some(*object_id),
         // CR 106.3 + CR 605.1a: For TapsForMana triggers, "that land" / "that permanent"
         // resolves to the mana source — the land/permanent being tapped for mana.
         GameEvent::ManaAdded { source_id, .. } => Some(*source_id),
@@ -4206,6 +4375,12 @@ pub(crate) fn extract_sources_from_event(event: &crate::types::events::GameEvent
     match event {
         // CR 508.1: the full declared-attackers batch.
         GameEvent::AttackersDeclared { attacker_ids, .. } => attacker_ids.clone(),
+        // CR 510.2 + CR 603.2c: the creatures of one simultaneous combat-damage
+        // event that dealt damage to the player (already narrowed to a batched
+        // trigger's source filter by its matcher).
+        GameEvent::CombatDamageDealtToPlayer { source_amounts, .. } => {
+            source_amounts.iter().map(|(id, _)| *id).collect()
+        }
         _ => extract_source_from_event(event).into_iter().collect(),
     }
 }
@@ -4321,6 +4496,8 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -4332,6 +4509,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::PlayerEliminated { .. }
@@ -4366,6 +4544,8 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -4436,6 +4616,8 @@ pub fn extract_player_from_event(
         GameEvent::ManaAbilityProduced { player_id, .. } => Some(*player_id),
         GameEvent::CardsDrawn { player_id, .. } => Some(*player_id),
         GameEvent::CardDrawn { player_id, .. } => Some(*player_id),
+        // CR 701.20a: the player who revealed their first draw.
+        GameEvent::FirstDrawRevealed { player, .. } => Some(*player),
         GameEvent::Discarded { player_id, .. } => Some(*player_id),
         // CR 701.17a: "that player" is the player whose library the card left.
         // CR 400.3 + CR 401.1: a library holds its owner's cards, so for a
@@ -4444,6 +4626,10 @@ pub fn extract_player_from_event(
         GameEvent::Milled { player_id, .. } => Some(*player_id),
         GameEvent::LandPlayed { player_id, .. } => Some(*player_id),
         GameEvent::SpellCast { controller, .. } => Some(*controller),
+        // CR 707.10: a copy of a spell is controlled by the player under whose
+        // control it was put on the stack — the player who copied it ("…or
+        // copies a spell, ~ deals 2 damage to them": Curse of Shaken Faith).
+        GameEvent::SpellCopied { controller, .. } => Some(*controller),
         // CR 602.2a: "Its controller is the player who activated the ability."
         // For "Whenever a player activates an ability, … deals 1 damage to that
         // player" triggers (Burning-Tree Shaman, Flamescroll Celebrant),
@@ -4451,6 +4637,24 @@ pub fn extract_player_from_event(
         // carried on the event.
         GameEvent::AbilityActivated { player_id, .. } => Some(*player_id),
         GameEvent::PermanentSacrificed { player_id, .. } => Some(*player_id),
+        // CR 104.3 + CR 608.2c: "that player" of a loses-the-game trigger is
+        // the player who lost (Sengir, the Dark Baron).
+        GameEvent::PlayerLost { player_id, .. } => Some(*player_id),
+        // CR 725.1 + CR 608.2c: "that player" of a becomes-the-monarch trigger
+        // is the new monarch (Knights of the Black Rose).
+        GameEvent::MonarchChanged { player_id } => Some(*player_id),
+        // CR 701.8a + CR 608.2c: for "a spell or ability an opponent controls
+        // destroys …" (Karmic Justice), "that opponent" is the controller of the
+        // destroying spell or ability's source. A state-based destruction has no
+        // source and names no player.
+        GameEvent::CreatureDestroyed {
+            source_id: Some(source_id),
+            ..
+        } => state
+            .objects
+            .get(source_id)
+            .map(|object| object.controller)
+            .or_else(|| state.lki_cache.get(source_id).map(|lki| lki.controller)),
         GameEvent::Attached {
             target: TargetRef::Player(player_id),
             ..
@@ -4521,6 +4725,12 @@ pub fn extract_player_from_event(
         // CR 122.1 + CR 603.7c: "that player" / `TriggeringPlayer` on a
         // counter-placement trigger is the player who put the counters.
         GameEvent::CounterAdded { actor, .. } => Some(*actor),
+        // CR 702.24a + CR 603.2: "that player" on a "doesn't pay ~'s
+        // cumulative upkeep" trigger is the player whose non-payment is the
+        // trigger event.
+        GameEvent::CumulativeUpkeepUnpaid { player, .. } => Some(*player),
+        // CR 702.24a + CR 702.30a: the player who paid the upkeep cost.
+        GameEvent::UpkeepCostPaid { player, .. } => Some(*player),
         _ => None,
     }
 }
@@ -4538,6 +4748,10 @@ pub(crate) fn extract_amount_from_event(event: &crate::types::events::GameEvent)
         // post-replacement follow-up resolves.
         GameEvent::DamagePrevented { amount, .. } => Some(*amount as i32),
         GameEvent::LifeChanged { amount, .. } => Some(amount.abs()),
+        // CR 119.4: "that many" after "Whenever you pay life" is the life paid.
+        GameEvent::LifePaid { amount, .. } => {
+            Some(crate::game::arithmetic::u32_to_i32_saturating(*amount))
+        }
         GameEvent::CardsDrawn { count, .. } => Some(*count as i32),
         // CR 122.1 + CR 107.1: counter counts are `u32` with no rules maximum;
         // the event keeps the true count and "that many" saturates at
@@ -4571,6 +4785,14 @@ pub(crate) fn extract_amount_from_event(event: &crate::types::events::GameEvent)
         // produced — "the amount of mana this creature produced" (Tyvar the
         // Bellicose).
         GameEvent::ManaAbilityProduced { produced, .. } => Some(produced.len() as i32),
+        // CR 702.122c + CR 702.122e: a crew event's amount is the number of
+        // creatures tapped to pay that crew cost — "if it was crewed by exactly
+        // two creatures" (Mighty Servant of Leuk-o).
+        GameEvent::VehicleCrewed { creatures, .. } => {
+            Some(crate::game::arithmetic::u32_to_i32_saturating(
+                u32::try_from(creatures.len()).unwrap_or(u32::MAX),
+            ))
+        }
         _ => None,
     }
 }
@@ -4807,6 +5029,16 @@ fn stack_ability_matches_filter(
                     filter,
                     true,
                 ),
+                // CR 113.7 + CR 601.2c: "activated ability from an artifact
+                // source" is legal only while the ability's source matches.
+                FilterProp::AbilitySourceMatches { filter } => {
+                    super::filter::stack_entry_source_matches(
+                        state,
+                        entry,
+                        filter,
+                        &super::filter::FilterContext::from_source(state, source_id),
+                    )
+                }
                 _ => true,
             })
         }
@@ -4841,6 +5073,8 @@ fn stack_entry_controller_matches(
     match controller {
         ControllerRef::You => is_you,
         ControllerRef::Opponent => !is_you,
+        // CR 102.4: no game state here to read team membership; fail closed.
+        ControllerRef::YourTeam => false,
         // ENGINE CONTRACT: `SpecificPlayer` already carries the stored player id,
         // so this predicate compares it with the stack entry's stored controller.
         // No rules lookup is involved — unlike its siblings it needs none of the
@@ -5053,35 +5287,64 @@ pub fn own_cant_be_targeted_prohibits(
 
 /// CR 115.4: whether `obj` carries an active `CantBeTargetedBy` restriction
 /// that `source_id` (the spell on the stack, or the source of an ability)
-/// matches.
+/// matches. `target_filter` is the targeting requirement being checked, when
+/// the caller knows it (CR 115.1a/c).
 fn is_restricted_from_source(
     obj: &crate::game::game_object::GameObject,
     source_id: ObjectId,
     source_controller: PlayerId,
     source_is_spell: bool,
+    target_filter: Option<&TargetFilter>,
     state: &GameState,
 ) -> bool {
     let Some(source) = state.objects.get(&source_id) else {
         return false;
     };
-    super::functioning_abilities::active_static_definitions(state, obj).any(|def| {
-        let crate::types::statics::StaticMode::CantBeTargetedBy { restriction } = &def.mode else {
-            return false;
-        };
+    let matches = |restriction: &crate::types::statics::TargetingRestriction| {
         targeting_restriction_matches(
             restriction,
             source,
             source_is_spell,
             source_controller,
             obj.controller,
+            target_filter,
+            &state.all_creature_types,
         )
-    })
+    };
+    // 1. `obj`'s own self-referential restriction (Suq'Ata Firewalker), printed
+    // or granted onto it.
+    let own = super::functioning_abilities::active_static_definitions(state, obj).any(|def| {
+        let crate::types::statics::StaticMode::CantBeTargetedBy { restriction } = &def.mode else {
+            return false;
+        };
+        matches!(def.affected, None | Some(TargetFilter::SelfRef)) && matches(restriction)
+    });
+    // 2. CR 604.1: a restriction a functioning static gives other objects —
+    // "Creatures can't be the targets of spells" (Dense Foliage), "Creatures
+    // you control ..." (Spellbane Centaur), "Enchanted creature ..." (Spectral
+    // Shield). The affected filter decides whether `obj` is one of them.
+    own || (super::functioning_abilities::static_kind_present(
+        state,
+        crate::types::statics::StaticModeKind::CantBeTargetedBy,
+    ) && super::functioning_abilities::game_functioning_statics(state).any(
+        |(source_obj, def)| {
+            let crate::types::statics::StaticMode::CantBeTargetedBy { restriction } = &def.mode
+            else {
+                return false;
+            };
+            !matches!(def.affected, None | Some(TargetFilter::SelfRef))
+                && functioning_static_affects_target(state, source_obj, def, obj)
+                && matches(restriction)
+        },
+    ))
 }
 
 /// CR 115.4 + CR 112.1: is the targeting source a spell (rather than an
 /// activated or triggered ability)? A triggered ability's resolved form is also
 /// `AbilityKind::Spell`, so the trigger context decides; without an ability in
-/// context, a source on the stack is a spell.
+/// context, a source on the stack is a spell, and so is one still being cast
+/// (CR 601.2a: an announced spell is a spell while its targets are chosen,
+/// CR 601.2c — e.g. an Aura spell choosing what to enchant).
 fn targeting_source_is_spell(
     state: &GameState,
     target_ctx: &super::filter::FilterContext,
@@ -5097,19 +5360,23 @@ fn targeting_source_is_spell(
                 && ability.trigger_definition_ref.is_none()
                 && source.zone != Zone::Battlefield
         }
-        None => source.zone == Zone::Stack,
+        None => source.zone == Zone::Stack || source.spell_announcement.is_some(),
     }
 }
 
 /// CR 115.4 + CR 105.2: does a source match a targeting restriction?
+/// `target_filter` is the requirement the source is targeting with; a
+/// requirement-shaped quality never matches without it.
 pub(crate) fn targeting_restriction_matches(
     restriction: &crate::types::statics::TargetingRestriction,
     source: &crate::game::game_object::GameObject,
     is_spell: bool,
     source_controller: PlayerId,
     protected_controller: PlayerId,
+    target_filter: Option<&TargetFilter>,
+    all_creature_types: &[String],
 ) -> bool {
-    use crate::types::statics::TargetingSourceQuality;
+    use crate::types::statics::{TargetingSourceQuality, TargetingSourceTypeWord};
     if restriction.opponents_only && source_controller == protected_controller {
         return false;
     }
@@ -5122,6 +5389,62 @@ pub(crate) fn targeting_restriction_matches(
             !source.color.iter().any(|c| colors.contains(c))
         }
         TargetingSourceQuality::Monocolored => source.color.len() == 1,
+        TargetingSourceQuality::CanTargetOnlySubtype { subtype } => {
+            target_filter.is_some_and(|filter| filter_targets_only_subtype(filter, subtype))
+        }
+        // CR 205.2a + CR 205.3: the source's own type line. A subtype reads
+        // through the type authority, so a changeling (CR 702.73a) source is
+        // every creature type.
+        TargetingSourceQuality::HasType { word } => match word {
+            TargetingSourceTypeWord::CardType { card_type } => {
+                source.card_types.core_types.contains(card_type)
+            }
+            TargetingSourceTypeWord::Subtype { subtype } => super::filter::type_filter_matches(
+                &crate::types::ability::TypeFilter::Subtype(subtype.clone()),
+                source,
+                all_creature_types,
+            ),
+        },
+        TargetingSourceQuality::Any => true,
+    }
+}
+
+/// CR 115.1a + CR 115.1c: does a targeting requirement name only objects of
+/// `subtype`? Every alternative of a disjunction must require it; one
+/// conjunct requiring it is enough.
+fn filter_targets_only_subtype(filter: &TargetFilter, subtype: &str) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => typed
+            .type_filters
+            .iter()
+            .any(|type_filter| type_filter_requires_subtype(type_filter, subtype)),
+        TargetFilter::Or { filters } => {
+            !filters.is_empty()
+                && filters
+                    .iter()
+                    .all(|filter| filter_targets_only_subtype(filter, subtype))
+        }
+        TargetFilter::And { filters } => filters
+            .iter()
+            .any(|filter| filter_targets_only_subtype(filter, subtype)),
+        _ => false,
+    }
+}
+
+fn type_filter_requires_subtype(
+    type_filter: &crate::types::ability::TypeFilter,
+    subtype: &str,
+) -> bool {
+    use crate::types::ability::TypeFilter;
+    match type_filter {
+        TypeFilter::Subtype(name) => name.eq_ignore_ascii_case(subtype),
+        TypeFilter::AnyOf(alternatives) => {
+            !alternatives.is_empty()
+                && alternatives
+                    .iter()
+                    .all(|alternative| type_filter_requires_subtype(alternative, subtype))
+        }
+        _ => false,
     }
 }
 
@@ -5143,6 +5466,33 @@ pub(crate) fn targetable_stack_spell_entries(
         }))
 }
 
+/// CR 115.9a / CR 115.9c: whether `entry` meets `filter`'s "with a single
+/// target" requirement, if it has one, counting what was chosen as a target
+/// when the entry was put on the stack.
+fn entry_meets_single_target_requirement(entry: &StackEntry, filter: &TargetFilter) -> bool {
+    super::filter::single_target_count(filter).is_none_or(|count| {
+        let targets = entry
+            .ability()
+            .map(super::ability_utils::declared_targets_in_chain)
+            .unwrap_or_default();
+        count.admits(&targets)
+    })
+}
+
+/// CR 603.4 + CR 115.9a: the "with a single target" half of a filter read
+/// against a cast spell (a spell-cast trigger's "if it has a single target"),
+/// which the object-level filter cannot see: the count lives on the spell's
+/// stack entry. A spell no longer on the stack keeps the object-level verdict.
+pub(crate) fn spell_meets_single_target_requirement(
+    state: &GameState,
+    object_id: ObjectId,
+    filter: &TargetFilter,
+) -> bool {
+    targetable_stack_spell_entries(state)
+        .find(|entry| entry.id == object_id)
+        .is_none_or(|entry| entry_meets_single_target_requirement(entry, filter))
+}
+
 fn stack_spell_entry_matches_filter(
     state: &GameState,
     entry: &StackEntry,
@@ -5153,14 +5503,8 @@ fn stack_spell_entry_matches_filter(
         return false;
     }
 
-    let single_target = super::filter::single_target_count(filter);
-    let targets = entry
-        .ability()
-        .map(super::ability_utils::declared_targets_in_chain)
-        .unwrap_or_default();
-
     // CR 115.9a / CR 115.9c: a single target, counted as the requirement says.
-    if single_target.is_some_and(|count| !count.admits(&targets)) {
+    if !entry_meets_single_target_requirement(entry, filter) {
         return false;
     }
 
@@ -5410,7 +5754,7 @@ fn battlefield_target_is_legal(
 ) -> bool {
     super::filter::matches_target_filter(state, target, filter, ctx)
         && state.objects.get(&target).is_some_and(|object| {
-            object.is_phased_in_permanent() && can_target_from(object, source, state)
+            object.is_phased_in_permanent() && can_target_from(object, source, Some(filter), state)
         })
 }
 
@@ -5477,7 +5821,7 @@ fn can_target(
         controller: source_controller,
         protection,
     };
-    can_target_from(obj, &source, state)
+    can_target_from(obj, &source, None, state)
 }
 
 /// CR 113.6 + CR 113.6b: whether a functioning `StaticMode::CantBeTargeted` of
@@ -5507,40 +5851,7 @@ fn functioning_static_cant_be_targeted_prohibits(
         let crate::types::statics::StaticMode::CantBeTargeted { ref who } = def.mode else {
             return false;
         };
-        let Some(ref filter) = def.affected else {
-            return false;
-        };
-        // CR 109.2 + CR 109.2a: off the battlefield, `obj` can match only a
-        // conjunctive clause of the filter that positively names its zone; a bare
-        // clause means battlefield permanents, whatever its siblings say. A static
-        // with no off-battlefield clause costs one cheap expansion.
-        let applies_to_obj = |filter: &TargetFilter| {
-            crate::game::filter::matches_target_filter(
-                state,
-                obj.id,
-                filter,
-                &crate::game::filter::FilterContext::from_source(state, source_obj.id),
-            )
-        };
-        let filter_applies = if obj.zone == Zone::Battlefield {
-            applies_to_obj(filter)
-        } else {
-            filter
-                .clauses_naming_zone(obj.zone)
-                .iter()
-                .any(applies_to_obj)
-        };
-        filter_applies
-            && super::static_abilities::static_condition_matches_context(
-                state,
-                source_obj.id,
-                source_obj.controller,
-                def,
-                &super::static_abilities::StaticCheckContext {
-                    target_id: Some(obj.id),
-                    ..Default::default()
-                },
-            )
+        functioning_static_affects_target(state, source_obj, def, obj)
             && super::static_abilities::prohibition_scope_matches_player_anchored(
                 who,
                 source_controller,
@@ -5551,11 +5862,57 @@ fn functioning_static_cant_be_targeted_prohibits(
     })
 }
 
+/// CR 604.1 + CR 601.2c: whether a functioning static of `source_obj` affects
+/// `obj` as a would-be target: its `affected` filter names `obj` and its
+/// condition holds.
+fn functioning_static_affects_target(
+    state: &GameState,
+    source_obj: &crate::game::game_object::GameObject,
+    def: &crate::types::ability::StaticDefinition,
+    obj: &crate::game::game_object::GameObject,
+) -> bool {
+    let Some(ref filter) = def.affected else {
+        return false;
+    };
+    // CR 109.2 + CR 109.2a: off the battlefield, `obj` can match only a
+    // conjunctive clause of the filter that positively names its zone; a bare
+    // clause means battlefield permanents, whatever its siblings say. A static
+    // with no off-battlefield clause costs one cheap expansion.
+    let applies_to_obj = |filter: &TargetFilter| {
+        crate::game::filter::matches_target_filter(
+            state,
+            obj.id,
+            filter,
+            &crate::game::filter::FilterContext::from_source(state, source_obj.id),
+        )
+    };
+    let filter_applies = if obj.zone == Zone::Battlefield {
+        applies_to_obj(filter)
+    } else {
+        filter
+            .clauses_naming_zone(obj.zone)
+            .iter()
+            .any(applies_to_obj)
+    };
+    filter_applies
+        && super::static_abilities::static_condition_matches_context(
+            state,
+            source_obj.id,
+            source_obj.controller,
+            def,
+            &super::static_abilities::StaticCheckContext {
+                target_id: Some(obj.id),
+                ..Default::default()
+            },
+        )
+}
+
 /// CR 702.16b + CR 608.2h: Full battlefield targeting check taking an optional source name
 /// into account for `ProtectionTarget::ChosenCardName`.
 fn can_target_from(
     obj: &crate::game::game_object::GameObject,
     source: &BattlefieldTargetingSource,
+    target_filter: Option<&TargetFilter>,
     state: &GameState,
 ) -> bool {
     let source_controller = source.controller;
@@ -5631,6 +5988,7 @@ fn can_target_from(
             source_object.id,
             source_controller,
             source.protection.is_spell,
+            target_filter,
             state,
         ) {
             return false;
@@ -5775,6 +6133,109 @@ pub(crate) fn resolve_tracked_set_id(state: &GameState) -> Option<TrackedSetId> 
         .or_else(|| latest_tracked_set_id(state))
 }
 
+/// CR 607.1d + CR 607.2a + CR 608.2c: "the exiled card" in a triggered ability
+/// an effect grants to an object it creates (Hofri Ghostforge's copy token,
+/// Timothar's Bat) names the card the creating resolution exiled. The parser
+/// leaves it as the `Exiled`-caused sentinel; this binds the sentinel, on each
+/// zone move of the granted chain that precedes the chain's own exile, to the
+/// creating resolution's latest set holding a card it exiled — the token the
+/// resolution then created may have published a later set of its own. A move
+/// after an exile of the granted chain refers to that exile and keeps the
+/// sentinel.
+pub(crate) fn bind_created_exile_returns(
+    state: &GameState,
+    trigger: &mut crate::types::ability::TriggerDefinition,
+) {
+    let Some(latest) = resolve_tracked_set_id(state) else {
+        return;
+    };
+    let Some(created) = state
+        .tracked_set_member_causes
+        .iter()
+        .filter(|(id, causes)| {
+            id.0 <= latest.0
+                && causes
+                    .values()
+                    .any(|cause| *cause == crate::types::ability::ThisWayCause::Exiled)
+        })
+        .map(|(id, _)| *id)
+        .max_by_key(|id| id.0)
+    else {
+        return;
+    };
+    let mut node = trigger.execute.as_deref_mut();
+    while let Some(def) = node {
+        match &mut *def.effect {
+            crate::types::ability::Effect::ChangeZone { target, .. }
+            | crate::types::ability::Effect::ChangeZoneAll { target, .. }
+            | crate::types::ability::Effect::Bounce { target, .. } => {
+                bind_exiled_caused_sentinel(target, created)
+            }
+            _ => {}
+        }
+        if def.effect.publishes_exiled_cause_at_resolution() {
+            return;
+        }
+        node = def.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 607.1d + CR 608.2c: whether `trigger` holds a return
+/// [`bind_created_exile_returns`] binds — so the creating resolution must
+/// publish what it exiles for the grant to name.
+pub(crate) fn trigger_reads_created_exile(
+    trigger: &crate::types::ability::TriggerDefinition,
+) -> bool {
+    let mut node = trigger.execute.as_deref();
+    while let Some(def) = node {
+        if let crate::types::ability::Effect::ChangeZone { target, .. }
+        | crate::types::ability::Effect::ChangeZoneAll { target, .. }
+        | crate::types::ability::Effect::Bounce { target, .. } = &*def.effect
+        {
+            if filter_has_exiled_caused_sentinel(target) {
+                return true;
+            }
+        }
+        if def.effect.publishes_exiled_cause_at_resolution() {
+            return false;
+        }
+        node = def.sub_ability.as_deref();
+    }
+    false
+}
+
+fn filter_has_exiled_caused_sentinel(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::TrackedSetFiltered {
+            id,
+            caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+            ..
+        } => *id == TrackedSetId(0),
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            filters.iter().any(filter_has_exiled_caused_sentinel)
+        }
+        TargetFilter::Not { filter } => filter_has_exiled_caused_sentinel(filter),
+        _ => false,
+    }
+}
+
+fn bind_exiled_caused_sentinel(filter: &mut TargetFilter, created: TrackedSetId) {
+    match filter {
+        TargetFilter::TrackedSetFiltered {
+            id,
+            caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+            ..
+        } if *id == TrackedSetId(0) => *id = created,
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for filter in filters {
+                bind_exiled_caused_sentinel(filter, created);
+            }
+        }
+        TargetFilter::Not { filter } => bind_exiled_caused_sentinel(filter, created),
+        _ => {}
+    }
+}
+
 /// CR 510.2 + CR 608.2c: In a simultaneous combat-damage event, "those
 /// creatures" on the resolving trigger can refer to the filtered source set
 /// carried by `CombatDamageDealtToPlayer`.
@@ -5897,6 +6358,7 @@ mod tests {
                     object_id: id,
                     caused_by: None,
                     incarnation: Some(state.objects[&id].incarnation),
+                    occasion: Default::default(),
                 }
             }
         });
@@ -6032,6 +6494,7 @@ mod tests {
                 object_id: named,
                 caused_by: None,
                 incarnation: Some(3),
+                occasion: Default::default(),
             },
             GameEvent::TurnedFaceUp {
                 object_id: named,
@@ -6342,6 +6805,7 @@ mod tests {
             object_id: ObjectId(9),
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
 
         assert_eq!(extract_source_from_event(&milled), Some(ObjectId(7)));
@@ -6403,6 +6867,7 @@ mod tests {
                 object_id: ObjectId(9),
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }),
             None
         );
@@ -9117,6 +9582,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         let result = extract_player_from_event(&event, &state);
         assert_eq!(result, Some(PlayerId(1)));
@@ -10843,6 +11309,7 @@ mod tests {
             player_id: PlayerId(0),
             sides: 8,
             result: Some(7),
+            natural: Some(7),
             pre_entry_source: None,
         };
         assert_eq!(extract_amount_from_event(&event), Some(7));
@@ -10857,6 +11324,7 @@ mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result: None,
+            natural: None,
             pre_entry_source: None,
         };
         assert_eq!(extract_amount_from_event(&event), None);
@@ -10898,6 +11366,8 @@ mod tests {
             stack_entry,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
+            life_paid: None,
         };
 
         state.current_trigger_event = Some(activation(Some(ObjectId(100))));
@@ -11062,6 +11532,8 @@ mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
+            life_paid: None,
         };
         assert_eq!(extract_player_from_event(&event, &state), Some(PlayerId(1)));
     }

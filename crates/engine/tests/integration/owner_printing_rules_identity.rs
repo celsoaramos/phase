@@ -2480,6 +2480,7 @@ fn prompt_identity_canonicalizes_both_combat_maps_and_keeps_requirement_sources(
         }
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![ObjectId(1), ObjectId(2)],
             valid_attack_targets: vec![AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: Some(targets.into_iter().collect::<HashMap<_, _>>()),

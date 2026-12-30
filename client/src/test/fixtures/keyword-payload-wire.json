@@ -169,11 +169,11 @@
     },
     {
       "Unearth": {
-        "generic": 2,
-        "shards": [
-          "Red"
-        ],
-        "type": "Cost"
+        "amount": {
+          "type": "Fixed",
+          "value": 8
+        },
+        "type": "PayEnergy"
       }
     },
     {
@@ -380,11 +380,26 @@
     },
     {
       "Madness": {
-        "generic": 2,
-        "shards": [
-          "Red"
+        "costs": [
+          {
+            "cost": {
+              "generic": 2,
+              "shards": [
+                "Black"
+              ],
+              "type": "Cost"
+            },
+            "type": "Mana"
+          },
+          {
+            "amount": {
+              "type": "Fixed",
+              "value": 3
+            },
+            "type": "PayLife"
+          }
         ],
-        "type": "Cost"
+        "type": "Composite"
       }
     },
     {
@@ -749,11 +764,26 @@
     },
     {
       "Warp": {
-        "generic": 2,
-        "shards": [
-          "Red"
+        "costs": [
+          {
+            "cost": {
+              "generic": 0,
+              "shards": [
+                "Black"
+              ],
+              "type": "Cost"
+            },
+            "type": "Mana"
+          },
+          {
+            "amount": {
+              "type": "Fixed",
+              "value": 3
+            },
+            "type": "PayLife"
+          }
         ],
-        "type": "Cost"
+        "type": "Composite"
       }
     },
     {
@@ -825,11 +855,10 @@
     },
     {
       "Squad": {
-        "generic": 2,
-        "shards": [
-          "Red"
-        ],
-        "type": "Cost"
+        "count": 4,
+        "filter": null,
+        "type": "Exile",
+        "zone": "Graveyard"
       }
     },
     {
@@ -892,11 +921,11 @@
     },
     {
       "Recover": {
-        "generic": 2,
-        "shards": [
-          "Red"
-        ],
-        "type": "Cost"
+        "amount": {
+          "type": "Fixed",
+          "value": 3
+        },
+        "type": "PayLife"
       }
     },
     {
@@ -942,11 +971,9 @@
     },
     {
       "Freerunning": {
-        "generic": 2,
-        "shards": [
-          "Red"
-        ],
-        "type": "Cost"
+        "count": 1,
+        "filter": null,
+        "type": "ReturnToHand"
       }
     },
     {
@@ -1174,6 +1201,30 @@
       "Escalate": {
         "cost": {
           "generic": 1,
+          "shards": [
+            "Red"
+          ],
+          "type": "Cost"
+        },
+        "type": "Mana"
+      }
+    },
+    {
+      "Recover": {
+        "cost": {
+          "generic": 2,
+          "shards": [
+            "Black"
+          ],
+          "type": "Cost"
+        },
+        "type": "Mana"
+      }
+    },
+    {
+      "Unearth": {
+        "cost": {
+          "generic": 2,
           "shards": [
             "Red"
           ],

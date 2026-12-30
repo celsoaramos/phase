@@ -36,6 +36,7 @@ use crate::game::quantity::{
 use crate::game::speed::{effective_speed, has_max_speed};
 #[cfg(test)]
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::RetainedAbilityClass;
 use crate::types::ability::{
     filter_grammar_any, player_filter_grammar_any, quantity_expr_uses_recipient, AbilityCost,
     AbilityDefinition, AbilityKind, ActivationRestriction, AttachmentKind, AttachmentReferent,
@@ -59,7 +60,7 @@ use crate::types::game_state::{
     DayNight, GameState, LayersDirty, StaticGateKey, TransientContinuousEffect,
     TransientContinuousEffectBindings,
 };
-use crate::types::identifiers::{ExtraTurnId, ObjectId, ObjectIncarnationRef};
+use crate::types::identifiers::{ExtraPhaseId, ExtraTurnId, ObjectId, ObjectIncarnationRef};
 use crate::types::keywords::{Keyword, ProtectionTarget};
 use crate::types::layers::{
     ActiveContinuousEffect, Layer, ProtectionGrantOccurrence, ProtectionRiderGrant,
@@ -170,13 +171,14 @@ fn filter_names_single_object(filter: &TargetFilter, source_id: ObjectId) -> Opt
 ///    transient: CR 400.7 makes a source that changed zones a new object, so a
 ///    resolved effect must not write into it (CR 611.2c);
 /// 3. a characteristic-defining ability sets P/T in layer 7a (CR 208.2a +
-///    CR 604.3 + CR 613.4a);
+///    CR 604.3 + CR 613.4a), or sets a chosen color in layer 5 (CR 607.2p);
 /// 4. its layer is one the remote-recipient bookkeeping restores
 ///    (`layer_restored_on_remote_objects`), so what is written can be undone;
 ///    Layer 6 stays on demand (`off_zone_characteristics`);
 /// 5. the source is off the battlefield and is a member of the zone it claims
 ///    (a `Zone::Stack` object needs a real spell entry);
-/// 6. for a CDA, the source is a face-up card in the graveyard or a face-up spell on the stack.
+/// 6. for a CDA, the source is a face-up card in the graveyard or a face-up spell on the stack;
+///    a color CDA that reads a chosen color reaches a face-up source in any declared zone.
 ///
 /// Admission (`static_functions_in_zone`) already happened when the effect was
 /// gathered, and the effect's condition is evaluated by the ordinary apply path.
@@ -185,10 +187,20 @@ fn declared_zone_self_static_candidate(
     effect: &ActiveContinuousEffect,
     zone_cache: &mut LayerZoneObjectCache,
 ) -> Option<ObjectId> {
+    // CR 604.3 + CR 607.2p + CR 903.4b: a color CDA that reads a chosen color ("~ is the chosen
+    // color", linked to a commander's pre-game choice) defines a color the printed card does not
+    // carry, so it must reach its source in every zone it declares. Every other color CDA
+    // (Devoid, "~ is all colors") is already the printed color off the battlefield.
+    let chosen_color_cda = effect.characteristic_defining
+        && effect.layer == Layer::Color
+        && matches!(
+            effect.modification,
+            ContinuousModification::AddChosenColor { .. }
+        );
     if effect.def_index.is_none()
         || !matches!(effect.affected_filter, TargetFilter::SelfRef)
         || !layer_restored_on_remote_objects(effect.layer)
-        || (effect.characteristic_defining && effect.layer != Layer::CharDef)
+        || (effect.characteristic_defining && effect.layer != Layer::CharDef && !chosen_color_cda)
     {
         return None;
     }
@@ -197,7 +209,14 @@ fn declared_zone_self_static_candidate(
     if zone == Zone::Battlefield {
         return None;
     }
-    if effect.characteristic_defining {
+    if chosen_color_cda {
+        // CR 406.3a: a face-down exiled card has no characteristics. The choice was revealed
+        // as the commander entered the command zone (CR 903.4b), so the color is public in
+        // every zone, hidden ones included.
+        if source.face_down {
+            return None;
+        }
+    } else if effect.characteristic_defining {
         // CR 208.2a + CR 604.3 + CR 613.4a: P/T CDAs function in all zones.
         // This eager projection is limited to face-up cards in the graveyard
         // and face-up spells on the stack, both public zones (CR 400.2).
@@ -465,21 +484,49 @@ pub(crate) fn remove_subtype_set(
     set: SubtypeSet,
     all_creature_types: &[String],
 ) {
+    subtypes.retain(|subtype| !subtype_in_set(subtype, set, all_creature_types));
+}
+
+/// CR 205.3 + CR 205.3g-k: whether `subtype` belongs to the subtype set `set`.
+/// Creature-type membership reads the runtime-populated `all_creature_types`.
+fn subtype_in_set(subtype: &str, set: SubtypeSet, all_creature_types: &[String]) -> bool {
     match set {
-        SubtypeSet::Creature => subtypes.retain(|subtype| {
-            !all_creature_types
-                .iter()
-                .any(|creature_type| creature_type == subtype)
-        }),
-        SubtypeSet::Land => subtypes.retain(|subtype| !is_land_subtype(subtype)),
+        SubtypeSet::Creature => all_creature_types
+            .iter()
+            .any(|creature_type| creature_type == subtype),
+        SubtypeSet::Land => is_land_subtype(subtype),
         SubtypeSet::Artifact
         | SubtypeSet::Enchantment
         | SubtypeSet::Planeswalker
         | SubtypeSet::Spell
-        | SubtypeSet::Battle => {
-            subtypes.retain(|subtype| noncreature_subtype_set(subtype) != Some(set));
-        }
+        | SubtypeSet::Battle => noncreature_subtype_set(subtype) == Some(set),
     }
+}
+
+/// CR 205.3 + CR 613.1d: the subtypes of `set` that an `AddSubtypesOf`
+/// modification reads from the object its scope names, read before the layer's
+/// per-object mutable pass. Empty for every other modification, and when the
+/// scope names no object (no card has been exiled with the source).
+fn effect_referenced_subtypes(state: &GameState, effect: &ActiveContinuousEffect) -> Vec<String> {
+    let ContinuousModification::AddSubtypesOf { set, scope } = effect.modification else {
+        return Vec::new();
+    };
+    let ctx = QuantityContext {
+        granting_object: effect.granter,
+        ..QuantityContext::new(effect.source_id)
+    };
+    crate::game::quantity::object_id_for_scope(state, scope, ctx, &[])
+        .and_then(|id| state.objects.get(&id))
+        .map(|object| {
+            object
+                .card_types
+                .subtypes
+                .iter()
+                .filter(|subtype| subtype_in_set(subtype, set, &state.all_creature_types))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Remove transient effects that have expired based on their duration.
@@ -726,6 +773,7 @@ fn permission_scope_is_keyable(scope: &PlayerScope) -> bool {
         | PlayerScope::Target
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
@@ -760,6 +808,7 @@ fn permission_scope_selects(
         | PlayerScope::Target
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
@@ -799,6 +848,9 @@ fn permission_duration_expires_at(
         // CR 611.2a: the granted-turn window is never a seam expiry; the
         // bound turn's end and both skip sites retire it (`turns.rs`).
         Duration::UntilEndOfGrantedTurn { .. } => false,
+        // CR 611.2a + CR 500.8: neither is the added-phase window; the turn
+        // boundary retires it (`turns.rs`).
+        Duration::UntilEndOfAddedPhase { .. } => false,
         Duration::UntilNextStepOf { step, player } => {
             PermissionSeam::for_step(*step) == Some(seam)
                 && permission_scope_selects(player, keyed, active_player)
@@ -825,6 +877,9 @@ fn permission_duration_expires_at(
         // CR 611.2a + CR 601.2i: ended by the spell-cast expiry in
         // `casting_costs`, not by a turn boundary.
         Duration::UntilEvent { .. } => false,
+        // CR 610.3: ended by its bound host's exile link, not by a turn
+        // boundary.
+        Duration::UntilObjectLeavesPlay { .. } => false,
         // CR 611.2a: no stated end.
         Duration::Permanent => false,
     }
@@ -895,6 +950,11 @@ pub(crate) fn casting_permission_duration_is_enforceable(
         // CR 611.2a: the granted-turn window is unrepresentable on a casting
         // permission — refused, fail-closed.
         Duration::UntilEndOfGrantedTurn { .. } => false,
+        // CR 611.2a + CR 500.8: so is the added-phase window.
+        Duration::UntilEndOfAddedPhase { .. } => false,
+        // CR 610.3: the other-object host is implemented for exile-return
+        // links only — refused on a casting permission, fail-closed.
+        Duration::UntilObjectLeavesPlay { .. } => false,
     }
 }
 
@@ -956,6 +1016,9 @@ pub fn prune_end_of_turn_casting_permissions(state: &mut GameState) {
     state
         .exile_play_single_use_consumed
         .retain(|group| live_single_use_groups.contains(group));
+    state
+        .exile_cast_card_type_budgets
+        .retain(|group, _| live_single_use_groups.contains(group));
 }
 
 /// CR 500.4 + CR 611.2a: the opening untap prunes casting permissions that
@@ -991,12 +1054,16 @@ pub(super) fn arm_grantee_next_turn_casting_permissions(state: &mut GameState, a
         |_, obj| {
             for permission in &mut obj.casting_permissions {
                 let (duration, grantee) = permission.lifetime_mut();
-                if let Some(duration) = duration.filter(|duration| {
+                let Some(duration) = duration.filter(|duration| {
                     is_grantee_next_turn_marker(duration)
                         && grantee.is_some_and(|grantee| grantees.contains(&grantee))
-                }) {
-                    *duration = Duration::UntilEndOfTurn;
-                }
+                }) else {
+                    continue;
+                };
+                *duration = Duration::UntilEndOfTurn;
+                // CR 611.2a: a "during your next turn" window opens as that
+                // turn begins — the same moment its deadline is armed.
+                permission.open_stated_window();
             }
         },
     );
@@ -1081,13 +1148,20 @@ pub fn prune_until_next_turn_effects(state: &mut GameState, active_player: Playe
     }
 
     let before = state.transient_continuous_effects.len();
+    // CR 611.2a: "until your next turn" ends as its controller's next turn
+    // begins; "until that player's next turn" carries the targeted player's
+    // resolution-time snapshot (`lower_target_scoped_duration`).
     state.transient_continuous_effects.retain(|e| {
-        !(matches!(
-            e.duration,
+        let ends_for = match e.duration {
             Duration::UntilNextTurnOf {
-                player: PlayerScope::Controller
-            }
-        ) && e.controller == active_player)
+                player: PlayerScope::Controller,
+            } => Some(e.controller),
+            Duration::UntilNextTurnOf {
+                player: PlayerScope::SpecificPlayer { id },
+            } => Some(id),
+            _ => None,
+        };
+        ends_for != Some(active_player)
     });
     if state.transient_continuous_effects.len() != before {
         state.layers_dirty.mark_full();
@@ -1319,11 +1393,13 @@ pub(crate) fn prune_lapsed_host_bound_casting_permissions(state: &mut GameState)
                 | Duration::UntilNextTurnOf { .. }
                 | Duration::UntilEndOfNextTurnOf { .. }
                 | Duration::UntilEndOfGrantedTurn { .. }
+                | Duration::UntilEndOfAddedPhase { .. }
                 | Duration::UntilNextStepOf { .. }
                 | Duration::ForAsLongAs { .. }
                 | Duration::UntilSourceExilesAnotherCard
                 | Duration::UntilOpponentBecomesMonarch
                 | Duration::UntilEvent { .. }
+                | Duration::UntilObjectLeavesPlay { .. }
                 | Duration::Permanent => continue,
             };
             if !still_live {
@@ -1470,6 +1546,68 @@ pub(crate) fn prune_lapsed_controller_controls_source(state: &mut GameState) {
             std::sync::Arc::make_mut(&mut obj.base_replacement_definitions)
                 .retain(|d| !is_lapsed(d));
         }
+    }
+}
+
+/// CR 611.2b + CR 702.26f + CR 400.7: end every "for as long as [source]
+/// remains on the battlefield" replacement whose captured source left the
+/// battlefield (`departed`, the battlefield-exit hook) or no longer passes the
+/// shared presence gate (`replacement::source_on_battlefield_gate` — gone, or
+/// phased out). Dropped from object base+live and from the floating
+/// `pending_damage_replacements` registry alike, so the effect cannot begin
+/// again when the source returns as a new object at the same storage id or
+/// phases back in (CR 611.2b: the duration ended).
+///
+/// `departed` is `Some` only on the battlefield-exit hook, which runs OUTSIDE
+/// `evaluate_layers` and so marks layers full on change; the layer-pass caller
+/// passes `None` and relies on its own unconditional clean mark.
+pub(crate) fn prune_lapsed_source_on_battlefield(
+    state: &mut GameState,
+    departed: Option<ObjectId>,
+) {
+    use crate::types::ability::{ReplacementCondition, ReplacementDefinition};
+
+    let mut lapsed: HashSet<ObjectId> = HashSet::new();
+    let mut note = |def: &ReplacementDefinition| {
+        if let Some(ReplacementCondition::SourceOnBattlefield { source }) = def.condition {
+            if departed == Some(source)
+                || !crate::game::replacement::source_on_battlefield_gate(state, source)
+            {
+                lapsed.insert(source);
+            }
+        }
+    };
+    for (_, obj) in state.objects.iter() {
+        obj.replacement_definitions.iter_all().for_each(&mut note);
+        obj.base_replacement_definitions.iter().for_each(&mut note);
+    }
+    state.pending_damage_replacements.iter().for_each(&mut note);
+    if lapsed.is_empty() {
+        return;
+    }
+
+    let is_lapsed = |def: &ReplacementDefinition| {
+        matches!(
+            def.condition,
+            Some(ReplacementCondition::SourceOnBattlefield { source }) if lapsed.contains(&source)
+        )
+    };
+    state.pending_damage_replacements.retain(|d| !is_lapsed(d));
+    state.objects.update_where(
+        |_, obj| {
+            obj.replacement_definitions.iter_all().any(is_lapsed)
+                || obj.base_replacement_definitions.iter().any(is_lapsed)
+        },
+        |_, obj| {
+            obj.replacement_definitions.retain(|d| !is_lapsed(d));
+            if obj.base_replacement_definitions.iter().any(is_lapsed) {
+                std::sync::Arc::make_mut(&mut obj.base_replacement_definitions)
+                    .retain(|d| !is_lapsed(d));
+            }
+        },
+    );
+    if departed.is_some() {
+        state.layers_dirty.mark_full();
     }
 }
 
@@ -1644,6 +1782,7 @@ impl ConditionContext {
             | PlayerScope::Target
             | PlayerScope::Opponent { .. }
             | PlayerScope::AllPlayers { .. }
+            | PlayerScope::TargetPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
             | PlayerScope::SourceChosenPlayer
             | PlayerScope::AnyTurn
@@ -1710,6 +1849,9 @@ pub(crate) fn evaluate_condition_with_recipient(
 fn designation_is_held(state: &GameState, designation: Designation) -> bool {
     match designation {
         Designation::Monarch => !eval_no_monarch(state),
+        // CR 726.1: no vacancy rule — a condition on the initiative is simply
+        // false for everyone while nobody has it.
+        Designation::Initiative => true,
     }
 }
 
@@ -1758,6 +1900,7 @@ fn designation_player(
         | PlayerScope::Target
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
@@ -2466,6 +2609,7 @@ fn static_condition_uses_object_population(condition: &StaticCondition) -> bool 
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceEnteredThisTurn
         | StaticCondition::SourceHasDealtDamage { .. }
         | StaticCondition::SourceExertedThisTurn
@@ -2648,6 +2792,7 @@ fn static_condition_characteristic_reads_at(
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceEnteredThisTurn
         | StaticCondition::SourceHasDealtDamage { .. }
         | StaticCondition::SourceExertedThisTurn
@@ -2790,6 +2935,7 @@ fn entered_object_perturbs_static_condition(
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceEnteredThisTurn
         | StaticCondition::SourceHasDealtDamage { .. }
         | StaticCondition::SourceExertedThisTurn
@@ -2969,6 +3115,8 @@ fn evaluate_condition_inner(
             comparator,
             rhs,
         } => {
+            // CR 508.1c + CR 508.5: a proposed attack under validation anchors
+            // every defending-player read in the operands.
             let resolve = |expr: &QuantityExpr| -> i32 {
                 crate::game::quantity::resolve_quantity_with_ctx(
                     state,
@@ -2976,6 +3124,7 @@ fn evaluate_condition_inner(
                     controller,
                     QuantityContext {
                         recipient: context.recipient,
+                        declared_attack: context.declared_attack,
                         ..QuantityContext::new(source_id)
                     },
                 )
@@ -2990,6 +3139,7 @@ fn evaluate_condition_inner(
                 controller,
                 QuantityContext {
                     recipient: context.recipient,
+                    declared_attack: context.declared_attack,
                     ..QuantityContext::new(source_id)
                 },
             );
@@ -3121,6 +3271,19 @@ fn evaluate_condition_inner(
             });
             state.phase == crate::types::phase::Phase::End
                 && state.active_player == source_controller
+        }
+        // CR 513.1 + CR 102.1: "During each opponent's end step" — the End
+        // phase of a turn whose active player is an opponent of the controller.
+        StaticCondition::DuringOpponentsEndStep => {
+            let source_controller = context.ability_holder.unwrap_or_else(|| {
+                state
+                    .objects
+                    .get(&source_id)
+                    .map(|obj| obj.controller)
+                    .unwrap_or(controller)
+            });
+            state.phase == crate::types::phase::Phase::End
+                && super::players::is_opponent(state, source_controller, state.active_player)
         }
         // CR 500.8 + CR 506.1 + CR 608.2c: the first combat phase of the turn
         // must be the phase in progress (shared predicate; the composed
@@ -3283,7 +3446,7 @@ fn evaluate_condition_inner(
             | crate::types::ability::ObjectScope::Anaphoric
             // Never produced for a duration tap condition; fails safely.
             | crate::types::ability::ObjectScope::OtherRevealedCard
-            | crate::types::ability::ObjectScope::OwnedLinkedExileCard
+            | crate::types::ability::ObjectScope::LinkedExileCard { .. }
             | crate::types::ability::ObjectScope::Demonstrative
             | crate::types::ability::ObjectScope::AmassedArmy
             | crate::types::ability::ObjectScope::ChainRootTarget
@@ -3500,10 +3663,30 @@ fn evaluate_condition_inner(
         // through their team's shared total, matching every other poison read.
         // The subject resolves through the same authority as the monarch
         // identity, so an unanswerable subject reads false (fail closed).
-        StaticCondition::PlayerIsPoisoned { player } => {
-            designation_player(state, player, controller, source_id, context)
-                .is_some_and(|player| crate::game::players::team_poison_total(state, player) >= 1)
-        }
+        StaticCondition::PlayerIsPoisoned { player } => match player {
+            // CR 122.1f + CR 102.2: "an opponent is poisoned" (Viridian
+            // Betrayers) asks the question of each opponent; the aggregate
+            // reads "any" (`Max`/`Sum`) or "every" (`Min`) of them.
+            PlayerScope::Opponent { aggregate } => {
+                let mut poisoned = state
+                    .players
+                    .iter()
+                    .filter(|p| crate::game::players::is_opponent(state, controller, p.id))
+                    .map(|p| crate::game::players::team_poison_total(state, p.id) >= 1);
+                match aggregate {
+                    crate::types::ability::AggregateFunction::Min => {
+                        poisoned.all(std::convert::identity)
+                    }
+                    crate::types::ability::AggregateFunction::Max
+                    | crate::types::ability::AggregateFunction::Sum
+                    | crate::types::ability::AggregateFunction::DistinctCardTypes => {
+                        poisoned.any(std::convert::identity)
+                    }
+                }
+            }
+            _ => designation_player(state, player, controller, source_id, context)
+                .is_some_and(|player| crate::game::players::team_poison_total(state, player) >= 1),
+        },
         // CR 726.3: True when the controller has the initiative.
         StaticCondition::IsInitiative => eval_is_initiative(state, controller),
         // CR 725.1: True when no player holds the monarch designation.
@@ -3976,7 +4159,8 @@ fn layer_restored_on_remote_objects(layer: Layer) -> bool {
         | Layer::ModifyPT
         | Layer::CounterPT
         | Layer::SwitchPT => true,
-        Layer::Copy | Layer::Control | Layer::Text | Layer::Ability => false,
+        // CR 613.11: a game-rule effect reaches battlefield objects only.
+        Layer::Copy | Layer::Control | Layer::Text | Layer::Ability | Layer::GameRule => false,
     }
 }
 
@@ -4700,6 +4884,10 @@ fn finish_layer_evaluation(
     // `layers_dirty = Clean` is set unconditionally below, so a mark would be
     // dead code — consistency relies on the in-pass live+base mutation.
     prune_lapsed_controller_controls_source(state);
+    // CR 611.2b + CR 702.26f: the presence reading of the same host duration —
+    // a source that left or phased out ends its "for as long as [source]
+    // remains on the battlefield" replacement.
+    prune_lapsed_source_on_battlefield(state, None);
     // CR 611.2b: the casting-permission half of the same question, against the
     // same finalized Layer-2 control board. The transient-effect half already
     // ended inside the derive loop (`prune_lapsed_durations`), so a control
@@ -4926,10 +5114,13 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
             PlayerFilter::OpponentDealtDamage { .. }
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::AnyOf { .. }
+            | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::TrackedSetPossessor { .. }
             | PlayerFilter::Controller
+            | PlayerFilter::SourceOwner
             | PlayerFilter::Opponent
             | PlayerFilter::DefendingPlayer
+            | PlayerFilter::ActivePlayer
             | PlayerFilter::OpponentLostLife
             | PlayerFilter::OpponentGainedLife
             | PlayerFilter::HasLostTheGame
@@ -4937,21 +5128,28 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
             | PlayerFilter::OpponentAttackingEnchantedPlayer
             | PlayerFilter::All
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DesignationHolder { .. }
+            | PlayerFilter::DieRollRankThisWay { .. }
+            | PlayerFilter::DealtDamageThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
+            | PlayerFilter::TriggeringSpellTargetController
             | PlayerFilter::OpponentOtherThanTriggering
             | PlayerFilter::OpponentOfTriggeringPlayer
             | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
             | PlayerFilter::VotedFor { .. }
+            | PlayerFilter::VotedRelativeToController { .. }
             | PlayerFilter::ParentObjectTargetController
             | PlayerFilter::ChosenPlayer { .. }
             | PlayerFilter::ParentObjectTargetOwner
             | PlayerFilter::TargetPlayer
+            | PlayerFilter::ScopedPlayer
             | PlayerFilter::DeclaredPlayers { .. }
-            | PlayerFilter::GrantingObjectCaster => false,
+            | PlayerFilter::GrantingObjectCaster
+            | PlayerFilter::GrantingEffectController { .. } => false,
         },
     }
 }
@@ -5043,6 +5241,9 @@ fn characteristic_source_reads_life_total(source: &CardTypeSetSource) -> bool {
                 CardTypeSetSource::TargetedObjects { slot } => target_filter_reads_life_total(
                     &CardTypeSetSource::targeted_objects_filter(slot),
                 ),
+                CardTypeSetSource::CostPaidObjects => {
+                    target_filter_reads_life_total(&CardTypeSetSource::cost_paid_objects_filter())
+                }
             };
         });
     // A truncated walk claims the read: one redundant recompute beats a stale
@@ -5062,7 +5263,7 @@ fn quantity_expr_reads_zone(expr: &QuantityExpr, zone: Zone) -> bool {
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => quantity_expr_reads_zone(inner, zone),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(|e| quantity_expr_reads_zone(e, zone))
         }
         QuantityExpr::UpTo { max } => quantity_expr_reads_zone(max, zone),
@@ -5133,7 +5334,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_reads_zone(source, zone)
         }
         // CR 404.1 + CR 611.3a: a player-population census routes its
@@ -5166,12 +5367,15 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::PlayerEnergy { .. }
+        | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -5184,8 +5388,14 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
+        | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
@@ -5193,24 +5403,30 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
+        | QuantityRef::ControllerEnergy
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
@@ -5230,6 +5446,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::KickerCount
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::CardsCycled { .. }
@@ -5238,7 +5455,9 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::TokensCreatedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::ZoneChangeCountThisTurn { .. } => false,
     }
 }
@@ -5451,7 +5670,7 @@ fn quantity_expr_reads_life(expr: &QuantityExpr) -> bool {
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => quantity_expr_reads_life(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_expr_reads_life)
         }
         QuantityExpr::UpTo { max } => quantity_expr_reads_life(max),
@@ -5494,6 +5713,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::ControlledByEachPlayer { filter, .. }
         | QuantityRef::DistinctCounterKindsAmong { filter }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
@@ -5518,6 +5738,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
         | QuantityRef::SpellsCastThisGame { filter, .. }
+        | QuantityRef::TargetCount { filter }
         | QuantityRef::AttackedThisTurn { filter, .. } => {
             filter.as_ref().is_some_and(target_filter_reads_life_total)
         }
@@ -5538,7 +5759,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_reads_life_total(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -5558,7 +5779,8 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => false,
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => false,
         },
 
         // CR 603.2c: the trigger-event player set filters candidates through a
@@ -5582,6 +5804,8 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::PlayerEnergy { .. }
+        | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -5593,31 +5817,42 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
+        | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
+        | QuantityRef::ControllerEnergy
         | QuantityRef::BendTypesThisTurn
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -5627,19 +5862,22 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::DungeonsCompleted
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
-        | QuantityRef::VoteCount { .. } => false,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => false,
     }
 }
 
@@ -5660,6 +5898,9 @@ fn player_filter_reads_life(pf: &PlayerFilter) -> bool {
             .is_some_and(target_filter_reads_life_total),
         // CR 608.2c: self-composing exclusion anchor — recurse on the exclude.
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_life(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => {
+            except.as_deref().is_some_and(player_filter_reads_life)
+        }
         // CR 102.1 + CR 608.2c: the union reads what any member reads.
         PlayerFilter::AnyOf { filters } => filters.iter().any(player_filter_reads_life),
         // CR 109.4 + CR 109.5: controls-count routes its object `filter` and its
@@ -5681,26 +5922,35 @@ fn player_filter_reads_life(pf: &PlayerFilter) -> bool {
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::OpponentAttacked { .. }
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
+        | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
-        | PlayerFilter::GrantingObjectCaster => false,
+        | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. } => false,
     }
 }
 
@@ -5724,8 +5974,10 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         FilterProp::CanEnchant { target: f }
         | FilterProp::DifferentNameFrom { filter: f }
         | FilterProp::DistinctFrom { reference: f }
+        | FilterProp::PairedWith { reference: f }
         | FilterProp::TargetsOnly { filter: f }
-        | FilterProp::Targets { filter: f } => target_filter_reads_life_total(f),
+        | FilterProp::Targets { filter: f }
+        | FilterProp::AbilitySourceMatches { filter: f } => target_filter_reads_life_total(f),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`,
         // so a life-reading host predicate is routed the same way.
         FilterProp::AttachedTo {
@@ -5772,11 +6024,14 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {
@@ -5797,6 +6052,8 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
+        | FilterProp::TriggerBatchMember
         | FilterProp::InTrackedSet { .. }
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -5805,9 +6062,12 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -5818,18 +6078,27 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
+        | FilterProp::ActivatedThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -5838,12 +6107,19 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
+        | FilterProp::CardsAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -6011,6 +6287,7 @@ fn static_condition_reads_life(condition: &StaticCondition) -> bool {
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
         | StaticCondition::SourceEnteredThisTurn
         | StaticCondition::SourceHasDealtDamage { .. }
@@ -6115,6 +6392,7 @@ fn static_condition_reads_monarch(condition: &StaticCondition) -> bool {
         | StaticCondition::TopOfLibraryMatches { .. }
         | StaticCondition::RecipientMatchesFilter { .. } => false,
         StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceCaseSolved
         | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | // Payload-free conditions — none read the monarch family. Enumerated
@@ -6416,6 +6694,7 @@ fn reset_recipient_to_base(obj: &mut crate::game::game_object::GameObject) {
     // pass, so the previous pass's grants must not persist through the reset.
     obj.assigns_damage_from_toughness = false;
     obj.assigns_damage_as_though_unblocked = false;
+    obj.assigns_damage_as_though_unblocked_required = false;
     obj.assigns_no_combat_damage = false;
     // CR 701.60c: re-derive the suspected designation's menace + "can't block"
     // onto the just-reset live fields (not base), so the grant lasts exactly as
@@ -6734,7 +7013,8 @@ fn live_characteristic_reads(
         // an entering object into a provider for an existing recipient.
         match &e.modification {
             ContinuousModification::GrantAllActivatedAbilitiesOf { source, .. }
-            | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => {
+            | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+            | ContinuousModification::GrantKeywordsOfKind { source, .. } => {
                 global = global.union(target_filter_characteristic_reads(source));
             }
             // CR 611.3a + CR 109.5: the contributor population reads both
@@ -6747,6 +7027,25 @@ fn live_characteristic_reads(
             } => {
                 global =
                     global.union(CharacteristicKinds::COLOR.union(CharacteristicKinds::CONTROLLER));
+            }
+            // CR 702.16i + CR 105.2: "each of its colors" reads each recipient's
+            // own current color.
+            ContinuousModification::AddKeyword {
+                keyword:
+                    Keyword::Protection(ProtectionTarget::EachColor(
+                        crate::types::keywords::ProtectionColorSet::OwnColors,
+                    )),
+            } => {
+                affected = affected.union(CharacteristicKinds::COLOR);
+            }
+            // CR 611.3a + CR 202.3: the population behind "each mana value among".
+            ContinuousModification::AddKeyword {
+                keyword: Keyword::Protection(ProtectionTarget::EachManaValueAmong(population)),
+            } => {
+                global = global.union(
+                    target_filter_characteristic_reads(population)
+                        .union(CharacteristicKinds::MANA_COST),
+                );
             }
             _ => {}
         }
@@ -7107,6 +7406,9 @@ fn modification_characteristic_writes_at(
             land_type_line_writes(CharacteristicKinds::SUBTYPES, true)
         }
         ContinuousModification::AddAllCreatureTypes => CharacteristicKinds::SUBTYPES,
+        ContinuousModification::AddSubtypesOf { set, .. } => {
+            land_type_line_writes(CharacteristicKinds::SUBTYPES, *set == SubtypeSet::Land)
+        }
         ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. } => CharacteristicKinds::SUPERTYPES,
         // CR 305.7: setting a basic land type replaces the land's subtypes AND
@@ -7164,6 +7466,7 @@ fn modification_characteristic_writes_at(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
         // CR 707.9a: retaining a printed ability through a copy still only
@@ -7192,7 +7495,7 @@ fn modification_characteristic_writes_at(
         // CR 613.1f + CR 604.3: removing all abilities also strips
         // characteristic-defining abilities, so it can second-order rewrite any
         // kind the stripped CDA was defining.
-        ContinuousModification::RemoveAllAbilities => CharacteristicKinds::ALL,
+        ContinuousModification::RemoveAllAbilities { .. } => CharacteristicKinds::ALL,
 
         // ---- CR 613.1a + CR 707.9b (layer 1): copy effects. ----
         // A copy effect replaces the copiable values wholesale — name, mana
@@ -7211,7 +7514,7 @@ fn modification_characteristic_writes_at(
         // ---- Writes no characteristic. ----
         // CR 510.1a: combat damage ASSIGNMENT rules, not characteristics.
         ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         // CR 121.1 + CR 613.1: consumed as an entry replacement at resolution and
         // never reached through the layer pipeline (its apply site asserts);
@@ -7267,11 +7570,24 @@ fn active_effects_force_incremental_escalation(
                 return true;
             }
         }
+        // CR 611.3a + CR 202.3: an entrant can bring a mana value the population
+        // did not hold. Any entrant escalates: its own types and controller may
+        // still change in this pass.
+        if matches!(
+            &e.modification,
+            ContinuousModification::AddKeyword {
+                keyword: Keyword::Protection(ProtectionTarget::EachManaValueAmong(_)),
+            }
+        ) && !entered_ids.is_empty()
+        {
+            return true;
+        }
         // CR 611.3a: The provider population can change for a pre-existing
         // recipient on entry, even when that recipient's affected set cannot.
         // Test each live controller because "you" is bound at the recipient.
         if let ContinuousModification::GrantAllActivatedAbilitiesOf { source, .. }
-        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } = &e.modification
+        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+        | ContinuousModification::GrantKeywordsOfKind { source, .. } = &e.modification
         {
             let controllers: HashSet<_> =
                 state.objects.values().map(|obj| obj.controller).collect();
@@ -8279,6 +8595,16 @@ pub(crate) fn apply_prototype_characteristics(
 /// `-1/-0`) onto the wrong axis.
 fn apply_pt_counter_modifications(state: &mut GameState, ids: impl IntoIterator<Item = ObjectId>) {
     for id in ids {
+        // CR 122.1: a hone counter on an Equipment grants +1/+0 to the creature
+        // it equips ("Each hone counter on an Equipment grants +1/+0 to equipped
+        // creature."). The counters live on the Equipment, so read the host's
+        // attachments before taking the mutable borrow.
+        let hone_power = hone_power_from_attachments(state, id);
+        if hone_power != 0 {
+            if let Some(p) = state.objects.get_mut(&id).and_then(|o| o.power.as_mut()) {
+                *p = saturating_pt_add(*p, hone_power);
+            }
+        }
         if let Some(obj) = state.objects.get_mut(&id) {
             if !has_positive_counters(&obj.counters) {
                 continue;
@@ -8309,6 +8635,27 @@ fn apply_pt_counter_modifications(state: &mut GameState, ids: impl IntoIterator<
             }
         }
     }
+}
+
+/// CR 122.1: total +N/+0 a creature gets from the hone counters on the
+/// Equipment attached to it. Only creatures get the bonus (an Equipment can be
+/// attached only to a creature, CR 301.5), and only Equipment grant it.
+fn hone_power_from_attachments(state: &GameState, id: ObjectId) -> i32 {
+    let Some(host) = state.objects.get(&id) else {
+        return 0;
+    };
+    if host.power.is_none() || host.attachments.is_empty() {
+        return 0;
+    }
+    let hone = CounterType::Generic("hone".to_string());
+    host.attachments
+        .iter()
+        .filter_map(|aid| state.objects.get(aid))
+        .filter(|eq| eq.card_types.subtypes.iter().any(|s| s == "Equipment"))
+        .filter_map(|eq| eq.counters.get(&hone))
+        .fold(0i32, |acc, n| {
+            acc.saturating_add(crate::game::arithmetic::u32_to_i32_saturating(*n))
+        })
 }
 
 /// Collect all active continuous effects from permanents on the battlefield.
@@ -9357,6 +9704,17 @@ fn stamp_grant(modification: &mut ContinuousModification, granter: ObjectIncarna
     granter_symbols_mut::each_node_in(modification, &mut stamp_granter(granter));
 }
 
+/// CR 614.6 + CR 201.5a: a replacement's continuation resolves with the affected object as its
+/// source, so a body naming the replacing permanent (Ravenous Slime) is stamped with it.
+pub(crate) fn stamp_ability_granter(def: &mut AbilityDefinition, granter: ObjectIncarnationRef) {
+    if references_granting_object(DefinitionNode::Ability(def)) {
+        granter_symbols_mut::each_node(
+            DefinitionNodeMut::Ability(def),
+            &mut stamp_granter(granter),
+        );
+    }
+}
+
 /// CR 201.5a: latches a resolving ability's grants to its source as it was then, and
 /// "the player who cast <granter>" to its caster (CR 601.2a), or to nobody.
 pub(crate) fn latch_grants(
@@ -10114,6 +10472,107 @@ fn expand_granted_triggered_abilities(
     out
 }
 
+/// CR 613.1f + CR 702.14a + CR 702.16a: Keyword-family mirror of
+/// [`expand_granted_triggered_abilities`]. Expands a
+/// `GrantKeywordsOfKind { kind, source }` host modification into one
+/// `AddKeyword` effect per DISTINCT keyword of `kind` among the objects matching
+/// `source` (Cairn Wanderer: each landwalk and each protection that a creature
+/// card in a graveyard has). Providers are scanned across all zones in
+/// deterministic `ObjectId` order and their live `keywords` are read; the
+/// `source` filter resolves against the host with each recipient's controller,
+/// memoized per controller, and a recipient never donates to itself.
+fn expand_granted_keywords_of_kind(
+    state: &GameState,
+    host_source_id: ObjectId,
+    host_timestamp: u64,
+    affected_ids: &[ObjectId],
+    kind: crate::types::keywords::KeywordKind,
+    source: &TargetFilter,
+) -> ExpandedReferencedGrants {
+    let mut out = ExpandedReferencedGrants {
+        output: ReferencedGrantOutput::default(),
+        effects: Vec::new(),
+    };
+    let mut provider_ids: Vec<ObjectId> = state.objects.keys().copied().collect();
+    provider_ids.sort_unstable_by_key(|id| id.0);
+    let mut providers_by_controller: std::collections::HashMap<PlayerId, Vec<ObjectId>> =
+        std::collections::HashMap::new();
+    for &recipient_id in affected_ids {
+        out.output.recipients.push(recipient_id);
+        let recipient_controller = match state.objects.get(&recipient_id) {
+            Some(obj) => obj.controller,
+            None => continue,
+        };
+        let matching = providers_by_controller
+            .entry(recipient_controller)
+            .or_insert_with(|| {
+                let provider_ctx = crate::game::filter::FilterContext::from_source_with_controller(
+                    host_source_id,
+                    recipient_controller,
+                );
+                let pile = super::filter::scan_linked_pile(state, source, &provider_ctx);
+                let provider_ctx = provider_ctx.scoped_to(&pile);
+                provider_ids
+                    .iter()
+                    .copied()
+                    .filter(|&provider_id| {
+                        crate::game::filter::matches_target_filter(
+                            state,
+                            provider_id,
+                            source,
+                            &provider_ctx,
+                        )
+                    })
+                    .collect()
+            });
+        // CR 702.14e + CR 702.16: multiple instances of the same landwalk or
+        // protection are redundant, so each distinct keyword is granted once.
+        let mut granted: Vec<Keyword> = Vec::new();
+        for &provider_id in matching.iter() {
+            if provider_id == recipient_id {
+                continue;
+            }
+            let Some(provider) = state.objects.get(&provider_id) else {
+                continue;
+            };
+            out.output.providers.push((recipient_id, provider_id));
+            for keyword in provider.keywords.iter().filter(|kw| kw.kind() == kind) {
+                if granted.contains(keyword) {
+                    continue;
+                }
+                granted.push(keyword.clone());
+                let modification = ContinuousModification::AddKeyword {
+                    keyword: keyword.clone(),
+                };
+                out.output
+                    .grants
+                    .push((recipient_id, provider_id, modification.clone(), None));
+                out.effects.push(ActiveContinuousEffect {
+                    source_id: recipient_id,
+                    controller: recipient_controller,
+                    def_index: None,
+                    transient_id: None,
+                    trigger_producer_origin: None,
+                    expanded_trigger_provider: None,
+                    mod_index: granted.len() - 1,
+                    layer: Layer::Ability,
+                    timestamp: host_timestamp,
+                    modification,
+                    affected_filter: TargetFilter::SelfRef,
+                    condition: None,
+                    mode: StaticMode::Continuous,
+                    characteristic_defining: false,
+                    granter: None,
+                    bound_actor: None,
+                    protection_rider: None,
+                    fixed_affected_set: None,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// Collect active transient effects, filtering out expired host-bound effects.
 /// CR 611.2 + CR 613.1: whether a stored transient continuous effect is still
 /// APPLYING, as opposed to merely still being stored.
@@ -10438,12 +10897,29 @@ pub(crate) fn granted_turn_window_holds(state: &GameState, turn: Option<ExtraTur
     turn.is_some_and(|bound| state.current_extra_turn == Some(bound))
 }
 
-/// CR 611.2a + CR 500.7: whether a transient effect's granted-turn duration
-/// still holds. Every other duration holds here — this predicate answers only
-/// the granted-turn window.
+/// CR 611.2a + CR 500.8: whether added phase `entry` is in progress — the
+/// single authority for every `UntilEndOfAddedPhase` reading. The window holds
+/// while that phase's unit is one of the added units the current step is
+/// inside (`turns::take_scheduled_successor` records a unit as it is taken and
+/// drops it when the unit's final step ends), so the phase in progress when
+/// the effect was created is not "that combat". `None` never holds
+/// (fail-closed).
+pub(crate) fn added_phase_window_holds(state: &GameState, entry: Option<ExtraPhaseId>) -> bool {
+    entry.is_some_and(|bound| {
+        state
+            .extra_phase_resume
+            .iter()
+            .any(|unit| unit.entry == bound)
+    })
+}
+
+/// CR 611.2a + CR 500.7 + CR 500.8: whether a transient effect's granted-turn
+/// or added-phase duration still holds. Every other duration holds here — this
+/// predicate answers only those two windows.
 pub(crate) fn granted_turn_duration_window_holds(state: &GameState, duration: &Duration) -> bool {
     match duration {
         Duration::UntilEndOfGrantedTurn { turn } => granted_turn_window_holds(state, *turn),
+        Duration::UntilEndOfAddedPhase { entry } => added_phase_window_holds(state, *entry),
         _ => true,
     }
 }
@@ -10488,6 +10964,7 @@ fn host_bound_duration_holds(
         | Duration::UntilNextTurnOf { .. }
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
+        | Duration::UntilEndOfAddedPhase { .. }
         | Duration::UntilNextStepOf { .. }
         // CR 611.2b: `transient_duration_holds` owns this reading.
         | Duration::ForAsLongAs { .. }
@@ -10496,6 +10973,8 @@ fn host_bound_duration_holds(
         // CR 611.2a + CR 601.2i: ended by the spell-cast expiry in
         // `casting_costs`, not by a host lapse.
         | Duration::UntilEvent { .. }
+        // CR 610.3: an event deadline on another object, not a state reading.
+        | Duration::UntilObjectLeavesPlay { .. }
         | Duration::Permanent => true,
     }
 }
@@ -10735,7 +11214,7 @@ fn is_combat_assignment_rule_modification(modification: &ContinuousModification)
     matches!(
         modification,
         ContinuousModification::AssignDamageFromToughness
-            | ContinuousModification::AssignDamageAsThoughUnblocked
+            | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
             | ContinuousModification::AssignNoCombatDamage
     )
 }
@@ -10791,8 +11270,13 @@ fn apply_combat_assignment_rule_effects_filtered(
                     ContinuousModification::AssignDamageFromToughness => {
                         obj.assigns_damage_from_toughness = true;
                     }
-                    ContinuousModification::AssignDamageAsThoughUnblocked => {
+                    ContinuousModification::AssignDamageAsThoughUnblocked { assignment } => {
                         obj.assigns_damage_as_though_unblocked = true;
+                        // CR 510.1c: a required as-though-unblocked assignment
+                        // leaves the controller no normal assignment to choose.
+                        if assignment == crate::types::ability::UnblockedAssignment::Required {
+                            obj.assigns_damage_as_though_unblocked_required = true;
+                        }
                     }
                     ContinuousModification::AssignNoCombatDamage => {
                         obj.assigns_no_combat_damage = true;
@@ -11742,7 +12226,8 @@ impl ReferencedGrantSelectionCache {
             let reader = &pending[reader_index];
             let source = match &reader.modification {
                 ContinuousModification::GrantAllActivatedAbilitiesOf { source, .. }
-                | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => source,
+                | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+                | ContinuousModification::GrantKeywordsOfKind { source, .. } => source,
                 _ => unreachable!("selection metadata is only requested for referenced grants"),
             };
             let parent = referenced_granted_static_parent(state, reader);
@@ -11841,7 +12326,8 @@ impl ReferencedGrantSelectionCache {
             let original_static_granter = data.original_static_granter;
             let source = match &reader.modification {
                 ContinuousModification::GrantAllActivatedAbilitiesOf { source, .. }
-                | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => source,
+                | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+                | ContinuousModification::GrantKeywordsOfKind { source, .. } => source,
                 _ => unreachable!("reach is only requested for referenced grants"),
             };
             let candidate_ids = self.writer_candidates[writer_index].get_or_insert_with(|| {
@@ -12417,6 +12903,7 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
             | ContinuousModification::AddAllBasicLandTypes
             | ContinuousModification::AddAllLandTypes
             | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddSubtypesOf { .. }
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType
     );
@@ -12439,8 +12926,9 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
             | ContinuousModification::GrantAbility { .. }
             | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+            | ContinuousModification::GrantKeywordsOfKind { .. }
             | ContinuousModification::GrantTrigger { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::AddStaticMode { .. }
             | ContinuousModification::GrantStaticAbility { .. }
             | ContinuousModification::RetainPrintedTriggerFromSource { .. }
@@ -12449,6 +12937,20 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
     );
 
     if b_changes_abilities && filter_references_ability(&a.affected_filter) {
+        return true;
+    }
+
+    // CR 613.8a + CR 611.3a: b adds/removes abilities and a's own enabling
+    // condition reads abilities ("has indestructible as long as it has
+    // defender" — Manor Gargoyle). Applying b changes whether a applies at all,
+    // so a waits for b. An unparsed condition reads every kind by
+    // over-approximation and states no real dependency.
+    if b_changes_abilities
+        && a.condition.as_ref().is_some_and(|condition| {
+            let reads = static_condition_characteristic_reads(condition);
+            !reads.is_all() && reads.intersects(CharacteristicKinds::ABILITIES)
+        })
+    {
         return true;
     }
 
@@ -12534,6 +13036,7 @@ fn filter_references_pt_stat(filter: &TargetFilter) -> bool {
 fn filter_prop_references_pt_stat(prop: &FilterProp) -> bool {
     match prop {
         FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -12600,7 +13103,9 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         StaticMode::MustBeBlockedByAll {
             blockers: Some(filter),
         }
-        | StaticMode::MustBeBlocked { by: Some(filter) } => {
+        | StaticMode::MustBeBlocked {
+            by: Some(filter), ..
+        } => {
             target_filter_controller_is_relative(filter)
         }
         // CR 109.5 + CR 701.15b: the avoided player is the INSTALLING player,
@@ -12642,13 +13147,14 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantCauseSacrificeOrExile { .. }
         | StaticMode::CantCauseForcedAction { .. }
         | StaticMode::CastWithFlash
-        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::CastWithKeyword { .. }
         | StaticMode::CastWithAlternativeCost { .. }
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::ModifyCost { .. }
         | StaticMode::ImposeAdditionalCost { .. }
+        | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }
@@ -12656,9 +13162,12 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantGainLife
         | StaticMode::CantLoseLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::PlayerProtection(..)
         | StaticMode::MustAttack
         | StaticMode::MustAttackDefender { .. }
+        | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::MustBlock
         | StaticMode::MustBlockAttacker { .. }
         | StaticMode::CantDraw { .. }
@@ -12668,6 +13177,9 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
+        | StaticMode::RevealFirstDraw { .. }
+        | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::GraveyardCastPermission { .. }
         | StaticMode::TopOfLibraryCastPermission { .. }
         | StaticMode::TopOfLibraryHasPlot
@@ -12678,6 +13190,9 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::CantChooseAsCastTarget { .. }
+        | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -12708,14 +13223,16 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::Lifelink
         | StaticMode::CantTap
         | StaticMode::CantUntap
-        | StaticMode::MustBeBlocked { by: None }
+        | StaticMode::MustBeBlocked { by: None, .. }
         | StaticMode::MustBeBlockedByAll { blockers: None }
         | StaticMode::Goaded
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::NoteAsPutInto { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -12723,11 +13240,14 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
         | StaticMode::MaximumHandSize { .. }
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantHaveKeyword { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
+        | StaticMode::StateBasedActionDoesntApply { .. }
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
@@ -12740,6 +13260,8 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockWhileTapped
+        | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -13041,6 +13563,19 @@ fn trigger_origin(effect: &ActiveContinuousEffect) -> TriggerProducerOrigin {
         .expect("trigger-producing continuous effect must carry an exact origin")
 }
 
+/// CR 702.16i + CR 105.2: one color protection per color `obj` has now, in
+/// WUBRG order ("protection from each of its colors").
+fn own_color_protection(
+    obj: &crate::game::game_object::GameObject,
+) -> Vec<crate::types::keywords::ProtectionTarget> {
+    crate::types::mana::ManaColor::ALL
+        .iter()
+        .copied()
+        .filter(|color| obj.color.contains(color))
+        .map(crate::types::keywords::ProtectionTarget::Color)
+        .collect()
+}
+
 /// CR 702.16p: note that `effect`, a protection grant with the "already
 /// attached" rider, applied to `obj` in this pass, so the post-pass refresh can
 /// take its start snapshot. Recorded at application, not on the surviving
@@ -13064,6 +13599,7 @@ fn record_protection_start_grant(
     if matches!(
         granted,
         crate::types::keywords::ProtectionTarget::EachColor(_)
+            | crate::types::keywords::ProtectionTarget::EachManaValueAmong(_)
     ) {
         return;
     }
@@ -13300,6 +13836,7 @@ fn is_referenced_grant_modification(modification: &ContinuousModification) -> bo
         modification,
         ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+            | ContinuousModification::GrantKeywordsOfKind { .. }
     )
 }
 
@@ -13897,6 +14434,16 @@ fn apply_continuous_effect_filtered(
                 trigger_origin(effect),
             ))
         }
+        ContinuousModification::GrantKeywordsOfKind { kind, source } => {
+            Some(expand_granted_keywords_of_kind(
+                state,
+                effect.source_id,
+                effect.timestamp,
+                affected_ids,
+                *kind,
+                source,
+            ))
+        }
         _ => None,
     };
     if let Some(mut expanded) = expanded {
@@ -13949,6 +14496,8 @@ fn apply_continuous_effect_filtered(
 
     // Pre-read chosen subtype from source (avoids borrow conflict in the loop).
     let chosen_subtype = effect_chosen_subtype(state, effect);
+    // Pre-read the subtypes an `AddSubtypesOf` copies (same borrow reason).
+    let referenced_subtypes = effect_referenced_subtypes(state, effect);
 
     // Pre-read chosen color from source (avoids borrow conflict in the loop).
     // Used by `AddChosenColor` (CR 105.3) AND by `AddKeyword` when the keyword
@@ -14261,18 +14810,16 @@ fn apply_continuous_effect_filtered(
     let modification = stamped_modification
         .as_ref()
         .unwrap_or(&effect.modification);
-    // CR 613.1b + CR 725.5: pre-read the monarch for designation-anchored
+    // CR 613.1b + CR 725.5: pre-read the holder for designation-anchored
     // control — a `Copy` scalar read before the per-recipient loop (same
     // pattern as `all_creature_types` above), so the apply arm below never
     // borrows `state` under the `obj` mutable borrow. Conditional like the
     // other pre-reads: only designation-anchored effects pay for it.
-    let designation_monarch = if matches!(
-        effect.modification,
-        ContinuousModification::ChangeControllerToDesignation { .. }
-    ) {
-        state.monarch
-    } else {
-        None
+    let designation_holder = match effect.modification {
+        ContinuousModification::ChangeControllerToDesignation { designation } => {
+            state.designation_holder(designation)
+        }
+        _ => None,
     };
 
     for &id in affected_ids {
@@ -14412,6 +14959,20 @@ fn apply_continuous_effect_filtered(
                         0,
                     );
                 }
+                // CR 702.16i + CR 105.2: "each of its colors" expands against
+                // THIS recipient's colors, settled by layer 5 (CR 613.1e)
+                // before this layer 6 grant (CR 613.1f).
+                crate::types::keywords::Keyword::Protection(
+                    crate::types::keywords::ProtectionTarget::EachColor(
+                        crate::types::keywords::ProtectionColorSet::OwnColors,
+                    ),
+                ) => {
+                    for (keyword_output_index, quality) in
+                        own_color_protection(obj).into_iter().enumerate()
+                    {
+                        grant_protection_instance(obj, quality, effect, keyword_output_index);
+                    }
+                }
                 // CR 702.16 + CR 702.16i: a granted protection quality resolves
                 // (via `keywords::resolve_granted_protection`, pre-read above)
                 // into zero or more concrete qualities — the chosen color / card
@@ -14541,11 +15102,40 @@ fn apply_continuous_effect_filtered(
                     }
                 }
             }
-            ContinuousModification::RemoveAllAbilities => {
-                Arc::make_mut(&mut obj.abilities).clear();
-                // CR 613.1f: every ability added after this removal is granted.
-                obj.granted_abilities_from = Some(0);
-                obj.trigger_definitions.clear();
+            ContinuousModification::RemoveAllAbilities { except } => {
+                match except {
+                    None => {
+                        Arc::make_mut(&mut obj.abilities).clear();
+                        // CR 613.1f: every ability added after this removal is granted.
+                        obj.granted_abilities_from = Some(0);
+                        obj.trigger_definitions.clear();
+                    }
+                    // CR 613.1f + CR 605.1a + CR 605.1b: "loses all abilities
+                    // except mana abilities" (Blood Sun) keeps the activated and
+                    // triggered mana abilities, in their order. The kept slots
+                    // that were characteristic stay the characteristic prefix;
+                    // a kept granted one stays granted.
+                    Some(RetainedAbilityClass::Mana) => {
+                        let granted_from = obj.granted_abilities_from;
+                        let mut kept_characteristic = 0;
+                        let mut index = 0;
+                        Arc::make_mut(&mut obj.abilities).retain(|ability| {
+                            let keep = ability.kind == AbilityKind::Activated
+                                && crate::types::ability::is_mana_ability(ability);
+                            if keep && granted_from.is_none_or(|from| index < from) {
+                                kept_characteristic += 1;
+                            }
+                            index += 1;
+                            keep
+                        });
+                        obj.granted_abilities_from = Some(kept_characteristic);
+                        obj.trigger_definitions.retain(|entry| {
+                            crate::game::mana_abilities::is_triggered_mana_ability_definition(
+                                entry.definition(),
+                            )
+                        });
+                    }
+                }
                 // CR 613.1f + CR 611.2c: Layer 6 removes the object's ABILITIES.
                 // A rule effect that a resolved spell or ability stored here as a
                 // replacement or static definition (`is_resolution_installed`) is
@@ -14619,6 +15209,21 @@ fn apply_continuous_effect_filtered(
                     effect.characteristic_defining,
                 );
                 debug_assert_eq!(applied, TypeColorModification::Applied);
+            }
+            // CR 205.3 + CR 613.1d: add the referenced object's subtypes of the
+            // set. CR 205.3d: creature types go only to an object that can have
+            // them (a characteristic-defining ability defines them regardless).
+            ContinuousModification::AddSubtypesOf { set, .. } => {
+                if *set != SubtypeSet::Creature
+                    || effect.characteristic_defining
+                    || can_have_creature_subtypes(&obj.card_types)
+                {
+                    for subtype in &referenced_subtypes {
+                        if !obj.card_types.subtypes.iter().any(|s| s == subtype) {
+                            obj.card_types.subtypes.push(subtype.clone());
+                        }
+                    }
+                }
             }
             ContinuousModification::SetDynamicPower { .. } => {
                 if let Some(val) = dynamic_pt {
@@ -14713,6 +15318,17 @@ fn apply_continuous_effect_filtered(
             // mana-spend concession keeps independent copies distinct (CR 113.2c).
             ContinuousModification::GrantAbility { definition } => {
                 let mut granted = *definition.clone();
+                // CR 109.5 + CR 602.2: "Only you may activate this ability"
+                // written by the granting effect names that effect's
+                // controller — bound here, as the grant is installed, so the
+                // permission stays with that player when the recipient changes
+                // control.
+                if let Some(crate::types::ability::PlayerFilter::GrantingEffectController {
+                    player,
+                }) = granted.activator_filter.as_mut()
+                {
+                    *player = Some(effect.controller);
+                }
                 // CR 609.4b: A previously bound concession applies to the
                 // original grant's activation costs.
                 if granted.kind == AbilityKind::Activated {
@@ -14746,6 +15362,8 @@ fn apply_continuous_effect_filtered(
             ContinuousModification::GrantAllActivatedAbilitiesOf { .. } => {}
             // CR 613.1f: Triggered-ability mirror of the activated expansion.
             ContinuousModification::GrantAllTriggeredAbilitiesOf { .. } => {}
+            // CR 613.1f: Keyword-family mirror, expanded into `AddKeyword` above.
+            ContinuousModification::GrantKeywordsOfKind { .. } => {}
             // CR 604.1: Push granted trigger to trigger_definitions so
             // the trigger's event matching and condition metadata is preserved.
             ContinuousModification::GrantTrigger { trigger } => {
@@ -14862,7 +15480,7 @@ fn apply_continuous_effect_filtered(
                 obj.toughness = p;
             }
             ContinuousModification::AssignDamageFromToughness
-            | ContinuousModification::AssignDamageAsThoughUnblocked
+            | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
             | ContinuousModification::AssignNoCombatDamage => unreachable!(
                 "combat-damage assignment rule modifications are applied after layer evaluation"
             ),
@@ -14874,15 +15492,11 @@ fn apply_continuous_effect_filtered(
             // The holder is the LIVE designation pre-read above — deliberately
             // NOT `effect.controller` (the holder changes without the source
             // changing, so a queued snapshot would go stale). CR 725.5: a
-            // vacant designation is a no-op, never a default. Exhaustive over
-            // `Designation`: a future leaf breaks the build here by design.
-            ContinuousModification::ChangeControllerToDesignation { designation } => {
-                match designation {
-                    Designation::Monarch => {
-                        if let Some(monarch) = designation_monarch {
-                            obj.controller = monarch;
-                        }
-                    }
+            // vacant designation is a no-op, never a default. The holder comes
+            // from `GameState::designation_holder`, exhaustive over `Designation`.
+            ContinuousModification::ChangeControllerToDesignation { .. } => {
+                if let Some(holder) = designation_holder {
+                    obj.controller = holder;
                 }
             }
             // CR 305.7: Setting a land's subtype removes all old land subtypes
@@ -15150,8 +15764,11 @@ pub(crate) fn apply_type_or_color_modification(
                 }
             }
         }
+        // The referenced object's subtypes are read from game state, which this
+        // per-object applier does not see; the layer pass applies it.
         ContinuousModification::SetBasicLandType { .. }
-        | ContinuousModification::SetChosenBasicLandType => {
+        | ContinuousModification::SetChosenBasicLandType
+        | ContinuousModification::AddSubtypesOf { .. } => {
             return TypeColorModification::Unsupported;
         }
         ContinuousModification::CopyValues { .. }
@@ -15168,9 +15785,10 @@ pub(crate) fn apply_type_or_color_modification(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::SetDynamicPower { .. }
         | ContinuousModification::SetDynamicToughness { .. }
         | ContinuousModification::SetPowerDynamic { .. }
@@ -15185,7 +15803,7 @@ pub(crate) fn apply_type_or_color_modification(
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // CR 613.1b: designation-anchored control is layer 2, not type/color.
@@ -15698,7 +16316,10 @@ mod tests {
                     exclude: SubtypeExclusion::None,
                     restrict: None,
                 },
-                QuantityRef::DistinctColorsAmong { source },
+                QuantityRef::DistinctColorsAmong {
+                    source,
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
+                },
             ]
         };
         let body = |qty: QuantityRef| {
@@ -18020,7 +18641,9 @@ mod tests {
             obj.static_definitions.push(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::SpecificObject { id: host })
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
             obj.base_static_definitions = obj.static_definitions.as_slice().to_vec().into();
         }
@@ -18134,7 +18757,7 @@ mod tests {
         install_test_static_modification(
             &mut state,
             recipient,
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
             true,
         );
         // CR 613.1f + CR 611.2c: A later ability removal leaves installed rule effects.
@@ -18296,7 +18919,11 @@ mod tests {
                 definition: Box::new(draw_ability(2)),
             },
         );
-        install_until_end_of_turn(&mut state, host, ContinuousModification::RemoveAllAbilities);
+        install_until_end_of_turn(
+            &mut state,
+            host,
+            ContinuousModification::RemoveAllAbilities { except: None },
+        );
         install_until_end_of_turn(
             &mut state,
             host,
@@ -19332,7 +19959,11 @@ mod tests {
         let id = make_creature(&mut state, "Thorn Elemental", 5, 5, PlayerId(0));
         let static_def = StaticDefinition::continuous()
             .affected(TargetFilter::SelfRef)
-            .modifications(vec![ContinuousModification::AssignDamageAsThoughUnblocked]);
+            .modifications(vec![
+                ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                },
+            ]);
         {
             let obj = state.objects.get_mut(&id).unwrap();
             Arc::make_mut(&mut obj.base_static_definitions).push(static_def.clone());
@@ -22161,7 +22792,9 @@ mod tests {
             card.with_static_definition(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::SpecificObject { id: target })
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
         }
         let mut state = scenario.build().state().clone();
@@ -22196,7 +22829,9 @@ mod tests {
         {
             let def = StaticDefinition::continuous()
                 .affected(TargetFilter::SpecificObject { id: bear })
-                .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+                .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                    except: None,
+                }]);
             state
                 .objects
                 .get_mut(&suppressor)
@@ -22246,7 +22881,9 @@ mod tests {
         {
             let def = StaticDefinition::continuous()
                 .affected(TargetFilter::SpecificObject { id: anthem_source })
-                .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+                .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                    except: None,
+                }]);
             state
                 .objects
                 .get_mut(&suppressor)
@@ -22650,7 +23287,9 @@ mod tests {
             card.with_static_definition(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::SpecificObject { id: target })
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
             card.id()
         };
@@ -26789,7 +27428,10 @@ mod tests {
         let effect = crate::parser::oracle_effect::parse_effect(
             "You get an emblem with \"Mountains you control have '{T}: This land deals 1 damage to any target.'\"",
         );
-        let crate::types::ability::Effect::CreateEmblem { statics, triggers } = effect else {
+        let crate::types::ability::Effect::CreateEmblem {
+            statics, triggers, ..
+        } = effect
+        else {
             panic!("expected CreateEmblem effect from Koth's emblem text");
         };
         assert!(triggers.is_empty(), "Koth emblem is a static grant");
@@ -28056,7 +28698,12 @@ mod tests {
         assert!(has_flying(&state, vampire), "black top → Flying granted");
 
         let mut events = vec![];
-        crate::game::effects::change_zone::shuffle_library(&mut state, PlayerId(0), &mut events);
+        crate::game::effects::change_zone::shuffle_library(
+            &mut state,
+            PlayerId(0),
+            None,
+            &mut events,
+        );
         // The shuffle alone must force a recompute — a stale clean cache would
         // otherwise survive the reorder.
         assert!(
@@ -28736,7 +29383,9 @@ mod tests {
             obj.static_definitions.push(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::Typed(TypedFilter::land()))
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
         }
 
@@ -29196,6 +29845,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -29559,6 +30209,7 @@ mod tests {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -29634,6 +30285,7 @@ mod tests {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -29654,6 +30306,7 @@ mod tests {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -29712,6 +30365,7 @@ mod tests {
                     frequency: crate::types::statics::CastFrequency::Unlimited,
                     source_id: None,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                     // ... while the ACTIVATOR granted it.
                     source_name: None,
                     exiled_by_ability_controller: Some(PlayerId(0)),
@@ -29773,6 +30427,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -29982,6 +30637,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -30163,6 +30819,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -30190,6 +30847,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -30250,6 +30908,7 @@ mod tests {
                         frequency: crate::types::statics::CastFrequency::Unlimited,
                         source_id: None,
                         invalidation: None,
+                        starts: crate::types::ability::PlayPermissionStart::Immediately,
                         source_name: None,
                         exiled_by_ability_controller: None,
                         mana_spend_permission: None,
@@ -30314,6 +30973,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -35161,7 +35821,7 @@ mod tests {
                 StaticDefinition::continuous()
                     .affected(enchanted_creature)
                     .modifications(vec![
-                        ContinuousModification::RemoveAllAbilities,
+                        ContinuousModification::RemoveAllAbilities { except: None },
                         ContinuousModification::SetCardTypes {
                             core_types: vec![CoreType::Creature],
                         },
@@ -36419,6 +37079,7 @@ mod tests {
                 kind: DamageKindFilter::Any,
                 source: Some(Box::new(life_filter.clone())),
                 min_sources: 1,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
                 relation: crate::types::ability::PlayerRelation::Opponent,
             }
         ));
@@ -37473,6 +38134,8 @@ mod tests {
             }
             // CR 613.4c: no `ContinuousModification` maps here.
             Layer::CounterPT => None,
+            // CR 613.11: a granted combat rule rides on the object's abilities.
+            Layer::GameRule => Some(CharacteristicKinds::ABILITIES),
         }
     }
 
@@ -37629,7 +38292,7 @@ mod tests {
             ContinuousModification::GrantReplacement {
                 replacement: Box::new(ReplacementDefinition::new(ReplacementEvent::DamageDone)),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
             ContinuousModification::AddStaticMode {
                 mode: StaticMode::Continuous,
             },
@@ -38028,6 +38691,7 @@ mod controller_change_combat_removal_tests {
                     attack_target: AttackTarget::Player(P1),
                     blocked: true,
                     band_id: None,
+                    declaration_basis: Default::default(),
                 },
                 AttackerInfo::attacking_player(rival, P0),
                 AttackerInfo::attacking_player(borrowed, P1),
@@ -40180,6 +40844,7 @@ mod object_sweep_sharing_tests {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,

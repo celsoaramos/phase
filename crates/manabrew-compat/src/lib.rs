@@ -693,7 +693,7 @@ pub fn unsupported_protocol_capabilities() -> &'static [UnsupportedCapability] {
 /// `upstream.` = the protocol has no primitive for something the engine can do.
 /// `local.` = the protocol has the primitive but this engine cannot source it,
 /// or a documented adapter-local extension is intentionally in use.
-static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 98] = [
+static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 99] = [
     UnsupportedCapability {
         code: "upstream.object-selection-missing",
         area: "prompts",
@@ -1188,6 +1188,12 @@ static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 98] = [
         suggested_protocol_extension: "Add a special-action available-action kind carrying the effect-group identity and displayed cost, or a generic labelled special action with equivalent typed payload.",
     },
     UnsupportedCapability {
+        code: "local.ignore-static-effect-unsupported",
+        area: "actions",
+        reason: "CR 116.2d: Phase exposes GameAction::IgnoreStaticEffect with the source permanent and cost, but AvailableActionKind has no special-action kind, so the adapter cannot advertise that choice without misclassifying it as a cast or activated ability.",
+        suggested_protocol_extension: "Covered by the special-action kind proposed on local.end-continuous-effect-unsupported, carrying the source permanent and displayed cost.",
+    },
+    UnsupportedCapability {
         code: "local.cast-offer-unsupported",
         area: "actions",
         reason: "Five 'you may cast this now' offers share this code: DiscoverChoice (CR 701.57), CascadeChoice (CR 702.85), RippleChoice (CR 702.60), GraveyardPaidCastChoice, and FreeCastWindowChoice. Every one is a yes/no on casting a specific revealed card, so ChooseBoolean is the family and the card rides the prompt's sourceCard. They are grouped because they are one shape with one cause. Note the sibling that IS mapped: the miracle offer (CR 702.94a) takes exactly this treatment already, which is the proof the shape works.",
@@ -1459,6 +1465,7 @@ fn build_prompt_input(
         }
         WaitingFor::DeclareAttackers {
             player: _,
+            declaring_for: _,
             valid_attacker_ids,
             valid_attack_targets,
             valid_attack_targets_by_attacker,
@@ -3069,6 +3076,10 @@ pub fn convert_available_action(
         // CR 116.2c: the pay-to-end special action has no Manabrew counterpart.
         GameAction::EndContinuousEffect { .. } => {
             AvailableActionConversion::Unsupported("local.end-continuous-effect-unsupported")
+        }
+        // CR 116.2d: the pay-to-ignore special action has no Manabrew counterpart.
+        GameAction::IgnoreStaticEffect { .. } => {
+            AvailableActionConversion::Unsupported("local.ignore-static-effect-unsupported")
         }
         GameAction::DiscoverChoice { .. }
         | GameAction::GraveyardPaidCastChoice { .. }
@@ -6355,6 +6366,7 @@ mod tests {
                 "chooseAttackers",
                 WaitingFor::DeclareAttackers {
                     player: PlayerId(0),
+                    declaring_for: None,
                     valid_attacker_ids: vec![ObjectId(1)],
                     valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
                     valid_attack_targets_by_attacker: None,
@@ -6365,6 +6377,7 @@ mod tests {
                 "chooseBlockers",
                 WaitingFor::DeclareBlockers {
                     player: PlayerId(0),
+                    declaring_for: None,
                     valid_blocker_ids: vec![ObjectId(1)],
                     valid_block_targets: HashMap::from([(ObjectId(2), vec![ObjectId(1)])]),
                     block_requirements: HashMap::new(),
@@ -6417,6 +6430,7 @@ mod tests {
     fn declare_attackers_dto_follows_per_attacker_map() {
         let some_map = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![ObjectId(1), ObjectId(2)],
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(1)),
@@ -6445,6 +6459,7 @@ mod tests {
 
         let none_map = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![ObjectId(1)],
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(1)),
@@ -7425,6 +7440,7 @@ mod tests {
             decline_runs_continuation: false,
             cardinality: engine::types::ability::ObjectSelectionCardinality::SINGLE,
             pending_mana_ability: None,
+            role: engine::types::game_state::RevealChoiceRole::ChooseAmongShown,
         };
         bind_interaction_authority(
             &mut state,
@@ -7510,6 +7526,7 @@ mod tests {
             decline_runs_continuation: false,
             cardinality: engine::types::ability::ObjectSelectionCardinality::SINGLE,
             pending_mana_ability: None,
+            role: engine::types::game_state::RevealChoiceRole::ChooseAmongShown,
         };
         bind_interaction_authority(
             &mut state,
@@ -9699,6 +9716,7 @@ mod tests {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::ColoredManaOnly,
+                max_reduction: None,
             }));
         let spell = scenario
             .add_creature_to_hand(P0, "Rigo, Streetwise Mentor", 2, 2)

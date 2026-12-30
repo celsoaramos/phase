@@ -2,7 +2,7 @@ use crate::parser::oracle_nom::error::{OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till1, take_until};
 use nom::character::complete::space1;
-use nom::combinator::{all_consuming, map, opt, peek, rest, value, verify};
+use nom::combinator::{all_consuming, map, opt, peek, recognize, rest, value, verify};
 use nom::multi::separated_list1;
 use nom::sequence::{preceded, terminated};
 use nom::Parser;
@@ -95,7 +95,19 @@ pub(super) fn parse_search_library_details(
         let filter_text = &tail[..idx];
         let qty_tail = &tail[idx + " equal to ".len()..];
         let qty_end = qty_tail.find([',', '.']).unwrap_or(qty_tail.len());
-        let qty = oracle_quantity::parse_cda_quantity(qty_tail[..qty_end].trim())?;
+        let qty_text = qty_tail[..qty_end].trim();
+        // CR 608.2c: a bare "the difference" back-references the two operands an
+        // earlier comparison of the same chain established (Boreas Charger's
+        // "choose an opponent who controls more lands than you"); emit the
+        // deferred placeholder the chunk loop binds.
+        let qty = if all_consuming(tag::<_, _, OracleError<'_>>("the difference"))
+            .parse(qty_text)
+            .is_ok()
+        {
+            super::difference_anaphor_placeholder()
+        } else {
+            oracle_quantity::parse_cda_quantity(qty_text)?
+        };
         Some((filter_text, qty))
     });
 
@@ -314,7 +326,58 @@ pub(crate) fn parse_fixed_total_mana_value_budget(
                 parse_total_mana_value_comparator,
             ),
         ),
-        |(comparator, value)| ChooseFromZoneConstraint::TotalManaValue { comparator, value },
+        |(comparator, value)| ChooseFromZoneConstraint::TotalManaValue {
+            comparator,
+            value: Box::new(QuantityExpr::Fixed { value }),
+        },
+    )
+    .parse(input)
+}
+
+/// CR 202.3 + CR 608.2d: a whole-set budget whose bound is either a printed
+/// number ("with total mana value 4 or less") or a game-state quantity ("with
+/// total mana value less than or equal to the sacrificed artifact's mana
+/// value" — Smelting Vat). The resolver fixes a dynamic bound when the choice
+/// is offered (CR 608.2h).
+pub(crate) fn parse_total_mana_value_budget(
+    input: &str,
+) -> OracleResult<'_, ChooseFromZoneConstraint> {
+    alt((
+        parse_fixed_total_mana_value_budget,
+        map(
+            preceded(
+                tag("with total mana value less than or equal to "),
+                nom_quantity::parse_quantity_ref,
+            ),
+            |qty| ChooseFromZoneConstraint::TotalManaValue {
+                comparator: Comparator::LE,
+                value: Box::new(QuantityExpr::Ref { qty }),
+            },
+        ),
+    ))
+    .parse(input)
+}
+
+/// CR 608.2c + CR 608.2d: "with different powers" (Rip, Spawn Hunter) after a
+/// keep's per-card filter restricts the kept set as a whole: no two kept
+/// cards share any named quality. The quality list is the one library
+/// searches read ([`parse_search_selection_quality_list`]).
+pub(crate) fn parse_distinct_qualities_budget(
+    input: &str,
+) -> OracleResult<'_, ChooseFromZoneConstraint> {
+    map(
+        preceded(
+            alt((
+                tag("with different "),
+                tag("that have different "),
+                tag("that each have different "),
+            )),
+            parse_search_selection_quality_list,
+        ),
+        |qualities| ChooseFromZoneConstraint::SharesQualities {
+            qualities,
+            relation: SharedQualityRelation::DoesNotShare,
+        },
     )
     .parse(input)
 }
@@ -404,6 +467,26 @@ fn parse_each_other_quality_constraint(
             relation: SharedQualityRelation::DoesNotShare,
         },
     ))
+}
+
+/// CR 608.2d + CR 201.2b: split a chosen-object phrase from its trailing
+/// "with different <quality list>" relation ("creatures with different
+/// powers"). Returns the phrase before the relation and the qualities no two
+/// chosen objects may share. `lower` is the lowercased phrase.
+pub(super) fn split_trailing_distinct_qualities(lower: &str) -> Option<(&str, Vec<SharedQuality>)> {
+    let (after, (before, _)) = (
+        take_until::<_, _, OracleError<'_>>(" with different "),
+        tag(" with different "),
+    )
+        .parse(lower)
+        .ok()?;
+    let (_, qualities) = all_consuming(terminated(
+        parse_search_selection_quality_list,
+        opt(tag::<_, _, OracleError<'_>>(".")),
+    ))
+    .parse(after)
+    .ok()?;
+    Some((before, qualities))
 }
 
 fn parse_distinct_quality_suffix(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
@@ -528,6 +611,19 @@ fn parse_search_filter_with_extras(
         return filters;
     }
 
+    // CR 701.23a + CR 701.23b: "a X card and/or a Y card" names two cards, up
+    // to one matching each member, not one card matching either. Checked ahead
+    // of the disjunction split, which reads " and/or " as a one-card "or".
+    if let Some((left, right)) = split_article_led_and_or_pair(filter_region) {
+        let primary = parse_search_filter(left, ctx);
+        let extra = parse_search_filter(right, ctx);
+        if search_filter_has_meaningful_content(&primary)
+            && search_filter_has_meaningful_content(&extra)
+        {
+            return (primary, vec![extra]);
+        }
+    }
+
     // CR 701.23a: A disjunctive series ("a X card, a Y card, or a Z card")
     // describes ONE card matching any listed property — try the disjunction
     // split before the conjunction split so it isn't mis-classified as N separate
@@ -633,6 +729,29 @@ enum Conjunction {
     CommaAndBasic,
 }
 
+/// Splits `"[a] X card and/or a Y card"` into its two members, each without its
+/// article (the caller has usually consumed the first one with "for a"). The
+/// second member must be article-led: a bare `"artifact and/or creature card"`
+/// describes one card and stays on the type-phrase path. A comma or a second
+/// `" and/or "` is an enumeration that the disjunction split owns, so it
+/// declines.
+fn split_article_led_and_or_pair(filter_region: &str) -> Option<(&str, &str)> {
+    fn article(input: &str) -> OracleResult<'_, &str> {
+        alt((tag("an "), tag("a "))).parse(input)
+    }
+    let region = filter_region.trim();
+    let (region, _) = opt(article).parse(region).ok()?;
+    let (after_left, left) = take_until::<_, _, OracleError<'_>>(" and/or ")
+        .parse(region)
+        .ok()?;
+    let (right, _) = (tag::<_, _, OracleError<'_>>(" and/or "), article)
+        .parse(after_left)
+        .ok()?;
+    // structural: not dispatch — an enumeration marker in either member.
+    let enumerates = |member: &str| member.contains(',') || member.contains(" and/or ");
+    (!enumerates(left) && !enumerates(right)).then_some((left, right))
+}
+
 /// Split a filter-region string (no action chain) on article/basic
 /// conjunctions using a nom `take_until` scan. For basic variants the supertype
 /// stays attached to the following segment by re-prepending `"basic "` to the
@@ -731,10 +850,9 @@ fn parse_search_target_player(lower: &str, ctx: &ParseContext) -> Option<TargetF
     use nom::sequence::preceded;
 
     let has_declared_player = ctx.declared_player_scope.is_some();
-    let that_player_is_triggering = matches!(
-        super::imperative::that_player_library_filter(ctx),
-        TargetFilter::TriggeringPlayer
-    );
+    let that_player = super::imperative::that_player_library_filter(ctx);
+    let that_player_is_triggering = matches!(that_player, TargetFilter::TriggeringPlayer);
+    let that_player_is_scoped = matches!(that_player, TargetFilter::ScopedPlayer);
 
     // CR 701.23a: The possessive determiner identifies the searched player; the
     // zone(s) that follow ("library" for a single-zone tutor, or "graveyard,
@@ -756,6 +874,19 @@ fn parse_search_target_player(lower: &str, ctx: &ParseContext) -> Option<TargetF
                     ),
                     verify(tag("that player's "), |_: &str| {
                         !has_declared_player && that_player_is_triggering
+                    }),
+                ),
+                // CR 701.23a + CR 109.5: "For each player, search that player's
+                // library" (Jace, Architect of Thought) names the iterated
+                // player's library, and "search" is still your instruction: the
+                // object-relative `Typed` controller form keeps you the searcher,
+                // where `ScopedPlayer` would make that player search.
+                value(
+                    TargetFilter::Typed(
+                        TypedFilter::default().controller(ControllerRef::ScopedPlayer),
+                    ),
+                    verify(tag("that player's "), |_: &str| {
+                        !has_declared_player && that_player_is_scoped
                     }),
                 ),
                 value(
@@ -880,7 +1011,15 @@ fn parse_seek_from_top_limit(filter_text: &str) -> (&str, Option<usize>) {
 /// Parse the card type filter from search text like "basic land card, ..."
 /// or "creature card with ..." into a TargetFilter.
 pub(crate) fn parse_search_filter(text: &str, ctx: &mut ParseContext) -> TargetFilter {
+    if let Some(hoisted) = hoist_property_after_distinct_suffix(text) {
+        return parse_search_filter(&hoisted, ctx);
+    }
     let type_text = search_filter_region(text).trim();
+    // CR 701.23a: "an additional Plains card" (Tithe) describes one more card
+    // of the same kind; "additional" adds nothing to the description.
+    let type_text = opt(tag::<_, _, OracleError<'_>>("additional "))
+        .parse(type_text)
+        .map_or(type_text, |(rest, _)| rest);
 
     if let Some(filter) = parse_search_filter_color_disjunction(type_text, ctx) {
         return filter;
@@ -932,6 +1071,39 @@ pub(crate) fn parse_search_filter(text: &str, ctx: &mut ParseContext) -> TargetF
     let (type_word, suffix_text) = split_search_type_word_and_suffix(clean);
 
     parse_search_filter_fallback(type_word, suffix_text, is_basic, ctx)
+}
+
+/// CR 701.23a + CR 202.3: a distinctness suffix may be followed by a per-card
+/// property clause — "<cards> with different names that each have mana value
+/// X or less" (Ecological Appreciation). The property describes every card
+/// found, so it is moved in front of the distinctness suffix as a
+/// "with <property>" suffix of the card filter. The distinctness suffix stays
+/// in place: it still ends the filter region and still feeds the selection
+/// constraint.
+fn hoist_property_after_distinct_suffix(text: &str) -> Option<String> {
+    let (after, (before, distinct)) = (
+        take_until::<_, _, OracleError<'_>>(" with different "),
+        recognize((
+            tag::<_, _, OracleError<'_>>(" with different "),
+            alt((tag("names"), tag("powers"))),
+        )),
+    )
+        .parse(text)
+        .ok()?;
+    let (properties_and_tail, _) = alt((
+        tag::<_, _, OracleError<'_>>(" that each have "),
+        tag(" that each has "),
+    ))
+    .parse(after)
+    .ok()?;
+    let properties = parse_filter_region_terminator(properties_and_tail)
+        .unwrap_or(properties_and_tail)
+        .trim_end();
+    if properties.is_empty() {
+        return None;
+    }
+    let tail = &properties_and_tail[properties.len()..];
+    Some(format!("{before} with {properties}{distinct}{tail}"))
 }
 
 /// CR 201.2 + CR 701.23a: Parse a "card named X" search filter (e.g. the filter
@@ -1030,23 +1202,53 @@ fn parse_name_terminator(input: &str) -> Result<(&str, ()), nom::Err<OracleError
     .parse(input)
 }
 
+/// CR 701.23a + CR 608.2d: How a zone-list separator joins the zones. "and"
+/// (and a bare comma) names zones that are all searched; "and/or" and "or"
+/// leave the searcher to choose which of them to search as the effect applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchZoneConnective {
+    Every,
+    Elective,
+}
+
 /// CR 701.23a: Match a separator between zones in a zone list — handles commas,
 /// "and", "or", and the "and/or" conjunction in any combination. Longer forms
 /// are tried first so the list parser consumes the whole connective.
-fn parse_search_zone_separator(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
-    value(
-        (),
-        alt((
-            tag(", and/or "),
-            tag(", and "),
-            tag(", or "),
-            tag(" and/or "),
-            tag(" and "),
-            tag(" or "),
-            tag(", "),
-        )),
-    )
+fn parse_search_zone_connective(input: &str) -> OracleResult<'_, SearchZoneConnective> {
+    alt((
+        value(SearchZoneConnective::Elective, tag(", and/or ")),
+        value(SearchZoneConnective::Every, tag(", and ")),
+        value(SearchZoneConnective::Elective, tag(", or ")),
+        value(SearchZoneConnective::Elective, tag(" and/or ")),
+        value(SearchZoneConnective::Every, tag(" and ")),
+        value(SearchZoneConnective::Elective, tag(" or ")),
+        value(SearchZoneConnective::Every, tag(", ")),
+    ))
     .parse(input)
+}
+
+fn parse_search_zone_separator(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
+    value((), parse_search_zone_connective).parse(input)
+}
+
+/// CR 701.23a + CR 608.2d: Whether a search clause's zone list leaves the choice
+/// of zones to the searcher ("search your library and/or graveyard", "your
+/// graveyard, hand, and/or library") rather than naming zones that are all
+/// searched ("search your library and graveyard"). The list's final connective
+/// decides: an enumeration carries its "and/or" on the last item.
+pub(super) fn search_zone_list_is_elective(lower: &str) -> bool {
+    fn run(input: &str) -> OracleResult<'_, Vec<SearchZoneConnective>> {
+        let (input, _) = take_until("search ").parse(input)?;
+        let (input, _) = tag("search ").parse(input)?;
+        // The controller's own zones: a searcher named by a target or a player
+        // scope ("target player searches their …") makes its own election.
+        let (input, _) = tag("your ").parse(input)?;
+        let (_, region) = take_until(" for ").parse(input)?;
+        let (region, _) = parse_zone_word(region)?;
+        nom::multi::many1(terminated(parse_search_zone_connective, parse_zone_word)).parse(region)
+    }
+    run(lower)
+        .is_ok_and(|(_, connectives)| connectives.last() == Some(&SearchZoneConnective::Elective))
 }
 
 /// CR 701.23a: The zone list of a "search <possessive> <zones> for …" clause:
@@ -1253,7 +1455,19 @@ fn apply_shared_leading_search_properties(
     filter_region: &str,
     filter: TargetFilter,
 ) -> TargetFilter {
-    if !filter_region.as_bytes().contains(&b',') {
+    // CR 205.4a: a leading supertype is shared by every leg of the noun phrase
+    // it opens — a comma series, or a bare "or" pair whose legs share one
+    // trailing noun ("a basic Forest or Island card", Quandrix Cultivator). A
+    // leg that carries its own noun ("a basic Plains card or an Island card")
+    // is its own phrase and does not inherit it.
+    let shares_one_noun = || {
+        let segments = split_filter_disjunctions(filter_region);
+        segments.len() >= 2
+            && segments[..segments.len() - 1]
+                .iter()
+                .all(|segment| !nom_primitives::scan_contains(segment, "card"))
+    };
+    if !filter_region.as_bytes().contains(&b',') && !shares_one_noun() {
         return filter;
     }
 
@@ -2831,8 +3045,11 @@ fn parse_search_enchant_keyword_suffix(
 /// rest zone is parsed from the "...and the rest/other into <zone>" tail.
 ///
 /// All-nom; consumes via `scan_preceded`, which strips the leading "put ".
-fn parse_search_split_destination(input: &str) -> OracleResult<'_, SearchDestinationSplit> {
+pub(super) fn parse_search_split_destination(
+    input: &str,
+) -> OracleResult<'_, SearchDestinationSplit> {
     let (input, primary_count) = nom_primitives::parse_number(input)?;
+    let (input, _) = parse_split_partitive(input)?;
     // Primary is always the battlefield for the A/B/C split cluster.
     let (input, _) =
         alt((tag(" onto the battlefield"), tag(" to the battlefield"))).parse(input)?;
@@ -2854,8 +3071,24 @@ fn parse_search_split_destination(input: &str) -> OracleResult<'_, SearchDestina
     ))
 }
 
+/// CR 701.23a + CR 608.2c: the optional partitive after a split count —
+/// "put one of them …", "put two of those cards …" (Viewpoint
+/// Synchronization, Flourishing Bloom-Kin) name the same found cards as a bare
+/// "put one …".
+fn parse_split_partitive(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        opt(preceded(
+            tag(" of "),
+            alt((tag("them"), tag("those cards"), tag("those"))),
+        )),
+    )
+    .parse(input)
+}
+
 fn parse_zone_pair_search_split(input: &str) -> OracleResult<'_, SearchDestinationSplit> {
     let (input, primary_count) = nom_primitives::parse_number(input)?;
+    let (input, _) = parse_split_partitive(input)?;
     let (input, primary_destination) = parse_choice_partition_destination(input)?;
     let (input, _) = tag(" and ").parse(input)?;
     let (input, _) = opt(tag("put ")).parse(input)?;
@@ -2888,8 +3121,61 @@ pub(super) fn is_zone_pair_search_split_clause(lower: &str) -> bool {
     scan_preceded(lower, "put ", parse_zone_pair_search_split).is_some()
 }
 
+/// Whether `lower` is a standalone battlefield split clause ("Put two of them
+/// onto the battlefield tapped and the other into your hand") already carried
+/// by a preceding `SearchLibrary { split: Some(_) }` effect (Viewpoint
+/// Synchronization class).
+pub(super) fn is_battlefield_search_split_clause(lower: &str) -> bool {
+    scan_preceded(lower, "put ", parse_search_split_destination).is_some()
+}
+
 pub(super) fn parse_search_destination(lower: &str) -> Zone {
     parse_stated_search_destination(lower).unwrap_or(Zone::Hand)
+}
+
+/// CR 701.23a + CR 608.2c: the found card's delivery as the search's own sentence
+/// states it ("…, reveal it, and put it into your hand."), else as a later
+/// sentence of the ability states it ("Search your library for a creature card
+/// …. Put that card onto the battlefield" — Eldritch Evolution). Reading the
+/// search sentence first keeps a later conditional override ("If this spell was
+/// kicked, put those cards onto the battlefield instead" — The Five Doctors; From
+/// Father to Son) from becoming the default delivery.
+pub(super) fn parse_search_delivery_destination(full_lower: &str) -> Option<Zone> {
+    parse_stated_search_destination(search_sentence(full_lower))
+        .or_else(|| parse_stated_search_destination(full_lower))
+}
+
+/// CR 608.2d: the second zone of a delivery stated as a choice — "put it into your
+/// hand or graveyard" (Dark Tutor, Dina's Guidance).
+pub(super) fn parse_search_or_destination(full_lower: &str) -> Option<Zone> {
+    nom_primitives::scan_at_word_boundaries(search_sentence(full_lower), |i| {
+        let (i, _) = (
+            tag("into "),
+            alt((tag("your "), tag("their "), tag("its owner's "))),
+            tag("hand or "),
+            opt((
+                tag("into "),
+                alt((tag("your "), tag("their "), tag("its owner's "))),
+            )),
+        )
+            .parse(i)?;
+        value(Zone::Graveyard, tag::<_, _, OracleError<'_>>("graveyard")).parse(i)
+    })
+}
+
+/// The sentence of `full_lower` that holds its first "search" instruction.
+fn search_sentence(full_lower: &str) -> &str {
+    let Some((offset, _, _)) =
+        nom_primitives::scan_at_word_boundaries_with_offset(full_lower, |i| {
+            tag::<_, _, OracleError<'_>>("search ").parse(i)
+        })
+    else {
+        return full_lower;
+    };
+    let from_search = &full_lower[offset..];
+    take_until::<_, _, OracleError<'_>>(". ")
+        .parse(from_search)
+        .map_or(from_search, |(_, sentence)| sentence)
 }
 
 /// CR 701.23a: Searching finds a card; it never moves it. CR 701.23e + CR 701.20b:
@@ -2905,6 +3191,7 @@ pub(super) fn parse_stated_search_destination(lower: &str) -> Option<Zone> {
         || scan_contains_phrase(lower, "exile them")
         || scan_contains_phrase(lower, "exile that card")
         || scan_contains_phrase(lower, "exile the card")
+        || scan_contains_phrase(lower, "exile those cards")
     {
         Some(Zone::Exile)
     } else if contains_possessive(lower, "into", "hand") {
@@ -3276,6 +3563,33 @@ mod tests {
     }
 
     #[test]
+    fn partitive_split_count_names_the_found_cards() {
+        // CR 701.23a + CR 608.2c: "put two of them …" / "put one of those
+        // cards …" is the same split as a bare "put two …".
+        for (text, count) in [
+            (
+                "put two of them onto the battlefield tapped and the other into your hand",
+                2,
+            ),
+            (
+                "put one of those cards onto the battlefield tapped and the other into your hand",
+                1,
+            ),
+        ] {
+            let split = detect_search_split_destination(text).expect(text);
+            assert_eq!(split.primary_count, count, "{text}");
+            assert_eq!(split.primary_destination, Zone::Battlefield, "{text}");
+            assert_eq!(split.rest_destination, Zone::Hand, "{text}");
+            assert!(is_battlefield_search_split_clause(text), "{text}");
+        }
+        // Control: a partitive with no "and the other" tail is no split.
+        assert!(
+            detect_search_split_destination("put one of them onto the battlefield tapped")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn viewpoint_synchronization_primary_count_two() {
         // Pattern C: "put two onto the battlefield tapped and the other into
         // your hand" — proves primary_count is the literal integer, not 1.
@@ -3456,6 +3770,37 @@ mod tests {
         );
         assert!(details.up_to);
         assert_eq!(details.count, QuantityExpr::Fixed { value: 15 });
+        assert_eq!(details.target_player, Some(TargetFilter::ParentTarget));
+    }
+
+    /// CR 701.23a + CR 109.5: under a per-player scope, "search that player's
+    /// library" names the iterated player's library through the object-relative
+    /// `Typed` form (you search it); a declared player still binds first, and
+    /// the bare anaphor with no scope stays unbound.
+    #[test]
+    fn search_that_players_library_under_a_player_scope_names_the_scoped_library() {
+        let scoped = || ParseContext {
+            relative_player_scope: Some(ControllerRef::ScopedPlayer),
+            ..Default::default()
+        };
+        let details = parse_search_library_details(
+            "search that player's library for a nonland card and exile it",
+            &mut scoped(),
+        );
+        assert_eq!(
+            details.target_player,
+            Some(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ScopedPlayer)
+            ))
+        );
+        let mut declared = ParseContext {
+            declared_player_scope: Some(ControllerRef::DeclaredPlayer {
+                group: crate::types::ability::ChosenGroupId::declared_player(0),
+            }),
+            ..scoped()
+        };
+        let details =
+            parse_search_library_details("search that player's library for a card", &mut declared);
         assert_eq!(details.target_player, Some(TargetFilter::ParentTarget));
     }
 
@@ -3924,6 +4269,36 @@ mod tests {
                 }
             } if name == "X"
         )));
+    }
+
+    #[test]
+    fn parse_search_filter_keeps_a_property_after_the_distinctness_suffix() {
+        // CR 701.23a + CR 202.3: "that each have mana value X or less" after
+        // "with different names" still restricts every card found.
+        let filter = parse_search_filter(
+            "creature cards with different names that each have mana value x or less and reveal them",
+            &mut ParseContext::default(),
+        );
+        let TargetFilter::Typed(typed) = filter else {
+            panic!("expected Typed filter, got {filter:?}");
+        };
+        assert!(typed.type_filters.contains(&TypeFilter::Creature));
+        assert!(typed.properties.iter().any(|property| matches!(
+            property,
+            FilterProp::Cmc {
+                comparator: Comparator::LE,
+                ..
+            }
+        )));
+        // Without the clause nothing is added.
+        let plain = parse_search_filter(
+            "creature cards with different names and reveal them",
+            &mut ParseContext::default(),
+        );
+        let TargetFilter::Typed(plain) = plain else {
+            panic!("expected Typed filter, got {plain:?}");
+        };
+        assert!(plain.properties.is_empty(), "{plain:?}");
     }
 
     #[test]

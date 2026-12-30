@@ -466,6 +466,8 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::CityBlessingGained { player_id }
             | GameEvent::EnduringStoryGained { player_id }
             | GameEvent::InitiativeTaken { player_id }
+            | GameEvent::GiftGiven { player_id }
+            | GameEvent::LifePaid { player_id, .. }
             | GameEvent::AttractionOpened { player_id, .. }
             | GameEvent::ContraptionAssembled { player_id, .. }
             | GameEvent::AttractionsRolledToVisit { player_id, .. }
@@ -565,6 +567,8 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::CombatTaxPaid { .. }
             | GameEvent::CombatTaxDeclined { .. }
             | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::CumulativeUpkeepUnpaid { .. }
+            | GameEvent::UpkeepCostPaid { .. }
             | GameEvent::BecomesTarget { .. }
             | GameEvent::VehicleCrewed { .. }
             | GameEvent::Stationed { .. }
@@ -572,6 +576,7 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::ReplacementApplied { .. }
             | GameEvent::DayNightChanged { .. }
             | GameEvent::CardsRevealed { .. }
+            | GameEvent::FirstDrawRevealed { .. }
             | GameEvent::ChosenNumbersRevealed { .. }
             | GameEvent::CombatDamageDealtToPlayer { .. }
             | GameEvent::PlayerEliminated { .. }
@@ -694,6 +699,7 @@ mod tests {
         assert_eq!(
             step_bound_phase(&WaitingFor::DeclareAttackers {
                 player: PlayerId(0),
+                declaring_for: None,
                 valid_attacker_ids: Vec::new(),
                 valid_attack_targets: Vec::new(),
                 valid_attack_targets_by_attacker: None,
@@ -705,6 +711,7 @@ mod tests {
         assert_eq!(
             step_bound_phase(&WaitingFor::DeclareBlockers {
                 player: PlayerId(1),
+                declaring_for: None,
                 valid_blocker_ids: Vec::new(),
                 valid_block_targets: Default::default(),
                 block_requirements: Default::default(),
@@ -1004,6 +1011,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,

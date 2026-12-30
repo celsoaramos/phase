@@ -105,6 +105,7 @@ fn reducer(amount: ManaCost, reach: CostReductionReach) -> StaticDefinition {
         spell_filter: None,
         dynamic_count: None,
         reach,
+        max_reduction: None,
     })
 }
 
@@ -117,6 +118,7 @@ fn floor(amount: u32) -> StaticDefinition {
         spell_filter: None,
         dynamic_count: None,
         reach: CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     })
 }
 

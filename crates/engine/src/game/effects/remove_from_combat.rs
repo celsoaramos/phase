@@ -1,7 +1,7 @@
 use crate::game::combat::CombatParticipation;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, ResolvedAbility, TargetFilter, TargetRef,
+    Effect, EffectError, EffectKind, EffectScope, ResolvedAbility, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -20,7 +20,14 @@ pub fn resolve(
     let targets: Vec<_> = match &ability.effect {
         Effect::RemoveFromCombat {
             target: TargetFilter::SelfRef,
+            scope: EffectScope::Single,
         } => ability.self_ref_binding(state).into_iter().collect(),
+        // CR 506.4 + CR 115.1: "remove all <filter> from combat" removes every
+        // permanent the population filter selects; it targets nothing.
+        Effect::RemoveFromCombat {
+            target,
+            scope: EffectScope::All,
+        } => super::tap_untap::mass_population(state, ability, target),
         // CR 400.7 + CR 603.7c: a delayed combat-removal whose pinned referent
         // became a new object removes nothing. This read is RAW — the file
         // makes no `resolved_targets` call, so the targeting chokepoint never
@@ -31,7 +38,10 @@ pub fn resolve(
         // positionally. Population is 0 today (`melee`'s filter is a bare
         // `ParentTarget`), but this is the standing 22-call-site constraint,
         // not a card-specific judgement.
-        Effect::RemoveFromCombat { target } => {
+        Effect::RemoveFromCombat {
+            target,
+            scope: EffectScope::Single,
+        } => {
             let live_targets = ability.live_object_targets(state);
             let pool: &[TargetRef] = if matches!(target, TargetFilter::ParentTargetSlot { .. }) {
                 &ability.targets
@@ -68,10 +78,20 @@ pub fn resolve(
     let subject_is_self_ref = matches!(
         &ability.effect,
         Effect::RemoveFromCombat {
-            target: TargetFilter::SelfRef
+            target: TargetFilter::SelfRef,
+            ..
         }
     );
-    if !subject_is_self_ref && ability.pinned_object_targets_all_stale(state) {
+    // CR 506.4 + CR 115.1: a mass removal's subjects are its population, never
+    // a pinned referent or the source.
+    let is_mass = matches!(
+        &ability.effect,
+        Effect::RemoveFromCombat {
+            scope: EffectScope::All,
+            ..
+        }
+    );
+    if !subject_is_self_ref && !is_mass && ability.pinned_object_targets_all_stale(state) {
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::RemoveFromCombat,
             source_id: ability.source_id,
@@ -82,7 +102,7 @@ pub fn resolve(
 
     // If no explicit targets, apply to source (e.g., "remove it from combat"
     // where "it" refers to the ability source).
-    let targets = if targets.is_empty() {
+    let targets = if targets.is_empty() && !is_mass {
         ability.self_ref_binding(state).into_iter().collect()
     } else {
         targets
@@ -202,6 +222,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: true,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -212,6 +233,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::RemoveFromCombat {
                 target: TargetFilter::Any,
+                scope: EffectScope::Single,
             },
             vec![TargetRef::Object(obj_id)],
             ObjectId(100),
@@ -412,6 +434,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(0)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -426,6 +449,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::RemoveFromCombat {
                 target: TargetFilter::Any,
+                scope: EffectScope::Single,
             },
             vec![TargetRef::Object(blocker_id)],
             ObjectId(100),
@@ -472,6 +496,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         });
@@ -527,6 +552,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(0)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -605,6 +631,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(0)),
                 blocked: true,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -665,6 +692,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: true,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -709,6 +737,7 @@ mod tests {
                 let ability = ResolvedAbility::new(
                     Effect::RemoveFromCombat {
                         target: TargetFilter::Any,
+                        scope: EffectScope::Single,
                     },
                     vec![TargetRef::Object(attacker)],
                     ObjectId(100),
@@ -875,6 +904,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         });
@@ -883,6 +913,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::RemoveFromCombat {
                 target: TargetFilter::SelfRef,
+                scope: EffectScope::Single,
             },
             vec![],
             obj_id,
@@ -924,6 +955,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         });
@@ -931,6 +963,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::RemoveFromCombat {
                 target: TargetFilter::SelfRef,
+                scope: EffectScope::Single,
             },
             vec![TargetRef::Object(inherited_id)],
             attacker_id,

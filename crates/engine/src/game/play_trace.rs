@@ -13,8 +13,8 @@ use crate::analysis::resource::ResourceAxis;
 use crate::game::engine::in_simulation_probe;
 use crate::game::game_object::GameObject;
 use crate::types::ability::{
-    AbilityDefinition, AbilityKind, DelayedAbilityOrigin, ObjectSelectionCardinality,
-    TriggerDefinitionOccurrenceRef, TriggerDefinitionRef, TriggerPrintedOrigin,
+    AbilityDefinition, AbilityKind, DelayedAbilityOrigin, TriggerDefinitionOccurrenceRef,
+    TriggerDefinitionRef, TriggerPrintedOrigin,
 };
 use crate::types::actions::GameAction;
 use crate::types::card::PrintedCardRef;
@@ -293,6 +293,8 @@ fn cost_destination(kind: &PayCostKind) -> Option<Zone> {
         | PayCostKind::UnattachFrom { .. }
         | PayCostKind::RemoveCounter { .. }
         | PayCostKind::TapCreatures { .. }
+        // CR 118.3: the chosen object stays where it is; only the effect acts on it.
+        | PayCostKind::EffectOnChosen { .. }
         | PayCostKind::Behold {
             action: crate::types::ability::BeholdCostAction::ChooseOrReveal,
         } => None,
@@ -1093,7 +1095,8 @@ fn classify(action: &GameAction, prompt: &WaitingFor) -> Choice {
         | GameAction::PayManaAbilityMana { .. }
         | GameAction::ChooseSpecializeColor { .. }
         | GameAction::PassParadigmOffer
-        | GameAction::EndContinuousEffect { .. } => Choice::Answer(Answer::Take),
+        | GameAction::EndContinuousEffect { .. }
+        | GameAction::IgnoreStaticEffect { .. } => Choice::Answer(Answer::Take),
         GameAction::PassPriority | GameAction::Concede { .. } => Choice::Answer(Answer::Pass),
     }
 }
@@ -1114,11 +1117,13 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::ResolutionOptionalPaymentChoice { .. }
         | WaitingFor::RepeatDecision { .. }
+        | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::RevealUntilKeptChoice { .. }
         | WaitingFor::CastOffer { .. }
         | WaitingFor::SpliceOffer { .. }
         | WaitingFor::DefilerPayment { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::RippleRevealChoice { .. }
         | WaitingFor::CipherEncodeChoice { .. }
         | WaitingFor::PairChoice { .. }
@@ -1172,7 +1177,8 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         WaitingFor::MultiTargetSelection { min_targets, .. } => optional_if(*min_targets == 0),
         WaitingFor::ChooseObjectsSelection { min, .. }
         | WaitingFor::EachPlayerCopyChosenSelection { min, .. } => optional_if(*min == 0),
-        WaitingFor::PayAmountChoice { min, .. } => optional_if(*min == 0),
+        WaitingFor::PayAmountChoice { min, .. }
+        | WaitingFor::ShieldPreventionSplit { min, .. } => optional_if(*min == 0),
         WaitingFor::PayCost { min_count, .. }
         | WaitingFor::DrawnThisTurnTopdeckChoice { min_count, .. } => optional_if(*min_count == 0),
         WaitingFor::EffectZoneChoice {
@@ -1195,12 +1201,13 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         WaitingFor::HeroEventChoice { up_to, min, .. } => {
             optional_if(*up_to && *min == 0)
         }
-        // CR 107.1c: "any number" always admits the empty selection.
+        // CR 107.1c + CR 608.2d: "any number" / "up to N" always admit the
+        // empty selection.
         WaitingFor::RevealChoice {
             optional,
             cardinality,
             ..
-        } => optional_if(*optional || *cardinality == ObjectSelectionCardinality::AnyNumber),
+        } => optional_if(*optional || cardinality.is_open_ended()),
         // CR 732.2a + CR 104.4b: the shortcut and Resolve All negotiations are not instructions.
         WaitingFor::ResolveAllConsent { .. }
         | WaitingFor::ResolveAllReady { .. }
@@ -2468,6 +2475,7 @@ mod tests {
             slot_pools: vec![],
             keep_is_distinct: Vec::new(),
             legal_new_targets: vec![],
+            new_target: None,
         }
     }
 
@@ -2542,7 +2550,9 @@ mod tests {
                     counter_type: None,
                     available: vec![(CounterType::Plus1Plus1, 2)],
                     max_total: None,
+                    min_total: 0,
                     pending_effect: effect(source),
+                    among: None,
                 },
                 Optional,
             ),
@@ -2647,6 +2657,7 @@ mod tests {
             decline_runs_continuation: false,
             cardinality: crate::types::ability::ObjectSelectionCardinality::SINGLE,
             pending_mana_ability: None,
+            role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
         };
         let may = WaitingFor::OptionalEffectChoice {
             player,

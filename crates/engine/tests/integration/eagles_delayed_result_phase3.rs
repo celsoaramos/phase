@@ -787,7 +787,7 @@ fn repeated_return_after_replacement_choice_and_reload_keeps_each_result() {
 #[test]
 fn repeated_eagles_controller_choice_and_while_condition_use_new_results() {
     for repeat in [
-        RepeatContinuation::ControllerChoice,
+        RepeatContinuation::PlayerChoice { decider: None },
         RepeatContinuation::WhileCondition {
             condition: Box::new(AbilityCondition::IsYourTurn),
             max_iterations: Some(1),
@@ -807,7 +807,7 @@ fn repeated_eagles_controller_choice_and_while_condition_use_new_results() {
         }
         let outcome = runner.cast(spell).target_object(selected).resolve();
         outcome.assert_zone(&[selected], Zone::Hand);
-        if matches!(repeat, RepeatContinuation::ControllerChoice) {
+        if matches!(repeat, RepeatContinuation::PlayerChoice { .. }) {
             assert!(matches!(
                 runner.state().waiting_for,
                 WaitingFor::RepeatDecision { .. }
@@ -841,7 +841,7 @@ fn repeated_eagles_controller_choice_and_while_condition_use_new_results() {
                 effect => panic!("expected frozen delayed tokens, got {effect:?}"),
             })
             .collect();
-        let expected = if matches!(repeat, RepeatContinuation::ControllerChoice) {
+        let expected = if matches!(repeat, RepeatContinuation::PlayerChoice { .. }) {
             vec![1, 0, 0, 0, 0]
         } else {
             vec![1, 0]
@@ -1004,7 +1004,8 @@ fn repeated_process_without_named_results_does_not_allocate_occurrences() {
     let mut runner = scenario.build();
     let object = runner.state_mut().objects.get_mut(&spell).unwrap();
     for abilities in [&mut object.abilities, &mut object.base_abilities] {
-        Arc::make_mut(abilities)[0].repeat_until = Some(RepeatContinuation::ControllerChoice);
+        Arc::make_mut(abilities)[0].repeat_until =
+            Some(RepeatContinuation::PlayerChoice { decider: None });
     }
     let starting_life = runner.state().players[P0.0 as usize].life;
     runner.cast(spell).resolve();

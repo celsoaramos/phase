@@ -472,6 +472,7 @@ fn momir_game(db: &Arc<CardDatabase>, seed: u64) -> (GameState, ObjectId) {
         Vec::new(),
         Vec::new(),
         vec![momir_emblem_ability()],
+        Vec::new(),
     );
     (state, emblem)
 }

@@ -17,7 +17,7 @@ use crate::types::card_type::{
 };
 use crate::types::mana::{ManaColor, ManaCost};
 use nom::branch::alt;
-use nom::bytes::complete::{tag, tag_no_case, take_till, take_until};
+use nom::bytes::complete::{tag, tag_no_case, take_till, take_till1, take_until};
 use nom::character::complete::{alpha1, anychar, char, line_ending, none_of, satisfy, space1};
 use nom::combinator::{all_consuming, eof, map_res, not, opt, peek, recognize, value, verify};
 use nom::multi::many_till;
@@ -264,6 +264,15 @@ impl<'a> TextPair<'a> {
     /// count.
     pub(crate) fn split_around_outside_quotes(&self, sep: &str) -> Option<(Self, Self)> {
         self.split_around(sep)
+            .filter(|(body, _)| body.original.chars().filter(|&c| c == '"').count() % 2 == 0)
+    }
+
+    /// CR 604.1 + CR 113.10: [`Self::rsplit_around`] at the LAST occurrence,
+    /// refused when that split point sits inside a quoted granted ability — the
+    /// last-occurrence twin of [`Self::split_around_outside_quotes`], under the
+    /// same even-quote rule.
+    pub(crate) fn rsplit_around_outside_quotes(&self, sep: &str) -> Option<(Self, Self)> {
+        self.rsplit_around(sep)
             .filter(|(body, _)| body.original.chars().filter(|&c| c == '"').count() % 2 == 0)
     }
 
@@ -874,7 +883,7 @@ pub(crate) fn rewrite_quantity_expr_rounding(expr: &mut QuantityExpr, mode: Roun
         QuantityExpr::Multiply { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Offset { inner, .. } => rewrite_quantity_expr_rounding(inner, mode),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 rewrite_quantity_expr_rounding(inner, mode);
             }
@@ -984,6 +993,12 @@ enum CountBinder {
     EqualTo,
     WhereX,
     ForEach,
+    /// "<N> <noun> plus an additional [<M>] <noun> for each <filter>" — the
+    /// head count plus `per` times the for-each quantity (Commander's Insight;
+    /// "3 life plus an additional 3 life for each …" — Taste of Paradise).
+    PlusAdditionalForEach {
+        per: u32,
+    },
 }
 
 impl CountHead {
@@ -994,19 +1009,41 @@ impl CountHead {
         match (self, binder) {
             (CountHead::Deferred | CountHead::Absent, CountBinder::EqualTo)
             | (CountHead::VariableX(_), CountBinder::WhereX)
-            | (CountHead::Counted(_) | CountHead::VariableX(_), CountBinder::ForEach) => true,
+            | (
+                CountHead::Counted(_) | CountHead::VariableX(_),
+                CountBinder::ForEach | CountBinder::PlusAdditionalForEach { .. },
+            ) => true,
             (CountHead::Counted(_) | CountHead::VariableX(_), CountBinder::EqualTo)
             | (
                 CountHead::Deferred | CountHead::Absent | CountHead::Counted(_),
                 CountBinder::WhereX,
             )
-            | (CountHead::Deferred | CountHead::Absent, CountBinder::ForEach) => false,
+            | (
+                CountHead::Deferred | CountHead::Absent,
+                CountBinder::ForEach | CountBinder::PlusAdditionalForEach { .. },
+            ) => false,
         }
     }
 }
 
 fn parse_count_binder(input: &str) -> OracleResult<'_, CountBinder> {
     alt((
+        // CR 107.1 + CR 608.2c: "plus an additional card for each <filter>"
+        // adds the for-each quantity to the head count; "plus an additional 3
+        // life for each <filter>" adds 3 per counted unit.
+        nom::combinator::map(
+            (
+                tag("plus "),
+                alt((tag("an additional "), tag("one additional "))),
+                opt(terminated(nom_primitives::parse_number, tag(" "))),
+                take_till1(|c: char| c == ' '),
+                tag(" "),
+                nom_quantity::parse_for_each_marker,
+            ),
+            |(_, _, per, _, _, _)| CountBinder::PlusAdditionalForEach {
+                per: per.unwrap_or(1),
+            },
+        ),
         value(CountBinder::EqualTo, tag("equal to ")),
         value(CountBinder::WhereX, tag("where x is ")),
         // CR 107.1a + CR 608.2c: "for every" is a marker spelling of "for each"
@@ -1156,6 +1193,27 @@ fn parse_count_slot_with_targeting<'a>(
             )?;
             (
                 super::oracle_ir::ast::replace_fixed_quantity(count, for_each),
+                None,
+            )
+        }
+        CountBinder::PlusAdditionalForEach { per } => {
+            let (CountHead::Counted(count) | CountHead::VariableX(count)) = head else {
+                return None;
+            };
+            let for_each = super::oracle_quantity::parse_for_each_clause_expr_with_context(
+                &quantity.to_lowercase(),
+                ctx,
+            )?;
+            let for_each = super::oracle_ir::ast::replace_fixed_quantity(
+                QuantityExpr::Fixed {
+                    value: i32::try_from(per).unwrap_or(i32::MAX),
+                },
+                for_each,
+            );
+            (
+                QuantityExpr::Sum {
+                    exprs: vec![count, for_each],
+                },
                 None,
             )
         }
@@ -1492,6 +1550,9 @@ pub const SELF_REF_TYPE_PHRASES: &[&str] = &[
     // CR 114.1 + CR 114.3: An emblem is an object, usually nameless; this phrase refers to that source.
     "this emblem",
     "this battle",
+    // Fork (MagicFinder) — CR 310.11: a Siege is a battle; "this Siege deals X
+    // plus 2 damage …" (Invasion of Tarkir) names the source itself.
+    "this siege",
     "this token",
     "this spacecraft",
     // Enchantment subtypes used as self-references (193+ Saga cards, 28 Class, 16 Case, 4 Room)
@@ -1779,6 +1840,17 @@ pub fn parse_creature_subtype(text: &str) -> Option<(String, usize)> {
     None
 }
 
+/// CR 205.3m: nom adapter over [`parse_creature_subtype`] for the SINGULAR
+/// creature-type noun of a demonstrative possessive ("that Wall's mana
+/// value"). A plural surface form does not match. Case-insensitive, with the
+/// word boundary [`parse_creature_subtype`] already enforces.
+pub(crate) fn parse_singular_creature_subtype(input: &str) -> OracleResult<'_, String> {
+    match parse_creature_subtype(input) {
+        Some((subtype, consumed)) if consumed == subtype.len() => Ok((&input[consumed..], subtype)),
+        _ => Err(oracle_err(input)),
+    }
+}
+
 /// Infer the core type for a known subtype name.
 ///
 /// Artifact subtypes (Treasure, Food, Clue, Blood, Gold, Map, Equipment,
@@ -1917,6 +1989,15 @@ fn is_rules_vocabulary_word(candidate_lower: &str) -> bool {
         // `is_keyword_word` covers (e.g. "storm", "gift", "training").
         || !matches!(
             candidate_lower.parse::<crate::types::keywords::Keyword>(),
+            Ok(crate::types::keywords::Keyword::Unknown(_))
+        )
+        // CR 702.1 + CR 702.138a: a keyword that takes a parameter ("Escape
+        // [cost]", "Kicker [cost]") is still a keyword when its name stands
+        // bare at the head of its own line ("Escape—{1}{R}, Exile two other
+        // cards …" on Escape Velocity). The bare name parses as `Unknown`, so
+        // retry it in the registry's parameterized `name:` form.
+        || !matches!(
+            format!("{candidate_lower}:").parse::<crate::types::keywords::Keyword>(),
             Ok(crate::types::keywords::Keyword::Unknown(_))
         )
 }
@@ -2253,14 +2334,16 @@ const KEYWORD_ACTION_WALKER_PLACEHOLDER: &str = "\u{E0003}";
 /// narrow guard avoids touching every other card. The phrase is restored after
 /// normalization so the dispatcher sees the real keyword-action text.
 fn mask_card_name_keyword_action(text: &str, card_name: &str) -> Option<(String, Vec<String>)> {
-    // CR 701.19a / CR 701.40a / CR 701.58a / CR 701.62a: keyword actions whose
+    // CR 701.13a / CR 701.19a / CR 701.40a / CR 701.58a / CR 701.62a: keyword actions whose
     // phrasing can be an entire card name. These are full keyword-action verb
     // phrases, not bare nouns, so an exact (case-insensitive) card-name match is
     // unambiguous. "regenerate" (CR 701.19a) is the card Regenerate — without
     // masking, the leading verb collapses to the self-reference `~` and the
     // effect ("Regenerate target creature.") parses to a bare, verbless
-    // `~ target creature`.
-    const KEYWORD_ACTIONS: &[&str] = &["manifest dread", "cloak", "manifest", "regenerate"];
+    // `~ target creature`. "exile" (CR 701.13a) is the card Exile ("Exile target
+    // nonwhite attacking creature.").
+    const KEYWORD_ACTIONS: &[&str] =
+        &["manifest dread", "cloak", "manifest", "regenerate", "exile"];
     let name_lower = card_name.trim().to_ascii_lowercase();
     // allow-noncombinator: Iterator::find over the keyword-action table (slice
     // selection), not string-dispatch parsing.
@@ -2911,14 +2994,41 @@ const GRANTER_SELF_REF_VERB_PREFIXES: &[&str] = &[
     "destroy ",       // Destroy target
     "fight ",         // Fight target
     "attach ",        // Attach object ("attach <name> to …")
+    "unattach ",      // UnattachFrom cost ("unattach <name>": the granting attachment)
     "tap ",           // Tap cost ("tap <name>")
     "other than ",    // DistinctFrom exclusion ("an artifact other than <name>")
     "who cast ",      // Caster reference ("the player who cast <name>")
 ];
+
+/// CR 201.5a + CR 120.1: the granter as the SUBJECT of a damage verb at the
+/// head of the granted ability's effect ("{T}, Sacrifice Blazing Torch: Blazing
+/// Torch deals 2 damage to any target."). The text before the name must end in
+/// the cost/effect colon and the text after it must open with " deals ". The
+/// effect parser binds the placeholder subject to `DamageSource::GrantingObject`.
+fn is_granter_damage_subject(prefix_lower: &str, tail_lower: &str) -> bool {
+    // Only a body granted to ANOTHER object by "has"/"have" (`QuotedHead::Grant`)
+    // reaches here: a self-grant names its host, and a created token's or
+    // emblem's body names an object no granter stamp binds.
+    // allow-noncombinator: structural lookbehind for the effect head of a quoted body
+    prefix_lower.strip_suffix(": ").is_some()
+        && tag::<_, _, OracleError<'_>>(" deals ")
+            .parse(tail_lower)
+            .is_ok()
+}
+
+/// CR 201.5a: what introduces a quoted body — a static grant to another object
+/// ("Equipped creature has \"…\""), or anything else (a self-grant, a created
+/// token's or an emblem's body). Only a grant admits the subject position of
+/// [`is_granter_damage_subject`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuotedHead {
+    Grant,
+    Other,
+}
+
 // Refused positions, which stay `~`:
 // - `by `: a damage source ("dealt … by <name>").
 // - `named `: a name filter ("permanents named <name>").
-// - `unattach `: a nullary host cost; the word boundary keeps `attach ` off it.
 // - `control of `: a control change carrying an unless-rider.
 // - `exiled with `: a linked-exile reference.
 // - `'s controller`: a possessive player reference, not an object position.
@@ -2949,6 +3059,22 @@ fn ends_in_position(text: &str, phrases: &[&str]) -> bool {
 /// short name, and guarded compound first/last short name) are masked, mirroring
 /// `normalize_card_name_refs`; the risky single-word / of-short fallbacks are
 /// skipped to avoid matching English words.
+/// CR 201.5a + CR 120.3: rewrite "<granter>: It deals" / "<granter>: it deals" to
+/// "<granter>: <granter> deals" inside a quoted granted body, so the damage subject
+/// binds to the granting object (structural masking before `~` normalization, not
+/// parsing dispatch).
+fn bind_granter_damage_anaphor(segment: &str) -> String {
+    let bound = format!("{GRANTING_SELF_PLACEHOLDER}: {GRANTING_SELF_PLACEHOLDER} deals ");
+    ["It", "it"]
+        .iter()
+        .fold(segment.to_string(), |text, pronoun| {
+            text.replace(
+                &format!("{GRANTING_SELF_PLACEHOLDER}: {pronoun} deals "),
+                &bound,
+            )
+        })
+}
+
 fn mask_granting_self_reference_in_quotes(
     text: &str,
     card_name: &str,
@@ -2993,6 +3119,7 @@ fn mask_granting_self_reference_in_quotes(
     let mut line = 0;
     let mut linked: &[&str] = &[];
     let mut self_grant = false;
+    let mut head = QuotedHead::Other;
     for (seg_idx, segment) in text.split('"').enumerate() {
         if seg_idx > 0 {
             result.push('"');
@@ -3001,13 +3128,31 @@ fn mask_granting_self_reference_in_quotes(
             let mut masked = segment.to_string();
             for (name, case_sensitive) in &variants {
                 let (next, refused) =
-                    mask_name_occurrences_in_segment(&masked, name, *case_sensitive, linked);
+                    mask_name_occurrences_in_segment(&masked, name, *case_sensitive, linked, head);
                 // CR 201.5a: in a SELF-grant ("<name> gains \"…<name>…\"") the granter is
                 // the host, so a name the masker refuses still names the right object as `~`.
                 if refused && !self_grant {
                     refused_lines.insert(line);
                 }
                 masked = next;
+            }
+            // CR 201.5a + CR 120.3: an effect that opens on "It deals" right after a
+            // cost naming the granter ("Unattach Razor Boomerang: It deals 1 damage …",
+            // Toralf's Hammer) names the granter as the damage source — the rulings
+            // of both cards make the Equipment, not the host, the source. The
+            // pronoun is masked to the granter so the damage subject binds to it.
+            if !self_grant {
+                masked = bind_granter_damage_anaphor(&masked);
+            }
+            // Any other verb after that "it" refers to the granter too, which no
+            // effect subject binds, so the line stays refused.
+            if !self_grant
+                && nom_primitives::scan_contains(
+                    &masked.to_ascii_lowercase(),
+                    &format!("{GRANTING_SELF_PLACEHOLDER}: it "),
+                )
+            {
+                refused_lines.insert(line);
             }
             result.push_str(&masked);
         } else {
@@ -3019,6 +3164,11 @@ fn mask_granting_self_reference_in_quotes(
                 &[]
             };
             self_grant = names_self_grant(&lower, &variants);
+            head = if self_grant {
+                QuotedHead::Other
+            } else {
+                quoted_head_for(&lower, &variants)
+            };
         }
         line += segment.matches('\n').count();
     }
@@ -3029,9 +3179,35 @@ fn mask_granting_self_reference_in_quotes(
 /// the card granting the quoted ability to ITSELF (Iron Fist, Living Weapon; Ms. Marvel,
 /// Kamala Khan), where every by-name reference in the body names the host.
 fn names_self_grant(lower_prefix: &str, variants: &[(String, bool)]) -> bool {
-    let Some(head) = lower_prefix.strip_suffix("gains ") else {
-        return false;
-    };
+    lower_prefix
+        .strip_suffix("gains ")
+        .is_some_and(|head| ends_in_card_name(head, variants))
+}
+
+/// CR 201.5a: the quoted body introduced by "has "/"have " whose subject is NOT the card
+/// itself ("Equipped creature has \"…\""): a static grant to another object, where the
+/// granter's name in the body names the granting object. "<card name> has \"…\"" is the
+/// card's own ability and stays [`QuotedHead::Other`].
+fn quoted_head_for(lower_prefix: &str, variants: &[(String, bool)]) -> QuotedHead {
+    let subject = lower_prefix
+        .strip_suffix("has ")
+        .or_else(|| lower_prefix.strip_suffix("have "));
+    match subject {
+        Some(subject)
+            if !subject
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+                && !ends_in_card_name(subject, variants) =>
+        {
+            QuotedHead::Grant
+        }
+        _ => QuotedHead::Other,
+    }
+}
+
+/// Whether `head` ends in one of the card-name `variants` at a word boundary.
+fn ends_in_card_name(head: &str, variants: &[(String, bool)]) -> bool {
     let head = head.trim_end();
     variants.iter().any(|(name, _)| {
         head.strip_suffix(name.to_ascii_lowercase().as_str())
@@ -3053,6 +3229,7 @@ fn mask_name_occurrences_in_segment(
     name: &str,
     case_sensitive: bool,
     linked: &[&str],
+    head: QuotedHead,
 ) -> (String, bool) {
     // allow-noncombinator: structural occurrence masking mirroring
     // `mask_card_name_keyword_action`, not parsing dispatch.
@@ -3091,7 +3268,12 @@ fn mask_name_occurrences_in_segment(
         // as `attach `.
         let is_self_ref_object = before_ok
             && after_ok
-            && ends_in_position(&prefix_lower, GRANTER_SELF_REF_VERB_PREFIXES);
+            && (ends_in_position(&prefix_lower, GRANTER_SELF_REF_VERB_PREFIXES)
+                || (head == QuotedHead::Grant
+                    && is_granter_damage_subject(
+                        &prefix_lower,
+                        &segment[(abs_start + (after - idx))..].to_ascii_lowercase(),
+                    )));
         if is_self_ref_object {
             out.push_str(&rest[..idx]);
             out.push_str(GRANTING_SELF_PLACEHOLDER);
@@ -3226,6 +3408,26 @@ fn rewrite_creature_type_choice_sentence(sentence: &str, phrase: &str) -> String
     format!("{}{}{}", &sentence[..start], lead, effect)
 }
 
+/// CR 201.5a: "it becomes an Aura with \"enchant creature put onto the battlefield with
+/// <own name>.\"" (Necromancy). The granted enchant restriction names the object that
+/// becomes the Aura — the card itself — so it is rewritten to "this enchantment".
+fn rewrite_self_enchant_restriction_grant(text: &str, card_name: &str) -> String {
+    // allow-noncombinator: structural rewrite of one printed self-reference phrase before
+    // `~` normalization (mirrors `rewrite_printed_creature_type_choice`), not parsing dispatch.
+    let name = alchemy_effective_name(card_name);
+    if name.is_empty() {
+        return text.to_string();
+    }
+    let printed = format!("put onto the battlefield with {name}.\"");
+    if !text.contains("becomes an Aura with \"enchant creature") || !text.contains(&printed) {
+        return text.to_string();
+    }
+    text.replace(
+        &printed,
+        "put onto the battlefield with this enchantment.\"",
+    )
+}
+
 pub fn normalize_card_name_refs(text: &str, card_name: &str) -> String {
     normalize_card_name_refs_reporting(text, card_name).0
 }
@@ -3260,6 +3462,12 @@ pub fn normalize_card_name_refs_reporting(
     // granting-object self-reference (GRANTING_SELF_PLACEHOLDER) BEFORE it
     // collapses to `~` below. Bounded to quoted regions and skips `named <name>`
     // filter positions, so only a granter self-ref is marked.
+    // CR 201.5a: Necromancy's ETB makes the card ITSELF an Aura with "enchant creature put
+    // onto the battlefield with Necromancy." The quoted name is the object that becomes the
+    // Aura, so it reads as "this enchantment" — the grant shape the reanimator-Aura path
+    // already lowers. Without this the masker refused the quoted name and the whole ETB
+    // line lowered to the `granter_reference_unreached` residual (relato de 21/12).
+    result = rewrite_self_enchant_restriction_grant(&result, card_name);
     let (masked, refused_lines) = mask_granting_self_reference_in_quotes(&result, card_name);
     result = masked;
     // allow-noncombinator: structural detection of MTGJSON A-/a- card-name prefix (not parsing)
@@ -3454,6 +3662,18 @@ pub fn normalize_card_name_refs_reporting(
             {
                 result.replace_range(range, "~");
             }
+            // CR 201.5c: a planeswalker named "<Name> <Epithet>" (no comma) is
+            // referred to by the planeswalker-type word alone ("if Kaito entered
+            // this turn, he phases out" — Kaito Shizuki; "Sorin deals 13 damage" —
+            // Sorin the Mirthless). The first-word fallback below rejects every
+            // subtype word, so the name position is normalized here. The
+            // preserving replacer keeps type references literal ("each Garruk you
+            // control", "a Lukka planeswalker").
+            if !effective_name.contains(" of ") {
+                result = replace_all_words_case_sensitive_preserving_subtype_status_refs(
+                    &result, short_name, "~",
+                );
+            }
         }
     }
 
@@ -3465,7 +3685,12 @@ pub fn normalize_card_name_refs_reporting(
     // Case-sensitive: Oracle text uses proper-noun capitalization for card name
     // references, so "Sharuum" (capitalized) is a self-ref but "mana" (lowercase
     // in "for mana, add") in "Mana Flare" is not.
-    if !result.contains('~') {
+    //
+    // CR 207.2a: a `~` that only reminder text produced ("Activate only if this
+    // creature attacked this turn" inside a Boast reminder) says nothing about
+    // how the rules text names the card, so it does not stop the fallback
+    // (Arni Brokenbrow: "You may have Arni's base power become …").
+    if !strip_reminder_text(&result).contains('~') {
         let name_words: Vec<&str> = effective_name.split_whitespace().collect();
         for len in (1..name_words.len()).rev() {
             let candidate = name_words[..len].join(" ");
@@ -3500,6 +3725,12 @@ pub fn normalize_card_name_refs_reporting(
                     // fallback rewrites the leading trigger keyword to `~`
                     // and the whole line misses trigger routing.
                     || matches!(lower_candidate.as_str(), "when" | "whenever")
+                    // CR 201.5c + CR 109.5: "you"/"your" name the controller,
+                    // never the card, even when the card's name opens with that
+                    // pronoun ("You Meet in a Tavern", "You Compleat Me"). A
+                    // sentence-initial "You may …" / "You get …" must keep its
+                    // player subject.
+                    || matches!(lower_candidate.as_str(), "you" | "your")
                     || is_core_type_name(&lower_candidate)
                         || is_non_subtype_subject_name(&lower_candidate)
                         || is_supertype_word(&lower_candidate)
@@ -3549,6 +3780,12 @@ pub fn normalize_card_name_refs_reporting(
                         || replaced.contains("~ Role")
                         // allow-noncombinator: structural guard on already-normalized output, not parsing dispatch
                         || replaced.contains("~ Aura")
+                        // CR 201.5c: a prefix followed by another capitalized word
+                        // opens a different proper name ("an Elvish Impersonators
+                        // token" on Elvish Impersonation Contest), not the card.
+                        || replaced.match_indices("~ ").any(|(at, _)| {
+                            replaced[at + 2..].chars().next().is_some_and(char::is_uppercase)
+                        })
                     {
                         continue;
                     }
@@ -3789,6 +4026,19 @@ mod tests {
     // --- normalize_card_name_refs tests ---
 
     #[test]
+    fn normalize_first_word_parameterized_keyword_is_not_a_short_name() {
+        // CR 201.5c + CR 702.138a: "Escape" heading Escape Velocity's escape
+        // line is the keyword, not a shortened card name.
+        let text = "Escape—{1}{R}, Exile two other cards from your graveyard.";
+        assert_eq!(normalize_card_name_refs(text, "Escape Velocity"), text);
+        // A proper-noun first word still shortens.
+        assert_eq!(
+            normalize_card_name_refs("When Sharuum enters, draw a card.", "Sharuum the Hegemon"),
+            "When ~ enters, draw a card."
+        );
+    }
+
+    #[test]
     fn normalize_first_word_short_name() {
         assert_eq!(
             normalize_card_name_refs("When Sharuum enters", "Sharuum the Hegemon"),
@@ -4025,6 +4275,23 @@ mod tests {
             normalized,
             "Whenever ~ is put into a graveyard from the battlefield, you may attach it to the Curse attached to enchanted player."
         );
+    }
+
+    #[test]
+    fn normalize_first_word_fallback_ignores_reminder_self_refs_and_other_names() {
+        // CR 207.2a: a "this creature" inside reminder text does not stop the
+        // first-word fallback from reading the rules text's shortened name.
+        assert_eq!(
+            normalize_card_name_refs(
+                "Boast — {1}: You may have Arni's base power become 1 plus the greatest power among other creatures you control until end of turn. (Activate only if this creature attacked this turn and only once each turn.)",
+                "Arni Brokenbrow",
+            ),
+            "Boast — {1}: You may have ~'s base power become 1 plus the greatest power among other creatures you control until end of turn. (Activate only if ~ attacked this turn and only once each turn.)"
+        );
+        // CR 201.5c: a prefix followed by another capitalized word is a
+        // different proper name, not the card.
+        let text = "{T}: Add {C}. If you control a Command Tower and a Command Power Plant, add {C}{C} instead.";
+        assert_eq!(normalize_card_name_refs(text, "Command Mine"), text);
     }
 
     #[test]
@@ -4454,6 +4721,25 @@ mod tests {
     }
 
     #[test]
+    fn normalize_pronoun_first_word_name_keeps_the_player_subject() {
+        // CR 109.5 + CR 201.5c: a name led by "You"/"Your" never makes the
+        // pronoun a self-reference; "You may …" / "You get …" keep the player.
+        for (text, name) in [
+            (
+                "You may reveal any number of creature cards from among them.",
+                "You Meet in a Tavern",
+            ),
+            ("You get an emblem with \"Draw a card.\"", "You Compleat Me"),
+            (
+                "You may cast an instant or sorcery spell from your sideboard.",
+                "Your Wish Is My Command",
+            ),
+        ] {
+            assert_eq!(normalize_card_name_refs(text, name), text, "{name}");
+        }
+    }
+
+    #[test]
     fn normalize_verb_guard_preserves_split_half_self_ref() {
         // The verb guard must not over-reach: a split-card half-name that is a
         // noun ("Fire", "Cut", "Assault") is still a genuine self-reference and
@@ -4792,14 +5078,45 @@ mod tests {
     #[test]
     fn granter_lookbehind_is_word_bounded() {
         let normalized = normalize_card_name_refs(
-            "Equipped creature has \"{T}, Unattach Foo Bar: Attach Foo Bar to target creature.\"",
+            "Equipped creature has \"{T}, Reattach Foo Bar: Attach Foo Bar to target creature.\"",
             "Foo Bar",
         );
         assert_eq!(
             normalized,
             format!(
-                "Equipped creature has \"{{T}}, Unattach ~: Attach {GRANTING_SELF_PLACEHOLDER} to target creature.\""
+                "Equipped creature has \"{{T}}, Reattach ~: Attach {GRANTING_SELF_PLACEHOLDER} to target creature.\""
             )
+        );
+    }
+
+    /// CR 201.5a + CR 113.7a: the granter as the subject of "deals" at the head
+    /// of the granted effect is masked; the same name as a mid-sentence damage
+    /// subject, or before another verb, stays the host.
+    #[test]
+    fn granter_damage_subject_is_masked_only_at_the_effect_head() {
+        assert_eq!(
+            normalize_card_name_refs(
+                "Equipped creature has \"{T}, Sacrifice Foo Bar: Foo Bar deals 2 damage to any target.\"",
+                "Foo Bar",
+            ),
+            format!(
+                "Equipped creature has \"{{T}}, Sacrifice {GRANTING_SELF_PLACEHOLDER}: {GRANTING_SELF_PLACEHOLDER} deals 2 damage to any target.\""
+            )
+        );
+        assert_eq!(
+            normalize_card_name_refs(
+                "Equipped creature has \"{T}: Foo Bar gains flying until end of turn.\"",
+                "Foo Bar",
+            ),
+            "Equipped creature has \"{T}: ~ gains flying until end of turn.\""
+        );
+        // The card's own "has" body names the card itself, not a granter.
+        assert_eq!(
+            normalize_card_name_refs(
+                "Foo Bar has \"{T}: Foo Bar deals 1 damage to any target.\"",
+                "Foo Bar",
+            ),
+            "~ has \"{T}: ~ deals 1 damage to any target.\""
         );
     }
 
@@ -6640,7 +6957,9 @@ mod tests {
     #[test]
     fn count_slot_caller_bound_cells() {
         let bound = QuantityExpr::Ref {
-            qty: QuantityRef::VoteCount { choice_index: 0 },
+            qty: QuantityRef::VoteCount {
+                choice_index: Some(0),
+            },
         };
         let mut ctx = ParseContext {
             caller_bound_count: Some(bound.clone()),
@@ -6744,6 +7063,39 @@ mod tests {
                 .unwrap()
                 .where_x,
             None
+        );
+    }
+
+    /// CR 107.1 + CR 608.2c: "N life plus an additional M life for each
+    /// <filter>" adds M per counted object; a bare "an additional" adds one.
+    #[test]
+    fn count_slot_plus_additional_n_for_each_scales_the_per_each_amount() {
+        let slot = parse_count_slot(
+            "3 life plus an additional 3 life for each creature you control",
+            &mut ParseContext::default(),
+        )
+        .unwrap();
+        let QuantityExpr::Sum { exprs } = &slot.count else {
+            panic!("expected a sum, got {:?}", slot.count);
+        };
+        assert_eq!(exprs[0], QuantityExpr::Fixed { value: 3 });
+        assert!(
+            matches!(&exprs[1], QuantityExpr::Multiply { factor: 3, .. }),
+            "{:?}",
+            exprs[1]
+        );
+        let single = parse_count_slot(
+            "a card plus an additional card for each creature you control",
+            &mut ParseContext::default(),
+        )
+        .unwrap();
+        let QuantityExpr::Sum { exprs } = &single.count else {
+            panic!("expected a sum, got {:?}", single.count);
+        };
+        assert!(
+            matches!(&exprs[1], QuantityExpr::Ref { .. }),
+            "{:?}",
+            exprs[1]
         );
     }
 

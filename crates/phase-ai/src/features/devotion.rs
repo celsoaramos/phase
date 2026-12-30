@@ -375,7 +375,7 @@ fn collect_devotion_colors_in_expr(expr: &QuantityExpr, out: &mut Vec<DevotionCo
             collect_devotion_colors_in_expr(left, out);
             collect_devotion_colors_in_expr(right, out);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for e in exprs {
                 collect_devotion_colors_in_expr(e, out);
             }
@@ -415,9 +415,10 @@ fn continuous_modification_quantity(
         | CM::GrantAbility { .. }
         | CM::GrantAllActivatedAbilitiesOf { .. }
         | CM::GrantAllTriggeredAbilitiesOf { .. }
+        | CM::GrantKeywordsOfKind { .. }
         | CM::GrantTrigger { .. }
         | CM::GrantReplacement { .. }
-        | CM::RemoveAllAbilities
+        | CM::RemoveAllAbilities { .. }
         | CM::AddType { .. }
         | CM::RemoveType { .. }
         | CM::AddSubtype { .. }
@@ -428,6 +429,7 @@ fn continuous_modification_quantity(
         | CM::AddAllBasicLandTypes
         | CM::AddAllLandTypes
         | CM::AddChosenSubtype { .. }
+        | CM::AddSubtypesOf { .. }
         | CM::AddChosenColor { .. }
         | CM::RemoveChosenKeyword
         | CM::AddChosenKeyword
@@ -437,7 +439,7 @@ fn continuous_modification_quantity(
         | CM::GrantStaticAbility { .. }
         | CM::SwitchPowerToughness
         | CM::AssignDamageFromToughness
-        | CM::AssignDamageAsThoughUnblocked
+        | CM::AssignDamageAsThoughUnblocked { .. }
         | CM::AssignNoCombatDamage
         | CM::ChangeController
         // Designation-anchored control (Fealty): no devotion characteristic.

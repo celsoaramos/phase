@@ -2062,6 +2062,7 @@ fn apply_create_token_batch(
                 entry_choices: Vec::new(),
                 resulting_next_object_id: state.next_object_id,
                 entry_zone: redirected_to,
+                zone_change_cause: crate::game::zones::current_zone_change_cause(state),
                 cause,
             };
             state
@@ -2461,6 +2462,8 @@ pub fn apply_resolved_token_creation(
     // incarnation from the birth occurrence — replay's reconstructed record
     // must equal the live one field for field.
     entry_record.entered_incarnation = state.objects.get(&object_id).map(|obj| obj.incarnation);
+    // CR 609.1: the live birth recorded the creating instruction's cause.
+    entry_record.cause = command.zone_change_cause;
     crate::game::restrictions::record_zone_change(state, &mut entry_record);
     // CR 111.1: replay must not hand the same id out again to a later allocation.
     state.next_object_id = state.next_object_id.max(command.resulting_next_object_id);
@@ -3329,6 +3332,7 @@ pub(crate) fn commit_liminal_token_entry_with_replacement_state(
             // one past this id when it drew it, however many were drawn since.
             resulting_next_object_id: entry_ref.0 + 1,
             entry_zone: redirected_to,
+            zone_change_cause: crate::game::zones::current_zone_change_cause(state),
             cause: state.current_or_begin_rules_execution_node(),
         }
     });
@@ -3723,6 +3727,16 @@ pub(crate) fn finalize_committed_liminal_token_entry_from_action(
     // `entry_events` match below (directly on the `Emit` route, via the parked entry's flush on
     // the `Suppress` route) — recording it here too double-counts.
     crate::game::restrictions::record_token_created(state, object_id);
+    // CR 701.7a + CR 607.2c: creating a token puts it onto the battlefield, so
+    // the token carries the source of the effect that created it ("all other
+    // tokens created with this creature", Faerie Artisans).
+    if state
+        .objects
+        .get(&object_id)
+        .is_some_and(|token| token.zone == Zone::Battlefield)
+    {
+        crate::game::zones::stamp_battlefield_entry_provenance(state, object_id, source_id);
+    }
 
     if enters_attacking {
         let enter_attacking = match ability_injection {
@@ -4563,6 +4577,7 @@ fn try_resolve_copy_batch(
         count: QuantityExpr::Fixed { value: 1 },
         extra_keywords,
         additional_modifications,
+        attach_to: _,
     } = &sub.effect
     else {
         return false;
@@ -5063,7 +5078,7 @@ pub(super) fn place_token_blocking(
     }
 }
 
-fn resolve_attach_host(
+pub(super) fn resolve_attach_host(
     state: &GameState,
     ability: &ResolvedAbility,
     filter: &TargetFilter,
@@ -5784,6 +5799,7 @@ fn junk_ability() -> AbilityDefinition {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -9537,6 +9553,7 @@ mod tests {
                 source_id: voice,
                 controller: PlayerId(0),
                 donor: None,
+                attach_to: None,
             };
             let spec = copy_probe_spec_for(voice, PlayerId(0), None, &copy.values);
             let delivery = PendingTokenEventDelivery {
@@ -11627,6 +11644,7 @@ mod tests {
                     donor: None,
                     // Single-faced fixture values: no other face to carry.
                     double_faced: None,
+                    attach_to: None,
                 })),
                 spec_resume: None,
                 enter_tapped: EtbTapState::Unspecified,
@@ -12859,12 +12877,14 @@ mod tests {
         );
     }
 
-    /// CR 201.5a: a catalog body naming the token where the masker refuses the name would
-    /// read the equipped creature, so that line is unparsed while the rest still parses.
+    /// CR 201.5a: a catalog body naming the token where the masker refuses the name
+    /// ("Unattach Rock: It fights …" leaves "it" open between the Rock and the
+    /// equipped creature; only "It deals" binds the granter as the damage source)
+    /// is unparsed while the rest still parses.
     #[test]
     fn catalog_rules_text_refuses_a_granter_name_left_as_the_host() {
         let (static_definitions, modifications, unparsed_lines) = catalog_rules_text_abilities(
-            "Equipped creature has \"{T}, Unattach Rock: This creature deals 2 damage to any target.\"\nEquip {1}",
+            "Equipped creature has \"{T}, Unattach Rock: It fights target creature.\"\nEquip {1}",
             "Rock",
         );
         assert!(
@@ -12873,7 +12893,7 @@ mod tests {
         );
         assert_eq!(
             unparsed_lines,
-            vec!["Equipped creature has \"{T}, Unattach ~: ~ deals 2 damage to any target.\""]
+            vec!["Equipped creature has \"{T}, Unattach Rock: It fights target creature.\""]
         );
     }
 
@@ -13653,9 +13673,7 @@ mod attach_host_authority_tests {
                 id: TrackedSetId(0),
             },
             TargetFilter::PostReplacementDamageSource,
-            TargetFilter::Neighbor {
-                direction: SeatDirection::Left,
-            },
+            TargetFilter::neighbor(SeatDirection::Left),
             TargetFilter::SpecificPlayer { id: PlayerId(1) },
         ] {
             assert!(

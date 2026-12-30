@@ -2220,6 +2220,7 @@ fn d1_body(count: i32, branch: AbilityDefinition) -> AbilityDefinition {
                 max: 1,
                 effect: Box::new(branch),
             }],
+            ignore: None,
         },
     )
 }
@@ -2319,6 +2320,7 @@ fn synthetic_departure_die_midloop_replays_its_scope_after_restore() {
                             effect: Box::new(successor_body()),
                         },
                     ],
+                    ignore: None,
                 },
             );
             body.sub_ability = Some(result_life_tail());
@@ -3009,6 +3011,7 @@ fn public_coin_keep_continuation_fixture(
         player_id: P0,
         sides: 20,
         result: Some(7),
+        natural: Some(7),
         pre_entry_source: None,
     };
     let owned = ResolvingTriggerContext {
@@ -3073,6 +3076,7 @@ fn public_coin_keep_continuation_fixture(
         player_id: P1,
         sides: 20,
         result: Some(19),
+        natural: Some(19),
         pre_entry_source: None,
     };
     let caller = ResolvingTriggerContext {

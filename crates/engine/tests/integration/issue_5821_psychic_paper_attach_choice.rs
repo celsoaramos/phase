@@ -5,6 +5,7 @@
 //!
 //! https://github.com/phase-rs/phase/issues/5821
 
+use crate::support::with_nameable_cards;
 use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameScenario, P0};
 use engine::types::ability::ChoiceType;
@@ -38,7 +39,7 @@ fn psychic_paper_equip_prompts_name_then_type_and_binds_both_on_attach() {
         .id();
 
     let mut runner = scenario.build();
-    runner.state_mut().all_card_names = vec!["Llanowar Elves".to_string()].into();
+    with_nameable_cards(runner.state_mut(), &["Llanowar Elves"]);
 
     let equip_idx = runner.state().objects[&paper]
         .abilities

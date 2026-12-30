@@ -1056,12 +1056,12 @@ fn melira_board(bears_owner: PlayerId) -> MeliraBoard {
     }
 }
 
-/// Activate Melira's "Exile Melira" ability (index 1: index 0 is its first
-/// line) at `target` and drain the stack.
+/// Activate Melira's "Exile Melira" ability (index 0: its first line is a
+/// replacement effect, not an ability) at `target` and drain the stack.
 fn activate_melira(board: &mut MeliraBoard, target: ObjectId) {
     board
         .runner
-        .activate(board.melira, 1)
+        .activate(board.melira, 0)
         .target_object(target)
         .resolve();
     board.runner.advance_until_stack_empty();

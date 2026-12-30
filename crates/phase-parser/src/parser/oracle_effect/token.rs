@@ -149,14 +149,22 @@ pub fn try_parse_token(_lower: &str, text: &str, ctx: &mut ParseContext) -> Opti
         // creature and that's tapped and attacking"). Parse only the target
         // parser's unconsumed remainder so the target's Attacking restriction
         // never sets the token's entry flags.
+        let remainder_lower = target_remainder.to_lowercase();
+        let mut post_target_destination = None;
         if let Some((suffix_tapped, suffix_enters_attacking)) =
             parse_copy_token_trailing_entry_modifiers(
-                &target_remainder.to_lowercase(),
+                &remainder_lower,
                 count_slot.where_x.is_some(),
             )
         {
             tapped |= suffix_tapped;
             enters_attacking |= suffix_enters_attacking;
+        } else if let Ok((_, (suffix_tapped, destination))) =
+            parse_copy_token_post_target_attack_entry(remainder_lower.trim_end())
+        {
+            tapped |= suffix_tapped;
+            enters_attacking = true;
+            post_target_destination = Some(destination);
         }
         return Some(Effect::CopyTokenOf {
             target,
@@ -167,14 +175,15 @@ pub fn try_parse_token(_lower: &str, text: &str, ctx: &mut ParseContext) -> Opti
             enters_attacking: enters_attacking || linked_attack.is_some(),
             // CR 508.4: an explicitly named defender takes precedence over
             // the controller's default choice on entry.
-            attack_destination: linked_attack.map_or(
-                TokenAttackDestination::ControllerChooses,
-                |(_, destination)| destination,
-            ),
+            attack_destination: linked_attack
+                .map(|(_, destination)| destination)
+                .or(post_target_destination)
+                .unwrap_or(TokenAttackDestination::ControllerChooses),
             tapped,
             count,
             extra_keywords,
             additional_modifications,
+            attach_to: None,
         });
     }
 
@@ -303,6 +312,29 @@ fn parse_copy_token_trailing_entry_modifiers(
     parse_suffix(remainder.trim_start(), count_bound_by_where_x)
         .ok()
         .map(|(_, flags)| flags)
+}
+
+/// CR 508.4: an entry state written straight after the copied object, without
+/// "and that's" — "a token that's a copy of ~ tapped and attacking that player"
+/// (Shredder, Shadow Master). The entry is attacking; "that player" names the
+/// defender, and a bare "attacking" leaves the defender to the controller.
+fn parse_copy_token_post_target_attack_entry(
+    remainder: &str,
+) -> OracleResult<'_, (bool, TokenAttackDestination)> {
+    all_consuming(terminated(
+        (
+            alt((
+                value(true, tag(" tapped and attacking")),
+                value(false, tag(" attacking")),
+            )),
+            alt((
+                parse_token_attack_destination,
+                success(TokenAttackDestination::ControllerChooses),
+            )),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(remainder)
 }
 
 /// CR 607.3: "a card exiled with" selects one member of the linked pile.
@@ -661,12 +693,8 @@ fn parse_characteristic_only_token_mode(
         ctx.card_name.as_deref(),
         Some("Creature"),
     )?;
-    let (suffix, is_all_colors) = strip_token_all_colors_suffix(suffix.trim());
-    let mut colors = if is_all_colors {
-        ManaColor::ALL.to_vec()
-    } else {
-        shared_colors.to_vec()
-    };
+    let (suffix, suffix_colors) = strip_token_color_suffix(suffix.trim());
+    let mut colors = suffix_colors.unwrap_or_else(|| shared_colors.to_vec());
     for color in mode_colors {
         if !colors.contains(&color) {
             colors.push(color);
@@ -772,6 +800,22 @@ fn first_token_attachment_connector(lower: &str) -> Option<&'static str> {
     })
 }
 
+/// CR 303.4 + CR 701.3a: split a create-token instruction into the token it
+/// describes and the host it is created attached to.
+pub(super) fn split_token_attachment<'a>(
+    text: &'a str,
+    lower: &str,
+    ctx: &ParseContext,
+) -> (&'a str, Option<TargetFilter>) {
+    let Some((before, after)) = first_token_attachment_connector(lower)
+        .and_then(|connector| TextPair::new(text, lower).split_around(connector))
+    else {
+        return (text, None);
+    };
+    let (target, _) = parse_target_with_ctx(after.original, &mut ctx.clone_player_antecedents());
+    (&text[..before.original.len()], Some(target))
+}
+
 pub(super) fn parse_token_creation_member(
     original: &str,
     lower: &str,
@@ -815,6 +859,18 @@ fn parse_token_description_with_context(
     ctx: &ParseContext,
 ) -> Option<TokenDescription> {
     let text = text.trim().trim_end_matches('.');
+    // CR 111.1: "create an additional <token>" (Skeletal Swarming: "If a
+    // creature died this turn, create an additional tapped 1/1 … token") is
+    // one more token of that description — the same count as "a".
+    let additional_owned;
+    let head_lower = text.to_lowercase();
+    let text = match tag::<_, _, OracleError<'_>>("an additional ").parse(head_lower.as_str()) {
+        Ok((rest, _)) => {
+            additional_owned = format!("a {}", &text[text.len() - rest.len()..]);
+            additional_owned.as_str()
+        }
+        Err(_) => text,
+    };
     let lower = text.to_lowercase();
 
     // CR 303.4: Strip the attachment clause and capture its target. Oracle
@@ -825,14 +881,7 @@ fn parse_token_description_with_context(
     // the same `attach_to` field; only the printed surface differs. Keying on the
     // state form alone dropped the attachment entirely for the action form, and
     // CR 303.4i then says a hostless Aura token is not created at all (#7302).
-    let tp = TextPair::new(text, &lower);
-    let (text, attach_to) = first_token_attachment_connector(&lower)
-        .and_then(|connector| tp.split_around(connector))
-        .map_or((text, None), |(before, after)| {
-            let (target, _) =
-                parse_target_with_ctx(after.original, &mut ctx.clone_player_antecedents());
-            (before.original, Some(target))
-        });
+    let (text, attach_to) = split_token_attachment(text, &lower, ctx);
 
     let (text, rider_count) = split_token_for_each_rider(text);
     // CR 111.1 + CR 107.3c: the token count is the shared count position; its
@@ -1051,13 +1100,16 @@ fn parse_token_description_with_context(
     let (descriptor, suffix) = split_token_head(rest)?;
     let (name_override, suffix) = parse_token_name_clause(suffix);
     // CR 105.1 + CR 105.2: "that's all colors" (Mechtitan Core, etc.) makes the
-    // token each of the five colors. Strip the clause before keyword parsing so
-    // the trailing keyword ("... and haste that's all colors") still survives,
-    // then set the colors.
+    // token each of the five colors; "that's red, green, and white" (Godsire,
+    // Hazezon Tamar) names its colors. Strip the clause before keyword parsing
+    // so the trailing keyword ("... and haste that's all colors") still
+    // survives, then add the colors.
     let saved_all_colors_where_x_expr = extract_token_where_x_expression(&suffix);
-    let (suffix, is_all_colors) = strip_token_all_colors_suffix(&suffix);
-    if is_all_colors {
-        colors = ManaColor::ALL.to_vec();
+    let (suffix, suffix_colors) = strip_token_color_suffix(&suffix);
+    for color in suffix_colors.into_iter().flatten() {
+        if !colors.contains(&color) {
+            colors.push(color);
+        }
     }
     // CR 107.1a: Parse and apply standalone trailing rounding suffix.
     if let Some(rounding) = parse_rounding_suffix_only(suffix) {
@@ -1091,6 +1143,22 @@ fn parse_token_description_with_context(
         for keyword in &body.keywords {
             if !keywords.contains(keyword) {
                 keywords.push(keyword.clone());
+            }
+        }
+        // CR 111.3 + CR 604.3: a named token whose own text defines its power
+        // and toughness ("Tarmogoyf's power is equal to …") has no fixed body
+        // P/T; read both from that characteristic-defining ability. The engine
+        // grants the catalog text itself when the token is created.
+        if power.is_none() || toughness.is_none() {
+            if let Some((cda_power, cda_toughness)) =
+                crate::types::token_presets::known_token_dynamic_pt_rules_text_by_name_for_source(
+                    descriptor,
+                    ctx.card_name.as_deref(),
+                )
+                .and_then(|text| catalog_token_cda_power_toughness(text, &body.display_name))
+            {
+                power.get_or_insert(PtValue::Quantity(cda_power));
+                toughness.get_or_insert(PtValue::Quantity(cda_toughness));
             }
         }
     }
@@ -1174,7 +1242,42 @@ fn parse_token_description_with_context(
         }
     }
 
+    if power.is_none() || toughness.is_none() {
+        // CR 111.3: "with power equal to <X> and toughness equal to
+        // <Y>" defines each characteristic by its own expression (Soul
+        // Separator's Zombie). Both must bind to typed quantities; otherwise
+        // the clause does not lower, as for the shared-expression form above.
+        if let Some((power_expression, toughness_expression)) =
+            extract_token_split_pt_expressions(suffix)
+        {
+            // Same quantity authority as the "where X is …" token form above.
+            let parse = |expression: &str| {
+                super::parse_where_x_quantity_expression(expression).or_else(|| {
+                    crate::parser::oracle_quantity::parse_cda_quantity_with_context(
+                        expression,
+                        &mut ctx.clone_player_antecedents(),
+                    )
+                })
+            };
+            power = Some(PtValue::Quantity(parse(&power_expression)?));
+            toughness = Some(PtValue::Quantity(parse(&toughness_expression)?));
+        }
+    }
+
     let is_creature = types.iter().any(|token_type| token_type == "Creature");
+    if is_creature && (power.is_none() || toughness.is_none()) {
+        // CR 604.3 + CR 208.2: a P/T-less token whose quoted text defines its
+        // power and toughness separately ("This token's power is equal to …
+        // and its toughness is equal to that number plus 1", Consuming Blob)
+        // reads both from the characteristic-defining static.
+        if let Some((cda_power, cda_toughness)) = extract_token_static_abilities(suffix, &name)
+            .as_deref()
+            .and_then(token_cda_power_toughness)
+        {
+            power.get_or_insert(PtValue::Quantity(cda_power));
+            toughness.get_or_insert(PtValue::Quantity(cda_toughness));
+        }
+    }
     if is_creature && (power.is_none() || toughness.is_none()) {
         if let Some(TokenPtFollowup::PowerToughness {
             power: followup_power,
@@ -1387,30 +1490,45 @@ fn strip_token_supertypes<'a>(mut text: &'a str, supertypes: &mut Vec<Supertype>
 /// token description (end of text or a following ", where X is ..."). Shared
 /// by the all-colors strip and the token-name terminator, so a late name
 /// ("named Reliquary Dragon that's all colors") ends before the clause.
-fn token_all_colors_clause(i: &str) -> OracleResult<'_, ()> {
+/// CR 105.1 + CR 105.2: the colors a token's relative-pronoun suffix names —
+/// "that's all colors" (each of the five colors) or a color list such as
+/// "that's red, green, and white" (Godsire) / "that are red, green, and white"
+/// (Hazezon Tamar).
+fn token_color_suffix_clause(i: &str) -> OracleResult<'_, Vec<ManaColor>> {
     let (i, _) = alt((tag("that's"), tag("that is"), tag("thats"), tag("that are"))).parse(i)?;
-    let (i, _) = value((), tag(" all colors")).parse(i)?;
+    let (i, colors) = preceded(
+        tag(" "),
+        alt((
+            value(ManaColor::ALL.to_vec(), tag("all colors")),
+            nom::multi::separated_list1(
+                alt((tag(", and "), tag(" and "), tag(", "))),
+                nom_primitives::parse_color,
+            ),
+        )),
+    )
+    .parse(i)?;
     let (i, _) = alt((value((), nom::combinator::eof), value((), tag(", where ")))).parse(i)?;
-    Ok((i, ()))
+    Ok((i, colors))
 }
 
-/// Strip a trailing "that's all colors" color clause from a token suffix.
+/// Strip a trailing color clause ("that's all colors", "that are red, green,
+/// and white") from a token suffix.
 ///
 /// CR 105.1 + CR 105.2: a token that is "all colors" is each of the five
-/// WUBRG colors. The clause appears as a relative-pronoun suffix on the token
-/// description (e.g. Mechtitan Core's "... and haste that's all colors" or a
-/// bare "... token that's all colors"), so it is detected by scanning word
-/// boundaries for the relative-pronoun variants followed by "all colors".
-/// Returns the suffix with the clause removed and a flag indicating whether it
-/// was present, so the caller can both set the five colors and keep the
-/// preceding keyword list intact.
+/// WUBRG colors; a color list names exactly those colors. The clause appears
+/// as a relative-pronoun suffix on the token description (e.g. Mechtitan
+/// Core's "... and haste that's all colors", Godsire's "... token that's red,
+/// green, and white"), so it is detected by scanning word boundaries for the
+/// relative-pronoun variants followed by the colors. Returns the suffix with
+/// the clause removed and the colors it named, so the caller can both set the
+/// colors and keep the preceding keyword list intact.
 ///
-/// Building block for the whole class of "create <token> ... that's all colors"
-/// effects, not just Mechtitan Core.
-fn strip_token_all_colors_suffix(text: &str) -> (&str, bool) {
+/// Building block for the whole class of "create <token> ... that's <colors>"
+/// effects.
+fn strip_token_color_suffix(text: &str) -> (&str, Option<Vec<ManaColor>>) {
     let lower = text.to_lowercase();
-    if token_all_colors_clause(&lower).is_ok() {
-        return ("", true);
+    if let Ok((_, colors)) = token_color_suffix_clause(&lower) {
+        return ("", Some(colors));
     }
 
     for (pos, ch) in text.char_indices() {
@@ -1419,12 +1537,12 @@ fn strip_token_all_colors_suffix(text: &str) -> (&str, bool) {
         }
         let candidate = &text[pos + ch.len_utf8()..];
         let candidate_lower = candidate.to_lowercase();
-        if token_all_colors_clause(&candidate_lower).is_ok() {
-            return (text[..pos].trim_end(), true);
+        if let Ok((_, colors)) = token_color_suffix_clause(&candidate_lower) {
+            return (text[..pos].trim_end(), Some(colors));
         }
     }
 
-    (text, false)
+    (text, None)
 }
 
 fn parse_token_color_prefix(mut text: &str) -> (Vec<ManaColor>, &str) {
@@ -1443,7 +1561,14 @@ fn parse_token_color_prefix(mut text: &str) -> (Vec<ManaColor>, &str) {
         let trimmed = text.trim_start();
         let trimmed_lower = trimmed.to_lowercase();
         if let Some((_, rest)) = nom_on_lower(trimmed, &trimmed_lower, |i| {
-            alt((value((), tag("and ")), value((), tag(", ")))).parse(i)
+            // ", and " before ", ": "red, green, and white" (Hazezon, Shaper
+            // of Sand) would otherwise stop at "and white".
+            alt((
+                value((), tag(", and ")),
+                value((), tag("and ")),
+                value((), tag(", ")),
+            ))
+            .parse(i)
         }) {
             text = rest;
             continue;
@@ -1475,8 +1600,9 @@ fn strip_color_word(text: &str) -> Option<(Option<ManaColor>, &str)> {
     // nom's parse_color expects lowercase, and we match only lowercase here
     // (Oracle text preserves original casing in token descriptions).
     if let Ok((rest, color)) = nom_primitives::parse_color.parse(text) {
-        // Word boundary: color word must be followed by whitespace or end
-        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+        // Word boundary: color word must be followed by whitespace, a list
+        // comma ("red, green, and white") or end.
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) || rest.starts_with(", ") {
             return Some((Some(color), rest.trim_start()));
         }
     }
@@ -1518,7 +1644,7 @@ fn parse_token_name_terminator(input: &str) -> OracleResult<'_, ()> {
         value((), parse_token_name_comma_clause),
         // CR 111.4 + CR 105.2: "named Reliquary Dragon that's all colors" —
         // the color clause closes the descriptor, not the name.
-        value((), preceded(tag(" "), token_all_colors_clause)),
+        value((), preceded(tag(" "), token_color_suffix_clause)),
         value((), tag(".")),
         value((), eof),
     ))
@@ -1916,8 +2042,51 @@ pub(super) fn scope_token_for_each_to_iterating_player(expr: QuantityExpr) -> Qu
                 .map(scope_token_for_each_to_iterating_player)
                 .collect(),
         },
+        QuantityExpr::Min { exprs } => QuantityExpr::Min {
+            exprs: exprs
+                .into_iter()
+                .map(scope_token_for_each_to_iterating_player)
+                .collect(),
+        },
         other => other,
     }
+}
+
+/// CR 604.3: the power and toughness a quoted characteristic-defining static
+/// sets, when it sets both.
+fn token_cda_power_toughness(statics: &[StaticDefinition]) -> Option<(QuantityExpr, QuantityExpr)> {
+    let cda = statics.iter().find(|s| s.characteristic_defining)?;
+    let mut power = None;
+    let mut toughness = None;
+    for modification in &cda.modifications {
+        match modification {
+            ContinuousModification::SetDynamicPower { value } => power = Some(value.clone()),
+            ContinuousModification::SetDynamicToughness { value } => {
+                toughness = Some(value.clone())
+            }
+            _ => {}
+        }
+    }
+    Some((power?, toughness?))
+}
+
+/// CR 604.3: the power and toughness a catalog token's printed text defines
+/// with a characteristic-defining ability. Reminder lines ("(This token's mana
+/// cost is …)") carry no ability and are skipped.
+fn catalog_token_cda_power_toughness(
+    rules_text: &str,
+    token_name: &str,
+) -> Option<(QuantityExpr, QuantityExpr)> {
+    let statics: Vec<StaticDefinition> = rules_text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && tag::<_, _, OracleError<'_>>("(").parse(*line).is_err())
+        .flat_map(|line| {
+            let (normalized, _) = normalize_card_name_refs_reporting(line, token_name);
+            parse_static_line_multi(&normalized)
+        })
+        .collect();
+    token_cda_power_toughness(&statics)
 }
 
 fn extract_token_pt_expression(text: &str) -> Option<String> {
@@ -1943,6 +2112,29 @@ fn extract_token_pt_expression(text: &str) -> Option<String> {
             .trim_end_matches('.')
             .to_string(),
     )
+}
+
+/// CR 111.3: the two expressions of a token suffix that defines power and
+/// toughness separately — "with power equal to <X> and toughness equal to
+/// <Y>". Scans to the power leg so a leading color/type descriptor is skipped.
+fn extract_token_split_pt_expressions(text: &str) -> Option<(String, String)> {
+    let lower = text.to_lowercase();
+    let ((power, toughness), _) = nom_on_lower(text, &lower, |i| {
+        let (i, _) = take_until::<_, _, OracleError<'_>>("power equal to ").parse(i)?;
+        let (i, _) = tag("power equal to ").parse(i)?;
+        let (i, power) = take_until(" and toughness equal to ").parse(i)?;
+        let (i, _) = tag(" and toughness equal to ").parse(i)?;
+        let (i, toughness) = rest.parse(i)?;
+        Ok((i, (power.to_string(), toughness.to_string())))
+    })?;
+    let clean = |expression: String| {
+        expression
+            .trim()
+            .trim_matches('"')
+            .trim_end_matches('.')
+            .to_string()
+    };
+    Some((clean(power), clean(toughness)))
 }
 
 fn parse_token_identity(
@@ -2098,7 +2290,17 @@ fn known_role_token_identity(descriptor: &str) -> Option<(String, Vec<String>)> 
 fn strip_token_keyword_clause_suffixes(text: &str) -> String {
     let outside = nom_primitives::strip_double_quoted_spans(text);
     let mut clause: &str = &outside;
-    for marker in [" where ", " equal to ", " attached ", " named "] {
+    // CR 508.1d: a trailing "that attack(s) that opponent … if able" is the
+    // tokens' attack requirement, never part of the keyword list (Furygale
+    // Flocking's "with flying that attack that opponent this turn if able").
+    for marker in [
+        " where ",
+        " equal to ",
+        " attached ",
+        " named ",
+        " that attacks ",
+        " that attack ",
+    ] {
         clause = truncate_token_keyword_clause_before(clause, marker);
     }
     clause.to_string()
@@ -2205,6 +2407,23 @@ mod tests {
     };
     use crate::types::card_type::CoreType;
 
+    /// Hazezon, Shaper of Sand: "1/1 red, green, and white Sand Warrior" —
+    /// the Oxford-comma color list must become three colors, not part of the
+    /// token name (relato da mesa de 16/12/2026).
+    #[test]
+    fn token_color_prefix_reads_oxford_comma_list() {
+        let (colors, rest) =
+            parse_token_color_prefix("red, green, and white Sand Warrior creature");
+        assert_eq!(
+            colors,
+            vec![ManaColor::Red, ManaColor::Green, ManaColor::White]
+        );
+        assert_eq!(rest, "Sand Warrior creature");
+        let (colors, rest) = parse_token_color_prefix("white and blue Spirit creature");
+        assert_eq!(colors, vec![ManaColor::White, ManaColor::Blue]);
+        assert_eq!(rest, "Spirit creature");
+    }
+
     #[test]
     fn extract_token_pt_expression_covers_base_and_are_is_copula_classes() {
         // Gap A regression guard (scan-not-anchor). `extract_token_pt_expression`
@@ -2239,6 +2458,44 @@ mod tests {
                 "full-suffix P/T marker must be scanned, not anchored: {suffix:?}"
             );
         }
+    }
+
+    #[test]
+    fn split_power_and_toughness_expressions_lower_each_leg() {
+        // CR 111.3: "with power equal to <X> and toughness equal to <Y>" binds
+        // each characteristic to its own quantity (Soul Separator). A token
+        // with only one of the two legs keeps no split reading.
+        let txt = "Create a black Zombie creature token with power equal to that card's power and toughness equal to that card's toughness.";
+        let effect = try_parse_token(&txt.to_lowercase(), txt, &mut ParseContext::default())
+            .expect("split P/T token must parse");
+        let Effect::Token {
+            power, toughness, ..
+        } = effect
+        else {
+            panic!("expected Token, got {effect:?}");
+        };
+        assert!(
+            matches!(
+                power,
+                PtValue::Quantity(QuantityExpr::Ref {
+                    qty: QuantityRef::Power { .. }
+                })
+            ),
+            "power leg: {power:?}"
+        );
+        assert!(
+            matches!(
+                toughness,
+                PtValue::Quantity(QuantityExpr::Ref {
+                    qty: QuantityRef::Toughness { .. }
+                })
+            ),
+            "toughness leg: {toughness:?}"
+        );
+        assert_eq!(
+            extract_token_split_pt_expressions("green Ooze creature token with power equal to 2"),
+            None
+        );
     }
 
     #[test]
@@ -2638,6 +2895,58 @@ mod tests {
             },
             "'card put into your hand this way' names the KEPT partition and must \
              NOT be re-tagged with PutIntoGraveyard"
+        );
+    }
+
+    /// CR 508.4: an entry state written straight after the copied object
+    /// ("copy of ~ tapped and attacking that player") sets the entry flags and
+    /// names the defender; a bare "attacking" leaves the defender to the
+    /// controller, and anything else after the object is not an entry state.
+    #[test]
+    fn copy_token_entry_state_after_the_copied_object() {
+        let copy = |text: &str| {
+            try_parse_token(&text.to_lowercase(), text, &mut ParseContext::default())
+                .unwrap_or_else(|| panic!("{text} must parse"))
+        };
+        let Effect::CopyTokenOf {
+            target,
+            tapped,
+            enters_attacking,
+            attack_destination,
+            ..
+        } = copy("Create a token that's a copy of ~ tapped and attacking that player.")
+        else {
+            panic!("expected CopyTokenOf");
+        };
+        assert_eq!(target, TargetFilter::SelfRef);
+        assert!(tapped && enters_attacking);
+        assert_eq!(
+            attack_destination,
+            TokenAttackDestination::Player {
+                player: ControllerRef::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
+                scope: NamedDefenderScope::Player,
+            }
+        );
+
+        let Effect::CopyTokenOf {
+            tapped,
+            enters_attacking,
+            attack_destination,
+            ..
+        } = copy("Create a token that's a copy of ~ attacking.")
+        else {
+            panic!("expected CopyTokenOf");
+        };
+        assert!(!tapped && enters_attacking);
+        assert_eq!(
+            attack_destination,
+            TokenAttackDestination::ControllerChooses
+        );
+
+        assert!(
+            parse_copy_token_post_target_attack_entry(" attacking that player and draw").is_err()
         );
     }
 
@@ -3769,8 +4078,11 @@ mod tests {
         // CR 105.1/105.2 + CR 702.10: the "that's all colors" clause is stripped
         // before keyword parsing so the trailing keyword survives.
         let (suffix, is_all_colors) =
-            strip_token_all_colors_suffix("with flying and haste that's all colors");
-        assert!(is_all_colors, "'that's all colors' must be detected");
+            strip_token_color_suffix("with flying and haste that's all colors");
+        assert!(
+            is_all_colors.as_deref() == Some(&ManaColor::ALL[..]),
+            "'that's all colors' must be detected"
+        );
         assert_eq!(suffix, "with flying and haste");
         let kws = parse_token_keyword_clause(suffix);
         assert_eq!(kws, vec![Keyword::Flying, Keyword::Haste]);
@@ -3787,8 +4099,11 @@ mod tests {
             "with flying thats all colors",
             "with flying that are all colors",
         ] {
-            let (suffix, is_all_colors) = strip_token_all_colors_suffix(clause);
-            assert!(is_all_colors, "must detect all-colors in {clause:?}");
+            let (suffix, is_all_colors) = strip_token_color_suffix(clause);
+            assert!(
+                is_all_colors.as_deref() == Some(&ManaColor::ALL[..]),
+                "must detect all-colors in {clause:?}"
+            );
             if clause == "that's all colors" {
                 assert_eq!(suffix, "");
             } else {
@@ -3796,16 +4111,40 @@ mod tests {
             }
         }
         let (suffix, is_all_colors) =
-            strip_token_all_colors_suffix("with flying that's all colors, where X is that value");
-        assert!(is_all_colors);
+            strip_token_color_suffix("with flying that's all colors, where X is that value");
+        assert!(is_all_colors.as_deref() == Some(&ManaColor::ALL[..]));
         assert_eq!(suffix, "with flying");
         let (suffix, is_all_colors) =
-            strip_token_all_colors_suffix("with flying that's all colors and haste");
-        assert!(!is_all_colors);
+            strip_token_color_suffix("with flying that's all colors and haste");
+        assert!(is_all_colors.is_none());
         assert_eq!(suffix, "with flying that's all colors and haste");
-        let (suffix, is_all_colors) = strip_token_all_colors_suffix("with flying");
-        assert!(!is_all_colors);
+        let (suffix, is_all_colors) = strip_token_color_suffix("with flying");
+        assert!(is_all_colors.is_none());
         assert_eq!(suffix, "with flying");
+    }
+
+    #[test]
+    fn color_list_suffix_names_the_token_colors() {
+        // CR 105.1 + CR 105.2: a relative-pronoun color list names the token's
+        // colors (Godsire "that's red, green, and white"; Hazezon Tamar "that
+        // are red, green, and white"), in every list shape.
+        let rgw = vec![ManaColor::Red, ManaColor::Green, ManaColor::White];
+        for (clause, expected_suffix) in [
+            ("that's red, green, and white", ""),
+            ("that are red, green, and white", ""),
+            ("with flying that's red, green, and white", "with flying"),
+            ("that are red, green, and white, where X is that value", ""),
+        ] {
+            let (suffix, colors) = strip_token_color_suffix(clause);
+            assert_eq!(colors.as_ref(), Some(&rgw), "colors of {clause:?}");
+            assert_eq!(suffix, expected_suffix);
+        }
+        let (_, colors) = strip_token_color_suffix("that's black and white");
+        assert_eq!(colors, Some(vec![ManaColor::Black, ManaColor::White]));
+        // A non-color "that's" clause is left untouched.
+        let (suffix, colors) = strip_token_color_suffix("that's tapped");
+        assert!(colors.is_none());
+        assert_eq!(suffix, "that's tapped");
     }
 
     #[test]

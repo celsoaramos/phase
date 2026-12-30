@@ -62,6 +62,61 @@ fn authority_matrix() -> Value {
             "classification": "out_of_reachable_closure",
             "reason": "Serde-skipped presentation counter written only by the action boundary (advance_priority_window), the concession departure, takeback, the between-games carry and the payment-recovery shadow hydration; no ability-cost, mana-ability or replacement-resolution writer."
         }));
+    // The compressed P0 snapshot also predates the queue of commanders whose
+    // pre-game color choice (CR 903.4b) the deck left open. It is written only by
+    // the deck load that puts the commanders into the command zone, the pre-game
+    // color prompt's answer and a departure during that prompt: setup, never a
+    // rules-resolution effect.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "pending_pregame_color_choices",
+            "classification": "out_of_reachable_closure",
+            "reason": "Pre-game setup queue written only by the deck load that places commanders, the pre-game color prompt's answer and a departure during that prompt; no ability-cost, mana-ability or replacement-resolution writer."
+        }));
+    // The compressed P0 snapshot also predates the per-grant card-type budget of
+    // a "one spell of each card type" exile-cast grant (Aminatou's Augury). Like
+    // its sibling `exile_play_single_use_consumed`, it is keyed by the grant's
+    // single-use group: the grant's resolution registers the group, a cast
+    // through it records that spell's card types, and the end-of-turn prune
+    // retires the group with its permissions.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "exile_cast_card_type_budgets",
+            "classification": "proposed_authority",
+            "authority_status": "proposed_p2_seam",
+            "owning_module": "crates/engine/src/game/continuous_effects.rs (P2, new)",
+            "final_authority": "crate::game::continuous_effects::apply_resolved_modifier_edit (P2, new)",
+            "command_family": "Continuous/replacement/delayed effect",
+            "command_scopes": [{
+                "family": "Continuous/replacement/delayed effect",
+                "scope": "exact modifier/restriction registration or retirement by its reserved identity."
+            }],
+            "composition_policy": "keyed registry edit; preserve independent modifiers and never replace a registry container."
+        }));
+    // The compressed P0 snapshot also predates the per-player record of the
+    // creatures that attacked during that player's last turn. Like its sibling
+    // `attacked_defenders_last_turn`, it is written only by the cleanup snapshot
+    // and the departed-player expiry: a turn transition.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "creatures_attacked_last_turn",
+            "classification": "proposed_authority",
+            "authority_status": "proposed_p2_seam",
+            "owning_module": "crates/engine/src/game/turns.rs",
+            "final_authority": "crate::game::turns::apply_resolved_turn_transition (P2, new)",
+            "command_family": "Turn/combat/game outcome",
+            "command_scopes": [{
+                "family": "Turn/combat/game outcome",
+                "scope": "named turn/combat transition edits only the stated cursor, phase, participant, or scoped reset."
+            }],
+            "composition_policy": "semantic transition; never replace GameState or a whole player/object container."
+        }));
     matrix["fields"]
         .as_array_mut()
         .expect("CR733 authority matrix must contain a fields array")
@@ -112,6 +167,78 @@ fn authority_matrix() -> Value {
             "field": "pass_turn_shortcuts",
             "classification": "out_of_reachable_closure",
             "reason": "Written by a player's own SetAutoPass install or CancelAutoPass (which keeps the record for a held window, surviving deliberate actions) and otherwise cleared with the request it rides on (cancel, finish, turn start, elimination, a deliberate action, probe clear) or by a step or stop-list change, and the action boundary marks the held entry when the seat starts a mana ability, which the seat's pass clears; a pass records the opposing trigger it passed, which a deliberate action from a priority window, a pass over a spell or ability, a land play or a new step forgets, and a cancel at a held window keeps the record for that window; no writer inside ability-cost, mana-ability or replacement resolution."
+        }));
+    // The compressed P0 snapshot also predates the previous turn's entry ledger.
+    // Its one reachable writer is the turn boundary that latches this turn's
+    // ledger (`begin_next_turn`); the redaction pass rewrites only hidden
+    // identities, as it does for this turn's ledger.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "battlefield_entries_last_turn",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::turns::apply_resolved_turn_transition (P2, new)",
+            "command_family": "Turn/combat/game outcome",
+            "command_scopes": [{
+                "family": "Turn/combat/game outcome",
+                "scope": "the turn boundary latches the ending turn's entry ledger as the previous turn's, replacing it whole."
+            }],
+            "composition_policy": "semantic transition at the turn boundary; never edited row by row."
+        }));
+    // The compressed P0 snapshot also predates the aggregate budget of an open
+    // resolution-time ChangeZone choice. Like its sibling
+    // `list_slot_choice_joins_chain_set`, it is set when the ChangeZone prompt is
+    // raised and cleared once that prompt's answer is accepted.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "zone_choice_selection_constraints",
+            "classification": "proposed_authority",
+            "authority_status": "proposed_p2_seam",
+            "owning_module": "crates/engine/src/game/effects/mod.rs",
+            "final_authority": "crate::game::effects::apply_resolution_prompt_transition (P2, new)",
+            "command_family": "Continuation/prompt state",
+            "command_scopes": [{
+                "family": "Continuation/prompt state",
+                "scope": "a ChangeZone prompt records the aggregate budget its selection must keep; the accepted answer clears it."
+            }],
+            "composition_policy": "top-frame semantic transition only; set when the ChangeZone prompt is raised and cleared by that prompt's accepted answer, never carried to another prompt."
+        }));
+    // The compressed P0 snapshot also predates the "dealt damage this way"
+    // watermark: the top-level resolution reset stamps where this resolution's
+    // damage begins in the turn's damage history, and only that resolution reads it.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "damage_this_way_from",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::ledger::apply_resolved_ledger_edit (P2, new)",
+            "command_family": "Ledgers and once-per-* facts",
+            "command_scopes": [{
+                "family": "Ledgers and once-per-* facts",
+                "scope": "a top-level resolution start records where its damage begins."
+            }],
+            "composition_policy": "assigned at a resolution start; never carried over."
+        }));
+    // The compressed P0 snapshot also predates the repeated-process passes: a
+    // process with instructions after its directive records each pass's
+    // population and hands their union to those instructions when it ends.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "repeated_process",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::ledger::apply_resolved_ledger_edit (P2, new)",
+            "command_family": "Ledgers and once-per-* facts",
+            "command_scopes": [{
+                "family": "Ledgers and once-per-* facts",
+                "scope": "a repeated process records each pass's population until it ends."
+            }],
+            "composition_policy": "set when the process starts, taken when it ends."
         }));
     matrix
 }

@@ -411,6 +411,7 @@ fn cmp_mana_restriction(left: &ManaRestriction, right: &ManaRestriction) -> std:
             ManaRestriction::Impossible => 18,
             ManaRestriction::ConvokePayment => 19,
             ManaRestriction::OnlyForSpellProperty(_) => 20,
+            ManaRestriction::NotForGenericMana => 21,
         }
     }
     rank(left).cmp(&rank(right)).then_with(|| match (left, right) {
@@ -569,6 +570,9 @@ fn ability_tag_rank(value: AbilityTag) -> u8 {
         AbilityTag::PowerUp => 6,
         AbilityTag::Equip => 7,
         AbilityTag::Augment => 8,
+        AbilityTag::ClassLevel => 9,
+        AbilityTag::CumulativeUpkeep => 10,
+        AbilityTag::Echo => 11,
     }
 }
 
@@ -589,6 +593,7 @@ fn special_action_rank(value: SpecialAction) -> u8 {
         SpecialAction::EndContinuousEffect => 5,
         SpecialAction::Foretell => 6,
         SpecialAction::Suspend => 7,
+        SpecialAction::IgnoreStaticEffect => 8,
     }
 }
 
@@ -1000,6 +1005,39 @@ impl ManaPool {
             }
         }
         self.entries = merged;
+    }
+
+    /// Runs `pay` with every unit `withhold` selects set aside, then returns
+    /// those units with their own slots and pips. CR 107.4b: a generic-symbol
+    /// payment uses this to leave out mana that can't pay a generic symbol.
+    pub(crate) fn with_shapes_withheld<R>(
+        &mut self,
+        withhold: impl Fn(&ManaShape) -> bool,
+        pay: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !self.walk().any(|entry| withhold(&entry.shape)) {
+            return pay(self);
+        }
+        let (held, kept): (Vec<PoolEntry>, Vec<PoolEntry>) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|entry| withhold(&entry.shape));
+        self.entries = kept;
+        let result = pay(self);
+        for entry in held {
+            match self
+                .entries
+                .iter_mut()
+                .find(|kept| kept.shape == entry.shape)
+            {
+                Some(kept) => {
+                    for (slot, pip) in entry.slots {
+                        kept.insert(slot, pip);
+                    }
+                }
+                None => self.entries.push(entry),
+            }
+        }
+        result
     }
 
     /// Keeps only entries whose shape satisfies `keep`.

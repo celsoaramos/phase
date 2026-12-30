@@ -27,6 +27,7 @@ use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::proposed_event::ProposedEvent;
 use engine::types::replacements::ReplacementEvent;
+use engine::types::statics::StaticMode;
 use engine::types::zones::{EtbTapState, Zone};
 use engine::types::ObjectId;
 
@@ -209,11 +210,23 @@ fn nahiris_lithoforming_parses_lands_you_control_shape() {
         effects.iter().any(|e| matches!(e, Effect::Draw { .. })),
         "the per-land Draw clause must remain"
     );
+    // CR 305.2: "You may play X additional lands this turn" is the turn-scoped
+    // additional-land grant (repeated X times), not a card-play permission.
     assert!(
-        effects
+        effects.iter().any(|e| matches!(
+            e,
+            Effect::GenericEffect { static_abilities, .. }
+                if static_abilities
+                    .iter()
+                    .any(|s| s.mode == StaticMode::MayPlayAdditionalLand)
+        )),
+        "the play-additional-lands clause must remain"
+    );
+    assert!(
+        !effects
             .iter()
             .any(|e| matches!(e, Effect::CastFromZone { .. })),
-        "the play-additional-lands clause must remain"
+        "the extra land plays are not a card-play permission"
     );
 }
 

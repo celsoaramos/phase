@@ -46,6 +46,7 @@ const SYMBOL: WordClass = WordClass::NotAWord("mana symbol or mana-production id
 const NAME: WordClass = WordClass::NotAWord("card or token name (CR 612.2)");
 const COLOR: TextWordDomain = TextWordDomain::ColorWord;
 const LAND: TextWordDomain = TextWordDomain::BasicLandType;
+const CREATURE: TextWordDomain = TextWordDomain::CreatureType;
 const W: WordClass = WordClass::Word;
 
 /// The single authority for CR 612.2 "used in the correct way", so a color or basic-land-type string at a position not listed here is left unchanged.
@@ -120,6 +121,18 @@ pub const WORD_CARRIERS: &[WordCarrier] = &[
     carrier(Some("UnlessControlsSubtype"), "subtypes[]", LAND, W),
     carrier(Some("WithKeyword"), "Landwalk", LAND, W),
     carrier(Some("WithoutKeyword"), "Landwalk", LAND, W),
+    // ---- creature types ----
+    // CR 205.3m: the creature-type list is open, so the census below cannot
+    // classify these strings; the positions are the subtype carriers.
+    carrier(Some("AddSubtype"), "subtype", CREATURE, W),
+    carrier(Some("ChangeZone"), "subtypes[]", CREATURE, W),
+    carrier(None, "Subtype", CREATURE, W),
+    carrier(None, "subtype", CREATURE, W),
+    // CR 612.2a: a token's creature types are words even where they also
+    // name the token.
+    carrier(Some("Token"), "types[]", CREATURE, W),
+    carrier(Some("Typed"), "Subtype", CREATURE, W),
+    carrier(Some("UnlessControlsSubtype"), "subtypes[]", CREATURE, W),
 ];
 
 /// Classification of the string at `(tag, key)` for words of `domain`, if listed.

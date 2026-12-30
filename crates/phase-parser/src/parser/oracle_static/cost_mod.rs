@@ -5,8 +5,11 @@ use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
 use crate::parser::oracle_nom::error::oracle_err;
-use crate::types::ability::CastTimingPermission;
+use crate::types::ability::{CastTimingPermission, PlayerScope};
+use crate::types::event_kinds::PlayerActionKind;
+use crate::types::game_state_kinds::CastingVariant;
 use crate::types::mana::{ManaCost, ManaCostShard};
+use nom::combinator::{success, verify};
 
 /// CR 602.1: Parse the leading keyword of a "<Keyword> abilities of …" class-wide
 /// activation cost-modification static, returning the canonical keyword string that
@@ -56,15 +59,22 @@ pub(crate) fn parse_taggable_ability_tag(input: &str) -> OracleResult<'_, Abilit
 /// The reduction targets generic mana only (CR 118.7a).
 pub(crate) fn parse_action_cost_reduction(text: &str, lower: &str) -> Option<StaticDefinition> {
     let trimmed = lower.trim().trim_end_matches('.').trim_end();
-    let parsed: OracleResult<'_, (SpecialAction, CostModifyMode, u32)> = (|| {
-        let (i, action) = alt((
+    let parsed: OracleResult<'_, (SpecialAction, bool, CostModifyMode, u32)> = (|| {
+        let (i, (action, first_each_turn)) = alt((
             value(
-                SpecialAction::Plot,
+                (SpecialAction::Plot, false),
                 tag::<_, _, OracleError<'_>>("plotting cards from your hand"),
             ),
             value(
-                SpecialAction::UnlockDoor,
+                (SpecialAction::UnlockDoor, false),
                 tag::<_, _, OracleError<'_>>("unlock costs you pay"),
+            ),
+            // CR 116.2h + CR 702.143a: "the first card you foretell each turn"
+            // (Ranar the Ever-Watchful) — the first foretell special action
+            // the controller takes this turn.
+            value(
+                (SpecialAction::Foretell, true),
+                tag::<_, _, OracleError<'_>>("the first card you foretell each turn"),
             ),
         ))
         .parse(trimmed)?;
@@ -75,36 +85,67 @@ pub(crate) fn parse_action_cost_reduction(text: &str, lower: &str) -> Option<Sta
             tag::<_, _, OracleError<'_>>(" cost "),
         ))
         .parse(i)?;
-        let (i, amount) = nom::sequence::delimited(
-            tag::<_, _, OracleError<'_>>("{"),
-            nom_primitives::parse_number,
-            tag::<_, _, OracleError<'_>>("}"),
-        )
-        .parse(i)?;
-        let (i, _) = tag::<_, _, OracleError<'_>>(" ").parse(i)?;
-        let (i, mode) = alt((
-            value(CostModifyMode::Reduce, tag::<_, _, OracleError<'_>>("less")),
-            value(CostModifyMode::Raise, tag::<_, _, OracleError<'_>>("more")),
+        let (i, (mode, amount)) = alt((
+            // CR 702.143a: "costs {0} to foretell" makes the special action's
+            // fixed {2} payment free — a reduction by that whole {2}.
+            value(
+                (CostModifyMode::Reduce, FORETELL_SPECIAL_ACTION_COST),
+                (
+                    tag::<_, _, OracleError<'_>>("{0} to "),
+                    verify(tag("foretell"), |_: &str| action == SpecialAction::Foretell),
+                ),
+            ),
+            |i| {
+                let (i, amount) = nom::sequence::delimited(
+                    tag::<_, _, OracleError<'_>>("{"),
+                    nom_primitives::parse_number,
+                    tag::<_, _, OracleError<'_>>("}"),
+                )
+                .parse(i)?;
+                let (i, _) = tag::<_, _, OracleError<'_>>(" ").parse(i)?;
+                let (i, mode) = alt((
+                    value(CostModifyMode::Reduce, tag::<_, _, OracleError<'_>>("less")),
+                    value(CostModifyMode::Raise, tag::<_, _, OracleError<'_>>("more")),
+                ))
+                .parse(i)?;
+                Ok((i, (mode, amount)))
+            },
         ))
         .parse(i)?;
-        Ok((i, (action, mode, amount)))
+        Ok((i, (action, first_each_turn, mode, amount)))
     })();
-    let (rest, (action, mode, amount)) = parsed.ok()?;
+    let (rest, (action, first_each_turn, mode, amount)) = parsed.ok()?;
     // The line must be fully consumed (modulo trailing whitespace) so a longer
     // unrelated cost clause is never silently truncated into a special-action
     // reduction.
     if !rest.trim().is_empty() {
         return None;
     }
-    Some(
-        StaticDefinition::new(StaticMode::ReduceActionCost {
-            action,
-            mode,
-            amount,
-        })
-        .description(text.to_string()),
-    )
+    let mut def = StaticDefinition::new(StaticMode::ReduceActionCost {
+        action,
+        mode,
+        amount,
+    })
+    .description(text.to_string());
+    if first_each_turn {
+        // CR 116.2h + CR 702.143a: only while the controller has foretold no
+        // card yet this turn.
+        def.condition = Some(StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::PlayerActionsThisTurn {
+                    player: PlayerScope::Controller,
+                    action: PlayerActionKind::Foretell,
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        });
+    }
+    Some(def)
 }
+
+/// CR 116.2h + CR 702.143a: the fixed {2} a player pays to foretell a card.
+const FORETELL_SPECIAL_ACTION_COST: u32 = 2;
 
 /// CR 601.2f + CR 602.1 + CR 606.1 + CR 115.9b + CR 118.7: the parsed head of an
 /// activated-ability cost-modifier line, as produced by
@@ -278,40 +319,71 @@ pub(crate) fn parse_activated_cost_reduction_minimum_mana(lower: &str) -> Option
     .map(|(_, minimum)| minimum)
 }
 
+/// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: "<subject> can't pay life
+/// [or sacrifice <filter>] to cast spells or [to] activate abilities [that
+/// aren't mana abilities]" — Yasharn's and Angel of Jubilation's class, and
+/// Karn's Sylex's life lock. CR 605.1a: the "that aren't mana abilities" tail
+/// leaves mana abilities' costs payable.
 pub(crate) fn parse_cost_payment_prohibition_statics(
     tp: &TextPair<'_>,
     text: &str,
 ) -> Option<Vec<StaticDefinition>> {
     let (who, predicate) = strip_casting_prohibition_subject(tp.lower)?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>("can't pay life or sacrifice ")
-        .parse(predicate)
-        .ok()?;
-    let (after_suffix, filter_text) = terminated(
-        take_until::<_, _, OracleError<'_>>(" to cast spells or activate abilities"),
-        tag::<_, _, OracleError<'_>>(" to cast spells or activate abilities"),
+    let (_, (sacrifice_text, exemption)) = preceded(
+        tag::<_, _, OracleError<'_>>("can't pay life"),
+        (
+            opt(preceded(
+                tag(" or sacrifice "),
+                take_until(" to cast spells or "),
+            )),
+            terminated(
+                preceded(
+                    (
+                        tag(" to cast spells or "),
+                        opt(tag("to ")),
+                        tag("activate abilities"),
+                    ),
+                    alt((
+                        value(
+                            ActivationExemption::ManaAbilities,
+                            tag(" that aren't mana abilities"),
+                        ),
+                        success(ActivationExemption::None),
+                    )),
+                ),
+                (opt(tag(".")), eof),
+            ),
+        ),
     )
-    .parse(rest)
+    .parse(predicate)
     .ok()?;
-    let (_, _) = (opt(tag::<_, _, OracleError<'_>>(".")), eof)
-        .parse(after_suffix)
-        .ok()?;
-    let (filter, filter_remainder) = parse_type_phrase_folding(filter_text.trim());
-    if !filter_remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
-        return None;
-    }
 
-    Some(vec![
-        StaticDefinition::new(StaticMode::CantPayCost {
-            who: who.clone(),
-            cost: CostPaymentProhibition::PayLife,
-        })
-        .description(text.to_string()),
-        StaticDefinition::new(StaticMode::CantPayCost {
-            who,
-            cost: CostPaymentProhibition::Sacrifice { filter },
-        })
-        .description(text.to_string()),
-    ])
+    let mut defs = vec![StaticDefinition::new(StaticMode::CantPayCost {
+        who: who.clone(),
+        cost: CostPaymentProhibition::PayLife,
+        exemption,
+    })
+    .description(text.to_string())];
+    if let Some(filter_text) = sacrifice_text {
+        // CR 605.1a: the mana-ability exemption is honored by the pay-life
+        // check only; a sacrifice lock with that tail stays a gap.
+        if exemption != ActivationExemption::None {
+            return None;
+        }
+        let (filter, filter_remainder) = parse_type_phrase_folding(filter_text.trim());
+        if !filter_remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+            return None;
+        }
+        defs.push(
+            StaticDefinition::new(StaticMode::CantPayCost {
+                who,
+                cost: CostPaymentProhibition::Sacrifice { filter },
+                exemption,
+            })
+            .description(text.to_string()),
+        );
+    }
+    Some(defs)
 }
 
 /// CR 701.21a + CR 101.2: Parse the player-scoped sacrifice prohibition
@@ -461,7 +533,14 @@ fn parse_cast_spells_alternative_cost(text: &str) -> Option<StaticDefinition> {
         .parse(remainder_lower.as_str())
         .is_ok();
 
-    let base_filter = parse_type_phrase_folding(filter_original).0;
+    // CR 118.9 + CR 601.2a: the subject must read whole as a spell filter. A
+    // zone or self-reference ("this card from your graveyard": Glimpse the
+    // Cosmos) is a cast permission's anchor, which the graveyard permission
+    // grammar owns, not a filter over the spells its controller casts.
+    let (base_filter, filter_rest) = parse_type_phrase_folding(filter_original);
+    if !filter_rest.trim().is_empty() {
+        return None;
+    }
     let affected = apply_spell_keyword_subject_constraints(base_filter, None, None, Vec::new());
 
     let cost = parse_oracle_cost(cost_slice);
@@ -1074,4 +1153,146 @@ pub(crate) fn parse_cast_by_paying_life_alt_cost(text: &str) -> Option<StaticDef
     }
 
     Some(def)
+}
+
+/// CR 118.9 + CR 601.2b: an alternative cost named by its keyword whose payment
+/// commits the cast to one `CastingVariant` ("blitz costs", "flashback costs").
+/// Only keywords whose cast is a single unit variant appear here.
+fn parse_alternative_cost_casting_variant(input: &str) -> OracleResult<'_, CastingVariant> {
+    alt((
+        value(CastingVariant::Blitz, tag("blitz")),
+        value(CastingVariant::Dash, tag("dash")),
+        value(CastingVariant::Evoke, tag("evoke")),
+        value(CastingVariant::Emerge, tag("emerge")),
+        value(CastingVariant::Escape, tag("escape")),
+        value(CastingVariant::Flashback, tag("flashback")),
+        value(CastingVariant::Harmonize, tag("harmonize")),
+        value(CastingVariant::Spectacle, tag("spectacle")),
+        value(CastingVariant::Warp, tag("warp")),
+    ))
+    .parse(input)
+}
+
+/// CR 601.2f + CR 118.9: "<alternative cost keyword> costs you pay cost {N}
+/// less/more [for each <quantity>]" (Henzie "Toolbox" Torre: "Blitz costs you
+/// pay cost {1} less for each time you've cast your commander from the command
+/// zone this game"). The cost a player pays is the cost of a spell they cast,
+/// so this is a `ModifyCost` over every spell its controller casts, applying
+/// only while that cast pays the named alternative cost
+/// (`StaticCondition::CastingAsVariant`).
+#[inline(never)]
+pub(crate) fn parse_alternative_cost_keyword_modification(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let (rest, (variant, _, amount, mode)) = (
+        parse_alternative_cost_casting_variant,
+        tag::<_, _, OracleError<'_>>(" costs you pay cost "),
+        nom_primitives::parse_mana_cost,
+        alt((
+            value(CostModifyMode::Reduce, tag(" less")),
+            value(CostModifyMode::Raise, tag(" more")),
+        )),
+    )
+        .parse(lower.trim())
+        .ok()?;
+    let (rest, per) = opt(preceded(
+        tag::<_, _, OracleError<'_>>(" for each "),
+        take_until("."),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (_, _) = (opt(tag::<_, _, OracleError<'_>>(".")), eof)
+        .parse(rest)
+        .ok()?;
+    let dynamic_count = match per {
+        None => None,
+        Some(clause) => Some(crate::parser::oracle_quantity::parse_for_each_clause(
+            clause,
+        )?),
+    };
+    Some(
+        StaticDefinition::new(StaticMode::ModifyCost {
+            mode,
+            amount,
+            spell_filter: None,
+            dynamic_count,
+            reach: CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
+        })
+        // CR 601.2f: "costs you pay" — spells the source's controller casts.
+        .affected(TargetFilter::Typed(
+            TypedFilter::card().controller(ControllerRef::You),
+        ))
+        .condition(StaticCondition::CastingAsVariant { variant })
+        .description(text.to_string()),
+    )
+}
+
+/// CR 601.2f + CR 903.3d: "<commander subject> cost(s) {N} less/more to cast
+/// [for each <quantity>]" (Myth Unbound: "Your commander costs {1} less to cast
+/// for each time it's been cast from the command zone this game"). The subject
+/// is the shared commander-subject grammar and becomes the modifier's spell
+/// filter. In this sentence "it" is the subject — the spell whose cost is being
+/// determined — so a per-spell count read off the triggering spell is rebound
+/// to [`CastManaObjectScope::CastingSpell`].
+#[inline(never)]
+pub(crate) fn parse_commander_cost_modification(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let (spell_filter, rest) = super::shared::parse_commander_subject_filter_prefix(lower.trim())?;
+    let (rest, (_, amount, mode)) = (
+        alt((
+            tag::<_, _, OracleError<'_>>(" costs "),
+            tag::<_, _, OracleError<'_>>(" cost "),
+        )),
+        nom_primitives::parse_mana_cost,
+        alt((
+            value(CostModifyMode::Reduce, tag(" less to cast")),
+            value(CostModifyMode::Raise, tag(" more to cast")),
+        )),
+    )
+        .parse(rest)
+        .ok()?;
+    let (rest, per) = opt(preceded(
+        tag::<_, _, OracleError<'_>>(" for each "),
+        take_until("."),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (_, _) = (opt(tag::<_, _, OracleError<'_>>(".")), eof)
+        .parse(rest)
+        .ok()?;
+    let dynamic_count = match per {
+        None => None,
+        Some(clause) => Some(
+            match crate::parser::oracle_quantity::parse_for_each_clause(clause)? {
+                QuantityRef::CommanderCastFromCommandZoneCount {
+                    commander: Some(crate::types::ability::CastManaObjectScope::TriggeringSpell),
+                    player,
+                } => QuantityRef::CommanderCastFromCommandZoneCount {
+                    commander: Some(crate::types::ability::CastManaObjectScope::CastingSpell),
+                    player,
+                },
+                other => other,
+            },
+        ),
+    };
+    Some(
+        StaticDefinition::new(StaticMode::ModifyCost {
+            mode,
+            amount,
+            spell_filter: Some(spell_filter),
+            dynamic_count,
+            reach: CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
+        })
+        // CR 903.3d: "your commander" is a commander its owner — the source's
+        // controller — casts.
+        .affected(TargetFilter::Typed(
+            TypedFilter::card().controller(ControllerRef::You),
+        ))
+        .description(text.to_string()),
+    )
 }

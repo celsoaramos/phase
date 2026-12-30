@@ -352,9 +352,11 @@ fn a_stated_duration_does_not_leak_into_the_next_clause() {
         &[],
     );
     assert!(
-        has_unrepresentable_cast_cap_gap(&leaked),
-        "CR 608.2g: the cast clause states no duration of its own, so it must keep \
-         its refusal — the duration printed on the FIRST clause is not its"
+        serde_json::to_string(&leaked)
+            .expect("a parsed ability tree serializes")
+            .contains("\"driver\":\"DuringResolution\""),
+        "CR 608.2g: the cast clause states no duration of its own, so it is the \
+         resolution-time pick — the duration printed on the FIRST clause is not its"
     );
     assert!(
         !has_single_use_grant(&leaked),

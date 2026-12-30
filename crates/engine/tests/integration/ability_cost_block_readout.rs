@@ -635,6 +635,7 @@ fn prohibitions_take_precedence_over_the_payability_read_out() {
                     activity: ProhibitedActivity::ActivateAbilities {
                         exemption: ActivationExemption::None,
                         only_tag: None,
+                        kind: None,
                     },
                 });
         }

@@ -634,6 +634,7 @@ mod tests {
         let cast_copy = AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::CastCopyOfCard {
+                obligation: crate::types::ability::CopyCastObligation::May,
                 target: TargetFilter::TrackedSet {
                     id: crate::types::identifiers::TrackedSetId(0),
                 },

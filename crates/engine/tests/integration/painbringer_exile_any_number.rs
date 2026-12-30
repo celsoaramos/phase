@@ -59,6 +59,7 @@ fn painbringer_parses_to_tap_plus_bare_any_number_exile() {
                         count,
                         zone: Some(Zone::Graveyard),
                         filter: None,
+                        ..
                     } if *count == engine::types::ability::EXILE_COST_ANY_NUMBER
                 )),
                 "bare any-number exile leg survives, got {costs:?}"
@@ -226,11 +227,13 @@ fn mixed_fixed_and_any_number_exile_legs_route_independently() {
                 count: 2,
                 zone: Some(Zone::Hand),
                 filter: None,
+                constraint: None,
             },
             AbilityCost::Exile {
                 count: engine::types::ability::EXILE_COST_ANY_NUMBER,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             },
         ],
     });
@@ -344,11 +347,13 @@ fn mixed_same_zone_exile_legs_refuse_activation_fail_closed() {
                 count: 2,
                 zone: Some(Zone::Hand),
                 filter: None,
+                constraint: None,
             },
             AbilityCost::Exile {
                 count: engine::types::ability::EXILE_COST_ANY_NUMBER,
                 zone: Some(Zone::Hand),
                 filter: None,
+                constraint: None,
             },
         ],
     });

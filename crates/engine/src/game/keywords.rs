@@ -121,10 +121,13 @@ pub(crate) fn enchant_restrictions(
 
 /// Whether generic keyword removal strips this candidate.
 /// CR 702.11d + CR 702.11e: losing hexproof removes all qualified hexproof
-/// abilities. Other removal operands keep their existing same-variant scope.
+/// abilities. CR 702.22b: losing banding removes every "bands with other"
+/// ability as well. Other removal operands keep their existing same-variant
+/// scope.
 pub(crate) fn keyword_matches_removal(candidate: &Keyword, removed: &Keyword) -> bool {
     std::mem::discriminant(candidate) == std::mem::discriminant(removed)
         || (removed == &Keyword::Hexproof && candidate.kind() == KeywordKind::Hexproof)
+        || (removed == &Keyword::Banding && matches!(candidate, Keyword::BandsWithOther(_)))
 }
 
 /// CR 603.10 + CR 608.2i + CR 400.7: what a filter door holds when it asks
@@ -800,9 +803,9 @@ pub fn resolve_self_cost_graveyard_activated_keyword(
     keyword: &Keyword,
 ) -> Keyword {
     match keyword {
-        Keyword::Unearth(cost) => {
-            Keyword::Unearth(resolve_keyword_mana_cost(state, object_id, cost))
-        }
+        Keyword::Unearth(AbilityCost::Mana { cost }) => Keyword::Unearth(AbilityCost::Mana {
+            cost: resolve_keyword_mana_cost(state, object_id, cost),
+        }),
         Keyword::Encore(cost) => Keyword::Encore(resolve_keyword_mana_cost(state, object_id, cost)),
         Keyword::Scavenge(cost) => {
             Keyword::Scavenge(resolve_keyword_mana_cost(state, object_id, cost))
@@ -856,8 +859,10 @@ pub(crate) fn resolve_self_cost_spell_keyword(
         Keyword::Dash(cost) => Keyword::Dash(resolve_keyword_mana_cost(state, object_id, cost)),
         Keyword::Prowl(cost) => Keyword::Prowl(resolve_keyword_mana_cost(state, object_id, cost)),
         Keyword::Surge(cost) => Keyword::Surge(resolve_keyword_mana_cost(state, object_id, cost)),
-        Keyword::Freerunning(cost) => {
-            Keyword::Freerunning(resolve_keyword_mana_cost(state, object_id, cost))
+        Keyword::Freerunning(AbilityCost::Mana { cost }) => {
+            Keyword::Freerunning(AbilityCost::Mana {
+                cost: resolve_keyword_mana_cost(state, object_id, cost),
+            })
         }
         Keyword::Evoke(EvokeCost::Mana(cost)) => Keyword::Evoke(EvokeCost::Mana(
             resolve_keyword_mana_cost(state, object_id, cost),
@@ -865,9 +870,9 @@ pub(crate) fn resolve_self_cost_spell_keyword(
         Keyword::Bestow(BestowCost::Mana(cost)) => Keyword::Bestow(BestowCost::Mana(
             resolve_keyword_mana_cost(state, object_id, cost),
         )),
-        Keyword::Madness(cost) => {
-            Keyword::Madness(resolve_keyword_mana_cost(state, object_id, cost))
-        }
+        Keyword::Madness(AbilityCost::Mana { cost }) => Keyword::Madness(AbilityCost::Mana {
+            cost: resolve_keyword_mana_cost(state, object_id, cost),
+        }),
         Keyword::Miracle(cost) => {
             Keyword::Miracle(resolve_keyword_mana_cost(state, object_id, cost))
         }
@@ -1059,6 +1064,17 @@ pub enum ProtectionSourceRef<'a> {
 }
 
 impl ProtectionSourceRef<'_> {
+    /// CR 122.1 + CR 608.2h: the source's counters, live or last known.
+    pub(crate) fn counters(
+        &self,
+    ) -> Option<&std::collections::HashMap<crate::types::counter::CounterType, u32>> {
+        match self {
+            Self::Live(object) => Some(&object.counters),
+            Self::Lki(lki) => Some(&lki.counters),
+            Self::NameOnly => None,
+        }
+    }
+
     pub(crate) fn core_types(&self) -> &[crate::types::card_type::CoreType] {
         match self {
             Self::Live(object) => &object.card_types.core_types,
@@ -1086,6 +1102,20 @@ impl ProtectionSourceRef<'_> {
             Self::Live(object) => object.with_effective_colors(read),
             Self::Lki(lki) => read(&lki.colors),
             Self::NameOnly => read(&[]),
+        }
+    }
+
+    /// CR 400.1 + CR 112.1: the zone a live source is in. A last-known or
+    /// name-only source has left its zone, so it is in none the check can name
+    /// (in particular it is no longer a spell).
+    pub(crate) fn zone(&self) -> Option<crate::types::zones::Zone> {
+        match self {
+            // CR 601.2a: an announced spell is on the stack while its targets
+            // are chosen, even though the engine keeps the stored zone for
+            // payment (the same read `with_colors` makes).
+            Self::Live(object) if object.spell_announcement.is_some() => Some(Zone::Stack),
+            Self::Live(object) => Some(object.zone),
+            Self::Lki(_) | Self::NameOnly => None,
         }
     }
 
@@ -1439,7 +1469,7 @@ pub(crate) fn matching_protection_quality_with_controller<'a>(
         // CR 702.16i: a set quality is expanded into concrete Color qualities by
         // resolve_granted_protection before any match; an unexpanded set (a printed
         // keyword, never produced by a card today) resolves to no quality.
-        ProtectionTarget::EachColor(_) => None,
+        ProtectionTarget::EachColor(_) | ProtectionTarget::EachManaValueAmong(_) => None,
         // CR 701.54b + CR 702.16a: the source holds the Ring-bearer designation
         // for some player. The designation lives in game state, not on the
         // object, and follows the Ring as it tempts players (CR 701.54a).
@@ -1534,6 +1564,10 @@ pub fn protection_color_set_members(
         // effect applies the grant (`effects::effect::snapshot_transient_modifications`).
         // A grant read without that resolution has no referent: no colors.
         ProtectionColorSet::ColorsOf(_) => Vec::new(),
+        // CR 702.16i: a recipient-relative set ("each of its colors") has no
+        // members without a recipient; the layer applier expands it per
+        // affected object (`layers::own_color_protection`).
+        ProtectionColorSet::OwnColors => Vec::new(),
     }
 }
 
@@ -1584,6 +1618,34 @@ pub fn resolve_granted_protection(
             .into_iter()
             .map(ProtectionTarget::Color)
             .collect(),
+        // CR 702.16a + CR 202.3 + CR 611.3a: one quality per mana value the
+        // population holds now, ascending.
+        ProtectionTarget::EachManaValueAmong(population) => {
+            mana_values_among(state, population, source_id, you)
+                .into_iter()
+                .map(mana_value_protection)
+                .collect()
+        }
+        // CR 702.16a + CR 607.2d: a quality that names the GRANTING source's
+        // choice ("creatures of the chosen type" — Riders of Gavony; "each mana
+        // value other than the chosen number" — Haktos the Unscarred) becomes
+        // concrete when the grant is applied; no choice, no protection.
+        ProtectionTarget::Filter(crate::types::ability::TargetFilter::Typed(typed))
+            if typed
+                .properties
+                .iter()
+                .any(is_grant_resolved_protection_prop) =>
+        {
+            state
+                .objects
+                .get(&source_id)
+                .and_then(|source| resolve_grant_relative_protection(typed, source))
+                .map(|typed| {
+                    ProtectionTarget::Filter(crate::types::ability::TargetFilter::Typed(typed))
+                })
+                .into_iter()
+                .collect()
+        }
         // "The chosen player" and "the chosen card name" stay unresolved: they
         // are read off the protected permanent's own persisted choice, not the
         // granting source.
@@ -1598,6 +1660,111 @@ pub fn resolve_granted_protection(
         | ProtectionTarget::FromPlayer(_)
         | ProtectionTarget::RingBearers => vec![quality.clone()],
     }
+}
+
+/// CR 202.3 + CR 109.5: the distinct mana values among the battlefield permanents that
+/// match `population`, read for the granting `source_id` whose "you" is `you`.
+fn mana_values_among(
+    state: &GameState,
+    population: &crate::types::ability::TargetFilter,
+    source_id: ObjectId,
+    you: PlayerId,
+) -> std::collections::BTreeSet<u32> {
+    let ctx = crate::game::filter::FilterContext::from_source_with_controller(source_id, you);
+    state
+        .battlefield
+        .iter()
+        .filter(|&&id| crate::game::filter::matches_target_filter(state, id, population, &ctx))
+        .filter_map(|id| state.objects.get(id))
+        .map(|obj| obj.effective_mana_value())
+        .collect()
+}
+
+fn mana_value_protection(mana_value: u32) -> ProtectionTarget {
+    use crate::types::ability::{Comparator, FilterProp, QuantityExpr, TargetFilter, TypedFilter};
+    ProtectionTarget::Filter(TargetFilter::Typed(TypedFilter::default().properties(
+        vec![FilterProp::Cmc {
+            comparator: Comparator::EQ,
+            value: QuantityExpr::Fixed {
+                value: i32::try_from(mana_value).unwrap_or(i32::MAX),
+            },
+        }],
+    )))
+}
+
+/// CR 607.2d: a protection-filter part that reads the granting source's choice
+/// rather than the protection source's characteristics.
+fn is_grant_resolved_protection_prop(prop: &crate::types::ability::FilterProp) -> bool {
+    use crate::types::ability::{FilterProp, QuantityExpr, QuantityRef};
+    matches!(
+        prop,
+        FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenColor
+            | FilterProp::Cmc {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::ChosenNumber
+                },
+                ..
+            }
+            | FilterProp::ManaValueParity {
+                parity: crate::types::ability::ParitySource::SourceChosen,
+            }
+    )
+}
+
+/// CR 607.2d + CR 702.16a: substitute the granting `source`'s choices into a
+/// protection filter — the chosen creature type becomes a subtype, the last
+/// chosen color a color (the newest answer, as "the last chosen color" —
+/// Sanctuary Blade — says), the chosen number a fixed mana-value threshold.
+/// `None` when a needed choice is absent.
+fn resolve_grant_relative_protection(
+    typed: &crate::types::ability::TypedFilter,
+    source: &GameObject,
+) -> Option<crate::types::ability::TypedFilter> {
+    use crate::types::ability::{FilterProp, QuantityExpr, QuantityRef, TypeFilter};
+    let mut resolved = typed.clone();
+    resolved.properties.clear();
+    for prop in &typed.properties {
+        match prop {
+            FilterProp::IsChosenCreatureType => resolved.type_filters.push(TypeFilter::Subtype(
+                source.chosen_creature_type()?.to_string(),
+            )),
+            FilterProp::IsChosenColor => resolved.properties.push(FilterProp::HasColor {
+                color: source.current_chosen_color()?,
+            }),
+            FilterProp::Cmc {
+                comparator,
+                value:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ChosenNumber,
+                    },
+            } => resolved.properties.push(FilterProp::Cmc {
+                comparator: *comparator,
+                value: QuantityExpr::Fixed {
+                    value: i32::try_from(source.chosen_number()?).ok()?,
+                },
+            }),
+            // CR 607.2d + CR 202.3: the odd/even quality the source chose as it
+            // entered (Lavabrink Venturer).
+            FilterProp::ManaValueParity {
+                parity: crate::types::ability::ParitySource::SourceChosen,
+            } => resolved.properties.push(FilterProp::ManaValueParity {
+                parity: crate::types::ability::ParitySource::Fixed(
+                    source
+                        .chosen_attributes
+                        .iter()
+                        .find_map(|attribute| match attribute {
+                            crate::types::ability::ChosenAttribute::OddOrEven(parity) => {
+                                Some(*parity)
+                            }
+                            _ => None,
+                        })?,
+                ),
+            }),
+            other => resolved.properties.push(other.clone()),
+        }
+    }
+    Some(resolved)
 }
 
 pub fn source_matches_card_type(source: &GameObject, type_name: &str) -> bool {
@@ -1730,10 +1897,24 @@ fn protection_filter_matches(
     {
         return false;
     }
-    // Only `You` is source-intrinsic; the grader rejects every other
-    // controller axis. CR 108.4a: an uncontrolled card uses its owner.
-    if filter.controller.is_some() && source.controller() != Some(bearer.controller()) {
-        return false;
+    // Only `You` and `Opponent` pass the grader; both are read relative to
+    // the bearer (CR 102.3: `is_opponent` is team-aware). CR 108.4a: an
+    // uncontrolled card uses its owner.
+    match filter.controller {
+        None => {}
+        Some(crate::types::ability::ControllerRef::Opponent) => {
+            if !source
+                .controller()
+                .is_some_and(|controller| bearer.is_opponent(controller))
+            {
+                return false;
+            }
+        }
+        Some(_) => {
+            if source.controller() != Some(bearer.controller()) {
+                return false;
+            }
+        }
     }
     filter
         .type_filters
@@ -1902,6 +2083,31 @@ fn protection_prop_matches(
             .iter()
             .any(|inner| protection_prop_matches(inner, source)),
         FilterProp::Not { prop } => !protection_prop_matches(prop, source),
+        // CR 112.1 + CR 702.16a: "protection from [...] spells" — a spell is an
+        // object on the stack; a permanent or card elsewhere of that type is not.
+        FilterProp::InZone { zone } => source.zone() == Some(*zone),
+        // CR 202.3 + CR 702.16a: an odd/even mana value (Lavabrink Venturer,
+        // after the grant substitutes its chosen quality).
+        FilterProp::ManaValueParity {
+            parity: crate::types::ability::ParitySource::Fixed(parity),
+        } => source
+            .mana_value()
+            .is_some_and(|value| parity.matches(i64::from(value))),
+        // Fork (MagicFinder) — CR 702.16a + CR 122.1: Geyadrone Dihada's
+        // "permanents with corruption counters on them".
+        FilterProp::Counters {
+            counters,
+            comparator,
+            count: crate::types::ability::QuantityExpr::Fixed { value },
+        } => source.counters().is_some_and(|map| {
+            let held: u32 = match counters {
+                crate::types::counter::CounterMatch::Any => map.values().sum(),
+                crate::types::counter::CounterMatch::OfType(kind) => {
+                    map.get(kind).copied().unwrap_or(0)
+                }
+            };
+            comparator.evaluate(held as i32, *value)
+        }),
         FilterProp::IsAnyChosenCreatureType
         | FilterProp::PowerEqualsToughness
         | FilterProp::Cmc { .. }
@@ -1937,10 +2143,11 @@ fn protection_prop_matches(
         | FilterProp::Counters { .. }
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
-        | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { .. }
@@ -1950,12 +2157,18 @@ fn protection_prop_matches(
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::Unpaired
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
+        | FilterProp::TriggerBatchMember
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -1963,6 +2176,7 @@ fn protection_prop_matches(
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Prepared
         | FilterProp::ToughnessGTPower
@@ -1973,32 +2187,49 @@ fn protection_prop_matches(
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
+        | FilterProp::ActivatedThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
+        | FilterProp::CardsAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -3262,6 +3493,7 @@ mod tests {
             deck_copy_limit: None,
             deck_size_override: None,
             pregame_color_choice: None,
+            color_identity_exemption: None,
             metadata: Default::default(),
             rarities: Default::default(),
             attraction_lights: vec![],
@@ -3320,6 +3552,7 @@ mod tests {
                 count: n,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             };
             let compound = AbilityCost::Composite {
                 costs: vec![
@@ -4660,11 +4893,13 @@ mod tests {
     /// with no other observable effect.
     #[test]
     fn effective_gift_kind_reports_each_promised_kind() {
+        use crate::types::keywords::GiftTokenKind;
         for kind in [
             GiftKind::Card,
-            GiftKind::Treasure,
-            GiftKind::Food,
-            GiftKind::TappedFish,
+            GiftKind::Token(GiftTokenKind::Treasure),
+            GiftKind::Token(GiftTokenKind::Food),
+            GiftKind::Token(GiftTokenKind::TappedFish),
+            GiftKind::Token(GiftTokenKind::Octopus),
             GiftKind::ExtraTurn,
         ] {
             let mut state = GameState::new_two_player(1);
@@ -4959,9 +5194,15 @@ mod typed_protection_quality_tests {
             controller: Some(ControllerRef::Opponent),
             properties: vec![],
         });
+        // Fork (MagicFinder) — CR 102.3: the Opponent axis is read against the
+        // bearer (team-aware `is_opponent`), as Crypsis needs.
         assert!(
-            matches(&opponents, &bearer, ProtectionSourceRef::Live(&other)).is_none(),
-            "the Opponent axis is not team-aware here, so it is never read"
+            matches(&opponents, &bearer, ProtectionSourceRef::Live(&other)).is_some(),
+            "an opponent's creature matches the Opponent axis"
+        );
+        assert!(
+            matches(&opponents, &bearer, ProtectionSourceRef::Live(&own)).is_none(),
+            "the bearer's own creature does not"
         );
     }
 
@@ -4979,6 +5220,32 @@ mod typed_protection_quality_tests {
         );
     }
 
+    /// Fork (MagicFinder) — CR 702.16a + CR 122.1: Geyadrone Dihada's
+    /// "Protection from permanents with corruption counters on them" reads the
+    /// source's counters (live object here; the LKI snapshot holds them too).
+    #[test]
+    fn counter_quality_reads_the_source_counters() {
+        let bearer = object(1, OWNER, &[CoreType::Creature], &[]);
+        let mut source = object(2, OPPONENT, &[CoreType::Creature], &[]);
+        let protection = quality(TypedFilter {
+            type_filters: vec![TypeFilter::Permanent],
+            controller: None,
+            properties: vec![FilterProp::Counters {
+                counters: crate::types::counter::CounterMatch::OfType(
+                    crate::types::counter::CounterType::Generic("corruption".to_string()),
+                ),
+                comparator: Comparator::GE,
+                count: QuantityExpr::Fixed { value: 1 },
+            }],
+        });
+        assert!(matches(&protection, &bearer, ProtectionSourceRef::Live(&source)).is_none());
+        source.counters.insert(
+            crate::types::counter::CounterType::Generic("corruption".to_string()),
+            1,
+        );
+        assert!(matches(&protection, &bearer, ProtectionSourceRef::Live(&source)).is_some());
+    }
+
     /// CR 702.16a: a quality part the protection check cannot read from the source
     /// never matches (the coverage fence flags the same shapes).
     #[test]
@@ -4987,14 +5254,8 @@ mod typed_protection_quality_tests {
         let source = object(2, OPPONENT, &[CoreType::Creature], &["Goblin"]);
         // Safety-shape fixtures, not printed counter-protection claims. The
         // nearest printed intrinsic quality is Ronom Hulk's "Protection from snow".
-        // Counters are unsupported by this reader, even though LKI stores them.
-        let counters = FilterProp::Counters {
-            counters: crate::types::counter::CounterMatch::OfType(
-                crate::types::counter::CounterType::Plus1Plus1,
-            ),
-            comparator: Comparator::GE,
-            count: QuantityExpr::Fixed { value: 1 },
-        };
+        // Tapped status is board state, not a quality this reader holds.
+        let counters = FilterProp::Tapped;
         let snow = FilterProp::HasSupertype {
             value: Supertype::Snow,
         };

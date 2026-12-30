@@ -421,6 +421,7 @@ fn payment_moves_only_the_producers_object_not_an_inherited_target() {
         AbilityKind::Spell,
         Effect::Reveal {
             target: TargetFilter::SelfRef,
+            disclosure: Default::default(),
         },
     );
     reveal.sub_ability = Some(Box::new(wand_payment_then_move_then_guard()));
@@ -560,6 +561,7 @@ fn activate_priced_probe(producers: Vec<Effect>) -> PricedBoard {
 fn payment_priced_by_an_inherited_target_still_moves_only_the_produced_card() {
     let board = activate_priced_probe(vec![Effect::Reveal {
         target: TargetFilter::SelfRef,
+        disclosure: Default::default(),
     }]);
     let state = board.runner.state();
     assert_eq!(

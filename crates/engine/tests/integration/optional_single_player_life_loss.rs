@@ -149,6 +149,7 @@ fn prompt(waiting: &WaitingFor) -> Prompt<'_> {
         | OpponentGuess { .. }
         | SpellbookDraft { .. }
         | DamageSourceChoice { .. }
+        | ShieldPreventionSplit { .. }
         | ModeChoice { .. }
         | DiscardToHandSize { .. }
         | OptionalCostChoice { .. }
@@ -169,6 +170,7 @@ fn prompt(waiting: &WaitingFor) -> Prompt<'_> {
         | PairChoice { .. }
         | TributeChoice { .. }
         | MiracleReveal { .. }
+        | FirstDrawRevealChoice { .. }
         | OpponentMayChoice { .. }
         | LoopShortcut { .. }
         | RespondToShortcut { .. }
@@ -196,6 +198,7 @@ fn prompt(waiting: &WaitingFor) -> Prompt<'_> {
         | HarmonizeTapChoice { .. }
         | RevealUntilKeptChoice { .. }
         | RepeatDecision { .. }
+        | CoinFlipContinueChoice { .. }
         | TopOrBottomChoice { .. }
         | PopulateChoice { .. }
         | ClashChooseOpponent { .. }

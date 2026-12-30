@@ -1140,6 +1140,48 @@ fn pay_top_library_exile_cost(
                 .collect::<Vec<_>>()
         })
         .ok_or_else(|| EngineError::InvalidAction("Player not found".to_string()))?;
+    exile_cost_cards(state, top_cards, Zone::Library, source_id, events)
+}
+
+/// CR 118.3 + CR 118.12a: an unless cost "exile <objects> from <zone>" whose
+/// eligible set is forced — no choice remains for the payer ("the top creature
+/// card of your graveyard", Barrow Ghoul; CR 404.2: a graveyard's order is
+/// fixed). Fewer eligible cards than the count make the cost unpayable; a set
+/// larger than the count is a choice this deterministic path does not make, so
+/// it reports unpayable rather than picking for the payer.
+fn pay_forced_zone_exile_cost(
+    state: &mut GameState,
+    player: PlayerId,
+    count: u32,
+    zone: Zone,
+    filter: &TargetFilter,
+    source_id: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> Result<bool, EngineError> {
+    let ctx = crate::game::filter::FilterContext::from_source_with_controller(source_id, player);
+    let eligible: Vec<ObjectId> = state
+        .objects
+        .iter()
+        .filter(|(_, obj)| obj.zone == zone)
+        .map(|(id, _)| *id)
+        .filter(|id| crate::game::filter::matches_target_filter(state, *id, filter, &ctx))
+        .collect();
+    if count == 0 || eligible.len() != count as usize {
+        return Ok(false);
+    }
+    exile_cost_cards(state, eligible, zone, source_id, events)
+}
+
+/// CR 118.12a + CR 616.1: move each cost card from `from` to exile through the
+/// replacement pipeline. A replaced, prevented or choice-pausing move fails the
+/// payment, because a partial payment is not a payment (CR 118.3).
+fn exile_cost_cards(
+    state: &mut GameState,
+    cards: Vec<ObjectId>,
+    from: Zone,
+    source_id: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> Result<bool, EngineError> {
     // Phase B (PLAN §6.2): stash the FULL post-replacement `ProposedEvent`s,
     // not degraded `(object_id, to)` pairs. The pairs discarded the event's
     // `applied: HashSet<ReplacementId>` (CR 616.1: the set of replacements
@@ -1149,11 +1191,10 @@ fn pay_top_library_exile_cost(
     // through the third mint path (`approve_post_replacement`) — a consult-
     // skipping approved delivery. Re-proposing through `move_object` would
     // double-apply the Moved definitions already applied here.
-    let mut approved_changes = Vec::with_capacity(top_cards.len());
+    let mut approved_changes = Vec::with_capacity(cards.len());
 
-    for card_id in top_cards {
-        let proposed =
-            ProposedEvent::zone_change(card_id, Zone::Library, Zone::Exile, Some(source_id));
+    for card_id in cards {
+        let proposed = ProposedEvent::zone_change(card_id, from, Zone::Exile, Some(source_id));
         match replacement::replace_event(state, proposed, events) {
             ReplacementResult::Execute(event @ ProposedEvent::ZoneChange { .. }) => {
                 approved_changes.push(event);
@@ -1192,7 +1233,7 @@ fn pay_top_library_exile_cost(
             events,
         ) {
             crate::game::zone_pipeline::ZoneDeliveryResult::Done => {}
-            // The Library → Exile destination cannot surface a CR 614.1c
+            // The <zone> → Exile destination cannot surface a CR 614.1c
             // counter-replacement pause (no battlefield entry); the arm is
             // present for exhaustiveness. A redirect to the battlefield that
             // paused would have no continuation home in this synchronous cost
@@ -1201,7 +1242,7 @@ fn pay_top_library_exile_cost(
             // builds where a debug_assert is a no-op.
             crate::game::zone_pipeline::ZoneDeliveryResult::NeedsChoice(_) => {
                 return Err(EngineError::InvalidAction(
-                    "top-library exile cost delivery surfaced a replacement pause; \
+                    "exile cost delivery surfaced a replacement pause; \
                      no continuation exists in this cost path"
                         .to_string(),
                 ));
@@ -1441,8 +1482,13 @@ fn handle_player_scope_token_unless_payment(
     let pending_effect = Box::new(crate::types::game_state::PendingUnlessEffect::from(
         pending_effect,
     ));
-    let eligible =
-        eligible_unless_sacrifice_permanents(state, player, pending_effect.source_id, target);
+    let eligible = eligible_unless_sacrifice_permanents(
+        state,
+        player,
+        pending_effect.source_id,
+        Some(&pending_effect.ability),
+        target,
+    );
     if eligible.is_empty() {
         return finish_player_scope_token_unless_payment(state, player, false, events);
     }
@@ -1618,6 +1664,34 @@ pub(super) fn handle_unless_payment(
             )?;
             return Ok(action_result(events, waiting_for));
         }
+        // CR 702.24a + CR 118.3: an effect-as-cost acting on an object the
+        // payer chooses ("put a +1/+1 counter on a creature an opponent
+        // controls") — one choice per repetition, then the whole set is paid.
+        if let Some((effect, legs)) = chosen_object_effect_legs(&cost) {
+            let unless = crate::types::game_state::UnlessCostResume {
+                pending_effect: pending_effect.ability.clone(),
+                trigger_event: trigger_event.clone(),
+            };
+            if let Some(prompt) =
+                chosen_object_leg_prompt(state, player, effect, Vec::new(), legs, unless)?
+            {
+                state.waiting_for = prompt;
+                return Ok(action_result(events, state.waiting_for.clone()));
+            }
+            return finish_unless_payment(
+                state,
+                pay,
+                true,
+                poll_cost,
+                pending_effect,
+                trigger_event,
+                effect_description,
+                remaining,
+                affected_object,
+                post_action_event_start,
+                events,
+            );
+        }
         match cost {
             // CR 118.12: Pay the static mana component of the unless cost
             // through the single payment authority (cost-payment unification,
@@ -1791,7 +1865,7 @@ pub(super) fn handle_unless_payment(
                         state.waiting_for = *wf;
                         return Ok(action_result(events, state.waiting_for.clone()));
                     }
-                    UnlessSelectionPrep::ZeroDiscard => {}
+                    UnlessSelectionPrep::ZeroCount => {}
                     UnlessSelectionPrep::Unpayable => payment_failed = true,
                     UnlessSelectionPrep::RandomDiscard {
                         count,
@@ -1856,6 +1930,25 @@ pub(super) fn handle_unless_payment(
                     }
                 }
             }
+            // CR 118.12 + CR 702.21a + CR 701.59a: collect evidence as an
+            // unless cost (Axebane Ferox's ward) — the payer picks graveyard
+            // cards with enough total mana value; unpayable (CR 701.59b) when
+            // their graveyard can't reach it.
+            AbilityCost::CollectEvidence { amount } => {
+                match effects::collect_evidence::begin_unless_payment(
+                    state,
+                    player,
+                    amount,
+                    pending_effect.clone(),
+                    trigger_event.clone(),
+                ) {
+                    Some(wf) => {
+                        state.waiting_for = wf;
+                        return Ok(action_result(events, state.waiting_for.clone()));
+                    }
+                    None => payment_failed = true,
+                }
+            }
             // CR 118.12 + CR 701.21: Unless-sacrifice — collect eligible
             // permanents and surface the choice via `WardSacrificeChoice`.
             AbilityCost::Sacrifice(_) => {
@@ -1871,9 +1964,11 @@ pub(super) fn handle_unless_payment(
                         return Ok(action_result(events, state.waiting_for.clone()));
                     }
                     UnlessSelectionPrep::Unpayable => payment_failed = true,
-                    UnlessSelectionPrep::ZeroDiscard
-                    | UnlessSelectionPrep::RandomDiscard { .. } => {
-                        unreachable!("sacrifice preparation never yields a discard outcome")
+                    // CR 118.12a: a counted sacrifice whose count resolved to
+                    // zero is paid by sacrificing nothing.
+                    UnlessSelectionPrep::ZeroCount => {}
+                    UnlessSelectionPrep::RandomDiscard { .. } => {
+                        unreachable!("sacrifice preparation never yields a random discard")
                     }
                 }
             }
@@ -1886,11 +1981,33 @@ pub(super) fn handle_unless_payment(
                 count,
                 zone: Some(Zone::Library),
                 filter: None,
+                ..
             } => {
                 if !pay_top_library_exile_cost(
                     state,
                     player,
                     count,
+                    pending_effect.source_id,
+                    events,
+                )? {
+                    payment_failed = true;
+                }
+            }
+            // CR 118.12a + CR 404.2: a filtered exile from a graveyard whose
+            // eligible card is forced (Barrow Ghoul, Circling Vultures: "the top
+            // creature card of your graveyard").
+            AbilityCost::Exile {
+                count,
+                zone: Some(Zone::Graveyard),
+                filter: Some(ref filter),
+                ..
+            } => {
+                if !pay_forced_zone_exile_cost(
+                    state,
+                    player,
+                    count,
+                    Zone::Graveyard,
+                    filter,
                     pending_effect.source_id,
                     events,
                 )? {
@@ -2291,7 +2408,6 @@ pub(super) fn handle_unless_payment(
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::Exile { .. }
             | AbilityCost::ExileMaterials { .. }
-            | AbilityCost::CollectEvidence { .. }
             // CR 118.12: `ExileWithAggregate` has no unless-payment dialog; an
             // unpayable unless cost falls through to the effect (rules-correct).
             | AbilityCost::ExileWithAggregate { .. }
@@ -2321,6 +2437,34 @@ pub(super) fn handle_unless_payment(
                     damage_ability.sub_ability = None;
                     if let Err(e) =
                         effects::deal_damage::resolve(state, &damage_ability, events)
+                    {
+                        return Err(EngineError::InvalidAction(format!("{e:?}")));
+                    }
+                    if matches!(
+                        state.waiting_for,
+                        WaitingFor::ReplacementChoice { .. }
+                    ) {
+                        return Ok(action_result(events, state.waiting_for.clone()));
+                    }
+                }
+                // CR 118.12a + CR 406.2: "unless its controller exiles all cards
+                // from their graveyard" (Grip of Amnesia) — a mass move with no
+                // choice, performed by the payer. The payer is the move's
+                // controller, so the cost's `ControllerRef::You` reads the payer's
+                // own graveyard; an empty graveyard still pays (zero cards move).
+                Effect::ChangeZoneAll {
+                    destination,
+                    enters_under: None,
+                    ..
+                } if *destination != Zone::Battlefield => {
+                    let mut move_ability = pending_effect.as_ref().clone();
+                    move_ability.effect = *effect.clone();
+                    move_ability.controller = player;
+                    move_ability.set_unpinned_targets(Vec::new());
+                    move_ability.unless_pay = None;
+                    move_ability.sub_ability = None;
+                    if let Err(e) =
+                        effects::change_zone::resolve_all(state, &move_ability, events)
                     {
                         return Err(EngineError::InvalidAction(format!("{e:?}")));
                     }
@@ -2407,6 +2551,297 @@ pub(super) fn finish_unless_tap_payment(
     // Resumed from the payer's selection, like the unless-discard resumes below:
     // the answering action's own pipeline scans the tap events, so no payment
     // event range is handed over.
+    finish_successful_unless_payment(
+        state,
+        Box::new(crate::types::game_state::PendingUnlessEffect::from(
+            unless.pending_effect.clone(),
+        )),
+        &unless.trigger_event,
+        events,
+        None,
+    )
+}
+
+/// CR 702.24a + CR 118.3: the repeated chosen-object effect cost of an unless
+/// payment — the effect and how many separate choices the payment takes. A
+/// single leg is the cost itself; `expand_per_counter` repeats it as a
+/// `Composite` of identical legs, one per age counter.
+fn chosen_object_effect_legs(cost: &AbilityCost) -> Option<(&Effect, u32)> {
+    fn leg_effect(leg: &AbilityCost) -> Option<&Effect> {
+        match leg {
+            AbilityCost::EffectCost { effect } if leg.chosen_object_effect_filter().is_some() => {
+                Some(effect.as_ref())
+            }
+            _ => None,
+        }
+    }
+    let (effect, repetitions) = match cost {
+        AbilityCost::Composite { costs } => {
+            let (first, rest) = costs.split_first()?;
+            let effect = leg_effect(first)?;
+            rest.iter()
+                .all(|leg| leg == first)
+                .then(|| (effect, u32::try_from(costs.len()).unwrap_or(u32::MAX)))?
+        }
+        leaf => (leg_effect(leaf)?, 1),
+    };
+    Some((
+        effect,
+        repetitions.saturating_mul(chosen_objects_per_leg(effect)),
+    ))
+}
+
+/// CR 118.3 + CR 400.3: how many objects one leg of a chosen-object effect cost
+/// names — "put two cards from your graveyard on the bottom of your library"
+/// (Gurzigost) is two separate choices of one card each; every other leg acts on
+/// the single object chosen for it.
+fn chosen_objects_per_leg(effect: &Effect) -> u32 {
+    match effect {
+        Effect::PutAtLibraryPosition {
+            count: crate::types::ability::QuantityExpr::Fixed { value },
+            ..
+        } => u32::try_from(*value).unwrap_or(1).max(1),
+        _ => 1,
+    }
+}
+
+/// CR 118.3: one leg of a chosen-object effect cost, carried out by the payer
+/// on the object they chose. The object is described, not targeted (CR
+/// 115.10a), so it is handed to the effect as its only object.
+fn apply_chosen_object_effect(
+    state: &mut GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+    object: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EngineError> {
+    // CR 118.3: each leg acts on exactly the one object chosen for it, so a
+    // multi-card library placement moves only that card here.
+    let mut effect = effect.clone();
+    if let Effect::PutAtLibraryPosition { count, .. } = &mut effect {
+        *count = crate::types::ability::QuantityExpr::Fixed { value: 1 };
+    }
+    let leg = ResolvedAbility::new(effect, vec![TargetRef::Object(object)], source_id, payer);
+    effects::resolve_effect(state, &leg, events)
+        .map_err(|e| EngineError::InvalidAction(format!("{e:?}")))?;
+    // CR 613.1b: a control change takes effect through the layer system, so the
+    // board the next choice is judged on must see it.
+    crate::game::layers::flush_layers(state);
+    Ok(())
+}
+
+/// CR 118.3 + CR 115.10a: the battlefield objects the cost's description
+/// admits on `board`, read from the payer's side ("an opponent controls" is
+/// an opponent of the payer).
+fn chosen_object_effect_candidates_on(
+    board: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+) -> Vec<ObjectId> {
+    let cost = AbilityCost::EffectCost {
+        effect: Box::new(effect.clone()),
+    };
+    let (Some(filter), Some(zone)) = (
+        cost.chosen_object_effect_filter(),
+        cost.chosen_object_effect_zone(),
+    ) else {
+        return Vec::new();
+    };
+    let ctx = crate::game::filter::FilterContext::from_source_with_controller(source_id, payer);
+    crate::game::targeting::zone_object_ids(board, zone)
+        .into_iter()
+        .filter(|id| crate::game::filter::matches_target_filter(board, *id, filter, &ctx))
+        // CR 614.17b: an object the counters can't be put on offers no way to
+        // pay ("can't have counters put on it").
+        .filter(|id| match effect {
+            Effect::PutCounter {
+                counter_type,
+                count: crate::types::ability::QuantityExpr::Fixed { value },
+                ..
+            } => !costs::counter_placement_is_prohibited(
+                board,
+                payer,
+                *id,
+                counter_type.clone(),
+                u32::try_from(*value).unwrap_or(0),
+            ),
+            _ => true,
+        })
+        .collect()
+}
+
+/// CR 702.24a: the board as it would stand once the legs chosen so far are
+/// paid. Each later choice is made against it, so a choice an earlier leg made
+/// illegal ("a land you don't control" after gaining control of it) is never
+/// offered, while one it leaves legal ("a creature an opponent controls" that
+/// already got a counter) is offered again.
+fn board_after_chosen_legs(
+    state: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+    chosen: &[ObjectId],
+) -> Result<GameState, EngineError> {
+    let mut board = state.clone();
+    let mut scratch = Vec::new();
+    for &object in chosen {
+        apply_chosen_object_effect(&mut board, payer, source_id, effect, object, &mut scratch)?;
+    }
+    Ok(board)
+}
+
+/// CR 601.2h + CR 702.24a: whether `legs` more choices can all be made on
+/// `board`. A greedy walk suffices: every admitted shape either keeps its
+/// population (counters) or removes exactly the chosen object from it
+/// (control), so any choice leaves the same number of options for the rest.
+fn chosen_object_legs_payable(
+    board: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+    legs: u32,
+) -> bool {
+    let mut board = board.clone();
+    let mut scratch = Vec::new();
+    for _ in 0..legs {
+        let Some(&object) =
+            chosen_object_effect_candidates_on(&board, payer, source_id, effect).first()
+        else {
+            return false;
+        };
+        if apply_chosen_object_effect(&mut board, payer, source_id, effect, object, &mut scratch)
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// CR 614.17b + CR 118.3: whether a chosen-object effect cost can't be paid on
+/// the current board, so a player can't choose to pay it.
+pub(super) fn chosen_object_effect_cost_impossible(
+    state: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    cost: &AbilityCost,
+) -> bool {
+    chosen_object_effect_legs(cost).is_some_and(|(effect, legs)| {
+        !chosen_object_legs_payable(state, payer, source_id, effect, legs)
+    })
+}
+
+/// CR 702.24a + CR 601.2h: the objects the payer may choose for the next leg —
+/// those the description admits once the earlier choices are paid, and after
+/// which the remaining legs can still all be paid (partial payments aren't
+/// allowed, so a choice that strands a later leg is no choice at all).
+fn next_chosen_object_leg_options(
+    state: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+    chosen: &[ObjectId],
+    legs: u32,
+) -> Result<Vec<ObjectId>, EngineError> {
+    let board = board_after_chosen_legs(state, payer, source_id, effect, chosen)?;
+    let after = legs
+        .saturating_sub(u32::try_from(chosen.len()).unwrap_or(u32::MAX))
+        .saturating_sub(1);
+    let mut options = Vec::new();
+    for object in chosen_object_effect_candidates_on(&board, payer, source_id, effect) {
+        let mut next = board.clone();
+        let mut scratch = Vec::new();
+        if apply_chosen_object_effect(&mut next, payer, source_id, effect, object, &mut scratch)
+            .is_ok()
+            && chosen_object_legs_payable(&next, payer, source_id, effect, after)
+        {
+            options.push(object);
+        }
+    }
+    Ok(options)
+}
+
+/// CR 118.12 + CR 702.24a: the prompt for the next leg of a chosen-object
+/// effect cost, or `None` when no choice is left that lets the whole payment
+/// be made (the cost is unpayable).
+fn chosen_object_leg_prompt(
+    state: &GameState,
+    payer: PlayerId,
+    effect: &Effect,
+    chosen: Vec<ObjectId>,
+    legs: u32,
+    unless: crate::types::game_state::UnlessCostResume,
+) -> Result<Option<WaitingFor>, EngineError> {
+    let source_id = unless.pending_effect.source_id;
+    let options = next_chosen_object_leg_options(state, payer, source_id, effect, &chosen, legs)?;
+    if options.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(WaitingFor::PayCost {
+        player: payer,
+        kind: crate::types::game_state::PayCostKind::EffectOnChosen {
+            effect: Box::new(effect.clone()),
+            chosen,
+            legs,
+        },
+        choices: options,
+        count: 1,
+        min_count: 1,
+        resume: crate::types::game_state::CostResume::UnlessPayment {
+            unless: Box::new(unless),
+        },
+    }))
+}
+
+/// CR 702.24a + CR 118.3: the payer chose the object for one leg of a
+/// chosen-object effect cost. Until every leg has its object the next choice
+/// is asked; then the entire set of costs is paid at once and the guarded
+/// effect is skipped.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn continue_unless_effect_on_chosen(
+    state: &mut GameState,
+    payer: PlayerId,
+    effect: &Effect,
+    earlier: &[ObjectId],
+    legs: u32,
+    legal: &[ObjectId],
+    chosen: &[ObjectId],
+    unless: &crate::types::game_state::UnlessCostResume,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let [object] = chosen else {
+        return Err(EngineError::InvalidAction(
+            "Choose exactly one object for this cost".to_string(),
+        ));
+    };
+    if !legal.contains(object) {
+        return Err(EngineError::InvalidAction(
+            "That object can't be chosen for this cost".to_string(),
+        ));
+    }
+    let picked: Vec<ObjectId> = earlier.iter().copied().chain([*object]).collect();
+    if u32::try_from(picked.len()).unwrap_or(u32::MAX) < legs {
+        let Some(prompt) =
+            chosen_object_leg_prompt(state, payer, effect, picked, legs, unless.clone())?
+        else {
+            return Err(EngineError::InvalidAction(
+                "CR 601.2h: no choice is left that completes this payment".to_string(),
+            ));
+        };
+        state.waiting_for = prompt;
+        return Ok(state.waiting_for.clone());
+    }
+    // CR 702.24a: "either the entire set of costs is paid, or none of them is
+    // paid" — every choice is made, so every leg is paid now.
+    let source_id = unless.pending_effect.source_id;
+    for object in picked {
+        apply_chosen_object_effect(state, payer, source_id, effect, object, events)?;
+    }
+    if matches!(state.waiting_for, WaitingFor::PayCost { .. }) {
+        set_active_priority(state);
+    }
     finish_successful_unless_payment(
         state,
         Box::new(crate::types::game_state::PendingUnlessEffect::from(
@@ -3017,6 +3452,7 @@ pub(crate) fn finish_successful_unless_payment(
     let mut report = pending_effect.terminal_report.take();
     state.cost_payment_failed_flag = false;
     clear_echo_due_for_echo_payment(state, &pending_effect);
+    note_paid_upkeep_cost(&pending_effect, events);
     // Consume this prompt before the child starts: an unchanged old prompt is
     // not a pause, while a new inner unless payment must retain its authority.
     if matches!(
@@ -3223,6 +3659,7 @@ pub(crate) fn payment_outcome_condition(condition: &AbilityCondition) -> bool {
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::SourceEnteredThisTurn
         | AbilityCondition::CastVariantPaid { .. }
         | AbilityCondition::CastVariantPaidInstead { .. }
@@ -3242,6 +3679,7 @@ pub(crate) fn payment_outcome_condition(condition: &AbilityCondition) -> bool {
         | AbilityCondition::TargetMatchesFilter { .. }
         | AbilityCondition::HasObjectTarget
         | AbilityCondition::NoPlayerChosen
+        | AbilityCondition::TargetPlayerIsController
         | AbilityCondition::TriggeringSpellTargetsFilter { .. }
         | AbilityCondition::SourceMatchesFilter { .. }
         | AbilityCondition::PostReplacementDamageSourceMatchesFilter { .. }
@@ -3262,10 +3700,34 @@ pub(crate) fn payment_outcome_condition(condition: &AbilityCondition) -> bool {
         | AbilityCondition::DayNightIsNeither
         | AbilityCondition::DayNightIs { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::SourceLacksKeyword { .. }
         | AbilityCondition::ScopedPlayerMatches { .. }
         | AbilityCondition::ChosenLabelIs { .. } => false,
     }
+}
+
+/// CR 702.24a + CR 702.30a: when the paid instruction is a keyword's upkeep
+/// cost (its resolution context carries the keyword's tag), report the payment:
+/// "Whenever you pay ~'s cumulative upkeep" / "When ~'s echo cost is paid".
+/// Every successful unless payment settles here exactly once, so the event is
+/// emitted once per paid upkeep cost.
+fn note_paid_upkeep_cost(
+    pending_effect: &crate::types::ability::ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) {
+    let Some(keyword) = pending_effect
+        .context
+        .ability_tag
+        .and_then(crate::types::triggers::UpkeepCostKeyword::from_ability_tag)
+    else {
+        return;
+    };
+    events.push(GameEvent::UpkeepCostPaid {
+        player: pending_effect.controller,
+        source_id: pending_effect.source_id,
+        keyword,
+    });
 }
 
 fn clear_echo_due_for_echo_payment(
@@ -4038,8 +4500,9 @@ pub(super) fn resume_chosen_discard_unless_payment(
 pub(crate) enum UnlessSelectionPrep {
     /// The payer chooses the objects through this prompt.
     Prompt(Box<WaitingFor>),
-    /// The count resolved to zero, so the cost is paid with nothing to discard.
-    ZeroDiscard,
+    /// The count resolved to zero, so the cost is paid with no object chosen
+    /// (nothing discarded or sacrificed).
+    ZeroCount,
     /// CR 701.9b: the game picks the cards; the payer makes no choice.
     RandomDiscard { count: u32, eligible: Vec<ObjectId> },
     /// CR 118.3: the payer can't pay the full cost.
@@ -4218,11 +4681,64 @@ fn finish_unless_blight(
     Ok(action_result(events, waiting_for))
 }
 
+/// CR 118.12a + CR 701.21a: an unless cost of sacrificing exactly `count`
+/// permanents matching `target`. Partial payment isn't allowed (CR 118.3), so
+/// a payer with fewer eligible permanents can't pay.
+fn prepare_exact_unless_sacrifice(
+    state: &GameState,
+    player: PlayerId,
+    target: &crate::types::ability::TargetFilter,
+    count: u32,
+    pending_effect: &crate::types::game_state::PendingUnlessEffect,
+    trigger_event: Option<&GameEvent>,
+) -> UnlessSelectionPrep {
+    let eligible = eligible_unless_sacrifice_permanents(
+        state,
+        player,
+        pending_effect.source_id,
+        Some(&pending_effect.ability),
+        target,
+    );
+    if eligible.len() < count as usize {
+        UnlessSelectionPrep::Unpayable
+    } else {
+        UnlessSelectionPrep::Prompt(Box::new(WaitingFor::WardSacrificeChoice {
+            player,
+            permanents: eligible,
+            pending_effect: Box::new(pending_effect.clone()),
+            remaining: count,
+            min_total_power: None,
+            trigger_event: trigger_event.cloned(),
+        }))
+    }
+}
+
 /// CR 118.12a + CR 701.9 + CR 701.21: Single typed preparation authority for
 /// selection-based unless payments (discard and sacrifice, including fixed
 /// counts and aggregate constraints). Used by both the immediate unless-payment
 /// handler and the APNAP scoped-unless poll.
+///
+/// CR 603.2 + CR 608.2h: a count read from the triggering event ("unless they
+/// sacrifice that many permanents") reads the event that triggered the
+/// ability, so the payment's event is current while the cost is prepared.
 pub(crate) fn prepare_unless_selection_payment(
+    state: &mut GameState,
+    player: PlayerId,
+    cost: &AbilityCost,
+    pending_effect: &crate::types::game_state::PendingUnlessEffect,
+    trigger_event: Option<&GameEvent>,
+) -> Result<UnlessSelectionPrep, EngineError> {
+    let Some(event) = trigger_event else {
+        return prepare_unless_selection_payment_in(state, player, cost, pending_effect, None);
+    };
+    let previous = state.current_trigger_event.replace(event.clone());
+    let prep =
+        prepare_unless_selection_payment_in(state, player, cost, pending_effect, trigger_event);
+    state.current_trigger_event = previous;
+    prep
+}
+
+fn prepare_unless_selection_payment_in(
     state: &GameState,
     player: PlayerId,
     cost: &AbilityCost,
@@ -4269,7 +4785,7 @@ pub(crate) fn prepare_unless_selection_payment(
             if (hand_cards.len() as u32) < count {
                 Ok(UnlessSelectionPrep::Unpayable)
             } else if count == 0 {
-                Ok(UnlessSelectionPrep::ZeroDiscard)
+                Ok(UnlessSelectionPrep::ZeroCount)
             } else if selection.is_random() {
                 Ok(UnlessSelectionPrep::RandomDiscard {
                     count,
@@ -4291,26 +4807,33 @@ pub(crate) fn prepare_unless_selection_payment(
         AbilityCost::Sacrifice(sac_cost) => match &sac_cost.requirement {
             SacrificeRequirement::ObjectCount {
                 bounds: crate::types::ability::CostObjectCount::Exactly { count },
-            } => {
-                let eligible = eligible_unless_sacrifice_permanents(
+            } => Ok(prepare_exact_unless_sacrifice(
+                state,
+                player,
+                &sac_cost.target,
+                *count,
+                pending_effect,
+                trigger_event,
+            )),
+            // CR 118.12a + CR 608.2h: "unless they sacrifice that many
+            // permanents" — the count is read once, as the payment is offered,
+            // then paid as an exact choice of that many permanents.
+            SacrificeRequirement::Quantity { count } => {
+                let resolved = crate::game::quantity::resolve_quantity_with_targets(
                     state,
-                    player,
-                    pending_effect.source_id,
-                    &sac_cost.target,
+                    count,
+                    pending_effect,
                 );
-                if eligible.len() < *count as usize {
-                    Ok(UnlessSelectionPrep::Unpayable)
-                } else {
-                    Ok(UnlessSelectionPrep::Prompt(Box::new(
-                        WaitingFor::WardSacrificeChoice {
-                            player,
-                            permanents: eligible,
-                            pending_effect: Box::new(pending_effect.clone()),
-                            remaining: *count,
-                            min_total_power: None,
-                            trigger_event: trigger_event.cloned(),
-                        },
-                    )))
+                match u32::try_from(resolved.max(0)).unwrap_or(0) {
+                    0 => Ok(UnlessSelectionPrep::ZeroCount),
+                    count => Ok(prepare_exact_unless_sacrifice(
+                        state,
+                        player,
+                        &sac_cost.target,
+                        count,
+                        pending_effect,
+                        trigger_event,
+                    )),
                 }
             }
             SacrificeRequirement::Aggregate {
@@ -4322,6 +4845,7 @@ pub(crate) fn prepare_unless_selection_payment(
                     state,
                     player,
                     pending_effect.source_id,
+                    Some(&pending_effect.ability),
                     &sac_cost.target,
                 );
                 if !sacrifice_pool_meets_aggregate_constraint(
@@ -4354,7 +4878,9 @@ pub(crate) fn prepare_unless_selection_payment(
             }
             // No unless-cost producer emits "sacrifice all"; fail closed.
             SacrificeRequirement::ObjectCount {
-                bounds: crate::types::ability::CostObjectCount::AtLeast { .. },
+                bounds:
+                    crate::types::ability::CostObjectCount::AtLeast { .. }
+                    | crate::types::ability::CostObjectCount::AtMost { .. },
             }
             | SacrificeRequirement::Variable
             | SacrificeRequirement::All => Ok(UnlessSelectionPrep::Unpayable),
@@ -4402,9 +4928,28 @@ pub(crate) fn eligible_unless_sacrifice_permanents(
     state: &GameState,
     player: PlayerId,
     sac_source: ObjectId,
+    ability: Option<&ResolvedAbility>,
     filter: &TargetFilter,
 ) -> Vec<ObjectId> {
     let ctx = crate::game::filter::FilterContext::from_source_with_controller(sac_source, player);
+    // CR 118.12a + CR 115.1: a cost that names the guarded ability's declared
+    // target ("unless that player sacrifices it", Enchanter's Bane) offers
+    // exactly that target, read through the shared referent authority.
+    let referent = matches!(
+        filter,
+        TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
+    );
+    let referenced: Vec<ObjectId> = if referent {
+        crate::game::filter::referenced_targets_for_filter(state, filter, ability)
+            .into_iter()
+            .filter_map(|target| match target {
+                TargetRef::Object(id) => Some(id),
+                TargetRef::Player(_) => None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     state
         .battlefield
         .iter()
@@ -4420,7 +4965,11 @@ pub(crate) fn eligible_unless_sacrifice_permanents(
                             **id,
                             "CantBeSacrificed",
                         )
-                        && crate::game::filter::matches_target_filter(state, **id, filter, &ctx)
+                        && if referent {
+                            referenced.contains(id)
+                        } else {
+                            crate::game::filter::matches_target_filter(state, **id, filter, &ctx)
+                        }
                         // CR 118.3 + CR 701.21a: an object its payer is barred
                         // from sacrificing (Call for Aid's "you can't sacrifice
                         // those creatures", a printed bar) is not a legal
@@ -5995,7 +6544,8 @@ mod tests {
     #[test]
     fn payment_outcome_override_expires_before_fresh_repeat_iteration() {
         let mut root = payment_root(5);
-        root.repeat_until = Some(crate::types::ability::RepeatContinuation::ControllerChoice);
+        root.repeat_until =
+            Some(crate::types::ability::RepeatContinuation::PlayerChoice { decider: None });
         root.context.optional_effect_performed = true;
         root.condition = Some(AbilityCondition::effect_performed());
         let mut unpaid = payment_root(3);

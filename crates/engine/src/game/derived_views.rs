@@ -2084,7 +2084,8 @@ fn object_has_copy_effect(state: &GameState, object_id: ObjectId) -> bool {
 
 /// CR 509.1b + CR 611.2c + CR 613.1f: return the public source for the first
 /// live, until-end-of-turn `CantBeBlocked` modification attributed to this
-/// recipient in the current ability layer. `Some(None)` means the grant is
+/// recipient in the current ability layer, or in the game-rule step where a
+/// granted static mode is applied (CR 613.11). `Some(None)` means the grant is
 /// active but its source is no longer a public, phased-in battlefield object.
 ///
 /// Attribution is the layer engine's authoritative record of modifications
@@ -2094,43 +2095,43 @@ fn temporary_cant_be_blocked_source(
     state: &GameState,
     object_id: ObjectId,
 ) -> Option<Option<ObjectId>> {
-    let effects = state
-        .attribution
-        .get(&object_id)?
-        .by_layer
-        .get(&Layer::Ability)?;
-    effects.iter().find_map(|effect_ref| {
-        let EffectRef::Transient { id, mod_index } = effect_ref else {
-            return None;
-        };
-        let effect = state
-            .transient_continuous_effects
-            .iter()
-            .find(|effect| effect.id == *id)?;
-        (effect.duration == Duration::UntilEndOfTurn
-            && crate::game::layers::transient_effect_is_live(state, effect)
-            && {
-                let modification = effect.modifications.get(*mod_index);
-                matches!(
-                    modification,
-                    Some(ContinuousModification::AddStaticMode {
-                        mode: StaticMode::CantBeBlocked,
-                    })
-                ) || matches!(
-                    modification,
-                    Some(ContinuousModification::GrantStaticAbility { definition })
-                        if definition.has_legacy_static_mode_shape()
-                            && definition.mode == StaticMode::CantBeBlocked
-                )
+    let by_layer = &state.attribution.get(&object_id)?.by_layer;
+    [Layer::Ability, Layer::GameRule]
+        .iter()
+        .filter_map(|layer| by_layer.get(layer))
+        .flatten()
+        .find_map(|effect_ref| {
+            let EffectRef::Transient { id, mod_index } = effect_ref else {
+                return None;
+            };
+            let effect = state
+                .transient_continuous_effects
+                .iter()
+                .find(|effect| effect.id == *id)?;
+            (effect.duration == Duration::UntilEndOfTurn
+                && crate::game::layers::transient_effect_is_live(state, effect)
+                && {
+                    let modification = effect.modifications.get(*mod_index);
+                    matches!(
+                        modification,
+                        Some(ContinuousModification::AddStaticMode {
+                            mode: StaticMode::CantBeBlocked,
+                        })
+                    ) || matches!(
+                        modification,
+                        Some(ContinuousModification::GrantStaticAbility { definition })
+                            if definition.has_legacy_static_mode_shape()
+                                && definition.mode == StaticMode::CantBeBlocked
+                    )
+                })
+            .then(|| {
+                state
+                    .objects
+                    .get(&effect.source_id)
+                    .filter(|source| source.zone == Zone::Battlefield && source.is_phased_in())
+                    .map(|_| effect.source_id)
             })
-        .then(|| {
-            state
-                .objects
-                .get(&effect.source_id)
-                .filter(|source| source.zone == Zone::Battlefield && source.is_phased_in())
-                .map(|_| effect.source_id)
         })
-    })
 }
 
 /// CR 810.9a: collect living pool members once, sharing the exact-sum authority.
@@ -3754,6 +3755,9 @@ fn player_status_views(state: &GameState) -> Vec<PlayerStatusView> {
             // CR 116.2a: "can't play cards from <zone>" is enforced at the cast
             // and play-land gates; no dedicated HUD badge yet, so no status row.
             ProhibitedActivity::ProhibitPlayFromZone { .. } => continue,
+            // CR 101.2: "only N more spells" is enforced at the cast gate; no
+            // dedicated HUD badge yet, so no status row.
+            ProhibitedActivity::CastOnlyMoreSpells { .. } => continue,
             // CR 305.1: "can't play [matching] lands" is enforced at the
             // play-land gate; no dedicated HUD badge yet, so no status row —
             // mirrors `ProhibitPlayFromZone` above.
@@ -4396,6 +4400,7 @@ mod tests {
             vec![],
             vec![],
             vec![],
+            Vec::new(),
         );
         let object = state.objects.get_mut(&id).unwrap();
         object.emblem_source = Some(crate::game::game_object::EmblemSource {
@@ -7936,6 +7941,7 @@ mod tests {
                 co_departed: Vec::new(),
                 co_entered: Vec::new(),
                 instruction_lead: None,
+                cause: None,
                 attached_to: None,
                 entered_incarnation: None,
                 turn_zone_change_index: 0,
@@ -8269,6 +8275,7 @@ mod tests {
                 enters_with_modifications: Default::default(),
                 cast_transformed: false,
                 additional_cost: None,
+                cast_cost_modifier: None,
                 cleanup: ResolutionCastCleanup {
                     source_id: source,
                     offer_id: Some(offer_id),
@@ -8649,6 +8656,7 @@ mod tests {
             activity: ProhibitedActivity::ActivateAbilities {
                 exemption: ActivationExemption::ManaAbilities,
                 only_tag: None,
+                kind: None,
             },
         });
         // CR 614.16: no per-player axis — must NOT produce a status row.
@@ -8988,6 +8996,7 @@ mod tests {
                     frequency: CastFrequency::Unlimited,
                     source_id: None,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                     source_name: None,
                     exiled_by_ability_controller: None,
                     mana_spend_permission: None,
@@ -9153,6 +9162,7 @@ mod tests {
                 mode: StaticMode::CastFromHandFree {
                     frequency: CastFrequency::Unlimited,
                     origin: CastFreeOrigin::Hand,
+                    grantee: crate::types::statics::ProhibitionScope::Controller,
                 },
                 affected: Some(TargetFilter::Any),
                 modifications: vec![],
@@ -9168,6 +9178,7 @@ mod tests {
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,

@@ -25,9 +25,9 @@ use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::players;
 use crate::game::quantity::aggregate_property_over;
 use crate::types::ability::{
-    AggregateFunction, ContinuousModification, CopyChooseScope, CopyScale, Effect, EffectError,
-    EffectKind, PlayerFilter, QuantityExpr, ResolvedAbility, TargetFilter, TargetRef,
-    TokenAttackDestination,
+    AggregateFunction, ChooserOrder, ChosenObjectOutcome, ContinuousModification, CopyChooseScope,
+    CopyScale, Effect, EffectError, EffectKind, PlayerFilter, QuantityExpr, ResolvedAbility,
+    SeatDirection, TargetFilter, TargetRef, TokenAttackDestination,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -50,6 +50,8 @@ pub(crate) struct CopyChosenParams {
     /// CR 102.1 + CR 103.1: whose battlefield each chooser draws eligible objects
     /// from, relative to the chooser.
     pub choose_scope: CopyChooseScope,
+    /// CR 608.2c: what the completed choice set does.
+    pub outcome: ChosenObjectOutcome,
     pub source_id: ObjectId,
     pub source_controller: PlayerId,
     pub scoped_players: Vec<PlayerId>,
@@ -60,7 +62,14 @@ impl CopyChosenParams {
     pub(crate) fn eligible_objects(&self, state: &GameState, player: PlayerId) -> Vec<ObjectId> {
         let ctx =
             FilterContext::from_source_with_controller(self.source_id, self.source_controller);
-        compute_eligible(state, player, &self.choose_filter, self.choose_scope, &ctx)
+        compute_eligible(
+            state,
+            player,
+            &self.choose_filter,
+            self.choose_scope,
+            self.source_id,
+            &ctx,
+        )
     }
 
     pub(crate) fn from_pending(p: &PendingEachPlayerCopyChosen) -> Self {
@@ -71,6 +80,9 @@ impl CopyChosenParams {
             copy_modifications: p.copy_modifications.clone(),
             scale: p.scale.clone(),
             choose_scope: p.choose_scope,
+            // A pending frame only parks a paused copy or counter step
+            // (CR 616.1), so its outcome is always the copy.
+            outcome: ChosenObjectOutcome::Copy,
             source_id: p.source_id,
             source_controller: p.source_controller,
             scoped_players: p.scoped_players.clone(),
@@ -86,34 +98,50 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let (choose_filter, min, max, copy_modifications, scale, choose_scope) = match &ability.effect {
-        Effect::EachPlayerCopyChosen {
-            choose_filter,
-            min,
-            max,
-            copy_modifications,
-            scale,
-            choose_scope,
-        } => (
-            choose_filter.clone(),
-            *min,
-            *max,
-            copy_modifications.clone(),
-            scale.clone(),
-            *choose_scope,
-        ),
-        _ => {
-            return Err(EffectError::MissingParam(
-                "EachPlayerCopyChosen".to_string(),
-            ))
-        }
-    };
+    let (choose_filter, min, max, copy_modifications, scale, choose_scope, order, outcome) =
+        match &ability.effect {
+            Effect::EachPlayerCopyChosen {
+                choose_filter,
+                min,
+                max,
+                copy_modifications,
+                scale,
+                choose_scope,
+                order,
+                outcome,
+            } => (
+                choose_filter.clone(),
+                *min,
+                *max,
+                copy_modifications.clone(),
+                scale.clone(),
+                *choose_scope,
+                *order,
+                *outcome,
+            ),
+            _ => {
+                return Err(EffectError::MissingParam(
+                    "EachPlayerCopyChosen".to_string(),
+                ))
+            }
+        };
 
     // CR 101.4 + CR 608.2c: the scope. "Each player" is `All`; a `player_scope`
     // set to Opponent/etc. restricts the walk to the scoped players (mirrors
     // `choose_and_sacrifice_rest::resolve`).
     let scope = ability.player_scope.clone().unwrap_or(PlayerFilter::All);
-    let player_order: Vec<PlayerId> = players::apnap_order(state)
+    let seats = match order {
+        ChooserOrder::Apnap => players::apnap_order(state),
+        // CR 102.1 + CR 103.1: "starting with you and proceeding in the chosen
+        // direction". With no direction recorded nobody chooses.
+        ChooserOrder::FromControllerInChosenDirection => {
+            match chosen_direction(state, ability.source_id) {
+                Some(direction) => seats_from(state, ability.controller, direction),
+                None => Vec::new(),
+            }
+        }
+    };
+    let player_order: Vec<PlayerId> = seats
         .into_iter()
         .filter(|pid| {
             super::matches_player_scope(state, *pid, &scope, ability.controller, ability.source_id)
@@ -127,6 +155,7 @@ pub fn resolve(
         copy_modifications,
         scale,
         choose_scope,
+        outcome,
         source_id: ability.source_id,
         source_controller: ability.controller,
         scoped_players: player_order.clone(),
@@ -196,6 +225,7 @@ pub(crate) fn advance_to_next_player(
             copy_modifications: params.copy_modifications.clone(),
             scale: params.scale.clone(),
             choose_scope: params.choose_scope,
+            outcome: params.outcome,
             source_id: params.source_id,
             source_controller: params.source_controller,
             remaining_players: rest,
@@ -215,6 +245,9 @@ pub(crate) fn drive_choices(
     params: &CopyChosenParams,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
+    if params.outcome == ChosenObjectOutcome::GainControl {
+        return gain_control_of_choices(state, &choices, params, events);
+    }
     let Some((current, rest)) = choices.split_first() else {
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::EachPlayerCopyChosen,
@@ -263,6 +296,7 @@ pub(crate) fn drive_from_copy(
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: params.copy_modifications.clone(),
+            attach_to: None,
         },
         vec![],
         params.source_id,
@@ -430,17 +464,99 @@ fn park_each_player_copy_chosen_after_current_step(
 /// chooser themselves; `Neighbor { direction }` = the seat-neighbor resolved by
 /// the `players::neighbor` authority; `Any` = no controller restriction
 /// (CR 608.2c: the filter alone names the pool).
-fn pool_controller(
+/// CR 613.1b + CR 608.2c: once every player has chosen, each chooser gains
+/// control of the object they chose ("Each player gains control of the creature
+/// they chose"). A pick that left the battlefield since it was chosen changes
+/// nothing (CR 400.7).
+fn gain_control_of_choices(
+    state: &mut GameState,
+    choices: &[CopyChosenSelection],
+    params: &CopyChosenParams,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    for choice in choices {
+        for &id in &choice.chosen {
+            if !state.battlefield.contains(&id) {
+                continue;
+            }
+            let control = ResolvedAbility::new(
+                Effect::GainControl {
+                    target: TargetFilter::ParentTarget,
+                },
+                vec![TargetRef::Object(id)],
+                params.source_id,
+                choice.player,
+            );
+            super::gain_control::resolve(state, &control, events)?;
+        }
+    }
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::EachPlayerCopyChosen,
+        source_id: params.source_id,
+        subject: None,
+    });
+    Ok(())
+}
+
+/// CR 102.1 + CR 103.1: the direction chosen earlier in this resolution and
+/// recorded on the source ("Choose left or right").
+fn chosen_direction(state: &GameState, source_id: ObjectId) -> Option<SeatDirection> {
+    state
+        .objects
+        .get(&source_id)
+        .and_then(|source| source.chosen_direction())
+}
+
+/// CR 102.1 + CR 103.1: every living seat, starting with `first` and walking
+/// in `direction`.
+fn seats_from(state: &GameState, first: PlayerId, direction: SeatDirection) -> Vec<PlayerId> {
+    let mut seats = vec![first];
+    let mut next = players::neighbor(state, first, direction);
+    while next != first && !seats.contains(&next) {
+        seats.push(next);
+        next = players::neighbor(state, next, direction);
+    }
+    seats
+}
+
+/// Whose battlefield a chooser's pool is drawn from.
+enum PoolOwner {
+    /// Objects one player controls.
+    Player(PlayerId),
+    /// Objects any player controls (`choose_filter` alone names the pool).
+    Anyone,
+    /// No pool at all.
+    Nobody,
+}
+
+impl PoolOwner {
+    fn admits(&self, controller: PlayerId) -> bool {
+        match self {
+            Self::Player(owner) => *owner == controller,
+            Self::Anyone => true,
+            Self::Nobody => false,
+        }
+    }
+}
+
+fn pool_owner(
     state: &GameState,
     chooser: PlayerId,
     scope: CopyChooseScope,
-) -> Option<PlayerId> {
+    source_id: ObjectId,
+) -> PoolOwner {
     match scope {
-        CopyChooseScope::Chooser => Some(chooser),
+        CopyChooseScope::Chooser => PoolOwner::Player(chooser),
         CopyChooseScope::Neighbor { direction } => {
-            Some(players::neighbor(state, chooser, direction))
+            PoolOwner::Player(players::neighbor(state, chooser, direction))
         }
-        CopyChooseScope::Any => None,
+        CopyChooseScope::Any => PoolOwner::Anyone,
+        // CR 102.1 + CR 103.1: "the next player in that direction"; with no
+        // direction recorded there is no such player.
+        CopyChooseScope::NeighborInChosenDirection => chosen_direction(state, source_id)
+            .map_or(PoolOwner::Nobody, |direction| {
+                PoolOwner::Player(players::neighbor(state, chooser, direction))
+            }),
     }
 }
 
@@ -452,16 +568,17 @@ fn compute_eligible(
     player: PlayerId,
     choose_filter: &TargetFilter,
     scope: CopyChooseScope,
+    source_id: ObjectId,
     ctx: &FilterContext<'_>,
 ) -> Vec<ObjectId> {
-    let controller = pool_controller(state, player, scope);
+    let owner = pool_owner(state, player, scope, source_id);
     state
         .battlefield
         .iter()
         .copied()
         .filter(|id| {
             state.objects.get(id).is_some_and(|obj| {
-                controller.is_none_or(|controller| obj.controller == controller)
+                owner.admits(obj.controller)
                     && !obj.is_emblem
                     && matches_target_filter(state, *id, choose_filter, ctx)
             })
@@ -483,9 +600,9 @@ pub(crate) fn is_live_eligible_choice(
     let ctx = FilterContext::from_source_with_controller(source_id, source_controller);
     // CR 102.1 + CR 103.1: re-resolve the eligibility controller live so a
     // seat-relative pool tracks any control change since the prompt was seeded.
-    let controller = pool_controller(state, player, scope);
+    let owner = pool_owner(state, player, scope, source_id);
     state.objects.get(&id).is_some_and(|obj| {
-        controller.is_none_or(|controller| obj.controller == controller)
+        owner.admits(obj.controller)
             && !obj.is_emblem
             && state.battlefield.contains(&id)
             && matches_target_filter(state, id, choose_filter, &ctx)
@@ -602,6 +719,8 @@ mod tests {
                 copy_modifications,
                 scale,
                 choose_scope,
+                order: ChooserOrder::Apnap,
+                outcome: ChosenObjectOutcome::Copy,
             },
             vec![],
             ObjectId(500),

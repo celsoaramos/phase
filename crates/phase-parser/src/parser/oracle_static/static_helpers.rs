@@ -85,6 +85,15 @@ fn parse_bare_spell_subject_filter(base: &str) -> Option<TargetFilter> {
             TypedFilter::card().properties(vec![FilterProp::Historic]),
         ));
     }
+    // CR 708.4: "face-down spells" (Goblin Maskmaker) are the spells cast face down.
+    if all_consuming(tag::<_, _, OracleError<'_>>("face-down"))
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return Some(TargetFilter::Typed(
+            TypedFilter::card().properties(vec![FilterProp::FaceDown]),
+        ));
+    }
     // CR 205.4a: a lone supertype word ("legendary", "snow", ...).
     parse_bare_supertype_spell_filter(&lower)
 }
@@ -130,6 +139,35 @@ fn strip_cost_mod_mana_value_qualifier(prefix: &str) -> (&str, Option<FilterProp
     match parse_cost_mod_mana_value_qualifier(prefix) {
         Ok((_, (before, prop))) => (before, Some(prop)),
         Err(_) => (prefix, None),
+    }
+}
+
+/// CR 108.3 + CR 601.2f: peel a trailing "but don't own" after the caster
+/// phrase ("Spells you cast but don't own cost {1} less" — Gonti, Canny
+/// Acquisitor): the spell's owner is someone other than the static's
+/// controller.
+fn strip_cost_mod_unowned_qualifier(prefix: &str) -> (&str, Option<FilterProp>) {
+    let unowned = |i| {
+        terminated(
+            alt((
+                tag::<_, _, OracleError<'_>>("but don't own"),
+                tag("but don’t own"),
+                tag("but do not own"),
+            )),
+            nom::combinator::eof,
+        )
+        .parse(i)
+    };
+    match nom_primitives::scan_at_word_boundaries_with_offset(prefix, unowned) {
+        Some((offset, _, _)) => (
+            prefix[..offset].trim_end(),
+            Some(FilterProp::Not {
+                prop: Box::new(FilterProp::Owned {
+                    controller: ControllerRef::You,
+                }),
+            }),
+        ),
+        None => (prefix, None),
     }
 }
 
@@ -517,6 +555,9 @@ pub(crate) fn try_parse_impose_additional_cost(
             Some(ControllerRef::Opponent) => {
                 TargetFilter::Typed(TypedFilter::card().controller(ControllerRef::Opponent))
             }
+            Some(ControllerRef::YourTeam) => {
+                TargetFilter::Typed(TypedFilter::card().controller(ControllerRef::YourTeam))
+            }
             Some(ControllerRef::ScopedPlayer) => TargetFilter::Typed(TypedFilter::card()),
             Some(ControllerRef::TargetPlayer) => TargetFilter::Typed(TypedFilter::card()),
             // CR 109.4: TargetOpponent, like TargetPlayer, has no cost-static
@@ -552,7 +593,172 @@ pub(crate) fn try_parse_impose_additional_cost(
     )
 }
 
+/// CR 903.8 + CR 601.2f: A commander that replaces its own commander tax
+/// (Liesa, Shroud of Dusk): "Rather than pay {2} for each previous time you've
+/// cast this spell from the command zone this game, pay N life that many times."
+/// The {2}-per-previous-cast tax is replaced by an N-life payment per previous
+/// cast; the engine scales the per-cast cost by the command-zone cast count.
+#[inline(never)]
+pub(crate) fn try_parse_commander_tax_life_replacement(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+    let (_, (_, _, _, _, _, life, _, _, _)) = (
+        tag::<_, _, VE>("rather than pay {2} for each previous time you"),
+        alt((tag("'ve"), tag(" have"))),
+        tag(" cast "),
+        alt((tag("this spell"), tag("~"), tag("this card"))),
+        tag(" from the command zone this game, pay "),
+        nom_primitives::parse_number,
+        tag(" life that many times"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower.trim())
+        .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::ImposeAdditionalCost {
+            cost: AbilityCost::PayLife {
+                amount: QuantityExpr::Fixed { value: life as i32 },
+            },
+            spell_filter: None,
+            action: AdditionalCostTaxAction::CommanderTax,
+        })
+        .affected(TargetFilter::SelfRef)
+        .description(text.to_string()),
+    )
+}
+
+/// CR 601.2b + CR 601.2f + CR 614.1c: a permanent granting an elective
+/// additional cost to the spells its controller casts, with the linked counter
+/// rider — Chorus of the Conclave: "As an additional cost to cast creature
+/// spells, you may pay any amount of mana. If you do, that creature enters with
+/// that many additional +1/+1 counters on it." Paying "any amount of mana" is
+/// paying {1} any number of times (one counter per payment), so the grant is a
+/// repeatable optional {1} instance; any mana pays a generic {1} (CR 107.4b).
+#[inline(never)]
+pub(crate) fn try_parse_granted_spell_additional_cost(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+    let (rest, _) = tag::<_, _, VE>("as an additional cost to cast ")
+        .parse(lower.trim())
+        .ok()?;
+    let (rest, type_text) = take_until::<_, _, VE>(" spells, you may pay any amount of mana")
+        .parse(rest)
+        .ok()?;
+    let (_, (_, _, _, _, counter_type, _, _, _)) = (
+        tag::<_, _, VE>(" spells, you may pay any amount of mana"),
+        tag(". if you do, that "),
+        alt((tag("creature"), tag("permanent"), tag("spell"))),
+        tag(" enters with that many additional "),
+        nom_primitives::parse_counter_type_typed,
+        tag(" counters on it"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    let (spell_filter, type_rest) = parse_type_phrase_folding(type_text);
+    if !type_rest.trim().is_empty() {
+        return None;
+    }
+    // CR 601.2a: only the static's controller casts the spells it grants the
+    // cost to ("you may pay").
+    let affected = apply_spell_keyword_subject_constraints(spell_filter, None, None, Vec::new());
+    Some(
+        StaticDefinition::new(StaticMode::GrantSpellAdditionalCost {
+            cost: Box::new(crate::types::ability::AdditionalCost::Optional {
+                cost: AbilityCost::Mana {
+                    cost: crate::types::mana::ManaCost::generic(1),
+                },
+                printed_additional_cost_ordinal: None,
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+            }),
+            entry_counter_per_payment: Some(counter_type),
+        })
+        .affected(affected)
+        .active_zones(vec![Zone::Battlefield])
+        .description(text.to_string()),
+    )
+}
+
+/// CR 115.1 + CR 601.2c + CR 601.2f: "for each target" (Hinata, Dawn-Crowned)
+/// and "for each <type phrase> it targets" (Battlefield Thaumaturge) count the
+/// distinct targets announced for the spell being cast, restricted to the type
+/// phrase when one is printed.
+#[inline(never)]
+fn parse_for_each_spell_target(count_lower: &str) -> Option<QuantityRef> {
+    if all_consuming(tag::<_, _, OracleError<'_>>("target"))
+        .parse(count_lower)
+        .is_ok()
+    {
+        return Some(QuantityRef::TargetCount { filter: None });
+    }
+    let (_, (phrase, _)) = all_consuming((
+        take_until::<_, _, OracleError<'_>>(" it targets"),
+        tag(" it targets"),
+    ))
+    .parse(count_lower)
+    .ok()?;
+    let (filter, remainder) = parse_type_phrase_folding(phrase);
+    (remainder.trim().is_empty()
+        && !matches!(filter, TargetFilter::Any | TargetFilter::None)
+        && filter != TargetFilter::Typed(TypedFilter::default()))
+    .then_some(QuantityRef::TargetCount {
+        filter: Some(filter),
+    })
+}
+
 /// Dynamic "for each" counts are extracted when present.
+/// CR 601.2f + CR 121.1: "Spells cast from among cards <you|your opponents>
+/// drew this turn cost {N} less|more to cast." (Captain Eberhart). The drawer
+/// owns the card (a player draws from their own library), so the spell filter
+/// is "drawn this turn, owned by that player", whoever casts it.
+fn parse_drawn_cards_spell_cost_modifier(lower: &str) -> Option<StaticDefinition> {
+    let (_, (_, drawer, _, amount, _, mode, _, _, _)) = all_consuming((
+        tag::<_, _, OracleError<'_>>("spells cast from among cards "),
+        alt((
+            value(ControllerRef::You, tag("you drew")),
+            value(
+                ControllerRef::Opponent,
+                alt((tag("your opponents drew"), tag("an opponent drew"))),
+            ),
+        )),
+        tag(" this turn cost "),
+        nom_primitives::parse_mana_cost,
+        tag(" "),
+        alt((
+            value(CostModifyMode::Reduce, tag("less")),
+            value(CostModifyMode::Raise, tag("more")),
+        )),
+        tag(" to cast"),
+        opt(tag(".")),
+        space0,
+    ))
+    .parse(lower)
+    .ok()?;
+    let spell_filter = TargetFilter::Typed(TypedFilter::card().properties(vec![
+        FilterProp::CardActionThisTurn {
+            action: crate::types::ability::ThisTurnCardAction::Drawn,
+        },
+        FilterProp::Owned { controller: drawer },
+    ]));
+    Some(
+        StaticDefinition::new(StaticMode::ModifyCost {
+            mode,
+            amount,
+            spell_filter: Some(spell_filter),
+            dynamic_count: None,
+            reach: CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
+        })
+        .affected(TargetFilter::Typed(TypedFilter::card())),
+    )
+}
+
 pub(crate) fn try_parse_cost_modification(
     text: &str,
     lower: &str,
@@ -570,6 +776,11 @@ pub(crate) fn try_parse_cost_modification(
     };
     let text = cost_text.original;
     let lower = cost_text.lower;
+
+    if let Some(mut definition) = parse_drawn_cards_spell_cost_modifier(lower) {
+        definition.condition = leading_condition;
+        return Some(definition.description(original_text.to_string()));
+    }
 
     let is_raise = nom_primitives::scan_contains(lower, "more to cast")
         || nom_primitives::scan_contains(lower, "more to activate");
@@ -770,7 +981,12 @@ pub(crate) fn try_parse_cost_modification(
         let (without_chosen, mana_value_prop) = strip_cost_mod_mana_value_qualifier(without_chosen);
         let (without_chosen, pt_prop) =
             crate::parser::oracle_nom::filter::split_spell_pt_qualifier(without_chosen).ok()?;
+        let (without_chosen, unowned_prop) = strip_cost_mod_unowned_qualifier(without_chosen);
         let type_desc = without_chosen
+            // CR 611.2a: "<type> spells you cast this turn cost …" — the duration
+            // after the caster phrase hid the type words from the trims below, so
+            // every spell was reduced (Ballad of the Black Flag, Armor Wars).
+            .trim_end_matches(" this turn") // allow-noncombinator: same trim chain as the lines below.
             .trim_end_matches(" you cast") // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
             .trim_end_matches(" your opponents cast") // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
             .trim_end_matches(" opponents cast") // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
@@ -822,8 +1038,11 @@ pub(crate) fn try_parse_cost_modification(
         };
         // CR 202.3: fold the peeled mana-value gate back into the spell filter.
         compose_cost_mod_property(
-            compose_cost_mod_property(base_filter, mana_value_prop),
-            pt_prop,
+            compose_cost_mod_property(
+                compose_cost_mod_property(base_filter, mana_value_prop),
+                pt_prop,
+            ),
+            unowned_prop,
         )
     } else {
         None
@@ -872,8 +1091,26 @@ pub(crate) fn try_parse_cost_modification(
             .parse(count_lower.as_str())
             .ok()
             .map(|(_, qty)| qty);
-        let count = named_like_spell
+        // CR 601.2f + CR 601.2i: "for each [other] spell cast this turn"
+        // (Thrasta, Tempest's Roar) counts every player's casts. The spell
+        // being cast is not in the journal yet while its cost is determined
+        // (the cast completes at 601.2i), so "other" names the same count.
+        let any_player_casts = all_consuming((
+            opt(tag::<_, _, OracleError<'_>>("other ")),
+            alt((tag("spells"), tag("spell"))),
+            tag(" cast this turn"),
+        ))
+        .parse(count_lower.as_str())
+        .ok()
+        .map(|_| QuantityRef::SpellsCast {
+            scope: CountScope::All,
+            filter: None,
+            window: TurnWindow::ThisTurn,
+        });
+        let count = parse_for_each_spell_target(count_lower.as_str())
+            .or(named_like_spell)
             .or(population_union)
+            .or(any_player_casts)
             .or_else(|| super::oracle_quantity::parse_for_each_clause(count_text))
             .or_else(|| {
                 parse_cda_quantity(count_text).and_then(|expr| match expr {
@@ -928,6 +1165,13 @@ pub(crate) fn try_parse_cost_modification(
         if let Some(expression) = where_x_text {
             if let Some(QuantityExpr::Ref { qty }) = parse_cda_quantity(&expression) {
                 dynamic_count = Some(qty);
+            } else if let Some(QuantityExpr::Ref { qty }) =
+                // CR 107.3a + CR 601.2f: the shared where-X authority reads the
+                // combat-scoped counts the CDA grammar lacks ("the number of
+                // players being attacked", Commander Liara Portyr).
+                super::oracle_effect::parse_where_x_quantity_expression(&expression)
+            {
+                dynamic_count = Some(qty);
             } else if is_life_below_starting_difference(original_text, &expression) {
                 // CR 103.4: "If your life total is less than your starting life
                 // total, … where X is the difference" (Shadow of Mortality).
@@ -975,6 +1219,7 @@ pub(crate) fn try_parse_cost_modification(
         } else {
             CostReductionReach::SpillsToGeneric
         },
+        max_reduction: None,
     };
 
     // Build the affected filter for the static definition.
@@ -991,6 +1236,9 @@ pub(crate) fn try_parse_cost_modification(
             }
             Some(ControllerRef::Opponent) => {
                 TargetFilter::Typed(TypedFilter::card().controller(ControllerRef::Opponent))
+            }
+            Some(ControllerRef::YourTeam) => {
+                TargetFilter::Typed(TypedFilter::card().controller(ControllerRef::YourTeam))
             }
             // CR 109.4: TargetPlayer has no defined semantics here (cost-modification
             // static scoping). Fall back to an untyped filter; the parser should not
@@ -1067,8 +1315,38 @@ pub(crate) fn try_parse_cost_modification(
             ))
             .parse(gate_text)
             .is_ok();
+            // CR 601.2f + CR 702.140a: "<spells> you cast cost {N} less to cast
+            // if it has <keyword>" (Pollywog Symbiote: "… if it has mutate")
+            // is a property of the spell being cast, not a game condition:
+            // fold it into the spell filter.
+            let spell_keyword_gate = (!is_self_spell)
+                .then(|| {
+                    tag::<_, _, OracleError<'_>>("it has ")
+                        .parse(gate_text)
+                        .ok()
+                })
+                .flatten()
+                .and_then(|(after, _)| {
+                    let (keyword_match, len) =
+                        crate::types::text_grammar::parse_leading_keyword_match(after)?;
+                    after[len..]
+                        .trim()
+                        .is_empty()
+                        .then_some(match keyword_match {
+                            crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
+                                FilterProp::WithKeyword { value: keyword }
+                            }
+                            crate::types::text_grammar::KeywordMatch::Kind(kind) => {
+                                FilterProp::HasKeywordKind { value: kind }
+                            }
+                        })
+                });
             if targets_gate_consumed && gate_is_targets_clause {
                 // Lowered into `spell_filter` above.
+            } else if let Some(prop) = spell_keyword_gate {
+                if let StaticMode::ModifyCost { spell_filter, .. } = &mut definition.mode {
+                    *spell_filter = compose_cost_mod_property(spell_filter.take(), Some(prop));
+                }
             } else if definition.condition.is_some() {
                 // A leading/branch gate plus a trailing gate: the single condition
                 // slot cannot carry both faithfully — fail closed.
@@ -1626,6 +1904,14 @@ pub(crate) fn parse_self_subject_is_color_cda_line(
         rest,
     ))
     .parse(after_subject)?;
+    // CR 903.4: the printed note "This ability doesn't affect its color
+    // identity." (Fallaji Wayfarer) only concerns deck construction; color
+    // identity is read from the card data (`CardFace::color_identity`), never
+    // from this static, so the note is consumed without a rules effect.
+    let (after_predicate, _) = opt(tag::<_, _, OracleError<'_>>(
+        " this ability doesn't affect its color identity.",
+    ))
+    .parse(after_predicate)?;
     eof::<_, OracleError<'_>>(after_predicate)?;
     let Some(colors) = parse_color_predicate(predicate_lower) else {
         return Err(nom::Err::Error(nom::error::Error::new(
@@ -1954,6 +2240,7 @@ fn rebind_scoped_designation_anaphor(condition: &mut StaticCondition, antecedent
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
         | StaticCondition::SourceEnteredThisTurn
         | StaticCondition::SourceHasDealtDamage { .. }

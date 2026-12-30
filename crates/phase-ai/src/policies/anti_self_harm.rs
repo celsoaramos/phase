@@ -61,7 +61,7 @@ use super::registry::{
 };
 use super::removal_lethality;
 use super::self_cost::count_death_triggers_on_board;
-use super::strategy_helpers::{can_pay_ward_cost, ward_cost_against_ai};
+use super::strategy_helpers::{can_pay_ward_cost, ward_cost_against_ai, ward_dynamic_mana_value};
 use crate::features::DeckFeatures;
 #[cfg(test)]
 use engine::types::game_state::CastPaymentMode;
@@ -483,8 +483,11 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
     // Sakashima / Sliver Gravemother class).
     // Reuse the engine's own legend-rule predicate (`engine::game::sba::legend_rule_exempt`)
     // rather than re-deriving the exemption logic in the AI — the engine owns the rule.
+    // Only a cast adds a copy: activating an ability of a legendary permanent already in
+    // play finds that same permanent here, and charged every commander's own ability.
     let legend_penalty = ctx
         .source_object()
+        .filter(|_| matches!(ctx.candidate.action, GameAction::CastSpell { .. }))
         .filter(|source| source.card_types.supertypes.contains(&Supertype::Legendary))
         .and_then(|source| {
             ctx.state
@@ -1133,7 +1136,8 @@ fn doubles_counters_for_holder(effects: &[&Effect], target: &GameObject) -> bool
 /// A pure counter placement on the target: every effect puts counters (a
 /// `ChooseOneOf` counts by its branches), none of them harmful, and at least
 /// one beneficial. "Your choice of a +1/+1 counter or two charge counters"
-/// (Inspirit, Flagship Vessel) is a gift to whoever controls the target.
+/// (Inspirit, Flagship Vessel) is a gift to whoever controls the target. Flag ff9ae7e0:
+/// the robot paid a card to put Dwarven Armorer's +0/+1 counter on the opponent's commander.
 fn is_counter_gift(effects: &[&Effect]) -> bool {
     fn placements<'e>(effect: &'e Effect, out: &mut Vec<&'e Effect>) -> bool {
         match effect {
@@ -1149,11 +1153,17 @@ fn is_counter_gift(effects: &[&Effect]) -> bool {
             _ => false,
         }
     }
+    // "Put your choice of counter on target creature" declares its target in a node of its
+    // own, ahead of the choice. Other target-only chains stay with the soft score.
+    let offers_a_choice = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::ChooseOneOf { .. }));
     let mut counters = Vec::new();
     if effects.is_empty()
-        || !effects
-            .iter()
-            .all(|effect| placements(effect, &mut counters))
+        || !effects.iter().all(|effect| {
+            (offers_a_choice && matches!(effect, Effect::TargetOnly { .. }))
+                || placements(effect, &mut counters)
+        })
     {
         return false;
     }
@@ -1556,11 +1566,17 @@ fn target_reject_reason(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<P
 
             let source = ctx.source_object()?;
             let target = ctx.state.objects.get(object_id)?;
-            (source
-                .card_types
-                .subtypes
-                .iter()
-                .any(|subtype| subtype == "Aura")
+            // CR 303.4a: only the target chosen as the Aura is cast is what it will
+            // enchant. Once it is on the battlefield its own triggers and activated
+            // abilities pick unrelated targets, and those are usually removal: with
+            // every opposing permanent rejected, Sheltered by Ghosts fell back to an
+            // arbitrary one and exiled a Map token beside a 5/5.
+            (source.zone != Zone::Battlefield
+                && source
+                    .card_types
+                    .subtypes
+                    .iter()
+                    .any(|subtype| subtype == "Aura")
                 && matches!(aura_polarity(source), EffectPolarity::Beneficial)
                 && players::is_opponent(ctx.state, ctx.ai_player, target.controller))
             .then(|| PolicyReason::new("anti_self_harm_beneficial_aura_opponent_target"))
@@ -1826,12 +1842,16 @@ fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial:
         {
             let severity = match ward_cost {
                 WardCost::Mana(cost) => (cost.mana_value() as f64 / 2.0).min(2.0),
+                WardCost::ManaDynamic { quantity } => {
+                    (f64::from(ward_dynamic_mana_value(ctx, quantity, object)) / 2.0).min(2.0)
+                }
                 WardCost::PayLife(amount) => (*amount as f64 / 3.0).min(2.0),
                 WardCost::PayLifeEqualToPower => {
                     (object.power.unwrap_or(0).max(0) as f64 / 3.0).min(2.0)
                 }
                 WardCost::Discard { count, .. } => *count as f64 * 1.5,
                 WardCost::Blight(count) => f64::from(*count),
+                WardCost::CollectEvidence(amount) => (f64::from(*amount) / 3.0).min(2.0),
                 WardCost::Sacrifice { count, .. } => *count as f64 * 2.0,
                 WardCost::Waterbend(cost) => (cost.mana_value() as f64 / 2.0).min(2.0),
                 // CR 702.21a + CR 122.1 + CR 728.1: giving yourself
@@ -1863,6 +1883,9 @@ fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial:
                     counter_kind: engine::types::player::PlayerCounterKind::Ticket,
                     ..
                 } => 0.0,
+                // CR 702.21a + CR 118.12a: the payer picks the cheaper leg of an
+                // alternative cost; priced like a single discard.
+                WardCost::OneOf(_) => 1.5,
                 // CR 702.21a: Compound costs sum severity of components.
                 // `can_pay_ward_cost` requires every sub-cost payable, so
                 // this fold only ever sees payable compounds.
@@ -1870,12 +1893,17 @@ fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial:
                     .iter()
                     .map(|c| match c {
                         WardCost::Mana(cost) => (cost.mana_value() as f64 / 2.0).min(2.0),
+                        WardCost::ManaDynamic { quantity } => {
+                            (f64::from(ward_dynamic_mana_value(ctx, quantity, object)) / 2.0)
+                                .min(2.0)
+                        }
                         WardCost::PayLife(amount) => (*amount as f64 / 3.0).min(2.0),
                         WardCost::PayLifeEqualToPower => {
                             (object.power.unwrap_or(0).max(0) as f64 / 3.0).min(2.0)
                         }
                         WardCost::Discard { count, .. } => *count as f64 * 1.5,
                         WardCost::Blight(count) => f64::from(*count),
+                        WardCost::CollectEvidence(amount) => (f64::from(*amount) / 3.0).min(2.0),
                         WardCost::Sacrifice { count, .. } => *count as f64 * 2.0,
                         WardCost::Waterbend(cost) => (cost.mana_value() as f64 / 2.0).min(2.0),
                         WardCost::GetPlayerCounters {
@@ -1895,6 +1923,7 @@ fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial:
                             ..
                         } => 0.0,
                         WardCost::Compound(_) => 2.0,
+                        WardCost::OneOf(_) => 1.5,
                     })
                     .sum::<f64>()
                     .min(4.0),
@@ -2390,7 +2419,11 @@ mod tests {
         let spell = state.objects.get_mut(&spell_id).unwrap();
         spell.card_types.core_types.push(CoreType::Creature);
         spell.mana_cost = ManaCost::zero();
-        spell.keywords.push(Keyword::Squad(ManaCost::zero()));
+        spell
+            .keywords
+            .push(Keyword::Squad(engine::types::ability::AbilityCost::Mana {
+                cost: ManaCost::zero(),
+            }));
 
         engine::game::apply_as_current(
             &mut state,
@@ -6906,6 +6939,7 @@ mod tests {
             attack_target: engine::game::combat::AttackTarget::Player(PlayerId(1)),
             blocked: false,
             band_id: None,
+            declaration_basis: Default::default(),
         });
         state.combat = Some(combat);
 
@@ -9456,6 +9490,7 @@ mod tests {
         install_norns_annex_style_tax(&mut state);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
             valid_attack_targets_by_attacker: None,

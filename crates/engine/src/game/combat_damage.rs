@@ -990,6 +990,18 @@ pub(crate) fn assess_combat_impact(
     else {
         return CombatImpact::Indeterminate;
     };
+    // CR 120.3 + CR 702.80a: a rule-modifying static may give this exchange
+    // wither or infect damage results even though neither creature has them.
+    let attacker_context = crate::game::effects::deal_damage::damage_context_for_recipient(
+        state,
+        &attacker_context,
+        &TargetRef::Object(blocker.object_id),
+    );
+    let blocker_context = crate::game::effects::deal_damage::damage_context_for_recipient(
+        state,
+        &blocker_context,
+        &TargetRef::Object(attacker.object_id),
+    );
     if attacker_context.has_deathtouch
         || blocker_context.has_deathtouch
         || attacker_context.has_wither
@@ -1390,6 +1402,11 @@ pub(crate) fn needs_interactive_assignment(
             .is_some_and(|loyalty| power > loyalty);
     }
 
+    // CR 510.1c: a required as-though-unblocked assignment has one legal
+    // assignment — all its damage to the player or planeswalker it attacks.
+    if obj.assigns_damage_as_though_unblocked_required && attacker_info.blocked {
+        return false;
+    }
     if obj.assigns_damage_as_though_unblocked && attacker_info.blocked {
         let has_trample = obj.has_keyword(&Keyword::Trample)
             || obj.has_keyword(&Keyword::TrampleOverPlaneswalkers);
@@ -1632,7 +1649,13 @@ fn combat_damage_assignment_modes(
     has_blockers: bool,
     trample: Option<TrampleKind>,
 ) -> Vec<CombatDamageAssignmentMode> {
-    if obj.assigns_damage_as_though_unblocked && blocked && (has_blockers || trample.is_none()) {
+    if obj.assigns_damage_as_though_unblocked_required && blocked {
+        // CR 510.1c: the required assignment is the only mode.
+        vec![CombatDamageAssignmentMode::AsThoughUnblocked]
+    } else if obj.assigns_damage_as_though_unblocked
+        && blocked
+        && (has_blockers || trample.is_none())
+    {
         vec![
             CombatDamageAssignmentMode::Normal,
             CombatDamageAssignmentMode::AsThoughUnblocked,
@@ -1683,6 +1706,18 @@ fn assign_attacker_damage(
     trample: Option<TrampleKind>,
 ) -> Vec<DamageAssignment> {
     let attacker_id = attacker_info.object_id;
+
+    // CR 510.1c: a blocked creature required to assign its combat damage as
+    // though it weren't blocked assigns it all to the player or planeswalker
+    // it is attacking, whether or not creatures still block it.
+    if attacker_info.blocked
+        && state
+            .objects
+            .get(&attacker_id)
+            .is_some_and(|obj| obj.assigns_damage_as_though_unblocked_required)
+    {
+        return assign_damage_as_though_unblocked(state, attacker_info, power, trample);
+    }
 
     let blockers = combat
         .blocker_assignments
@@ -1835,8 +1870,19 @@ pub fn forecast_defender_damage(
         let Some(context) = DamageContext::from_source(step_state, attacker_id) else {
             return;
         };
+        // CR 120.3b + CR 702.90b: damage dealt to the defending player "as
+        // though its source had infect" (Phyrexian Unlife) is poison too.
+        let has_infect = context.has_infect
+            || crate::game::combat::defending_player_for_attacker(step_state, attacker_id)
+                .is_some_and(|defender| {
+                    crate::game::effects::deal_damage::damage_dealt_as_though_source_had(
+                        step_state,
+                        &TargetRef::Player(defender),
+                        crate::types::keywords::KeywordKind::Infect,
+                    )
+                });
         result.damage += amount;
-        if context.has_infect {
+        if has_infect {
             result.poison += amount;
         } else {
             result.life_loss += amount;

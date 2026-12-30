@@ -70,6 +70,61 @@ fn parse_same_is_true_type_static_candidate_prefix(input: &str) -> OracleResult<
     .parse(input)
 }
 
+/// Fork (MagicFinder) — CR 109.5 + CR 611.3a + CR 613.1d: "<permanents> you
+/// control and <type> cards you own that aren't on the battlefield are
+/// <subtype> in addition to their other types." (Dune Chanter). One static
+/// whose affected set unites the battlefield arm with the owned off-battlefield
+/// card arm, the same shape Maskwood Nexus's continuation produces.
+pub(crate) fn parse_owned_off_battlefield_type_static(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let (parsed, _) = nom_on_lower(text, lower, |input| {
+        all_consuming(|input| {
+            let (input, battlefield) = parse_battlefield_subject(input)?;
+            let (input, _) = tag(" and ").parse(input)?;
+            let (input, card_type) = nom_target::parse_type_filter_word(input)?;
+            let (input, _) =
+                tag(" cards you own that aren't on the battlefield are ").parse(input)?;
+            let (input, modifications) = parse_type_change(input)?;
+            let (input, _) = opt(tag(".")).parse(input)?;
+            let cards = TargetFilter::Typed(TypedFilter::new(card_type).properties(vec![
+                FilterProp::Owned {
+                    controller: ControllerRef::You,
+                },
+                FilterProp::RepresentedByCard,
+                FilterProp::InAnyZone {
+                    zones: vec![
+                        Zone::Library,
+                        Zone::Hand,
+                        Zone::Graveyard,
+                        Zone::Stack,
+                        Zone::Exile,
+                        Zone::Command,
+                    ],
+                },
+            ]));
+            Ok((
+                input,
+                (
+                    TargetFilter::Or {
+                        filters: vec![battlefield, cards],
+                    },
+                    modifications,
+                ),
+            ))
+        })
+        .parse(input)
+    })?;
+    let (affected, modifications) = parsed;
+    Some(
+        StaticDefinition::continuous()
+            .affected(affected)
+            .modifications(modifications)
+            .description(text.to_string()),
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParsedSameIsTrue {
     affected: TargetFilter,

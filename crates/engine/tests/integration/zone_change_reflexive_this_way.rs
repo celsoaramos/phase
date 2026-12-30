@@ -736,13 +736,14 @@ fn agatha_body_reflexive_targets_after_a_creature_card_is_exiled() {
     }
 }
 
-/// Augusta, Order Returned (fail closed): "each player exiles a card from their
-/// graveyard" resolves its gated clause once per player, so the single CR
-/// 603.12 event "one or more nonland cards are exiled this way" would create
-/// one reflexive per player. Measured on the spell form: the first reflexive's
-/// target prompt opened while the opponent's card was still in the graveyard.
+/// Augusta, Order Returned: "each player exiles a card from their graveyard"
+/// is ONE instruction each player performs (CR 608.2e). The gated "When one or
+/// more nonland cards are exiled this way" clause is detached from the player
+/// iteration, so it resolves once over the whole instruction's zone changes and
+/// creates one reflexive trigger (CR 603.12). Played in
+/// `mf_cobertura_20261226_jog24`.
 #[test]
-fn augusta_reflexive_over_a_player_iteration_fails_closed() {
+fn augusta_reflexive_over_a_player_iteration_is_supported() {
     let parsed = parse_oracle_text(
         "Whenever Augusta attacks, each player exiles a card from their graveyard. When one or more nonland cards are exiled this way, put that many +1/+1 counters on target attacking creature.",
         "Augusta, Order Returned",
@@ -755,24 +756,32 @@ fn augusta_reflexive_over_a_player_iteration_fails_closed() {
         execute.player_scope.is_some(),
         "reach guard: the producer iterates players"
     );
-    assert_eq!(
-        unimplemented_name(execute).as_deref(),
-        Some("zone_change_reflexive_event_source"),
-        "{execute:?}"
+    assert_eq!(unimplemented_name(execute), None, "{execute:?}");
+    let gated = execute
+        .sub_ability
+        .as_deref()
+        .expect("the reflexive clause");
+    assert!(
+        gated
+            .condition
+            .as_ref()
+            .is_some_and(|condition| condition.zone_changed_this_way_head().is_some()),
+        "{gated:?}"
     );
+    assert!(gated.player_scope.is_none(), "{gated:?}");
 }
 
 // ---------------------------------------------------------------------------
 // Sacrifice heads ("that many")
 // ---------------------------------------------------------------------------
 
-/// Probe board 3, Ravenous Rotbelly (fail closed): its reflexive body iterates
-/// over players ("each opponent sacrifices that many"), and a player-scoped
-/// reflexive body resolves inside the creating resolution instead of waiting
-/// on the stack as its own object, so the printed card is not claimed. (Its
-/// "up to three Zombies" head also offers only one; listed separately.)
+/// Probe board 3, Ravenous Rotbelly: the head offers up to three Zombies, and
+/// the reflexive body that iterates over players ("each opponent sacrifices
+/// that many") is one reflexive triggered ability (CR 603.12) whose scope fans
+/// out when it resolves. Runtime coverage: `ravenous_rotbelly_*` in
+/// `mf_cobertura_20261218_cel1.rs`.
 #[test]
-fn rotbelly_player_scoped_reflexive_body_fails_closed() {
+fn rotbelly_player_scoped_reflexive_body_is_one_reflexive() {
     let parsed = parse_oracle_text(
         "When this creature enters, you may sacrifice up to three Zombies. When you sacrifice one or more Zombies this way, each opponent sacrifices that many creatures of their choice.",
         "Ravenous Rotbelly",
@@ -785,11 +794,14 @@ fn rotbelly_player_scoped_reflexive_body_fails_closed() {
         matches!(execute.effect.as_ref(), Effect::Sacrifice { .. }),
         "reach guard: the producer is the printed sacrifice"
     );
-    assert_eq!(
-        unimplemented_name(execute).as_deref(),
-        Some("zone_change_reflexive_scoped_body"),
-        "{execute:?}"
-    );
+    assert_eq!(unimplemented_name(execute), None, "{execute:?}");
+    let body = execute.sub_ability.as_deref().expect("reflexive body");
+    assert!(matches!(body.effect.as_ref(), Effect::Sacrifice { .. }));
+    assert!(body
+        .condition
+        .as_ref()
+        .is_some_and(|condition| condition.has_when_you_do_marker()));
+    assert!(body.player_scope.is_some(), "{body:?}");
 }
 
 /// Nyssa of Traken's attack-trigger body: "that many" bounds both the
@@ -1145,12 +1157,13 @@ fn reflexive_survives_save_and_restore_at_the_producers_discard_choice() {
     assert_eq!(restored.state().objects[&opp].damage_marked, 3);
 }
 
-/// CR 603.12 + CR 603.3d (fail closed): printed class members the reflexive
-/// stack object cannot carry — Hans Eriksson (its event is put onto the
-/// battlefield by a branch of the reveal, and "it fights" was left as the
-/// parent's target), Three Dog ("a copy of that Aura" has no copy source), and
-/// Saruman of Many Colors ("each opponent mills" resolves its gate once per
-/// opponent).
+/// CR 603.12 + CR 603.3d (fail closed): a printed class member the reflexive
+/// stack object cannot carry — Saruman of Many Colors ("each opponent mills"
+/// resolves its gate once per opponent). Hans Eriksson, whose event is put onto
+/// the battlefield by a branch of the reveal, is carried now: its reflexive
+/// follows each branch (`mf_cobertura_20261218_cel1::hans_eriksson_*`). So is
+/// Three Dog, Galaxy News DJ: "a copy of that Aura" copies the sacrificed Aura
+/// (`mf_cobertura_20261218_cel1::three_dog_*`).
 #[test]
 fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
     /// Every node of the body, through both branches.
@@ -1164,18 +1177,6 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
         }
         out
     }
-    fn enters_battlefield(e: &Effect) -> bool {
-        matches!(
-            e,
-            Effect::ChangeZone {
-                destination: Zone::Battlefield,
-                ..
-            }
-        )
-    }
-    fn sacrifices(e: &Effect) -> bool {
-        matches!(e, Effect::Sacrifice { .. })
-    }
     fn mills(e: &Effect) -> bool {
         matches!(e, Effect::Mill { .. })
     }
@@ -1186,26 +1187,12 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
         &'static str,
         fn(&Effect) -> bool,
     );
-    let cases: [Case; 3] = [
-        (
-            "Hans Eriksson",
-            "zone_change_reflexive_event_source",
-            "Whenever Hans Eriksson attacks, reveal the top card of your library. If it's a creature card, put it onto the battlefield tapped and attacking defending player or a planeswalker they control. Otherwise, put that card into your hand. When you put a creature card onto the battlefield this way, it fights Hans Eriksson.",
-            enters_battlefield,
-        ),
-        (
-            "Three Dog, Galaxy News DJ",
-            "zone_change_reflexive_unbound_referent",
-            "Whenever you attack, you may pay {2} and sacrifice an Aura attached to Three Dog. When you sacrifice an Aura this way, for each other attacking creature you control, create a token that's a copy of that Aura attached to that creature.",
-            sacrifices,
-        ),
-        (
+    let cases: [Case; 1] = [(
             "Saruman of Many Colors",
             "zone_change_reflexive_event_source",
             "Whenever you cast your second spell each turn, each opponent mills two cards. When one or more cards are milled this way, exile target enchantment, instant, or sorcery card with equal or lesser mana value than that spell from an opponent's graveyard. Copy the exiled card. You may cast the copy without paying its mana cost.",
             mills,
-        ),
-    ];
+    )];
     for (name, expected_gap, text, producer) in cases {
         let parsed = parse_oracle_text(text, name, &[], &["Creature".to_string()], &[]);
         let body = parsed
@@ -1241,9 +1228,12 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
 // ---------------------------------------------------------------------------
 
 /// CR 608.2c: the gate reads the zone change the instruction just before it
-/// published. A different instruction in between ("then draw", "then seek"),
-/// a cost-shaped discard under a sacrifice, or a delayed sacrifice leaves the
-/// gate reading the wrong cards, so the reflexive is not claimed.
+/// published. A different instruction in between ("then seek"), a cost-shaped
+/// discard under a sacrifice, or a delayed sacrifice leaves the gate reading
+/// the wrong cards, so the reflexive is not claimed. A draw in between keeps
+/// the earlier instruction's record (Summon: Kujata is claimed), and the
+/// discard-then-draw spells below are claimed too: their reflexive chooses its
+/// own declared target, and "that card" is read only by the damage amount.
 #[test]
 fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
     for (name, text) in [
@@ -1255,17 +1245,9 @@ fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
             "Flamethrower Sonata",
             "Discard a card, then draw a card. When you discard an instant or sorcery card this way, Flamethrower Sonata deals damage equal to that card's mana value to target creature or planeswalker you don't control.",
         ),
-        (
-            "Summon: Kujata",
-            "Discard a card, then draw two cards. When you discard a card this way, this creature deals damage equal to that card's mana value to each opponent.",
-        ),
     ] {
         let def = spell_ability(text, name);
-        assert_eq!(
-            unimplemented_name(&def).as_deref(),
-            Some("zone_change_reflexive_event_source"),
-            "{name}: {def:?}"
-        );
+        assert_eq!(unimplemented_name(&def), None, "{name}: {def:?}");
     }
     for (name, text, types) in [
         (

@@ -3,6 +3,7 @@ use std::num::NonZeroU8;
 
 use serde::{Deserialize, Serialize};
 
+use crate::types::ability::TargetFilter;
 use crate::types::player::PlayerId;
 
 /// CR 100.4 / CR 100.4a: Per-format sideboard rules.
@@ -106,6 +107,24 @@ impl DeckCopyLimit {
 #[serde(tag = "type", content = "data")]
 pub enum DeckSizeOverride {
     NoMaximum,
+}
+
+/// CR 903.4 + CR 903.5c: a commander's deck-construction exemption from the
+/// color-identity rule — the Rulebreaker sentence "A deck with this commander
+/// can have Angel cards of any color identity and any basic land cards." (Seluma,
+/// Light of Aysen; Valko Indorian; The Everforger; Maular, the Next Evolution;
+/// The Unluckiest Planeswalker) and "A deck with this commander can have any land
+/// cards." (Grizzlegom, Hurloon Hero).
+///
+/// `cards` names the exempt cards and is read against each card's printed face
+/// at deck-validation time, through the same context-free face authority the
+/// rest of deck analysis uses; a component that needs a live object fails closed.
+/// The exemption lifts CR 903.5c for the cards it names, nothing else: they still
+/// count against every other deck-construction rule. `None` on the face means no
+/// exemption.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColorIdentityExemption {
+    pub cards: TargetFilter,
 }
 
 /// CR 903.4b: a commander's ability to choose its color before the game begins.

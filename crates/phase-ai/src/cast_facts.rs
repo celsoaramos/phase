@@ -325,10 +325,13 @@ fn cast_cost_mode(action: &GameAction, object: &GameObject) -> CastCostMode {
             // CR 702.94a / CR 702.35a / CR 702.190a / CR 702.188a: each of these
             // keywords carries the alternative cost paid instead of the mana cost.
             (GameAction::CastSpellAsMiracle { .. }, Keyword::Miracle(cost))
-            | (GameAction::CastSpellAsMadness { .. }, Keyword::Madness(cost))
             | (GameAction::CastSpellAsSneak { .. }, Keyword::Sneak(cost))
             | (GameAction::CastSpellAsWebSlinging { .. }, Keyword::WebSlinging(cost)) => {
                 Some(cost.clone())
+            }
+            // CR 702.35a + CR 601.2g: a madness cost's mana part.
+            (GameAction::CastSpellAsMadness { .. }, Keyword::Madness(cost)) => {
+                engine::game::casting::split_alt_cost_components(cost).0
             }
             _ => None,
         })
@@ -670,6 +673,11 @@ fn effect_requires_targets(effect: &Effect) -> bool {
             scope: EffectScope::Single,
             target,
             ..
+        }
+        | Effect::Ungoad {
+            scope: EffectScope::Single,
+            target,
+            ..
         } => !matches!(target, TargetFilter::None),
         _ => false,
     }
@@ -715,8 +723,8 @@ mod tests {
     use engine::game::game_object::GameObject;
     use engine::game::zones::create_object;
     use engine::types::ability::{
-        AbilityDefinition, AbilityKind, PreventionAmount, PreventionScope, QuantityExpr,
-        TargetFilter, TypedFilter,
+        AbilityCost, AbilityDefinition, AbilityKind, PreventionAmount, PreventionScope,
+        QuantityExpr, TargetFilter, TypedFilter,
     };
     use engine::types::actions::GameAction;
     use engine::types::game_state::GameState;
@@ -1199,7 +1207,9 @@ mod tests {
             object.card_types.core_types.push(CoreType::Creature);
             object.mana_cost = ManaCost::generic(5);
             object.keywords.push(Keyword::Miracle(ManaCost::generic(1)));
-            object.keywords.push(Keyword::Madness(ManaCost::generic(2)));
+            object.keywords.push(Keyword::Madness(AbilityCost::Mana {
+                cost: ManaCost::generic(2),
+            }));
             object.keywords.push(Keyword::Sneak(ManaCost::generic(3)));
             object
                 .keywords

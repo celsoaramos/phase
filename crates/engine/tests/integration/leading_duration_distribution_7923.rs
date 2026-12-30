@@ -81,8 +81,7 @@ use engine::types::zones::Zone;
 
 const XANATHAR: &str = "At the beginning of your upkeep, choose target opponent. Until end of turn, that player can't cast spells, you may look at the top card of their library any time, you may play the top card of their library, and you may spend mana as though it were mana of any color to cast spells this way.";
 /// Kiora's and Dovin's printed "dealt to and dealt by target permanent an
-/// opponent controls" is a declared recipient, which the engine cannot scope to
-/// the one chosen permanent and so fails closed. The anaphoric form ("that
+/// opponent controls" is a declared recipient; the anaphoric form ("that
 /// permanent", Maze of Ith's shape) lowers to the same two `PreventDamage` links
 /// under the same leading duration, so it carries this test's duration claim.
 const ANAPHORIC_BIDIRECTIONAL_PREVENT: &str = "[-1]: Untap target permanent an opponent controls. Until your next turn, prevent all damage that would be dealt to and dealt by that permanent.";
@@ -994,7 +993,7 @@ fn leading_host_lifetime_gate_is_subsumed() {
     assert!(
         all_mods
             .iter()
-            .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities)),
+            .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. })),
         "`it loses all abilities` -> RemoveAllAbilities: {all_mods:#?}"
     );
     for mode in [StaticMode::CantAttack, StaticMode::CantBlock] {
@@ -1125,7 +1124,9 @@ fn leading_duration_merge_cards_unchanged() {
         Row { name: "Stolen Strategy", text: "At the beginning of your upkeep, exile the top card of each opponent's library. Until end of turn, you may cast spells from among those exiled cards, and you may spend mana as though it were mana of any color to cast those spells.", types: &["Enchantment"], subtypes: &[], keywords: &[], unimplemented: 0, links: 2, mods: 0 },
         Row { name: "Titanic Ultimatum", text: "Until end of turn, creatures you control get +5/+5 and gain first strike, trample, and lifelink.", types: &["Sorcery"], subtypes: &[], keywords: &[], unimplemented: 0, links: 1, mods: 5 },
         Row { name: "Embiggen", text: "Until end of turn, target non-Brushwagg creature gets +1/+1 for each supertype, card type, and subtype it has.", types: &["Instant"], subtypes: &[], keywords: &[], unimplemented: 0, links: 1, mods: 0 },
-        Row { name: "Sylvan Awakening", text: "Until your next turn, all lands you control become 2/2 Elemental creatures with reach, indestructible, and haste. They're still lands.", types: &["Sorcery"], subtypes: &[], keywords: &["Indestructible"], unimplemented: 0, links: 2, mods: 9 },
+        // CR 205.1b: "They're still lands" retains every prior card type and
+        // subtype, so the animation emits no `RemoveAllSubtypes` (8, not 9).
+        Row { name: "Sylvan Awakening", text: "Until your next turn, all lands you control become 2/2 Elemental creatures with reach, indestructible, and haste. They're still lands.", types: &["Sorcery"], subtypes: &[], keywords: &["Indestructible"], unimplemented: 0, links: 2, mods: 8 },
         Row { name: "Kitesail Larcenist", text: "Flying, ward {1}\nWhen this creature enters, for each player, choose up to one other target artifact or creature that player controls. For as long as this creature remains on the battlefield, the chosen permanents become Treasure artifacts with \"{T}, Sacrifice this artifact: Add one mana of any color\" and lose all other abilities.", types: &["Creature"], subtypes: &["Human", "Pirate"], keywords: &["Flying", "Ward"], unimplemented: 0, links: 2, mods: 5 },
         Row { name: "Dominaria's Judgment", text: "Until end of turn, creatures you control gain protection from white if you control a Plains, from blue if you control an Island, from black if you control a Swamp, from red if you control a Mountain, and from green if you control a Forest.", types: &["Instant"], subtypes: &[], keywords: &[], unimplemented: 0, links: 1, mods: 5 },
         Row { name: "Arm the Cathars", text: "Until end of turn, target creature gets +3/+3, up to one other target creature gets +2/+2, and up to one other target creature gets +1/+1. Those creatures gain vigilance until end of turn.", types: &["Sorcery"], subtypes: &[], keywords: &[], unimplemented: 0, links: 4, mods: 1 },

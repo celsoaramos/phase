@@ -29,6 +29,11 @@ pub fn resolve(
     let Some(player_id) = super::resolve_player_for_context_ref(state, ability, target) else {
         return Ok(());
     };
+    // CR 101.2: "can't" beats the instruction — a player who can't become the
+    // monarch stays as they are, and the current monarch keeps the title.
+    if crate::game::static_abilities::player_has_cant_become_monarch(state, player_id) {
+        return Ok(());
+    }
     state.monarch = Some(player_id);
     // CR 611.3a + CR 725.5: a crowning can flip live monarch-reading statics
     // (designation-anchored control, IsMonarch/NoMonarch gates) — escalate to

@@ -550,7 +550,9 @@ fn granted_self_cost_unearth_costs_the_card_mana_cost() {
             Duration::UntilEndOfTurn,
             TargetFilter::SpecificObject { id: card },
             vec![ContinuousModification::AddKeyword {
-                keyword: Keyword::Unearth(ManaCost::SelfManaCost),
+                keyword: Keyword::Unearth(AbilityCost::Mana {
+                    cost: ManaCost::SelfManaCost,
+                }),
             }],
             None,
         );
@@ -612,7 +614,9 @@ fn granted_self_cost_unearth_on_a_card_with_no_mana_cost_is_unpayable() {
             Duration::UntilEndOfTurn,
             TargetFilter::SpecificObject { id: card },
             vec![ContinuousModification::AddKeyword {
-                keyword: Keyword::Unearth(ManaCost::SelfManaCost),
+                keyword: Keyword::Unearth(AbilityCost::Mana {
+                    cost: ManaCost::SelfManaCost,
+                }),
             }],
             None,
         );

@@ -10,10 +10,12 @@ use super::support::*;
 use crate::parser::oracle_effect::parse_effect_chain_with_context_ability_root;
 use crate::parser::oracle_nom::defender_exception;
 use crate::parser::oracle_nom::defender_exception::DefenderExceptionSegment;
+use crate::parser::oracle_nom::error::oracle_err;
 use crate::types::ability::PlayerFilter;
+use crate::types::ability::RetainedAbilityClass;
 use crate::types::ability::TurnWindow;
 use nom::character::complete::{alphanumeric1, char, digit1, one_of};
-use nom::combinator::{all_consuming, map_res, not, opt, peek, recognize};
+use nom::combinator::{all_consuming, map, map_res, not, opt, peek, recognize};
 use nom::sequence::{delimited, pair, terminated};
 
 /// CR 509.1b: "can't block X" is the whitelist "can block only attackers that
@@ -93,10 +95,13 @@ pub(crate) fn lower_rule_static(
         RuleStaticPredicate::MustBlock => StaticDefinition::new(StaticMode::MustBlock)
             .affected(affected)
             .description(description.to_string()),
-        RuleStaticPredicate::MustBeBlocked => {
-            StaticDefinition::new(StaticMode::MustBeBlocked { by: None })
-                .affected(affected)
-                .description(description.to_string())
+        RuleStaticPredicate::MustBeBlocked { min_blockers } => {
+            StaticDefinition::new(StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers,
+            })
+            .affected(affected)
+            .description(description.to_string())
         }
         RuleStaticPredicate::Goaded => StaticDefinition::new(StaticMode::Goaded)
             .affected(affected)
@@ -139,7 +144,9 @@ pub(crate) fn lower_rule_static(
         }
         RuleStaticPredicate::LoseAllAbilities => StaticDefinition::continuous()
             .affected(affected)
-            .modifications(vec![ContinuousModification::RemoveAllAbilities])
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }])
             .description(description.to_string()),
         RuleStaticPredicate::NoMaximumHandSize => {
             StaticDefinition::new(StaticMode::NoMaximumHandSize)
@@ -332,6 +339,19 @@ pub(crate) fn typed_filter_for_subtype(subtype: &str) -> TypedFilter {
     // rather than fabricating a zero-match `Subtype("Legendary Human")` (General's
     // Enforcer "Legendary Humans you control", Kashi-Tribe Elite "Legendary
     // Snakes you control").
+    // CR 205.3m: "Each <subtype> you control has …" (Skeletal Swarming: "Each
+    // Skeleton you control has trample") is the singular distributive form of
+    // "<subtypes> you control have …"; the quantifier is not part of the
+    // subtype. Without the peel the descriptor became `Subtype("Each
+    // Skeleton")`, which no object has.
+    let subtype_lower = subtype.to_lowercase();
+    if let Ok((rest_lower, _)) = tag::<_, _, OracleError<'_>>("each ").parse(subtype_lower.as_str())
+    {
+        let rest = subtype[subtype.len() - rest_lower.len()..].trim();
+        if !rest.is_empty() {
+            return typed_filter_for_subtype(rest);
+        }
+    }
     if let Some((supertype, rest)) = split_leading_supertype(subtype) {
         let mut filter = typed_filter_for_subtype(rest);
         filter
@@ -573,7 +593,7 @@ pub(crate) fn parse_attached_condition_run(input: &str) -> OracleResult<'_, Stat
 /// None }`) is modeled by `try_split_and_must_attack_block` /
 /// `RuleStaticPredicate::MustBeBlocked`. The FILTERED form ("must be blocked by
 /// a Dalek if able", "must be blocked by an Eldrazi if able") lowers to the
-/// parameterized `StaticMode::MustBeBlocked { by: Some(filter) }`. This
+/// parameterized `StaticMode::MustBeBlocked { by: Some(filter), min_blockers: 1 }`. This
 /// combinator captures ONLY the filtered form — the `tag("must be blocked by ")`
 /// requires the "by " that the bare form lacks — and returns the inner quality
 /// span; the caller parses it into a `TargetFilter`. The successful combinator
@@ -849,6 +869,29 @@ pub(crate) fn parse_enchanted_equipped_predicate(
                     }
                     return defs;
                 }
+                // Fork (MagicFinder) — CR 509.1b + CR 611.3a: an Otherwise tail
+                // that is ONLY a restriction (Bonds of Faith: "Enchanted creature
+                // gets +2/+2 as long as it's a Human. Otherwise, it can't attack
+                // or block."). The restriction is hosted on the source like every
+                // attached restriction, under the strict complement of the head's
+                // condition; the head keeps its own gate.
+                if let Some(modes) =
+                    attached_restriction_modes(tail_lower.trim_end().trim_end_matches('.'))
+                        .filter(|modes| !modes.is_empty())
+                {
+                    let otherwise = StaticCondition::Not {
+                        condition: Box::new(head_condition),
+                    };
+                    let mut defs = vec![primary];
+                    for mode in modes {
+                        let mut restriction = StaticDefinition::new(mode)
+                            .affected(affected.clone())
+                            .description(description.to_string());
+                        attach_gated_condition(&mut restriction, otherwise.clone(), head);
+                        defs.push(restriction);
+                    }
+                    return defs;
+                }
             }
         }
     }
@@ -900,6 +943,17 @@ pub(crate) fn parse_enchanted_equipped_predicate(
                                 )
                             }),
                     );
+                } else if let Some(condition) =
+                    pred_tp.split_around(" if ").and_then(|(_, after_cond)| {
+                        // CR 611.3a + CR 502.3: "Enchanted creature doesn't
+                        // untap … if it attacked during its controller's last
+                        // turn" (Tangle Kelp) — "it" is the host, not the Aura.
+                        let condition_text = after_cond.original.trim().trim_end_matches('.');
+                        super::shared::parse_recipient_pronoun_state(condition_text)
+                            .map(|condition| gate_cant_untap_condition(condition, condition_text))
+                    })
+                {
+                    def.condition = Some(condition);
                 } else if let Some(condition) = extract_cant_untap_condition(&pred_lower) {
                     def.condition = Some(condition);
                 }
@@ -1318,14 +1372,17 @@ pub(crate) fn parse_enchanted_equipped_predicate(
         // (Slayer's Cleaver: "Equipped creature gets +3/+1 and must be blocked
         // by an Eldrazi if able."). `parse_continuous_modifications` models the
         // P/T/keyword grant; this branch models the filtered blocking
-        // requirement as the typed `MustBeBlocked { by: Some(filter) }` static
+        // requirement as the typed `MustBeBlocked { by: Some(filter), min_blockers: 1 }` static
         // (unconditional — this non-conditional path has no "as long as" gate).
         match extract_must_be_blocked_by_conjunct(predicate) {
             Some(MustBeBlockedByConjunct::Recognized(filter)) => {
                 defs.push(
-                    StaticDefinition::new(StaticMode::MustBeBlocked { by: Some(filter) })
-                        .affected(affected.clone())
-                        .description(description.to_string()),
+                    StaticDefinition::new(StaticMode::MustBeBlocked {
+                        by: Some(filter),
+                        min_blockers: 1,
+                    })
+                    .affected(affected.clone())
+                    .description(description.to_string()),
                 );
             }
             // CR 509.1c: the lure conjunct is present but its quality is
@@ -1382,7 +1439,11 @@ pub(crate) fn scale_pt_quantity(amount: i32, quantity: &QuantityExpr) -> Quantit
 /// each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LossMember {
-    Abilities,
+    /// CR 613.1f: "abilities", optionally "abilities except mana abilities"
+    /// (CR 605.1 — Blood Sun, Town-Razer Tyrant).
+    Abilities {
+        except: Option<RetainedAbilityClass>,
+    },
     CardTypes,
     CreatureTypes,
     /// CR 205.3i: land types (Alpine Moon, Lithoform Blight, Ultima, Origin of
@@ -1413,14 +1474,26 @@ pub(crate) fn parse_loss_enumeration(input: &str) -> OracleResult<'_, Vec<LossMe
                 // is not pre-consumed by ", ".
                 alt((tag(", and "), tag(" and "), tag(", "))),
                 alt((
-                    value(LossMember::Abilities, tag("abilities")),
+                    map(
+                        preceded(
+                            tag("abilities"),
+                            opt(value(
+                                RetainedAbilityClass::Mana,
+                                tag(" except mana abilities"),
+                            )),
+                        ),
+                        |except| LossMember::Abilities { except },
+                    ),
                     value(LossMember::CardTypes, tag("card types")),
                     value(LossMember::CreatureTypes, tag("creature types")),
                     value(LossMember::LandTypes, tag("land types")),
                 )),
             ),
         ),
-        value(vec![LossMember::Abilities], parse_has_no_abilities),
+        value(
+            vec![LossMember::Abilities { except: None }],
+            parse_has_no_abilities,
+        ),
     ))
     .parse(input)
 }
@@ -1733,11 +1806,11 @@ pub(crate) enum BasePtSide {
 }
 
 /// Build a `QuantityExpr` for one side of a dynamic base-P/T pattern.
-pub(crate) fn base_pt_side_to_expr(side: BasePtSide, x_ref: &QuantityRef) -> QuantityExpr {
+pub(crate) fn base_pt_side_to_expr(side: BasePtSide, x_expr: &QuantityExpr) -> QuantityExpr {
     match side {
         BasePtSide::Fixed { value } => QuantityExpr::Fixed { value },
         BasePtSide::Dynamic { sign } => {
-            let inner = QuantityExpr::Ref { qty: x_ref.clone() };
+            let inner = x_expr.clone();
             if sign < 0 {
                 QuantityExpr::Multiply {
                     factor: -1,
@@ -1750,18 +1823,24 @@ pub(crate) fn base_pt_side_to_expr(side: BasePtSide, x_ref: &QuantityRef) -> Qua
     }
 }
 
-/// Resolve the `QuantityRef` that X binds to for a dynamic base-P/T effect.
+/// Resolve the quantity that X binds to for a dynamic base-P/T effect.
 /// Spell-cast contexts (Biomass Mutation) have no explicit "where X is" clause:
 /// X is the cost X paid when the spell was cast, so fall back to `CostXPaid`.
-/// When a "where X is …" expression is present, parse it via the nom quantity grammar.
-pub(crate) fn resolve_base_pt_x_ref(where_x_expression: Option<&str>) -> Option<QuantityRef> {
+/// When a "where X is …" expression is present, parse it via the nom quantity
+/// grammar, then (Fork (MagicFinder)) via the shared CDA quantity grammar for
+/// compound counts such as a sum over several zones (Candlekeep Inspiration:
+/// "the number of cards you own in exile and in your graveyard that are …").
+pub(crate) fn resolve_base_pt_x_expr(where_x_expression: Option<&str>) -> Option<QuantityExpr> {
     if let Some(expr) = where_x_expression {
         return super::oracle_nom::quantity::parse_quantity_ref_complete(expr)
             .ok()
-            .map(|(_, qty)| qty);
+            .map(|(_, qty)| QuantityExpr::Ref { qty })
+            .or_else(|| crate::parser::oracle_quantity::parse_cda_quantity(expr));
     }
     // CR 107.3m: In a spell-cast context, X refers to the value paid for {X}.
-    Some(QuantityRef::CostXPaid)
+    Some(QuantityExpr::Ref {
+        qty: QuantityRef::CostXPaid,
+    })
 }
 
 pub(crate) fn parse_base_power_mod(text: &str) -> Option<i32> {
@@ -2031,6 +2110,10 @@ pub(crate) fn is_text_based_cost_prefix(lower_prefix: &str) -> bool {
         value((), tag("remove ")),
         value((), tag("reveal ")),
         value((), tag("return ")),
+        // CR 701.3d: "Unattach <attachment>" alone is a granted ability's whole
+        // cost (Blinding Powder's equipped creature has "Unattach Blinding
+        // Powder: …").
+        value((), tag("unattach ")),
     ))
     .parse(lower_prefix)
     .is_ok()
@@ -2349,26 +2432,41 @@ pub(crate) fn parse_graveyard_permission_condition(
 }
 
 /// CR 614.1a + CR 607.1: The linked stack-exit destination sentence shared by
-/// every "cast this way" permission ("… If a spell cast this way would be put
-/// into your graveyard, exile it instead."). Single authority for the literal:
-/// both the all-consuming recognizer below and
-/// `restriction::split_exile_spell_cast_this_way_rider` (which peels the
-/// sentence off a rider run before the additional-cost parse) key on this text.
-pub(crate) const EXILE_SPELL_CAST_THIS_WAY_RIDER: &str =
-    "if a spell cast this way would be put into your graveyard, exile it instead";
+/// every "cast this way" permission, as a sentence head: "If a spell cast this
+/// way would be put into your graveyard, exile it instead." (the permission
+/// form) or "If you cast this card this way and it would be put into your
+/// graveyard, exile it instead." (a card's own permission: Glimpse the Cosmos).
+/// Single authority for the sentence: both the all-consuming recognizer below
+/// and `restriction::split_exile_spell_cast_this_way_rider` (which peels the
+/// sentence off a rider run before the cost riders parse) use it.
+pub(crate) fn parse_exile_spell_cast_this_way_sentence(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("if "),
+            alt((
+                tag("a spell cast this way would be put"),
+                recognize((
+                    tag("you cast "),
+                    alt((tag("this card"), tag("this spell"), tag("~"))),
+                    tag(" this way and it would be put"),
+                )),
+            )),
+            tag(" into your graveyard, exile it instead"),
+        ),
+    )
+    .parse(input)
+}
 
-/// CR 614.1a + CR 607.1: Recognize the trailing "If a spell cast this way
-/// would be put into your graveyard, exile it instead." sentence as a
-/// whole-text suffix (leading period/space tolerated). The sentence is the
-/// CR 614.1a replacement of the stack→graveyard event, linked back to the
-/// cast permission by "this way" (CR 607.1).
+/// CR 614.1a + CR 607.1: Recognize the trailing destination sentence
+/// ([`parse_exile_spell_cast_this_way_sentence`]) as a whole-text suffix
+/// (leading period/space tolerated). The sentence is the CR 614.1a
+/// replacement of the stack→graveyard event, linked back to the cast
+/// permission by "this way" (CR 607.1).
 pub(crate) fn parse_exile_spell_cast_this_way_rider(input: &str) -> OracleResult<'_, ()> {
     all_consuming(preceded(
         terminated(opt(tag(".")), space0),
-        value(
-            (),
-            terminated(tag(EXILE_SPELL_CAST_THIS_WAY_RIDER), opt(tag("."))),
-        ),
+        terminated(parse_exile_spell_cast_this_way_sentence, opt(tag("."))),
     ))
     .parse(input)
 }
@@ -2660,10 +2758,54 @@ pub(crate) fn parse_nth_qualified_spell_filter(lower: &str) -> NthQualifiedSpell
             filters: vec![a, b],
         },
     };
+    // CR 106.3: "… each turn that mana from a Treasure was spent to cast".
+    let filter = match text_after_first_spell_timing(post) {
+        Some(tail) => match parse_mana_source_spent_to_cast_clause(tail) {
+            Ok((_, subtype)) => with_mana_source_subtype(filter, subtype),
+            Err(_) => filter,
+        },
+        None => filter,
+    };
     NthQualifiedSpell::Supported {
         filter,
         timing,
         ordinal,
+    }
+}
+
+/// The text after the timing phrase of a first-qualified-spell subject.
+fn text_after_first_spell_timing(post: &str) -> Option<&str> {
+    nom_primitives::scan_preceded(post.trim(), parse_first_spell_timing_phrase)
+        .map(|(_, _, after)| after)
+}
+
+/// CR 106.3 + CR 601.2h: " that mana from a <subtype> was spent to cast" at the
+/// head of the text after the timing phrase (Rain of Riches). Returns the
+/// canonical subtype.
+fn parse_mana_source_spent_to_cast_clause(input: &str) -> OracleResult<'_, String> {
+    let (rest, _) = (space0, tag("that mana from "), alt((tag("an "), tag("a ")))).parse(input)?;
+    let (rest, noun) =
+        terminated(take_until(" was spent to cast"), tag(" was spent to cast")).parse(rest)?;
+    match parse_subtype(noun) {
+        Some((subtype, consumed)) if consumed == noun.len() => Ok((rest, subtype)),
+        _ => Err(oracle_err(input)),
+    }
+}
+
+/// Narrow `filter` to spells cast with mana from a source of `subtype`.
+fn with_mana_source_subtype(filter: TargetFilter, subtype: String) -> TargetFilter {
+    let prop = FilterProp::SpentManaFromSubtype { subtype };
+    match filter {
+        TargetFilter::Typed(mut typed) => {
+            typed.properties.push(prop);
+            TargetFilter::Typed(typed)
+        }
+        other => TargetFilter::And {
+            filters: vec![
+                other,
+                TargetFilter::Typed(TypedFilter::card().properties(vec![prop])),
+            ],
+        },
     }
 }
 
@@ -2676,9 +2818,10 @@ pub(crate) fn parse_nth_qualified_spell_filter(lower: &str) -> NthQualifiedSpell
 /// …"). On the keyword-grant path the grant verb was already split off by the
 /// caller, so a clean subject must terminate at the timing phrase. Any trailing
 /// residue means an unrepresentable qualifier sits in the discarded region
-/// (Rain of Riches' "that mana from a Treasure was spent to cast"; TARDIS Bay's
-/// post-timing "with mana value 2 or greater"), so the keyword-grant caller must
-/// decline rather than emit a residue-blind gate.
+/// (TARDIS Bay's post-timing "with mana value 2 or greater"), so the
+/// keyword-grant caller must decline rather than emit a residue-blind gate. The
+/// one post-timing qualifier the filter parser reads is "that mana from a
+/// <subtype> was spent to cast" (Rain of Riches).
 ///
 /// Lives next to the parser whose discard it audits. Called ONLY from the
 /// keyword-grant arm — the cost-modifier consumer legitimately expects trailing
@@ -2691,12 +2834,12 @@ pub(crate) fn nth_qualified_spell_subject_fully_consumed(subject: &str) -> bool 
     let Some((_, post)) = split_first_spell_cast_region(after_prefix) else {
         return false;
     };
-    let Some((_, _, after_timing)) =
-        nom_primitives::scan_preceded(post.trim(), parse_first_spell_timing_phrase)
-    else {
+    let Some(after_timing) = text_after_first_spell_timing(post) else {
         return false;
     };
-    after_timing.trim().is_empty()
+    let residue =
+        parse_mana_source_spent_to_cast_clause(after_timing).map_or(after_timing, |(rest, _)| rest);
+    residue.trim().is_empty()
 }
 
 fn split_first_spell_cast_region(subject: &str) -> Option<(&str, &str)> {
@@ -2834,6 +2977,36 @@ pub(crate) fn parse_self_spell_target_cost_filter(lower: &str) -> Option<TargetF
     ])))
 }
 
+/// CR 115.1 + CR 601.2f: a player target named by a cost modifier's "that
+/// target <X>" clause — "you", "an opponent", optionally "or a/an <object>"
+/// (Monastery Siege: "Spells your opponents cast that target you or a
+/// permanent you control cost {2} more to cast"). The article of the first
+/// alternative may already be stripped by the caller.
+fn parse_cost_modifier_player_target(target_text: &str) -> Option<TargetFilter> {
+    type VE<'a> = OracleError<'a>;
+    let (rest, player) = alt((
+        value(TargetFilter::Controller, tag::<_, _, VE>("you")),
+        value(
+            TargetFilter::Opponent,
+            preceded(opt(tag("an ")), tag("opponent")),
+        ),
+    ))
+    .parse(target_text)
+    .ok()?;
+    if rest.is_empty() {
+        return Some(player);
+    }
+    let (object_text, _) = (tag::<_, _, VE>(" or "), opt(nom_primitives::parse_article))
+        .parse(rest)
+        .ok()?;
+    let (object, remainder) = parse_type_phrase_folding(object_text.trim_start());
+    (remainder.trim().is_empty() && !matches!(object, TargetFilter::Any)).then(|| {
+        TargetFilter::Or {
+            filters: vec![player, object],
+        }
+    })
+}
+
 pub(crate) fn parse_cost_modifier_target_filter(lower: &str) -> Option<TargetFilter> {
     type VE<'a> = OracleError<'a>;
 
@@ -2851,20 +3024,39 @@ pub(crate) fn parse_cost_modifier_target_filter(lower: &str) -> Option<TargetFil
     let (_, target_text) = take_until::<_, _, VE>(" cost").parse(input).ok()?;
 
     let target_text = target_text.trim();
-    let target_filter = if matches!(
-        target_text,
-        "this creature" | "this permanent" | "this card" | "~" | "itself"
-    ) {
+    // CR 109.5 + CR 113.6b: a self-referential target ("that target this
+    // creature", "… target ~") names the static's own source. "it" is the same
+    // referent when the static is the source's own ("As long as ~ is on the
+    // stack, spells that target it cost {2} more" — Kaervek's Torch).
+    let self_target: nom::IResult<&str, (), VE> = value(
+        (),
+        (
+            alt((
+                tag("this creature"),
+                tag("this permanent"),
+                tag("this card"),
+                tag("this spell"),
+                tag("~"),
+                tag("itself"),
+                tag("it"),
+            )),
+            nom::combinator::eof,
+        ),
+    )
+    .parse(target_text);
+    let target_filter = if self_target.is_ok() {
         Some(TargetFilter::SelfRef)
     } else {
-        parse_commander_subject_filter(target_text).or_else(|| {
-            let (filter, remainder) = parse_type_phrase_folding(target_text);
-            if remainder.trim().is_empty() && !matches!(filter, TargetFilter::Any) {
-                Some(filter)
-            } else {
-                None
-            }
-        })
+        parse_commander_subject_filter(target_text)
+            .or_else(|| parse_cost_modifier_player_target(target_text))
+            .or_else(|| {
+                let (filter, remainder) = parse_type_phrase_folding(target_text);
+                if remainder.trim().is_empty() && !matches!(filter, TargetFilter::Any) {
+                    Some(filter)
+                } else {
+                    None
+                }
+            })
     }?;
 
     Some(TargetFilter::Typed(TypedFilter::card().properties(vec![
@@ -2981,6 +3173,7 @@ pub(crate) fn try_parse_cost_floor(text: &str, lower: &str) -> Option<StaticDefi
         // governs where an unmatched colored REDUCTION unit may go — never
         // engages here. Present only because the field is shared with Reduce.
         reach: CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     })
     .description(text.to_string());
 

@@ -80,7 +80,7 @@ fn synthesize_unearth_builds_graveyard_activated_sorcery_chain() {
         shards: vec![ManaCostShard::Black],
         generic: 2,
     };
-    let mut face = face_with(Keyword::Unearth(cost.clone()));
+    let mut face = face_with(Keyword::Unearth(AbilityCost::Mana { cost: cost.clone() }));
     synthesize_unearth(&mut face);
 
     assert_eq!(face.abilities.len(), 1, "exactly one synthesized ability");
@@ -202,8 +202,12 @@ fn synthesize_unearth_is_noop_without_keyword() {
 #[test]
 fn synthesize_unearth_emits_one_ability_per_keyword() {
     let mut face = CardFace::default();
-    face.keywords.push(Keyword::Unearth(ManaCost::generic(1)));
-    face.keywords.push(Keyword::Unearth(ManaCost::generic(3)));
+    face.keywords.push(Keyword::Unearth(AbilityCost::Mana {
+        cost: ManaCost::generic(1),
+    }));
+    face.keywords.push(Keyword::Unearth(AbilityCost::Mana {
+        cost: ManaCost::generic(3),
+    }));
     synthesize_unearth(&mut face);
     assert_eq!(face.abilities.len(), 2);
 }
@@ -232,7 +236,9 @@ fn setup_graveyard_creature(state: &mut GameState) -> ObjectId {
         obj.base_card_types.core_types.push(CoreType::Creature);
     }
     let mut face = CardFace::default();
-    face.keywords.push(Keyword::Unearth(ManaCost::default()));
+    face.keywords.push(Keyword::Unearth(AbilityCost::Mana {
+        cost: ManaCost::default(),
+    }));
     synthesize_unearth(&mut face);
     Arc::make_mut(&mut state.objects.get_mut(&source).unwrap().abilities).extend(face.abilities);
     source

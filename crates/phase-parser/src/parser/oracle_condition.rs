@@ -4,7 +4,7 @@ use crate::parser::oracle_nom::error::OracleError;
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_until};
 use nom::character::complete::{multispace0, one_of};
-use nom::combinator::{all_consuming, opt, value};
+use nom::combinator::{all_consuming, eof, opt, value};
 use nom::sequence::terminated;
 use nom::Parser;
 
@@ -12,8 +12,8 @@ use super::oracle_nom::condition as nom_condition;
 use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_target::parse_type_phrase_folding;
 use crate::types::ability::{
-    Comparator, FilterProp, ParsedCondition, PlayerScope, QuantityExpr, QuantityRef,
-    StaticCondition, TargetFilter, TypedFilter,
+    Comparator, FilterProp, ParsedCondition, PlayerFilter, PlayerRelation, PlayerScope,
+    QuantityExpr, QuantityRef, StaticCondition, TargetFilter, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
@@ -65,6 +65,13 @@ pub fn parse_restriction_condition(text: &str) -> Option<ParsedCondition> {
     // comparison), and the restriction evaluator's own variant is the canonical one.
     if let Some(power) = parse_source_power_threshold(&lower) {
         return Some(ParsedCondition::SourcePowerAtLeast { minimum: power });
+    }
+    // CR 303.4 + CR 602.5b: likewise the attached-land untapped gate ("Activate
+    // only if enchanted land is untapped" — Earthlore): the shared grammar also
+    // reads the attached permanent's tap status, and the restriction keeps its
+    // dedicated leaf.
+    if let Some(required_type) = parse_source_untapped_attached_to(&lower) {
+        return Some(ParsedCondition::SourceUntappedAttachedTo { required_type });
     }
     match parse_shared_restriction_condition(&lower) {
         // The shared grammar recognized the phrase and `ParsedCondition` can hold it.
@@ -135,6 +142,20 @@ fn parse_shared_restriction_condition(text: &str) -> SharedRestrictionParse {
 /// A parser that exists merely because the shared grammar spells the phrase differently
 /// is NOT justified — teach `parse_inner_condition` the phrasing instead (that is where
 /// every static ability with the same words already looks).
+/// CR 303.4 + CR 301.5: the source has at least one attachment of `kind`.
+fn source_attachment_restriction(kind: crate::types::ability::AttachmentKind) -> ParsedCondition {
+    ParsedCondition::SourceMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
+            FilterProp::HasAttachment {
+                kind,
+                controller: None,
+                exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
+            },
+        ])),
+    }
+}
+
 fn parse_restriction_only_condition(text: &str) -> Option<ParsedCondition> {
     // JUSTIFICATION 1 — restriction-context referent (CR 601.3d).
     //
@@ -226,6 +247,29 @@ fn parse_restriction_only_condition(text: &str) -> Option<ParsedCondition> {
 /// failed candidate parse, so the source clause stays visible as `Effect::Unimplemented`
 /// rather than becoming a restriction that silently evaluates to "always true" or, worse,
 /// to a weaker approximation of the printed text.
+/// CR 506.2 + CR 802.2a: at least one defending player controls `count`
+/// (per `comparator`) permanents matching `filter`.
+fn some_defending_player_controls(
+    filter: TargetFilter,
+    comparator: Comparator,
+    count: i32,
+) -> ParsedCondition {
+    ParsedCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::PlayerCount {
+                filter: PlayerFilter::ControlsCount {
+                    relation: PlayerRelation::Defending,
+                    filter,
+                    comparator,
+                    count: Box::new(QuantityExpr::Fixed { value: count }),
+                },
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    }
+}
+
 fn static_condition_to_restriction_condition(
     condition: StaticCondition,
 ) -> Option<ParsedCondition> {
@@ -264,10 +308,24 @@ fn static_condition_to_restriction_condition(
             .map(static_condition_to_restriction_condition)
             .collect::<Option<Vec<_>>>()
             .map(|conditions| ParsedCondition::Or { conditions }),
-        StaticCondition::Not { condition } => static_condition_to_restriction_condition(*condition)
-            .map(|condition| ParsedCondition::Not {
-                condition: Box::new(condition),
+        // CR 506.2 + CR 802.2a: "only if defending player controls a/no
+        // <type>" (Arcum's Sleigh, Kjeldoran Guard) — the activator names one
+        // defending player, so the restriction holds when some defending
+        // player controls a matching permanent (or none). Negating the
+        // positive count would demand it of EVERY defending player instead.
+        StaticCondition::DefendingPlayerControls { filter } => Some(
+            some_defending_player_controls(filter, Comparator::GE, 1),
+        ),
+        StaticCondition::Not { condition } => match *condition {
+            StaticCondition::DefendingPlayerControls { filter } => Some(
+                some_defending_player_controls(filter, Comparator::EQ, 0),
+            ),
+            condition => static_condition_to_restriction_condition(condition).map(|condition| {
+                ParsedCondition::Not {
+                    condition: Box::new(condition),
+                }
             }),
+        },
         // CR 601.3 + CR 602.5: a presence check ("a creature is attacking you",
         // "you control a [type]") is equivalent to "the count of matching
         // objects is at least one". `ParsedCondition` has no `IsPresent`
@@ -288,7 +346,7 @@ fn static_condition_to_restriction_condition(
         // The `Not` recursion arm above yields `Not(IsYourTurn)` for
         // "it's not your turn".
         StaticCondition::DuringYourTurn => Some(ParsedCondition::IsYourTurn),
-        StaticCondition::DuringYourEndStep => None,
+        StaticCondition::DuringYourEndStep | StaticCondition::DuringOpponentsEndStep => None,
         // CR 102.3 + CR 805.4a: keep the opponent relation distinct from
         // `Not(IsYourTurn)`, which would incorrectly include a teammate's turn.
         StaticCondition::DuringOpponentsTurn => Some(ParsedCondition::IsOpponentsTurn),
@@ -306,7 +364,55 @@ fn static_condition_to_restriction_condition(
         StaticCondition::SourceMatchesFilter { filter } if filter == TargetFilter::suspended_card(None) => {
             Some(ParsedCondition::SourceMatchesFilter { filter })
         }
+        // CR 302.6 + CR 602.5b: "you've controlled this artifact continuously since
+        // the beginning of your most recent turn" (Rocket Launcher) — the
+        // continuity filter on the source has an exact evaluator.
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(ref typed),
+        } if typed.type_filters.is_empty()
+            && typed.controller.is_none()
+            && typed.properties == [FilterProp::ControlledContinuouslySinceTurnBegan] =>
+        {
+            Some(ParsedCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(typed.clone()),
+            })
+        }
+        // CR 404.1 + CR 404.2 + CR 602.5: "only if three or more creature cards
+        // are above this card" (Ashen Ghoul) — the graveyard-order filter on the
+        // source has an exact evaluator.
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(ref typed),
+        } if typed.type_filters.is_empty()
+            && typed.controller.is_none()
+            && matches!(typed.properties.as_slice(), [FilterProp::CardsAbove { .. }]) =>
+        {
+            Some(ParsedCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(typed.clone()),
+            })
+        }
+        // CR 602.1b + CR 702.122a: "Activate only if this permanent is a creature"
+        // (Flywheel Racer, a Vehicle) reads the source's current card types, so a
+        // crewed Vehicle qualifies.
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(ref typed),
+        } if typed.type_filters == [TypeFilter::Creature]
+            && typed.controller.is_none()
+            && typed.properties.is_empty() =>
+        {
+            Some(ParsedCondition::SourceIsCreature)
+        }
         StaticCondition::SourceInZone { zone } => Some(ParsedCondition::SourceInZone { zone }),
+        // CR 303.4 + CR 301.5 + CR 602.5: "Activate only if this creature is
+        // enchanted / isn't equipped" (Hakim, Loreweaver) reads the source's
+        // phased-in attachments of that kind — the same predicate the static
+        // `SourceIsEnchanted` / `SourceIsEquipped` evaluate, carried by the
+        // source filter's attachment property.
+        StaticCondition::SourceIsEnchanted => Some(source_attachment_restriction(
+            crate::types::ability::AttachmentKind::Aura,
+        )),
+        StaticCondition::SourceIsEquipped => Some(source_attachment_restriction(
+            crate::types::ability::AttachmentKind::Equipment,
+        )),
         StaticCondition::SourceIsAttacking => Some(ParsedCondition::SourceIsAttacking),
         StaticCondition::SourceIsBlocked => Some(ParsedCondition::SourceIsBlocked),
         StaticCondition::SourceEnteredThisTurn => Some(ParsedCondition::SourceEnteredThisTurn),
@@ -431,7 +537,6 @@ fn static_condition_to_restriction_condition(
         | StaticCondition::DayNightIs { .. }
         | StaticCondition::CastVariantPaid { .. }
         | StaticCondition::ClassLevelGE { .. }
-        | StaticCondition::DefendingPlayerControls { .. }
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsBlocking
         | StaticCondition::IsMonarch { .. }
@@ -453,8 +558,6 @@ fn static_condition_to_restriction_condition(
         | StaticCondition::SourceIsSaddled
         | StaticCondition::SourceCaseSolved
         | StaticCondition::SourceControllerEquals { .. }
-        | StaticCondition::SourceIsEquipped
-        | StaticCondition::SourceIsEnchanted
         | StaticCondition::SourceIsMonstrous
         | StaticCondition::SourceIsHarnessed
         | StaticCondition::SourceMatchesFilter { .. }
@@ -573,6 +676,34 @@ fn parse_source_condition(text: &str) -> Option<ParsedCondition> {
     {
         return None;
     }
+    // CR 602.5 + CR 509.1g: "~ blocked or was blocked by a blue creature this
+    // turn" (Sea Troll) — the source's own block history with a partner of a
+    // kind. `StaticCondition` carries no block-history predicate, so the shared
+    // grammar cannot produce it.
+    if let Ok((predicate, ())) = value(
+        (),
+        alt((tag::<_, _, OracleError<'_>>("~ "), tag("this creature "))),
+    )
+    .parse(text)
+    {
+        if let Some((prop, consumed)) =
+            super::oracle_target::parse_block_partner_by_kind_predicate(predicate)
+        {
+            let ends = (
+                multispace0::<_, OracleError<'_>>,
+                opt(tag(".")),
+                multispace0,
+                eof,
+            )
+                .parse(&predicate[consumed..])
+                .is_ok();
+            if ends {
+                return Some(ParsedCondition::SourceMatchesFilter {
+                    filter: TargetFilter::Typed(TypedFilter::default().properties(vec![prop])),
+                });
+            }
+        }
+    }
     // Zone-based source conditions: "from your graveyard", "[subject] in your graveyard",
     // "in exile", "from your hand", etc. Delegate to the shared zone-phrase scanner so
     // the full zone vocabulary (graveyard/hand/exile/library/battlefield) is covered
@@ -623,6 +754,21 @@ fn parse_source_condition(text: &str) -> Option<ParsedCondition> {
         return Some(ParsedCondition::SourcePowerAtLeast { minimum: power });
     }
     None
+}
+
+/// CR 303.4 + CR 110.5: "enchanted <core type> is untapped" — the permanent the
+/// source Aura enchants is untapped.
+fn parse_source_untapped_attached_to(text: &str) -> Option<CoreType> {
+    let (_, (type_text, _)) = all_consuming((
+        nom::sequence::preceded(
+            tag::<_, _, OracleError<'_>>("enchanted "),
+            take_until(" is untapped"),
+        ),
+        tag(" is untapped"),
+    ))
+    .parse(text)
+    .ok()?;
+    parse_core_type_word(type_text)
 }
 
 fn parse_source_power_threshold(text: &str) -> Option<i32> {
@@ -854,6 +1000,11 @@ pub(crate) fn parse_spell_targets_filter(text: &str) -> Option<ParsedCondition> 
             },
         });
     }
+    // CR 115.1 + CR 601.2c: "it targets two creatures you control" (Wayta,
+    // Trainer Prodigy) counts the distinct chosen targets of that class.
+    if let Some(condition) = parse_spell_targets_count(rest) {
+        return Some(condition);
+    }
     // CR 115.9b: "one or more" is redundant with .any() semantics (Orvar — "if it
     // targets one or more other permanents you control").
     let (rest, _) = opt(alt((
@@ -877,6 +1028,36 @@ pub(crate) fn parse_spell_targets_filter(text: &str) -> Option<ParsedCondition> 
     Some(ParsedCondition::SpellTargetsFilter { filter })
 }
 
+/// CR 115.1 + CR 601.2c: "[N] <type phrase>" after "it targets " with N >= 2 —
+/// at least N distinct chosen targets match the phrase. A singular count ("a",
+/// "one") is the existential `SpellTargetsFilter` form handled by the caller.
+fn parse_spell_targets_count(rest: &str) -> Option<ParsedCondition> {
+    let (after, count) = terminated(
+        nom_primitives::parse_number,
+        tag::<_, _, OracleError<'_>>(" "),
+    )
+    .parse(rest)
+    .ok()?;
+    if count < 2 {
+        return None;
+    }
+    let (filter, remainder) = parse_type_phrase_folding(after);
+    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any | TargetFilter::None) {
+        return None;
+    }
+    Some(ParsedCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::TargetCount {
+                filter: Some(filter),
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed {
+            value: i32::try_from(count).ok()?,
+        },
+    })
+}
+
 fn capitalize_condition_word(text: &str) -> String {
     let mut out = String::new();
     for (index, piece) in text.split_whitespace().enumerate() {
@@ -896,12 +1077,51 @@ fn capitalize_condition_word(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::types::ability::{
-        AggregateFunction, CommanderOwnership, ControllerRef, CountScope, PlayerScope,
-        SharedQuality, TypeFilter,
+        AggregateFunction, CommanderOwnership, ControllerRef, CountScope, PlayerFilter,
+        PlayerRelation, PlayerScope, SharedQuality, TypeFilter,
     };
     use crate::types::card_type::Supertype;
     use crate::types::counter::CounterType;
     use crate::types::event_kinds::PlayerActionKind;
+
+    /// CR 602.1b: "this permanent is a creature" gates on the source's current
+    /// card types; a qualified source filter is not this leaf.
+    #[test]
+    fn source_is_a_creature_restriction_converts_to_the_creature_leaf() {
+        assert_eq!(
+            shared("this permanent is a creature"),
+            ParsedCondition::SourceIsCreature
+        );
+        assert_ne!(
+            parse_restriction_condition("this permanent is a white creature"),
+            Some(ParsedCondition::SourceIsCreature)
+        );
+    }
+
+    /// CR 302.6 + CR 602.5b: "you've controlled this artifact continuously since
+    /// the beginning of your most recent turn" (Rocket Launcher) is the source's
+    /// continuity filter; a non-self subject is not this leaf.
+    #[test]
+    fn controlled_source_continuously_restriction_converts_to_the_continuity_filter() {
+        let expected = ParsedCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default()
+                    .properties(vec![FilterProp::ControlledContinuouslySinceTurnBegan]),
+            ),
+        };
+        for text in [
+            "you've controlled this artifact continuously since the beginning of your most recent turn",
+            "you have controlled ~ continuously since the beginning of your most recent turn",
+        ] {
+            assert_eq!(shared(text), expected, "{text}");
+        }
+        assert_eq!(
+            parse_restriction_condition(
+                "you've controlled target artifact continuously since the beginning of your most recent turn"
+            ),
+            None
+        );
+    }
 
     /// Helper: assert the phrase reaches the SHARED grammar and converts.
     fn shared(text: &str) -> ParsedCondition {
@@ -1155,9 +1375,9 @@ mod tests {
     /// `Unsupported` — and `parse_restriction_condition` must return `None` rather than
     /// let the restriction-only grammar produce a weaker reading of the same words.
     ///
-    /// "~ is a creature" is the witness: the shared grammar reads it as the
+    /// "~ is an artifact" is the witness: the shared grammar reads it as the
     /// filter-carrying `SourceMatchesFilter`; restriction lowering admits only the
-    /// suspended-card filter from that family.
+    /// suspended-card filter and the bare creature filter from that family.
     ///
     /// Fail-on-revert: routing `Unsupported` back into `parse_restriction_only_condition`
     /// makes this `Some(..)` again.
@@ -1174,23 +1394,23 @@ mod tests {
                 .1
         }
 
-        // "~ is a creature" is read by the shared grammar as the filter-carrying
-        // SourceMatchesFilter outside the suspended-card restriction grammar.
-        let creature = shared_static("~ is a creature");
+        // "~ is an artifact" is read by the shared grammar as the filter-carrying
+        // SourceMatchesFilter outside the restriction grammar's exact leaves.
+        let artifact = shared_static("~ is an artifact");
         assert!(matches!(
-            creature,
+            artifact,
             StaticCondition::SourceMatchesFilter { .. }
         ));
         assert_eq!(
-            static_condition_to_restriction_condition(creature),
+            static_condition_to_restriction_condition(artifact),
             None,
             "a filter-carrying source predicate has no exact restriction representation"
         );
         assert!(matches!(
-            parse_shared_restriction_condition("~ is a creature"),
+            parse_shared_restriction_condition("~ is an artifact"),
             SharedRestrictionParse::Unsupported
         ));
-        assert_eq!(parse_restriction_condition("~ is a creature"), None);
+        assert_eq!(parse_restriction_condition("~ is an artifact"), None);
     }
 
     /// CR 903.3 / CR 903.3d: both commander-control phrasings now convert to the
@@ -1423,8 +1643,6 @@ mod tests {
             // Dumped the whole qualifier into a stringly-typed subtype no permanent has.
             "you control two or more green permanents that share an artist",
             "you control an urza's mine, an urza's power-plant, and an urza's tower",
-            // Compared "creatures you control" against ITSELF.
-            "you control fewer creatures than each opponent",
             // Returned YouControlNoCreatures and swallowed the timing half.
             "you control no creatures and only during your turn",
         ] {
@@ -1434,6 +1652,35 @@ mod tests {
                 "{text:?} must be an honest gap, not a confidently wrong restriction"
             );
         }
+    }
+
+    /// CR 102.2 + CR 109.5: "you control fewer creatures than each opponent" —
+    /// formerly compared "creatures you control" against itself — now asks every
+    /// opponent to control more creatures than you (no opponent at or below).
+    #[test]
+    fn fewer_than_each_opponent_compares_against_every_opponent() {
+        let parsed = parse_restriction_condition("you control fewer creatures than each opponent");
+        let Some(ParsedCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::PlayerCount {
+                            filter:
+                                PlayerFilter::ControlsCount {
+                                    relation,
+                                    comparator: breaker,
+                                    ..
+                                },
+                        },
+                },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        }) = parsed
+        else {
+            panic!("must count the opponents who break the comparison, got {parsed:?}");
+        };
+        assert_eq!(relation, PlayerRelation::Opponent);
+        assert_eq!(breaker, Comparator::LE);
     }
 
     #[test]

@@ -141,7 +141,7 @@ impl ActivationRestrictionStaticGates {
             has_modify_activation_limit: static_kind_present(
                 state,
                 StaticModeKind::ModifyActivationLimit,
-            ),
+            ) || transient_modify_activation_limit_present(state),
             activate_as_instant_sources: ActivateAsInstantSources::from_presence(
                 has_static_activate_as_instant,
                 has_transient_activate_as_instant,
@@ -160,6 +160,17 @@ impl ActivationRestrictionStaticGates {
 fn transient_activate_as_instant_present(state: &crate::types::game_state::GameState) -> bool {
     super::static_abilities::player_scoped_transient_grant_definitions(state, None)
         .any(|(_, _, definition)| matches!(definition.mode, StaticMode::ActivateAsInstant { .. }))
+}
+
+/// CR 611.2a + CR 606.3: cheap presence check for resolution-installed
+/// player-scoped `ModifyActivationLimit` caps ("you may activate loyalty
+/// abilities of ~ twice this turn rather than only once" — Kaito, Dancing
+/// Shadow). Shares the player-scoped grant authority with the exact scan in
+/// `activation_limit_from_statics`.
+fn transient_modify_activation_limit_present(state: &crate::types::game_state::GameState) -> bool {
+    super::static_abilities::player_scoped_transient_grant_definitions(state, None).any(
+        |(_, _, definition)| matches!(definition.mode, StaticMode::ModifyActivationLimit { .. }),
+    )
 }
 
 /// CR 601.3: A player can begin to cast a spell only if a rule or effect allows that player
@@ -550,6 +561,8 @@ pub(crate) fn spell_cast_record_for(
         cast_variant,
         // CR 702.33d: Kicker-paid state captured at cast time.
         was_kicked: !obj.kickers_paid.is_empty(),
+        // CR 106.3 + CR 601.2h: what the spent mana came from.
+        mana_source_subtypes: mana_source_subtypes(obj),
         // CR 400.7: stable storage id of the cast object — the canonical
         // history record carries provenance so own-cast exclusion (CR 601.2i)
         // can identify a permanent's own pending cast positionally.
@@ -565,6 +578,20 @@ pub(crate) fn spell_cast_record_for(
         // exile, and that object can only be cast as a prepare spell.
         prepared_copy_source: obj.prepared_copy_source,
     }
+}
+
+/// CR 106.3 + CR 601.2h: the distinct subtypes among the sources whose mana was
+/// spent to cast `obj`.
+fn mana_source_subtypes(obj: &GameObject) -> Vec<String> {
+    let mut subtypes: Vec<String> = Vec::new();
+    for source in &obj.mana_spent_source_snapshots {
+        for subtype in &source.lki.subtypes {
+            if !subtypes.contains(subtype) {
+                subtypes.push(subtype.clone());
+            }
+        }
+    }
+    subtypes
 }
 
 pub fn record_spell_cast_from_zone(
@@ -955,6 +982,8 @@ pub fn record_zone_change(
 ) -> usize {
     let object_id = record.object_id;
     let to_zone = record.to_zone;
+    // CR 609.1: the event and its ledger row name the same cause.
+    crate::game::zones::stamp_zone_change_cause(state, record);
     let turn_zone_change_index = state.zone_changes_this_turn.len();
     record.recorded_turn_number = state.turn_number;
     record.turn_zone_change_index = turn_zone_change_index;
@@ -964,8 +993,76 @@ pub fn record_zone_change(
     if to_zone == Zone::Battlefield {
         record_battlefield_entry(state, object_id);
     }
+    note_object_put_into_zone(state, object_id, to_zone);
 
     turn_zone_change_index
+}
+
+/// CR 604.1 + CR 607.2e + CR 113.3d: "Note the [property] of each [card] as
+/// it's put into [zone]" (`StaticMode::NoteAsPutInto`). Each battlefield
+/// permanent whose noting ability functions as `object_id` arrives in
+/// `to_zone`, and whose `affected` filter matches it, notes the property of
+/// the object as it exists in that zone — Bell Borca's ruling reads the card
+/// in exile, where an `{X}` is 0 (CR 202.3e). A permanent that left the
+/// battlefield in the same move is no longer there to note it.
+fn note_object_put_into_zone(
+    state: &mut crate::types::game_state::GameState,
+    object_id: ObjectId,
+    to_zone: Zone,
+) {
+    use crate::game::functioning_abilities::{
+        any_functioning_static_mode, battlefield_statics_matching,
+    };
+    fn note_mode(mode: &StaticMode) -> Option<&StaticMode> {
+        matches!(mode, StaticMode::NoteAsPutInto { .. }).then_some(mode)
+    }
+    if !any_functioning_static_mode(state, |mode| note_mode(mode).is_some()) {
+        return;
+    }
+    if state
+        .objects
+        .get(&object_id)
+        .is_none_or(|object| object.zone != to_zone)
+    {
+        return;
+    }
+    let notes: Vec<(ObjectId, i32)> = battlefield_statics_matching(state, note_mode)
+        .filter_map(|(source, def, mode)| {
+            let StaticMode::NoteAsPutInto { zone, property } = mode else {
+                return None;
+            };
+            if *zone != to_zone || source.id == object_id {
+                return None;
+            }
+            let matches = def.affected.as_ref().is_none_or(|affected| {
+                crate::game::filter::matches_target_filter_for_zone(
+                    state,
+                    object_id,
+                    to_zone,
+                    affected,
+                    &crate::game::filter::FilterContext::from_source(state, source.id),
+                )
+            });
+            if !matches {
+                return None;
+            }
+            crate::game::quantity::object_property_value(state, object_id, *property)
+                .map(|value| (source.id, value))
+        })
+        .collect();
+    if notes.is_empty() {
+        return;
+    }
+    let turn = state.turn_number;
+    for (source, value) in notes {
+        if let Some(source) = state.objects.get_mut(&source) {
+            source
+                .noted_values
+                .push(crate::game::game_object::NotedValue { turn, value });
+        }
+    }
+    // CR 613.4a: a characteristic-defining power that reads the notes changes.
+    state.layers_dirty.mark_full();
 }
 
 /// CR 601.3: Verify casting restrictions are satisfied before allowing a spell to be cast.
@@ -1441,6 +1538,38 @@ fn activation_limit_from_statics(
             }
         }
     }
+    // CR 611.2a + CR 611.2c + CR 606.3: a cap a resolving instruction set for
+    // the rest of the turn (Kaito, Dancing Shadow; Urza Assembles the Titans)
+    // is a player-scoped resolution-installed grant. Its affected set is read
+    // live against the grant's source and controller, exactly as a printed cap
+    // is; the maximum is taken across both, so two "twice rather than only
+    // once" effects still allow only two activations (the cards' rulings).
+    for (static_source_id, controller, definition) in
+        super::static_abilities::player_scoped_transient_grant_definitions(state, Some(player))
+    {
+        let StaticMode::ModifyActivationLimit {
+            keyword: ref kw,
+            new_limit,
+        } = definition.mode
+        else {
+            continue;
+        };
+        if kw == keyword
+            && definition.affected.as_ref().is_some_and(|filter| {
+                super::filter::matches_target_filter(
+                    state,
+                    source_id,
+                    filter,
+                    &super::filter::FilterContext::from_source_with_controller(
+                        static_source_id,
+                        controller,
+                    ),
+                )
+            })
+        {
+            limit = limit.max(u32::from(new_limit));
+        }
+    }
     limit
 }
 
@@ -1670,6 +1799,7 @@ fn restriction_confines_to_sorcery_timing(
         | ActivationRestriction::DuringYourUpkeep
         | ActivationRestriction::DuringCombat
         | ActivationRestriction::BeforeAttackersDeclared
+        | ActivationRestriction::BeforeBlockersDeclared
         | ActivationRestriction::BeforeCombatDamage
         | ActivationRestriction::OnlyOnceEachTurn
         | ActivationRestriction::OnlyOnce
@@ -1739,6 +1869,10 @@ fn activation_restriction_applies(
         ActivationRestriction::DuringCombat => state.phase.is_combat(),
         ActivationRestriction::BeforeAttackersDeclared => {
             before_combat_step(state, Phase::DeclareAttackers, anchor)
+        }
+        // CR 509.1: blockers are declared as the declare blockers step begins.
+        ActivationRestriction::BeforeBlockersDeclared => {
+            before_combat_step(state, Phase::DeclareBlockers, anchor)
         }
         ActivationRestriction::BeforeCombatDamage => {
             before_combat_step(state, Phase::CombatDamage, anchor)
@@ -1910,6 +2044,9 @@ fn casting_restriction_applies(
         // CR 601.2b / CR 601.2h: "Spend only ... on X" restricts how the cost is paid,
         // never when. Always satisfied here; enforced in the mana-payment path.
         CastingRestriction::SpendOnlyOnX { .. } => true,
+        // CR 107.3a + CR 601.2b: a bound on the announced X, never a timing gate;
+        // enforced where the announcement's legal range is computed.
+        CastingRestriction::AnnouncedXAtMost { .. } => true,
         // CR 601.3 + CR 113.6f: the cast's ORIGIN zone must be one the object
         // may be cast from. Consulted at announcement, where the object still
         // occupies its origin — unless an in-flight pending cast (CR 601.2a has
@@ -1977,7 +2114,8 @@ fn restriction_permits_cast_origin(
         | CastingRestriction::AfterCombat
         | CastingRestriction::RequiresCondition { .. }
         | CastingRestriction::CantSpendMana
-        | CastingRestriction::SpendOnlyOnX { .. } => true,
+        | CastingRestriction::SpendOnlyOnX { .. }
+        | CastingRestriction::AnnouncedXAtMost { .. } => true,
     }
 }
 
@@ -2676,6 +2814,11 @@ fn spell_cast_targets(
                 ability: Some(resolved),
                 ..
             } => Some(super::ability_utils::declared_targets_in_chain(resolved)),
+            // CR 115.9b + CR 602.2: an activated ability's committed targets
+            // (an activation trigger's "ability that targets …").
+            StackEntryKind::ActivatedAbility { ability, .. } => {
+                Some(super::ability_utils::declared_targets_in_chain(ability))
+            }
             _ => None,
         })
         .or_else(|| {
@@ -4950,6 +5093,7 @@ mod tests {
                 from_zone: Zone::Hand,
                 cast_variant: crate::types::game_state::CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
@@ -4990,6 +5134,7 @@ mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -5008,6 +5153,7 @@ mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -5026,6 +5172,7 @@ mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,

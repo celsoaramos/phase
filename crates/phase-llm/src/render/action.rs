@@ -2607,6 +2607,8 @@ mod tests {
             unchosen_pile_effect: None,
             source_id: board.bolt,
             pile_source: PileSource::Battlefield,
+            chooser_rule: Default::default(),
+            decided: Default::default(),
         };
         assert_eq!(
             described(&board, GameAction::ChoosePile { pile: PileSide::A }),

@@ -98,6 +98,31 @@ pub enum PlayerActionKind {
     /// action per mode-choice announcement, not per mode. CR 700.2a, CR 700.2b,
     /// and CR 700.2e govern who chooses the modes.
     FaceDilemma,
+    /// CR 116.2b + CR 702.37e + CR 708.8: A player turned a face-down permanent
+    /// face up — by the special action or by a resolving effect ("you turned a
+    /// permanent face up this turn", Oblivious Bookworm).
+    TurnFaceUp,
+    /// CR 116.2h + CR 702.143a: A player foretold a card — exiled it face down
+    /// from their hand by the foretell special action ("the first card you
+    /// foretell each turn", Ranar the Ever-Watchful).
+    Foretell,
+    /// CR 706.1 + CR 706.6 + CR 706.7: A player rolled one die — recorded once
+    /// per surviving die (an ignored roll never happened), the planar die
+    /// included, so "you've rolled three or more dice this turn" (The Space
+    /// Family Goblinson) counts dice, not roll instructions.
+    RollDie,
+    /// CR 705.1 + CR 705.2: A player flipped a coin, keyed by its result in the
+    /// engine's flip vocabulary (`Won` is the coin coming up heads, `Lost` tails),
+    /// so "each player whose coin comes up tails" reads the players whose flip of
+    /// this resolution came up tails (Goblin Assassin).
+    FlippedCoin {
+        result: super::ability::CoinFlipResult,
+    },
+    /// CR 106.12: A player tapped a land for mana — activated a mana ability of
+    /// a land whose activation cost includes {T} ("each player who tapped a
+    /// land for mana this turn", Desolation). Recorded once per such
+    /// activation, from the single `TappedForMana` event it emits.
+    TappedLandForMana,
 }
 
 /// CR 701.30d: Result of a clash — whether the controller won, lost, or tied.

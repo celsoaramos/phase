@@ -873,10 +873,11 @@ fn per_opponent_choice_in_a_trigger_destroys_the_picks() {
 // T14 / T15: cards that must not change meaning
 // ---------------------------------------------------------------------------
 
-/// Chaos Defiler's consumer ("Destroy one of them chosen at random") is not
-/// built; it must stay an honest gap rather than a destroy with no producer.
+/// Chaos Defiler's consumer ("Destroy one of them chosen at random") is the
+/// rule's random-pick continuation: the game picks one permanent of the whole
+/// chosen set and destroys it (runtime in `mf_cobertura_20261218_cel1`).
 #[test]
-fn chaos_defiler_random_consumer_stays_unsupported() {
+fn chaos_defiler_random_consumer_picks_one_at_random() {
     let text = "Trample\nBattle Cannon — When this creature enters or dies, for each opponent, choose a nonland permanent that player controls. Destroy one of them chosen at random.";
     let parsed = parse(
         text,
@@ -886,7 +887,20 @@ fn chaos_defiler_random_consumer_stays_unsupported() {
     );
     let defs = all_defs(&parsed);
     assert!(
-        defs.iter().any(|d| is_trailing_gap(d)),
+        !defs.iter().any(|d| is_trailing_gap(d)),
+        "{:#?}",
+        parsed.triggers
+    );
+    assert!(
+        defs.iter().any(|d| matches!(
+            &*d.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                cardinality: Some(
+                    engine::types::ability::ObjectSelectionCardinality::AtRandom { count: 1 }
+                ),
+                ..
+            }
+        )),
         "{:#?}",
         parsed.triggers
     );

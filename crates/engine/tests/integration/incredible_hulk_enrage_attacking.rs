@@ -118,6 +118,7 @@ fn run_enrage(attacking: bool) -> EnrageOutcome {
                 attack_target: AttackTarget::Player(P1),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         });

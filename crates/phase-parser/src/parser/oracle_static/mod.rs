@@ -111,12 +111,16 @@ pub(crate) use dispatch::try_parse_counts_as_named_static;
 use dispatch::{parse_static_line_inner, InvertedAsLongAs};
 pub(crate) use keyword_grant::is_nth_qualified_spell_flash_permission;
 pub(crate) use loyalty::parse_activate_as_instant_permission_body;
+pub(crate) use loyalty::{parse_loyalty_activation_cap, LoyaltyActivationCapWindow};
 use prelude::StaticIr;
 pub(crate) use restriction::is_activation_spend_static;
 pub(crate) use restriction::is_control_players_during_own_library_search;
 pub(crate) use restriction::is_graveyard_cast_permission_lead;
 pub(crate) use restriction::parse_legend_rule_exemption;
+pub(crate) use restriction::parse_state_based_action_exemption;
 pub(crate) use restriction::try_parse_exclusive_own_cast_permission;
+pub(crate) use restriction::try_parse_exile_play_permission_with_play_trigger;
+pub(crate) use restriction::try_parse_max_hand_size;
 
 mod support {
     pub(super) use super::anthem::{
@@ -150,8 +154,9 @@ mod support {
     };
     pub(super) use super::restriction::{
         parse_cant_be_activated_exemption_in_text, parse_cant_draw_cards_or_gain_life,
-        parse_cast_and_activate_only_during, parse_relative_count_typed_cast_prohibitions,
-        parse_temporal_prefix_cant_cast_or_activate, strip_casting_prohibition_subject,
+        parse_cast_and_activate_only_during, parse_gated_uncounterable_unpreventable,
+        parse_relative_count_typed_cast_prohibitions, parse_temporal_prefix_cant_cast_or_activate,
+        strip_casting_prohibition_subject,
     };
     pub(super) use super::shared::*;
     pub(super) use super::static_helpers::*;
@@ -169,9 +174,12 @@ pub(crate) use cost_mod::{
     parse_alternative_keyword_cost, parse_cast_spells_alternative_cost_multi,
     parse_collect_evidence_alt_cost, parse_spells_alternative_cost, ActivatedAbilityCostHead,
 };
+pub(crate) use dispatch::is_note_as_put_into_static;
 pub(crate) use evasion::{
-    classify_block_exception, is_extra_blockers_static_candidate, is_forced_block_static_candidate,
-    parse_forced_block_blocker_slot,
+    classify_block_exception, is_conditional_attack_requirement_static_candidate,
+    is_extra_blockers_static_candidate, is_forced_block_static_candidate,
+    is_haste_attack_static_candidate, is_player_attack_requirement_static_candidate,
+    parse_assign_damage_unblocked_duration_predicate, parse_forced_block_blocker_slot,
 };
 pub(crate) use grammar::cant_block_object_mode;
 pub(crate) use grammar::is_all_creature_types_phrase;
@@ -179,6 +187,7 @@ pub(crate) use grammar::map_keyword;
 pub(crate) use grammar::parse_pt_mod;
 pub(crate) use grammar::promote_nested_ability_quotes;
 pub(crate) use grammar::typed_filter_for_subtype;
+pub(crate) use grammar::{parse_quoted_ability, unquoted_cost_separator};
 pub use keyword_grant::{classify_quoted_inner, parse_quoted_ability_modifications};
 pub(crate) use keyword_grant::{
     find_refused_loyalty_grant_sentence, parse_chosen_qualifier_subject,
@@ -199,6 +208,7 @@ pub(crate) use shared::parse_cant_attack_defended_scope_nom;
 pub(crate) use shared::parse_conditional_protection_grant_list;
 pub(crate) use shared::parse_continuous_subject_filter;
 pub(crate) use shared::parse_dynamic_x_clause;
+pub(crate) use shared::parse_ignore_hexproof_static;
 pub use shared::parse_static_line_multi;
 pub(crate) use shared::parse_subtype_or_list_insensitive_prefix;
 pub(crate) use shared::parse_targeting_bypass_tail;
@@ -208,11 +218,14 @@ pub(crate) use shared::{
     is_tiered_enters_with_additional_counters_static,
     parse_tiered_enters_with_additional_counters_pattern,
 };
+pub(crate) use shared::{keyword_family_grant, unqualified_keyword_family};
 pub(crate) use static_helpers::apply_raw_parenthetical_cant_cast_gate;
 pub(crate) use static_helpers::parse_basic_land_type_plural;
 pub(crate) use static_helpers::parse_leading_turn_scope;
 pub(crate) use static_helpers::peel_compound_all_quantified_conjuncts;
+pub(crate) use static_helpers::try_parse_granted_spell_additional_cost;
 pub use static_helpers::unenforceable_gate_marker;
+pub(crate) use type_change::is_self_supertype_loss_static;
 pub(crate) use type_change::parse_additive_type_clause_modifications;
 pub(crate) use type_change::parse_inverted_base_pt_type_grant;
 pub(crate) use type_change::parse_replacement_type_with_quoted_ability;

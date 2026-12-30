@@ -42,7 +42,6 @@ use crate::types::ability::{
 };
 use crate::types::card::CardFace;
 use crate::types::keywords::Keyword;
-use crate::types::mana::ManaCost;
 use crate::types::phase::Phase;
 use crate::types::zones::Zone;
 
@@ -82,7 +81,7 @@ pub(crate) fn unearth_ability_for_keyword(keyword: &Keyword) -> Option<AbilityDe
 /// haste. Exile it at the beginning of the next end step. If it would leave the
 /// battlefield, exile it instead of putting it anywhere else. Activate only as a
 /// sorcery."
-fn unearth_ability(mana_cost: ManaCost) -> AbilityDefinition {
+fn unearth_ability(cost: AbilityCost) -> AbilityDefinition {
     // CR 608.2c: the haste grant, the delayed exile, and the leaves-battlefield
     // replacement are continuation steps of the reanimation, chained innermost
     // first so they read in Oracle order once linked onto the primary effect.
@@ -90,10 +89,10 @@ fn unearth_ability(mana_cost: ManaCost) -> AbilityDefinition {
         .sub_ability(delayed_exile_step().sub_ability(leaves_battlefield_exile_step()));
 
     // CR 602.1a: the activation cost (everything before the colon) is just the
-    // keyword's mana cost — Unearth does not exile the card as a cost; it
-    // returns it as the effect.
+    // keyword's cost (usually mana, sometimes energy) — Unearth does not exile
+    // the card as a cost; it returns it as the effect.
     let mut def = AbilityDefinition::new(AbilityKind::Activated, return_to_battlefield_effect())
-        .cost(AbilityCost::Mana { cost: mana_cost })
+        .cost(cost)
         // CR 702.84a: "Activate only as a sorcery."
         .sorcery_speed()
         .sub_ability(chain);

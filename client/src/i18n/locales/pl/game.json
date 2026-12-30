@@ -192,6 +192,7 @@
       "title": "Wybrane",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Gracz {{id}}",
+      "playerLabelValue": "Gracz {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Nieznane",
       "kind": {
@@ -614,6 +615,8 @@
     "pendingHasKeyword": "Następny czar ma {{keyword}}",
     "pendingFlash": "Następny czar można rzucić tak, jakby miał błysk",
     "pendingFree": "Następny czar bez płacenia jego kosztu many",
+    "pendingAlternativeCost": "Następny czar można rzucić, płacąc koszt alternatywny",
+    "pendingEntersWithCounter": "Następny czar wchodzi z dodatkowym żetonem {{counter}}",
     "pendingCheaper": "Następny czar kosztuje {{amount}} mniej",
     "companion": "Towarzysz",
     "unboundedTooltip": "Nieograniczone: {{resource}} (∞)",
@@ -665,6 +668,7 @@
     "onlyForSpellProperty": "Wydaj tylko na rzucanie czarów o określonej właściwości",
     "impossible": "Ta mana nie może zostać wydana",
     "convokePayment": "Płatność Convoke",
+    "notForGenericMana": "Nie opłaca kosztów ogólnych",
     "grantsProperty": "Nadaje czarowi właściwość",
     "grantCantBeCountered": "Wydaj na ten czar, aby nie można było go skontrować"
   },
@@ -1322,6 +1326,7 @@
       },
       "impossible": "Ta mana nie może zostać wydana.",
       "convokePayment": "Tylko do tej płatności konwokacji.",
+      "notForGenericMana": "Nie można wydać na opłacenie kosztów many ogólnej.",
       "anySpell": "dowolny"
     },
     "defiler": {
@@ -1499,6 +1504,8 @@
     "eachPlayerCopyChosen": {
       "singleTitle": "Wybierz stworzenie do skopiowania",
       "singlePrompt": "Wybrane stworzenie zostanie skopiowane.",
+      "gainControlTitle": "Wybierz stworzenie, nad którym przejmiesz kontrolę",
+      "gainControlPrompt": "Przejmujesz kontrolę nad wybranym stworzeniem.",
       "title": "Choose creatures to copy",
       "prompt": "The first creature you choose is copied; if you choose a second, its power becomes +1/+1 counters on the copy.",
       "confirm": "Potwierdź",
@@ -1799,6 +1806,11 @@
       "subtitle": "Wybierz trwałego, z którego usunąć znacznik",
       "label": "Usuń"
     },
+    "effectOnChosen": {
+      "title": "Zapłać koszt",
+      "subtitle": "Wybierz do kosztu ({{current}} z {{total}})",
+      "label": "Wybierz"
+    },
     "blight": {
       "title": "Blight",
       "subtitle_one": "Połóż znacznik -1/-1 na {{count}} stwora, którego kontrolujesz",
@@ -1962,6 +1974,13 @@
     "damageSource": {
       "title": "Źródło obrażeń",
       "subtitle": "Wybierz źródło"
+    },
+    "shieldSplit": {
+      "title": "Podziel tarczę",
+      "subtitle": "Ile z {{shield}} (zostało {{remaining}}) zapobiega obrażeniom od {{source}}? Reszta trafia do innych źródeł.",
+      "inputAria": "Obrażenia do zapobieżenia",
+      "confirm": "Potwierdź",
+      "prevent": "Zapobiegnij {{value}} od {{source}}"
     },
     "manifestDread": {
       "title": "Manifest Dread",
@@ -2244,6 +2263,7 @@
         "treasure": "Skarb",
         "food": "Pożywienie",
         "tappedFish": "zakręconą Rybę",
+        "octopus": "Ośmiornicę",
         "extraTurn": "dodatkową turę"
       }
     }
@@ -2771,7 +2791,8 @@
     "titleVote": "Głosuj",
     "subtitleLabel": "Wybierz oznaczenie dla {{name}}",
     "subtitleVoteRemaining": "Oddaj głos (pozostało {{count}})",
-    "subtitleVote": "Oddaj swój głos"
+    "subtitleVote": "Oddaj swój głos",
+    "skipVote": "Pomiń głos"
   },
   "advance": {
     "resolve": "Rozpatrz",
@@ -2828,7 +2849,8 @@
   "counterRemoval": {
     "title": "Remove {{counter}} counters",
     "subtitle": "{{source}} has {{count}} available. Remaining: {{remaining}}",
-    "removeLabel": "Remove"
+    "removeLabel": "Remove",
+    "minimum": "Remove at least {{min}}."
   },
   "coinFlip": {
     "keep": {
@@ -2838,7 +2860,13 @@
       "tails": "Tails"
     },
     "buttons": {
-      "keep": "Keep this"
+      "keep": "Keep this",
+      "flipAgain": "Rzuć ponownie",
+      "stop": "Przestań"
+    },
+    "continue": {
+      "title": "Rzucać dalej?",
+      "subtitle": "Dotąd wygrane rzuty: {{count}}. Rzucić ponownie czy przestać i je zachować?"
     }
   },
   "dieRoll": {
@@ -2972,6 +3000,13 @@
     "subtitle_other": "You may reveal the top {{count}} cards. Same-named cards can be cast free; the rest go to the bottom.",
     "reveal_one": "Reveal {{count}} card",
     "reveal_other": "Reveal {{count}} cards",
+    "decline": "Don't reveal"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
     "decline": "Don't reveal"
   },
   "sandboxTools": {

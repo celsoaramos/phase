@@ -449,6 +449,7 @@ fn redundancy_delta(
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -465,7 +466,7 @@ fn redundancy_delta(
         | Effect::Proliferate
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::Vote { .. }
@@ -534,6 +535,7 @@ fn redundancy_delta(
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -555,6 +557,7 @@ fn redundancy_delta(
         | Effect::FreeCastFromZones { .. }
         | Effect::PreventDamage { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -662,6 +665,7 @@ fn redundancy_delta(
         // CR 508.7: a reselection's destinations depend on live combat; no
         // static redundancy signal — leave it to the resolver.
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         // CR 702.95c-d: PairWith mutates the source/target pair relationship;
         // redundancy depends on trigger timing and revalidation, so this policy
         // leaves it to the resolver.
@@ -715,6 +719,7 @@ fn redundancy_delta(
         // between a player's life and the source's stat — no static redundancy
         // signal (it never "does nothing" the way a duplicate keyword grant does).
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         // CR 701.12a: ExchangeLifeTotals's value depends on the live gap between
         // the two players' life totals — no static redundancy signal.
         | Effect::ExchangeLifeTotals { .. }
@@ -1358,9 +1363,10 @@ fn redundancy_static_mode(modification: &ContinuousModification) -> Option<&Stat
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -1379,6 +1385,7 @@ fn redundancy_static_mode(modification: &ContinuousModification) -> Option<&Stat
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -1386,7 +1393,7 @@ fn redundancy_static_mode(modification: &ContinuousModification) -> Option<&Stat
         | ContinuousModification::AddColor { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::ChangeControllerToDesignation { .. }
@@ -1439,13 +1446,14 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::CantCauseSacrificeOrExile { .. }
         | StaticMode::CantCauseForcedAction { .. }
         | StaticMode::CastWithFlash
-        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::CastWithKeyword { .. }
         | StaticMode::CastWithAlternativeCost { .. }
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::ModifyCost { .. }
         | StaticMode::ImposeAdditionalCost { .. }
+        | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }
@@ -1453,6 +1461,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantGainLife
         | StaticMode::CantLoseLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::PlayerProtection(..)
         | StaticMode::MustAttackDefender { .. }
         | StaticMode::MustBlock
@@ -1464,6 +1473,9 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
+        | StaticMode::RevealFirstDraw { .. }
+        | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::GraveyardCastPermission { .. }
         | StaticMode::TopOfLibraryCastPermission { .. }
         | StaticMode::TopOfLibraryHasPlot
@@ -1474,6 +1486,9 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::CantChooseAsCastTarget { .. }
+        | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -1505,11 +1520,15 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::MustBeBlockedByAll { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::NoteAsPutInto { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -1517,11 +1536,14 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
         | StaticMode::MaximumHandSize { .. }
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantHaveKeyword { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
+        | StaticMode::StateBasedActionDoesntApply { .. }
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
@@ -1533,6 +1555,8 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockWhileTapped
+        | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -2814,7 +2838,10 @@ Red-Eye — Whenever chaos ensues, for each opponent, goad up to one target crea
             Duration::UntilEndOfTurn,
             TargetFilter::SpecificObject { id: obj_id },
             vec![ContinuousModification::AddStaticMode {
-                mode: StaticMode::MustBeBlocked { by: None },
+                mode: StaticMode::MustBeBlocked {
+                    by: None,
+                    min_blockers: 1,
+                },
             }],
             None,
         );

@@ -378,6 +378,18 @@ fn source_counter_rider_sacrifices_source_not_triggering_object() {
     // Reach-guard: the trigger body ran through the counter placement AND the
     // sacrifice gate — the "If you do" search prompt only surfaces after a
     // sacrifice was performed, so neither zone assertion below is vacuous.
+    // CR 608.2d: "hand and/or library" first asks which zones to search.
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::ChooseOneOfBranch { player: P0, .. }
+        ),
+        "the post-sacrifice zone election must surface, got {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::ChooseBranch { index: 0 })
+        .expect("search the hand and the library");
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::SearchChoice { .. }),
         "the post-sacrifice search prompt must surface, got {:?}",

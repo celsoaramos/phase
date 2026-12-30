@@ -1,6 +1,6 @@
 use crate::types::ability::{
     CastingPermission, Effect, EffectError, EffectKind, PermissionGrantee,
-    PlayPermissionInvalidation, ResolvedAbility, TargetFilter, TargetRef,
+    PlayPermissionInvalidation, PlayerRelation, ResolvedAbility, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -31,16 +31,9 @@ pub(crate) fn resolve_grantee(
 ) -> Option<PlayerId> {
     match grantee {
         PermissionGrantee::AbilityController => Some(ability.controller),
-        PermissionGrantee::ParentTargetController => Some(
-            ability
-                .targets
-                .iter()
-                .find_map(|t| match t {
-                    TargetRef::Player(pid) => Some(*pid),
-                    TargetRef::Object(_) => None,
-                })
-                .unwrap_or(ability.controller),
-        ),
+        PermissionGrantee::ParentTargetController => {
+            Some(chosen_target_player(ability).unwrap_or(ability.controller))
+        }
         PermissionGrantee::ObjectOwner => Some(
             state
                 .objects
@@ -63,6 +56,14 @@ pub(crate) fn resolve_grantee(
             }
         }
     }
+}
+
+/// CR 115.1: the player chosen as this ability's player target, if any.
+fn chosen_target_player(ability: &ResolvedAbility) -> Option<PlayerId> {
+    ability.targets.iter().find_map(|t| match t {
+        TargetRef::Player(pid) => Some(*pid),
+        TargetRef::Object(_) => None,
+    })
 }
 
 /// Grant a CastingPermission to the target object (CR 604.6).
@@ -201,6 +202,16 @@ pub fn resolve(
         // and would conflict with the live `&mut obj`. Used only by the Foretold
         // branch; harmless to precompute for other permissions.
         let derived_foretell = crate::game::casting::foretell_cost(state, obj_id);
+        // CR 702.143d + CR 601.2f: a foretell cost the effect gives the card
+        // ("its mana cost reduced by {2}" — Ethereal Valkyrie) is read off this
+        // card, so the self-referential placeholder is concretized here, before
+        // the mutable borrow below.
+        let effect_foretell = match &permission {
+            CastingPermission::Foretold { cost, .. } if cost.is_self_referential() => Some(
+                crate::game::keywords::resolve_keyword_mana_cost(state, obj_id, cost),
+            ),
+            _ => None,
+        };
         let mut granted = permission.clone();
         // CR 611.2a: refuse a stated lifetime no lifecycle seam can end, rather
         // than attaching it as an unbounded permission. Placed BEFORE any of
@@ -218,6 +229,14 @@ pub fn resolve(
             .objects
             .get(&obj_id)
             .is_some_and(|o| o.zone == crate::types::zones::Zone::Exile);
+        // CR 115.1 + CR 611.2a: "until that player's next end step" names the
+        // chosen target player; bind it before asking whether a turn boundary
+        // can end the window.
+        if let (Some(target_player), (Some(duration), _)) =
+            (chosen_target_player(ability), granted.lifetime_mut())
+        {
+            duration.bind_target_player(target_player);
+        }
         if let Some(d) = granted.lifetime().duration {
             debug_assert!(
                 crate::game::layers::casting_permission_duration_is_enforceable(d, exile_resident),
@@ -227,6 +246,10 @@ pub fn resolve(
                 continue;
             }
         }
+        // CR 611.2a: a window that opens later must be one the arming pass opens.
+        if !granted.stated_window_is_enforceable() {
+            continue;
+        }
         if let CastingPermission::PlayFromExile {
             granted_to,
             source_id,
@@ -234,9 +257,17 @@ pub fn resolve(
             exiled_by_ability_controller,
             single_use,
             single_use_group,
+            cast_cost_modifier,
             ..
         } = &mut granted
         {
+            // CR 601.2f + CR 102.2: a caster-scoped rider ("A spell cast by an
+            // opponent this way costs {2} more" — Soul Partition) prices this
+            // grant only when its grantee is in scope.
+            if let Some(modifier) = cast_cost_modifier.take() {
+                *cast_cost_modifier =
+                    settle_cast_cost_caster_scope(state, ability, granted_to_pid, modifier);
+            }
             *granted_to = granted_to_pid;
             *source_id = Some(ability.source_id);
             source_name.clone_from(&granting_name);
@@ -307,6 +338,7 @@ pub fn resolve(
             // CR 702.143d: an effect-driven "becomes foretold" designation —
             // distinct from the CR 702.143a foretell special action.
             let mut became_foretold = None;
+            let mut printed_foretell_alongside = None;
             if let CastingPermission::Foretold {
                 turn_foretold,
                 cost,
@@ -326,7 +358,19 @@ pub fn resolve(
                 // the object has no Foretell keyword of its own, covering the
                 // CR 702.143d case where an effect grants a foretell cost to a
                 // card that lacks one.
-                if let Some(kw_cost) = derived_foretell.clone() {
+                if let Some(given) = effect_foretell.clone() {
+                    *cost = given;
+                    // CR 702.143d: the card "may be cast for any foretell cost
+                    // it has" — a Foretell cost of its own stays available as a
+                    // second permission beside the one the effect gave it.
+                    printed_foretell_alongside = derived_foretell
+                        .clone()
+                        .filter(|printed| printed != cost)
+                        .map(|printed| CastingPermission::Foretold {
+                            cost: printed,
+                            turn_foretold: *turn_foretold,
+                        });
+                } else if let Some(kw_cost) = derived_foretell.clone() {
                     *cost = kw_cost;
                 }
                 became_foretold = Some(obj_id);
@@ -339,6 +383,9 @@ pub fn resolve(
                 .duration
                 .is_some_and(crate::types::ability::Duration::ends_when_host_leaves_play);
             obj.casting_permissions.push(granted);
+            if let Some(printed) = printed_foretell_alongside {
+                obj.casting_permissions.push(printed);
+            }
             if host_bound {
                 needs_lifetime_check = true;
             }
@@ -367,6 +414,27 @@ pub fn resolve(
     Ok(())
 }
 
+/// CR 601.2f + CR 102.2: the rider a grantee's permission keeps — the rider
+/// itself, unscoped, when the grantee is a caster it prices; nothing otherwise.
+fn settle_cast_cost_caster_scope(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    grantee: PlayerId,
+    modifier: crate::types::ability::CastCostModifier,
+) -> Option<crate::types::ability::CastCostModifier> {
+    let in_scope = match modifier.caster() {
+        PlayerRelation::All => return Some(modifier),
+        PlayerRelation::Opponent => {
+            crate::game::players::is_opponent(state, ability.controller, grantee)
+        }
+        PlayerRelation::Controller => grantee == ability.controller,
+        relation @ (PlayerRelation::AttackedByTriggeringPlayer | PlayerRelation::Defending) => {
+            crate::game::players::matches_relation(state, grantee, ability.controller, relation)
+        }
+    };
+    in_scope.then(|| modifier.without_caster())
+}
+
 fn prune_replaced_play_from_exile_permissions(
     state: &mut GameState,
     target_id: crate::types::identifiers::ObjectId,
@@ -376,6 +444,7 @@ fn prune_replaced_play_from_exile_permissions(
         granted_to,
         source_id: Some(source_id),
         invalidation: Some(PlayPermissionInvalidation::UntilNextGrantFromSameSource),
+        starts: crate::types::ability::PlayPermissionStart::Immediately,
         ..
     } = granted
     else {
@@ -394,6 +463,7 @@ fn prune_replaced_play_from_exile_permissions(
                         granted_to: prior_grantee,
                         source_id: Some(prior_source),
                         invalidation: Some(PlayPermissionInvalidation::UntilNextGrantFromSameSource),
+                        starts: crate::types::ability::PlayPermissionStart::Immediately,
                         ..
                     } if prior_grantee == granted_to && prior_source == source_id
                 )
@@ -446,6 +516,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::Any,
                 grantee: PermissionGrantee::AbilityController,
@@ -515,6 +586,7 @@ mod tests {
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: Some(PlayPermissionInvalidation::UntilNextGrantFromSameSource),
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         };
         state
             .objects
@@ -601,6 +673,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::TrackedSet { id: tracked_set },
                 grantee: PermissionGrantee::AbilityController,
@@ -658,6 +731,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target,
                 grantee: PermissionGrantee::AbilityController,
@@ -1030,6 +1104,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::Any,
                 grantee: PermissionGrantee::ObjectOwner,
@@ -1093,6 +1168,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::Any,
                 grantee: PermissionGrantee::ParentTargetController,
@@ -1169,6 +1245,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::Any,
                 grantee: PermissionGrantee::ObjectOwner,
@@ -1257,6 +1334,7 @@ mod tests {
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         };
 
         state.objects.get_mut(&card_a).unwrap().casting_permissions = vec![mk_perm(
@@ -1341,6 +1419,7 @@ mod tests {
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         };
         state
             .objects
@@ -1411,6 +1490,7 @@ mod tests {
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         }];
 
         // Simulate the ordering in `turns.rs`:
@@ -1454,6 +1534,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::Any,
                 grantee: PermissionGrantee::ObjectOwner,
@@ -1530,6 +1611,7 @@ mod tests {
                 without_paying_mana_cost: false,
                 land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
             }];
 
         prune_end_of_turn_casting_permissions(&mut state);
@@ -1579,6 +1661,7 @@ mod tests {
                 without_paying_mana_cost: false,
                 land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
             }];
 
         prune_untap_step_casting_permissions(&mut state, PlayerId(0));
@@ -1643,6 +1726,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::TrackedSet {
                     id: TrackedSetId(0),
@@ -1701,6 +1785,7 @@ mod tests {
                 without_paying_mana_cost: false,
                 land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
             },
             target: TargetFilter::TrackedSet {
                 id: TrackedSetId(0),

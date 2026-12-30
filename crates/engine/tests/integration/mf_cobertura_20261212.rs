@@ -290,10 +290,14 @@ fn emrakul_world_anew_madness_line_is_read() {
         &["Legendary", "Creature"],
         EMRAKUL_WORLD_ANEW,
     );
-    assert!(face.keywords.contains(&Keyword::Madness(ManaCost::Cost {
-        shards: vec![ManaCostShard::Colorless; 6],
-        generic: 0,
-    })));
+    assert!(face.keywords.contains(&Keyword::Madness(
+        engine::types::ability::AbilityCost::Mana {
+            cost: ManaCost::Cost {
+                shards: vec![ManaCostShard::Colorless; 6],
+                generic: 0,
+            },
+        }
+    )));
     assert!(
         !format!("{:?}", face.abilities).contains("Unimplemented"),
         "{:?}",

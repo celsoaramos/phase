@@ -816,7 +816,8 @@ fn manual_selection_for_option(
             | QuantityExpr::UpTo { .. }
             | QuantityExpr::Power { .. }
             | QuantityExpr::Difference { .. }
-            | QuantityExpr::Max { .. } => ManaSourceQuantity::Variable,
+            | QuantityExpr::Max { .. }
+            | QuantityExpr::Min { .. } => ManaSourceQuantity::Variable,
         })
     });
     if let Some(quantity) = deferred_quantity {
@@ -1486,6 +1487,7 @@ pub(crate) fn activate_mana_source_option_with_output(
             None,
             events,
         );
+        crate::game::mana_abilities::record_tapped_for_mana(state, player, option.object_id);
         events.push(GameEvent::TappedForMana {
             player_id: player,
             source_id: option.object_id,
@@ -1803,6 +1805,7 @@ pub(crate) fn has_unambiguous_self_sacrifice_component(cost: &Option<AbilityCost
                     AbilityCost::Sacrifice(SacrificeCost {
                         target: TargetFilter::SelfRef,
                         requirement,
+                        constraint: None,
                     }) if requirement.fixed_count() == Some(1)
                 )
             }) == 1

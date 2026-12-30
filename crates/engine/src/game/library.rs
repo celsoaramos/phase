@@ -16,12 +16,17 @@ use std::collections::HashSet;
 /// CR 701.24a: the ordinary path samples a clone of the current ChaCha20 stream
 /// to determine the final order. The real stream and library are changed only
 /// by [`apply_resolved_library_shuffle`].
+///
+/// `source_id` is the spell or ability whose instruction shuffles (CR 603.2 +
+/// CR 109.5), published on the `ShuffledLibrary` event; `None` when none is
+/// known.
 pub fn resolve_and_apply_library_shuffle(
     state: &mut GameState,
     player: PlayerId,
+    source_id: Option<ObjectId>,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), ResolvedLibraryShuffleReplayInvariantError> {
-    resolve_and_apply_library_shuffle_excluding(state, player, &[], events)
+    resolve_and_apply_library_shuffle_excluding(state, player, &[], source_id, events)
 }
 
 /// CR 701.24b: Shuffle only the unselected subsequence, leaving excluded
@@ -30,6 +35,7 @@ pub(crate) fn resolve_and_apply_library_shuffle_excluding(
     state: &mut GameState,
     player: PlayerId,
     excluded: &[ObjectId],
+    source_id: Option<ObjectId>,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), ResolvedLibraryShuffleReplayInvariantError> {
     if !state.players.iter().any(|candidate| candidate.id == player) {
@@ -79,6 +85,7 @@ pub(crate) fn resolve_and_apply_library_shuffle_excluding(
         pre_word_pos,
         post_word_pos: receipt_rng.get_word_pos(),
         cause: state.current_or_begin_rules_execution_node(),
+        source_id,
     };
 
     apply_resolved_library_shuffle(state, &command, events)?;
@@ -170,6 +177,7 @@ pub fn apply_resolved_library_shuffle(
         look_count: None,
         scry_bottom_count: None,
         scry_top_count: None,
+        source_id: command.source_id,
     });
     Ok(())
 }
@@ -234,6 +242,7 @@ mod tests {
             &mut live,
             player,
             &[excluded],
+            None,
             &mut live_events,
         )
         .unwrap();
@@ -265,8 +274,14 @@ mod tests {
         state.revealed_cards.insert(control);
         assert!(state.revealed_cards.contains(&found) && state.revealed_cards.contains(&control));
 
-        resolve_and_apply_library_shuffle_excluding(&mut state, player, &[found], &mut Vec::new())
-            .unwrap();
+        resolve_and_apply_library_shuffle_excluding(
+            &mut state,
+            player,
+            &[found],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap();
 
         assert!(state.revealed_cards.contains(&found));
         assert_eq!(state.objects[&found].incarnation, found_incarnation);
@@ -286,7 +301,7 @@ mod tests {
             cause: crate::types::resolved_commands::RulesExecutionNodeRef,
         }
         let mut state = state_with_library(42);
-        resolve_and_apply_library_shuffle(&mut state, PlayerId(0), &mut Vec::new()).unwrap();
+        resolve_and_apply_library_shuffle(&mut state, PlayerId(0), None, &mut Vec::new()).unwrap();
         let receipt = recorded_shuffle(&state);
         let legacy = serde_json::to_vec(&LegacyReceipt {
             player: receipt.player,
@@ -315,7 +330,12 @@ mod tests {
         );
         let mut events = Vec::new();
 
-        crate::game::effects::change_zone::shuffle_library(&mut state, PlayerId(0), &mut events);
+        crate::game::effects::change_zone::shuffle_library(
+            &mut state,
+            PlayerId(0),
+            None,
+            &mut events,
+        );
 
         assert_eq!(state.players[0].library, expected_order);
         assert_eq!(state.rng.get_word_pos(), expected_rng.get_word_pos());
@@ -328,6 +348,7 @@ mod tests {
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             }]
         );
     }
@@ -340,6 +361,7 @@ mod tests {
         crate::game::effects::change_zone::shuffle_library(
             &mut ordinary,
             PlayerId(0),
+            None,
             &mut ordinary_events,
         );
         let command = recorded_shuffle(&ordinary);
@@ -364,7 +386,12 @@ mod tests {
     fn identity_shuffle_records_a_valid_zero_card_entropy_receipt() {
         let mut state = GameState::new_two_player(0x733);
         let mut events = Vec::new();
-        crate::game::effects::change_zone::shuffle_library(&mut state, PlayerId(0), &mut events);
+        crate::game::effects::change_zone::shuffle_library(
+            &mut state,
+            PlayerId(0),
+            None,
+            &mut events,
+        );
         let command = recorded_shuffle(&state);
 
         assert!(command.precondition_order.is_empty());
@@ -381,6 +408,7 @@ mod tests {
         crate::game::effects::change_zone::shuffle_library(
             &mut ordinary,
             PlayerId(0),
+            None,
             &mut Vec::new(),
         );
         let command = recorded_shuffle(&ordinary);
@@ -416,9 +444,19 @@ mod tests {
     fn two_shuffles_compose_before_a_scalar_edit() {
         let mut state = state_with_library(0x733);
         let mut events = Vec::new();
-        crate::game::effects::change_zone::shuffle_library(&mut state, PlayerId(0), &mut events);
+        crate::game::effects::change_zone::shuffle_library(
+            &mut state,
+            PlayerId(0),
+            None,
+            &mut events,
+        );
         let after_first = state.rng_word_pos;
-        crate::game::effects::change_zone::shuffle_library(&mut state, PlayerId(0), &mut events);
+        crate::game::effects::change_zone::shuffle_library(
+            &mut state,
+            PlayerId(0),
+            None,
+            &mut events,
+        );
         let after_second = state.rng_word_pos;
         state
             .resolve_and_apply_player_edit(PlayerId(0), ResolvedPlayerEdit::Life { delta: -2 })

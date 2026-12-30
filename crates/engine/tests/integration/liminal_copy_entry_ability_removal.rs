@@ -685,6 +685,7 @@ fn drive_carried(
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::SpellbookDraft { .. }
             | WaitingFor::DamageSourceChoice { .. }
+            | WaitingFor::ShieldPreventionSplit { .. }
             | WaitingFor::ModeChoice { .. }
             | WaitingFor::DiscardToHandSize { .. }
             | WaitingFor::OptionalCostChoice { .. }
@@ -706,6 +707,7 @@ fn drive_carried(
             | WaitingFor::PairChoice { .. }
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }
@@ -733,6 +735,7 @@ fn drive_carried(
             | WaitingFor::HarmonizeTapChoice { .. }
             | WaitingFor::RevealUntilKeptChoice { .. }
             | WaitingFor::RepeatDecision { .. }
+            | WaitingFor::CoinFlipContinueChoice { .. }
             | WaitingFor::TopOrBottomChoice { .. }
             | WaitingFor::PopulateChoice { .. }
             | WaitingFor::ClashChooseOpponent { .. }
@@ -2019,10 +2022,12 @@ fn chosen_number(runner: &GameRunner, id: ObjectId) -> Option<u32> {
             | ChosenAttribute::TributeOutcome(_)
             | ChosenAttribute::Keyword(_)
             | ChosenAttribute::Label(_)
+            | ChosenAttribute::PlayerLabel { .. }
             | ChosenAttribute::Card(_)
             | ChosenAttribute::Counter(_)
             | ChosenAttribute::Direction(_)
             | ChosenAttribute::CopiableSnapshot(_)
+            | ChosenAttribute::Devoured(_)
             | ChosenAttribute::NotedManaSpent(_) => None,
         })
 }

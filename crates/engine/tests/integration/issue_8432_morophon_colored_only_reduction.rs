@@ -53,6 +53,7 @@ fn morophon_reducer() -> StaticDefinition {
         spell_filter: None,
         dynamic_count: None,
         reach: CostReductionReach::ColoredManaOnly,
+        max_reduction: None,
     })
 }
 
@@ -65,6 +66,7 @@ fn spillover_reducer() -> StaticDefinition {
         spell_filter: None,
         dynamic_count: None,
         reach: CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     })
 }
 
@@ -208,6 +210,7 @@ fn colored_only_reduction_does_not_spend_its_generic_component() {
             spell_filter: None,
             dynamic_count: None,
             reach,
+            max_reduction: None,
         })
     };
 

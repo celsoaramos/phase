@@ -1194,6 +1194,7 @@ fn two_streams_anchor_statics_apply_from_command_zone() {
         .properties
         .push(FilterProp::ControllerChoseLabel {
             label: "Red waterfall".to_string(),
+            record: crate::types::ability::LabelChoiceRecord::PlayerLast,
         });
     let anthem = StaticDefinition::continuous()
         .affected(TargetFilter::Typed(anthem_filter))

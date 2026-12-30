@@ -26,7 +26,7 @@ use super::filter::{
     matches_target_filter_on_damage_record_source, matches_target_filter_on_event_snapshot,
     FilterContext,
 };
-use crate::types::ability::{DamageGuardReading, SettledDamageGuard};
+use crate::types::ability::{DamageGuardReading, ReplacedMana, SettledDamageGuard, StepSkipTarget};
 use crate::types::events::GameEvent;
 use crate::types::game_state::DamageBatchLedger;
 use crate::types::game_state::{
@@ -86,6 +86,12 @@ const TURN_SCOPED_COMBAT_SKIP_INDEX: u64 = u64::MAX - 4;
 /// `GameState::pending_combat_phase_skips` (encoded into the sentinel `source`
 /// `ObjectId`), which applying it uses up.
 const PENDING_COMBAT_PHASE_SKIP_INDEX: u64 = u64::MAX - 10;
+/// CR 614.10 + CR 500.11: "skips each instance of [a step or phase] this turn"
+/// (Fatespinner). The skip leaves no battlefield object, so it is a virtual
+/// BeginPhase replacement keyed on its position in `GameState::turn_unit_skips`
+/// (encoded into the sentinel `source` `ObjectId`). Applying it does not use it
+/// up: it replaces each instance until the turn ends.
+const TURN_UNIT_SKIP_INDEX: u64 = u64::MAX - 12;
 /// CR 122.1h: Finality-counter redirect — a virtual `ZoneChange{BF→GY}`
 /// replacement keyed on the dying permanent. Intrinsic to the counter (persists
 /// past cleanup, like shield counters), so a reserved candidate id lets the
@@ -146,12 +152,29 @@ const GRANTED_DREDGE_INDEX: u64 = u64::MAX - 9;
 /// the latched rider in `GameObject::cast_permission_enter_tapped` until it
 /// leaves the stack.
 const CAST_PERMISSION_ENTER_TAPPED_INDEX: u64 = u64::MAX - 11;
+/// CR 702.35a: Granted Madness — a virtual Discard replacement keyed on a hand
+/// card that has madness only through a runtime grant (Falkenrath Gorger's
+/// "Each Vampire creature card you own that isn't on the battlefield has
+/// madness"). Printed madness is an object-carried definition synthesized at
+/// database build (`database::synthesis::synthesize_madness_intrinsics`); a
+/// grant adds only the keyword, so this reserved id lets the CR 616 pipeline
+/// offer and apply the same "exile it instead" redirect.
+const GRANTED_MADNESS_INDEX: u64 = u64::MAX - 13;
 
 /// CR 109.4 + CR 108.4a: Cards outside the battlefield/stack have no
 /// controller; if an effect asks for a card's controller, use its owner
 /// instead. Command-zone emblems keep their controller under CR 109.4c.
 pub(crate) fn replacement_source_player(obj: &GameObject) -> PlayerId {
     obj.controller_or_owner()
+}
+
+/// CR 303.4b + CR 303.4m: the "enchanted player" of a replacement hosted on
+/// `obj` — the player that permanent is attached to, if any.
+fn replacement_enchanted_player(obj: &GameObject) -> Option<PlayerId> {
+    match obj.attached_to {
+        Some(crate::game::game_object::AttachTarget::Player(player)) => Some(player),
+        _ => None,
+    }
 }
 
 /// CR 109.5: the player "you" and "your" refer to inside a replacement effect's
@@ -205,6 +228,30 @@ fn replacement_ability_controller(
 /// itself.
 fn replacement_source_host(rid: ReplacementId, def: &ReplacementDefinition) -> ObjectId {
     def.source_object.unwrap_or(rid.source)
+}
+
+/// CR 614.1a: whether a floating (pending-state) replacement's player scope
+/// covers `player`. A floating replacement has no host permanent, so "you" is
+/// the installing player latched at resolution (`source_controller`), and it
+/// has no enchanted player (CR 303.4m).
+fn floating_player_scope_matches(
+    repl_def: &ReplacementDefinition,
+    player: PlayerId,
+    source_controller: PlayerId,
+) -> bool {
+    match &repl_def.valid_player {
+        Some(crate::types::ability::ReplacementPlayerScope::Opponent) => {
+            player != source_controller
+        }
+        Some(crate::types::ability::ReplacementPlayerScope::You) => player == source_controller,
+        Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
+        Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => false,
+        // CR 608.2h: an install-bound scope names its latched player; an
+        // unbound one names no one.
+        Some(crate::types::ability::ReplacementPlayerScope::Specific(scoped)) => player == *scoped,
+        Some(crate::types::ability::ReplacementPlayerScope::InstallTarget) => false,
+        None => player == source_controller,
+    }
 }
 
 /// CR 614.1a + CR 611.2a: the floating replacements a spell or ability created
@@ -277,6 +324,32 @@ fn is_pending_combat_phase_skip_replacement(rid: ReplacementId) -> bool {
     rid.index == PENDING_COMBAT_PHASE_SKIP_INDEX
 }
 
+/// CR 614.10 + CR 500.11: virtual replacement id for the this-turn skip at
+/// `position` in `GameState::turn_unit_skips`.
+fn turn_unit_skip_replacement_id(position: usize) -> ReplacementId {
+    ReplacementId {
+        source: ObjectId(position as u64),
+        index: TURN_UNIT_SKIP_INDEX,
+    }
+}
+
+fn is_turn_unit_skip_replacement(rid: ReplacementId) -> bool {
+    rid.index == TURN_UNIT_SKIP_INDEX
+}
+
+/// CR 500.11 + CR 505.1 + CR 614.10: whether skipping `unit` replaces the
+/// beginning of `phase`. "The main phase" names each main phase (CR 505.1). A
+/// combat phase is skipped as one unit, decided at its first step, so a combat
+/// already in progress is never skipped (CR 614.10).
+fn turn_unit_skip_covers(unit: StepSkipTarget, phase: crate::types::phase::Phase) -> bool {
+    use crate::types::phase::Phase;
+    match unit {
+        StepSkipTarget::Step(step) => step == phase,
+        StepSkipTarget::MainPhase => matches!(phase, Phase::PreCombatMain | Phase::PostCombatMain),
+        StepSkipTarget::CombatPhase => phase == Phase::BeginCombat,
+    }
+}
+
 /// The position of the pending skip `rid` names.
 fn pending_combat_phase_skip_position(rid: ReplacementId) -> usize {
     rid.source.0 as usize
@@ -333,6 +406,103 @@ fn finality_counter_replacement_id(object_id: ObjectId) -> ReplacementId {
 
 fn is_finality_counter_replacement(rid: ReplacementId) -> bool {
     rid.index == FINALITY_COUNTER_INDEX
+}
+
+fn granted_madness_replacement_id(object_id: ObjectId) -> ReplacementId {
+    ReplacementId {
+        source: object_id,
+        index: GRANTED_MADNESS_INDEX,
+    }
+}
+
+fn is_granted_madness_replacement(rid: ReplacementId) -> bool {
+    rid.index == GRANTED_MADNESS_INDEX
+}
+
+/// CR 702.35a + CR 113.6b: whether a card in its owner's hand has madness only
+/// through a grant, so the virtual madness redirect is its own. A printed
+/// madness already carries the redirect as a definition of the card; the grant
+/// is then not offered a second time (its linked trigger is skipped the same
+/// way, `triggers::off_zone_keyword_trigger_candidates`).
+fn object_has_granted_madness(state: &GameState, object_id: ObjectId) -> bool {
+    let Some(obj) = state.objects.get(&object_id) else {
+        return false;
+    };
+    obj.zone == Zone::Hand
+        && !obj
+            .base_keywords
+            .iter()
+            .any(|keyword| keyword.kind() == crate::types::keywords::KeywordKind::Madness)
+        && crate::game::off_zone_characteristics::effective_off_zone_keyword(
+            state,
+            object_id,
+            crate::types::keywords::KeywordKind::Madness,
+        )
+        .is_some()
+}
+
+/// CR 702.35a + CR 701.9a: the granted madness redirect — the card is still
+/// discarded, but exiled instead of put into its owner's graveyard. Lowers the
+/// discard to its hand-to-exile move, as the discard applier lowers an
+/// ordinary discard to the hand-to-graveyard move.
+fn apply_granted_madness_replacement(
+    state: &GameState,
+    event: ProposedEvent,
+    rid: ReplacementId,
+    events: &mut Vec<GameEvent>,
+) -> ProposedEvent {
+    // Re-confirmed at application: a parked CR 616 choice can resume after the
+    // grant ended or the card left the hand.
+    let applies = matches!(
+        &event,
+        ProposedEvent::Discard { object_id, .. }
+            if *object_id == rid.source && object_has_granted_madness(state, *object_id)
+    );
+    if !applies {
+        return event;
+    }
+    let ProposedEvent::Discard {
+        object_id,
+        discard_frame,
+        mut applied,
+        ..
+    } = event
+    else {
+        return event;
+    };
+    applied.insert(AppliedReplacementKey::object(rid.source, rid.index));
+    events.push(GameEvent::ReplacementApplied {
+        source_id: rid.source,
+        event_type: ReplacementEvent::Discard.to_string(),
+    });
+    ProposedEvent::ZoneChange {
+        library_placement: None,
+        object_id,
+        from: Zone::Hand,
+        to: Zone::Exile,
+        cause: None,
+        attach_to: None,
+        enter_tapped: EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: Vec::new(),
+        enter_with_grants: None,
+        controller_override: None,
+        enter_transformed: false,
+        face_down_profile: None,
+        with_entry_effect: None,
+        host_restriction: None,
+        co_entrants: None,
+        merged_departure: None,
+        face_down_in_exile: crate::types::ability::ExileConcealment::Public,
+        chain_referent: crate::types::zones::ChainReferentIntent::Silent,
+        enter_as_copy: None,
+        enter_with_choices: None,
+        discard_frame,
+        performed_by: None,
+        ownership_actor: crate::types::proposed_event::EntryOwnershipActor::NoPlayer,
+        library_shuffle: crate::types::ability::LibraryShuffleMode::PerObject,
+        applied,
+    }
 }
 
 fn commander_hand_or_library_return_replacement_id(object_id: ObjectId) -> ReplacementId {
@@ -2041,12 +2211,18 @@ fn replacement_cost_description(cost: &AbilityCost) -> String {
             } => {
                 format!("Sacrifice creatures with total power {value} ({comparator:?} constraint)")
             }
+            crate::types::ability::SacrificeRequirement::ObjectCount {
+                bounds: crate::types::ability::CostObjectCount::AtMost { count },
+            } => format!("Sacrifice up to {count} permanents"),
             crate::types::ability::SacrificeRequirement::ObjectCount { bounds: crate::types::ability::CostObjectCount::AtLeast { .. } }
             | crate::types::ability::SacrificeRequirement::Variable => {
                 "Unsupported sacrifice cost".to_string()
             }
             crate::types::ability::SacrificeRequirement::All => {
                 "Sacrifice all permanents".to_string()
+            }
+            crate::types::ability::SacrificeRequirement::Quantity { .. } => {
+                "Sacrifice permanents".to_string()
             }
         },
         AbilityCost::Discard { .. } => "Discard a card".to_string(),
@@ -2342,7 +2518,9 @@ fn replacement_choice_definition(
 fn replacement_choice_display_source(state: &GameState, rid: ReplacementId) -> ObjectId {
     // CR 614.10: a combat skip has no host, and its `rid.source` encodes a player
     // or a list position, which must not name whichever object has that id.
-    if is_turn_scoped_combat_skip_replacement(rid) || is_pending_combat_phase_skip_replacement(rid)
+    if is_turn_scoped_combat_skip_replacement(rid)
+        || is_pending_combat_phase_skip_replacement(rid)
+        || is_turn_unit_skip_replacement(rid)
     {
         return ObjectId(0);
     }
@@ -2368,6 +2546,9 @@ fn replacement_choice_label_for_rid(state: &GameState, rid: ReplacementId) -> St
     if is_finality_counter_replacement(rid) {
         return "Exile it instead".to_string();
     }
+    if is_granted_madness_replacement(rid) {
+        return "Madness: exile it instead of putting it into your graveyard".to_string();
+    }
     // CR 614.1d: the cast-this-way rider ("that artifact enters tapped").
     if is_cast_permission_enter_tapped_replacement(rid) {
         return "Enters tapped".to_string();
@@ -2376,6 +2557,19 @@ fn replacement_choice_label_for_rid(state: &GameState, rid: ReplacementId) -> St
     // affected player's choice.
     if is_turn_scoped_combat_skip_replacement(rid) {
         return "Skip all combat phases this turn".to_string();
+    }
+    if is_turn_unit_skip_replacement(rid) {
+        let unit = state
+            .turn_unit_skips
+            .as_deref()
+            .and_then(|skips| skips.get(rid.source.0 as usize))
+            .map(|skip| skip.unit);
+        return match unit {
+            Some(StepSkipTarget::MainPhase) => "Skip each main phase this turn".to_string(),
+            Some(StepSkipTarget::CombatPhase) => "Skip each combat phase this turn".to_string(),
+            Some(StepSkipTarget::Step(step)) => format!("Skip each {step:?} step this turn"),
+            None => "Skip this step this turn".to_string(),
+        };
     }
     if is_pending_combat_phase_skip_replacement(rid) {
         let limited = state
@@ -2484,7 +2678,10 @@ pub(crate) fn replacement_is_optional(state: &GameState, rid: ReplacementId) -> 
         // ("you may instead..."), but it has no object-carried definition for
         // `replacement_definition_for_id` to read that mode from.
         || is_granted_dredge_replacement(rid)
-        || replacement_definition_for_id(state, rid)
+        // CR 614.1a: a floating shield created by a resolving spell ("you may
+        // have that damage dealt to you instead" — Blood of the Martyr) lives in
+        // the sentinel registry, so the lookup must be sentinel-aware.
+        || replacement_choice_definition(state, rid)
             .is_some_and(|repl| replacement_mode_is_optional(&repl.mode))
 }
 
@@ -2619,7 +2816,8 @@ pub(crate) fn replacement_event_survives(state: &GameState, proposed: &ProposedE
         | ProposedEvent::BeginPhase { player_id, .. }
         | ProposedEvent::ProduceMana { player_id, .. }
         | ProposedEvent::EmptyManaPool { player_id, .. }
-        | ProposedEvent::Planeswalk { player_id, .. } => alive(*player_id),
+        | ProposedEvent::Planeswalk { player_id, .. }
+        | ProposedEvent::GameLoss { player_id, .. } => alive(*player_id),
     }
 }
 
@@ -2676,7 +2874,7 @@ fn replacement_choice_player(
         // player decides whether to dredge instead of drawing.
         return replacement_order_choice_player(state, proposed);
     }
-    let definition = replacement_definition_for_id(state, rid)?;
+    let definition = replacement_choice_definition(state, rid)?;
     match definition.choice_authority {
         // CR 616.1 + CR 111.2: on a compound token event the affected player is
         // the owner of the batch the optional applies to. The simultaneous-token
@@ -3074,6 +3272,30 @@ fn moved_matcher(event: &ProposedEvent, source: ObjectId, _state: &GameState) ->
     }
 }
 
+/// CR 614.1a: whether a self-scoped `Moved` replacement names the zone its
+/// object leaves ("If this permanent would leave the battlefield" carries
+/// `origin: Some(Battlefield)` on its self move) and `event` moves the object
+/// from a different zone, so the replacement does not describe that event.
+fn moved_replacement_names_another_origin(
+    definition: &ReplacementDefinition,
+    event: &ProposedEvent,
+) -> bool {
+    let ProposedEvent::ZoneChange { from, .. } = event else {
+        return false;
+    };
+    definition.event == ReplacementEvent::Moved
+        && definition.execute.as_deref().is_some_and(|execute| {
+            matches!(
+                execute.effect.as_ref(),
+                Effect::ChangeZone {
+                    origin: Some(origin),
+                    target: TargetFilter::SelfRef,
+                    ..
+                } if origin != from
+            )
+        })
+}
+
 fn moved_applier(
     event: ProposedEvent,
     _rid: ReplacementId,
@@ -3226,6 +3448,8 @@ fn resolve_prevention_formula(
             };
             Some(quotient.min(u64::from(u32::MAX)) as u32)
         }
+        // CR 615.1a: "all but N of that damage" prevents the event's excess over N.
+        PreventionFormula::AllBut { keep } => Some(damage_amount.saturating_sub(*keep)),
     }
 }
 
@@ -3465,6 +3689,12 @@ fn durable_redirect_route_for_filter(filter: &TargetFilter) -> PreventionShieldR
         TargetFilter::AttachedTo => {
             PreventionShieldRoute::Redirect(DamageRedirectTarget::AttachedToSource)
         }
+        // CR 614.9 + CR 109.4: "...is dealt to its controller instead" after an
+        // attached-host victim — the controller of the permanent the damage
+        // would have been dealt to (Treacherous Link).
+        TargetFilter::EventTargetController => {
+            PreventionShieldRoute::Redirect(DamageRedirectTarget::DamageRecipientController)
+        }
         // CR 614.9: a concrete object recipient belongs exclusively to the
         // EFFECT-CREATED path — `create_damage_replacement::resolve` writes
         // `SpecificObject { id }` alongside a `ShieldKind::Redirection` (of
@@ -3596,7 +3826,7 @@ fn redirect_damage_event(
 
     let chosen = redirect_chosen_target_for_rid(state, rid);
     let new_recipient = super::effects::create_damage_replacement::resolve_redirect_recipient(
-        state, recipient, rid.source, source_id, chosen,
+        state, recipient, rid.source, source_id, &target, chosen,
     )
     .filter(|new_target| {
         super::effects::create_damage_replacement::redirect_recipient_is_legal(state, new_target)
@@ -3641,7 +3871,9 @@ fn redirect_damage_event(
             // do nothing, so the damage stays on the original recipient.
             ApplyResult::Modified(event)
         }
-        PreventionAmount::AllBut(_) => {
+        PreventionAmount::AllBut(_) | PreventionAmount::NextInstance => {
+            // CR 615.8: `NextInstance` is likewise a prevention-only amount — it
+            // lowers to `ShieldKind::PreventionOneShot` and never reaches here.
             // CR 615.1a vs CR 614.9: `AllBut` is exclusively a *prevention*
             // amount ("prevent all but N damage", Temple Altisaur) and is never
             // assigned to a `ShieldKind::Redirection`. The continuous
@@ -3652,13 +3884,19 @@ fn redirect_damage_event(
             // would violate CR 614.9 (an illegal recipient must make the
             // redirection do nothing rather than silently drop the excess), so
             // this state is treated as impossible rather than guessed at.
-            unreachable!("PreventionAmount::AllBut is never assigned to a ShieldKind::Redirection")
+            unreachable!(
+                "PreventionAmount::AllBut / NextInstance is never assigned to a ShieldKind::Redirection"
+            )
         }
         PreventionAmount::Next(n) => {
             // The invalid continuous pair returned above. A remaining `Next(n)`
             // is therefore a one-opportunity shield and must deplete by the
             // redirected amount (CR 615.7).
-            let redirected_amount = damage_amount.min(n);
+            // CR 615.7: capped by the share of the shield the damaged player assigned to this
+            // source's damage, when two or more sources' damage met the shield at once.
+            let share = batch_shield_allotment(state, rid, source_id, &target)
+                .map_or(n, |share| share.min(n));
+            let redirected_amount = damage_amount.min(share);
             let remaining_amount = damage_amount.saturating_sub(redirected_amount);
             if consume_after_redirect {
                 if redirected_amount == n {
@@ -4141,7 +4379,11 @@ fn damage_done_applier(
             let mut accumulated_in_batch = false;
 
             match amount {
-                PreventionAmount::All => {
+                // CR 615.8: a `NextInstance` amount resolves to a
+                // `ShieldKind::PreventionOneShot`, so a `Prevention` shield only
+                // carries it from hand-built data; it prevents the whole event
+                // like `All`.
+                PreventionAmount::All | PreventionAmount::NextInstance => {
                     // CR 615.1a: "Prevent all damage" is a duration-bound
                     // unbounded shield, not a depletion shield — only
                     // `PreventionAmount::Next(N)` is exhausted by use (CR 615.7).
@@ -4226,8 +4468,12 @@ fn damage_done_applier(
                     }
                 }
                 PreventionAmount::Next(n) => {
-                    // CR 615.7: Each 1 damage prevented reduces the remaining shield by 1.
-                    if dmg <= n {
+                    // CR 615.7: Each 1 damage prevented reduces the remaining shield by 1. When
+                    // two or more sources' damage met the shield at once, the damaged player
+                    // chose how much of it this source's damage takes (`ShieldAllotment`).
+                    let share = batch_shield_allotment(state, rid, source_id, &target)
+                        .map_or(n, |share| share.min(n));
+                    if dmg <= share {
                         // All damage absorbed — shield may have remaining capacity
                         prevented_amount = dmg;
                         let remaining = n - dmg;
@@ -4242,10 +4488,19 @@ fn damage_done_applier(
                         }
                         result = ApplyResult::Prevented;
                     } else {
-                        // Damage exceeds shield — reduce damage, consume shield
-                        prevented_amount = n;
-                        let remaining_damage = dmg - n;
-                        consume_prevention_shield(state, rid, None);
+                        // Damage exceeds the shield (or this source's share of it) — reduce
+                        // the damage and spend that much of the shield.
+                        prevented_amount = share;
+                        let remaining_damage = dmg - share;
+                        match n - share {
+                            0 => consume_prevention_shield(state, rid, None),
+                            _ if share == 0 => {}
+                            remaining => consume_prevention_shield(
+                                state,
+                                rid,
+                                Some(PreventionAmount::Next(remaining)),
+                            ),
+                        }
                         result = ApplyResult::Modified(ProposedEvent::Damage {
                             source_id,
                             target: target.clone(),
@@ -4554,6 +4809,7 @@ fn with_settled_damage_guards<T>(
             unpreventable_combat_riders: None,
             damage_instruction_result: None,
             split_portions: None,
+            shield_allotments: Vec::new(),
         }));
     let result = body(state);
     state.damage_batch_ledger = restore;
@@ -4874,19 +5130,28 @@ fn destroy_applier(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
 ) -> ApplyResult {
-    // Check if this replacement is a regeneration shield
-    let is_regen = state
+    let definition = state
         .objects
         .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .is_some_and(|repl| {
-            matches!(
-                repl.shield_kind,
-                crate::types::ability::ShieldKind::Regeneration
-            )
-        });
+        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid));
+    // Check if this replacement is a regeneration shield
+    let is_regen = definition.is_some_and(|repl| {
+        matches!(
+            repl.shield_kind,
+            crate::types::ability::ShieldKind::Regeneration
+        )
+    });
 
     if !is_regen {
+        // CR 614.1a + CR 701.8a: any other destruction replacement with an action
+        // ("If ~ would be destroyed, exile it instead"; Dr. McCoy, Surly Surgeon's
+        // "instead remove all +1/+1 counters from it and all damage already dealt
+        // to it is healed") substitutes that action for the destruction: the
+        // permanent is not destroyed, and the action runs as the replacement's
+        // continuation against the permanent that would have been destroyed.
+        if definition.is_some_and(|repl| repl.execute.is_some()) {
+            return ApplyResult::Prevented;
+        }
         return ApplyResult::Modified(event);
     }
 
@@ -6185,6 +6450,14 @@ fn evaluate_event_replacement_quantity(
             }
             Ok(best.unwrap_or(0))
         }
+        QuantityExpr::Min { exprs } => {
+            let mut least: Option<i64> = None;
+            for inner in exprs {
+                let value = eval(inner)?;
+                least = Some(least.map_or(value, |b| b.min(value)));
+            }
+            Ok(least.unwrap_or(0))
+        }
         // CR 107.1c + CR 608.2d: For replacement quantity resolution, treat
         // `UpTo` transparently as its upper bound — the replacement-effect
         // pipeline does not honor "may pick fewer" semantics (the choice
@@ -6232,6 +6505,7 @@ fn scale_event_quantity(amount: u32, modification: &QuantityModification) -> Sca
             .checked_mul(factor)
             .map_or(ScaledQuantity::Unrepresentable, ScaledQuantity::Scaled),
         QuantityModification::Half => ScaledQuantity::Scaled(amount / 2),
+        QuantityModification::SetTo { value } => ScaledQuantity::Scaled(value),
         QuantityModification::Plus { value } => amount
             .checked_add(value)
             .map_or(ScaledQuantity::Unrepresentable, ScaledQuantity::Scaled),
@@ -6277,11 +6551,10 @@ fn gain_life_applier(
     // Branch 1: structured `quantity_modification` (Double / Plus / Minus).
     // Used by Boon Reflection / Rhox Faithmender (Twice) and
     // Hardened Heart-style "+N" replacements.
-    let qmod = state
-        .objects
-        .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .and_then(|def| def.quantity_modification.clone());
+    // Sentinel-aware: a floating life-gain replacement created by a resolving
+    // spell (Flames of the Blood Hand) lives in the pending registry.
+    let qmod =
+        stored_replacement_definition(state, rid).and_then(|def| def.quantity_modification.clone());
     if let Some(modification) = qmod {
         if let ProposedEvent::LifeGain {
             player_id,
@@ -6476,6 +6749,7 @@ fn lose_life_applier(
             amount,
             applied,
             damage_source,
+            cause,
         } = event
         else {
             return ApplyResult::Modified(event);
@@ -6495,6 +6769,7 @@ fn lose_life_applier(
             amount: new_amount,
             applied,
             damage_source,
+            cause,
         });
     }
 
@@ -6508,6 +6783,7 @@ fn lose_life_applier(
                 amount,
                 applied,
                 damage_source,
+                cause,
             },
             Effect::LoseLife {
                 amount: replacement_amount,
@@ -6521,6 +6797,7 @@ fn lose_life_applier(
                     amount: new_amount,
                     applied: applied.clone(),
                     damage_source: *damage_source,
+                    cause: *cause,
                 });
             }
         }
@@ -6562,11 +6839,11 @@ fn add_counter_applier(
     _events: &mut Vec<GameEvent>,
 ) -> ApplyResult {
     use crate::types::ability::QuantityModification;
-    let modification = state
-        .objects
-        .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .and_then(|def| def.quantity_modification.clone());
+    // CR 614.1a + CR 611.2c: an object's replacement or a floating one
+    // (the `ObjectId(0)` sentinel — Prairie Dog's "until end of turn, if you
+    // would put … counters …") — both modify the placement.
+    let modification =
+        replacement_choice_definition(state, rid).and_then(|def| def.quantity_modification.clone());
     let Some(modification) = modification else {
         return ApplyResult::Modified(event);
     };
@@ -6582,6 +6859,7 @@ fn add_counter_applier(
         QuantityModification::Half => count / 2,
         QuantityModification::Plus { value } => count.saturating_add(value),
         QuantityModification::Minus { value } => count.saturating_sub(value),
+        QuantityModification::SetTo { value } => value,
         QuantityModification::Prevent => unreachable!(),
     };
 
@@ -6845,6 +7123,7 @@ fn apply_create_token_replacement(
                 .unwrap_or(count / 2),
             Some(QuantityModification::Plus { value }) => count.saturating_add(value),
             Some(QuantityModification::Minus { value }) => count.saturating_sub(value),
+            Some(QuantityModification::SetTo { value }) => value,
             // CR 614.6 + CR 614.7 + CR 111.1: No printed token-creation
             // replacement uses Prevent today, but the variant composes here for
             // symmetry — fully suppress the token-creation event so any future
@@ -7051,19 +7330,59 @@ fn push_appended_token_batch(
     appended.push(batch);
 }
 
+/// CR 614.1c + CR 614.12a + CR 707.2: the copy source an entry-copy
+/// replacement determines before the permanent enters, with no choice to make:
+/// - the `SpecificObject` a Mystic Reflection-style ChangeZone shield froze at
+///   install;
+/// - for a replacement that watches OTHER entrants (`valid_card` is not
+///   `SelfRef`), its own source ("Creatures you control enter as a copy of
+///   Essence of the Wild") or the permanent its source is attached to
+///   ("Nontoken creatures you control enter as a copy of enchanted
+///   creature", Infinite Reflection, CR 303.4).
+///
+/// `None` for every self-entry copy ("You may have this creature enter as a
+/// copy of …"): those still drain as post-effects so the entry can pause on
+/// `CopyTargetChoice`.
+fn fixed_entry_copy_source(
+    state: &GameState,
+    rid: ReplacementId,
+    repl_def: &ReplacementDefinition,
+) -> Option<ObjectId> {
+    let execute = repl_def.execute.as_deref()?;
+    let real_work = EventModifiers::first_non_modifier_ability(Some(execute)).unwrap_or(execute);
+    let Effect::BecomeCopy { target, .. } = real_work.effect.as_ref() else {
+        return None;
+    };
+    match (&repl_def.event, target) {
+        (ReplacementEvent::ChangeZone, TargetFilter::SpecificObject { id }) => Some(*id),
+        (ReplacementEvent::Moved, TargetFilter::SelfRef | TargetFilter::AttachedTo)
+            if !matches!(repl_def.valid_card, Some(TargetFilter::SelfRef)) =>
+        {
+            let host = replacement_source_host(rid, repl_def);
+            if matches!(target, TargetFilter::SelfRef) {
+                Some(host)
+            } else {
+                state.objects.get(&host)?.attached_to.as_ref()?.as_object()
+            }
+        }
+        _ => None,
+    }
+}
+
 // CR 608.2h + CR 707.2: A Mystic Reflection-style entry reads the chosen
 // source's current copiable values if it still exists, otherwise its
 // last-known copiable values from the public-zone exit snapshot.
 fn create_entry_copy_spec_for_replacement(
     state: &GameState,
     repl_def: &ReplacementDefinition,
+    copy_source: ObjectId,
     replacement_source: ObjectId,
     controller: PlayerId,
 ) -> Option<CopyTokenSpec> {
+    let copy_source = &copy_source;
     let execute = repl_def.execute.as_deref()?;
     let real_work = EventModifiers::first_non_modifier_ability(Some(execute)).unwrap_or(execute);
     let Effect::BecomeCopy {
-        target: TargetFilter::SpecificObject { id: copy_source },
         duration,
         additional_modifications,
         ..
@@ -7116,6 +7435,7 @@ fn create_entry_copy_spec_for_replacement(
         // CR 707.8 + CR 707.8a: a token that enters as a copy of a double-faced object
         // through a replacement effect takes only the face that's up.
         double_faced: None,
+        attach_to: None,
     })
 }
 
@@ -7166,17 +7486,42 @@ fn produce_mana_matcher(event: &ProposedEvent, _source: ObjectId, _state: &GameS
     matches!(event, ProposedEvent::ProduceMana { .. })
 }
 
+/// CR 106.12b + CR 614.1a: the production gates of a mana replacement, shared by
+/// the object-hosted and floating candidate scans. A tapped-for-mana scope only
+/// matches mana from activating a mana ability with a tap cost, and a rewrite
+/// of colored mana only (CR 106.1a: "instead of any other color") does not
+/// apply to colorless mana. Any other event passes.
+fn produce_mana_gates_hold(repl_def: &ReplacementDefinition, event: &ProposedEvent) -> bool {
+    use crate::types::ability::{ManaModification, ManaReplacementScope};
+    let ProposedEvent::ProduceMana {
+        mana_type,
+        tapped_for_mana,
+        ..
+    } = event
+    else {
+        return true;
+    };
+    if repl_def.mana_replacement_scope == ManaReplacementScope::TappedForMana && !tapped_for_mana {
+        return false;
+    }
+    match &repl_def.mana_modification {
+        Some(ManaModification::ReplaceWith { replaces, .. })
+        | Some(ManaModification::ReplaceWithChosenColor { replaces }) => {
+            replaces.covers(*mana_type)
+        }
+        Some(ManaModification::Multiply { .. }) | None => true,
+    }
+}
+
 /// CR 614.1a: the `ManaModification` the replacement `rid` makes, if any. A
 /// parse-only definition (`mana_modification: None`) passes production through.
+/// Read from whichever store hosts `rid`, so a floating replacement a resolved
+/// ability installed (Hall of Gemstone's "until end of turn") applies too.
 fn produce_mana_modification(
     state: &GameState,
     rid: ReplacementId,
 ) -> Option<crate::types::ability::ManaModification> {
-    state
-        .objects
-        .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .and_then(|def| def.mana_modification.clone())
+    stored_replacement_definition(state, rid).and_then(|def| def.mana_modification.clone())
 }
 
 /// CR 106.3 + CR 614.1a: the type and amount a production of `count` mana of
@@ -7191,11 +7536,17 @@ fn apply_mana_modification(
 ) -> (ManaType, u32) {
     use crate::types::ability::ManaModification;
     match modification {
+        // CR 106.1a + CR 106.1b: only the mana `replaces` names is rewritten;
+        // "instead of any other color" leaves colorless mana unchanged.
         Some(ManaModification::ReplaceWith {
             mana_type: replacement,
-        }) => (*replacement, count),
+            replaces,
+        }) if replaces.covers(mana_type) => (*replacement, count),
+        Some(ManaModification::ReplaceWith { .. }) => (mana_type, count),
         Some(ManaModification::Multiply { factor }) => (mana_type, count.saturating_mul(*factor)),
-        None => (mana_type, count),
+        // CR 608.2d: the installing resolution freezes the chosen color into
+        // `ReplaceWith`; an unfrozen form changes nothing.
+        Some(ManaModification::ReplaceWithChosenColor { .. }) | None => (mana_type, count),
     }
 }
 
@@ -7342,22 +7693,36 @@ fn produced_mana_types_applying_all(
     use crate::types::ability::ManaModification;
 
     let mut amount = count;
-    let mut rewritten_types = ManaTypeSet::EMPTY;
+    let mut every_type_rewrites = ManaTypeSet::EMPTY;
+    let mut color_rewrites = ManaTypeSet::EMPTY;
     for rid in find_applicable_replacements(state, event, replacement_registry()) {
         match produce_mana_modification(state, rid) {
             Some(ManaModification::ReplaceWith {
                 mana_type: rewritten,
-            }) => rewritten_types = rewritten_types.with(rewritten),
+                replaces: ReplacedMana::AnyType,
+            }) => every_type_rewrites = every_type_rewrites.with(rewritten),
+            Some(ManaModification::ReplaceWith {
+                mana_type: rewritten,
+                replaces: ReplacedMana::AnyColor,
+            }) => color_rewrites = color_rewrites.with(rewritten),
             Some(ManaModification::Multiply { factor }) => {
                 amount = amount.saturating_mul(factor);
             }
-            // A parse-only definition passes production through.
-            None => {}
+            // A parse-only or unfrozen definition passes production through.
+            Some(ManaModification::ReplaceWithChosenColor { .. }) | None => {}
         }
     }
     // CR 106.7: a production of no mana gives no type the source could produce.
     if amount == 0 {
         return ManaTypeSet::EMPTY;
+    }
+    // CR 616.1e: the last rewrite applied names the type. An every-type rewrite
+    // can always be last; a color-only rewrite (CR 106.1a) can be last only
+    // when the mana is colored by then — as produced, or after an every-type
+    // rewrite to a color.
+    let mut rewritten_types = every_type_rewrites;
+    if mana_type != ManaType::Colorless || !every_type_rewrites.colors().is_empty() {
+        rewritten_types = rewritten_types.union(color_rewrites);
     }
     if rewritten_types.is_empty() {
         return ManaTypeSet::of(mana_type);
@@ -7736,16 +8101,82 @@ fn untap_applier(
         // have untapped — NOT the replacement source. Resolve the chain with the
         // would-be-untapped object as the source so its `it`/SelfRef anaphor
         // binds to that permanent, and seed `targets` for the `None`-anaphor form.
-        let mut current = Some(execute.as_ref());
-        while let Some(def) = current {
-            let mut ability = build_resolved_from_def(def, object_id, controller);
-            ability.set_unpinned_targets(vec![TargetRef::Object(object_id)]);
-            let _ = crate::game::effects::resolve_ability_chain(state, &ability, events, 1);
-            current = def.sub_ability.as_deref();
+        //
+        // `resolve_ability_chain` resolves the whole chain, sub-abilities
+        // included, so the chain is resolved once from its head.
+        let (alternative, untap_tail) = split_self_untap_tail(&execute);
+        let mut ability = build_resolved_from_def(&alternative, object_id, controller);
+        ability.set_unpinned_targets(vec![TargetRef::Object(object_id)]);
+        let start = events.len();
+        let _ = crate::game::effects::resolve_ability_chain(state, &ability, events, 1);
+        // CR 614.5 + CR 614.6: when the replacement's own last instruction is
+        // "untap it", that untap is the modified event, not a new one. The
+        // event proceeds carrying this replacement in its `applied` set, so the
+        // replacement never applies to it again ("remove a +1/+1 counter from
+        // it instead. If you do, untap it." — Bewitching Leechcraft). Gated on
+        // "if you do", it proceeds only when the instruction before it was
+        // actually performed (CR 608.2c).
+        let untaps = match untap_tail {
+            None => false,
+            Some(SelfUntapTail::Unconditional) => true,
+            Some(SelfUntapTail::IfYouDo) => {
+                crate::game::effects::mandatory_parent_effect_performed(
+                    &alternative.effect,
+                    &events[start..],
+                )
+            }
+        };
+        if untaps {
+            return ApplyResult::Modified(ProposedEvent::Untap { object_id, applied });
         }
     }
 
     ApplyResult::Prevented
+}
+
+/// How an untap replacement's trailing "untap it" instruction is gated.
+enum SelfUntapTail {
+    /// "… instead, then untap it."
+    Unconditional,
+    /// "… instead. If you do, untap it." (CR 608.2c)
+    IfYouDo,
+}
+
+/// CR 614.5 + CR 614.6: Split an untap replacement's alternative effect into
+/// the instructions it performs and a trailing "untap it" that re-performs the
+/// replaced untap. Only a final single-link untap of the would-be-untapped
+/// permanent itself (its `SelfRef`/`ParentTarget` anaphor) is split off; any
+/// other chain is returned whole with no tail.
+fn split_self_untap_tail(
+    execute: &crate::types::ability::AbilityDefinition,
+) -> (
+    crate::types::ability::AbilityDefinition,
+    Option<SelfUntapTail>,
+) {
+    use crate::types::ability::{Effect, EffectScope, TapStateChange};
+    let Some(sub) = execute.sub_ability.as_deref() else {
+        return (execute.clone(), None);
+    };
+    let untaps_itself = matches!(
+        &*sub.effect,
+        Effect::SetTapState {
+            target: TargetFilter::SelfRef | TargetFilter::ParentTarget,
+            scope: EffectScope::Single,
+            state: TapStateChange::Untap,
+        }
+    ) && sub.sub_ability.is_none()
+        && sub.else_ability.is_none();
+    if !untaps_itself {
+        return (execute.clone(), None);
+    }
+    let tail = match &sub.condition {
+        None => SelfUntapTail::Unconditional,
+        Some(condition) if condition.is_optional_effect_performed() => SelfUntapTail::IfYouDo,
+        Some(_) => return (execute.clone(), None),
+    };
+    let mut alternative = execute.clone();
+    alternative.sub_ability = None;
+    (alternative, Some(tail))
 }
 
 // --- 13. TurnFaceUp ---
@@ -8075,6 +8506,64 @@ fn planeswalk_replacement_scope_matches(
     }
 }
 
+/// CR 104.3 + CR 614.1a: Match a pending game loss. Player scope
+/// (`valid_player`: "If YOU would lose the game") is enforced in
+/// `find_applicable_replacements`, like the other player events. A definition
+/// without an `execute` (the parser's stub for a body it can't read in full)
+/// never matches, so it can't stop a loss without doing its effect.
+///
+/// CR 614.1a + CR 611.2a: a floating shield a resolving spell created ("The
+/// next time you would lose the game this turn, instead …" — Stunning
+/// Reversal) is read from the pending store under its host (the sentinel when
+/// it has none), under the same carries-a-body rule.
+fn game_loss_matcher(event: &ProposedEvent, source: ObjectId, state: &GameState) -> bool {
+    let carries_body = |def: &ReplacementDefinition| {
+        def.event == ReplacementEvent::GameLoss && def.execute.is_some()
+    };
+    matches!(event, ProposedEvent::GameLoss { .. })
+        && (state.objects.get(&source).is_some_and(|obj| {
+            // The pipeline already gated the candidate as functioning; this
+            // only reads whether its definition carries a body.
+            obj.replacement_definitions.iter_all().any(carries_body)
+        }) || live_floating_replacements(state)
+            .any(|(host, def)| host == source && carries_body(def)))
+}
+
+/// CR 104.3 + CR 614.6: "If you would lose the game, instead [effect]" — the
+/// loss doesn't happen; the replacement's effect happens in its place
+/// (Exquisite Archangel exiles itself and resets its controller's life total;
+/// The Golden Throne exiles itself and sets it to 1). The effect resolves with
+/// the replacement's source as its source and that source's controller as
+/// "you", through the standard chain resolver (as the explore and connive
+/// substitutions do).
+fn game_loss_applier(
+    event: ProposedEvent,
+    rid: ReplacementId,
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> ApplyResult {
+    // CR 614.1a: the sentinel-aware lookup reads a floating shield from the
+    // pending store and an object's own definition otherwise. A floating
+    // shield's "you" is the player who created it (latched at install).
+    let Some(def) = replacement_choice_definition(state, rid) else {
+        return ApplyResult::Modified(event);
+    };
+    let Some(execute) = def.execute.clone() else {
+        return ApplyResult::Modified(event);
+    };
+    let host = replacement_source_host(rid, def);
+    let Some(controller) = def
+        .source_controller
+        .filter(|_| rid.source == ObjectId(0))
+        .or_else(|| state.objects.get(&host).map(|obj| obj.controller))
+    else {
+        return ApplyResult::Modified(event);
+    };
+    let chain = build_resolved_from_def(&execute, host, controller);
+    let _ = crate::game::effects::resolve_ability_chain(state, &chain, events, 1);
+    ApplyResult::Prevented
+}
+
 /// CR 701.31 + CR 901.9c: Match a pending planeswalk event. Player scope
 /// (`valid_player`) and cause scope (`planeswalk_scope`) are enforced in
 /// `find_applicable_replacements`, mirroring the `Draw` handler.
@@ -8205,6 +8694,7 @@ fn bind_search_found_definition(
                         without_paying_mana_cost: false,
                         land_enter_tapped,
                         invalidation: None,
+                        starts: crate::types::ability::PlayPermissionStart::Immediately,
                         provenance: crate::types::ability::PlayFromExileProvenance::Impulse,
                         mode: crate::types::ability::CardPlayMode::Play,
                     },
@@ -8610,8 +9100,17 @@ pub fn build_replacement_registry() -> IndexMap<ReplacementEvent, ReplacementHan
     // and `StaticMode::CantWinTheGame` (effects/win_lose.rs::resolve_win).
     // The replacement-pipeline stub here is redundant but kept registered
     // so the parser's replacement-path output doesn't hit a dispatch miss.
-    let stub_events: Vec<ReplacementEvent> =
-        vec![ReplacementEvent::GameLoss, ReplacementEvent::GameWin];
+    // CR 104.3 + CR 614.1a: GameLoss is a real event ("If you would lose the
+    // game, instead …" — Exquisite Archangel, The Golden Throne), proposed by
+    // `elimination::replace_game_losses` before any loss is applied.
+    registry.insert(
+        ReplacementEvent::GameLoss,
+        ReplacementHandlerEntry {
+            matcher: game_loss_matcher,
+            applier: game_loss_applier,
+        },
+    );
+    let stub_events: Vec<ReplacementEvent> = vec![ReplacementEvent::GameWin];
     for ev in stub_events {
         registry.insert(ev, stub());
     }
@@ -8657,6 +9156,53 @@ pub(crate) fn replacement_spends_shared_capacity(state: &GameState, rid: Replace
                 }
             }
     })
+}
+
+/// CR 615.7: a limited shield's remaining capacity ("the next N damage") and its text, for a
+/// prevention or redirection shield that still counts damage down. `None` for every other
+/// replacement.
+pub(crate) fn limited_shield_capacity(
+    state: &GameState,
+    rid: ReplacementId,
+) -> Option<(u32, Option<String>)> {
+    let repl = if rid.source == ObjectId(0) {
+        rid.index_as_usize()
+            .and_then(|i| state.pending_damage_replacements.get(i))
+    } else {
+        state
+            .objects
+            .get(&rid.source)
+            .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
+    }?;
+    match repl.shield_kind {
+        ShieldKind::Prevention {
+            amount: PreventionAmount::Next(n),
+        }
+        | ShieldKind::Redirection {
+            amount: PreventionAmount::Next(n),
+            ..
+        } => Some((n, repl.description.clone())),
+        _ => None,
+    }
+}
+
+/// CR 615.7: the share of `rid`'s capacity the damaged player assigned to `source`'s damage to
+/// `target` in the damage batch now settling, if one was asked.
+pub(crate) fn batch_shield_allotment(
+    state: &GameState,
+    rid: ReplacementId,
+    source: ObjectId,
+    target: &TargetRef,
+) -> Option<u32> {
+    state
+        .damage_batch_ledger
+        .as_ref()?
+        .shield_allotments
+        .iter()
+        .find(|allotment| {
+            allotment.shield == rid && allotment.source == source && allotment.target == *target
+        })
+        .map(|allotment| allotment.amount)
 }
 
 /// CR 615.7 + CR 614.5: the replacements applicable to this damage event that spend a shared
@@ -8721,6 +9267,35 @@ fn is_prevention_disabled(state: &GameState, proposed: &ProposedEvent) -> bool {
         TargetRef::Player(_) => None,
     };
     has_damage_prevention_restriction(state, *source_id, recipient)
+        || source_damage_cant_be_prevented(state, *source_id)
+}
+
+/// CR 615.12 + CR 113.6: the source's own functioning static says the damage it deals
+/// can't be prevented (Banefire, Demonfire: a static of the spell that functions
+/// on the stack, CR 113.6). Its condition is read now, as the damage would be
+/// dealt.
+fn source_damage_cant_be_prevented(state: &GameState, source: ObjectId) -> bool {
+    state.objects.get(&source).is_some_and(|object| {
+        crate::game::functioning_abilities::active_static_definitions(state, object).any(|def| {
+            def.mode == crate::types::statics::StaticMode::DamageCantBePrevented
+                && matches!(def.affected, None | Some(TargetFilter::SelfRef))
+        })
+    }) || damage_cant_be_prevented_by_permanent(state, source)
+}
+
+/// CR 615.12 + CR 604.1: a permanent's (or emblem's) functioning static whose
+/// `affected` filter covers this damage source makes the damage unpreventable
+/// (Leyline of Punishment, Everlasting Torment: "Damage can't be prevented.",
+/// `affected = Any`). Read as the damage would be dealt.
+fn damage_cant_be_prevented_by_permanent(state: &GameState, source: ObjectId) -> bool {
+    super::static_abilities::check_static_ability(
+        state,
+        crate::types::statics::StaticMode::DamageCantBePrevented,
+        &super::static_abilities::StaticCheckContext {
+            target_id: Some(source),
+            ..Default::default()
+        },
+    )
 }
 
 /// CR 615.12: the proportional, mandatory self-removal class reads the damage
@@ -8933,17 +9508,12 @@ fn is_damage_prevention_replacement(
 fn matches_damage_target_filter(
     filter: &DamageTargetFilter,
     target: &TargetRef,
+    damage_source: ObjectId,
     repl_controller: PlayerId,
     repl_source: ObjectId,
     state: &GameState,
 ) -> bool {
-    fn player_scope_matches(
-        scope: &DamageTargetPlayerScope,
-        player: PlayerId,
-        repl_controller: PlayerId,
-        repl_source: ObjectId,
-        state: &GameState,
-    ) -> bool {
+    let player_scope_matches = |scope: &DamageTargetPlayerScope, player: PlayerId| -> bool {
         match scope {
             DamageTargetPlayerScope::Any => true,
             DamageTargetPlayerScope::Opponent => player != repl_controller,
@@ -8955,19 +9525,28 @@ fn matches_damage_target_filter(
                 crate::game::game_object::source_chosen_player(state, repl_source)
                     .is_some_and(|chosen| player == chosen)
             }
+            DamageTargetPlayerScope::OtherSourceChosenPlayer => {
+                // CR 607.2d + CR 614.1a: the damage source is controlled by one
+                // of the replacement source's chosen players and the recipient
+                // is the OTHER chosen player. A source no chosen player
+                // controls, or one controlled by the recipient itself, does
+                // not match.
+                let chosen = crate::game::game_object::source_chosen_players(state, repl_source);
+                let source_controller = state.objects.get(&damage_source).map(|o| o.controller);
+                chosen.contains(&player)
+                    && source_controller.is_some_and(|c| c != player && chosen.contains(&c))
+            }
             DamageTargetPlayerScope::InstallTarget => {
                 debug_assert!(false, "damage recipient should be bound at installation");
                 false
             }
             DamageTargetPlayerScope::Specific(specific) => player == *specific,
         }
-    }
+    };
 
     match filter {
         DamageTargetFilter::Player { player } => match target {
-            TargetRef::Player(pid) => {
-                player_scope_matches(player, *pid, repl_controller, repl_source, state)
-            }
+            TargetRef::Player(pid) => player_scope_matches(player, *pid),
             TargetRef::Object(_) => false,
         },
         DamageTargetFilter::PlayerOrPermanentsControlledBy {
@@ -8975,9 +9554,7 @@ fn matches_damage_target_filter(
             permanent_type,
             source_scope,
         } => match target {
-            TargetRef::Player(pid) => {
-                player_scope_matches(player, *pid, repl_controller, repl_source, state)
-            }
+            TargetRef::Player(pid) => player_scope_matches(player, *pid),
             // CR 614.1a: the permanent leg matches only permanents controlled by
             // the scoped player AND, when `permanent_type` is set, of that card
             // type (Comeuppance protects "planeswalkers you control", not every
@@ -8995,15 +9572,10 @@ fn matches_damage_target_filter(
             TargetRef::Object(oid) => {
                 (!source_scope.is_exclude() || *oid != repl_source)
                     && state.objects.get(oid).is_some_and(|obj| {
-                        player_scope_matches(
-                            player,
-                            obj.controller,
-                            repl_controller,
-                            repl_source,
-                            state,
-                        ) && permanent_type
-                            .as_ref()
-                            .is_none_or(|ct| obj.card_types.core_types.contains(ct))
+                        player_scope_matches(player, obj.controller)
+                            && permanent_type
+                                .as_ref()
+                                .is_none_or(|ct| obj.card_types.core_types.contains(ct))
                     })
             }
         },
@@ -9046,6 +9618,20 @@ pub(crate) fn controller_controls_source_gate(
         // the phased-in requirement is load-bearing.
         o.zone == Zone::Battlefield && o.controller == installer && o.is_phased_in()
     })
+}
+
+/// CR 611.2b + CR 702.26f: the presence gate for a "for as long as [source]
+/// remains on the battlefield" duration. Phasing never changes a permanent's
+/// zone, but a phased-out permanent is treated as though it does not exist
+/// (CR 702.26b), so the effect can no longer see it and the duration ends — the
+/// phased-in requirement is load-bearing, exactly as in
+/// [`controller_controls_source_gate`]. Single authority shared by the
+/// `SourceOnBattlefield` condition arm, the install seam and the lapse prunes.
+pub(crate) fn source_on_battlefield_gate(state: &GameState, source: ObjectId) -> bool {
+    state
+        .objects
+        .get(&source)
+        .is_some_and(|o| o.zone == Zone::Battlefield && o.is_phased_in())
 }
 
 /// Evaluate a replacement condition against the current game state.
@@ -9258,6 +9844,10 @@ fn replacement_active_player_matches(
     match active_player_req {
         Some(ControllerRef::You) => state.active_player == controller,
         Some(ControllerRef::Opponent) => state.active_player != controller,
+        // CR 102.4 + CR 805.4: the active player is you or a teammate.
+        Some(ControllerRef::YourTeam) => {
+            crate::game::players::is_on_team_of(state, controller, state.active_player)
+        }
         Some(ControllerRef::ScopedPlayer) => false,
         Some(
             ControllerRef::TargetPlayer
@@ -9545,6 +10135,10 @@ fn evaluate_replacement_condition(
             let turn_ok = match active_player_req {
                 Some(ControllerRef::You) => state.active_player == controller,
                 Some(ControllerRef::Opponent) => state.active_player != controller,
+                // CR 102.4 + CR 805.4: the active player is you or a teammate.
+                Some(ControllerRef::YourTeam) => {
+                    crate::game::players::is_on_team_of(state, controller, state.active_player)
+                }
                 // CR 109.4: TargetPlayer / TargetOpponent active-player gate is
                 // nonsensical at replacement-check time (no ability context). Fail closed.
                 Some(ControllerRef::ScopedPlayer) => false,
@@ -9605,6 +10199,10 @@ fn evaluate_replacement_condition(
             let turn_ok = match active_player_req {
                 Some(ControllerRef::You) => state.active_player == controller,
                 Some(ControllerRef::Opponent) => state.active_player != controller,
+                // CR 102.4 + CR 805.4: the active player is you or a teammate.
+                Some(ControllerRef::YourTeam) => {
+                    crate::game::players::is_on_team_of(state, controller, state.active_player)
+                }
                 // CR 109.4: TargetPlayer / TargetOpponent active-player gate is
                 // nonsensical at replacement-check time (no ability context). Fail closed.
                 Some(ControllerRef::ScopedPlayer) => false,
@@ -9814,6 +10412,10 @@ fn evaluate_replacement_condition(
                 ControllerRef::Opponent => {
                     super::topology::is_opponent(state, controller, event_source_controller)
                 }
+                // CR 102.4: you or a teammate.
+                ControllerRef::YourTeam => {
+                    crate::game::players::is_on_team_of(state, controller, event_source_controller)
+                }
                 ControllerRef::ScopedPlayer
                 | ControllerRef::TargetPlayer
                 | ControllerRef::TargetOpponent
@@ -9840,12 +10442,33 @@ fn evaluate_replacement_condition(
                 ..
             }
         ),
+        // CR 702.29c: "cycled" means discarded to pay an activation cost of a
+        // cycling ability. The cost payer raises the flag for the span of that
+        // discard, whose hand-to-graveyard move is the only one proposed in it;
+        // every other move applies normally.
+        ReplacementCondition::UnlessCycled => {
+            !(state.cycling_cost_discard
+                && matches!(
+                    event,
+                    ProposedEvent::ZoneChange {
+                        from: Zone::Hand,
+                        to: Zone::Graveyard,
+                        ..
+                    }
+                ))
+        }
         // CR 614.16: "if an effect would put one or more counters" — true iff
         // the event is a counter placement (an `AddCounter`, or the add stage
         // of a `MoveCounter`) whose cause is effect-driven: the resolving
         // spell/ability effect itself, or another replacement/prevention
         // effect's modification. Cost payments and turn-based actions stamp
         // `Other` and fail closed here.
+        // CR 728.1 + CR 614.1a: the loss names its cause; a loss with no
+        // listed cause matches no cause-gated replacement.
+        ReplacementCondition::LifeLossFrom { cause } => matches!(
+            event,
+            ProposedEvent::LifeLoss { cause: Some(event_cause), .. } if event_cause == cause
+        ),
         ReplacementCondition::EffectCausedPlacement => {
             let cause = match event {
                 ProposedEvent::AddCounter { placement, .. } => match placement {
@@ -10013,6 +10636,11 @@ fn evaluate_replacement_condition(
             source,
             controller: installer,
         } => controller_controls_source_gate(state, *source, *installer),
+        // CR 611.2b + CR 702.26f: "for as long as [source] remains on the
+        // battlefield" — the presence reading, with no control axis.
+        ReplacementCondition::SourceOnBattlefield { source } => {
+            source_on_battlefield_gate(state, *source)
+        }
         // CR 614.1a: "you may instead create …" is a replacement effect (the word
         // "instead"). The "first time you would create one or more tokens each turn"
         // window is per-PLAYER (the Oracle's "you"), NOT per-source: it is consumed
@@ -10091,6 +10719,9 @@ fn apply_state_level_gates(
             return false;
         }
     }
+    if !produce_mana_gates_hold(repl_def, event) {
+        return false;
+    }
     // CR 614.1d: Evaluate the replacement condition (e.g. EnteredFromZone).
     if let Some(ref cond) = repl_def.condition {
         if !evaluate_replacement_condition(
@@ -10120,6 +10751,10 @@ fn apply_state_level_gates(
                 // opponent-scoped redirect is no longer applicable.
                 crate::types::ability::ControllerRef::Opponent => {
                     *owner != source_controller && crate::game::players::is_alive(state, *owner)
+                }
+                // CR 102.4: you or a teammate.
+                crate::types::ability::ControllerRef::YourTeam => {
+                    crate::game::players::is_on_team_of(state, source_controller, *owner)
                 }
                 crate::types::ability::ControllerRef::ScopedPlayer
                 | crate::types::ability::ControllerRef::TargetPlayer
@@ -10242,6 +10877,9 @@ fn replacement_event_keys_for_event(event: &ProposedEvent) -> Vec<ReplacementEve
         ProposedEvent::Planeswalk { .. } => {
             push_replacement_event_key(&mut keys, ReplacementEvent::Planeswalk);
         }
+        ProposedEvent::GameLoss { .. } => {
+            push_replacement_event_key(&mut keys, ReplacementEvent::GameLoss);
+        }
         ProposedEvent::Attach { .. } => {
             push_replacement_event_key(&mut keys, ReplacementEvent::Attached);
         }
@@ -10305,6 +10943,217 @@ pub(crate) fn replacement_rolls_as_it_enters(def: &ReplacementDefinition) -> boo
     def.event == ReplacementEvent::Moved
         && def.valid_card == Some(TargetFilter::SelfRef)
         && def.execute.as_deref().is_some_and(rolls)
+}
+
+/// CR 614.1a + CR 122.1 + CR 122.6: whether a counter replacement reaches this
+/// counter event — the placement's object or player scope (`valid_player`,
+/// relative to `reference_player` along `counter_replacement_subject`) and the
+/// named counter kind (`counter_match`). `reference_player` is the
+/// replacement's controller: the live controller of an object's replacement,
+/// or the installing player latched on a floating one (CR 611.2c). Events
+/// other than counter placement or removal pass untouched.
+fn counter_replacement_scope_matches(
+    repl_def: &ReplacementDefinition,
+    event: &ProposedEvent,
+    state: &GameState,
+    reference_player: PlayerId,
+    enchanted_player: Option<PlayerId>,
+) -> bool {
+    if let ProposedEvent::AddCounter { placement, .. } = event {
+        // CR 109.2 + CR 110.1 (issue #8795): a counter replacement that carries
+        // no `valid_card` describes its object as a permanent — "on a permanent
+        // or player" (Vorinclex, Halving Season, Innkeeper's Talent), "a
+        // permanent you control" (Doc Samson), "a permanent your team controls"
+        // (Pir), "on ~" (Mowu); MEASURED over `card-data.json`, every corpus
+        // `AddCounter` replacement without a `valid_card` that names an object
+        // reads so (Solemnity's "Players can't get counters" names none). Like the
+        // typed-`valid_card` gate in `replacement_valid_card_matches`, it does
+        // not reach a card outside the battlefield: Delay's three time counters
+        // under the countered spell's controller's Vorinclex stay three, not
+        // six (or one under the counter's controller's). A placement on a
+        // player has no object and is untouched.
+        if repl_def.valid_card.is_none()
+            && placement
+                .object_id()
+                .and_then(|id| state.objects.get(&id))
+                .is_some_and(|affected| affected.zone != Zone::Battlefield)
+        {
+            return false;
+        }
+        // CR 614.1a: `valid_player` is a *relative* scope; the subject axis selects
+        // whom it is relative to. Actor-scoped replacements (Vorinclex/Halving
+        // Season — "If you/an opponent would put …") compare against
+        // `CounterPlacement::actor` (who puts the counters), per the official
+        // Vorinclex ruling. Recipient-scoped replacements (the default) compare
+        // against the affected player / affected permanent's controller.
+        use crate::types::ability::CounterReplacementSubject;
+        if placement.player_id().is_some() {
+            // CR 614.1a: player-counter replacements require an explicit player scope.
+            let Some(valid_player) = &repl_def.valid_player else {
+                return false;
+            };
+            let scope_player = match repl_def.counter_replacement_subject {
+                CounterReplacementSubject::Actor => placement.actor(),
+                CounterReplacementSubject::Recipient
+                | CounterReplacementSubject::PlayerRecipient => placement
+                    .player_id()
+                    .expect("CounterPlacement::player_id is Some for player counter events"),
+            };
+            let player_ok = match valid_player {
+                crate::types::ability::ReplacementPlayerScope::Opponent => {
+                    scope_player != reference_player
+                }
+                crate::types::ability::ReplacementPlayerScope::You => {
+                    scope_player == reference_player
+                }
+                crate::types::ability::ReplacementPlayerScope::AnyPlayer => true,
+                crate::types::ability::ReplacementPlayerScope::EnchantedPlayer => {
+                    enchanted_player == Some(scope_player)
+                }
+                crate::types::ability::ReplacementPlayerScope::Specific(scoped) => {
+                    scope_player == *scoped
+                }
+                crate::types::ability::ReplacementPlayerScope::InstallTarget => false,
+            };
+            if !player_ok {
+                return false;
+            }
+        } else if let Some(valid_player) = &repl_def.valid_player {
+            // CR 614.1a: quantity-modifying counter replacements may scope by
+            // the affected permanent's controller (recipient) or, for
+            // actor-scoped replacements, by the player putting the counters.
+            // The quantity-mod guard is preserved verbatim: a prevention
+            // replacement (Solemnity — no `quantity_modification`) still returns
+            // false here, matching pre-existing behavior.
+            if !matches!(
+                repl_def.quantity_modification,
+                Some(
+                    QuantityModification::Times { .. }
+                        | QuantityModification::Half
+                        | QuantityModification::Plus { .. }
+                        | QuantityModification::Minus { .. }
+                        | QuantityModification::SetTo { .. }
+                )
+            ) {
+                return false;
+            }
+            let Some(object_id) = placement.object_id() else {
+                return false;
+            };
+            let scope_player = match repl_def.counter_replacement_subject {
+                // CR 122.1: counters put on a permanent are not counters a
+                // player gets.
+                CounterReplacementSubject::PlayerRecipient => return false,
+                CounterReplacementSubject::Actor => placement.actor(),
+                CounterReplacementSubject::Recipient => {
+                    match state.objects.get(&object_id).map(|o| o.controller) {
+                        Some(c) => c,
+                        None => return false,
+                    }
+                }
+            };
+            let player_ok = match valid_player {
+                crate::types::ability::ReplacementPlayerScope::Opponent => {
+                    scope_player != reference_player
+                }
+                crate::types::ability::ReplacementPlayerScope::You => {
+                    scope_player == reference_player
+                }
+                crate::types::ability::ReplacementPlayerScope::AnyPlayer => true,
+                crate::types::ability::ReplacementPlayerScope::EnchantedPlayer => {
+                    enchanted_player == Some(scope_player)
+                }
+                crate::types::ability::ReplacementPlayerScope::Specific(scoped) => {
+                    scope_player == *scoped
+                }
+                crate::types::ability::ReplacementPlayerScope::InstallTarget => false,
+            };
+            if !player_ok {
+                return false;
+            }
+        }
+    } else if repl_def.event == ReplacementEvent::AddCounter && repl_def.valid_player.is_some() {
+        return false;
+    }
+    // CR 122.1a + CR 614.1a: counter-type filters restrict counter replacements
+    // to the named counter type.
+    let event_counter_type = match (&repl_def.event, event) {
+        (
+            ReplacementEvent::AddCounter,
+            ProposedEvent::AddCounter {
+                placement:
+                    CounterPlacement::Object {
+                        counter_type: ev_ct,
+                        ..
+                    },
+                ..
+            },
+        )
+        | (
+            ReplacementEvent::AddCounter,
+            ProposedEvent::MoveCounter {
+                stage: CounterMoveStage::Add,
+                counter_type: ev_ct,
+                ..
+            },
+        )
+        | (
+            ReplacementEvent::RemoveCounter,
+            ProposedEvent::RemoveCounter {
+                counter_type: ev_ct,
+                ..
+            },
+        )
+        | (
+            ReplacementEvent::RemoveCounter,
+            ProposedEvent::MoveCounter {
+                stage: CounterMoveStage::Remove,
+                counter_type: ev_ct,
+                ..
+            },
+        ) => Some(ev_ct),
+        _ => None,
+    };
+    if let (Some(m), Some(ev_ct)) = (&repl_def.counter_match, event_counter_type) {
+        if !m.matches(ev_ct) {
+            return false;
+        }
+    }
+    // CR 122.1 + CR 614.17: a kind-scoped prohibition on a PLAYER's counters
+    // ("You can't get poison counters." — Melira, Sylvok Outcast) names the kind
+    // by its counter name; a player counter of another kind is not affected.
+    if let (
+        Some(crate::types::counter::CounterMatch::OfType(kind)),
+        ReplacementEvent::AddCounter,
+        ProposedEvent::AddCounter {
+            placement: CounterPlacement::Player { counter_kind, .. },
+            ..
+        },
+    ) = (&repl_def.counter_match, &repl_def.event, event)
+    {
+        if kind.as_str() != counter_kind.to_string() {
+            return false;
+        }
+    }
+    // Fork (MagicFinder) — CR 122.1 + CR 107.14: energy is a player counter
+    // stored apart (`CounterPlacement::Energy`); a kind-scoped replacement of
+    // another kind does not reach it, and an energy-scoped one ("If you would
+    // get one or more {E}" — Izzet Generatorium) does not reach other kinds
+    // (the check above).
+    if let (
+        Some(crate::types::counter::CounterMatch::OfType(kind)),
+        ReplacementEvent::AddCounter,
+        ProposedEvent::AddCounter {
+            placement: CounterPlacement::Energy { .. },
+            ..
+        },
+    ) = (&repl_def.counter_match, &repl_def.event, event)
+    {
+        if kind.as_str() != "energy" {
+            return false;
+        }
+    }
+    true
 }
 
 /// CR 614.12 + CR 613.1f: whether `entrant`, as it would exist on the
@@ -10449,6 +11298,15 @@ fn object_replacement_candidate_applies_on_entry_board(
         && !declared_zone_admits_own_entry
         && (declares_zones || (!is_entering && !is_being_discarded && !is_stack_self_move))
     {
+        return false;
+    }
+    // CR 113.6 + CR 614.12: the carve-outs above admit an object's OWN
+    // replacement for the move it is making; they do not widen what that
+    // replacement replaces. "If this permanent would leave the battlefield, exile
+    // it instead" (a permanent spell that gained it through a cast permission,
+    // The Eighth Doctor) names a move from the battlefield, so it does not
+    // replace the spell's own move from the stack onto the battlefield.
+    if !in_scanned_zone && moved_replacement_names_another_origin(repl_def, event) {
         return false;
     }
 
@@ -10701,8 +11559,18 @@ fn object_replacement_candidate_applies_on_entry_board(
     }
     if let Some(ref tf) = repl_def.damage_target_filter {
         // CR 614.1a: damage-target filters restrict which recipient is replaced.
-        if let ProposedEvent::Damage { target, .. } = event {
-            if !matches_damage_target_filter(tf, target, replacement_player, obj.id, state) {
+        if let ProposedEvent::Damage {
+            source_id, target, ..
+        } = event
+        {
+            if !matches_damage_target_filter(
+                tf,
+                target,
+                *source_id,
+                replacement_player,
+                obj.id,
+                state,
+            ) {
                 return false;
             }
         }
@@ -10724,17 +11592,8 @@ fn object_replacement_candidate_applies_on_entry_board(
             }
         }
     }
-    if repl_def.mana_replacement_scope == crate::types::ability::ManaReplacementScope::TappedForMana
-    {
-        // CR 106.12b + CR 614.1a: tapped-for-mana scopes only match mana from
-        // activating a mana ability with a tap cost.
-        match event {
-            ProposedEvent::ProduceMana {
-                tapped_for_mana, ..
-            } if *tapped_for_mana => {}
-            ProposedEvent::ProduceMana { .. } => return false,
-            _ => {}
-        }
+    if !produce_mana_gates_hold(repl_def, event) {
+        return false;
     }
     // CR 120.8: a source that would deal 0 damage deals no damage, so a substitution has no
     // event to replace. Urza's Armor applied first leaves a ping at 0, and Nefarious Lich's
@@ -10763,6 +11622,10 @@ fn object_replacement_candidate_applies_on_entry_board(
                 // earlier replacement settled under them.
                 crate::types::ability::ControllerRef::Opponent => {
                     *owner != replacement_player && crate::game::players::is_alive(state, *owner)
+                }
+                // CR 102.4: you or a teammate.
+                crate::types::ability::ControllerRef::YourTeam => {
+                    crate::game::players::is_on_team_of(state, replacement_player, *owner)
                 }
                 crate::types::ability::ControllerRef::ScopedPlayer
                 | crate::types::ability::ControllerRef::TargetPlayer
@@ -10802,7 +11665,8 @@ fn object_replacement_candidate_applies_on_entry_board(
     // arm `valid_player` would be silently inert and Barbarian Class would add a
     // die to an opponent's rolls too.
     | ProposedEvent::RollDice { player_id, .. }
-    | ProposedEvent::Planeswalk { player_id, .. } = event
+    | ProposedEvent::Planeswalk { player_id, .. }
+    | ProposedEvent::GameLoss { player_id, .. } = event
     {
         // CR 614.1a: player-scoped replacements apply only to matching player events.
         let player_ok = match &repl_def.valid_player {
@@ -10813,6 +11677,11 @@ fn object_replacement_candidate_applies_on_entry_board(
                 *player_id == replacement_player
             }
             Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
+            Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => {
+                replacement_enchanted_player(obj) == Some(*player_id)
+            }
+            Some(crate::types::ability::ReplacementPlayerScope::Specific(scoped)) => *player_id == *scoped,
+            Some(crate::types::ability::ReplacementPlayerScope::InstallTarget) => false,
             None => *player_id == replacement_player,
         };
         if !player_ok {
@@ -10830,6 +11699,13 @@ fn object_replacement_candidate_applies_on_entry_board(
                 *searcher == replacement_player
             }
             Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
+            Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => {
+                replacement_enchanted_player(obj) == Some(*searcher)
+            }
+            Some(crate::types::ability::ReplacementPlayerScope::Specific(scoped)) => {
+                *searcher == *scoped
+            }
+            Some(crate::types::ability::ReplacementPlayerScope::InstallTarget) => false,
             None => *searcher == replacement_player,
         };
         if !player_ok {
@@ -10839,105 +11715,15 @@ fn object_replacement_candidate_applies_on_entry_board(
     if !draw_scope_matches_event_stage(repl_def, event) {
         return false;
     }
-    if let ProposedEvent::AddCounter { placement, .. } = event {
-        // CR 109.2 + CR 110.1 (issue #8795): a counter replacement that carries
-        // no `valid_card` describes its object as a permanent — "on a permanent
-        // or player" (Vorinclex, Halving Season, Innkeeper's Talent), "a
-        // permanent you control" (Doc Samson), "a permanent your team controls"
-        // (Pir), "on ~" (Mowu); MEASURED over `card-data.json`, every corpus
-        // `AddCounter` replacement without a `valid_card` that names an object
-        // reads so (Solemnity's "Players can't get counters" names none). Like the
-        // typed-`valid_card` gate in `replacement_valid_card_matches`, it does
-        // not reach a card outside the battlefield: Delay's three time counters
-        // under the countered spell's controller's Vorinclex stay three, not
-        // six (or one under the counter's controller's). A placement on a
-        // player has no object and is untouched.
-        if repl_def.valid_card.is_none()
-            && placement
-                .object_id()
-                .and_then(|id| state.objects.get(&id))
-                .is_some_and(|affected| affected.zone != Zone::Battlefield)
-        {
-            return false;
-        }
-        // CR 614.1a: `valid_player` is a *relative* scope; the subject axis selects
-        // whom it is relative to. Actor-scoped replacements (Vorinclex/Halving
-        // Season — "If you/an opponent would put …") compare against
-        // `CounterPlacement::actor` (who puts the counters), per the official
-        // Vorinclex ruling. Recipient-scoped replacements (the default) compare
-        // against the affected player / affected permanent's controller.
-        use crate::types::ability::CounterReplacementSubject;
-        if placement.player_id().is_some() {
-            // CR 614.1a: player-counter replacements require an explicit player scope.
-            let Some(valid_player) = &repl_def.valid_player else {
-                return false;
-            };
-            let scope_player = match repl_def.counter_replacement_subject {
-                CounterReplacementSubject::Actor => placement.actor(),
-                CounterReplacementSubject::Recipient
-                | CounterReplacementSubject::PlayerRecipient => placement
-                    .player_id()
-                    .expect("CounterPlacement::player_id is Some for player counter events"),
-            };
-            let player_ok = match valid_player {
-                crate::types::ability::ReplacementPlayerScope::Opponent => {
-                    scope_player != obj.controller
-                }
-                crate::types::ability::ReplacementPlayerScope::You => {
-                    scope_player == obj.controller
-                }
-                crate::types::ability::ReplacementPlayerScope::AnyPlayer => true,
-            };
-            if !player_ok {
-                return false;
-            }
-        } else if let Some(valid_player) = &repl_def.valid_player {
-            // CR 614.1a: quantity-modifying counter replacements may scope by
-            // the affected permanent's controller (recipient) or, for
-            // actor-scoped replacements, by the player putting the counters.
-            // The quantity-mod guard is preserved verbatim: a prevention
-            // replacement (Solemnity — no `quantity_modification`) still returns
-            // false here, matching pre-existing behavior.
-            if !matches!(
-                repl_def.quantity_modification,
-                Some(
-                    QuantityModification::Times { .. }
-                        | QuantityModification::Half
-                        | QuantityModification::Plus { .. }
-                        | QuantityModification::Minus { .. }
-                )
-            ) {
-                return false;
-            }
-            let Some(object_id) = placement.object_id() else {
-                return false;
-            };
-            let scope_player = match repl_def.counter_replacement_subject {
-                // CR 122.1: counters put on a permanent are not counters a
-                // player gets.
-                CounterReplacementSubject::PlayerRecipient => return false,
-                CounterReplacementSubject::Actor => placement.actor(),
-                CounterReplacementSubject::Recipient => {
-                    match state.objects.get(&object_id).map(|o| o.controller) {
-                        Some(c) => c,
-                        None => return false,
-                    }
-                }
-            };
-            let player_ok = match valid_player {
-                crate::types::ability::ReplacementPlayerScope::Opponent => {
-                    scope_player != obj.controller
-                }
-                crate::types::ability::ReplacementPlayerScope::You => {
-                    scope_player == obj.controller
-                }
-                crate::types::ability::ReplacementPlayerScope::AnyPlayer => true,
-            };
-            if !player_ok {
-                return false;
-            }
-        }
-    } else if repl_def.event == ReplacementEvent::AddCounter && repl_def.valid_player.is_some() {
+    // CR 614.1a + CR 122.1: counter-placement scope and kind gates, shared
+    // with the floating-replacement scan.
+    if !counter_replacement_scope_matches(
+        repl_def,
+        event,
+        state,
+        obj.controller,
+        replacement_enchanted_player(obj),
+    ) {
         return false;
     }
     if replacement_mode_is_optional(&repl_def.mode)
@@ -10981,51 +11767,6 @@ fn object_replacement_candidate_applies_on_entry_board(
                     return false;
                 }
             }
-        }
-    }
-
-    // CR 122.1a + CR 614.1a: counter-type filters restrict counter replacements
-    // to the named counter type.
-    let event_counter_type = match (&repl_def.event, event) {
-        (
-            ReplacementEvent::AddCounter,
-            ProposedEvent::AddCounter {
-                placement:
-                    CounterPlacement::Object {
-                        counter_type: ev_ct,
-                        ..
-                    },
-                ..
-            },
-        )
-        | (
-            ReplacementEvent::AddCounter,
-            ProposedEvent::MoveCounter {
-                stage: CounterMoveStage::Add,
-                counter_type: ev_ct,
-                ..
-            },
-        )
-        | (
-            ReplacementEvent::RemoveCounter,
-            ProposedEvent::RemoveCounter {
-                counter_type: ev_ct,
-                ..
-            },
-        )
-        | (
-            ReplacementEvent::RemoveCounter,
-            ProposedEvent::MoveCounter {
-                stage: CounterMoveStage::Remove,
-                counter_type: ev_ct,
-                ..
-            },
-        ) => Some(ev_ct),
-        _ => None,
-    };
-    if let (Some(m), Some(ev_ct)) = (&repl_def.counter_match, event_counter_type) {
-        if !m.matches(ev_ct) {
-            return false;
         }
     }
     // CR 614.12 + CR 613.1f: the entrant's own "as [this] enters" roll applies
@@ -12271,6 +13012,15 @@ fn find_applicable_replacements_for_batch(
         }
     }
 
+    // CR 702.35a: a discarded card with granted madness is exiled instead —
+    // the virtual counterpart of printed madness's object-carried redirect.
+    if let ProposedEvent::Discard { object_id, .. } = event {
+        let rid = granted_madness_replacement_id(*object_id);
+        if !event.already_applied(&rid) && object_has_granted_madness(state, *object_id) {
+            candidates.push(rid);
+        }
+    }
+
     // CR 702.89a: Umbra armor — a destroy of a permanent enchanted by an Umbra is
     // a candidate for the virtual umbra-armor replacement. Offered independently of
     // the shield-counter match above so a permanent carrying both a shield counter
@@ -12324,6 +13074,24 @@ fn find_applicable_replacements_for_batch(
                 {
                     durations.push(&skip.duration);
                     candidates.push(pending_combat_phase_skip_replacement_id(position));
+                }
+            }
+        }
+
+        // CR 614.10 + CR 500.11: a "skips each instance of [a step or phase]
+        // this turn" of the active player's team (CR 805.8) replaces each
+        // beginning of that step or phase. None is used up, so the first such
+        // skip stands for every identical one and CR 616.1 has no choice to
+        // offer between them.
+        if let Some(skips) = state.turn_unit_skips.as_deref() {
+            let team = super::topology::normalize_shared_turn_recipient(state, *player_id);
+            if let Some(position) = skips.iter().position(|skip| {
+                turn_unit_skip_covers(skip.unit, *phase)
+                    && super::topology::normalize_shared_turn_recipient(state, skip.player) == team
+            }) {
+                let rid = turn_unit_skip_replacement_id(position);
+                if !event.already_applied(&rid) {
+                    candidates.push(rid);
                 }
             }
         }
@@ -12415,7 +13183,10 @@ fn find_applicable_replacements_for_batch(
                         }
                     }
                     if let Some(ref tf) = repl_def.damage_target_filter {
-                        if let ProposedEvent::Damage { target, .. } = event {
+                        if let ProposedEvent::Damage {
+                            source_id, target, ..
+                        } = event
+                        {
                             // CR 109.4 + CR 614.1a: `Controller`/`Opponent` target
                             // scopes resolve against the installing player anchored
                             // at install time (`source_controller`, computed above) —
@@ -12427,6 +13198,7 @@ fn find_applicable_replacements_for_batch(
                             if !matches_damage_target_filter(
                                 tf,
                                 target,
+                                *source_id,
                                 source_controller,
                                 source_host,
                                 state,
@@ -12507,18 +13279,17 @@ fn find_applicable_replacements_for_batch(
                     // (Words of Worship/Wilding) scope by the installing player
                     // captured at resolution, not the source permanent's live
                     // controller.
-                    if let ProposedEvent::Draw { player_id, .. } = event {
-                        let player_ok = match &repl_def.valid_player {
-                            Some(crate::types::ability::ReplacementPlayerScope::Opponent) => {
-                                *player_id != source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::You) => {
-                                *player_id == source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
-                            None => *player_id == source_controller,
-                        };
-                        if !player_ok {
+                    // CR 104.3 + CR 614.1a: a floating "the next time you would
+                    // lose the game" shield (Stunning Reversal) scopes by the
+                    // installing player the same way.
+                    // CR 119.10 + CR 614.1a: a floating life-gain replacement a
+                    // resolving spell created for one player (Flames of the Blood
+                    // Hand) scopes by that latched player.
+                    if let ProposedEvent::Draw { player_id, .. }
+                    | ProposedEvent::GameLoss { player_id, .. }
+                    | ProposedEvent::LifeGain { player_id, .. } = event
+                    {
+                        if !floating_player_scope_matches(repl_def, *player_id, source_controller) {
                             continue;
                         }
                     }
@@ -12536,17 +13307,7 @@ fn find_applicable_replacements_for_batch(
                         if !planeswalk_replacement_scope_matches(repl_def, *cause) {
                             continue;
                         }
-                        let player_ok = match &repl_def.valid_player {
-                            Some(crate::types::ability::ReplacementPlayerScope::Opponent) => {
-                                *player_id != source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::You) => {
-                                *player_id == source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
-                            None => *player_id == source_controller,
-                        };
-                        if !player_ok {
+                        if !floating_player_scope_matches(repl_def, *player_id, source_controller) {
                             continue;
                         }
                     }
@@ -12556,6 +13317,20 @@ fn find_applicable_replacements_for_batch(
                         source_host,
                         source_controller,
                         state,
+                    ) {
+                        continue;
+                    }
+                    // CR 614.1a + CR 122.6: a floating counter replacement
+                    // reads the same scope and kind gates as an object's,
+                    // relative to its installing player.
+                    // CR 303.4m: a floating replacement has no host
+                    // permanent, so it has no enchanted player.
+                    if !counter_replacement_scope_matches(
+                        repl_def,
+                        event,
+                        state,
+                        source_controller,
+                        None,
                     ) {
                         continue;
                     }
@@ -13038,6 +13813,7 @@ pub(crate) fn event_is_accounted(event: &ProposedEvent) -> bool {
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => false,
     }
 }
@@ -13383,6 +14159,10 @@ pub(super) struct EventModifiers {
     etb_tap_state: EtbTapState,
     etb_counters: Vec<(CounterType, u32)>,
     redirect_zone: Option<Zone>,
+    /// CR 401.4 + CR 614.6: where a library redirect puts the object ("put it on
+    /// top of its owner's library instead" — Pulmonic Sliver). `None` keeps the
+    /// redirect's default placement.
+    redirect_library_position: Option<crate::types::ability::LibraryPosition>,
     /// CR 110.2a: Controller override for a self-ETB replacement
     /// (`ReplacementDefinition::enters_under`). Carried as an unresolved
     /// `ControllerRef`; resolved to a concrete `PlayerId` and written onto the
@@ -13408,7 +14188,18 @@ impl EventModifiers {
                 scope: EffectScope::Single,
                 ..
             }
-            | Effect::ChangeZone { .. } => true,
+            // CR 401.4 + CR 614.6: a self "put on top/bottom of its owner's
+            // library" is the library redirect with a position.
+            | Effect::PutAtLibraryPosition {
+                target: TargetFilter::SelfRef,
+                ..
+            } => true,
+            // CR 614.6: a ChangeZone that moves the event's own object is its
+            // destination redirect. One that selects OTHER objects by type
+            // (`Typed` — "put two cards your opponents own from exile into
+            // their owners' graveyards", Ulamog's Despoiler) is resolution
+            // work, not a modifier of the event.
+            Effect::ChangeZone { .. } => change_zone_moves_event_object(effect),
             // CR 400.7d + CR 608.2k: a self counter placement whose count reads the
             // cost paid to cast the spell ("where X is the discarded card's mana
             // value") needs the `ResolvedAbility` that carries that referent. The
@@ -13474,6 +14265,23 @@ impl EventModifiers {
     }
 }
 
+/// CR 614.6: whether a replacement's `ChangeZone` moves the replaced event's own
+/// object (its destination redirect) rather than selecting other objects by
+/// type during resolution (`Typed` — Ulamog's Despoiler moves opponents' exiled
+/// cards as the creature enters; the creature's own move is untouched).
+///
+/// CR 614.1c + CR 607.2b: a disjunction of populations ("exile an instant or
+/// sorcery card from your graveyard", Living Lore) selects other objects too;
+/// the shared enumerable-population predicate answers for it.
+pub(super) fn change_zone_moves_event_object(effect: &Effect) -> bool {
+    match effect {
+        Effect::ChangeZone { target, .. } => {
+            !(matches!(target, TargetFilter::Typed(_)) || target.names_enumerable_population())
+        }
+        _ => true,
+    }
+}
+
 /// CR 614.1c: Compute the ProposedEvent modifications an ability would introduce.
 /// Walks the sub_ability chain so composed replacements (e.g., Tap { SelfRef } →
 /// BecomeCopy for Vesuva's "enter tapped as a copy") accumulate all modifier
@@ -13488,6 +14296,7 @@ fn event_modifiers_for_ability(
 ) -> EventModifiers {
     let mut etb_tap_state = EtbTapState::Unspecified;
     let mut redirect = None;
+    let mut library_position = None;
     let mut current = ability;
     while let Some(def) = current {
         if etb_tap_state == EtbTapState::Unspecified {
@@ -13508,8 +14317,21 @@ fn event_modifiers_for_ability(
             };
         }
         if redirect.is_none() {
-            if let Effect::ChangeZone { destination, .. } = &*def.effect {
-                redirect = Some(*destination);
+            match &*def.effect {
+                Effect::ChangeZone { destination, .. }
+                    if change_zone_moves_event_object(&def.effect) =>
+                {
+                    redirect = Some(*destination)
+                }
+                Effect::PutAtLibraryPosition {
+                    target: TargetFilter::SelfRef,
+                    position,
+                    ..
+                } => {
+                    redirect = Some(Zone::Library);
+                    library_position = Some(position.clone());
+                }
+                _ => {}
             }
         }
         if !EventModifiers::is_event_modifier_effect(&def.effect) {
@@ -13522,6 +14344,7 @@ fn event_modifiers_for_ability(
         etb_tap_state,
         etb_counters: counters,
         redirect_zone: redirect,
+        redirect_library_position: library_position,
         controller_override: None,
     }
 }
@@ -13657,10 +14480,12 @@ pub(super) fn current_self_enter_replacement_modifiers(
                     | ChosenAttribute::TributeOutcome(_)
                     | ChosenAttribute::Keyword(_)
                     | ChosenAttribute::Label(_)
+                    | ChosenAttribute::PlayerLabel { .. }
                     | ChosenAttribute::Card(_)
                     | ChosenAttribute::Counter(_)
                     | ChosenAttribute::Direction(_)
                     | ChosenAttribute::CopiableSnapshot(_)
+                    | ChosenAttribute::Devoured(_)
                     | ChosenAttribute::NotedManaSpent(_) => None,
                 })
         }) {
@@ -13996,6 +14821,7 @@ fn entry_group_payment_entrant(proposed: &ProposedEvent) -> Option<ObjectId> {
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => None,
     }
 }
@@ -14269,6 +15095,9 @@ fn rule_derived_candidate_executes(
     if is_granted_dredge_replacement(rid) {
         return Some(granted_dredge_value(state, rid.source).is_some());
     }
+    if is_granted_madness_replacement(rid) {
+        return Some(object_has_granted_madness(state, rid.source));
+    }
     if is_pending_combat_phase_skip_replacement(rid) {
         return Some(
             pending_combat_phase_skip_position(rid) < state.pending_combat_phase_skips.len(),
@@ -14287,7 +15116,8 @@ fn rule_derived_candidate_executes(
         || is_commander_hand_or_library_return_replacement(rid)
         || is_finality_counter_replacement(rid)
         || is_umbra_armor_replacement(rid)
-        || is_turn_scoped_combat_skip_replacement(rid))
+        || is_turn_scoped_combat_skip_replacement(rid)
+        || is_turn_unit_skip_replacement(rid))
     .then_some(true)
 }
 
@@ -14380,6 +15210,12 @@ fn apply_single_replacement(
         return apply_finality_counter_replacement(state, proposed, rid, events);
     }
 
+    if is_granted_madness_replacement(rid) {
+        return Ok(apply_granted_madness_replacement(
+            state, proposed, rid, events,
+        ));
+    }
+
     if is_umbra_armor_replacement(rid) {
         return apply_umbra_armor_replacement(state, proposed, rid, events);
     }
@@ -14418,6 +15254,12 @@ fn apply_single_replacement(
     // phase that turn (including extra combat phases) is prevented; it is cleared
     // at the start of the player's following turn in `start_next_turn`.
     if is_turn_scoped_combat_skip_replacement(rid) {
+        return Err(ApplyResult::Prevented);
+    }
+
+    // CR 614.10 + CR 500.11: a this-turn skip prevents the beginning and stays,
+    // so every later instance of the step or phase this turn is skipped too.
+    if is_turn_unit_skip_replacement(rid) {
         return Err(ApplyResult::Prevented);
     }
 
@@ -14469,24 +15311,26 @@ fn apply_single_replacement(
         match repl_def_ref {
             Some(repl_def) => {
                 let replacement_controller = replacement_ability_controller(state, rid, repl_def);
-                // CR 614.12a + CR 707.2: only ChangeZone entry-copy shields
-                // (Mystic Reflection) precompute the copy payload into the
-                // event. Moved self-replacements still drain as post-effects so
-                // their entry event can pause on `CopyTargetChoice` before the
-                // final copy snapshot is chosen.
+                // CR 614.12a + CR 707.2: entry copies whose source is already
+                // fixed (`fixed_entry_copy_source`: Mystic Reflection's shield,
+                // Essence of the Wild, Infinite Reflection) precompute the copy
+                // payload into the event. Moved self-replacements still drain as
+                // post-effects so their entry event can pause on
+                // `CopyTargetChoice` before the final copy snapshot is chosen.
                 //
                 // CR 614.6: the copy payload is read from `execute`, so it is the
                 // accept branch's outcome; a declined optional replacement enters
                 // the permanent or token as it would have entered without it.
-                let entry_copy = if repl_def.event == ReplacementEvent::ChangeZone
-                    && branch == ReplacementBranch::Execute
-                {
-                    create_entry_copy_spec_for_replacement(
-                        state,
-                        repl_def,
-                        rid.source,
-                        replacement_controller,
-                    )
+                let entry_copy = if branch == ReplacementBranch::Execute {
+                    fixed_entry_copy_source(state, rid, repl_def).and_then(|copy_source| {
+                        create_entry_copy_spec_for_replacement(
+                            state,
+                            repl_def,
+                            copy_source,
+                            rid.source,
+                            replacement_controller,
+                        )
+                    })
                 } else {
                     None
                 };
@@ -14855,6 +15699,21 @@ fn apply_single_replacement(
                             | ProposedEvent::OutsideGameCardEntry { .. }
                     ) && entry_copy.is_some())
                 });
+                // CR 614.6 + CR 608.2h: the continuation resolves with the affected object as
+                // its source; a rider on the replacing permanent itself ("on this creature",
+                // Ravenous Slime) names that permanent as the granting object.
+                let post_effect = post_effect.map(|post| match post {
+                    PostReplacementContinuation::Template(mut def) => {
+                        if let Some(host) = state.objects.get(&rid.source) {
+                            super::layers::stamp_ability_granter(
+                                &mut def,
+                                ObjectIncarnationRef::from_object(host),
+                            );
+                        }
+                        PostReplacementContinuation::Template(def)
+                    }
+                    resolved => resolved,
+                });
                 let mut modifiers = event_modifiers_for_ability(
                     ability,
                     state,
@@ -14921,6 +15780,14 @@ fn apply_single_replacement(
     // source's controller draws cards" follow-ups (Swans of Bryn Argoll class).
     let proposed_damage_source = match &proposed {
         ProposedEvent::Damage { source_id, .. } => Some(*source_id),
+        _ => None,
+    };
+    // CR 614.1a + CR 608.2c: the permanent whose destruction a replacement
+    // substitutes. A replaced destruction's action ("remove all +1/+1 counters
+    // from it") reads "it" as that permanent, the same affected-object source
+    // the `Modified` arm gives a zone-change continuation.
+    let replaced_destruction_object = match &proposed {
+        ProposedEvent::Destroy { object_id, .. } => Some(*object_id),
         _ => None,
     };
     let proposed_event_target = match &proposed {
@@ -15094,8 +15961,11 @@ fn apply_single_replacement(
                             }
                             *to = zone;
                             // CR 614.6: the replacement destination supersedes the
-                            // original placement, even when both name Library.
-                            *library_placement = None;
+                            // original placement, even when both name Library; a
+                            // positioned redirect ("on top of its owner's library")
+                            // supplies its own.
+                            *library_placement =
+                                modifiers.redirect_library_position.clone().map(Box::new);
                             // CR 607.2b: the redirecting replacement's own source is
                             // the "exiled with [this object]" linked-ability
                             // authority for whatever this event ultimately
@@ -15386,7 +16256,7 @@ fn apply_single_replacement(
                 if let Some(post) = mandatory_post_effect {
                     let drain = mandatory_post_drain(
                         post,
-                        rid.source,
+                        replaced_destruction_object.unwrap_or(rid.source),
                         // CR 109.5: same authority as the Modified arm — the
                         // prevention rider's "you" is the shield's controller.
                         // Here `source` is already the shield, so this agrees
@@ -16869,6 +17739,8 @@ fn quantity_commute_class(modification: &QuantityModification) -> CommuteClass {
         QuantityModification::Half => CommuteClass::NonCommuting,
         QuantityModification::Plus { .. } => CommuteClass::Additive,
         QuantityModification::Minus { .. } => CommuteClass::Subtractive,
+        // CR 616.1: a fixed result depends on what was applied before it.
+        QuantityModification::SetTo { .. } => CommuteClass::NonCommuting,
         QuantityModification::Prevent => CommuteClass::NonCommuting,
     }
 }
@@ -16882,9 +17754,9 @@ fn damage_commute_class(modification: &DamageModification) -> CommuteClass {
         // keep the affected player's CR 616.1 ordering choice.
         DamageModification::PreventionMinus { value } => match value {
             PreventionFormula::Fixed(_) => CommuteClass::Subtractive,
-            PreventionFormula::Quantity { .. } | PreventionFormula::Fraction { .. } => {
-                CommuteClass::NonCommuting
-            }
+            PreventionFormula::Quantity { .. }
+            | PreventionFormula::Fraction { .. }
+            | PreventionFormula::AllBut { .. } => CommuteClass::NonCommuting,
         },
         DamageModification::SetToSourcePower
         | DamageModification::SetTo { .. }
@@ -16899,7 +17771,9 @@ fn mana_commute_class(modification: &crate::types::ability::ManaModification) ->
     use crate::types::ability::ManaModification;
     match modification {
         ManaModification::Multiply { .. } => CommuteClass::Multiplicative,
-        ManaModification::ReplaceWith { .. } => CommuteClass::NonCommuting,
+        ManaModification::ReplaceWith { .. } | ManaModification::ReplaceWithChosenColor { .. } => {
+            CommuteClass::NonCommuting
+        }
     }
 }
 
@@ -17085,7 +17959,9 @@ fn candidate_materiality(
     // CR 614.10: a combat skip fully prevents the BeginPhase event, so it is
     // unconditional like the umbra-armor / shield-counter destroy. Which one
     // applies decides which is left, so competing skips are the CR 616.1e choice.
-    if is_turn_scoped_combat_skip_replacement(rid) || is_pending_combat_phase_skip_replacement(rid)
+    if is_turn_scoped_combat_skip_replacement(rid)
+        || is_pending_combat_phase_skip_replacement(rid)
+        || is_turn_unit_skip_replacement(rid)
     {
         return CandidateMateriality::Unconditional;
     }
@@ -17117,6 +17993,12 @@ fn candidate_materiality(
     // umbra armor, and stored ChangeZone (Rest in Peace) redirects. Two co-firing
     // zone redirects on one event force the CR 616.1e player ordering choice.
     if is_finality_counter_replacement(rid) {
+        return CandidateMateriality::Unconditional;
+    }
+
+    // CR 702.35a + CR 616.1: granted madness redirects the discard to exile —
+    // the same unconditional zone-redirect shape as printed madness.
+    if is_granted_madness_replacement(rid) {
         return CandidateMateriality::Unconditional;
     }
 
@@ -17767,15 +18649,113 @@ pub(crate) fn as_enters_choice_type(def: &ReplacementDefinition) -> Option<&Choi
     if execute.sub_ability.is_some() || execute.condition.is_some() {
         return None;
     }
-    match &*execute.effect {
+    let choice_type = match &*execute.effect {
         Effect::Choose {
             chooser: _,
             choice_type,
             persist: true,
             selection,
-        } if selection.is_chosen() => Some(choice_type),
-        _ => None,
+        } if selection.is_chosen() => choice_type,
+        _ => return None,
+    };
+    // CR 614.12a + CR 101.4: "each player chooses" asks every player in turn;
+    // their answers are anchor labels recorded per player. No other player
+    // scope is an as-enters choice made before entry.
+    match &execute.player_scope {
+        None => Some(choice_type),
+        Some(PlayerFilter::All) if matches!(choice_type, ChoiceType::Labeled { .. }) => {
+            Some(choice_type)
+        }
+        Some(_) => None,
     }
+}
+
+/// CR 614.12a + CR 101.4: whether `def`'s as-enters choice is made by every
+/// player ("As this creature enters, each player chooses war or peace").
+fn as_enters_choice_is_per_player(def: &ReplacementDefinition) -> bool {
+    def.execute
+        .as_deref()
+        .is_some_and(|execute| matches!(execute.player_scope, Some(PlayerFilter::All)))
+}
+
+/// CR 101.4: the next player, in APNAP order, who has not yet made this
+/// entry's per-player as-enters choice.
+fn next_per_player_as_enters_chooser(
+    state: &GameState,
+    proposed: &ProposedEvent,
+) -> Option<PlayerId> {
+    let answered: Vec<PlayerId> = match proposed {
+        ProposedEvent::ZoneChange {
+            enter_with_choices, ..
+        }
+        | ProposedEvent::TokenEntry {
+            enter_with_choices, ..
+        }
+        | ProposedEvent::OutsideGameCardEntry {
+            enter_with_choices, ..
+        } => crate::types::proposed_event::EntryChoices::of(enter_with_choices)
+            .iter()
+            .filter_map(|attribute| match attribute {
+                ChosenAttribute::PlayerLabel { player, .. } => Some(*player),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    crate::game::players::apnap_order(state)
+        .into_iter()
+        .find(|player| !answered.contains(player))
+}
+
+/// CR 614.12a + CR 101.4: after one player answered a per-player as-enters
+/// choice, raise it for the next player still to choose. `None` when the
+/// pending entry's choice is not per-player or every player has chosen.
+pub(crate) fn raise_next_per_player_as_enters_choice(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> Option<WaitingFor> {
+    let pending = state.pending_replacement.as_ref()?;
+    let [rid] = pending.candidates.as_slice() else {
+        return None;
+    };
+    let rid = *rid;
+    if !replacement_definition_for_id(state, rid).is_some_and(as_enters_choice_is_per_player) {
+        return None;
+    }
+    let choice = as_enters_named_choice(state, &pending.proposed, rid)?;
+    raise_as_enters_named_choice(state, rid.source, choice, events);
+    Some(state.waiting_for.clone())
+}
+
+/// CR 614.12a + CR 607.2d: the attributes one answer of an as-enters choice
+/// records on the entrant — a per-player answer is keyed by its chooser.
+pub(crate) fn as_enters_answer_attributes(
+    state: &GameState,
+    chooser: PlayerId,
+    choice_type: &ChoiceType,
+    choice: &str,
+) -> Vec<ChosenAttribute> {
+    let attributes =
+        crate::game::effects::choose::chosen_attributes_for_choice(choice_type, choice);
+    let per_player = state
+        .pending_replacement
+        .as_ref()
+        .and_then(|pending| pending.candidates.first())
+        .and_then(|rid| replacement_definition_for_id(state, *rid))
+        .is_some_and(as_enters_choice_is_per_player);
+    if !per_player {
+        return attributes;
+    }
+    attributes
+        .into_iter()
+        .map(|attribute| match attribute {
+            ChosenAttribute::Label(label) => ChosenAttribute::PlayerLabel {
+                player: chooser,
+                label,
+            },
+            other => other,
+        })
+        .collect()
 }
 
 /// CR 614.12a: `rid` is the entrant's own as-enters choice for this battlefield
@@ -17849,7 +18829,12 @@ fn as_enters_named_choice(
         return None;
     };
     let entrant = state.entering_or_live_object(*object_id)?;
-    let player = controller_override.unwrap_or(entrant.owner);
+    let player =
+        if replacement_definition_for_id(state, rid).is_some_and(as_enters_choice_is_per_player) {
+            next_per_player_as_enters_chooser(state, proposed)?
+        } else {
+            controller_override.unwrap_or(entrant.owner)
+        };
     let options = crate::game::effects::choose::as_enters_choice_options(
         state,
         &choice_type,
@@ -18045,6 +19030,7 @@ fn as_enters_payment_for_entry<'a>(
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => return None,
     };
     if rid.source != entrant_id {
@@ -18125,6 +19111,7 @@ fn as_enters_pay_terms_on_entry_board(
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => None,
     };
     let state = board.as_deref().unwrap_or(state);
@@ -18166,6 +19153,7 @@ fn as_enters_pay_terms_on_entry_board(
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => return None,
     };
     let entrant = state.entering_or_live_object(entrant_id)?;
@@ -18206,6 +19194,7 @@ fn as_enters_pay_terms_on_entry_board(
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => return None,
     };
     let pay_max = crate::game::effects::pay::max_pay_any_life_amount(state, payer);
@@ -19556,6 +20545,7 @@ pub(crate) fn replace_combat_damage_batch(
             )),
             damage_instruction_result: None,
             split_portions: Some(Vec::new()),
+            shield_allotments: Vec::new(),
         }));
     // AppliedReplacementKey is registry-index based, exactly as combat_prevention_tally's keys are.
     // Absolute indices stay valid only while the replacement lists are unchanged between portions:
@@ -21938,6 +22928,7 @@ mod tests {
             controller: PlayerId(0),
             // Test-only enter-as-copy fixture stages no donor.
             donor: None,
+            attach_to: None,
         };
         for (entrant_abilities, expected) in [
             (
@@ -22134,6 +23125,7 @@ mod tests {
             },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         // Positive 1 — Moonlit Meditation's shape: the copy is the root effect.
@@ -22207,6 +23199,10 @@ mod tests {
             ("~", DamageRedirectTarget::SourceObject),
             ("equipped creature", DamageRedirectTarget::AttachedToSource),
             ("enchanted creature", DamageRedirectTarget::AttachedToSource),
+            (
+                "its controller",
+                DamageRedirectTarget::DamageRecipientController,
+            ),
         ];
         for (phrase, expected) in phrasings {
             let (rest, filter) = parse_durable_redirect_recipient_filter(phrase)
@@ -23498,6 +24494,7 @@ mod tests {
                     amount: 1,
                     applied: HashSet::new(),
                     damage_source: Default::default(),
+                    cause: None,
                 },
                 vec![
                     ReplacementEvent::LoseLife,
@@ -25572,6 +26569,7 @@ mod tests {
             amount,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            cause: None,
         }
     }
 
@@ -26689,6 +27687,7 @@ mod tests {
             unpreventable_combat_riders: None,
             damage_instruction_result: None,
             split_portions: None,
+            shield_allotments: Vec::new(),
         }));
 
         let obj = state.objects.get_mut(&champion).unwrap();
@@ -26759,6 +27758,7 @@ mod tests {
             unpreventable_combat_riders: None,
             damage_instruction_result: None,
             split_portions: None,
+            shield_allotments: Vec::new(),
         }));
         assert!(consumed_replacement_applies_in_combat_batch(
             &state,
@@ -26897,6 +27897,7 @@ mod tests {
             ReplacementDefinition::new(ReplacementEvent::ProduceMana).mana_modification(
                 ManaModification::ReplaceWith {
                     mana_type: ManaType::Black,
+                    replaces: crate::types::ability::ReplacedMana::AnyType,
                 },
             )
         };
@@ -27025,8 +28026,12 @@ mod tests {
     }
 
     fn rewrite(mana_type: ManaType) -> ReplacementDefinition {
-        ReplacementDefinition::new(ReplacementEvent::ProduceMana)
-            .mana_modification(crate::types::ability::ManaModification::ReplaceWith { mana_type })
+        ReplacementDefinition::new(ReplacementEvent::ProduceMana).mana_modification(
+            crate::types::ability::ManaModification::ReplaceWith {
+                mana_type,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
+            },
+        )
     }
 
     fn multiply(factor: u32) -> ReplacementDefinition {
@@ -33985,6 +34990,7 @@ mod tests {
         let repl = ReplacementDefinition::new(ReplacementEvent::ProduceMana).mana_modification(
             ManaModification::ReplaceWith {
                 mana_type: ManaType::Black,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
             },
         );
         let mut state = test_state_with_object(contamination_id, Zone::Battlefield, vec![repl]);
@@ -35148,6 +36154,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            attach_to: None,
         };
         let rewritten = substitute_token_batch(view(), &TokenSubstitute::Copy(Box::new(copy)))
             .expect("a copy substitute rewrites its view");
@@ -35780,6 +36787,7 @@ mod tests {
             amount: 3,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            cause: None,
         };
         let mut events = Vec::new();
         let result = replace_event(&mut state, proposed, &mut events);
@@ -35848,6 +36856,7 @@ mod tests {
                         amount: 3,
                         applied: HashSet::new(),
                         damage_source: Default::default(),
+                        cause: None,
                     },
                     &mut events,
                 );
@@ -35884,6 +36893,7 @@ mod tests {
                 amount: 3,
                 applied: HashSet::new(),
                 damage_source: Default::default(),
+                cause: None,
             },
             &mut events,
         );
@@ -35915,6 +36925,7 @@ mod tests {
                 amount: 3,
                 applied: HashSet::new(),
                 damage_source: Default::default(),
+                cause: None,
             },
             &mut events,
         );
@@ -35959,6 +36970,7 @@ mod tests {
             amount: 3,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            cause: None,
         };
         let mut events = Vec::new();
         let result = replace_event(&mut state, proposed, &mut events);

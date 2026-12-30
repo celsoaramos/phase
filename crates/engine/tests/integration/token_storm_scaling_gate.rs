@@ -193,6 +193,7 @@ fn token_storm_declare_attackers_gate() {
     );
     restored.waiting_for = WaitingFor::DeclareAttackers {
         player: active,
+        declaring_for: None,
         valid_attacker_ids,
         valid_attack_targets,
         valid_attack_targets_by_attacker: None,

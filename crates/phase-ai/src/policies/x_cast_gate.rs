@@ -462,7 +462,7 @@ fn quantity_is_proven_zero_at_x_zero(expr: &QuantityExpr) -> bool {
         QuantityExpr::Multiply { inner, .. }
         | QuantityExpr::DivideRounded { inner, .. }
         | QuantityExpr::UpTo { max: inner } => quantity_is_proven_zero_at_x_zero(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             !exprs.is_empty() && exprs.iter().all(quantity_is_proven_zero_at_x_zero)
         }
         QuantityExpr::Difference { left, right } => {
@@ -876,7 +876,7 @@ mod tests {
                     value: x_expr(),
                 }],
             )))
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+            .modifications(vec![ContinuousModification::RemoveAllAbilities { except: None }]);
         let mut ability = spell(Effect::GenericEffect {
             static_abilities: vec![static_def],
             duration: Some(Duration::UntilEndOfTurn),

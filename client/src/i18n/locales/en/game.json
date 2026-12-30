@@ -192,6 +192,7 @@
       "title": "Chosen",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Player {{id}}",
+      "playerLabelValue": "Player {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Unknown",
       "kind": {
@@ -650,6 +651,8 @@
     "pendingHasKeyword": "Next spell has {{keyword}}",
     "pendingFlash": "Next spell can be cast as though it had flash",
     "pendingFree": "Next spell without paying its mana cost",
+    "pendingAlternativeCost": "Next spell may be cast by paying an alternative cost",
+    "pendingEntersWithCounter": "Next spell enters with an additional {{counter}} counter",
     "pendingCheaper": "Next spell costs {{amount}} less",
     "companion": "Companion",
     "unboundedTooltip": "Unbounded {{resource}} (∞)",
@@ -701,6 +704,7 @@
     "onlyForSpellProperty": "Spend only to cast spells with a specific property",
     "impossible": "This mana can't be spent",
     "convokePayment": "Convoke payment",
+    "notForGenericMana": "Can't pay generic costs",
     "grantsProperty": "Grants a property to the spell",
     "grantCantBeCountered": "Spend on this spell to make it uncounterable"
   },
@@ -1358,6 +1362,7 @@
       },
       "impossible": "This mana can't be spent.",
       "convokePayment": "Only for this convoke payment.",
+      "notForGenericMana": "Can't be spent to pay generic mana costs.",
       "anySpell": "any"
     },
     "defiler": {
@@ -1548,6 +1553,8 @@
     "eachPlayerCopyChosen": {
       "singleTitle": "Choose a creature to copy",
       "singlePrompt": "The creature you choose is copied.",
+      "gainControlTitle": "Choose a creature to gain control of",
+      "gainControlPrompt": "You gain control of the creature you choose.",
       "title": "Choose creatures to copy",
       "prompt": "The first creature you choose is copied; if you choose a second, its power becomes +1/+1 counters on the copy.",
       "confirm": "Confirm",
@@ -1848,6 +1855,11 @@
       "subtitle": "Choose a permanent to remove a counter from",
       "label": "Remove"
     },
+    "effectOnChosen": {
+      "title": "Pay the cost",
+      "subtitle": "Choose for the cost ({{current}} of {{total}})",
+      "label": "Choose"
+    },
     "blight": {
       "title": "Blight",
       "subtitle_one": "Put a -1/-1 counter on {{count}} creature you control",
@@ -2047,6 +2059,13 @@
     "damageSource": {
       "title": "Damage Source",
       "subtitle": "Choose a source"
+    },
+    "shieldSplit": {
+      "title": "Split the Shield",
+      "subtitle": "How much of {{shield}} ({{remaining}} left) prevents damage from {{source}}? The rest goes to the other sources.",
+      "inputAria": "Damage to prevent",
+      "confirm": "Confirm",
+      "prevent": "Prevent {{value}} from {{source}}"
     },
     "manifestDread": {
       "title": "Manifest Dread",
@@ -2285,6 +2304,7 @@
         "treasure": "a Treasure",
         "food": "a Food",
         "tappedFish": "a tapped Fish",
+        "octopus": "an Octopus",
         "extraTurn": "an extra turn"
       }
     }
@@ -2812,7 +2832,8 @@
     "titleVote": "Vote",
     "subtitleLabel": "Choose a label for {{name}}",
     "subtitleVoteRemaining": "Cast a vote ({{count}} remaining)",
-    "subtitleVote": "Cast your vote"
+    "subtitleVote": "Cast your vote",
+    "skipVote": "Skip vote"
   },
   "advance": {
     "resolve": "Resolve",
@@ -2869,7 +2890,8 @@
   "counterRemoval": {
     "title": "Remove {{counter}} counters",
     "subtitle": "{{source}} has {{count}} available. Remaining: {{remaining}}",
-    "removeLabel": "Remove"
+    "removeLabel": "Remove",
+    "minimum": "Remove at least {{min}}."
   },
   "coinFlip": {
     "keep": {
@@ -2879,7 +2901,13 @@
       "tails": "Tails"
     },
     "buttons": {
-      "keep": "Keep this"
+      "keep": "Keep this",
+      "flipAgain": "Flip again",
+      "stop": "Stop"
+    },
+    "continue": {
+      "title": "Keep Flipping?",
+      "subtitle": "Flips won so far: {{count}}. Flip again, or stop and keep them?"
     }
   },
   "dieRoll": {
@@ -2972,6 +3000,13 @@
     "subtitle_other": "You may reveal the top {{count}} cards. Same-named cards can be cast free; the rest go to the bottom.",
     "reveal_one": "Reveal {{count}} card",
     "reveal_other": "Reveal {{count}} cards",
+    "decline": "Don't reveal"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
     "decline": "Don't reveal"
   },
   "sandboxTools": {

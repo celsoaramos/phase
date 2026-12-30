@@ -7,8 +7,9 @@ use crate::game::zone_pipeline::{
     self, BatchDeliveryResult, BatchMoveResult, PausedMoveOwner, ZoneMoveRequest,
 };
 use crate::types::ability::{
-    CounterSourceRider, Duration, Effect, EffectError, EffectKind, ResolvedAbility,
-    SpellStackToGraveyardReplacement, StaticDefinition, TargetFilter, TargetRef,
+    counter_battlefield_rider, AbilityCondition, ControllerRef, CounterSourceRider, Duration,
+    Effect, EffectError, EffectKind, ResolvedAbility, SpellStackToGraveyardReplacement,
+    StaticDefinition, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -182,14 +183,24 @@ fn counter_trigger_event<'a>(
     state: &'a GameState,
     ability: &ResolvedAbility,
 ) -> Option<(&'a GameEvent, ObjectId)> {
-    let Effect::Counter {
-        target: TargetFilter::TriggeringSource | TargetFilter::ParentTarget,
-        ..
-    } = &ability.effect
-    else {
+    let Effect::Counter { target, .. } = &ability.effect else {
         return None;
     };
     let event = state.current_trigger_event.as_ref()?;
+    // CR 701.6a + CR 702.21a: a counter can only ever reach a stack object, so in a
+    // "whenever … becomes the target of a spell or ability" trigger the parser's
+    // `EventTarget` ("counter that spell or ability" — Amulet of Safekeeping,
+    // Frost Titan, Reality Smasher) names the TARGETER, never the targeted
+    // permanent or player. Reading it as the targeted object countered nothing:
+    // the opponent's ability resolved even though its controller declined to pay.
+    let reads_trigger_referent = match target {
+        TargetFilter::TriggeringSource | TargetFilter::ParentTarget => true,
+        TargetFilter::EventTarget => matches!(event, GameEvent::BecomesTarget { .. }),
+        _ => false,
+    };
+    if !reads_trigger_referent {
+        return None;
+    }
     // CR 608.2k: an ability-triggering observer ("that ability" — Strict
     // Proctor) counters the observed stack entry by its entry id.
     if let GameEvent::AbilityTriggered { stack_entry, .. } = event {
@@ -496,6 +507,13 @@ fn counter_destination(
         .and_then(|ability| ability.sub_ability.as_deref())
         .filter(|sub| super::cast_from_zone::graveyard_exile_rider_applies_to(state, sub, obj_id));
     let exile_instead_of_graveyard_on_counter = exile_rider.is_some();
+    // CR 701.6a + CR 614.1a + CR 110.2: a battlefield rider (Desertion) puts
+    // the countered card onto the battlefield under the named controller
+    // instead of into its owner's graveyard.
+    let battlefield_rider_controller = matches!(&ability.effect, Effect::Counter { .. })
+        .then_some(ability)
+        .and_then(|ability| ability.sub_ability.as_deref())
+        .and_then(|sub| counter_battlefield_rider_controller(state, sub, obj_id));
     // CR 122.1 + CR 614.1a: the counters the applying rider puts
     // on the card it exiles (Delay: "exile it with three time
     // counters on it", issue #8795) travel with the move, so the
@@ -514,6 +532,8 @@ fn counter_destination(
     let mut library_position = None;
     let dest = if exiles_on_counter || exile_instead_of_graveyard_on_counter {
         Zone::Exile
+    } else if battlefield_rider_controller.is_some() {
+        Zone::Battlefield
     } else {
         match countered_spell_zone {
             Some(SpellStackToGraveyardReplacement::Hand) => Zone::Hand,
@@ -536,6 +556,9 @@ fn counter_destination(
     if !rider_entry_counters.is_empty() {
         req = req.with_counters(rider_entry_counters);
     }
+    if let Some(controller) = battlefield_rider_controller {
+        req = req.under_control_of(controller);
+    }
     if let Some(position) = library_position {
         // CR 701.6a + CR 614.1a: place at the named library
         // position (Memory Lapse top / Spell Crumple bottom)
@@ -547,6 +570,35 @@ fn counter_destination(
         exile_instead_of_graveyard_on_counter
             .then_some(crate::types::ability::ThisWayCause::Exiled),
     )
+}
+
+/// CR 701.6a + CR 614.1a + CR 110.2: the player a counter's battlefield rider
+/// `sub` (Desertion: "If an artifact or creature spell is countered this way,
+/// put that card onto the battlefield under your control instead") puts the
+/// countered object `obj_id` under, or `None` when the rider is absent or its
+/// "countered this way" filter does not admit the spell. Asked before the move,
+/// like the exile rider, so the filter reads the spell's own characteristics.
+/// Only "your control" names a player here; any other controller fails closed
+/// to the default graveyard.
+fn counter_battlefield_rider_controller(
+    state: &GameState,
+    sub: &ResolvedAbility,
+    obj_id: ObjectId,
+) -> Option<crate::types::player::PlayerId> {
+    let controller = counter_battlefield_rider(&sub.effect, sub.condition.as_ref())?;
+    let Some(AbilityCondition::ZoneChangedThisWay { filter, .. }) = sub.condition.as_ref() else {
+        return None;
+    };
+    let admitted = crate::game::filter::matches_target_filter(
+        state,
+        obj_id,
+        filter,
+        &crate::game::filter::FilterContext::from_ability(sub),
+    );
+    match controller {
+        ControllerRef::You if admitted => Some(sub.controller),
+        _ => None,
+    }
 }
 
 /// CR 611.2: Register a transient continuous effect for a counter's
@@ -1008,8 +1060,9 @@ mod tests {
             },
         });
 
-        let source_static = StaticDefinition::continuous()
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+        let source_static = StaticDefinition::continuous().modifications(vec![
+            ContinuousModification::RemoveAllAbilities { except: None },
+        ]);
 
         let counter_ability = ResolvedAbility::new(
             Effect::Counter {
@@ -1058,7 +1111,7 @@ mod tests {
         );
         assert_eq!(
             tce.modifications,
-            vec![ContinuousModification::RemoveAllAbilities],
+            vec![ContinuousModification::RemoveAllAbilities { except: None }],
             "should remove all abilities"
         );
     }
@@ -1117,8 +1170,9 @@ mod tests {
             },
         });
 
-        let source_static = StaticDefinition::continuous()
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+        let source_static = StaticDefinition::continuous().modifications(vec![
+            ContinuousModification::RemoveAllAbilities { except: None },
+        ]);
 
         let counter_ability = ResolvedAbility::new(
             Effect::Counter {
@@ -1190,8 +1244,9 @@ mod tests {
             },
         });
 
-        let source_static = StaticDefinition::continuous()
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+        let source_static = StaticDefinition::continuous().modifications(vec![
+            ContinuousModification::RemoveAllAbilities { except: None },
+        ]);
 
         let counter_ability = ResolvedAbility::new(
             Effect::Counter {

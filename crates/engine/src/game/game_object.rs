@@ -900,6 +900,14 @@ impl CastOrigin {
     }
 }
 
+/// CR 607.2e: one number noted for a battlefield object by its noting ability,
+/// with the turn it was noted on ("the greatest number noted for it this turn").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotedValue {
+    pub turn: u32,
+    pub value: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameObject {
     pub id: ObjectId,
@@ -1368,6 +1376,12 @@ pub struct GameObject {
     // filters — NOT for summoning-sickness (see `summoning_sick`).
     pub entered_battlefield_turn: Option<u32>,
 
+    // CR 116.2b + CR 708.8: Turn on which this permanent was last turned face up
+    // (global turn counter), for "that was turned face up this turn" filters.
+    // Cleared when the object (re-)enters the battlefield as a new object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turned_face_up_turn: Option<u32>,
+
     // CR 702.187b: Global turn on which this card was put into a graveyard as a
     // result of a discard. Used by the Mayhem keyword's "as long as you
     // discarded this card this turn" gate. Compared against the current turn
@@ -1376,6 +1390,22 @@ pub struct GameObject {
     // and returns is a new object that was not discarded).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discarded_turn: Option<u32>,
+    // CR 701.17a + CR 701.17c: Global turn on which this card was milled into
+    // the zone it is in. Same lifetime rules as `discarded_turn`: compared
+    // against the current turn at query time and reset to `None` whenever the
+    // object changes zones (CR 400.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub milled_turn: Option<u32>,
+    // CR 701.25a: Global turn on which a surveil put this card into the
+    // graveyard it is in. Same lifetime rules as `milled_turn` (CR 400.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surveilled_turn: Option<u32>,
+    // CR 121.1: Global turn on which this card was drawn into the hand it is
+    // in. Reset on every zone change but the cast from that hand (CR 601.2a),
+    // so "spells cast from among cards you drew this turn" still read it on
+    // the stack; compared against the current turn at query time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn_turn: Option<u32>,
 
     /// CR 302.6: Summoning-sickness state flag. True when this permanent has
     /// NOT been continuously under its controller's control since that player's
@@ -1409,17 +1439,20 @@ pub struct GameObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast_cost_paid_object: Option<CostPaidObjectSnapshot>,
 
-    /// CR 603.6a + CR 400.7: When this permanent was put onto the battlefield as
-    /// part of resolving an ability's effect, this is the `ObjectId` of that
-    /// ability's source permanent. Set by `deliver_replaced_zone_change` on
-    /// battlefield entry; `None` for entries that are not ability-effect-driven
-    /// (normal land plays, spell resolution to battlefield, combat, etc.).
+    /// CR 603.6a + CR 607.2c + CR 400.7: When this permanent was put onto the
+    /// battlefield as part of resolving an effect, this is the exact incarnation
+    /// of that effect's source — a token the effect created counts, since
+    /// creating a token puts it onto the battlefield (CR 701.7a). Set by
+    /// `zones::stamp_battlefield_entry_provenance`; `None` for entries that are
+    /// not effect-driven (normal land plays, spell resolution to battlefield,
+    /// combat, etc.). The incarnation keeps "created with [this object]" to the
+    /// object that did it: a source that left and returned is a new object.
     /// Read by `TriggerCondition::PlacedByAbilitySource` to implement
     /// anti-recursion intervening-ifs ("if it wasn't put onto the battlefield
     /// with this ability"). Cleared on battlefield exit/entry per CR 400.7 —
     /// a re-entering permanent is a new object with no memory of how it arrived.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entered_via_ability_source: Option<ObjectId>,
+    pub entered_via_ability_source: Option<ObjectIncarnationRef>,
 
     /// CR 613.7m: the simultaneous battlefield entry this permanent took part in, named by the
     /// lowest timestamp among the permanents that entered together. Written only when the
@@ -1487,6 +1520,14 @@ pub struct GameObject {
     /// ETB triggers such as Squad and Offspring.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_cost_payments: Vec<AdditionalCostInstancePayment>,
+    /// CR 601.2 + CR 603.4: the presence filters of this permanent's own
+    /// "if you controlled a [filter] as you cast this spell" trigger conditions
+    /// that its controller matched as the spell was cast (Orator of Ojutai).
+    /// Stamped at cast finalize (kickers_paid pattern), cleared on battlefield
+    /// exit/entry (CR 400.7) and restored across Stack→Battlefield only via
+    /// `CastLinkSnapshot` (CR 400.7d).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controlled_as_cast: Vec<crate::types::ability::TargetFilter>,
     /// CR 702.51c: Creatures tapped to pay the convoke cost of the spell that
     /// produced this object. Stored as object ids so future convoke-reference
     /// classes can inspect identity; `QuantityRef::ConvokedCreatureCount`
@@ -1789,6 +1830,17 @@ pub struct GameObject {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen_attributes: Vec<ChosenAttribute>,
 
+    /// CR 903.4b + CR 607.2p: the colors this commander's player chose for it before the game
+    /// began (Clara Oswald, The Prismatic Piper, Faceless One: "If ~ is your commander, choose a
+    /// color before the game begins. ~ is the chosen color."). Set once, when the deck load
+    /// places the commander in the command zone, and never cleared: the linked
+    /// characteristic-defining ability "continues to refer to that choice as the object changes
+    /// zones during the game" (CR 607.2p), so each zone-change reset seeds it back into
+    /// `chosen_attributes`, where `ContinuousModification::AddChosenColor` reads it. Not a
+    /// copiable value (CR 707.2), so a copy of the commander carries no choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pregame_chosen_colors: Vec<ManaColor>,
+
     /// CR 702.106a / CR 702.106f: Secretly chosen card names for face-down
     /// hidden-agenda / double-agenda conspiracies in the command zone.
     /// Kept secret from observers until the conspiracy is turned face up,
@@ -1806,6 +1858,14 @@ pub struct GameObject {
         serialize_with = "crate::types::deterministic_serde::hash_set"
     )]
     pub goaded_by: std::collections::HashSet<PlayerId>,
+
+    /// CR 607.2e + CR 400.7: the numbers noted for this battlefield object by
+    /// its noting ability (`StaticMode::NoteAsPutInto`, Bell Borca), each with
+    /// the turn it was noted on. Read by its linked ability through
+    /// `QuantityRef::NotedForSourceThisTurn`; cleared when the object leaves
+    /// the battlefield, since a new object has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub noted_values: Vec<NotedValue>,
 
     /// CR 701.35a: Which players have detained this permanent. A detained permanent
     /// can't attack or block and its activated abilities can't be activated until the
@@ -1883,6 +1943,12 @@ pub struct GameObject {
     /// Set after object-characteristic layers.
     #[serde(default, skip_serializing_if = "is_false")]
     pub assigns_damage_as_though_unblocked: bool,
+
+    /// CR 510.1c: The as-though-unblocked assignment is required rather than
+    /// offered (Outmaneuver). Implies `assigns_damage_as_though_unblocked`.
+    /// Set after object-characteristic layers.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub assigns_damage_as_though_unblocked_required: bool,
 
     /// CR 510.1a: This creature assigns no combat damage.
     /// Set after object-characteristic layers (e.g., "~ assigns no combat damage").
@@ -2249,7 +2315,11 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         timestamp: _,
         incarnation: _,
         entered_battlefield_turn: _,
+        turned_face_up_turn: _,
         discarded_turn: _,
+        milled_turn: _,
+        surveilled_turn: _,
+        drawn_turn: _,
         summoning_sick: _,
         echo_due: _,
         cast_variant_paid: _,
@@ -2263,6 +2333,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         gift_recipient: _,
         additional_cost_payment_count: _,
         additional_cost_payments: _,
+        controlled_as_cast: _,
         convoked_creatures: _,
         chosen_modes: _,
         bestow_form: _,
@@ -2310,8 +2381,13 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         foretold: _,
         exiled_by: _,
         chosen_attributes: _,
+        // OMITTED, SAFE BY WRITE SITE: written once, when the deck load places a commander in
+        // the command zone (CR 903.4b), and never mutated after; the choice it seeds into
+        // `chosen_attributes` is compared there.
+        pregame_chosen_colors: _,
         secret_chosen_names: _,
         goaded_by: _,
+        noted_values: _,
         detained_by: _,
         is_suspected: _,
         monstrous: _,
@@ -2322,6 +2398,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         saddled_by: _,
         assigns_damage_from_toughness: _,
         assigns_damage_as_though_unblocked: _,
+        assigns_damage_as_though_unblocked_required: _,
         assigns_no_combat_damage: _,
         case_state: _,
         room_unlocks: _,
@@ -2859,6 +2936,7 @@ impl GameObject {
                         // CR 118.7b: no printed perpetual modifier carries the
                         // colored-only rider, so the rules default applies.
                         reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                        max_reduction: None,
                     })
                     .affected(TargetFilter::SelfRef)
                     .active_zones(crate::types::zones::self_spell_cost_mod_active_zones());
@@ -3120,6 +3198,31 @@ impl GameObject {
                 return front.mana_cost.mana_value();
             }
         }
+        // CR 709.5: a Room on the battlefield is characterized by its UNLOCKED
+        // halves — its mana value is the total of the unlocked doors' mana
+        // values (both unlocked → the sum; neither → 0, a locked half has no
+        // mana cost). Reading the live face's cost alone kept a fully unlocked
+        // Walk-In Closet // Forgotten Cellar at 3, so Bello, Bard of the
+        // Brambles never animated it (relato da mesa de 16/12/2026).
+        if self.zone == Zone::Battlefield && !self.face_down {
+            if let Some(unlocks) = self.room_unlocks {
+                let halves = crate::game::room::effective_room_halves(self);
+                let left = unlocks
+                    .is_unlocked(RoomDoor::Left)
+                    .then(|| halves.left.mana_cost.mana_value())
+                    .unwrap_or(0);
+                let right = unlocks
+                    .is_unlocked(RoomDoor::Right)
+                    .then(|| {
+                        halves
+                            .right
+                            .as_ref()
+                            .map_or(0, |h| h.mana_cost.mana_value())
+                    })
+                    .unwrap_or(0);
+                return left + right;
+            }
+        }
         match self.split_half_to_combine(self.zone) {
             // CR 202.3e: X = 0 off the stack, so `mana_value()` (X treated as 0)
             // on each half is the correct combined off-stack mana value. A fused
@@ -3375,7 +3478,7 @@ impl GameObject {
                 attached_to: self.attached_to,
                 attachments: Vec::new(),
                 linked_exile_snapshot: Vec::new(),
-                cards_exiled_this_turn: Vec::new(),
+                cards_exiled_this_turn: Default::default(),
                 combat_status: Default::default(),
                 cast_from_zone: self.cast_from_zone,
                 played_from_zone: self.played_from_zone,
@@ -3400,6 +3503,7 @@ impl GameObject {
                 kickers_paid: self.kickers_paid.clone(),
                 additional_cost_payment_count: self.additional_cost_payment_count,
                 additional_cost_payments: self.additional_cost_payments.clone(),
+                controlled_as_cast: self.controlled_as_cast.clone().into(),
                 cast_cost_paid_object: self.cast_cost_paid_object.clone(),
                 granting_object: None,
                 subject_scope: crate::types::game_state::SubjectIncarnationScope::Live,
@@ -3444,6 +3548,7 @@ impl GameObject {
             co_departed: Vec::new(),
             co_entered: Vec::new(),
             instruction_lead: None,
+            cause: None,
             attached_to: self.attached_to,
             // CR 400.7: filled in by `move_to_zone` from the live object AFTER the
             // battlefield-entry incarnation bump; `None` here (pre-entry snapshot).
@@ -3657,7 +3762,11 @@ impl GameObject {
             timestamp: 0,
             incarnation: 0,
             entered_battlefield_turn: None,
+            turned_face_up_turn: None,
             discarded_turn: None,
+            milled_turn: None,
+            surveilled_turn: None,
+            drawn_turn: None,
             summoning_sick: false,
             echo_due: false,
             cast_variant_paid: None,
@@ -3671,6 +3780,7 @@ impl GameObject {
             gift_recipient: None,
             additional_cost_payment_count: 0,
             additional_cost_payments: Vec::new(),
+            controlled_as_cast: Vec::new(),
             convoked_creatures: Vec::new(),
             chosen_modes: Vec::new(),
             bestow_form: None,
@@ -3715,8 +3825,10 @@ impl GameObject {
             foretold: false,
             exiled_by: None,
             chosen_attributes: Vec::new(),
+            pregame_chosen_colors: Vec::new(),
             secret_chosen_names: Vec::new(),
             goaded_by: std::collections::HashSet::new(),
+            noted_values: Vec::new(),
             detained_by: std::collections::HashSet::new(),
             is_suspected: false,
             monstrous: false,
@@ -3727,6 +3839,7 @@ impl GameObject {
             saddled_by: Vec::new(),
             assigns_damage_from_toughness: false,
             assigns_damage_as_though_unblocked: false,
+            assigns_damage_as_though_unblocked_required: false,
             assigns_no_combat_damage: false,
             case_state: None,
             room_unlocks: None,
@@ -3909,6 +4022,7 @@ impl GameObject {
         self.kickers_paid = context.kickers_paid.clone();
         self.additional_cost_payment_count = context.additional_cost_payment_count;
         self.additional_cost_payments = context.additional_cost_payments.clone();
+        self.controlled_as_cast = context.controlled_as_cast.as_slice().to_vec();
         self.cast_cost_paid_object = context.cast_cost_paid_object.clone();
     }
 
@@ -3974,6 +4088,7 @@ impl GameObject {
         self.base_controller = Some(self.owner);
         self.controller = self.owner;
         self.entered_battlefield_turn = Some(turn_number);
+        self.turned_face_up_turn = None;
         // CR 730.3c + CR 400.7: a split-out merge component that (re-)enters the
         // battlefield is a fresh permanent — drop the survivor back-link so it is
         // not re-collected by a later continuity-reference return.
@@ -4013,6 +4128,10 @@ impl GameObject {
         self.paired_with = None;
         self.pair_controller = None;
         self.chosen_attributes.clear();
+        // CR 903.4b + CR 607.2p: a commander's pre-game color choice survives the zone change
+        // that clears every other choice; it is seeded back first, so it stays the oldest
+        // choice that `chosen_color` reads.
+        self.seed_pregame_chosen_colors();
         self.cast_variant_paid = None;
         // CR 400.7d: the cast-cost-paid object (e.g. the emerge-sacrificed
         // creature) is bound to the casting event that produced this object. A
@@ -4043,6 +4162,9 @@ impl GameObject {
         self.gift_recipient = None;
         self.additional_cost_payment_count = 0;
         self.additional_cost_payments.clear();
+        // CR 400.7: the cast-time presence snapshot is cast-link provenance —
+        // restored by `CastLinkSnapshot` for Stack→Battlefield resolution only.
+        self.controlled_as_cast.clear();
         // CR 400.7 + CR 702.51c: convoked-creature history is tied to the
         // spell-resolution event that created this object. A re-entering
         // permanent has no memory of a prior convoke payment.
@@ -4101,6 +4223,34 @@ impl GameObject {
         self.base_static_definitions = text.statics;
         self.static_definitions = Arc::clone(&self.base_static_definitions).into();
         self.static_grant_timestamps.clear();
+    }
+
+    /// CR 207.5: the mana symbols of the circled colors are part of the card's
+    /// printed rules text, so "one mana of either of the circled colors" offers
+    /// exactly those two. Written into the BASE abilities (and the live ones), so
+    /// layer recomputation, copies and a printed-card refresh keep them.
+    pub(crate) fn apply_circled_colors(&mut self) {
+        let Some(colors) = self.chosen_attributes.iter().rev().find_map(|a| match a {
+            ChosenAttribute::TwoColors(colors) => Some(*colors),
+            _ => None,
+        }) else {
+            return;
+        };
+        use crate::types::ability::{Effect, ManaProduction};
+        for abilities in [&mut self.base_abilities, &mut self.abilities] {
+            for ability in Arc::make_mut(abilities).iter_mut() {
+                if let Effect::Mana {
+                    produced: ManaProduction::AnyOneColor { color_options, .. },
+                    ..
+                } = ability.effect.as_mut()
+                {
+                    // Empty = not circled yet; two = circled by an earlier entry.
+                    if matches!(color_options.len(), 0 | 2) {
+                        *color_options = colors.to_vec();
+                    }
+                }
+            }
+        }
     }
 
     /// CR 613.1a + CR 607.5: the copiable-value set that supplies this object's
@@ -4309,6 +4459,7 @@ impl GameObject {
         self.controller = self.base_controller.unwrap_or(self.owner);
         self.assigns_damage_from_toughness = false;
         self.assigns_damage_as_though_unblocked = false;
+        self.assigns_damage_as_though_unblocked_required = false;
         self.assigns_no_combat_damage = false;
         // The copy marker is cleared above; restore the art baseline with it
         // so a departed copy never carries its source's descriptor with no
@@ -4459,6 +4610,9 @@ impl GameObject {
         // CR 701.15a / CR 701.35a: Goad and detain are battlefield-only designations.
         self.goaded_by.clear();
         self.detained_by.clear();
+        // CR 400.7 + CR 607.2e: the numbers noted for the departing battlefield
+        // object are not noted for the new object.
+        self.noted_values.clear();
         // CR 701.60a / CR 702.112b: Suspect and renowned are battlefield designations.
         self.is_suspected = false;
         self.is_renowned = false;
@@ -4494,6 +4648,8 @@ impl GameObject {
         // kickers_paid / payment stamps — a blinked or reanimated permanent must
         // not deliver (or condition on) a prior incarnation's Gift promise.
         self.gift_recipient = None;
+        // CR 400.7: same cast-link class — a re-entering permanent was not cast.
+        self.controlled_as_cast.clear();
         // CR 611.2f: the cast-time keyword snapshot is bound to the same casting
         // event as `cast_from_zone`; clear it on the same zone-change boundary.
         self.cast_spell_keywords.clear();
@@ -4761,6 +4917,22 @@ impl GameObject {
     /// on leave-battlefield, so this is the object's FIRST recorded colour.
     /// Sibling of `current_chosen_color` (newest) — see that doc for why the
     /// two accessors read different ends of the same list.
+    /// CR 903.4b + CR 607.2p: record this commander's pre-game color choice and seed it into
+    /// `chosen_attributes`, where the linked "~ is the chosen color" ability reads it.
+    pub fn set_pregame_chosen_colors(&mut self, colors: Vec<ManaColor>) {
+        self.pregame_chosen_colors = colors;
+        self.seed_pregame_chosen_colors();
+    }
+
+    /// CR 607.2p: put the pre-game color choice back at the front of `chosen_attributes`.
+    fn seed_pregame_chosen_colors(&mut self) {
+        let seeded = self
+            .pregame_chosen_colors
+            .iter()
+            .map(|&color| ChosenAttribute::Color(color));
+        self.chosen_attributes.splice(0..0, seeded);
+    }
+
     pub fn chosen_color(&self) -> Option<ManaColor> {
         self.chosen_attributes.iter().find_map(|a| match a {
             ChosenAttribute::Color(c) => Some(*c),
@@ -4786,6 +4958,12 @@ impl GameObject {
             ChosenAttribute::Color(c) => Some(*c),
             _ => None,
         })
+    }
+
+    /// CR 105.4 + CR 608.2d: the colors of this object's newest color choice —
+    /// one chosen color or the chosen pair ("choose two colors").
+    pub fn current_chosen_colors(&self) -> &[ManaColor] {
+        crate::types::ability::current_chosen_colors(&self.chosen_attributes)
     }
 
     /// CR 106.1b: Look up the mana type(s) noted by a past `Effect::NoteManaSpent`
@@ -5169,6 +5347,34 @@ pub(crate) fn source_chosen_player(state: &GameState, source_id: ObjectId) -> Op
                 })
             })
         })
+}
+
+/// CR 607.2d + CR 608.2h: every player chosen for `source_id` by its linked
+/// player choices, in choice order — from the live object, else from its last
+/// known information.
+pub(crate) fn source_chosen_players(state: &GameState, source_id: ObjectId) -> Vec<PlayerId> {
+    let players = |attrs: &[ChosenAttribute]| -> Vec<PlayerId> {
+        attrs
+            .iter()
+            .filter_map(|attr| match attr {
+                ChosenAttribute::Player(player) => Some(*player),
+                _ => None,
+            })
+            .collect()
+    };
+    let live = state
+        .objects
+        .get(&source_id)
+        .map(|obj| players(&obj.chosen_attributes))
+        .unwrap_or_default();
+    if !live.is_empty() {
+        return live;
+    }
+    state
+        .lki_cache
+        .get(&source_id)
+        .map(|lki| players(&lki.chosen_attributes))
+        .unwrap_or_default()
 }
 
 /// CR 613.1: rebuild a live replacement store from a characteristic baseline
@@ -6709,10 +6915,32 @@ mod tests {
             bf_obj.room_unlocks.is_some(),
             "a Room on the battlefield carries room_unlocks (CR 709.5c)"
         );
+        // CR 709.5: on the battlefield a Room is characterized by its unlocked
+        // halves only. Entering from outside the stack it is fully locked
+        // (MV 0); each unlocked door adds its own mana value.
+        assert_eq!(
+            bf_obj.effective_mana_value(),
+            0,
+            "a fully locked battlefield Room has no mana cost"
+        );
+        let mut bf_obj = bf_obj.clone();
+        bf_obj.room_unlocks = Some(RoomUnlockState {
+            left_unlocked: true,
+            right_unlocked: false,
+        });
         assert_eq!(
             bf_obj.effective_mana_value(),
             1,
-            "a battlefield Room is gated out of the naive combine (front half MV 1)"
+            "only Bottomless Pool unlocked: its own MV 1, not the naive combine"
+        );
+        bf_obj.room_unlocks = Some(RoomUnlockState {
+            left_unlocked: true,
+            right_unlocked: true,
+        });
+        assert_eq!(
+            bf_obj.effective_mana_value(),
+            6,
+            "both doors unlocked: {{U}} + {{4}}{{U}} = 6"
         );
 
         // In hand: off the battlefield → combines to MV 6 (CR 709.4), even though

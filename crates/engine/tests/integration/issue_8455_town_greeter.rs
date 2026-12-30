@@ -272,8 +272,13 @@ fn spelunking_class_gains_no_life_when_the_land_put_onto_the_battlefield_is_not_
 // "When this creature enters, mill three cards. Put a land card from among the
 // milled cards into your hand. If you can't, create a Treasure token."
 //
-//   Mill{3} → ChangeZone{Hand, TrackedSetFiltered(Land), up_to}
+//   Mill{3} → ChangeZone{Hand, TrackedSetFiltered(Land)}
 //           → Token{Treasure} gated on Not { ZoneChangedThisWay { Any } }
+//
+// The put has no "you may": the milled cards sit in a public zone, so a land
+// among them must be taken (CR 400.2 + CR 608.2c). With a single milled land
+// that pick is forced and resolves inline, so the leg below mills TWO lands to
+// keep the choice interactive — the completion handler is what it pins.
 //
 // This is the opposite sign of the Town Greeter bug and the one that hides. An
 // always-empty ledger makes `Not { ZoneChangedThisWay }` true unconditionally,
@@ -301,10 +306,11 @@ fn patient_naturalist_creates_no_treasure_when_a_land_is_put_into_hand() {
     let mut scenario = GameScenario::new();
     let source = scenario.add_creature(P0, "Patient Naturalist", 1, 1).id();
     let forest = scenario.add_card_to_library_top(P0, "Forest");
+    let mountain = scenario.add_card_to_library_top(P0, "Mountain");
     scenario.add_card_to_library_top(P0, "Filler A");
-    scenario.add_card_to_library_top(P0, "Filler B");
     let mut runner = scenario.build();
     make_land(&mut runner, forest, &["Forest"]);
+    make_land(&mut runner, mountain, &["Mountain"]);
 
     resolve_body(&mut runner, PATIENT_NATURALIST, source);
     expect_selection(&runner);

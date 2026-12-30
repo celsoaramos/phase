@@ -3,8 +3,9 @@ use rand::Rng;
 
 use crate::game::players;
 use crate::types::ability::{
-    ChoiceType, ChoiceValue, ChosenAttribute, ChosenSubtypeKind, Effect, EffectError, EffectKind,
-    PlayerChoiceDistinctness, ResolvedAbility, SeatDirection, TargetSelectionMode,
+    ChoiceType, ChoiceValue, ChosenAttribute, ChosenSubtypeKind, ControllerRef, Effect,
+    EffectError, EffectKind, PlayerChoiceDistinctness, ResolvedAbility, SeatDirection, TargetRef,
+    TargetSelectionMode,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -118,7 +119,8 @@ pub fn resolve(
         Some(ability.controller),
         Some(ability),
         &chooser_ref,
-    ) else {
+    )
+    .or_else(|| declared_target_controller_chooser(state, ability, &chooser_ref)) else {
         // CR 609.3: no eligible chooser (e.g. the targeted player left the
         // game) — the choice does nothing, mirroring the empty-options path
         // below and `OpponentGuess`'s missing-guesser no-op. No label is
@@ -208,6 +210,33 @@ pub fn resolve(
     Ok(())
 }
 
+/// CR 201.4 + CR 201.4a: whether `name` may answer a card-name choice whose
+/// object phrase prints `characteristic` ("choose a nonland card name"): the
+/// player must choose the name of a card whose Oracle characteristics match.
+/// `None` (the open "choose a card name") accepts every card name. A name with
+/// no Oracle face this game can read fails a printed characteristic: there is
+/// nothing to show it has one.
+///
+/// The single authority for the restriction: the answer seam and the AI's
+/// candidate list both ask it, so they cannot disagree about what is legal.
+pub(crate) fn card_name_has_characteristic(
+    state: &GameState,
+    name: &str,
+    characteristic: Option<&crate::types::ability::TypeFilter>,
+) -> bool {
+    let Some(characteristic) = characteristic else {
+        return true;
+    };
+    let face = state
+        .card_db
+        .as_ref()
+        .and_then(|db| db.get_face_by_name(name))
+        .or_else(|| state.card_face_registry.get(&name.to_lowercase()));
+    face.is_some_and(|face| {
+        crate::game::filter::matches_type_filter_against_face(face, characteristic)
+    })
+}
+
 /// CR 706.2: the distinct results of the most recent die-roll instruction in
 /// this resolution, in roll order. Walks the event log backwards from the end
 /// to the `EffectResolved { kind: RollDie }` that closed the instruction, and
@@ -259,6 +288,27 @@ pub(crate) fn die_result_options(events: &[GameEvent]) -> Vec<String> {
 /// random + impossible/empty so the effect did nothing per CR 609.3). Returns
 /// `false` for a non-random `Effect::Choose`, leaving it to the interactive
 /// `resolve` path. Emits the `EffectResolved` event itself when it resolves.
+/// CR 608.2d + CR 109.4: "the color of its controller's choice" (Wishmonger,
+/// Pale Wayfarer) — the choice heads the chain, ahead of the grant that declares
+/// the target, so this node carries no target of its own. "Its controller" is
+/// then the controller of the chain's declared target (slot 0 of the root
+/// chain), with last-known information if it has left (CR 608.2h).
+fn declared_target_controller_chooser(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    chooser: &ControllerRef,
+) -> Option<PlayerId> {
+    if !matches!(chooser, ControllerRef::ParentTargetController) || !ability.targets.is_empty() {
+        return None;
+    }
+    match crate::game::targeting::resolve_live_parent_slot_from_root(state, ability, 0)? {
+        TargetRef::Object(id) => {
+            crate::game::ability_utils::last_known_permanent_controller(state, id)
+        }
+        TargetRef::Player(player) => Some(player),
+    }
+}
+
 pub(crate) fn resolve_random_in_chain(
     state: &mut GameState,
     ability: &mut ResolvedAbility,
@@ -326,16 +376,16 @@ pub(crate) fn resolve_random_in_chain(
         persist_player,
         Some(ability),
     ) {
-        if matches!(choice_type, ChoiceType::CardName { .. }) {
+        if choice_type.reaches_every_later_instruction() {
             ability.update_trigger_source_context_through_chain(context);
         } else {
             ability.update_trigger_source_context_in_resolution_segment(context);
         }
     }
     // CR 101.4 + CR 608.2d: mirror the interactive answer handler so a
-    // game-selected number is readable per-player too (CR 608.2d override — the
-    // game makes the choice, but it is still THIS player's chosen number).
-    record_player_chosen_number(state, ability.controller, &choice_type, &chosen);
+    // game-selected number or name is readable per-player too (CR 608.2d
+    // override — the game makes the choice, but it is still THIS player's).
+    record_player_chosen_answer(state, ability.controller, &choice_type, &chosen);
 
     // CR 608.2c + CR 109.4: A `Choose(Player)`/`Choose(Opponent)` answer binds a
     // resolution-scoped chosen player. Append it to the resolving ability's
@@ -490,6 +540,10 @@ pub(crate) fn bind_named_choice(
         state.last_named_choice = answer;
         return updated_context;
     }
+    let circled_source = exact_object_source
+        .as_ref()
+        .and_then(|source| source.context.as_ref())
+        .map(|context| context.identity.reference.object_id);
     if let Some(source) = exact_object_source {
         // CR 608.2d: A multi-keyword choice (`ChoiceType::Keyword { count > 1 }`,
         // e.g. Greymond's "choose two abilities from among ...") arrives as one
@@ -548,6 +602,13 @@ pub(crate) fn bind_named_choice(
                     crate::game::layers::mark_layers_full(state);
                 }
             }
+        }
+    }
+
+    // CR 207.5: the circled colors complete the source's own mana ability.
+    if matches!(choice_type, ChoiceType::TwoColors) {
+        if let Some(object) = circled_source.and_then(|id| state.objects.get_mut(&id)) {
+            object.apply_circled_colors();
         }
     }
 
@@ -695,6 +756,21 @@ pub(crate) fn player_choice_holder_mut(
             .active_repeat_for_mut()
             .map(|repeat| PlayerChoiceHolder::RepeatTemplate(repeat.ability.as_mut()));
     }
+    // CR 614.6 + CR 608.2c: a choice made by the action replacing a draw
+    // ("that player exiles the top card of one of their opponents' libraries
+    // instead") parks its following instructions just outside the paused
+    // post-replacement/draw pair, so the replaced draw keeps its replacement
+    // as its immediate parent. Those instructions still own the answer.
+    if state
+        .resolution_stack
+        .outer_ability_continuation_of_active_post_replacement_draw_pair()
+        .is_some_and(|frame| owns(&frame.pending.chain))
+    {
+        return state
+            .resolution_stack
+            .outer_ability_continuation_of_active_post_replacement_draw_pair_mut()
+            .map(|frame| PlayerChoiceHolder::Continuation(frame.pending.chain.as_mut()));
+    }
     None
 }
 
@@ -716,7 +792,7 @@ pub(crate) fn named_choice_authority(
     // choice kind to this routing therefore MOVES the answer off the source for
     // single-chooser cards too, which breaks any object-scoped reader. The
     // per-player secret number (CR 101.4) is instead recorded ADDITIVELY by
-    // `record_player_chosen_number`, leaving every existing source binding
+    // `record_player_chosen_answer`, leaving every existing source binding
     // intact.
     let persist_player = (persist && matches!(choice_type, ChoiceType::Labeled { .. }))
         .then_some(ability.scoped_player)
@@ -772,28 +848,55 @@ pub(crate) fn named_choice_authority(
 ///
 /// Replace-on-rechoose: a player holds exactly one chosen number, so a second
 /// choice in the same resolution supersedes the first.
-pub(crate) fn record_player_chosen_number(
+pub(crate) fn record_player_chosen_answer(
     state: &mut GameState,
     chooser: PlayerId,
     choice_type: &ChoiceType,
     choice: &str,
 ) {
-    if !matches!(choice_type, ChoiceType::NumberRange { .. }) {
-        return;
-    }
-    let Ok(value) = choice.parse::<u32>() else {
+    let Some(player) = state.players.iter_mut().find(|p| p.id == chooser) else {
         return;
     };
-    if let Some(player) = state.players.iter_mut().find(|p| p.id == chooser) {
-        player.chosen_attributes.retain(|attribute| {
-            !matches!(
-                attribute,
-                ChosenAttribute::Number(_) | ChosenAttribute::RevealedNumber(_)
-            )
-        });
-        player
-            .chosen_attributes
-            .push(ChosenAttribute::Number(value));
+    match choice_type {
+        ChoiceType::NumberRange { .. } => {
+            let Ok(value) = choice.parse::<u32>() else {
+                return;
+            };
+            player.chosen_attributes.retain(|attribute| {
+                !matches!(
+                    attribute,
+                    ChosenAttribute::Number(_) | ChosenAttribute::RevealedNumber(_)
+                )
+            });
+            player
+                .chosen_attributes
+                .push(ChosenAttribute::Number(value));
+        }
+        // CR 201.2a + CR 608.2c: "each player chooses a card name … the name
+        // they chose" (Conundrum Sphinx) — each player's own name, read back
+        // by `TargetFilter::HasChosenName` while that player's seat resolves.
+        ChoiceType::CardName { .. } => {
+            player
+                .chosen_attributes
+                .retain(|attribute| !matches!(attribute, ChosenAttribute::CardName(_)));
+            player
+                .chosen_attributes
+                .push(ChosenAttribute::CardName(choice.to_string()));
+        }
+        // CR 105.1 + CR 608.2c: "each player chooses a color … the color its
+        // controller chose" (Selective Obliteration) — each player's own color,
+        // read back by `FilterProp::IsColorItsControllerChose`.
+        ChoiceType::Color { .. } => {
+            let Some(ChoiceValue::Color(color)) = ChoiceValue::from_choice(choice_type, choice)
+            else {
+                return;
+            };
+            player
+                .chosen_attributes
+                .retain(|attribute| !matches!(attribute, ChosenAttribute::Color(_)));
+            player.chosen_attributes.push(ChosenAttribute::Color(color));
+        }
+        _ => {}
     }
 }
 
@@ -1126,6 +1229,7 @@ pub(crate) fn compute_options(
         ChoiceType::CardName {
             options,
             distinctness,
+            ..
         } => match distinctness {
             crate::types::ability::NameDistinctness::Repeatable => options.to_vec(),
             crate::types::ability::NameDistinctness::DistinctFromSourceHistory => {
@@ -1196,6 +1300,8 @@ pub(crate) fn compute_options(
         }
         // CR 205.3i: Land types include the basic land types plus Cave, Desert, Gate, etc.
         ChoiceType::LandType => to_strings(LAND_TYPES),
+        // CR 205.3j: the planeswalker types.
+        ChoiceType::PlaneswalkerType => to_strings(crate::types::card_type::PLANESWALKER_SUBTYPES),
         // CR 102.3: An opponent is any player not on the choosing player's team
         // (in a free-for-all game, every other player). `players::opponents`
         // already drops eliminated players (CR 104.3a — a player who loses
@@ -1237,13 +1343,23 @@ pub(crate) fn compute_options(
         // CR 608.2c: `DistinctFromPriorChoices` (Gluntch's "choose a
         // second/third player") excludes players already chosen earlier in
         // this resolution; the default `Independent` does not.
-        ChoiceType::Player { distinctness } => state
+        // CR 102.1 + CR 608.2d: a `restriction` ("choose another player")
+        // narrows the eligible players, read relative to the chooser.
+        ChoiceType::Player {
+            restriction,
+            distinctness,
+        } => state
             .seat_order
             .iter()
             .filter(|&&id| players::player_exists_for_choice(state, id))
             .filter(|id| {
                 *distinctness != PlayerChoiceDistinctness::DistinctFromPriorChoices
                     || !prior_choices.contains(id)
+            })
+            .filter(|id| {
+                restriction.as_ref().is_none_or(|filter| {
+                    super::matches_player_scope(state, **id, filter, choosing_player, source_id)
+                })
             })
             .map(|id| id.0.to_string())
             .collect(),
@@ -2622,6 +2738,7 @@ mod tests {
             ability: Box::new(template),
             tracked_members: vec![],
             iterated_counter_kinds: vec![],
+            iterated_players: Vec::new(),
             next_iteration: 1,
             total_iterations: 2,
             order_fixed: None,

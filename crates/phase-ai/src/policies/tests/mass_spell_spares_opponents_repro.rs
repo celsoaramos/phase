@@ -74,6 +74,7 @@ fn attacking(state: &mut GameState, attacker: ObjectId, defender: PlayerId) {
         attack_target: AttackTarget::Player(defender),
         blocked: false,
         band_id: None,
+        declaration_basis: Default::default(),
     });
     state.combat = Some(combat);
 }

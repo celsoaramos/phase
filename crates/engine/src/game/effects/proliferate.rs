@@ -1,5 +1,5 @@
 use crate::game::replacement::{self, ReplacementResult};
-use crate::types::ability::{EffectError, EffectKind, ResolvedAbility, TargetRef};
+use crate::types::ability::{EffectError, EffectKind, ResolvedAbility, TargetRef, ThisWayCause};
 use crate::types::counter::{
     has_positive_counters, positive_counter_types, prune_zero_counters, CounterType,
 };
@@ -86,6 +86,7 @@ fn emit_empty_proliferate_action(actor: PlayerId, events: &mut Vec<GameEvent>) {
         look_count: None,
         scry_bottom_count: None,
         scry_top_count: None,
+        source_id: None,
     });
 }
 
@@ -206,6 +207,7 @@ pub(crate) fn continue_proliferate_actions(
         look_count: None,
         scry_bottom_count: None,
         scry_top_count: None,
+        source_id: None,
     });
     // CR 701.34a: this event is published after the choice, outside any chain
     // window, so record it here.
@@ -219,6 +221,30 @@ pub(crate) fn continue_proliferate_actions(
         subject: None,
     });
     true
+}
+
+/// CR 701.34a + CR 122.1 + CR 608.2c: publish the permanents a proliferate
+/// action put a counter on, each stamped [`ThisWayCause::CounterPut`], so a
+/// following instruction that names "permanents ... that had a counter put on
+/// them this way" (Ripples of Potential) reads exactly them. A prompted action
+/// applies its counters in its answer handler, outside the resolution seam that
+/// publishes a resolving effect's affected set, so the answer publishes here;
+/// each later action of the same effect extends the same chain set. Players
+/// that got a counter are not objects and are not members. Only a chain with
+/// an instruction still to run reads the set.
+pub(crate) fn publish_counter_recipients(state: &mut GameState, events: &[GameEvent]) {
+    if state.active_ability_continuation().is_none() {
+        return;
+    }
+    let mut members: Vec<(ObjectId, Option<ThisWayCause>)> = Vec::new();
+    for event in events {
+        if let GameEvent::CounterAdded { object_id, .. } = event {
+            if !members.iter().any(|(id, _)| id == object_id) {
+                members.push((*object_id, Some(ThisWayCause::CounterPut)));
+            }
+        }
+    }
+    super::publish_tracked_set_with_causes(state, members);
 }
 
 /// CR 614.6 + CR 614.11: Single authority for propose → replace → apply.

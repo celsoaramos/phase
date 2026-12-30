@@ -531,6 +531,7 @@ fn counted_exile_cost_co_departed_observer_fires_per_land() {
             count: 2,
             zone: None,
             filter: Some(land_you_control()),
+            constraint: None,
         },
     );
     attach_land_departure_observer(&mut runner, a);
@@ -610,6 +611,7 @@ fn craft_mixed_zone_materials_do_not_cross_stamp_graveyard_card() {
                     AbilityCost::ExileMaterials {
                         materials: craft_with_creature_materials(),
                         count: CostObjectCount::exactly(2),
+                        constraint: None,
                     },
                 ],
             })

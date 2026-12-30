@@ -7,8 +7,8 @@ use crate::types::ability::{
     replacement_install_is_refused, AbilityDefinition, CastManaObjectScope, DamageTargetFilter,
     DamageTargetPlayerScope, Effect, EffectError, EffectKind, ObjectScope, PlayerFilter,
     QuantityExpr, QuantityRef, RecipientRead, ReplacementCondition, ReplacementDefinition,
-    ReplacementDurationExpiry, ResolvedAbility, RestrictionExpiry, SourceExclusion, TargetFilter,
-    TargetRef,
+    ReplacementDurationExpiry, ReplacementPlayerScope, ResolvedAbility, RestrictionExpiry,
+    SourceExclusion, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -108,6 +108,57 @@ fn replacement_with_ability_expiry(
     freeze_damage_modification_x(&mut replacement, ability);
     freeze_parent_copy_target(&mut replacement, ability);
     Ok(replacement)
+}
+
+/// CR 608.2d + CR 614.1a: "produce mana of the chosen color instead" names the
+/// color chosen earlier in this resolution (Hall of Gemstone's upkeep choice).
+/// Freeze it into the installed rewrite, so a later choice can't change it.
+/// Returns `false` when no color was chosen, and nothing is installed (CR 609.3).
+fn freeze_chosen_mana_color(
+    replacement: &mut ReplacementDefinition,
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> bool {
+    use crate::types::ability::ManaModification;
+    let Some(ManaModification::ReplaceWithChosenColor { replaces }) = replacement.mana_modification
+    else {
+        return true;
+    };
+    let Some(color) = super::choose::resolution_chosen_color(state, ability.source_id) else {
+        return false;
+    };
+    replacement.mana_modification = Some(ManaModification::ReplaceWith {
+        mana_type: crate::types::mana::ManaType::from(color),
+        replaces,
+    });
+    true
+}
+
+/// CR 608.2c + CR 614.1a: a damage replacement whose source is "that creature"
+/// — the object an earlier clause of the same ability chose (Jeska, Thrice
+/// Reborn: "Choose target creature. Until your next turn, if that creature
+/// would deal combat damage …") — is bound to that object when the shield is
+/// installed. CR 608.2b: with the chosen object gone (or no object chosen)
+/// there is no source to modify: returns `false` and nothing is installed.
+fn freeze_parent_damage_source(
+    replacement: &mut ReplacementDefinition,
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> bool {
+    if !matches!(
+        replacement.damage_source_filter,
+        Some(TargetFilter::ParentTarget)
+    ) {
+        return true;
+    }
+    let source = crate::game::targeting::object_targets(&ability.live_object_targets(state)).next();
+    match source {
+        Some(id) => {
+            replacement.damage_source_filter = Some(TargetFilter::SpecificObject { id });
+            true
+        }
+        None => false,
+    }
 }
 
 /// CR 611.2a: the refusal, as a hard resolution error rather than a successful
@@ -336,6 +387,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::SharedCardTypes { .. } => true,
@@ -344,7 +396,9 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             // CR 602.2b: an activation's own payment is read while it resolves.
             CastManaObjectScope::TriggeringSpell
             | CastManaObjectScope::AbilityTarget
-            | CastManaObjectScope::ResolvingActivation => false,
+            | CastManaObjectScope::ResolvingActivation
+            | CastManaObjectScope::TriggeringActivation
+            | CastManaObjectScope::CastingSpell => false,
         },
         QuantityRef::Power { .. }
         | QuantityRef::BasePower { .. }
@@ -354,6 +408,8 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectColorCount { .. }
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
+        | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::NameStickerLetterCount { .. } => match quantity_ref_recipient_read(qty) {
@@ -375,6 +431,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             PlayerFilter::Controller
             | PlayerFilter::Opponent
             | PlayerFilter::DefendingPlayer
+            | PlayerFilter::ActivePlayer
             | PlayerFilter::OpponentLostLife
             | PlayerFilter::OpponentGainedLife
             | PlayerFilter::HasLostTheGame
@@ -383,21 +440,30 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             | PlayerFilter::All
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DesignationHolder { .. }
+            | PlayerFilter::DieRollRankThisWay { .. }
+            | PlayerFilter::DealtDamageThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
+            | PlayerFilter::SourceOwner
+            | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
+            | PlayerFilter::TriggeringSpellTargetController
             | PlayerFilter::OpponentOtherThanTriggering
             | PlayerFilter::OpponentOfTriggeringPlayer
             | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
             | PlayerFilter::VotedFor { .. }
+            | PlayerFilter::VotedRelativeToController { .. }
             | PlayerFilter::ParentObjectTargetController
             | PlayerFilter::ChosenPlayer { .. }
             | PlayerFilter::ParentObjectTargetOwner
             | PlayerFilter::TargetPlayer
+            | PlayerFilter::ScopedPlayer
             | PlayerFilter::DeclaredPlayers { .. }
             | PlayerFilter::GrantingObjectCaster
+            | PlayerFilter::GrantingEffectController { .. }
             | PlayerFilter::OpponentDealtDamage { .. }
             | PlayerFilter::ControlsCount { .. }
             | PlayerFilter::TrackedSetPossessor { .. }
@@ -419,9 +485,11 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::TokensCreatedThisTurn { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
@@ -460,26 +528,38 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::PlayerEnergy { .. }
+        | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
+        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
+        | QuantityRef::ControllerEnergy
         | QuantityRef::BendTypesThisTurn
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
@@ -490,9 +570,11 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderManaValue { .. }
-        | QuantityRef::VoteCount { .. } => false,
+        | QuantityRef::TargetCount { .. }
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => false,
         // Mirrors `ManaSpentToCast`: a `SelfObject` scope names the entrant.
-        QuantityRef::CommanderCastFromCommandZoneCount { commander } => {
+        QuantityRef::CommanderCastFromCommandZoneCount { commander, .. } => {
             *commander == Some(CastManaObjectScope::SelfObject)
         }
     }
@@ -532,7 +614,7 @@ fn freeze_entry_counter_expression(
         | QuantityExpr::Multiply { inner, .. } => {
             freeze_entry_counter_expression(inner, state, ability, freeze_reference);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for expr in exprs {
                 freeze_entry_counter_expression(expr, state, ability, freeze_reference);
             }
@@ -548,6 +630,34 @@ fn freeze_entry_counter_expression(
             freeze_entry_counter_expression(right, state, ability, freeze_reference);
         }
     }
+}
+
+/// CR 608.2h + CR 614.1c: does an entry-counter count that this rider fixes on
+/// installation (see [`freeze_entry_counter_quantities`]) satisfy `reads`? The
+/// instruction before the rider must then publish what that count reads, since
+/// the count is determined while the rider's installing ability resolves.
+pub(super) fn installed_entry_counter_counts_read(
+    replacement: &ReplacementDefinition,
+    reads: &mut dyn FnMut(&QuantityExpr) -> bool,
+) -> bool {
+    if replacement.event != ReplacementEvent::ChangeZone
+        || replacement.destination_zone != Some(Zone::Battlefield)
+    {
+        return false;
+    }
+    let mut current = replacement.execute.as_deref();
+    while let Some(execute) = current {
+        if !EventModifiers::is_event_modifier_effect(&execute.effect) {
+            break;
+        }
+        if let Effect::PutCounter { count, .. } = execute.effect.as_ref() {
+            if reads(count) {
+                return true;
+            }
+        }
+        current = execute.sub_ability.as_deref();
+    }
+    false
 }
 
 /// CR 611.2d + CR 608.2h: a resolving ability determines the variable in its
@@ -608,6 +718,16 @@ fn replacement_targets(
                 .collect();
         }
         return ability.targets.clone();
+    }
+
+    // CR 109.4 + CR 608.2h: "that player or that planeswalker's controller"
+    // (Flames of the Blood Hand) names a PLAYER — the targeted player, or the
+    // targeted permanent's controller — so the rider floats scoped to them.
+    if matches!(target, TargetFilter::ParentTargetController) {
+        return crate::game::ability_utils::parent_target_controller(ability, state)
+            .map(TargetRef::Player)
+            .into_iter()
+            .collect();
     }
 
     // CR 201.5 + CR 400.7: SelfRef names the ability's source as the object
@@ -709,6 +829,12 @@ pub fn resolve(
         let Some(mut replacement) = bind_replacement_to_trigger_source(replacement, state) else {
             return Ok(());
         };
+        if !freeze_parent_damage_source(&mut replacement, state, ability) {
+            return Ok(());
+        }
+        if !freeze_chosen_mana_color(&mut replacement, state, ability) {
+            return Ok(());
+        }
         freeze_entry_counter_quantities(&mut replacement, state, ability);
         // CR 113.7a + CR 608.2h: a floating rider may still refer to its source
         // ("this enchantment"); a battlefield source anchors host-relative gates
@@ -805,6 +931,11 @@ pub fn resolve(
                 }
                 TargetRef::Player(player) => {
                     let mut replacement = replacement_with_ability_expiry(replacement, ability)?;
+                    // CR 608.2h: latch the named player into an install-bound
+                    // player scope ("that player … would gain life this turn").
+                    if replacement.valid_player == Some(ReplacementPlayerScope::InstallTarget) {
+                        replacement.valid_player = Some(ReplacementPlayerScope::Specific(player));
+                    }
                     if matches!(
                         replacement.event,
                         crate::types::replacements::ReplacementEvent::DamageDone

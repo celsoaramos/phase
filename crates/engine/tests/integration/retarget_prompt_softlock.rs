@@ -607,6 +607,7 @@ fn hallow_targets_axe_via_bolt_bend(
             target: TargetFilter::StackSpell,
             scope: RetargetScope::Single,
             forced_to: None,
+            new_target: None,
         },
         vec![TargetRef::Object(hallow_id)],
         ObjectId(9000),
@@ -867,6 +868,7 @@ fn hallow_targets_axe_with_shock_also_on_stack_via_bolt_bend() -> (GameRunner, O
             target: TargetFilter::StackSpell,
             scope: RetargetScope::Single,
             forced_to: None,
+            new_target: None,
         },
         vec![TargetRef::Object(hallow_id)],
         ObjectId(9000),
@@ -1042,6 +1044,7 @@ fn ai_retarget_candidates_are_accepted_by_the_reducer() {
         }],
         slot_pools: vec![slot_pool.clone()],
         legal_new_targets: slot_pool,
+        new_target: None,
     };
 
     let candidates = retarget_candidates(runner.state());
@@ -1201,6 +1204,7 @@ fn all_scope_retarget_candidates_cover_every_slot() {
         ],
         slot_pools: vec![slot_pool.clone(), slot_pool.clone()],
         legal_new_targets: slot_pool,
+        new_target: None,
     };
 
     let candidates = retarget_candidates(runner.state());
@@ -1433,6 +1437,7 @@ fn multi_role_mana_single_retarget_candidates_are_slot_legal() {
         ],
         slot_pools,
         legal_new_targets: legal_new_targets.clone(),
+        new_target: None,
     };
 
     let candidates = retarget_candidates(runner.state());
@@ -1515,6 +1520,7 @@ fn all_scope_unchanged_anchor_is_proposed_and_accepted_when_current_targets_are_
         slots: vec![],
         slot_pools: vec![],
         legal_new_targets: vec![TargetRef::Player(P0), TargetRef::Player(P1)],
+        new_target: None,
     };
 
     let candidates = retarget_candidates(runner.state());
@@ -1635,6 +1641,7 @@ fn n16_outer_empty_slot_pools_rederives_real_pools_not_the_union() {
             ],
         ],
         legal_new_targets: vec![TargetRef::Player(P0), TargetRef::Player(P1)],
+        new_target: None,
     };
 
     // Strip `slots`/`slot_pools` from the wire shape (`#[serde(tag = "type",
@@ -1730,6 +1737,7 @@ fn n16_outer_empty_slot_pools_rederives_real_pools_not_the_union() {
         slots: addresses,
         slot_pools: vec![vec![], vec![]],
         legal_new_targets: vec![TargetRef::Player(P0), TargetRef::Player(P1)],
+        new_target: None,
     };
     for candidate in [TargetRef::Player(P0), TargetRef::Player(P1)] {
         let mut probe = GameRunner::from_state(runner.state().clone());
@@ -1813,6 +1821,7 @@ fn compat_single_payload_on_b10_board_discharges_via_apply_retarget() {
         slots: vec![],
         slot_pools: vec![],
         legal_new_targets: legal_new_targets.clone(),
+        new_target: None,
     };
 
     // Discriminating (generator side, `ai_support::candidates::retarget_actions`):
@@ -1917,6 +1926,7 @@ fn med1_all_scope_mismatched_pool_length_is_rejected_outright() {
         slots: vec![],
         slot_pools: vec![],
         legal_new_targets: vec![TargetRef::Player(P0), TargetRef::Player(P1)],
+        new_target: None,
     };
 
     // Reach guard: the generator must not propose from a mismatched-length

@@ -43,6 +43,13 @@ fn resolve_sacrifice_scope(
             .map(|p| p.id)
             .filter(|&id| id != ability.controller)
             .collect(),
+        // CR 102.4: you and your teammates.
+        Some(ControllerRef::YourTeam) => state
+            .players
+            .iter()
+            .map(|p| p.id)
+            .filter(|&id| crate::game::players::is_on_team_of(state, ability.controller, id))
+            .collect(),
         // CR 109.4: TargetOpponent reads identically to TargetPlayer.
         Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent) => ability
             .targets

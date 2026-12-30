@@ -3,6 +3,7 @@ use crate::types::game_state::RandomDraw;
 use rand::Rng;
 
 use crate::game::game_object::{AttachTarget, GameObject};
+
 #[cfg(test)]
 use crate::game::zones;
 use crate::types::ability::{
@@ -86,6 +87,9 @@ fn entry_host_source(ability: &ResolvedAbility) -> Option<EntryHostSource> {
             Effect::ChangeZone {
                 destination: Zone::Battlefield,
                 ..
+            } | Effect::ChangeZoneAll {
+                destination: Zone::Battlefield,
+                ..
             }
         )
     {
@@ -108,8 +112,11 @@ fn entry_host_source(ability: &ResolvedAbility) -> Option<EntryHostSource> {
     }
     // CR 115.10a: a node that announces its own targets announces the cards it
     // returns. A search put-step's `Any` is the found card, not a declaration.
-    let announces_attachments =
-        crate::game::ability_utils::node_has_stack_target_declaration_matching(
+    // CR 608.2c: a mass return names its cards by its own population ("the
+    // other cards exiled this way", Flickerform), so its parent anaphor can
+    // only be the host.
+    let announces_attachments = matches!(ability.effect, Effect::ChangeZoneAll { .. })
+        || crate::game::ability_utils::node_has_stack_target_declaration_matching(
             ability,
             &|filter| !matches!(filter, TargetFilter::Any),
         );
@@ -418,8 +425,13 @@ pub(crate) fn resolve_search_continuation_attach_host(
 
 /// CR 701.24a: Shuffle a player's library using the game's seeded RNG.
 /// Reusable helper for auto-shuffle after zone moves to Library.
-pub fn shuffle_library(state: &mut GameState, player: PlayerId, events: &mut Vec<GameEvent>) {
-    crate::game::library::resolve_and_apply_library_shuffle(state, player, events)
+pub fn shuffle_library(
+    state: &mut GameState,
+    player: PlayerId,
+    source_id: Option<ObjectId>,
+    events: &mut Vec<GameEvent>,
+) {
+    crate::game::library::resolve_and_apply_library_shuffle(state, player, source_id, events)
         .expect("library auto-shuffle player must exist");
 }
 
@@ -482,7 +494,16 @@ pub(crate) fn change_zone_all_origin_zones_for_reader(
     target: &TargetFilter,
     reader: Option<&ResolvedAbility>,
 ) -> Vec<Zone> {
-    let extracted = target.extract_zones();
+    let mut extracted = target.extract_zones();
+    // CR 110.1 + CR 701.24c: the compound owner-shuffle population (The Great
+    // Aurora, Sway of the Stars; Lich's Mirror for the controller alone) names
+    // private zones by `InZone` and "all permanents they own" by type alone;
+    // permanents exist only on the battlefield, so it joins the zones the
+    // private operands name.
+    if target.owner_shuffle_population_player().is_some() && !extracted.contains(&Zone::Battlefield)
+    {
+        extracted.push(Zone::Battlefield);
+    }
     if !extracted.is_empty() {
         extracted
     } else if let Some(origin) = origin {
@@ -661,27 +682,44 @@ pub(crate) fn resolve_enters_under_player(
     }
 }
 
-/// CR 609.3 + CR 402.3: a mandatory, rider-free hand pick takes what exists.
+/// CR 609.3 + CR 402.3: a mandatory, rider-free hand or graveyard pick takes
+/// what exists.
 ///
 /// The printed hand class ("target opponent exiles two cards from their hand")
 /// lets its owner choose from however many cards the hand holds; a one-card
 /// hand still exiles that card (Aim for the Head, Vessel of Malignity, Witness
-/// the End rulings). This predicate is scoped to that mandatory, rider-free
-/// hand-origin exile only. A graveyard origin, an optional pick, an
-/// `optional_for` fan-out, and a rider that reads the pick's own outcome are
-/// outside this change's scope and keep their prior behavior unchanged; saying
-/// nothing about whether that behavior is right. (Egon, God of Death's counted
-/// graveyard exile is a resolution cost, CR 118.12 + CR 118.3, not evidence
-/// about ordinary graveyard-zone moves.)
+/// the End rulings). A counted graveyard exile with no rider is the same
+/// instruction over a public zone: "exile a card from your graveyard for each
+/// 1 damage prevented this way" over a short graveyard exiles every card there
+/// (Immortal Coil). An optional pick, an `optional_for` fan-out, and a rider
+/// that reads the pick's own outcome keep their prior behavior: Egon, God of
+/// Death's "exile two cards from your graveyard. If you can't, …" is a
+/// resolution cost (CR 118.12 + CR 118.3) whose "if you can't" rider reads the
+/// outcome, so it is not this class.
+///
+/// A player's resolution-time pick of permanents they control is the same
+/// instruction over the battlefield: "defending player exiles two permanents
+/// they control" with one permanent exiles that one (Bane of Bala Ged).
 fn hand_pick_takes_what_exists(ability: &ResolvedAbility) -> bool {
+    let picked_at_resolution =
+        matches!(ability.target_choice_timing, TargetChoiceTiming::Resolution);
     if !matches!(
         &ability.effect,
         Effect::ChangeZone {
-            origin: Some(Zone::Hand),
+            origin: Some(Zone::Hand | Zone::Graveyard),
             destination: Zone::Exile,
             ..
         }
-    ) || ability.optional
+    ) && !(picked_at_resolution
+        && matches!(
+            &ability.effect,
+            Effect::ChangeZone {
+                origin: None | Some(Zone::Battlefield),
+                destination: Zone::Exile,
+                ..
+            }
+        ))
+        || ability.optional
         || ability.optional_for.is_some()
     {
         return false;
@@ -714,6 +752,7 @@ fn resolution_choice_cardinality(
     ability: &ResolvedAbility,
     eligible_count: usize,
     up_to: bool,
+    from_public_tracked_set: bool,
 ) -> (usize, usize, bool) {
     // CR 609.3: a mandatory, rider-free hand pick resolves its count against
     // the hand's own population, so a short hand takes what exists instead of
@@ -739,7 +778,13 @@ fn resolution_choice_cardinality(
     let Some(spec) = ability.multi_target.as_ref() else {
         // CR 608.2d: the singular return from a settled instruction result
         // requires choosing one card when a legal card is available.
-        let min_count = usize::from(ability.reads_return_result.is_some() && !up_to);
+        // CR 400.2 + CR 608.2c: so does a singular pick from the cards an
+        // earlier instruction put into a public zone ("put a land card from
+        // among the milled cards into your hand" — Patient Naturalist, Free
+        // the Fae): every player sees that set, so a qualifying card is taken
+        // whenever one is there.
+        let settled = ability.reads_return_result.is_some() || from_public_tracked_set;
+        let min_count = usize::from(settled && !up_to);
         return (1, min_count, up_to);
     };
 
@@ -1255,6 +1300,39 @@ pub(crate) fn until_event_already_occurred(
         })
 }
 
+/// The host of an "until <object> leaves the battlefield" duration, as the
+/// zone change is carried out.
+enum UntilObjectHost {
+    /// The instruction's duration names no other object.
+    NotHosted,
+    /// The duration bound to the object it names.
+    Bound(Box<ResolvedAbility>),
+    /// CR 610.3a: the named object is no longer on the battlefield.
+    Gone,
+}
+
+/// CR 610.3 + CR 610.3a: bind `Duration::UntilObjectLeavesPlay`'s host to the
+/// battlefield object it names (a declared target of the resolving ability), so
+/// the exile link the delivery records returns the moved object when THAT
+/// object leaves.
+fn until_object_leaves_host(state: &GameState, ability: &ResolvedAbility) -> UntilObjectHost {
+    let Some(Duration::UntilObjectLeavesPlay { object, host: None }) = &ability.duration else {
+        return UntilObjectHost::NotHosted;
+    };
+    let Some(host) = crate::game::targeting::resolved_object_ids_for_filter(state, ability, object)
+        .into_iter()
+        .find(|id| state.battlefield.contains(id))
+    else {
+        return UntilObjectHost::Gone;
+    };
+    let mut bound = Box::new(ability.clone());
+    bound.duration = Some(Duration::UntilObjectLeavesPlay {
+        object: object.clone(),
+        host: Some(host),
+    });
+    UntilObjectHost::Bound(bound)
+}
+
 /// CR 400.7 + CR 603.2: the zone a move expects its object to be in — the
 /// effect's origin, or for an event referent the zone the trigger event put it
 /// in.
@@ -1478,9 +1556,10 @@ fn untargeted_zone_pool(
 /// CR 118.12 + CR 118.3 + CR 608.2d: an optional move whose objects the player
 /// picks at resolution from a zone ("Then you may exile an artifact or creature
 /// card from your hand", Nexus of Becoming) is an impossible option when the
-/// pick must take at least one object and the zone holds none that is eligible.
-/// Reads the pool `resolve` chooses from, and the pick's required minimum
-/// whatever the zone holds ("exile two cards" needs two). Bound and referent
+/// pick must take at least one object and the zone holds fewer eligible objects
+/// than that minimum. Reads the pool `resolve` chooses from, and the pick's
+/// required minimum whatever the zone holds ("exile two cards" needs two, so a
+/// zone with one eligible card can't supply it). Bound and referent
 /// subjects keep their own arms, an up-to or zero-count pick is always
 /// possible, and an `optional_for` fan-out is decided
 /// per accepting player (CR 101.4).
@@ -1559,8 +1638,10 @@ pub(crate) fn optional_zone_pick_is_infeasible(
         filter_controller,
         false,
     );
-    pool.eligible.is_empty()
-        && resolution_pick_required_min(state, ability).is_some_and(|min| min > 0)
+    // CR 608.2d: an optional exact pick that needs more objects than the pool
+    // holds can't be performed in full, so it can't be chosen ("put two cards
+    // ... into their owners' graveyards" with one exiled card is impossible).
+    resolution_pick_required_min(state, ability).is_some_and(|min| pool.eligible.len() < min)
 }
 
 /// CR 400.7 + CR 608.2c: the bound members a referent move ("exile it",
@@ -1852,16 +1933,18 @@ pub(super) fn resolve_with_arrivals(
             // CR 122.1 + CR 614.1c: Resolve `QuantityExpr` counts to concrete
             // u32 values up front so the zone-move pipeline carries fully-
             // resolved counts (matches the Token resolver pattern at
-            // `effects/token.rs:400`).
-            let resolved_counters: Vec<(CounterType, u32)> = enter_with_counters
-                .iter()
-                .map(|(ct, qty)| {
-                    let n =
-                        crate::game::quantity::resolve_quantity_with_targets(state, qty, ability)
-                            .max(0) as u32;
-                    (ct.clone(), n)
-                })
-                .collect();
+            // `effects/token.rs:400`); a count that reads the moved object is
+            // resolved per member instead (`split_entry_counter_counts`).
+            let (mut resolved_counters, conditional_enter_with_counters) =
+                split_entry_counter_counts(
+                    state,
+                    ability,
+                    enter_with_counters,
+                    conditional_enter_with_counters,
+                );
+            if *destination == Zone::Battlefield {
+                resolved_counters.extend(gated_entry_counter_rider(state, ability));
+            }
             // CR 110.2a: Resolve the controller-override `ControllerRef` to a
             // concrete `PlayerId` exactly once at resolver entry, then carry
             // the resolved `Option<PlayerId>` through the iteration ctx and
@@ -1883,7 +1966,7 @@ pub(super) fn resolve_with_arrivals(
                 *enters_attacking,
                 *up_to,
                 resolved_counters,
-                conditional_enter_with_counters.clone(),
+                conditional_enter_with_counters,
                 face_down_profile.clone(),
                 enters_modified_if.clone(),
                 *library_shuffle,
@@ -1937,6 +2020,28 @@ pub(super) fn resolve_with_arrivals(
             return Ok(completed_result(0));
         }
     }
+
+    // CR 610.3 + CR 610.3a: an "until <object> leaves the battlefield" host is
+    // bound to the object it names before anything moves. When that object is
+    // already gone (an illegal target, or off the battlefield), the specified
+    // event has occurred and the object doesn't move.
+    let host_bound_ability;
+    let ability = match until_object_leaves_host(state, ability) {
+        UntilObjectHost::NotHosted => ability,
+        UntilObjectHost::Bound(bound) => {
+            host_bound_ability = bound;
+            &*host_bound_ability
+        }
+        UntilObjectHost::Gone => {
+            state.last_effect_count = Some(0);
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::from(&ability.effect),
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(completed_result(0));
+        }
+    };
 
     // CR 610.3a / CR 610.3b: If the specified event occurred after this ability
     // was put onto the stack (activated) or triggered (triggered) but before its
@@ -2026,8 +2131,12 @@ pub(super) fn resolve_with_arrivals(
     // before `resolved_targets`, whose unresolved-`ParentTarget` fallback would
     // otherwise bind the ability's own source — an empty-library Tainted Pact
     // would put itself into its controller's hand.
-    if matches!(target_filter, TargetFilter::ParentTarget)
-        && ability.parent_target_missing_reason.is_some()
+    // A bare `Any` move reads its parent's pick the same way ("return a creature
+    // card put into a graveyard this way" after the choose that picked it).
+    if matches!(
+        target_filter,
+        TargetFilter::ParentTarget | TargetFilter::Any
+    ) && ability.parent_target_missing_reason.is_some()
     {
         state.last_effect_count = Some(0);
         events.push(GameEvent::EffectResolved {
@@ -2270,8 +2379,17 @@ pub(super) fn resolve_with_arrivals(
         // the source zone supplies zero eligible cards.
         publish_finalized_owner_library_subjects(state, ability, &[]);
 
-        let (choice_count, min_count, choice_up_to) =
-            resolution_choice_cardinality(state, ability, eligible.len(), up_to);
+        let from_public_tracked_set = matches!(
+            target_filter,
+            TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+        ) && scan_zone.is_public();
+        let (choice_count, min_count, choice_up_to) = resolution_choice_cardinality(
+            state,
+            ability,
+            eligible.len(),
+            up_to,
+            from_public_tracked_set,
+        );
 
         // CR 115.6 + CR 107.3: an exact-X zone choice with X = 0 affects no
         // cards and must complete without surfacing a one-card choice (Shigeki,
@@ -2298,6 +2416,28 @@ pub(super) fn resolve_with_arrivals(
                 subject: None,
             });
             return Ok(completed_result(0));
+        }
+
+        // CR 608.2d: several cards "at random" ("return two creature cards at
+        // random from your graveyard" — Moldgraf Monstrosity) are selected by
+        // the game as the effect is applied, each equally likely; they then
+        // move together as the instruction's objects.
+        if matches!(ability.target_selection_mode, TargetSelectionMode::Random)
+            && !choice_up_to
+            && choice_count > 1
+        {
+            let mut pool = eligible.clone();
+            let mut picked = Vec::with_capacity(choice_count);
+            while picked.len() < choice_count && !pool.is_empty() {
+                let index = state
+                    .rng
+                    .draw(RandomDraw::Outcome)
+                    .random_range(0..pool.len());
+                picked.push(pool.swap_remove(index));
+            }
+            let mut chosen = ability.clone();
+            chosen.targets = picked.into_iter().map(TargetRef::Object).collect();
+            return resolve_with_arrivals(state, &chosen, events, arrivals, parked_group);
         }
 
         if matches!(ability.target_selection_mode, TargetSelectionMode::Random)
@@ -2507,8 +2647,36 @@ pub(super) fn resolve_with_arrivals(
             .iter()
             .any(|zone| !zone.is_public())
             .then_some(scan_zones.clone());
+        // CR 608.2c: a later slot of a list instruction ("exile it and up to
+        // one creature …") or a repeat of an earlier instruction for another
+        // subject ("target opponent does the same") adds its chosen members to
+        // the set the earlier instruction published; any other prompt starts
+        // its own.
+        state.list_slot_choice_joins_chain_set = matches!(
+            ability.instruction_join,
+            Some(
+                crate::types::ability::InstructionJoin::ListSlot
+                    | crate::types::ability::InstructionJoin::Repeat
+            )
+        ) && state.chain_tracked_set_id.is_some();
+        // CR 608.2d + CR 107.3: an aggregate budget on the selection ("any
+        // number of cards with total mana value X or less") binds the choice
+        // offered here; X is fixed now, as the choice is made.
+        state.zone_choice_selection_constraints =
+            resolved_selection_budget(state, ability, &ability.target_constraints).into();
+        // CR 608.2d: the player the instruction names ("defending player
+        // exiles two permanents they control") makes the choice while the
+        // effect is applied; with no named player it is the controller of the
+        // filter's zone, as before.
+        let chooser = match &ability.effect {
+            Effect::ChangeZone {
+                actor: crate::types::ability::LibraryInstructionActor::Player { .. },
+                ..
+            } => performer,
+            _ => filter_controller,
+        };
         state.waiting_for = WaitingFor::EffectZoneChoice {
-            player: filter_controller,
+            player: chooser,
             cards: eligible,
             count: choice_count,
             min_count,
@@ -3279,6 +3447,112 @@ pub(crate) fn enter_with_counters_for_object(
     enter_with_counters_for_entry(state, ability, obj_id, entry, base, conditional)
 }
 
+/// CR 614.1c + CR 614.12: the counters one kept Dig card enters the
+/// battlefield with: the keep's unconditional counters plus each conditional
+/// entry whose filter matches the card as it would exist on the battlefield
+/// ("If that card has mana value 3 or less, it enters with three additional
+/// +1/+1 counters on it" — Turntimber Symbiosis).
+pub(crate) fn dig_keep_entry_counters(
+    state: &GameState,
+    source_id: ObjectId,
+    controller: PlayerId,
+    obj_id: ObjectId,
+    base: &[(CounterType, u32)],
+    conditional: &[(TargetFilter, CounterType, u32)],
+) -> Vec<(CounterType, u32)> {
+    let mut counters = base.to_vec();
+    if conditional.is_empty() {
+        return counters;
+    }
+    let ctx =
+        crate::game::filter::FilterContext::from_source_with_controller(source_id, controller);
+    let projection = entry_gate_projection(
+        state,
+        obj_id,
+        EntryGateContext {
+            destination: Zone::Battlefield,
+            controller_override: None,
+            enter_transformed: false,
+        },
+    );
+    for (filter, counter_type, n) in conditional {
+        if entry_gate_matches(state, obj_id, projection.as_ref(), filter, &ctx) {
+            counters.push((counter_type.clone(), *n));
+        }
+    }
+    counters
+}
+
+/// CR 122.1 + CR 608.2c: resolve an instruction's unconditional entry-counter
+/// counts once, at resolver entry, except a count that reads the moved object
+/// itself ("exile a card from your hand with a number of time counters on it
+/// equal to its mana value"). That object is not known until the member is
+/// picked, so such a count joins the per-member list with an always-true gate
+/// and is resolved against each member as it moves
+/// ([`enter_with_counters_for_entry`] binds the member as the recipient).
+/// CR 614.1c + CR 614.12 + CR 608.2c: the state-gated entry-counter rider that
+/// follows a battlefield move ("If {G} was spent to cast this spell, that
+/// creature enters with an additional +1/+1 counter on it" — Vigor Mortis):
+/// the parent's `AddPendingETBCounters` sub-ability. Its gate reads the spell or
+/// the game, not the moved object, so it is decided here, as the move happens,
+/// and the counters join the move's own entry counters. The chain skips the
+/// rider afterwards (`is_gated_entry_counter_rider`).
+fn gated_entry_counter_rider(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<(CounterType, u32)> {
+    let sub = ability.sub_ability.as_deref()?;
+    let Effect::AddPendingETBCounters {
+        counter_type,
+        count,
+    } = &sub.effect
+    else {
+        return None;
+    };
+    if let Some(condition) = sub.condition.as_ref() {
+        if !super::evaluate_condition(condition, state, sub) {
+            return None;
+        }
+    }
+    let n = crate::game::quantity::resolve_quantity_with_targets(state, count, sub).max(0) as u32;
+    Some((counter_type.clone(), n))
+}
+
+/// CR 614.1c: true when `sub` is the entry-counter rider its battlefield-mover
+/// parent already applied as part of the move (see `gated_entry_counter_rider`).
+pub(crate) fn is_gated_entry_counter_rider(parent: &Effect, sub: &ResolvedAbility) -> bool {
+    matches!(
+        parent,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            ..
+        }
+    ) && matches!(sub.effect, Effect::AddPendingETBCounters { .. })
+}
+
+fn split_entry_counter_counts(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    enter_with_counters: &[(CounterType, QuantityExpr)],
+    conditional: &[(TargetFilter, CounterType, QuantityExpr)],
+) -> (
+    Vec<(CounterType, u32)>,
+    Vec<(TargetFilter, CounterType, QuantityExpr)>,
+) {
+    let mut per_member = conditional.to_vec();
+    let mut resolved = Vec::with_capacity(enter_with_counters.len());
+    for (counter_type, count) in enter_with_counters {
+        if crate::types::ability::quantity_expr_uses_recipient(count) {
+            per_member.push((TargetFilter::Any, counter_type.clone(), count.clone()));
+        } else {
+            let n = crate::game::quantity::resolve_quantity_with_targets(state, count, ability)
+                .max(0) as u32;
+            resolved.push((counter_type.clone(), n));
+        }
+    }
+    (resolved, per_member)
+}
+
 /// CR 614.12: the entry-counter merge with the entry descriptor supplied by the
 /// caller; `None` keeps the pre-move read. `ability` binds the gate filters and
 /// the counter quantities.
@@ -3298,8 +3572,11 @@ fn enter_with_counters_for_entry(
     let projection = entry.and_then(|entry| entry_gate_projection(state, obj_id, entry));
     for (filter, counter_type, count) in conditional {
         if entry_gate_matches(state, obj_id, projection.as_ref(), filter, &ctx) {
-            let n = crate::game::quantity::resolve_quantity_with_targets(state, count, ability)
-                .max(0) as u32;
+            // CR 608.2c: "its" in a per-member count names the entering member.
+            let n = crate::game::quantity::resolve_quantity_with_targets_and_recipient(
+                state, count, ability, obj_id,
+            )
+            .max(0) as u32;
             counters.push((counter_type.clone(), n));
         }
     }
@@ -4616,16 +4893,14 @@ pub(super) fn resolve_all_with_arrivals(
             // CR 122.1 + CR 122.1h: Resolve each `QuantityExpr` counter count
             // to a concrete u32 once, mirroring the single-object `ChangeZone`
             // arm. Every entering object receives these counters (e.g. a
-            // finality counter on Shilgengar's mass return).
-            let resolved_counters: Vec<(CounterType, u32)> = enter_with_counters
-                .iter()
-                .map(|(ct, qty)| {
-                    let n =
-                        crate::game::quantity::resolve_quantity_with_targets(state, qty, ability)
-                            .max(0) as u32;
-                    (ct.clone(), n)
-                })
-                .collect();
+            // finality counter on Shilgengar's mass return); a count that
+            // reads the moved object is resolved per member.
+            let (resolved_counters, conditional_enter_with_counters) = split_entry_counter_counts(
+                state,
+                ability,
+                enter_with_counters,
+                conditional_enter_with_counters,
+            );
             (
                 scan_zones,
                 *destination,
@@ -4633,7 +4908,7 @@ pub(super) fn resolve_all_with_arrivals(
                 *enter_tapped,
                 *enters_attacking,
                 resolved_counters,
-                conditional_enter_with_counters.clone(),
+                conditional_enter_with_counters,
                 library_position.clone(),
                 *library_shuffle,
                 *random_order,
@@ -4978,6 +5253,27 @@ pub(super) fn resolve_all_with_arrivals(
         use rand::seq::SliceRandom;
         matching.shuffle(state.rng.draw(RandomDraw::Placement));
     }
+    // CR 303.4f + CR 608.2c: "return <cards> to the battlefield attached to
+    // that creature" names the host every returned Aura enters attached to.
+    // CR 303.4i: a named host that binds nothing is undefined, so each Aura
+    // remains in its current zone; CR 301.5e: an Equipment still enters.
+    let entry_host = entry_host_source(ability)
+        .map(|_| resolve_forward_result_search_attach_host(state, ability));
+    if matches!(
+        entry_host,
+        Some(crate::types::proposed_event::TokenHostRequest::Unbound)
+    ) {
+        matching.retain(|id| {
+            !state.objects.get(id).is_some_and(|object| {
+                object
+                    .card_types
+                    .subtypes
+                    .iter()
+                    .any(|subtype| subtype == "Aura")
+            })
+        });
+    }
+    let enter_attached_to = entry_host.and_then(|request| request.bound());
     // CR 603.6a + CR 614.12: resolve every member's entry replacement against
     // the same pre-event board before the first member moves. The concrete
     // records are then reused by staged delivery, sequential delivery, and all
@@ -5038,7 +5334,7 @@ pub(super) fn resolve_all_with_arrivals(
             face_down_profile: face_down_profile.clone(),
             library_placement: member_library_placement.clone(),
             library_shuffle,
-            enter_attached_to: None,
+            enter_attached_to,
             with_entry_effect: with_entry_effect.clone(),
             host_restriction: host_restriction.clone(),
         };
@@ -5164,7 +5460,7 @@ pub(super) fn resolve_all_with_arrivals(
                 track_exiled_by_source,
                 member_library_placement.clone(),
                 library_shuffle,
-                None,
+                enter_attached_to,
                 // CR 610.3: the return duration remains relative to the resolving
                 // controller, independently of the subject performing the exile.
                 Some(ability.controller),
@@ -5260,7 +5556,7 @@ pub(super) fn resolve_all_with_arrivals(
                         host_restriction: host_restriction.clone(),
                         library_placement: member_library_placement.clone(),
                         library_shuffle,
-                        enter_attached_to: None,
+                        enter_attached_to,
                         effect_kind: EffectKind::from(&ability.effect),
                     },
                     stack_depth_before_zone_move,
@@ -5326,7 +5622,7 @@ pub(super) fn resolve_all_with_arrivals(
                         host_restriction: host_restriction.clone(),
                         library_placement: member_library_placement.clone(),
                         library_shuffle,
-                        enter_attached_to: None,
+                        enter_attached_to,
                         effect_kind: EffectKind::from(&ability.effect),
                     },
                 );
@@ -5436,6 +5732,41 @@ fn owner_scoped_nonbattlefield_mass_filter(
         },
         other => other,
     }
+}
+
+/// CR 608.2d + CR 107.3: the aggregate budgets of a resolution-time selection
+/// with every cap fixed to its value now, as the choice is offered. Only
+/// `Total` bounds a chosen set of cards; the other group restrictions are
+/// target-announcement rules (CR 115.1) and never reach this prompt.
+fn resolved_selection_budget(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    constraints: &[crate::types::game_state::TargetSelectionConstraint],
+) -> Vec<crate::types::game_state::TargetSelectionConstraint> {
+    use crate::types::game_state::TargetSelectionConstraint;
+    constraints
+        .iter()
+        .filter_map(|constraint| match constraint {
+            TargetSelectionConstraint::Total {
+                property,
+                comparator,
+                value,
+            } => Some(TargetSelectionConstraint::Total {
+                property: *property,
+                comparator: *comparator,
+                value: QuantityExpr::Fixed {
+                    value: crate::game::quantity::resolve_quantity_with_targets(
+                        state, value, ability,
+                    ),
+                },
+            }),
+            TargetSelectionConstraint::DifferentTargetPlayers
+            | TargetSelectionConstraint::ObjectControllers { .. }
+            | TargetSelectionConstraint::SameZoneOwner { .. }
+            | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::SharesQualities { .. } => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -6017,19 +6348,18 @@ mod tests {
     }
 
     /// CR 609.3 + CR 402.3: the clamp predicate is scoped to the mandatory,
-    /// rider-free hand-origin exile. A graveyard origin and the optional and
-    /// outcome-reading rider shapes are outside this change's scope, so each
-    /// row asserts only that [`hand_pick_takes_what_exists`] is false for it,
-    /// not what those shapes should do.
+    /// rider-free hand- or graveyard-origin exile. The optional and
+    /// outcome-reading rider shapes are outside it, so each such row asserts
+    /// only that [`hand_pick_takes_what_exists`] is false for it.
     #[test]
-    fn hand_pick_clamp_predicate_declines_graveyard_optional_and_rider_shapes() {
+    fn hand_pick_clamp_predicate_declines_optional_and_rider_shapes() {
         assert!(
             hand_pick_takes_what_exists(&counted_zone_exile_ability(Zone::Hand, false)),
             "the mandatory hand pick is the clamp's subject"
         );
         assert!(
-            !hand_pick_takes_what_exists(&counted_zone_exile_ability(Zone::Graveyard, false)),
-            "a graveyard origin is outside the hand class"
+            hand_pick_takes_what_exists(&counted_zone_exile_ability(Zone::Graveyard, false)),
+            "a mandatory graveyard pick takes what exists too"
         );
         assert!(
             !hand_pick_takes_what_exists(&counted_zone_exile_ability(Zone::Hand, true)),
@@ -6046,10 +6376,17 @@ mod tests {
                 arrival_controller: None,
             }),
         });
-        ridered.sub_ability = Some(Box::new(rider));
+        ridered.sub_ability = Some(Box::new(rider.clone()));
         assert!(
             !hand_pick_takes_what_exists(&ridered),
             "a rider that reads the pick's outcome keeps its own gate"
+        );
+        // Egon, God of Death: the graveyard pick with an "if you can't" rider.
+        let mut egon = counted_zone_exile_ability(Zone::Graveyard, false);
+        egon.sub_ability = Some(Box::new(rider));
+        assert!(
+            !hand_pick_takes_what_exists(&egon),
+            "a graveyard pick whose rider reads the outcome keeps its own gate"
         );
     }
 
@@ -10718,7 +11055,8 @@ mod tests {
         let obj = &state.objects[&moved];
         assert_eq!(obj.zone, Zone::Battlefield);
         assert_eq!(
-            obj.entered_via_ability_source,
+            obj.entered_via_ability_source
+                .map(|source| source.object_id),
             Some(source_id),
             "an ability-effect-driven entry must record the placing ability's source",
         );
@@ -18841,7 +19179,7 @@ mod tests {
 
     /// CR 118.12 + CR 118.3 + CR 608.2d: an optional resolution-time zone pick
     /// that must take at least one object is impossible exactly when its pool
-    /// holds nothing eligible, and for a single pick that verdict is the
+    /// holds fewer eligible objects than that minimum, and for a single pick that verdict is the
     /// resolver's own empty-pool failure. Every other shape keeps its owner.
     ///
     /// Real cards: no printed optional resolution-time pick has the shapes of
@@ -18999,6 +19337,32 @@ mod tests {
                 &aegis_exile_pick(QuantityExpr::Fixed { value: 2 })
             ),
             "(j) two cards can't come from an empty graveyard"
+        );
+        // (j2) Exact N with a pool of N - 1: one graveyard card can't supply
+        // "exile two cards" either, while two can.
+        let mut one = GameState::new_two_player(42);
+        create_object(
+            &mut one,
+            CardId(7),
+            PlayerId(0),
+            "Card A".to_string(),
+            Zone::Graveyard,
+        );
+        let two_pick = aegis_exile_pick(QuantityExpr::Fixed { value: 2 });
+        assert!(
+            optional_zone_pick_is_infeasible(&one, &two_pick),
+            "(j2) one card can't satisfy an exact pick of two"
+        );
+        create_object(
+            &mut one,
+            CardId(8),
+            PlayerId(0),
+            "Card B".to_string(),
+            Zone::Graveyard,
+        );
+        assert!(
+            !optional_zone_pick_is_infeasible(&one, &two_pick),
+            "(j2) two cards satisfy an exact pick of two"
         );
         // (k) X = 0 takes nothing: the resolved minimum, not the presence of an
         // exact count, decides.

@@ -857,6 +857,7 @@ fn source_effect(profile: Profile) -> Effect {
                     pool: ResolutionCastPool::CurrentResolution,
                     max_casts: Some(2),
                     max_total_mv: None,
+                    max_per_owner: None,
                 },
             },
             None,
@@ -2667,6 +2668,7 @@ mod tests {
             graveyard_replacement: None,
             enters_with_modifications: Default::default(),
             member_pool: Vec::new(),
+            per_owner: None,
         };
         let paid_graveyard = |hit_card| CastOfferKind::GraveyardPaidCast {
             hit_card,
@@ -2675,6 +2677,7 @@ mod tests {
             enters_with_modifications: Default::default(),
             cast_transformed: false,
             additional_cost: None,
+            cast_cost_modifier: None,
             cleanup: ResolutionCastCleanup {
                 source_id: ObjectId(900),
                 offer_id: Some(ResolutionCastOfferId(1)),

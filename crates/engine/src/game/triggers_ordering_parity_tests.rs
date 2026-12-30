@@ -1383,6 +1383,7 @@ fn self_departure(id: u64, co: &[u64]) -> Option<GameEvent> {
         record: Box::new(ZoneChangeRecord {
             co_departed: co.iter().map(|&x| ObjectId(x)).collect(),
             instruction_lead: None,
+            cause: None,
             ..ZoneChangeRecord::test_minimal(ObjectId(id), Some(Zone::Battlefield), Zone::Graveyard)
         }),
     })
@@ -1627,6 +1628,7 @@ fn n_d2_commander_intervening_if_is_fed_by_a_sibling_membership_write() {
         count: qfix(1),
         extra_keywords: vec![],
         additional_modifications: vec![],
+        attach_to: None,
     };
     let ev = shared_etb_event();
 

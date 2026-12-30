@@ -226,7 +226,7 @@ pub fn roll_to_visit_attractions(
         keyed_target_incarnations: Vec::new(),
         declared_player: None,
     }));
-    let proposal = roll_die::propose_roll(state, player, 1, 6, events);
+    let proposal = roll_die::propose_roll(state, player, 1, 6, None, events);
     if matches!(proposal, roll_die::RollProposal::Suspended) {
         // CR 616.1: the roller orders the competing replacements first; the parked frame finishes the roll
         // through `complete_roll_to_visit` once they are ordered.
@@ -293,6 +293,8 @@ pub(crate) fn complete_roll_to_visit(
             player_id: player,
             sides: 6,
             result: Some(roll),
+            // CR 706.2: the attraction roll carries no modifier.
+            natural: Some(roll),
             pre_entry_source: None,
         });
     }

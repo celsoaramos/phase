@@ -1,9 +1,9 @@
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::types::ability::{
-    ChooseFromZoneConstraint, DigRestOrder, DigRestRemainder, DigSecondKeep, DigSource, Effect,
-    EffectError, EffectKind, ParentTargetMissingReason, QuantityExpr, ResolvedAbility,
-    TargetFilter,
+    CardSelectionMode, ChooseFromZoneConstraint, DigRestOrder, DigRestRemainder, DigSecondKeep,
+    DigSource, Effect, EffectError, EffectKind, ParentTargetMissingReason, QuantityExpr,
+    ResolvedAbility, TargetFilter,
 };
 use crate::types::counter::CounterType;
 use crate::types::events::GameEvent;
@@ -79,7 +79,12 @@ pub fn resolve(
                 *source,
                 enter_with_counters.clone(),
                 second_keep.clone(),
-                constraint.clone(),
+                // CR 608.2h: a game-state budget is fixed as the keep is offered.
+                super::choose_from_zone::fix_choice_constraint_bound(
+                    state,
+                    ability,
+                    constraint.as_ref(),
+                ),
             )
         }
         _ => (
@@ -290,6 +295,49 @@ pub fn resolve(
     // form still goes through the choice path below. A pending second keep also
     // takes the choice path: the mass shortcut delivers one partition only, and
     // the prompt below clamps the unbounded first keep to a select-all.
+    // CR 608.2d + CR 701.20e: a random keep ("put a random creature card from
+    // among them onto the battlefield") is the game's pick, so nobody is
+    // prompted. The picked cards take the kept route and every other looked-at
+    // card the rest route: the same delivery as the mass form, over the picked
+    // set. The parser emits it only for a routed first keep.
+    let selection = match &ability.effect {
+        Effect::Dig { selection, .. } => *selection,
+        _ => CardSelectionMode::Chosen,
+    };
+    if selection.is_random() && second_keep.is_none() && rest_split_top.is_none() {
+        if let Some(dest) = kept_dest {
+            use rand::seq::IndexedRandom; // rand 0.9: `choose_multiple` on `[T]`.
+            let count = if raw_keep_num == u32::MAX as usize {
+                selectable_cards.len()
+            } else {
+                raw_keep_count
+            };
+            let picked: Vec<ObjectId> = selectable_cards
+                .choose_multiple(
+                    state
+                        .rng
+                        .draw(crate::types::game_state::RandomDraw::Outcome),
+                    count,
+                )
+                .copied()
+                .collect();
+            resolve_mass_put_all(
+                state,
+                ability,
+                &cards,
+                &picked,
+                dest,
+                rest_dest,
+                rest_remainder,
+                rest_order,
+                enter_tapped,
+                enters_attacking,
+                keep_counters,
+                events,
+            );
+            return Ok(());
+        }
+    }
     if raw_keep_num == u32::MAX as usize && !is_up_to && second_keep.is_none() {
         if let Some(dest) = kept_dest {
             resolve_mass_put_all(
@@ -353,6 +401,7 @@ pub fn resolve(
         }),
         prior_kept: vec![],
         constraint,
+        conditional_enter_with_counters: resolve_conditional_keep_counters(state, ability),
     };
 
     events.push(GameEvent::EffectResolved {
@@ -451,6 +500,7 @@ fn second_keep_prompt(
         enters_attacking: second.enters_attacking,
         enter_with_counters: resolve_entry_counters(state, ability, &second.enter_with_counters),
         prior_kept: Vec::new(),
+        gate: second.gate,
         library_owner,
     }
 }
@@ -501,6 +551,60 @@ pub(crate) fn looked_cards(state: &GameState, ability: &ResolvedAbility) -> Opti
         cards,
         publishes_revealed,
     })
+}
+
+/// CR 401.2 + CR 401.4 + CR 701.20e: place a prior look's whole pile split
+/// between the top and the bottom of its library. A pile of two or more cards
+/// parks the shared split prompt, whose completion ends the look and resumes
+/// the resolution; a smaller pile has one arrangement and is placed at once.
+fn place_prior_look_split(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    cards: &[ObjectId],
+    top_count: usize,
+    rest_order: DigRestOrder,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let completion = BatchCompletion::DigPriorLookRestComplete {
+        player: ability.controller,
+        source_id: ability.source_id,
+    };
+    if cards.len() >= 2 {
+        crate::game::engine_resolution_choices::split_rest_pile_or_park(
+            state,
+            ability.controller,
+            cards,
+            top_count,
+            rest_order,
+            Some(ability.source_id),
+            completion,
+            events,
+        );
+        return Ok(());
+    }
+    let (top, bottom) = cards.split_at(top_count.min(cards.len()));
+    match crate::game::engine_resolution_choices::route_rest_split_then(
+        state,
+        top,
+        bottom,
+        Some(ability.source_id),
+        None,
+        events,
+    ) {
+        crate::game::zone_pipeline::BatchMoveResult::Done => {}
+        crate::game::zone_pipeline::BatchMoveResult::NeedsChoice => {
+            crate::game::zone_pipeline::defer_completion_on_pause(state, completion);
+            return Ok(());
+        }
+    }
+    state.private_look_ids.clear();
+    state.private_look_player = None;
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::Dig,
+        source_id: ability.source_id,
+        subject: None,
+    });
+    Ok(())
 }
 
 /// CR 701.20e + CR 608.2c: Resolve a Dig whose card set comes from a
@@ -565,6 +669,13 @@ fn resolve_from_prior_look(
     // the gating action, e.g. the optional sacrifice). Route all looked-at
     // cards to rest_dest without any interactive prompt.
     if raw_keep_count == 0 {
+        // CR 401.2 + CR 401.4 + CR 701.20e: a top placement of the looked-at set
+        // ("put the last cards you looked at this way on top in any order" —
+        // Lim-Dûl's Vault) is the split route, where the player arranges a
+        // pile of two or more cards.
+        if let (Some(Zone::Library), Some(top_count)) = (rest_dest, rest_split_top) {
+            return place_prior_look_split(state, ability, &cards, top_count, rest_order, events);
+        }
         if let Some(dest) = rest_dest {
             // CR 701.20e + CR 608.2c: If the rest cards are being placed on the
             // bottom of the library in any order (PlayerChoice) and there are 2
@@ -704,6 +815,7 @@ fn resolve_from_prior_look(
         }),
         prior_kept: vec![],
         constraint,
+        conditional_enter_with_counters: resolve_conditional_keep_counters(state, ability),
     };
 
     events.push(GameEvent::EffectResolved {
@@ -742,6 +854,7 @@ fn resolve_mass_put_all(
     enter_with_counters: Vec<(CounterType, u32)>,
     events: &mut Vec<GameEvent>,
 ) {
+    let conditional_enter_with_counters = resolve_conditional_keep_counters(state, ability);
     let rest: Vec<_> = if rest_remainder.is_route() {
         cards
             .iter()
@@ -788,6 +901,7 @@ fn resolve_mass_put_all(
             EtbTapState::from_legacy_bool(enter_tapped),
             enters_attacking,
             enter_with_counters,
+            &conditional_enter_with_counters,
             events,
         ),
         crate::game::zone_pipeline::BatchMoveResult::NeedsChoice => {
@@ -801,6 +915,7 @@ fn resolve_mass_put_all(
                     enter_tapped: EtbTapState::from_legacy_bool(enter_tapped),
                     enters_attacking,
                     enter_with_counters,
+                    conditional_enter_with_counters,
                 },
             );
         }
@@ -821,6 +936,7 @@ pub(crate) fn move_mass_put_all_selected(
     enter_tapped: EtbTapState,
     enters_attacking: bool,
     enter_with_counters: Vec<(CounterType, u32)>,
+    conditional_enter_with_counters: &[(TargetFilter, CounterType, u32)],
     events: &mut Vec<GameEvent>,
 ) {
     let requests = selected
@@ -837,7 +953,14 @@ pub(crate) fn move_mass_put_all_selected(
             // CR 122.6 + CR 614.1c: entry counters ride the battlefield
             // entry only.
             if destination == Zone::Battlefield {
-                request.mods.enter_with_counters = enter_with_counters.clone();
+                request.mods.enter_with_counters = super::change_zone::dig_keep_entry_counters(
+                    state,
+                    source_id,
+                    player,
+                    object_id,
+                    &enter_with_counters,
+                    conditional_enter_with_counters,
+                );
             }
             request
         })
@@ -854,6 +977,29 @@ pub(crate) fn move_mass_put_all_selected(
         Some(completion),
         events,
     );
+}
+
+/// CR 614.1c + CR 614.12 + CR 122.1: the Dig's per-card conditional entry
+/// counters with their counts resolved as the Dig resolves (the filters are
+/// read later, per kept card, as it enters the battlefield).
+fn resolve_conditional_keep_counters(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Vec<(TargetFilter, CounterType, u32)> {
+    let Effect::Dig {
+        conditional_enter_with_counters,
+        ..
+    } = &ability.effect
+    else {
+        return Vec::new();
+    };
+    conditional_enter_with_counters
+        .iter()
+        .map(|(filter, counter_type, count)| {
+            let n = resolve_quantity_with_targets(state, count, ability).max(0) as u32;
+            (filter.clone(), counter_type.clone(), n)
+        })
+        .collect()
 }
 
 /// Shared fixture for the whole-set-constraint (total mana value budget) dig
@@ -875,7 +1021,7 @@ pub(crate) mod constrained_dig_fixture {
     pub(crate) fn budget_le_4() -> ChooseFromZoneConstraint {
         ChooseFromZoneConstraint::TotalManaValue {
             comparator: Comparator::LE,
-            value: 4,
+            value: Box::new(QuantityExpr::Fixed { value: 4 }),
         }
     }
 
@@ -996,6 +1142,8 @@ pub(crate) mod constrained_dig_fixture {
             enter_with_counters: vec![],
             second_keep: None,
             constraint,
+            selection: Default::default(),
+            conditional_enter_with_counters: Vec::new(),
         }
     }
 
@@ -1058,6 +1206,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -1118,6 +1268,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -1238,6 +1390,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![crate::types::ability::TargetRef::Player(PlayerId(1))],
             ObjectId(100),
@@ -1298,6 +1452,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -1358,6 +1514,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -1436,6 +1594,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let action = GameAction::SelectCards {
             cards: kept.clone(),
@@ -1526,6 +1685,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let mut events = Vec::new();
 
@@ -1595,6 +1755,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         state.park_ability_continuation(PendingContinuation::new(
             Box::new(ResolvedAbility::new(
@@ -1675,6 +1836,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         let mut events = Vec::new();
@@ -1747,6 +1909,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         let mut events = Vec::new();
@@ -1816,6 +1979,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         let mut events = Vec::new();
@@ -1894,6 +2058,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let mut gain_life = ResolvedAbility::new(
             Effect::GainLife {
@@ -1976,6 +2141,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let mut gain_life = ResolvedAbility::new(
             Effect::GainLife {
@@ -2051,6 +2217,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let mut gain_life = ResolvedAbility::new(
             Effect::GainLife {
@@ -2136,6 +2303,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -2219,6 +2388,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -2540,6 +2711,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(200),
@@ -2603,6 +2776,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(201),
@@ -2678,6 +2853,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let action = GameAction::SelectCards {
             cards: kept.clone(),
@@ -3344,6 +3520,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            gate: Default::default(),
         });
         resolve_dig(&mut state, source, effect);
 

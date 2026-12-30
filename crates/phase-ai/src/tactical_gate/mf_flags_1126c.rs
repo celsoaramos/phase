@@ -88,12 +88,26 @@ fn reads_charge_counters(spacecraft: &engine::game::game_object::GameObject) -> 
 
 /// A permanent of `player` that triggers on counters being put ("whenever one or
 /// more counters are put on …") would still get value from Station.
+///
+/// A trigger filtered to ANOTHER counter type (a Saga chapter reads lore
+/// counters, CR 714.2b) cannot see the charge counters Station puts, so it does
+/// not keep Station open (flag 126909be, 19/12/2026: Summon: Titan kept the gate
+/// open on Hearthhull, the Worldseed with 14 charge counters and STATION 8+).
 fn counter_trigger_in_play(state: &GameState, player: PlayerId) -> bool {
+    let charge = CounterType::Generic("charge".to_string());
     state.battlefield.iter().any(|id| {
         state.objects.get(id).is_some_and(|obj| {
             obj.controller == player
                 && obj.trigger_definitions.as_slice().iter().any(|entry| {
-                    serde_json::to_value(&entry.definition.mode)
+                    let def = &entry.definition;
+                    if def
+                        .counter_filter
+                        .as_ref()
+                        .is_some_and(|filter| filter.counter_type != charge)
+                    {
+                        return false;
+                    }
+                    serde_json::to_value(&def.mode)
                         .map_or(true, |mode| mode.to_string().contains("CounterAdded"))
                 })
         })

@@ -1752,6 +1752,7 @@ fn r5_1_probe_spell(scenario: &mut GameScenario, owner: PlayerId) -> ObjectId {
     let steal = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::GainControlAll {
+            recipient: TargetFilter::Controller,
             target: TargetFilter::Typed(TypedFilter::permanent().properties(vec![
                 FilterProp::NonToken,
                 FilterProp::Owned {
@@ -2123,6 +2124,7 @@ fn r7_2_conditional_return(scenario: &mut GameScenario, owner: PlayerId) -> Obje
     let def = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::GainControlAll {
+            recipient: TargetFilter::Controller,
             target: TargetFilter::Typed(TypedFilter::permanent().properties(vec![
                 FilterProp::NonToken,
                 FilterProp::Owned {
@@ -2238,6 +2240,7 @@ fn r8_1_return_then_hand_back(scenario: &mut GameScenario, owner: PlayerId) -> O
     let mut hand_back = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::GainControlAll {
+            recipient: TargetFilter::Controller,
             target: TargetFilter::And {
                 filters: vec![
                     TargetFilter::LastZoneChanged,
@@ -2507,19 +2510,19 @@ const AMINATOU: &str = "+1: Draw a card, then put a card from your hand on top o
     direction.\nAminatou, the Fateshifter can be your commander.";
 
 /// F2 (maintainer round 2; CR 102.3 + CR 608.2c + CR 608.2e): Two-Headed
-/// Giant, P0/P1 against P2/P3. Aminatou's parsed −6 population drops "the
-/// next player in the chosen direction", so a seat's population isn't the
-/// permanents the printed text hands it, and a P1→P0 handoff (teammates, never
-/// an opponent's gain) can't be told from an opponent's gain. Not an
-/// allowlisted shape: every change it publishes is `Unrecorded`, and P1's
-/// Zidane creates nothing, in either direction.
+/// Giant, P0/P1 against P2/P3. Aminatou's −6 is one control change over every
+/// nonland permanent, each handed to the player whose next player in the
+/// chosen direction controls it, so every change it publishes is observed.
+/// Left hands P1's Zidane to its teammate P0 (no opponent's gain: P1 +0);
+/// right hands it to the opponent P2, and Zidane's own change fires for its
+/// previous controller (Scryfall ruling): P1 +1.
 ///
 /// Paired positive in the same topology: P1 controls a P2-owned creature
 /// (an opponent's) and a P0-owned creature (a teammate's); Brooding Saurian's
 /// allowlisted action hands both back. Only the opponent's gain counts: P1 +1.
 #[test]
-fn aminatous_unpartitioned_team_handoff_does_not_fire() {
-    for direction in ["Left", "Right"] {
+fn aminatous_team_handoff_counts_only_an_opponents_gain() {
+    for (direction, recipient, created) in [("Left", P0, 0), ("Right", P2, 1)] {
         let mut scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
         scenario.at_phase(Phase::PreCombatMain);
         let zidane = add_zidane(&mut scenario, P1);
@@ -2544,13 +2547,20 @@ fn aminatous_unpartitioned_team_handoff_does_not_fire() {
             "REACH ({direction}): the −6 moved P1's Zidane: {changes:?}"
         );
         assert!(
-            changes.iter().all(|(_, evidence)| evidence.is_unrecorded()),
-            "{direction}: Aminatou's −6 publishes no observed change: {changes:?}"
+            changes
+                .iter()
+                .all(|(_, evidence)| !evidence.is_unrecorded()),
+            "{direction}: Aminatou's −6 publishes observed changes: {changes:?}"
+        );
+        assert_eq!(
+            controller(&runner, zidane),
+            recipient,
+            "{direction}: Zidane goes to the player whose next player controls it"
         );
         assert_eq!(
             treasures(&runner, P1) - before,
-            0,
-            "{direction}: P1 creates nothing"
+            created,
+            "{direction}: only an opponent's gain creates a Treasure"
         );
     }
 

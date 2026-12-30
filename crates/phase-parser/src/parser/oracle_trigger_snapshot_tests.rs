@@ -935,8 +935,20 @@ fn trigger_loses_the_game_unrecognised_actor_fails_closed() {
         Some(TargetFilter::SourceChosenPlayer)
     );
 
-    for line in [
+    // CR 102.1 + CR 104.3: "another player" is every player but you.
+    let another = parse_trigger_line(
         "Whenever another player loses the game, you gain 5 life.",
+        "SomeCard",
+    );
+    assert_eq!(another.mode, TriggerMode::LosesGame);
+    assert_eq!(
+        another.valid_target,
+        Some(TargetFilter::Not {
+            filter: Box::new(TargetFilter::Controller),
+        })
+    );
+
+    for line in [
         "When the chosen player lose the game, you win the game.",
         "When the chosen opponent loses the game, you win the game.",
     ] {
@@ -1245,6 +1257,7 @@ fn twilight_diviner_second_trigger_has_graveyard_origin_condition() {
                     zone: Some(Zone::Graveyard),
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 }
             );
         }
@@ -1275,6 +1288,7 @@ fn entered_or_cast_from_graveyard_singular_form() {
                     zone: Some(Zone::Graveyard),
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 }
             );
         }
@@ -1525,6 +1539,52 @@ fn hidetsugu_and_kairi_instant_or_sorcery_gate_keeps_both_legs() {
         }),
         "both printed card-type legs must gate the free cast"
     );
+}
+
+/// CR 608.2c: an affirmative "if it's a … card or a … card" gate names two
+/// whole card descriptions, each with its own property suffix, and folds them
+/// into `Or`. The mana-value suffix binds only to the creature disjunct; the land
+/// disjunct stays unrestricted (the Nissa, Steward of Elements [0] shape).
+#[test]
+fn revealed_card_gate_disjunction_keeps_each_description() {
+    let def = parse_trigger_line(
+        "When this creature enters, look at the top card of your library. If it's a land card or a creature card with mana value 2 or less, you may put that card onto the battlefield.",
+        "Gate Tester",
+    );
+    let execute = def.execute.as_deref().expect("ETB keeps an effect");
+    let put = execute
+        .sub_ability
+        .as_deref()
+        .expect("look chains into the put");
+    assert!(
+        matches!(&*put.effect, Effect::ChangeZone { .. }),
+        "second clause should be the put, got {:?}",
+        put.effect
+    );
+    let Some(AbilityCondition::Or { conditions }) = &put.condition else {
+        panic!("expected an Or gate, got {:?}", put.condition);
+    };
+    assert_eq!(
+        conditions[0],
+        AbilityCondition::RevealedHasCardType {
+            card_types: vec![CoreType::Land],
+            additional_filter: None,
+            subtype_filter: None,
+        }
+    );
+    assert!(
+        matches!(
+            &conditions[1],
+            AbilityCondition::RevealedHasCardType {
+                card_types,
+                additional_filter: Some(FilterProp::Cmc { .. }),
+                subtype_filter: None,
+            } if card_types == &vec![CoreType::Creature]
+        ),
+        "the mana-value suffix belongs to the creature disjunct, got {:?}",
+        conditions[1]
+    );
+    assert_eq!(conditions.len(), 2);
 }
 
 /// CR 603.2 + CR 603.3b (#11338): Firebender Ascension's observer trigger —

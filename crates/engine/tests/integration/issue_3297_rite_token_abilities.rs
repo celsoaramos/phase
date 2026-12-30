@@ -9,7 +9,7 @@
 use engine::game::keywords::object_has_effective_keyword_kind;
 use engine::game::scenario::{GameScenario, P0};
 use engine::parser::oracle::parse_oracle_text;
-use engine::types::ability::{Effect, TargetFilter};
+use engine::types::ability::{ContinuousModification, Effect, TargetFilter};
 use engine::types::keywords::KeywordKind;
 use engine::types::phase::Phase;
 use engine::types::triggers::TriggerMode;
@@ -19,8 +19,11 @@ const RITE_ORACLE: &str = "Creatures named Lightning Rager can't attack you or p
 At the beginning of each player's upkeep, that player creates a 5/1 red Elemental creature token named Lightning Rager. \
 It has trample, haste, and \"At the beginning of the end step, sacrifice this token.\"";
 
+// CR 111.3: "It has trample, haste, and \"…\"" defines the created token, so the
+// abilities are the token's own text (its copiable values), folded into the
+// token clause and scoped to the token itself, never to the enchantment.
 #[test]
-fn rite_of_the_raging_storm_parsed_token_grant_targets_last_created() {
+fn rite_of_the_raging_storm_parsed_token_grant_defines_the_token() {
     let parsed = parse_oracle_text(
         RITE_ORACLE,
         "Rite of the Raging Storm",
@@ -33,25 +36,32 @@ fn rite_of_the_raging_storm_parsed_token_grant_targets_last_created() {
         .iter()
         .find(|t| t.mode == TriggerMode::Phase && t.phase == Some(Phase::Upkeep))
         .expect("upkeep trigger");
-    let sub = upkeep
-        .execute
-        .as_ref()
-        .and_then(|exec| exec.sub_ability.as_ref())
-        .expect("token grant sub_ability");
-    match sub.effect.as_ref() {
-        Effect::GenericEffect {
-            target,
-            static_abilities,
-            ..
-        } => {
-            assert_eq!(target, &Some(TargetFilter::LastCreated));
-            assert_eq!(
-                static_abilities[0].affected,
-                Some(TargetFilter::LastCreated)
-            );
-        }
-        other => panic!("expected GenericEffect token grant, got {other:?}"),
-    }
+    let execute = upkeep.execute.as_ref().expect("upkeep execute");
+    let Effect::Token {
+        static_abilities, ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("expected the token clause, got {:?}", execute.effect);
+    };
+    assert!(
+        !static_abilities.is_empty()
+            && static_abilities
+                .iter()
+                .all(|definition| definition.affected == Some(TargetFilter::SelfRef)),
+        "the defined abilities live on the token itself: {static_abilities:?}"
+    );
+    assert!(
+        static_abilities.iter().any(|definition| definition
+            .modifications
+            .iter()
+            .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))),
+        "the quoted end-step sacrifice is part of the token's text"
+    );
+    assert!(
+        execute.sub_ability.is_none(),
+        "no separate grant instruction remains: {:?}",
+        execute.sub_ability
+    );
 }
 
 #[test]

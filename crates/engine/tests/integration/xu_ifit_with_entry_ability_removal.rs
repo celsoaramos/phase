@@ -1625,7 +1625,7 @@ fn effect_zone_choice_resume_restores_the_carried_with_entry_effect() {
                 ContinuousModification::AddSubtype {
                     subtype: "Skeleton".to_string(),
                 },
-                ContinuousModification::RemoveAllAbilities,
+                ContinuousModification::RemoveAllAbilities { except: None },
             ],
         }))
     };

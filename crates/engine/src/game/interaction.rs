@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::ai_support::{
-    validated_candidate_actions_for_semantic_owner, ActionMetadata, CandidateAction,
+    validated_candidate_actions_for_semantic_owner_with_probe, ActionMetadata, CandidateAction,
     FilterPipeline, TacticalClass,
 };
 use crate::analysis::decision_template::{
@@ -19,8 +19,8 @@ use crate::analysis::decision_template::{
 };
 use crate::types::ability::{
     AggregateFunction, ChoiceType, ChooseFromZoneConstraint, Comparator, CounterCostSelection,
-    DoorLockOp, EffectKind, LibraryPosition, ObjectProperty, SearchSelectionConstraint,
-    TapCreaturesAggregateStat, TapCreaturesSelectionMode, TargetRef,
+    DoorLockOp, EffectKind, LibraryPosition, ObjectProperty, QuantityExpr,
+    SearchSelectionConstraint, TapCreaturesAggregateStat, TapCreaturesSelectionMode, TargetRef,
 };
 use crate::types::action_rejection::{ActionRejection, ActionRejectionCode};
 use crate::types::actions::{
@@ -188,7 +188,8 @@ fn human_response_model(waiting_for: &WaitingFor, semantic_owner: PlayerId) -> H
         WaitingFor::ChooseXValue { .. } => {
             HumanResponseModel::NumberRange(NumberResponseAction::ChooseX)
         }
-        WaitingFor::PayAmountChoice { .. } => {
+        // CR 615.7: the shield split is answered with the same submitted amount.
+        WaitingFor::PayAmountChoice { .. } | WaitingFor::ShieldPreventionSplit { .. } => {
             HumanResponseModel::NumberRange(NumberResponseAction::PayAmount)
         }
         WaitingFor::AssistPayment { .. } => {
@@ -361,6 +362,7 @@ fn human_response_model(waiting_for: &WaitingFor, semantic_owner: PlayerId) -> H
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::UnlessPayment { .. }
         | WaitingFor::UnlessBlightChoice { .. }
@@ -373,6 +375,7 @@ fn human_response_model(waiting_for: &WaitingFor, semantic_owner: PlayerId) -> H
         | WaitingFor::CostTypeChoice { .. }
         | WaitingFor::RevealUntilKeptChoice { .. }
         | WaitingFor::RepeatDecision { .. }
+        | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::TopOrBottomChoice { .. }
         | WaitingFor::PopulateChoice { .. }
         | WaitingFor::ClashChooseOpponent { .. }
@@ -506,7 +509,7 @@ fn classify_waiting_for(waiting_for: &WaitingFor) -> WaitingClassification {
             None,
             Some(InteractionSlotKind::Single),
         ),
-        WaitingFor::PayAmountChoice { .. } => (
+        WaitingFor::PayAmountChoice { .. } | WaitingFor::ShieldPreventionSplit { .. } => (
             InteractionWaitingForCode::Number,
             None,
             Some(InteractionSlotKind::Single),
@@ -622,6 +625,7 @@ fn classify_waiting_for(waiting_for: &WaitingFor) -> WaitingClassification {
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::PrecastCopyShortcutOffer { .. }
         | WaitingFor::RespondToPrecastCopyShortcut { .. }
@@ -635,6 +639,7 @@ fn classify_waiting_for(waiting_for: &WaitingFor) -> WaitingClassification {
         | WaitingFor::CostTypeChoice { .. }
         | WaitingFor::RevealUntilKeptChoice { .. }
         | WaitingFor::RepeatDecision { .. }
+        | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::TopOrBottomChoice { .. }
         | WaitingFor::PopulateChoice { .. }
         | WaitingFor::ClashChooseOpponent { .. }
@@ -1174,6 +1179,7 @@ pub(crate) fn kind_continuity(kind: GameActionKind) -> KindContinuity {
         | GameActionKind::DeclineShortcut
         | GameActionKind::PrecastCopyShortcut
         | GameActionKind::EndContinuousEffect
+        | GameActionKind::IgnoreStaticEffect
         | GameActionKind::BeginResolveAll
         | GameActionKind::RespondResolveAllConsent
         | GameActionKind::RevokeResolveAllConsent => KindContinuity::Fresh,
@@ -2626,6 +2632,10 @@ fn mana_payment_direct_actions(
                 ConvokeMode::Waterbend => super::casting::waterbend_taps_remaining(state, player),
                 ConvokeMode::Convoke | ConvokeMode::Improvise | ConvokeMode::Delve => 0,
             };
+            // CR 702.51a + CR 702.126a: no tap past the mana the cost asks for.
+            let pays =
+                |mana_type| super::casting::convoke_tap_has_mana_to_pay(state, player, mana_type);
+            let generic_left = pays(ManaType::Colorless);
             for object_id in &state.battlefield {
                 let Some(object) = state.objects.get(object_id) else {
                     continue;
@@ -2642,14 +2652,17 @@ fn mana_payment_direct_actions(
                             ConvokeMode::Convoke,
                         ) =>
                     {
-                        actions.push(GameAction::TapForConvoke {
-                            object_id: *object_id,
-                            mana_type: ManaType::Colorless,
-                        });
+                        if generic_left {
+                            actions.push(GameAction::TapForConvoke {
+                                object_id: *object_id,
+                                mana_type: ManaType::Colorless,
+                            });
+                        }
                         actions.extend(object.color.iter().filter_map(|color| {
                             if cost_shards.is_some_and(|shards| {
                                 !shards.iter().any(|shard| shard.contributes_to(*color))
-                            }) {
+                            }) || !pays(super::mana_sources::mana_color_to_type(color))
+                            {
                                 None
                             } else {
                                 Some(GameAction::TapForConvoke {
@@ -2679,7 +2692,7 @@ fn mana_payment_direct_actions(
                             object,
                             player,
                             ConvokeMode::Improvise,
-                        ) =>
+                        ) && generic_left =>
                     {
                         actions.push(GameAction::TapForConvoke {
                             object_id: *object_id,
@@ -3189,7 +3202,8 @@ fn number_projection(waiting_for: &WaitingFor) -> Option<NumberProjection> {
             max: *max,
             action: NumberResponseAction::ChooseX,
         }),
-        WaitingFor::PayAmountChoice { min, max, .. } => Some(NumberProjection {
+        WaitingFor::PayAmountChoice { min, max, .. }
+        | WaitingFor::ShieldPreventionSplit { min, max, .. } => Some(NumberProjection {
             min: *min,
             max: *max,
             action: NumberResponseAction::PayAmount,
@@ -4769,21 +4783,29 @@ fn chosen_set_selection_constraint(
         Some(ChooseFromZoneConstraint::TotalManaValue { comparator, value })
             if up_to && max >= offered =>
         {
-            SelectionConstraint::Aggregate {
-                function: InteractionAggregateFunction::Sum,
-                property: InteractionObjectProperty::ManaValue,
-                comparator: comparator_dto(*comparator),
-                amount: *value,
+            match value.as_ref() {
+                QuantityExpr::Fixed { value } => SelectionConstraint::Aggregate {
+                    function: InteractionAggregateFunction::Sum,
+                    property: InteractionObjectProperty::ManaValue,
+                    comparator: comparator_dto(*comparator),
+                    amount: *value,
+                },
+                // CR 608.2h: an offered choice carries a fixed bound; an unfixed
+                // one is left to the engine's validation.
+                _ => SelectionConstraint::EngineValidatedCount {
+                    min: min.min(u32::MAX as usize) as u32,
+                    max: max.min(u32::MAX as usize) as u32,
+                },
             }
         }
         Some(ChooseFromZoneConstraint::DistinctCardTypes { .. })
+        | Some(ChooseFromZoneConstraint::MatchEachFilter { .. })
         | Some(ChooseFromZoneConstraint::TotalManaValue { .. })
-        | Some(ChooseFromZoneConstraint::SharesQualities { .. }) => {
-            SelectionConstraint::EngineValidatedCount {
-                min: min.min(u32::MAX as usize) as u32,
-                max: max.min(u32::MAX as usize) as u32,
-            }
-        }
+        | Some(ChooseFromZoneConstraint::SharesQualities { .. })
+        | Some(ChooseFromZoneConstraint::SameOwner) => SelectionConstraint::EngineValidatedCount {
+            min: min.min(u32::MAX as usize) as u32,
+            max: max.min(u32::MAX as usize) as u32,
+        },
     }
 }
 
@@ -4883,6 +4905,7 @@ fn target_intent(effect_kind: EffectKind, detail: TargetEffectDetail) -> Interac
         // CR 613.1b: control change.
         EffectKind::GainControl
         | EffectKind::GainControlAll
+        | EffectKind::MutualGainControlAll
         | EffectKind::ControlNextTurn
         | EffectKind::GiveControl
         | EffectKind::ExchangeControl => InteractionIntentCode::GainControl,
@@ -4955,6 +4978,7 @@ fn pay_cost_intent(kind: &PayCostKind) -> InteractionIntentCode {
         PayCostKind::UnattachFrom { .. } => InteractionIntentCode::Choose,
         PayCostKind::RemoveCounter { .. } => InteractionIntentCode::Pay,
         PayCostKind::TapCreatures { .. } => InteractionIntentCode::Tap,
+        PayCostKind::EffectOnChosen { .. } => InteractionIntentCode::Choose,
     }
 }
 
@@ -5195,7 +5219,8 @@ fn selection_projection(
                 | PayCostKind::ExileFromManaZone { .. }
                 | PayCostKind::UnattachFrom { .. }
                 | PayCostKind::RemoveCounter { .. }
-                | PayCostKind::Behold { .. } => count_constraint(*min_count, *count),
+                | PayCostKind::Behold { .. }
+                | PayCostKind::EffectOnChosen { .. } => count_constraint(*min_count, *count),
             };
             Some(SelectionProjection {
                 object_ids: choices.clone(),
@@ -5667,6 +5692,7 @@ fn selection_projection(
         | WaitingFor::OpponentGuess { .. }
         | WaitingFor::SpellbookDraft { .. }
         | WaitingFor::DamageSourceChoice { .. }
+        | WaitingFor::ShieldPreventionSplit { .. }
         | WaitingFor::ModeChoice { .. }
         | WaitingFor::OptionalCostChoice { .. }
         | WaitingFor::SpliceOffer { .. }
@@ -5691,6 +5717,7 @@ fn selection_projection(
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::LoopShortcut { .. }
         | WaitingFor::RespondToShortcut { .. }
@@ -5709,6 +5736,7 @@ fn selection_projection(
         | WaitingFor::ChooseManaColor { .. }
         | WaitingFor::RevealUntilKeptChoice { .. }
         | WaitingFor::RepeatDecision { .. }
+        | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::TopOrBottomChoice { .. }
         | WaitingFor::PopulateChoice { .. }
         | WaitingFor::ClashChooseOpponent { .. }
@@ -6100,6 +6128,7 @@ fn interaction_mana_special_action(action: SpecialAction) -> InteractionManaSpec
         SpecialAction::EndContinuousEffect => InteractionManaSpecialAction::EndContinuousEffect,
         SpecialAction::Foretell => InteractionManaSpecialAction::Foretell,
         SpecialAction::Suspend => InteractionManaSpecialAction::Suspend,
+        SpecialAction::IgnoreStaticEffect => InteractionManaSpecialAction::IgnoreStaticEffect,
     }
 }
 
@@ -6236,6 +6265,7 @@ fn interaction_mana_restriction(restriction: &ManaRestriction) -> InteractionMan
         }
         ManaRestriction::Impossible => InteractionManaRestriction::Impossible,
         ManaRestriction::ConvokePayment => InteractionManaRestriction::ConvokePayment,
+        ManaRestriction::NotForGenericMana => InteractionManaRestriction::NotForGenericMana,
     }
 }
 
@@ -7426,6 +7456,16 @@ fn project_action_payload(
             }
             push_value_surface(surfaces, InteractionRoleCode::Selected, group.0);
         }
+        // CR 116.2d: the permanent whose static grants the permission is the
+        // discriminator between two offers (two Leonin Arbiters).
+        GameAction::IgnoreStaticEffect { source, .. } => {
+            push_object_surface(
+                surfaces,
+                state,
+                *source,
+                InteractionRoleCode::PermissionSource,
+            );
+        }
     }
 }
 
@@ -7621,6 +7661,7 @@ fn action_code(action: &GameAction) -> InteractionActionCode {
         GameAction::DeclareCompanion { .. } => InteractionActionCode::DeclareCompanion,
         GameAction::CompanionToHand => InteractionActionCode::CompanionToHand,
         GameAction::EndContinuousEffect { .. } => InteractionActionCode::EndContinuousEffect,
+        GameAction::IgnoreStaticEffect { .. } => InteractionActionCode::IgnoreStaticEffect,
         GameAction::DiscoverChoice { .. } => InteractionActionCode::DiscoverChoice,
         GameAction::GraveyardPaidCastChoice { .. } => {
             InteractionActionCode::GraveyardPaidCastChoice
@@ -7712,7 +7753,23 @@ fn actor_candidates(
     state: &GameState,
     semantic_owner: PlayerId,
 ) -> Result<Vec<CandidateAction>, InteractionReasonCode> {
-    let mut candidates = validated_candidate_actions_for_semantic_owner(state, semantic_owner);
+    // Every castable card asks which mana sources are there. One probe answers
+    // it once for the whole projection, as it does for the flat legal-action
+    // list; without it a board of costed mana lands (Nykthos, Shrine to Nyx)
+    // walked its sources again for every card and every payment mode. Dirty
+    // layers and a staged payment keep the probe-less walk.
+    let storage = match &state.waiting_for {
+        WaitingFor::Priority { player }
+            if !state.layers_dirty.is_dirty() && state.payment_transaction.is_none() =>
+        {
+            Some(super::casting::PriorityCastProbe::new(state, *player))
+        }
+        _ => None,
+    };
+    let probe = storage.as_ref();
+    let state = probe.map_or(state, |probe| probe.state());
+    let mut candidates =
+        validated_candidate_actions_for_semantic_owner_with_probe(state, semantic_owner, probe);
     if candidates.len() > MAX_INTERACTION_LIST_LEN {
         return Err(InteractionReasonCode::PayloadTooLarge);
     }
@@ -7773,7 +7830,7 @@ fn actor_candidates(
         // CR 601.2g: manual payment is a distinct human declaration path. Validate each
         // sibling independently through the canonical reducer-backed legality pipeline;
         // never infer its legality merely from the corresponding Auto candidate.
-        if !pipeline.accepts(state, &candidate) {
+        if !pipeline.accepts_with_probe(state, &candidate, probe) {
             continue;
         }
         if candidates.len() == MAX_INTERACTION_LIST_LEN {
@@ -9891,6 +9948,18 @@ pub fn derive_viewer_interaction(
     filtered_state: &GameState,
     viewer: PlayerId,
 ) -> ViewerInteraction {
+    derive_viewer_interaction_with_actions(authoritative_state, filtered_state, viewer, None)
+}
+
+/// [`derive_viewer_interaction`] for a caller that already holds the priority
+/// holder's flat action list (`legal_actions_for_viewer`): the pass
+/// recommendation reads it instead of enumerating every legal action again.
+pub fn derive_viewer_interaction_with_actions(
+    authoritative_state: &GameState,
+    filtered_state: &GameState,
+    viewer: PlayerId,
+    holder_actions: Option<&[GameAction]>,
+) -> ViewerInteraction {
     debug_assert_interaction_consistency(authoritative_state);
     // Membership follows visibility, so it is built before any authorization,
     // session or bounding gate and carried by every projection below. Overflow
@@ -10076,7 +10145,7 @@ pub fn derive_viewer_interaction(
         crate::ai_support::viewer_pass_recommendation_with_reason(
             authoritative_state,
             viewer,
-            None,
+            holder_actions,
         );
     finalize_viewer_interaction(
         ViewerInteraction {
@@ -10579,7 +10648,8 @@ fn bound_outbound_mana_restriction(
         // CR 106.6: the payload is a fieldless enum, not a variable-length string.
         | InteractionManaRestriction::OnlyForSpellProperty { .. }
         | InteractionManaRestriction::Impossible
-        | InteractionManaRestriction::ConvokePayment => {}
+        | InteractionManaRestriction::ConvokePayment
+        | InteractionManaRestriction::NotForGenericMana => {}
         InteractionManaRestriction::OnlyForSpellType { spell_type }
         | InteractionManaRestriction::OnlyForCreatureType {
             creature_type: spell_type,
@@ -13194,6 +13264,8 @@ mod tests {
             min: 1,
             max: Some(4),
             trigger_event: None,
+            constraint: None,
+            eligibility: None,
         };
         let projection = target_sequence_projection(&waiting)
             .expect("projection must succeed")
@@ -13226,6 +13298,7 @@ mod tests {
             }],
             slot_pools: vec![vec![object_b.clone()]],
             legal_new_targets: vec![object_a, object_b.clone(), object_c],
+            new_target: None,
         };
         let projection = target_sequence_projection(&waiting)
             .expect("projection must succeed")
@@ -13255,6 +13328,7 @@ mod tests {
             slots: vec![],
             slot_pools: vec![],
             legal_new_targets: vec![object_a, object_b],
+            new_target: None,
         };
         let projection = target_sequence_projection(&waiting)
             .expect("projection must succeed")
@@ -13887,6 +13961,7 @@ mod continuity_tests {
             | GameActionKind::DeclineShortcut
             | GameActionKind::PrecastCopyShortcut
             | GameActionKind::EndContinuousEffect
+            | GameActionKind::IgnoreStaticEffect
             | GameActionKind::BeginResolveAll
             | GameActionKind::RespondResolveAllConsent
             | GameActionKind::RevokeResolveAllConsent => Expected::Fresh,
@@ -14147,6 +14222,101 @@ mod continuity_tests {
         assert_eq!(
             action_interaction_continuity(&priority, &GameAction::ReorderHand { order: vec![] }),
             InteractionContinuity::SameWindow
+        );
+    }
+
+    /// Report of 27/12/2026: one snapshot took minutes on a board of costed
+    /// mana lands. The projection walked the mana sources again for every card
+    /// in hand and for every payment mode; one probe answers them all, and the
+    /// offered list does not change.
+    #[test]
+    fn priority_projection_shares_one_mana_probe() {
+        use crate::game::perf_counters;
+        use crate::game::scenario::{GameScenario, P0};
+        use crate::types::mana::{ManaColor, ManaCost, ManaCostShard};
+        use crate::types::phase::Phase;
+
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for _ in 0..4 {
+            scenario.add_basic_land(P0, ManaColor::Green);
+        }
+        for _ in 0..2 {
+            scenario.add_land_from_oracle(
+                P0,
+                "Nykthos, Shrine to Nyx",
+                "{T}: Add {C}.\n{2}, {T}: Choose a color. Add an amount of mana of that color equal to your devotion to that color.",
+            );
+        }
+        // Four castable cards and four out of reach.
+        for generic in [1, 1, 2, 2, 9, 9, 10, 10] {
+            scenario
+                .add_creature_to_hand(P0, "Bear", 2, 2)
+                .with_mana_cost(ManaCost::Cost {
+                    shards: vec![ManaCostShard::Green],
+                    generic,
+                });
+        }
+        let mut state = scenario.build().state().clone();
+        state.active_player = P0;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+        crate::game::layers::flush_layers(&mut state);
+
+        perf_counters::reset();
+        let shared = actor_candidates(&state, P0).expect("bounded projection");
+        let builds = perf_counters::snapshot().priority_cast_probe_builds;
+
+        let casts = |mode: CastPaymentMode| {
+            shared
+                .iter()
+                .filter(|candidate| {
+                    matches!(
+                        &candidate.action,
+                        GameAction::CastSpell { payment_mode, .. } if *payment_mode == mode
+                    )
+                })
+                .count()
+        };
+        assert_eq!(
+            casts(CastPaymentMode::Auto),
+            4,
+            "reach: four castable Bears"
+        );
+        assert_eq!(casts(CastPaymentMode::Manual), 4, "one manual sibling each");
+        assert_eq!(builds, 1, "one probe for the whole projection");
+
+        // The caller's action list changes the work, never the recommendation.
+        bind_interaction_authority(&mut state, InteractionSessionId("probe-session".into()))
+            .expect("the session binds");
+        let actions = crate::ai_support::legal_actions(&state);
+        perf_counters::reset();
+        let walked = derive_viewer_interaction(&state, &state, P0);
+        let walked_builds = perf_counters::snapshot().priority_cast_probe_builds;
+        perf_counters::reset();
+        let reused = derive_viewer_interaction_with_actions(&state, &state, P0, Some(&actions));
+        let reused_builds = perf_counters::snapshot().priority_cast_probe_builds;
+        assert_eq!(
+            reused_builds + 1,
+            walked_builds,
+            "the action list is enumerated once less"
+        );
+        assert!(
+            matches!(
+                reused.availability,
+                InteractionAvailability::ProgressAvailable { .. }
+            ),
+            "reach: the projection offers a response"
+        );
+        assert_eq!(reused, walked);
+
+        // Dirty layers take the walk without a shared probe: same list, same order.
+        let mut dirty = state.clone();
+        crate::game::layers::mark_layers_full(&mut dirty);
+        let walked = actor_candidates(&dirty, P0).expect("bounded projection");
+        assert_eq!(
+            shared.iter().map(|c| &c.action).collect::<Vec<_>>(),
+            walked.iter().map(|c| &c.action).collect::<Vec<_>>()
         );
     }
 }

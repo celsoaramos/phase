@@ -52,6 +52,7 @@ pub fn resolve(
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
         let copy_ability =
             crate::game::effects::token_copy::own_source_copy_ability(copy_effect, ability);

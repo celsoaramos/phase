@@ -345,6 +345,43 @@ pub fn eliminate_player(
     eliminate_players_simultaneously(state, &[player], reason, events);
 }
 
+/// Whether proposing a batch of losses settled or opened a CR 616.1 choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GameLossProposal {
+    Settled,
+    AwaitingChoice,
+}
+
+/// CR 104.3 + CR 614.1a + CR 614.6: propose each pending loss to the
+/// replacement pipeline before anyone is removed. A player whose loss an "If
+/// you would lose the game, instead …" replacement (Exquisite Archangel, The
+/// Golden Throne) replaces doesn't lose: they leave `losses`, and the
+/// replacement's effect has happened. CR 616.1: with two or more applicable
+/// replacements the losing player chooses one; the prompt is opened and the
+/// caller stops, and the next state-based action check proposes whatever loss
+/// is still pending.
+pub(crate) fn replace_game_losses(
+    state: &mut GameState,
+    losses: &mut BTreeMap<PlayerId, BTreeSet<LossReason>>,
+    events: &mut Vec<GameEvent>,
+) -> GameLossProposal {
+    let players: Vec<PlayerId> = losses.keys().copied().collect();
+    for player in players {
+        match super::replacement::replace_event(state, ProposedEvent::game_loss(player), events) {
+            super::replacement::ReplacementResult::Prevented => {
+                losses.remove(&player);
+            }
+            super::replacement::ReplacementResult::Execute(_) => {}
+            super::replacement::ReplacementResult::NeedsChoice(chooser) => {
+                state.waiting_for =
+                    super::replacement::replacement_choice_waiting_for(chooser, state);
+                return GameLossProposal::AwaitingChoice;
+            }
+        }
+    }
+    GameLossProposal::Settled
+}
+
 /// CR 104.3e + CR 104.4a + CR 614.6: players lose the game to an effect ("you lose the game").
 /// Inside a two-phase damage batch's simultaneous event (its damage and substitution actions:
 /// Nefarious Lich's "If you can't, you lose the game") the loss is recorded and settles with the
@@ -934,13 +971,13 @@ pub(crate) fn eliminate_players(
         })
         .flatten();
 
-    // CR 800.4a + CR 725.4 (Matt R7-F3): the designation holder AT DEPARTURE,
+    // CR 800.4a + CR 725.4 + CR 726.4 (Matt R7-F3): the designation holders AT DEPARTURE,
     // captured before any `do_eliminate` runs succession. The control-effect
     // prune below judges a designation-anchored transient by the recipient it
     // was actually giving control to — reading the live designation after
     // succession would see the successor and wrongly keep an effect that was
     // giving the leaver control.
-    let pre_elimination_monarch = state.monarch;
+    let pre_elimination_holders = state.designation_holders();
     // CR 603.10a + CR 603.3a: the observers of the departure as they were
     // immediately before it. The leaving players' objects leave the game in the
     // same event that ends their control effects (CR 800.4a); a look-back
@@ -983,7 +1020,7 @@ pub(crate) fn eliminate_players(
             end_control_effects_for_leaving_players(
                 state,
                 &leaving_set,
-                pre_elimination_monarch,
+                pre_elimination_holders,
                 events,
             );
 
@@ -2019,6 +2056,15 @@ fn prune_mulligan_pending(state: &mut GameState, events: &mut Vec<GameEvent>) {
         // player already declined.
         WaitingFor::CompanionReveal { player, .. } if !players::is_alive(state, player) => {
             state.waiting_for = super::companion::advance_companion_reveal(state, player, events);
+        }
+        // CR 800.4a + CR 903.4b: a player who leaves makes no pre-game color choice;
+        // the remaining choices, then the rest of the pre-game procedure, carry on.
+        WaitingFor::NamedChoice { player, .. }
+            if !players::is_alive(state, player)
+                && !state.pending_pregame_color_choices.is_empty() =>
+        {
+            state.waiting_for = super::commander::next_pregame_color_choice(state)
+                .unwrap_or_else(|| super::companion::after_pregame_color_choices(state, events));
         }
         // CR 800.4a: a player who leaves answers no agenda prompt; the pregame
         // procedure carries on for the players who remain.
@@ -3190,10 +3236,10 @@ fn mark_left_game_departures_simultaneous(
 fn end_control_effects_for_leaving_players(
     state: &mut GameState,
     leaving_set: &HashSet<PlayerId>,
-    pre_elimination_monarch: Option<PlayerId>,
+    pre_elimination_holders: crate::types::game_state::DesignationHolders,
     events: &mut Vec<GameEvent>,
 ) {
-    use crate::types::ability::{ContinuousModification, Designation};
+    use crate::types::ability::ContinuousModification;
     use crate::types::identifiers::ObjectId;
 
     // CR 800.4a: any effect giving a LEAVING player control of an object ends,
@@ -3215,12 +3261,11 @@ fn end_control_effects_for_leaving_players(
         // throne, which gives nobody control — keeps the transient for its
         // stated duration; a leaving holder ends it. Whole-TCE prune, matching
         // the plain-steal half: one effect, one lifetime. Exhaustive over
-        // `Designation`: a future leaf breaks the build here by design.
+        // `Designation` (in `DesignationHolders::holder`): a future leaf breaks the
+        // build there by design.
         let designation_gives_leaver_control = e.modifications.iter().any(|m| match m {
             ContinuousModification::ChangeControllerToDesignation { designation } => {
-                let holder = match designation {
-                    Designation::Monarch => pre_elimination_monarch,
-                };
+                let holder = pre_elimination_holders.holder(*designation);
                 holder.is_some_and(|h| leaving_set.contains(&h))
             }
             _ => false,
@@ -3959,25 +4004,35 @@ fn do_eliminate(
     // CR 725.4: If the monarch leaves the game, the active player becomes the monarch.
     // If the active player is also leaving, the next living player in turn order gets it.
     if state.monarch == Some(player) {
-        let any_alive = state
-            .players
-            .iter()
-            .any(|p| !p.is_eliminated && p.id != player);
-
-        if !any_alive {
-            state.monarch = None;
+        // CR 725.4 + CR 101.2: the active player becomes the monarch unless they
+        // can't; only when the active player is leaving too does the title pass
+        // to the next player in turn order who can become the monarch. With no
+        // such player the game continues with no monarch.
+        let can_become = |state: &GameState, candidate: PlayerId| {
+            !super::static_abilities::player_has_cant_become_monarch(state, candidate)
+        };
+        let active = state.active_player;
+        let active_stays = active != player && players::is_alive(state, active);
+        let successor = if active_stays {
+            can_become(state, active).then_some(active)
         } else {
-            // Prefer active player; fall back to next living in turn order.
-            let new_monarch =
-                if players::is_alive(state, state.active_player) && state.active_player != player {
-                    state.active_player
-                } else {
-                    players::next_player_in_turn_order(state, player)
-                };
+            let mut candidate = player;
+            (0..state.players.len()).find_map(|_| {
+                candidate = players::next_player_in_turn_order(state, candidate);
+                (candidate != player
+                    && players::is_alive(state, candidate)
+                    && can_become(state, candidate))
+                .then_some(candidate)
+            })
+        };
+
+        if let Some(new_monarch) = successor {
             state.monarch = Some(new_monarch);
             events.push(GameEvent::MonarchChanged {
                 player_id: new_monarch,
             });
+        } else {
+            state.monarch = None;
         }
         // CR 611.3a + CR 725.4 + CR 725.5: succession (or vacancy, when nobody
         // is left) can flip live monarch-reading statics — escalate iff any
@@ -4245,6 +4300,12 @@ fn abandon_source_bound_resolution_prompt(
             } if source.binding
                 == crate::types::game_state::NamedChoiceSourceBinding::PendingEntry =>
             {
+                false
+            }
+            // CR 903.4b + CR 103.2c: a pre-game color prompt answers no ability;
+            // the pregame reconciliation (`prune_mulligan_pending`) carries the
+            // pre-game procedure on for the players who remain.
+            WaitingFor::NamedChoice { .. } if !state.pending_pregame_color_choices.is_empty() => {
                 false
             }
             // CR 800.4f: keep the recipient prompt so the post-sweep payment
@@ -4742,6 +4803,7 @@ pub(super) fn retire_finished_game_resolution(state: &mut GameState) {
     // CR 104.1: no later priority window can present queued miracle reveals,
     // remaining paradigm offers, or Gotcha offers, even without a live carrier.
     state.pending_miracle_offers.clear();
+    state.pending_first_draw_reveal_offers = None;
     state.pending_paradigm_remaining_offers = None;
     state.un_actions.pending_offers.clear();
     state.un_actions.gotcha_offers.clear();

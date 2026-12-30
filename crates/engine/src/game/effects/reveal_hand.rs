@@ -4,14 +4,15 @@ use rand::seq::SliceRandom;
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::types::ability::{
-    reveal_hand_parks_card_choice, Effect, EffectError, EffectKind, ObjectSelectionCardinality,
-    ParentTargetMissingReason, ResolvedAbility, TargetFilter, TargetRef, ZoneChoiceCandidateSource,
+    reveal_hand_parks_card_choice, CardDisclosure, Effect, EffectError, EffectKind,
+    ObjectSelectionCardinality, ParentTargetMissingReason, ResolvedAbility, TargetFilter,
+    TargetRef, ZoneChoiceCandidateSource,
 };
 use std::collections::HashSet;
 
 use crate::game::engine::EngineError;
 use crate::types::events::GameEvent;
-use crate::types::game_state::{GameState, WaitingFor};
+use crate::types::game_state::{GameState, RevealChoiceRole, WaitingFor};
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
 use crate::types::resolved_commands::{
@@ -162,7 +163,7 @@ pub fn resolve(
     // choice, and the chosen cards become the tracked set ("for each card
     // revealed this way"). Revealing is the hand owner's action, so the hand
     // owner chooses.
-    if cardinality == ObjectSelectionCardinality::AnyNumber {
+    if cardinality.is_open_ended() {
         // CR 400.2: hand size is public, eligibility is not — so the prompt
         // exists for every non-empty hand, even when no card matches (the
         // empty selection is then the only legal answer). Only an empty hand
@@ -186,6 +187,7 @@ pub fn resolve(
                 decline_runs_continuation: false,
                 cardinality,
                 pending_mana_ability: None,
+                role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
             };
         }
         events.push(GameEvent::EffectResolved {
@@ -199,11 +201,6 @@ pub fn resolve(
     let mut hand = full_hand;
     if random {
         hand.shuffle(state.rng.draw(RandomDraw::Outcome));
-    }
-    // CR 701.20a: If a count is specified, reveal only that many cards.
-    if let Some(count_expr) = &count {
-        let n = resolve_quantity_with_targets(state, count_expr, ability).max(0) as usize;
-        hand.truncate(n);
     }
 
     let needs_reveal_choice = reveal_hand_parks_card_choice(&card_filter, choice_optional);
@@ -225,6 +222,52 @@ pub fn resolve(
                 }
             )
         });
+    // CR 701.20a: If a count is specified, only that many cards are shown.
+    if let Some(count_expr) = &count {
+        let n = resolve_quantity_with_targets(state, count_expr, ability).max(0) as usize;
+        // CR 701.20a + CR 701.20e: "reveals three cards from their hand" /
+        // "chooses X cards from their hand. Look at those cards." — the hand's
+        // owner chooses which cards are shown (Blackmail, Hollow Specter,
+        // Extract Brain); a player with N or fewer cards shows them all. Only a
+        // random pick is the game's, and only a shown set with no choice among
+        // it, or one the chain's `ChooseFromZone` makes over the published set,
+        // takes this route: a `RevealChoice` over a filtered subset would need
+        // the filter applied after the owner's pick.
+        let owner_picks = !random
+            && hand.len() > n
+            && matches!(card_filter, TargetFilter::Any | TargetFilter::None)
+            && (!needs_reveal_choice || chosen_by_chain_choose_from_zone)
+            && union_players.len() <= 1;
+        if owner_picks {
+            let chooser = ability.original_controller.unwrap_or(ability.controller);
+            state.waiting_for = WaitingFor::RevealChoice {
+                player: target_player,
+                cards: hand,
+                filter: TargetFilter::Any,
+                optional: false,
+                decline_runs_continuation: false,
+                cardinality: ObjectSelectionCardinality::Exactly {
+                    count: u32::try_from(n).unwrap_or(u32::MAX),
+                },
+                pending_mana_ability: None,
+                role: RevealChoiceRole::ShowSelection {
+                    disclosure: if is_reveal {
+                        CardDisclosure::Reveal
+                    } else {
+                        CardDisclosure::Look
+                    },
+                    viewer: chooser,
+                },
+            };
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::Reveal,
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(());
+        }
+        hand.truncate(n);
+    }
     if chosen_by_chain_choose_from_zone && !matches!(card_filter, TargetFilter::Any) {
         let ctx = FilterContext::from_ability(ability);
         hand.retain(|&id| matches_target_filter(state, id, &card_filter, &ctx));
@@ -251,6 +294,14 @@ pub fn resolve(
             state.last_parent_target_missing_reason =
                 Some(ParentTargetMissingReason::RevealHandChoice);
         }
+        if chosen_by_chain_choose_from_zone {
+            // CR 701.20a + CR 608.2c: no card matched, so this reveal published
+            // an EMPTY set. Publish it: the chain's `ChooseFromZone` ("you choose
+            // one of those cards") then has nothing to choose, and a later "if
+            // they didn't reveal a card this way" reads this reveal, never an
+            // earlier instruction's set.
+            super::publish_reveal_result(state, Vec::new());
+        }
         if choice_optional && ability.sub_ability.is_some() {
             state.waiting_for = WaitingFor::RevealChoice {
                 player: chooser,
@@ -260,6 +311,7 @@ pub fn resolve(
                 decline_runs_continuation: false,
                 cardinality,
                 pending_mana_ability: None,
+                role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
             };
         }
         events.push(GameEvent::EffectResolved {
@@ -311,6 +363,14 @@ pub fn resolve(
     }
 
     if !needs_reveal_choice {
+        // CR 701.20a + CR 608.2c: a counted reveal or look publishes the cards
+        // it showed, so "from among them" reads exactly those cards — the same
+        // set an owner's pick publishes (`show_owner_selected_hand_cards`). A
+        // whole-hand reveal publishes the hand it revealed, so "the cards of
+        // that color revealed this way" (Darigaaz, the Igniter) counts them.
+        if count.is_some() || is_reveal {
+            super::publish_reveal_result(state, hand.clone());
+        }
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::Reveal,
             source_id: ability.source_id,
@@ -358,6 +418,7 @@ pub fn resolve(
                 decline_runs_continuation: false,
                 cardinality,
                 pending_mana_ability: None,
+                role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
             };
         }
         events.push(GameEvent::EffectResolved {
@@ -377,6 +438,7 @@ pub fn resolve(
         decline_runs_continuation: false,
         cardinality,
         pending_mana_ability: None,
+        role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
     };
 
     events.push(GameEvent::EffectResolved {
@@ -454,6 +516,65 @@ pub(crate) fn reveal_selected_hand_cards(
     });
 }
 
+/// CR 701.20a + CR 701.20e: the hand's owner chose which cards a
+/// "reveals N cards from their hand" / "chooses N cards from their hand. Look at
+/// those cards." instruction shows. Reveal them to all players, or show them to
+/// `viewer` alone, and publish them as the set the rest of the ability reads
+/// ("you choose one of them", "cast a spell from among them").
+pub(crate) fn show_owner_selected_hand_cards(
+    state: &mut GameState,
+    owner: PlayerId,
+    chosen: Vec<ObjectId>,
+    disclosure: CardDisclosure,
+    viewer: PlayerId,
+    events: &mut Vec<GameEvent>,
+) {
+    match disclosure {
+        CardDisclosure::Reveal => reveal_selected_hand_cards(state, owner, &chosen, events),
+        CardDisclosure::Look => {
+            state.remember_card_identities(
+                crate::game::turn_control::decision_audience_for_player(state, viewer),
+                &chosen,
+            );
+            state.private_look_ids = chosen.clone();
+            state.private_look_player = Some(viewer);
+        }
+    }
+    super::publish_reveal_result(state, chosen);
+}
+
+/// CR 608.2d + CR 701.20a: "you may reveal a <filter> card from your hand"
+/// can't be chosen when no card in the controller's hand matches — accepting
+/// would reveal nothing and still satisfy an "if you do" gate (Dragon's
+/// Disciple). An any-number reveal is excluded: there the empty selection is
+/// itself a legal answer.
+pub(crate) fn optional_reveal_from_hand_is_infeasible(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> bool {
+    let Effect::RevealHand {
+        card_filter,
+        target: TargetFilter::Controller,
+        reveal: true,
+        cardinality,
+        ..
+    } = &ability.effect
+    else {
+        return false;
+    };
+    if matches!(card_filter, TargetFilter::Any | TargetFilter::None) || cardinality.is_open_ended()
+    {
+        return false;
+    }
+    let hand = state
+        .players
+        .iter()
+        .find(|p| p.id == ability.controller)
+        .map(|p| p.hand.iter().copied().collect())
+        .unwrap_or_default();
+    matching_hand_cards(state, ability, hand, card_filter).is_empty()
+}
+
 /// CR 107.3a + CR 601.2b: the hand cards a reveal's card choice may select,
 /// evaluated in the resolving ability's context (dynamic thresholds).
 fn matching_hand_cards(
@@ -481,7 +602,13 @@ fn achievable_cardinality(
         ObjectSelectionCardinality::Exactly { count } => ObjectSelectionCardinality::Exactly {
             count: count.min(u32::try_from(available).unwrap_or(u32::MAX)),
         },
-        ObjectSelectionCardinality::AnyNumber => ObjectSelectionCardinality::AnyNumber,
+        open
+        @ (ObjectSelectionCardinality::AnyNumber | ObjectSelectionCardinality::UpTo { .. }) => open,
+        ObjectSelectionCardinality::AtRandom { count } => ObjectSelectionCardinality::AtRandom {
+            count: count.min(u32::try_from(available).unwrap_or(u32::MAX)),
+        },
+        // Counted from the eligible objects themselves, so always achievable.
+        one_per_distinct @ ObjectSelectionCardinality::OnePerDistinct { .. } => one_per_distinct,
     }
 }
 
@@ -1433,6 +1560,7 @@ mod tests {
             decline_runs_continuation: false,
             cardinality: ObjectSelectionCardinality::SINGLE,
             pending_mana_ability: None,
+            role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
         };
         let mut continuation = ResolvedAbility::new(
             Effect::GainLife {
@@ -1457,6 +1585,7 @@ mod tests {
                 decline_runs_continuation: false,
                 cardinality: ObjectSelectionCardinality::SINGLE,
                 pending_mana_ability: None,
+                role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
             },
             GameAction::SelectCards { cards: vec![] },
             &mut events,

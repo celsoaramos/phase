@@ -3,8 +3,9 @@ use engine::database::synthesis::build_oracle_face;
 use engine::game::scenario::{CastOutcome, GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{
-    AbilityCost, AttackDefenderMatch, ControllerRef, Effect, FilterProp, PlayerFilter,
-    QuantityExpr, SubAbilityLink, TargetFilter, TargetRef, TypedFilter,
+    AbilityCost, AttackDefenderMatch, ControllerRef, Effect, FilterProp,
+    ObjectSelectionCardinality, PlayerFilter, QuantityExpr, SubAbilityLink, TargetFilter,
+    TargetRef, TypedFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card::CardFace;
@@ -97,6 +98,7 @@ fn thunderwave_full_card_parse_binds_only_the_middle_row() {
             max: Some(1),
             cardinality: None,
             eligibility: None,
+            constraint: None,
         }
     );
     assert!(!choice.optional);
@@ -183,38 +185,37 @@ fn other_not_chosen_this_way_cards_keep_their_effect_structure() {
     let [choice] = judgment.abilities.as_slice() else {
         panic!("expected one ability, got {:?}", judgment.abilities);
     };
-    assert!(choice.repeat_for.is_some());
-    assert_eq!(
-        choice.effect.unimplemented_description(),
-        Some("choose a creature with that power")
-    );
+    // CR 608.2c + CR 608.2d: one choice of one creature per distinct power,
+    // and the destruction reads that choice's complement.
+    assert!(choice.repeat_for.is_none());
+    assert!(matches!(
+        choice.effect.as_ref(),
+        Effect::ChooseObjectsIntoTrackedSet {
+            cardinality: Some(ObjectSelectionCardinality::OnePerDistinct { .. }),
+            ..
+        }
+    ));
     let destroy = choice.sub_ability.as_deref().expect("destruction sibling");
     assert_eq!(destroy.sub_link, SubAbilityLink::SequentialSibling);
-    assert_eq!(
-        destroy.effect.unimplemented_description(),
-        Some("Destroy each creature not chosen this way")
-    );
+    assert!(matches!(destroy.effect.as_ref(), Effect::DestroyAll { .. }));
 
     let tide = oracle_face(
         json!({"name": "Consuming Tide", "manaCost": "{2}{U}{U}", "manaValue": 4.0, "colors": ["U"], "colorIdentity": ["U"], "types": ["Sorcery"], "supertypes": [], "subtypes": [], "type": "Sorcery"}),
         "Each player chooses a nonland permanent they control. Return all nonland permanents not chosen this way to their owners' hands. Then you draw a card for each opponent who has more cards in their hand than you.",
     );
+    // Consuming Tide now pairs each player's choice with the bounce of the
+    // permanents not chosen (CR 608.2c), so its chain is fully supported.
     let [choice] = tide.abilities.as_slice() else {
         panic!("expected one ability, got {:?}", tide.abilities);
     };
-    assert!(matches!(choice.effect.as_ref(), Effect::TargetOnly { .. }));
+    assert!(matches!(
+        choice.effect.as_ref(),
+        Effect::ChooseFromZone { .. }
+    ));
     let bounce = choice.sub_ability.as_deref().expect("return sibling");
-    assert_eq!(bounce.sub_link, SubAbilityLink::SequentialSibling);
-    assert_eq!(
-        bounce.effect.unimplemented_description(),
-        Some("Return all nonland permanents not chosen this way to their owners' hands")
-    );
+    assert!(matches!(bounce.effect.as_ref(), Effect::BounceAll { .. }));
     let draw = bounce.sub_ability.as_deref().expect("draw sibling");
-    assert_eq!(draw.sub_link, SubAbilityLink::SequentialSibling);
-    assert_eq!(
-        draw.effect.unimplemented_description(),
-        Some("draw a card for each opponent who has more cards in their hand than you")
-    );
+    assert!(matches!(draw.effect.as_ref(), Effect::Draw { .. }));
 
     let wanderer = oracle_face(
         json!({"name": "The Eternal Wanderer", "manaCost": "{4}{W}{W}", "manaValue": 6.0, "colors": ["W"], "colorIdentity": ["W"], "types": ["Planeswalker"], "supertypes": ["Legendary"], "loyalty": "5", "subtypes": [], "type": "Legendary Planeswalker"}),

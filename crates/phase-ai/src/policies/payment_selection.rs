@@ -482,6 +482,9 @@ fn payment_cost(
         // cost is ~0 — the AI should treat the chosen Equipment as free to detach.
         PayCostKind::UnattachFrom { .. } => 0.0,
         PayCostKind::Sacrifice => sacrifice_cost(state, obj_id, penalties),
+        // CR 118.3: the chosen object only receives the cost's effect (a
+        // counter, a change of control); the payer gives none of their own up.
+        PayCostKind::EffectOnChosen { .. } => 0.0,
     }
 }
 

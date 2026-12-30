@@ -729,6 +729,7 @@ pub fn room_effects(
                         frequency: crate::types::statics::CastFrequency::Unlimited,
                         source_id: None,
                         invalidation: None,
+                        starts: crate::types::ability::PlayPermissionStart::Immediately,
                         source_name: None,
                         exiled_by_ability_controller: None,
                         mana_spend_permission: None,
@@ -1171,6 +1172,7 @@ pub fn room_effects(
                 Effect::CreateEmblem {
                     statics: vec![StaticDefinition {
                         origin: Default::default(),
+                        ignore_permission: None,
                         mode: StaticMode::Continuous,
                         affected: Some(TargetFilter::Typed(
                             TypedFilter::creature().controller(ControllerRef::You),
@@ -1201,6 +1203,8 @@ pub fn room_effects(
                         bound_actor: None,
                     }],
                     triggers: Vec::new(),
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
                 source_id,
                 controller,
@@ -1323,6 +1327,7 @@ fn mad_wizards_lair(source_id: ObjectId, controller: PlayerId) -> ResolvedAbilit
     let reveal = simple(
         Effect::Reveal {
             target: TargetFilter::Any,
+            disclosure: Default::default(),
         },
         source_id,
         controller,
@@ -1428,6 +1433,7 @@ fn patch_circus_commander_choice(mut root: ResolvedAbility) -> ResolvedAbility {
             max: Some(1),
             cardinality: Some(ObjectSelectionCardinality::Exactly { count: 1 }),
             eligibility: None,
+            constraint: None,
         },
         Vec::new(),
         root.source_id,

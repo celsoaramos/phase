@@ -478,8 +478,15 @@ pub(crate) fn parse_subject_continuous_static(text: &str) -> Option<StaticDefini
     // CR 613.4c / CR 611.3a: Route "for each" and "as long as" predicates through
     // parse_continuous_gets_has which handles dynamic P/T and condition splitting.
     let pred_lower = predicate.to_lowercase();
+    // CR 611.3a: a trailing " if <condition>" gate outside a quoted granted
+    // ability ("~ has flying and trample if it devoured a creature" — Hellkite
+    // Hatchling) is peeled by the same authority. The lenient modification
+    // reader below would otherwise keep the first keyword and drop both the
+    // rest of the list and the gate.
+    let pred_tp = TextPair::new(predicate, &pred_lower);
     if nom_primitives::scan_contains(&pred_lower, "for each")
         || nom_primitives::scan_contains(&pred_lower, "as long as")
+        || pred_tp.split_around_outside_quotes(" if ").is_some()
     {
         return parse_continuous_gets_has(predicate, affected, text, printed_subject(&tp));
     }
@@ -1096,11 +1103,31 @@ fn parse_singular_pronoun_rewrite(input: &str) -> OracleResult<'_, String> {
         // "it entered …" arm above (Agent Frank Horrigan's indestructible gate,
         // The Lunar Whale's play-from-top gate). Same SelfRef-only bound-pronoun
         // contract: re-emit the canonical "~ attacked this turn" the grammar types
-        // as `SourceMatchesFilter(AttackedThisTurn)`. "this combat" is not modeled
-        // (no combat-scoped tracking), and the `eof` anchor is what refuses it.
+        // as `SourceMatchesFilter(AttackedThisTurn)`. "it attacked or blocked this
+        // turn" (Lurker) is the disjunctive sibling (CR 508.1a + CR 509.1a), typed
+        // as `SourceMatchesFilter(AttackedOrBlockedThisTurn)`. "this combat" is not
+        // modeled (no combat-scoped tracking), and the `eof` anchor is what refuses it.
         map(
-            preceded((tag("it attacked "), space0), exact_tail("this turn")),
+            preceded(
+                (tag("it attacked "), space0),
+                alt((exact_tail("this turn"), exact_tail("or blocked this turn"))),
+            ),
             |tail: &str| format!("~ attacked {tail}"),
+        ),
+        // CR 702.1 + CR 611.3a: "it has <keyword>" — the keyword-presence
+        // sibling (Manor Gargoyle's "has indestructible as long as it has
+        // defender"). Same SelfRef-only contract: re-emit the canonical
+        // "~ has <keyword>" the grammar types as `SourceMatchesFilter(WithKeyword)`,
+        // which reads the source's current abilities, not its printed ones.
+        map(
+            preceded(
+                (tag("it has "), space0),
+                terminated(
+                    super::super::oracle_nom::primitives::parse_keyword_name,
+                    (space0, eof),
+                ),
+            ),
+            |keyword: &str| format!("~ has {keyword}"),
         ),
     ))
     .parse(input)
@@ -1202,6 +1229,28 @@ pub(crate) fn parse_continuous_gets_has(
             };
             def.condition = Some(condition);
             return Some(def);
+        }
+    }
+
+    // CR 611.3a: a trailing " if <condition>" gate reads like the " as long as "
+    // form above: the modification applies while the condition holds (Hellkite
+    // Hatchling: "has flying and trample if it devoured a creature"). Peeled only
+    // outside a quoted granted ability and only when the condition parses typed,
+    // so an "if" that belongs to the modification's own text stays with it.
+    if let Some((before_cond, after_cond)) = tp.split_around_outside_quotes(" if ") {
+        let condition_text = after_cond.original.trim().trim_end_matches('.');
+        if let Some(condition) =
+            parse_affected_scoped_static_condition(condition_text, Some(&affected), subject)
+        {
+            if let Some(mut def) = parse_continuous_gets_has(
+                before_cond.original,
+                affected.clone(),
+                description,
+                subject,
+            ) {
+                def.condition = Some(condition);
+                return Some(def);
+            }
         }
     }
 
@@ -1491,8 +1540,38 @@ fn strip_trailing_distributive_each(s: &str) -> &str {
 /// the case-insensitive `parse_cda_quantity` after a plain whitespace trim.
 fn split_x_and_y_where_clause(wx: &str) -> Option<(String, String)> {
     let lower = wx.to_lowercase();
-    let (_, (x_expr, y_expr)) = nom_primitives::split_once_on(&lower, ", and y is ").ok()?;
+    // "…, and Y is …" (Aspect of Wolf) or "… and Y is …" (Phyrexian Ingester).
+    let (_, (x_expr, y_expr)) = nom_primitives::split_once_on(&lower, ", and y is ")
+        .or_else(|_| nom_primitives::split_once_on(&lower, " and y is "))
+        .ok()?;
     Some((x_expr.trim().to_string(), y_expr.trim().to_string()))
+}
+
+/// CR 608.2c: "Y is its toughness" — the pronoun names X's referent, so Y reads
+/// another characteristic of the same aggregate population ("X is the exiled
+/// creature card's power and Y is its toughness" — Phyrexian Ingester).
+fn rebind_its_characteristic(x: &QuantityExpr, y_expr: &str) -> Option<QuantityExpr> {
+    let QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(aggregate),
+    } = x
+    else {
+        return None;
+    };
+    let (_, property) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("its "),
+        crate::parser::oracle_nom::quantity::parse_power_or_toughness_property,
+    ))
+    .parse(y_expr)
+    .ok()?;
+    let rebound = crate::types::ability::PropertyAggregate::new(
+        aggregate.function(),
+        property,
+        aggregate.source().clone(),
+    )
+    .ok()?;
+    Some(QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(rebound),
+    })
 }
 
 pub(crate) fn parse_dynamic_pt_in_text(
@@ -1569,7 +1648,17 @@ pub(crate) fn parse_dynamic_pt_in_text(
                 .filter(|(after, _)| after.is_empty())
                 .map(|(_, qty)| QuantityExpr::Ref { qty })
             });
+        // CR 607.2a: "the exiled card's power" on a static names the source's
+        // linked-exile pile (Drach'Nyen), never a cost-paid object.
+        let linked_exile_quantity = {
+            let lower = wx.trim().trim_end_matches('.').to_lowercase();
+            crate::parser::oracle_nom::quantity::parse_static_linked_exile_pt_ref(&lower)
+                .ok()
+                .filter(|(after, _)| after.is_empty())
+                .map(|(_, qty)| QuantityExpr::Ref { qty })
+        };
         attachment_quantity
+            .or(linked_exile_quantity)
             .or_else(|| parse_cda_quantity(wx))
             .or_else(|| parse_event_context_quantity(wx))
             .map(|x| super::oracle_effect::WhereXSlot::PtAdjustment.bind(x))
@@ -1577,7 +1666,13 @@ pub(crate) fn parse_dynamic_pt_in_text(
     let (p_quantity, t_quantity) = if is_distinct_xy {
         // Require the paired binding; a "+X/+Y" without it is unsupported.
         let (x_expr, y_expr) = split_x_and_y_where_clause(where_x_expression?)?;
-        (resolve_quantity(&x_expr)?, resolve_quantity(&y_expr)?)
+        // The pronoun binds to X's referent before any self-reference reading
+        // of "its toughness" is tried.
+        let y_quantity = parse_cda_quantity(&x_expr)
+            .and_then(|x| rebind_its_characteristic(&x, &y_expr))
+            .map(|y| super::oracle_effect::WhereXSlot::PtAdjustment.bind(y))
+            .or_else(|| resolve_quantity(&y_expr));
+        (resolve_quantity(&x_expr)?, y_quantity?)
     } else {
         match where_x_expression {
             Some(wx) => {
@@ -1732,10 +1827,10 @@ pub(crate) fn parse_base_pt_dynamic(
     match (p, t) {
         (BasePtSide::Fixed { .. }, BasePtSide::Fixed { .. }) => None,
         (p_side, t_side) => {
-            let x_ref = resolve_base_pt_x_ref(where_x_expression)?;
+            let x_expr = resolve_base_pt_x_expr(where_x_expression)?;
             Some((
-                base_pt_side_to_expr(p_side, &x_ref),
-                base_pt_side_to_expr(t_side, &x_ref),
+                base_pt_side_to_expr(p_side, &x_expr),
+                base_pt_side_to_expr(t_side, &x_expr),
             ))
         }
     }

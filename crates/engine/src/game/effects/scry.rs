@@ -195,6 +195,7 @@ fn apply_scry_after_replacement_without_draw(
                 look_count: Some(0),
                 scry_bottom_count: Some(0),
                 scry_top_count: Some(0),
+                source_id: None,
             });
         }
         return ReplacementResult::Execute(ProposedEvent::Scry {
@@ -407,6 +408,7 @@ mod tests {
                 look_count: Some(0),
                 scry_bottom_count: Some(0),
                 scry_top_count: Some(0),
+                source_id: _,
             }
         )));
     }

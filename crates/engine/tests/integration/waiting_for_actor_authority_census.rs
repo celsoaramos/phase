@@ -866,9 +866,23 @@ fn every_waiting_for_arm_declares_its_acting_authority() {
     // `WaitingFor::acting_authority` as `ActingAuthority::One(player)`. Not
     // actorless: it cannot advance without that player's
     // `GameAction::ChooseDrawStepPlayer`.
-    if declared.len() != 152 {
+    // 152 -> 153 is adjudicated: CR 705.1 + CR 608.2d "flip a coin until you
+    // lose a flip or choose to stop flipping" added `CoinFlipContinueChoice`.
+    // It names the flipping `player`, classified as `ActingAuthority::One(player)`.
+    // Not actorless: it cannot advance without that player's continue/stop answer.
+    // 153 -> 154 is adjudicated: CR 615.7 "the player or the controller of the
+    // permanent chooses which damage the shield prevents" added
+    // `ShieldPreventionSplit`. It names the shielded `player` (or the shielded
+    // permanent's controller), classified as `ActingAuthority::One(player)`.
+    // Not actorless: it cannot advance without that player's share.
+    // 154 -> 155 is adjudicated: CR 701.20a + CR 121.1 "You may reveal the
+    // first card you draw each turn as you draw it" (Inquisitor Eisenhorn)
+    // added `FirstDrawRevealChoice`. It names the drawing `player`, classified
+    // as `ActingAuthority::One(player)`. Not actorless: it cannot advance
+    // without that player's reveal/decline answer.
+    if declared.len() != 155 {
         failures.push(format!(
-            "PIN declared.len()={} != 152.\n\
+            "PIN declared.len()={} != 155.\n\
              \n\
              Adding a `WaitingFor` variant IS the counted event this gate exists to make loud. \
              Repair it by ADJUDICATING, not by bumping the number:\n\

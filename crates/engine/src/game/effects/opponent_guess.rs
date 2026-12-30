@@ -173,6 +173,17 @@ fn resolve_guesser(
             let mut opponents = crate::game::players::opponents(state, ability.controller);
             (opponents.len() == 1).then(|| opponents.remove(0))
         }
+        // Fork (MagicFinder) — CR 603.2 + CR 608.2e: "That player guesses" in a
+        // "deals combat damage to a player" trigger (Master of Predicaments) is
+        // the damaged player, never the guess's controller.
+        ControllerRef::TriggeringPlayer => match state.current_trigger_event.as_ref() {
+            Some(crate::types::events::GameEvent::DamageDealt {
+                target: TargetRef::Player(player),
+                ..
+            }) => Some(*player),
+            _ => None,
+        }
+        .filter(|player| *player != ability.controller),
         _ => None,
     }
 }
@@ -198,7 +209,9 @@ fn references_target_scope(expr: &QuantityExpr) -> bool {
         QuantityExpr::Difference { left, right } => {
             references_target_scope(left) || references_target_scope(right)
         }
-        QuantityExpr::Max { exprs } => exprs.iter().any(references_target_scope),
+        QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs.iter().any(references_target_scope)
+        }
     }
 }
 

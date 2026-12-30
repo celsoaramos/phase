@@ -12,7 +12,9 @@
 //! value on the way in or out.
 
 use engine::game::max_x_value;
-use engine::types::ability::{Effect, ObjectScope, QuantityExpr, QuantityRef, TriggerDefinition};
+use engine::types::ability::{
+    Effect, ObjectScope, QuantityExpr, QuantityRef, TargetFilter, TriggerDefinition,
+};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
@@ -106,11 +108,18 @@ pub(super) fn assess_zero_toughness_x_creature(ctx: &PolicyContext<'_>) -> Optio
         }
     }
     // Anthems and "enters with an additional counter" live on other permanents:
-    // any static or replacement on the battlefield fails open.
+    // any static or replacement on the battlefield that can reach another object
+    // fails open. One that only speaks of its own permanent cannot help (28/12/2026,
+    // flag 3981fd0f: the opponent's Temple of Enlightenment, a land that enters
+    // tapped, let the robot cast Shivan Devastator for X = 0 on turn 2).
     let board_may_help = state.battlefield.iter().any(|id| {
         state.objects.get(id).is_some_and(|o| {
-            o.static_definitions.iter_unchecked().next().is_some()
-                || o.replacement_definitions.iter_unchecked().next().is_some()
+            o.static_definitions
+                .iter_unchecked()
+                .any(|definition| definition.affected != Some(TargetFilter::SelfRef))
+                || o.replacement_definitions
+                    .iter_unchecked()
+                    .any(|definition| definition.valid_card != Some(TargetFilter::SelfRef))
         })
     });
     if board_may_help {
@@ -134,7 +143,7 @@ pub(super) fn assess_zero_toughness_x_creature(ctx: &PolicyContext<'_>) -> Optio
 /// Keywords that only act in combat, on targeting or on timing. A creature that
 /// enters as a 0/0 is put into the graveyard before any of them can matter
 /// (CR 704.5f); anything else (undying, persist, afterlife, graft…) fails open.
-fn keyword_is_inert_at_zero_toughness(keyword: &Keyword) -> bool {
+pub(super) fn keyword_is_inert_at_zero_toughness(keyword: &Keyword) -> bool {
     matches!(
         keyword,
         Keyword::Flying

@@ -1996,6 +1996,7 @@ fn expire_departed_last_turn_attack_records(
         let candidate = seat_order[idx];
         if !super::players::is_alive(state, candidate) {
             state.attacked_defenders_last_turn.remove(&candidate);
+            state.creatures_attacked_last_turn.remove(&candidate);
         }
         if candidate == next_active {
             break;
@@ -2405,6 +2406,9 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // applies after the turn ends). Drop them so we never surface a prompt for
     // a card drawn last turn.
     state.pending_miracle_offers.clear();
+    // CR 121.1: a first-draw reveal offer names the first card drawn in its
+    // own turn only.
+    state.pending_first_draw_reveal_offers = None;
     state.spells_cast_this_turn_by_player.clear();
     state.lands_played_this_turn_by_player.clear();
     state.players_who_searched_library_this_turn.clear();
@@ -2416,6 +2420,9 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state.attacked_players_directly_this_turn.clear();
     state.creature_attacked_defenders_this_turn.clear();
     state.steps_started_this_turn.clear();
+    // CR 614.10: a "this turn" skip that resolved after its turn's cleanup
+    // still cannot reach into the next turn.
+    state.turn_unit_skips = None;
     // CR 614.10 + CR 614.10a + CR 500.11: A turn-scoped combat skip that was
     // bound (`active`) to this player's PREVIOUS (now-ended) turn is satisfied —
     // release the binding so this new turn has normal combat unless another
@@ -2458,7 +2465,9 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state.battlefield_entry_observations.clear();
     state.instruction_boundary_marks.clear();
     state.batched_zone_change_trigger_fired.clear();
-    state.battlefield_entries_this_turn.clear();
+    // CR 500.1: the turn that ends here becomes "last turn" for "entered ... last turn"
+    // queries (Ephara, God of the Polis); the previous last-turn ledger is discarded.
+    *state.battlefield_entries_last_turn = std::mem::take(&mut state.battlefield_entries_this_turn);
     // CR 514.2 + CR 400.7: the cleanup step is where "this turn" state ends, which is the authority
     // for this reset; CR 400.7 names the two ledgers above that it defends. Defence in depth only —
     // a parked token battlefield entry is realized within the action that settles, and every
@@ -2474,6 +2483,20 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // "first time counters have been put on it this turn" intervening-ifs start
     // fresh each turn (mirrors the tap sibling).
     state.object_counter_placement_count_this_turn.clear();
+    // Fork (MagicFinder) — CR 120.2 + CR 603.4: latch "was dealt noncombat
+    // damage last turn" per player before the turn's damage ledger is cleared.
+    let noncombat_damaged: Vec<PlayerId> = state
+        .damage_dealt_this_turn
+        .iter()
+        .filter(|record| !record.is_combat && record.amount > 0)
+        .filter_map(|record| match record.target {
+            crate::types::ability::TargetRef::Player(pid) => Some(pid),
+            _ => None,
+        })
+        .collect();
+    for player in &mut state.players {
+        player.noncombat_damage_taken_last_turn = noncombat_damaged.contains(&player.id);
+    }
     state.damage_dealt_this_turn.clear();
     // CR 702.110b + CR 514: Clear the exploit ledger at cleanup.
     state.creatures_exploited_this_turn.clear();
@@ -2492,6 +2515,15 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // turn boundary. (Note: `turn_direction` is durable and is deliberately NOT
     // reset here — CR 103.1.)
     state.extra_phase_resume.clear();
+    // CR 611.2a + CR 500.8: a "that combat" effect names a phase added to the
+    // turn that just ended; it can no longer be in progress, so retire it.
+    let before = state.transient_continuous_effects.len();
+    state
+        .transient_continuous_effects
+        .retain(|tce| !matches!(tce.duration, Duration::UntilEndOfAddedPhase { .. }));
+    if state.transient_continuous_effects.len() != before {
+        state.layers_dirty.mark_full();
+    }
     // CR 500.8 + CR 603.7b: a "that combat" trigger names a phase added to the
     // turn that just ended. Whether that phase began or was discarded
     // (CR 724.1d, CR 724.2d), it can no longer begin, so the trigger can never
@@ -2618,10 +2650,47 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
         .pass_turn_shortcuts
         .retain(|pid, record| state.auto_pass.get(pid) == Some(&record.mode));
 
+    latch_turn_start_snapshot(state);
     events.push(GameEvent::TurnStarted {
         player_id: state.active_player,
         turn_number: state.turn_number,
     });
+}
+
+/// CR 500.1 + CR 502.3: latch every player's values as the turn begins —
+/// life total, hand size and untapped lands — before the untap step untaps
+/// anything. Read by `QuantityRef::TurnStartSnapshot` ("the number of untapped
+/// lands they controlled at the beginning of this turn" — Power Surge; "if you
+/// had no cards in hand at the beginning of this turn" — Mindstorm Crown) and
+/// `TriggerCondition::WasMonarchAtTurnStart` (Knights of the Black Rose).
+/// CR 702.26b: a phased-out land is treated as though it doesn't exist.
+pub(crate) fn latch_turn_start_snapshot(state: &mut GameState) {
+    let monarch = state.monarch;
+    let mut untapped_lands: std::collections::HashMap<PlayerId, u32> =
+        std::collections::HashMap::new();
+    for id in state.battlefield.iter() {
+        let Some(obj) = state.objects.get(id) else {
+            continue;
+        };
+        if !obj.tapped
+            && !obj.is_phased_out()
+            && obj
+                .card_types
+                .core_types
+                .contains(&crate::types::card_type::CoreType::Land)
+        {
+            *untapped_lands.entry(obj.controller).or_default() += 1;
+        }
+    }
+    for player in state.players.iter_mut() {
+        player.turn_start = crate::types::player::TurnStartRecord {
+            life: player.life,
+            hand_size: u32::try_from(player.hand.len()).unwrap_or(u32::MAX),
+            untapped_lands: untapped_lands.get(&player.id).copied().unwrap_or(0),
+            // CR 725.1: "if you were the monarch as the turn began".
+            was_monarch: monarch == Some(player.id),
+        };
+    }
 }
 
 /// CR 606.3: The "loyalty ability once per turn" limit is a property of the
@@ -2649,14 +2718,20 @@ fn reset_loyalty_activation_counts(state: &mut GameState) {
 /// CR 302.6: At the start of a player's turn, any permanent they have
 /// controlled continuously since before this moment has now been under
 /// their control "since that player's most recent turn began" — clear
-/// summoning sickness.
+/// summoning sickness. CR 805.4 + CR 805.4a: when this sweep runs on a shared
+/// team turn, it covers every living member of the active team.
 /// Objects the sweep does not change are not written, so they stay shared
 /// with clones of the state.
 fn clear_summoning_sickness_controlled_by(state: &mut GameState, active: PlayerId) {
+    let clear_for: Vec<PlayerId> = if super::topology::side_takes_shared_turn(state, active) {
+        super::topology::team_members(state, active)
+    } else {
+        vec![active]
+    };
     state.objects.update_where(
-        |_, obj| obj.controller == active && obj.summoning_sick,
+        |_, obj| clear_for.contains(&obj.controller) && obj.summoning_sick,
         |_, obj| {
-            if obj.controller == active && obj.summoning_sick {
+            if clear_for.contains(&obj.controller) && obj.summoning_sick {
                 obj.summoning_sick = false;
             }
         },
@@ -2755,7 +2830,7 @@ pub fn resume_untap_step(
         if let Some((group, max)) = max_untap_subset_prompt(state, player, &chosen_not_to_untap) {
             // Persist the declines so the subset resolution can fold the unchosen
             // complement in alongside them when it finally executes the untap.
-            state.pending_untap_declines = chosen_not_to_untap.into_iter().collect();
+            *state.pending_untap_declines = chosen_not_to_untap.into_iter().collect();
             return UntapCompletion::Determination(Box::new(WaitingFor::ChooseUntapSubset {
                 player,
                 group,
@@ -3043,6 +3118,26 @@ fn delayed_trigger_controller_turn(
         == normalize_shared_turn_recipient(state, active)
 }
 
+/// CR 603.7b + CR 611.2a: whether `active`'s turn is the turn that bounds a
+/// delayed trigger's "until [player's] next turn" expiry — its controller's by
+/// default, else the player bound at creation (Nuka-Nuke Launcher: "until the
+/// end of defending player's next turn"). A still-symbolic owner never reaches
+/// the board (creation binds it or creates nothing), so it ends no turn.
+fn is_next_turn_expiry_owners_turn(
+    state: &GameState,
+    controller: PlayerId,
+    turn_of: crate::types::ability::NextTurnOwner,
+    active: PlayerId,
+) -> bool {
+    use crate::types::ability::NextTurnOwner;
+
+    match turn_of {
+        NextTurnOwner::Controller => delayed_trigger_controller_turn(state, controller, active),
+        NextTurnOwner::Player(player) => delayed_trigger_controller_turn(state, player, active),
+        NextTurnOwner::DefendingPlayer => false,
+    }
+}
+
 /// CR 611.2a: end the durations whose deadline is the start of `active`'s
 /// turn, as that turn's untap step begins (with the untap-step
 /// casting-permission deadline, CR 500.4, which that seam also runs).
@@ -3072,10 +3167,11 @@ fn expire_next_turn_durations(state: &mut GameState, active: PlayerId) {
                     expiry: WheneverEventExpiry::UntilControllersNextTurn {
                         after: TurnGate::After(floor),
                         ends: NextTurnExpiryBoundary::Start,
+                        turn_of,
                     },
                     ..
                 } if turn_number > *floor
-                    && delayed_trigger_controller_turn(state, trigger.controller, active)
+                    && is_next_turn_expiry_owners_turn(state, trigger.controller, *turn_of, active)
             ) {
                 expired.push(trigger);
             } else {
@@ -3182,7 +3278,9 @@ pub(crate) fn restriction_is_in_force(state: &GameState, expiry: &RestrictionExp
 /// any live source contributes its `(filter, max)` cap. Returns `(filter, max)`
 /// pairs cloned out of the statics so the caller can mutate `state` afterward.
 fn max_untap_restrictions(state: &GameState) -> Vec<(crate::types::ability::TargetFilter, u32)> {
-    super::functioning_abilities::battlefield_active_statics(state)
+    // Fork (MagicFinder) — CR 114.4: an emblem's cap (Dovin Baan) functions
+    // from the command zone, so read game-scope statics, not just permanents.
+    super::functioning_abilities::game_active_statics(state)
         .filter_map(|(_, def)| match &def.mode {
             StaticMode::MaxUntapPerType { filter, max } => Some((filter.clone(), *max)),
             _ => None,
@@ -3624,7 +3722,7 @@ pub(crate) fn advance_draw_step_groups(
 /// nonactive player/team with a draw-step static draws in turn order.
 pub fn execute_draw(state: &mut GameState, events: &mut Vec<GameEvent>) -> Option<WaitingFor> {
     if state.pending_team_draw_step.is_empty() && state.pending_draw_step_teams.is_empty() {
-        state.pending_draw_step_teams = collect_draw_step_team_groups(state);
+        state.pending_draw_step_teams = Box::new(collect_draw_step_team_groups(state));
     }
     advance_draw_step_groups(state, events)
 }
@@ -4300,6 +4398,11 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
         .cloned()
         .unwrap_or_default();
     state.attacked_defenders_last_turn.insert(ending, this_turn);
+    // CR 508.1a: the same snapshot for the creatures themselves ("if it
+    // attacked during your last turn"). Only the active player's creatures
+    // can have attacked this turn, so the whole set is theirs.
+    let attackers = state.creatures_attacked_this_turn.clone();
+    state.creatures_attacked_last_turn.insert(ending, attackers);
 
     // CR 514.2: "all “until end of turn” and “this turn” effects end." The typed
     // `expiry` is the SINGLE authority for that window — the same authority the
@@ -4346,6 +4449,8 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state
         .pending_damage_replacements
         .retain(|r| !expires_at_eot(r));
+    // CR 514.2 + CR 116.2d: "ignore this effect until end of turn" ends here.
+    state.static_effect_ignores = None;
 
     // CR 514.2 + CR 613.1b: control-changing "until end of turn" effects end
     // here. Snapshot the objects whose controller is about to revert so the
@@ -4389,7 +4494,10 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
     super::layers::prune_end_of_turn_effects(state);
     end_turn_limited_combat_phase_skips(state);
     // CR 514.2: Unused "this turn" next-spell effects expire before cleanup can grant priority.
-    state.pending_spell_cost_reductions.clear();
+    // CR 611.2a: a reduction with no stated duration keeps waiting for its spell.
+    state
+        .pending_spell_cost_reductions
+        .retain(|reduction| !reduction.window.is_this_turn());
     state.pending_next_spell_modifiers.clear();
     // CR 514.2: EndOfTurn mana retention survives the End → Cleanup phase
     // boundary and expires as part of this cleanup action. The units remain in
@@ -4510,17 +4618,29 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
             // their controller reaches the stated boundary.
             || match &trigger.condition {
                 Cond::WheneverEvent {
-                    expiry: WheneverEventExpiry::UntilControllersNextTurn { after, ends },
+                    expiry:
+                        WheneverEventExpiry::UntilControllersNextTurn {
+                            after,
+                            ends,
+                            turn_of,
+                        },
                     ..
                 } => {
                     *ends == NextTurnExpiryBoundary::Start
                         || !matches!(after, TurnGate::After(floor) if state.turn_number > *floor)
-                        || !delayed_trigger_controller_turn(
+                        || !is_next_turn_expiry_owners_turn(
                             state,
                             trigger.controller,
+                            *turn_of,
                             state.active_player,
                         )
                 }
+                // CR 603.7b: a game-long stated duration ("their first spell of
+                // the game") outlives every cleanup.
+                Cond::WheneverEvent {
+                    expiry: WheneverEventExpiry::ThisGame,
+                    ..
+                } => true,
                 _ => false,
             };
         if retain {
@@ -4657,6 +4777,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
             HandSizeModification::AdjustedBy(n) => HandSizeEffect::Adjustment(*n),
         }),
         StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
         | StaticMode::LethalDamageDeterminedByPower
@@ -4677,13 +4798,14 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantCauseSacrificeOrExile { .. }
         | StaticMode::CantCauseForcedAction { .. }
         | StaticMode::CastWithFlash
-        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::CastWithKeyword { .. }
         | StaticMode::CastWithAlternativeCost { .. }
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::ModifyCost { .. }
         | StaticMode::ImposeAdditionalCost { .. }
+        | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }
@@ -4691,6 +4813,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantSacrifice { .. }
         | StaticMode::CantGainLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::CantLoseLife
         | StaticMode::PlayerProtection(_)
         | StaticMode::MustAttack
@@ -4704,6 +4827,9 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
+        | StaticMode::RevealFirstDraw { .. }
+        | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::GraveyardCastPermission { .. }
         | StaticMode::TopOfLibraryCastPermission { .. }
         | StaticMode::TopOfLibraryHasPlot
@@ -4714,6 +4840,9 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::CantChooseAsCastTarget { .. }
+        | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -4748,11 +4877,15 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::MustBeBlockedByAll { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::NoteAsPutInto { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -4763,7 +4896,9 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantHaveKeyword { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
+        | StaticMode::StateBasedActionDoesntApply { .. }
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
@@ -4776,6 +4911,8 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockWhileTapped
+        | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -5126,6 +5263,9 @@ fn end_turn_limited_combat_phase_skips(state: &mut GameState) {
     state
         .pending_combat_phase_skips
         .retain(|skip| skip.duration != Some(crate::types::ability::Duration::UntilEndOfTurn));
+    // CR 514.2 + CR 614.10: "skips each instance of [a step or phase] this
+    // turn" ends with the turn.
+    state.turn_unit_skips = None;
 }
 
 /// CR 500.11 + CR 614.10: why the untap, upkeep or draw step about to begin
@@ -12823,6 +12963,7 @@ card into your hand at the beginning of your next end step.";
             frequency: CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -12881,6 +13022,7 @@ card into your hand at the beginning of your next end step.";
                     expiry: WheneverEventExpiry::UntilControllersNextTurn {
                         after: TurnGate::After(state.turn_number),
                         ends,
+                        turn_of: crate::types::ability::NextTurnOwner::Controller,
                     },
                 },
                 Box::new(ResolvedAbility::new(
@@ -12967,6 +13109,7 @@ card into your hand at the beginning of your next end step.";
                 expiry: WheneverEventExpiry::UntilControllersNextTurn {
                     after: TurnGate::After(1),
                     ends: NextTurnExpiryBoundary::Start,
+                    turn_of: crate::types::ability::NextTurnOwner::Controller,
                 },
             },
             Box::new(ResolvedAbility::new(Effect::NoOp, vec![], foe, PlayerId(0))),
@@ -13204,6 +13347,7 @@ card into your hand at the beginning of your next end step.";
                 defended: AttackTargetFilter::Player,
                 protected_player: None,
                 protected_scope: None,
+                attackers: None,
             },
         }
     }
@@ -17187,6 +17331,46 @@ mod object_sweep_sharing_tests {
             &[ids[0], ids[2]],
             |state| clear_summoning_sickness_controlled_by(state, P0),
             |state| reference_clear_summoning_sickness(state, P0),
+        );
+    }
+
+    /// CR 302.6 + CR 805.4a: on a shared team turn the clear covers the whole
+    /// active team. A representative-only sweep leaves the other teammate's
+    /// flag set (the 2HG ally-sickness report).
+    #[test]
+    fn summoning_sickness_clear_covers_the_active_team_on_shared_turns() {
+        use crate::game::zones::create_object;
+        use crate::types::format::FormatConfig;
+        use crate::types::identifiers::CardId;
+
+        const FOE: PlayerId = PlayerId(2);
+        let mut state = GameState::new(FormatConfig::two_headed_giant(), 4, 7);
+        state.active_player = P0;
+        let ally = create_object(
+            &mut state,
+            CardId(1),
+            P1,
+            "Ally Bear".to_string(),
+            Zone::Battlefield,
+        );
+        let foe = create_object(
+            &mut state,
+            CardId(2),
+            FOE,
+            "Foe Bear".to_string(),
+            Zone::Battlefield,
+        );
+        set_sick(&mut state, &[ally, foe], true);
+
+        clear_summoning_sickness_controlled_by(&mut state, P0);
+
+        assert!(
+            !state.objects[&ally].summoning_sick,
+            "the teammate's creature clears on the team's turn"
+        );
+        assert!(
+            state.objects[&foe].summoning_sick,
+            "the opposing team's creature keeps its sickness"
         );
     }
 

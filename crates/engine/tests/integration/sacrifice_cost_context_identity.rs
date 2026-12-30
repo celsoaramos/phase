@@ -860,6 +860,7 @@ fn public_cost_prohibition_excludes_only_forbidden_permanents() {
                         TypedFilter::creature().into()
                     },
                 },
+                exemption: engine::types::statics::ActivationExemption::None,
             });
         let mut runner = scenario.build();
         runner

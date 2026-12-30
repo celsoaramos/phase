@@ -478,6 +478,8 @@ fn captures_take_the_live_printing() {
         Effect::CreateEmblem {
             statics: vec![],
             triggers: vec![],
+            abilities: Vec::new(),
+            replacements: Vec::new(),
         },
         vec![],
         walker,
@@ -2395,6 +2397,7 @@ fn turn_face_down_effect_conceals_the_printing() {
         Effect::TurnFaceDown {
             target: TargetFilter::SelfRef,
             profile: None,
+            scope: engine::types::ability::EffectScope::Single,
         },
         vec![],
         bear,

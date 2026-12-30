@@ -1504,9 +1504,15 @@ fn gain_trample_until_end_of_turn(affected: TargetFilter) -> AbilityDefinition {
 }
 
 /// Replace the parsed tail after `spell`'s first instruction.
-fn replace_tail(runner: &mut GameRunner, spell: ObjectId, tail: AbilityDefinition) {
+fn replace_tail(runner: &mut GameRunner, spell: ObjectId, mut tail: AbilityDefinition) {
     let object = runner.state_mut().objects.get_mut(&spell).expect("spell");
     let mut abilities = (*object.abilities).clone();
+    // The replacement keeps the link of the instruction it replaces: Gaze of
+    // the Gorgon's delayed ability is a separate instruction after its
+    // regeneration (`SequentialSibling`), not a rider on the shield.
+    if let Some(replaced) = abilities[0].sub_ability.as_deref() {
+        tail.sub_link = replaced.sub_link;
+    }
     abilities[0].sub_ability = Some(Box::new(tail));
     object.abilities = Arc::new(abilities.clone());
     object.base_abilities = Arc::new(abilities);

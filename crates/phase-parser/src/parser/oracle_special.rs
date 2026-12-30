@@ -329,6 +329,7 @@ pub(super) fn try_parse_die_roll_table(
                 sides,
                 results: vec![],
                 modifier,
+                ignore: None,
             }),
             None,
             None,
@@ -397,26 +398,38 @@ pub(super) fn parse_escape_keyword(line: &str) -> Option<Keyword> {
 /// escape [cost] (Squee, Dubious Monarch prints it without the keyword). The
 /// printed cost is "{mana} and exiling N other cards from your graveyard"; it
 /// is rewritten to the keyword's own list ("{mana}, Exile N other cards from
-/// your graveyard") and parsed by the same `parse_oracle_cost`. Only the
-/// "exiling" rider is accepted: other riders (Scourge of Nel Toth's
-/// "sacrificing two creatures") keep declining until they are measured.
+/// your graveyard") and parsed by the same `parse_oracle_cost`. Two riders are
+/// accepted, each measured by a runtime test: "exiling" (Squee) and
+/// "sacrificing" (Scourge of Nel Toth: "{B}{B} and sacrificing two creatures"
+/// becomes "{B}{B}, Sacrifice two creatures"). Any other rider keeps declining.
 pub(super) fn parse_printed_escape_line(line: &str) -> Option<Keyword> {
     let res: nom::IResult<&str, (&str, &str), OracleError<'_>> = nom::sequence::preceded(
         (
             tag_no_case("you may cast "),
-            alt((tag_no_case("this card"), tag("~"))),
+            alt((
+                tag_no_case("this card"),
+                tag("~"),
+                tag_no_case("this creature"),
+            )),
             tag_no_case(" from your graveyard by paying "),
         ),
         (
-            take_until(" and exiling "),
+            take_until(" and "),
             nom::sequence::preceded(
-                tag(" and exiling "),
+                tag(" and "),
                 take_until(" rather than paying its mana cost"),
             ),
         ),
     )
     .parse(line);
-    let (rest, (mana_text, exile_text)) = res.ok()?;
+    let (rest, (mana_text, rider_text)) = res.ok()?;
+    let rider: nom::IResult<&str, (&str, &str), OracleError<'_>> = alt((
+        value("Exile", tag("exiling ")),
+        value("Sacrifice", tag("sacrificing ")),
+    ))
+    .and(nom::combinator::rest)
+    .parse(rider_text);
+    let (_, (rider_verb, rider_object)) = rider.ok()?;
     let res: nom::IResult<&str, (), OracleError<'_>> = value(
         (),
         (
@@ -427,7 +440,12 @@ pub(super) fn parse_printed_escape_line(line: &str) -> Option<Keyword> {
     )
     .parse(rest);
     res.ok()?;
-    let cost_text = format!("{}, Exile {}", mana_text.trim(), exile_text.trim());
+    let cost_text = format!(
+        "{}, {} {}",
+        mana_text.trim(),
+        rider_verb,
+        rider_object.trim()
+    );
     match super::oracle_cost::parse_oracle_cost(&cost_text) {
         AbilityCost::Composite { costs }
             if costs.len() == 2
@@ -437,7 +455,7 @@ pub(super) fn parse_printed_escape_line(line: &str) -> Option<Keyword> {
                     AbilityCost::Exile {
                         zone: Some(crate::types::zones::Zone::Graveyard),
                         ..
-                    }
+                    } | AbilityCost::Sacrifice(_)
                 ) =>
         {
             Some(Keyword::Escape(EscapeCost::NonMana(
@@ -479,6 +497,23 @@ pub(super) fn parse_mayhem_keyword(line: &str) -> Option<Keyword> {
     Some(Keyword::Mayhem(cost))
 }
 
+/// CR 702.187c: "Mayhem" without a cost means "You may play this card from your
+/// graveyard if you discarded it this turn." On a land the play is the land play
+/// itself (CR 305.1), which pays no cost, so the keyword carries
+/// `ManaCost::NoCost` (CR 202.1b: a land has no mana cost). A nonland card with a
+/// bare "Mayhem" would be cast paying its own costs, not an alternative cost,
+/// which `Keyword::Mayhem` does not model, so this declines for nonlands and the
+/// line stays a gap. `lower` is the reminder-stripped, lowercase line.
+pub(super) fn parse_costless_land_mayhem_keyword(lower: &str, is_land: bool) -> Option<Keyword> {
+    if !is_land {
+        return None;
+    }
+    let parsed: nom::IResult<&str, (), OracleError<'_>> =
+        value((), (tag("mayhem"), opt(char('.')), nom::combinator::eof)).parse(lower.trim());
+    parsed.ok()?;
+    Some(Keyword::Mayhem(ManaCost::NoCost))
+}
+
 /// CR 702.24a: Dispatch a cumulative-upkeep cost text into a typed
 /// `AbilityCost`. Tries disjunctive mana (`"{G} or {W}"`), then pure mana
 /// (`"{1}"`), then falls back to the generic single-cost parser (which handles
@@ -509,11 +544,32 @@ fn parse_cumulative_upkeep_cost(text: &str) -> Option<AbilityCost> {
     }
 
     // Non-mana costs: "Pay 2 life", "Sacrifice a land", etc.
-    let cost = parse_single_cost(text);
-    if matches!(cost, AbilityCost::Unimplemented { .. }) {
-        None
-    } else {
-        Some(cost)
+    match parse_single_cost(text) {
+        AbilityCost::Unimplemented { .. } => None,
+        cost => Some(unwrap_controller_pay_cost(cost)),
+    }
+}
+
+/// CR 118.1 + CR 702.24a: a cumulative-upkeep cost written as an imperative
+/// "Pay {B} and 1 life" is the cost itself, not an effect that pays it: paying
+/// the upkeep cost *is* paying those components. The generic cost reader lowers
+/// the "pay …" sentence into `EffectCost { PayCost { cost } }` paid by the
+/// controller; unwrap it so the per-age-counter expansion scales each leg
+/// (CR 702.24a: "pay [cost] for each age counter"). Any other effect cost — a
+/// scaled payment, or one paid by another player — is kept as written.
+fn unwrap_controller_pay_cost(cost: AbilityCost) -> AbilityCost {
+    match cost {
+        AbilityCost::EffectCost { effect } => match *effect {
+            Effect::PayCost {
+                cost,
+                scale: None,
+                payer: TargetFilter::Controller,
+            } => cost,
+            effect => AbilityCost::EffectCost {
+                effect: Box::new(effect),
+            },
+        },
+        cost => cost,
     }
 }
 
@@ -623,6 +679,93 @@ mod solve_condition_tests {
         assert!(
             matches!(cond, SolveCondition::Text { .. }),
             "expected Text fallback, got {cond:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod cumulative_upkeep_cost_tests {
+    use super::parse_cumulative_upkeep_keyword;
+    use crate::types::ability::{AbilityCost, Effect, QuantityExpr};
+    use crate::types::keywords::Keyword;
+    use crate::types::mana::{ManaCost, ManaCostShard};
+
+    /// CR 118.1 + CR 702.24a: "Pay {B} and 1 life" is the cumulative-upkeep
+    /// cost itself — a mana leg then a life leg the age-counter expansion
+    /// scales — not an effect that performs a payment.
+    #[test]
+    fn imperative_pay_cost_is_the_cumulative_upkeep_cost() {
+        let kw = parse_cumulative_upkeep_keyword(
+            "Cumulative upkeep\u{2014}Pay {B} and 1 life. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)",
+        )
+        .expect("cumulative upkeep keyword");
+        let Keyword::CumulativeUpkeep(cost) = kw else {
+            panic!("expected cumulative upkeep, got {kw:?}");
+        };
+        assert_eq!(
+            cost,
+            AbilityCost::Composite {
+                costs: vec![
+                    AbilityCost::Mana {
+                        cost: ManaCost::Cost {
+                            shards: vec![ManaCostShard::Black],
+                            generic: 0,
+                        },
+                    },
+                    AbilityCost::PayLife {
+                        amount: QuantityExpr::Fixed { value: 1 },
+                    },
+                ],
+            }
+        );
+        assert!(cost.supports_cumulative_upkeep_payment());
+    }
+
+    /// CR 118.1 + CR 705.1 + CR 702.24a: "Flip a coin." is a payable
+    /// cumulative-upkeep cost — one coin per instruction, which the age-counter
+    /// expansion repeats. Control: a several-coin flip is not admitted.
+    #[test]
+    fn flip_a_coin_is_a_payable_cumulative_upkeep_cost() {
+        let Some(Keyword::CumulativeUpkeep(cost)) = parse_cumulative_upkeep_keyword(
+            "Cumulative upkeep\u{2014}Flip a coin. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)",
+        ) else {
+            panic!("flip-a-coin cumulative upkeep");
+        };
+        assert!(
+            matches!(&cost, AbilityCost::EffectCost { effect } if matches!(**effect, crate::types::ability::Effect::FlipCoins { .. })),
+            "{cost:?}"
+        );
+        assert!(cost.supports_cumulative_upkeep_payment());
+        if let Some(Keyword::CumulativeUpkeep(two)) =
+            parse_cumulative_upkeep_keyword("Cumulative upkeep\u{2014}Flip two coins.")
+        {
+            assert!(!two.supports_cumulative_upkeep_payment(), "{two:?}");
+        }
+    }
+
+    /// Control: a plain life cost stays a plain cost, and a cost that is no
+    /// "pay …" sentence keeps whatever the cost reader made of it.
+    #[test]
+    fn other_cumulative_upkeep_costs_are_unchanged() {
+        let Some(Keyword::CumulativeUpkeep(life)) =
+            parse_cumulative_upkeep_keyword("Cumulative upkeep\u{2014}Pay 2 life.")
+        else {
+            panic!("pay-life cumulative upkeep");
+        };
+        assert_eq!(
+            life,
+            AbilityCost::PayLife {
+                amount: QuantityExpr::Fixed { value: 2 },
+            }
+        );
+        let Some(Keyword::CumulativeUpkeep(sac)) =
+            parse_cumulative_upkeep_keyword("Cumulative upkeep\u{2014}Sacrifice a land.")
+        else {
+            panic!("sacrifice cumulative upkeep");
+        };
+        assert!(
+            !matches!(&sac, AbilityCost::EffectCost { effect } if matches!(**effect, Effect::PayCost { .. })),
+            "{sac:?}"
         );
     }
 }

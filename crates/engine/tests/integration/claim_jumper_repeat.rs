@@ -150,8 +150,8 @@ enum Graft {
     /// it replaces the shuffle tail on that branch, so life gained counts
     /// declined passes without touching any shuffle event.
     DeclineGainLife,
-    /// An unconditional `GainLife 1` sibling at the end of the chain, so life
-    /// gained counts completed passes.
+    /// An unconditional `GainLife 1` sibling at the end of the process (just
+    /// before the directive that ends it), so life gained counts completed passes.
     TailGainLife,
     /// `else_ability = Scry 1` on the root: a decline branch that pauses.
     DeclineScry,
@@ -302,12 +302,19 @@ fn run(
             )));
         }
         Graft::TailGainLife => {
+            // CR 608.2c: the instructions after the directive run once, after the
+            // last pass, so the instrument goes in ahead of the directive.
             let mut tail = gain_one_life(source);
             tail.sub_link = SubAbilityLink::SequentialSibling;
             let mut cur = &mut ability;
-            while cur.sub_ability.is_some() {
+            while cur
+                .sub_ability
+                .as_ref()
+                .is_some_and(|sub| !sub.effect.is_repeat_directive())
+            {
                 cur = cur.sub_ability.as_mut().unwrap();
             }
+            tail.sub_ability = cur.sub_ability.take();
             cur.sub_ability = Some(Box::new(tail));
         }
     }
@@ -411,9 +418,9 @@ fn claim_jumper_shuffle_happens_iff_a_search_happened_this_way() {
     // These rows run the printed card through its real cast and ETB trigger
     // (`real_claim_jumper`), not the parsed body. The shuffle is gated on the
     // controller's SearchedLibrary action, so it must survive the repeat/park
-    // boundary and must not fire when every optional search was declined. Count
-    // and placement are not asserted (shuffle placement inside the repeat body
-    // is a pre-existing issue, ticket 362).
+    // boundary and must not fire when every optional search was declined. It is
+    // printed after the "repeat this process once" directive, so it is not part
+    // of the process: it happens once, after the last pass (CR 608.2c).
     for (answers, expected_trace, plains, shuffles_expected) in [
         ("AD", "OSO", 1, true),
         ("DA", "OOS", 1, true),
@@ -431,9 +438,9 @@ fn claim_jumper_shuffle_happens_iff_a_search_happened_this_way() {
         );
         let shuffles = count_shuffles(&events);
         if shuffles_expected {
-            assert!(
-                shuffles >= 1,
-                "{answers}: a search this way shuffles: {events:?}"
+            assert_eq!(
+                shuffles, 1,
+                "{answers}: a search this way shuffles once: {events:?}"
             );
         } else {
             assert_eq!(
@@ -558,7 +565,7 @@ fn claim_jumper_with_nothing_to_find_still_asks_on_each_pass() {
 #[test]
 fn claim_jumper_stored_accept_with_nothing_to_find_runs_the_nested_loop_once() {
     // C11. SYNTHETIC instrument: an unconditional `GainLife 1` sibling appended
-    // at the end of the chain, so life gained counts completed passes. The cap-0
+    // at the end of the process, so life gained counts completed passes. The cap-0
     // run is the one-pass reference and must gain exactly 1 first.
     let reference = run(
         2,

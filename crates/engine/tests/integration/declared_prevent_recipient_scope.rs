@@ -570,13 +570,16 @@ fn fylgja_does_not_shield_a_creature_wearing_a_different_aura() {
     );
 }
 
-/// Unsupported source placements must never install a recipient shield
-/// (CR 615.2). Both callers use the exact MTGJSON Oracle text.
+/// A source placement must never install a recipient shield (CR 615.2). Both
+/// callers use the exact MTGJSON Oracle text. `blocker_damage` is what the
+/// targeted attacker deals its blocker: the full 4 when the clause shields
+/// something else, 0 when it prevents the target's own damage (CR 615.1a).
 fn assert_unsupported_source_installs_no_recipient_shield(
     name: &str,
     oracle: &str,
     power: i32,
     toughness: i32,
+    blocker_damage: u32,
 ) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -633,8 +636,8 @@ fn assert_unsupported_source_installs_no_recipient_shield(
     );
     assert_eq!(
         outcome.state().objects[&blocker].damage_marked,
-        4,
-        "reach guard: combat damage happened"
+        blocker_damage,
+        "{name}: damage dealt by the targeted attacker"
     );
 }
 
@@ -643,10 +646,13 @@ fn stonewise_fortifier_installs_no_wrong_recipient_shield() {
     assert_unsupported_source_installs_no_recipient_shield(
         "Stonewise Fortifier",
         "{4}{W}: Prevent all damage that would be dealt to this creature by target creature this turn.",
-        2, 2,
+        2, 2, 4,
     );
 }
 
+/// CR 615.1a: Resistance Fighter's shield is on the damage the target would
+/// deal, so the targeted attacker deals its blocker nothing and takes its own
+/// combat damage unprevented.
 #[test]
 fn resistance_fighter_installs_no_wrong_recipient_shield() {
     assert_unsupported_source_installs_no_recipient_shield(
@@ -654,6 +660,7 @@ fn resistance_fighter_installs_no_wrong_recipient_shield() {
         "Sacrifice this creature: Prevent all combat damage target creature would deal this turn.",
         1,
         1,
+        0,
     );
 }
 

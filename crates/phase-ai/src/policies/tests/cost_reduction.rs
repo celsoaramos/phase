@@ -54,6 +54,7 @@ fn reduce_your_spells(amount: u32, mode: CostModifyMode) -> StaticDefinition {
         spell_filter: None,
         dynamic_count: None,
         reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     });
     def.affected = Some(TargetFilter::Typed(TypedFilter {
         controller: Some(ControllerRef::You),
@@ -325,6 +326,7 @@ fn self_cost_reduction_is_not_a_deployment_engine() {
         spell_filter: None,
         dynamic_count: None,
         reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     });
     def.affected = Some(TargetFilter::SelfRef);
     let (obj, card) = hand_card(&mut st, "Self Discount", CoreType::Artifact, 4, vec![def]);
@@ -460,6 +462,7 @@ fn typed_reducer_in_hand(
         })),
         dynamic_count: None,
         reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     });
     def.affected = Some(TargetFilter::Typed(TypedFilter {
         controller: Some(ControllerRef::You),

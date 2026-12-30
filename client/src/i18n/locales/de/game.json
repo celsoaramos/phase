@@ -192,6 +192,7 @@
       "title": "Gewählt",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Spieler {{id}}",
+      "playerLabelValue": "Spieler {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Unbekannt",
       "kind": {
@@ -614,6 +615,8 @@
     "pendingHasKeyword": "Nächster Zauber hat {{keyword}}",
     "pendingFlash": "Nächster Zauber kann gewirkt werden, als hätte er Blitz",
     "pendingFree": "Nächster Zauber, ohne seine Manakosten zu bezahlen",
+    "pendingAlternativeCost": "Nächster Zauber kann durch Zahlen alternativer Kosten gewirkt werden",
+    "pendingEntersWithCounter": "Nächster Zauber kommt mit einer zusätzlichen {{counter}}-Marke ins Spiel",
     "pendingCheaper": "Nächster Zauber kostet {{amount}} weniger",
     "companion": "Gefährte",
     "unboundedTooltip": "Unbegrenzt: {{resource}} (∞)",
@@ -665,6 +668,7 @@
     "onlyForSpellProperty": "Nur zum Wirken von Zaubersprüchen mit einer bestimmten Eigenschaft ausgeben",
     "impossible": "Dieses Mana kann nicht ausgegeben werden",
     "convokePayment": "Beschwörbeitrag-Bezahlung",
+    "notForGenericMana": "Bezahlt keine generischen Kosten",
     "grantsProperty": "Verleiht dem Zauberspruch eine Eigenschaft",
     "grantCantBeCountered": "Für diesen Zauberspruch ausgeben, damit er nicht neutralisiert werden kann"
   },
@@ -1322,6 +1326,7 @@
       },
       "impossible": "Dieses Mana kann nicht ausgegeben werden.",
       "convokePayment": "Nur für diese Einberufen-Zahlung.",
+      "notForGenericMana": "Kann nicht ausgegeben werden, um generische Manakosten zu bezahlen.",
       "anySpell": "beliebige"
     },
     "defiler": {
@@ -1499,6 +1504,8 @@
     "eachPlayerCopyChosen": {
       "singleTitle": "Wähle eine Kreatur zum Kopieren",
       "singlePrompt": "Die gewählte Kreatur wird kopiert.",
+      "gainControlTitle": "Wähle eine Kreatur, deren Kontrolle du erhältst",
+      "gainControlPrompt": "Du erhältst die Kontrolle über die Kreatur, die du wählst.",
       "title": "Choose creatures to copy",
       "prompt": "The first creature you choose is copied; if you choose a second, its power becomes +1/+1 counters on the copy.",
       "confirm": "Bestätigen",
@@ -1799,6 +1806,11 @@
       "subtitle": "Wähle eine bleibende Karte, von der eine Marke entfernt wird",
       "label": "Entfernen"
     },
+    "effectOnChosen": {
+      "title": "Kosten bezahlen",
+      "subtitle": "Für die Kosten wählen ({{current}} von {{total}})",
+      "label": "Wählen"
+    },
     "blight": {
       "title": "Verheerung",
       "subtitle_one": "Lege eine -1/-1-Marke auf {{count}} Kreatur, die du kontrollierst",
@@ -1962,6 +1974,13 @@
     "damageSource": {
       "title": "Schadensquelle",
       "subtitle": "Wähle eine Quelle"
+    },
+    "shieldSplit": {
+      "title": "Schild aufteilen",
+      "subtitle": "Wie viel von {{shield}} ({{remaining}} übrig) verhindert Schaden durch {{source}}? Der Rest geht an die anderen Quellen.",
+      "inputAria": "Zu verhindernder Schaden",
+      "confirm": "Bestätigen",
+      "prevent": "{{value}} von {{source}} verhindern"
     },
     "manifestDread": {
       "title": "Grauen manifestieren",
@@ -2244,6 +2263,7 @@
         "treasure": "einen Schatz",
         "food": "eine Nahrung",
         "tappedFish": "einen getappten Fisch",
+        "octopus": "einen Oktopus",
         "extraTurn": "einen zusätzlichen Zug"
       }
     }
@@ -2771,7 +2791,8 @@
     "titleVote": "Abstimmen",
     "subtitleLabel": "Wähle eine Kennzeichnung für {{name}}",
     "subtitleVoteRemaining": "Gib eine Stimme ab ({{count}} verbleibend)",
-    "subtitleVote": "Gib deine Stimme ab"
+    "subtitleVote": "Gib deine Stimme ab",
+    "skipVote": "Stimme auslassen"
   },
   "advance": {
     "resolve": "Auflösen",
@@ -2828,7 +2849,8 @@
   "counterRemoval": {
     "title": "Remove {{counter}} counters",
     "subtitle": "{{source}} has {{count}} available. Remaining: {{remaining}}",
-    "removeLabel": "Remove"
+    "removeLabel": "Remove",
+    "minimum": "Remove at least {{min}}."
   },
   "coinFlip": {
     "keep": {
@@ -2838,7 +2860,13 @@
       "tails": "Tails"
     },
     "buttons": {
-      "keep": "Keep this"
+      "keep": "Keep this",
+      "flipAgain": "Erneut werfen",
+      "stop": "Aufhören"
+    },
+    "continue": {
+      "title": "Weiter werfen?",
+      "subtitle": "Bisher gewonnene Würfe: {{count}}. Erneut werfen oder aufhören und sie behalten?"
     }
   },
   "dieRoll": {
@@ -2972,6 +3000,13 @@
     "subtitle_other": "You may reveal the top {{count}} cards. Same-named cards can be cast free; the rest go to the bottom.",
     "reveal_one": "Reveal {{count}} card",
     "reveal_other": "Reveal {{count}} cards",
+    "decline": "Don't reveal"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
     "decline": "Don't reveal"
   },
   "sandboxTools": {

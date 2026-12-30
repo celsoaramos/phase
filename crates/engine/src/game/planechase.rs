@@ -176,8 +176,15 @@ pub fn roll_planar_die(
         player_id,
         sides: 6,
         result: None,
+        natural: None,
         pre_entry_source: None,
     });
+    // CR 706.7: rolling the planar die is rolling a die for the action history.
+    super::effects::record_player_action_this_turn(
+        state,
+        player_id,
+        crate::types::events::PlayerActionKind::RollDie,
+    );
     match face {
         // CR 901.9a / CR 901.9c: the Planeswalker symbol triggers the synthetic
         // "planeswalking ability" (CR 901.8), which is put on the stack and

@@ -739,6 +739,24 @@ pub enum KeywordKind {
     Unknown,
 }
 
+impl KeywordKind {
+    /// CR 702.29f: "Any effect that looks for a card with cycling will find a
+    /// card with typecycling." The kind that an effect looking for `self` also
+    /// finds, beyond `self` itself.
+    pub fn search_also_finds(self) -> Option<KeywordKind> {
+        match self {
+            KeywordKind::Cycling => Some(KeywordKind::Typecycling),
+            _ => None,
+        }
+    }
+
+    /// Whether an object with a keyword of kind `held` satisfies an effect that
+    /// looks for `self` (CR 702.29f).
+    pub fn is_found_in(self, held: KeywordKind) -> bool {
+        held == self || self.search_also_finds() == Some(held)
+    }
+}
+
 /// Keywords that accept a dynamic numeric parameter via "where X is [quantity]".
 /// Used by `ContinuousModification::AddDynamicKeyword` to construct the runtime keyword.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -803,11 +821,11 @@ impl CostBearingKeywordKind {
     pub fn with_cost(&self, cost: ManaCost) -> Keyword {
         match self {
             Self::Foretell => Keyword::Foretell(cost),
-            Self::Madness => Keyword::Madness(cost),
+            Self::Madness => Keyword::Madness(AbilityCost::Mana { cost }),
             Self::Disturb => Keyword::Disturb(cost),
             Self::Mayhem => Keyword::Mayhem(cost),
             Self::Dash => Keyword::Dash(cost),
-            Self::Unearth => Keyword::Unearth(cost),
+            Self::Unearth => Keyword::Unearth(AbilityCost::Mana { cost }),
         }
     }
 
@@ -890,27 +908,71 @@ pub enum CompanionCondition {
     PermanentsHaveActivatedAbilities,
 }
 
-/// The type of gift promised by the Gift keyword.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+/// The type of gift promised by the Gift keyword (CR 702.174a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "GiftKindWire", into = "GiftKindWire")]
 pub enum GiftKind {
-    /// Opponent draws a card.
+    /// CR 702.174e: "Gift a card" — the chosen player draws a card.
     Card,
-    /// Opponent creates a Treasure token.
-    Treasure,
-    /// Opponent creates a Food token.
-    Food,
-    /// Opponent creates a tapped 1/1 blue Fish creature token.
-    TappedFish,
+    /// CR 702.174d / CR 702.174f / CR 702.174h / CR 702.174i: the chosen player
+    /// creates the named predefined token.
+    Token(GiftTokenKind),
     /// CR 702.174g: "Gift an extra turn" means "The chosen player takes an extra
     /// turn after this one." The only promised gift that is not an object, which
-    /// is why it sits outside the token family rather than inside it.
-    ///
-    /// Perch Protection is the only shipped card in this class. CR 702.174i's
-    /// Octopus is still missing (#5975); it belongs to the token family
-    /// (Treasure / Food / tapped Fish), which is a parameterization those three
-    /// already want and this variant deliberately does not join.
+    /// is why it sits outside the token family.
     ExtraTurn,
+}
+
+/// The token a token gift creates for the chosen player (CR 702.174d/f/h/i).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GiftTokenKind {
+    /// CR 702.174h: a Treasure token.
+    Treasure,
+    /// CR 702.174d: a Food token.
+    Food,
+    /// CR 702.174f: a tapped 1/1 blue Fish creature token.
+    TappedFish,
+    /// CR 702.174i: an 8/8 blue Octopus creature token.
+    Octopus,
+}
+
+/// The serialized form of [`GiftKind`]: one flat `{"type": ...}` tag per gift,
+/// the shape card data and clients already read (`{"type": "TappedFish"}`).
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type")]
+enum GiftKindWire {
+    Card,
+    Treasure,
+    Food,
+    TappedFish,
+    Octopus,
+    ExtraTurn,
+}
+
+impl From<GiftKindWire> for GiftKind {
+    fn from(wire: GiftKindWire) -> Self {
+        match wire {
+            GiftKindWire::Card => GiftKind::Card,
+            GiftKindWire::Treasure => GiftKind::Token(GiftTokenKind::Treasure),
+            GiftKindWire::Food => GiftKind::Token(GiftTokenKind::Food),
+            GiftKindWire::TappedFish => GiftKind::Token(GiftTokenKind::TappedFish),
+            GiftKindWire::Octopus => GiftKind::Token(GiftTokenKind::Octopus),
+            GiftKindWire::ExtraTurn => GiftKind::ExtraTurn,
+        }
+    }
+}
+
+impl From<GiftKind> for GiftKindWire {
+    fn from(kind: GiftKind) -> Self {
+        match kind {
+            GiftKind::Card => GiftKindWire::Card,
+            GiftKind::Token(GiftTokenKind::Treasure) => GiftKindWire::Treasure,
+            GiftKind::Token(GiftTokenKind::Food) => GiftKindWire::Food,
+            GiftKind::Token(GiftTokenKind::TappedFish) => GiftKindWire::TappedFish,
+            GiftKind::Token(GiftTokenKind::Octopus) => GiftKindWire::Octopus,
+            GiftKind::ExtraTurn => GiftKindWire::ExtraTurn,
+        }
+    }
 }
 
 /// CR 702.11d: What a hexproof-from keyword protects against.
@@ -977,6 +1039,11 @@ pub enum ProtectionTarget {
     /// ability per member color, expanded when the grant is applied
     /// (`game::keywords::resolve_granted_protection`).
     EachColor(ProtectionColorSet),
+    /// CR 702.16a + CR 202.3: "protection from each mana value among [permanents]"
+    /// (Rebbec, Architect of Ascension) — one separate protection ability per mana
+    /// value the population holds, expanded into `Filter` qualities when the grant is
+    /// applied (`game::keywords::resolve_granted_protection`).
+    EachManaValueAmong(super::ability::TargetFilter),
     /// CR 702.16a + CR 701.54b: "protection from Ring-bearers" — the quality is
     /// the Ring-bearer designation, which a permanent holds for a player
     /// (`GameState::ring_bearer`), not one of its characteristics. Matched
@@ -1001,6 +1068,12 @@ pub enum ProtectionColorSet {
     /// left the zone it was in; a grant outside a resolving effect has no
     /// referent and protects from nothing.
     ColorsOf(TargetFilter),
+    /// CR 702.16i + CR 105.2: "each of its colors" in a grant to several objects
+    /// ("Each creature has protection from each of its colors" — Earnest
+    /// Fellowship): each recipient's own current colors. The set depends on the
+    /// recipient, so the layer applier expands it per affected object, after
+    /// layer 5 has settled colors (CR 613.1e before CR 613.1f).
+    OwnColors,
 }
 
 /// CR 105.2 + CR 105.4 (Matt R8-F1): the resolved color-count quality of a
@@ -1225,6 +1298,13 @@ impl MatchedProtectionQuality {
 #[serde(remote = "Self", tag = "type", content = "data")]
 pub enum WardCost {
     Mana(ManaCost),
+    /// CR 702.21a + CR 702.21b: "ward {X}, where X is <quantity>" (Minthara,
+    /// Merciless Soul). X is determined as the ward ability resolves, not
+    /// locked in as it triggers, so the quantity rides into the counter's
+    /// unless-cost and is read at resolution.
+    ManaDynamic {
+        quantity: Box<crate::types::ability::QuantityExpr>,
+    },
     Blight(u32),
     PayLife(i32),
     /// CR 702.21a: Ward whose life payment is the warded creature's power at resolution.
@@ -1251,6 +1331,11 @@ pub enum WardCost {
     /// CR 702.21a: Compound ward cost — multiple costs that must all be paid.
     /// Used for "Ward—{2}, Pay 2 life" where comma-separated sub-costs are conjoined.
     Compound(Vec<WardCost>),
+    /// CR 702.21a + CR 118.12a: Alternative ward cost — the paying player
+    /// chooses ONE of the legs ("Ward—Discard a card or pay {2}."). The
+    /// disjunctive sibling of `Compound`, mirroring `AbilityCost::OneOf` beside
+    /// `AbilityCost::Composite`.
+    OneOf(Vec<WardCost>),
     /// CR 702.21a + CR 122.1 + CR 104.3d: Ward cost paid by giving the paying
     /// player counters of a kind (The Serpent Society: "Ward—Get five poison
     /// counters."). Parameterized over `PlayerCounterKind` rather than a
@@ -1260,6 +1345,11 @@ pub enum WardCost {
         counter_kind: crate::types::player::PlayerCounterKind,
         count: u32,
     },
+    /// CR 702.21a + CR 701.59a: Ward cost paid by collecting evidence N —
+    /// the paying player exiles cards with total mana value N or greater from
+    /// their own graveyard (Axebane Ferox: "Ward—Collect evidence 4."). Folds
+    /// into `AbilityCost::CollectEvidence` for the counter's unless-cost.
+    CollectEvidence(u32),
 }
 
 impl Serialize for WardCost {
@@ -1396,7 +1486,9 @@ pub enum Keyword {
     Frenzy(u32),
     Tribute(u32),
     Soulbond,
-    Unearth(ManaCost),
+    /// CR 702.84a: Unearth [cost]. The cost is usually mana, but can be any cost
+    /// ("Unearth—Pay eight {E}." on Salvation Colossus).
+    Unearth(AbilityCost),
 
     // Cost reduction / alternative costs
     Convoke,
@@ -1480,7 +1572,11 @@ pub enum Keyword {
     /// CR 702.187b: Mayhem {cost} — cast from graveyard if you discarded this
     /// card this turn, paying the mayhem cost rather than its mana cost.
     Mayhem(ManaCost),
-    Madness(ManaCost),
+    /// CR 702.35a: Madness [cost]. The cost is usually mana, but can carry a
+    /// non-mana part ("Madness—{2}{B}, Pay 8 life." on Shadowgrange Archfiend);
+    /// the cast splits it like Unearth/Recover, mana first (CR 601.2g) and the
+    /// rest as part of the total cost (CR 601.2h).
+    Madness(AbilityCost),
     /// CR 702.94a: Miracle {cost} — static ability linked (CR 603.11) to a
     /// triggered ability. Static: "You may reveal this card from your hand as
     /// you draw it if it's the first card you've drawn this turn." Linked
@@ -1563,6 +1659,12 @@ pub enum Keyword {
         materials: TargetFilter,
         #[serde(default)]
         count: CostObjectCount,
+        /// CR 702.167b + CR 601.2h: a relation the exiled materials must have
+        /// to one another ("a Dinosaur, a Merfolk, a Pirate, and a Vampire" —
+        /// one material for each). `None` when `materials` alone constrains
+        /// each one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<crate::types::ability::ChooseFromZoneConstraint>,
     },
     Offspring(ManaCost),
     /// CR 702.176a: Impending N—{cost} — alternative cast that enters with
@@ -1622,9 +1724,11 @@ pub enum Keyword {
         cost: ManaCost,
     },
     Totem,
-    /// Warp {cost}: alternative casting cost. Cast from hand for warp cost,
-    /// exile at next end step, then may cast from exile later.
-    Warp(ManaCost),
+    /// CR 702.185a: Warp [cost]: alternative casting cost. Cast from hand for
+    /// warp cost, exile at next end step, then may cast from exile later. The
+    /// cost is usually mana, but can carry a non-mana part ("Warp—{B}, Pay 2
+    /// life." on Timeline Culler), paid with the mana (CR 601.2h).
+    Warp(AbilityCost),
     /// CR 702.190a: Sneak {cost} — alternative cost to cast this card from
     /// graveyard during the declare-blockers step by returning an unblocked
     /// attacker. CR 702.190b: the resulting permanent enters tapped and
@@ -1725,8 +1829,10 @@ pub enum Keyword {
     /// instance (origin: `AdditionalCostOrigin::Squad`) and an ETB copy trigger
     /// keyed on `QuantityRef::AdditionalCostPaymentCountFor { origin: Squad }`.
     /// `casting_costs::effective_squad_additional_cost_instances` surfaces the
-    /// per-instance additional costs during casting. Fully wired.
-    Squad(ManaCost),
+    /// per-instance additional costs during casting. Fully wired. The cost is
+    /// usually mana, but can be any cost ("Squad—Exile four cards from your
+    /// graveyard." on Ruthless Radrat), so it is an `AbilityCost`.
+    Squad(AbilityCost),
 
     /// CR 702.29: Typecycling — "{subtype}cycling {cost}": discard this card and pay {cost}
     /// to search your library for a card with the specified subtype.
@@ -1791,10 +1897,11 @@ pub enum Keyword {
     /// CR 702.120a: Escalate [cost] — additional cost for each mode chosen beyond the first
     /// on a modal spell.
     Escalate(AbilityCost),
-    /// CR 702.59a: Recover {cost} — triggered ability: when a creature is put into your
-    /// graveyard from the battlefield, you may pay {cost} to return this card from your
-    /// graveyard to your hand; otherwise exile it.
-    Recover(ManaCost),
+    /// CR 702.59a: Recover [cost] — triggered ability: when a creature is put into your
+    /// graveyard from the battlefield, you may pay [cost] to return this card from your
+    /// graveyard to your hand; otherwise exile it. The cost is usually mana, but may be
+    /// any cost ("Recover—Pay half your life, rounded up." on Garza's Assassin).
+    Recover(AbilityCost),
     /// CR 702.148a: Cleave — alternative cost that removes bracketed text from Oracle text.
     Cleave(ManaCost),
     /// CR 702.125a: Undaunted — costs {1} less for each opponent.
@@ -1880,8 +1987,10 @@ pub enum Keyword {
     /// The ledger is cleared at cleanup (CR 514) by `turns::run_cleanup`.
     /// `casting::casting_variant_candidates` checks the ledger to surface
     /// `CastingVariant::Freerunning`; `casting_costs` substitutes the
-    /// Freerunning cost for the printed cost. Fully wired.
-    Freerunning(ManaCost),
+    /// Freerunning cost for the printed cost. Fully wired. The cost is usually
+    /// mana, but can be any cost ("Freerunning—Return a blue creature you
+    /// control to its owner's hand." on Escape Detection).
+    Freerunning(AbilityCost),
 
     /// CR 702.191a: Increment — spell-cast trigger synthesized in
     /// `database::synthesis::synthesize_increment`.
@@ -1916,6 +2025,26 @@ pub enum Keyword {
 
     /// Fallback for unrecognized keywords.
     Unknown(String),
+}
+
+/// CR 702.45a + CR 702.164a: A keyword written with a number N ("bushido N",
+/// "toxic N") whose N values a quantity can sum over an object's instances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MagnitudeKeyword {
+    /// CR 702.45a: Bushido N.
+    Bushido,
+    /// CR 702.164a: Toxic N.
+    Toxic,
+}
+
+impl MagnitudeKeyword {
+    /// The N of `keyword` when it is an instance of this numbered keyword.
+    pub fn magnitude_of(self, keyword: &Keyword) -> Option<u32> {
+        match (self, keyword) {
+            (Self::Bushido, Keyword::Bushido(n)) | (Self::Toxic, Keyword::Toxic(n)) => Some(*n),
+            _ => None,
+        }
+    }
 }
 
 /// The engine's keyword-list representation policy for a newly granted keyword
@@ -3154,9 +3283,11 @@ fn parse_enchant_target(s: &str) -> Option<TargetFilter> {
     use super::text_grammar::parse_zone_filter;
     use super::text_grammar::OracleResult;
     use super::text_grammar::{
-        parse_enchant_attachment_qualifier, parse_enchant_controller_suffix,
-        parse_enchant_player_base, parse_enchant_qualified_type_leg,
+        parse_enchant_attachment_qualifier, parse_enchant_characteristic_qualifier,
+        parse_enchant_controller_suffix, parse_enchant_player_base,
+        parse_enchant_qualified_type_leg,
     };
+    use nom::branch::alt;
     use nom::bytes::complete::tag;
     use nom::combinator::opt;
     use nom::sequence::preceded;
@@ -3224,7 +3355,14 @@ fn parse_enchant_target(s: &str) -> Option<TargetFilter> {
     // CR 303.4 + CR 702.5a: Optional trailing attachment qualifier — "with
     // another Aura attached to it" (Daybreak Coronet) narrows the legal target
     // set to objects that already carry an attachment of the named kind.
-    let (rest, attachment) = opt(parse_enchant_attachment_qualifier).parse(rest).ok()?;
+    // CR 303.4a + CR 702.5a: or a characteristic qualifier — "with power 3 or
+    // less" (Runner's Bane), "with mana value 2 or less" (Threads of Disloyalty).
+    let (rest, attachment) = opt(alt((
+        parse_enchant_attachment_qualifier,
+        parse_enchant_characteristic_qualifier,
+    )))
+    .parse(rest)
+    .ok()?;
     let (rest, without_keyword) = match super::text_grammar::parse_without_keyword_suffix(rest) {
         Some((props, consumed)) => (&rest[consumed..], props),
         None => (rest, Vec::new()),
@@ -3457,12 +3595,20 @@ impl FromStr for Keyword {
                         parse_keyword_mana_cost(p),
                     )))
                 }
-                "unearth" => return Ok(Keyword::Unearth(parse_keyword_mana_cost(p))),
+                "unearth" => {
+                    return Ok(Keyword::Unearth(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "prowl" => return Ok(Keyword::Prowl(parse_keyword_mana_cost(p))),
                 "morph" => return Ok(Keyword::Morph(MorphCost::Mana(parse_keyword_mana_cost(p)))),
                 "megamorph" => return Ok(Keyword::Megamorph(parse_keyword_mana_cost(p))),
                 "mayhem" => return Ok(Keyword::Mayhem(parse_keyword_mana_cost(p))),
-                "madness" => return Ok(Keyword::Madness(parse_keyword_mana_cost(p))),
+                "madness" => {
+                    return Ok(Keyword::Madness(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "miracle" => return Ok(Keyword::Miracle(parse_keyword_mana_cost(p))),
                 "dash" => return Ok(Keyword::Dash(parse_keyword_mana_cost(p))),
                 // CR 702.119a: Bare Emerge defaults to sacrificing a creature.
@@ -3495,7 +3641,11 @@ impl FromStr for Keyword {
                 }
                 "spectacle" => return Ok(Keyword::Spectacle(parse_keyword_mana_cost(p))),
                 // CR 702.173a: Freerunning alternative cost.
-                "freerunning" => return Ok(Keyword::Freerunning(parse_keyword_mana_cost(p))),
+                "freerunning" => {
+                    return Ok(Keyword::Freerunning(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "surge" => return Ok(Keyword::Surge(parse_keyword_mana_cost(p))),
                 "encore" => return Ok(Keyword::Encore(parse_keyword_mana_cost(p))),
                 "buyback" => {
@@ -3578,6 +3728,7 @@ impl FromStr for Keyword {
                         cost: parse_keyword_mana_cost(p),
                         materials: craft_materials_default(),
                         count: CostObjectCount::exactly(1),
+                        constraint: None,
                     })
                 }
                 "offspring" => return Ok(Keyword::Offspring(parse_keyword_mana_cost(p))),
@@ -3595,7 +3746,11 @@ impl FromStr for Keyword {
                 }
                 "levelup" | "level up" => return Ok(Keyword::LevelUp(parse_keyword_mana_cost(p))),
                 "specialize" => return Ok(Keyword::Specialize(parse_keyword_mana_cost(p))),
-                "warp" => return Ok(Keyword::Warp(parse_keyword_mana_cost(p))),
+                "warp" => {
+                    return Ok(Keyword::Warp(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "sneak" => return Ok(Keyword::Sneak(parse_keyword_mana_cost(p))),
                 "web-slinging" | "webslinging" => {
                     return Ok(Keyword::WebSlinging(parse_keyword_mana_cost(p)))
@@ -3630,7 +3785,11 @@ impl FromStr for Keyword {
                 // CR 702.165
                 "backup" => return Ok(Keyword::Backup(p.parse().unwrap_or(1))),
                 // CR 702.157
-                "squad" => return Ok(Keyword::Squad(parse_keyword_mana_cost(p))),
+                "squad" => {
+                    return Ok(Keyword::Squad(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 // CR 702.56a: Replicate {cost} — repeatable optional additional
                 // cost paid at cast; copy the spell once per payment.
                 "replicate" => {
@@ -3698,7 +3857,11 @@ impl FromStr for Keyword {
                     }))
                 }
                 // CR 702.59a: Recover {cost}
-                "recover" => return Ok(Keyword::Recover(parse_keyword_mana_cost(p))),
+                "recover" => {
+                    return Ok(Keyword::Recover(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 // CR 702.148a: Cleave {cost}
                 "cleave" => return Ok(Keyword::Cleave(parse_keyword_mana_cost(p))),
                 // CR 702.75a; the 4 default is CR 702.75b's errata for pre-errata
@@ -3842,9 +4005,10 @@ impl FromStr for Keyword {
             s if s.starts_with("gift:") => {
                 let kind = match &s["gift:".len()..] {
                     "card" => GiftKind::Card,
-                    "treasure" => GiftKind::Treasure,
-                    "food" => GiftKind::Food,
-                    "tappedfish" => GiftKind::TappedFish,
+                    "treasure" => GiftKind::Token(GiftTokenKind::Treasure),
+                    "food" => GiftKind::Token(GiftTokenKind::Food),
+                    "tappedfish" => GiftKind::Token(GiftTokenKind::TappedFish),
+                    "octopus" => GiftKind::Token(GiftTokenKind::Octopus),
                     _ => GiftKind::Card,
                 };
                 Ok(Keyword::Gift(kind))
@@ -3873,6 +4037,11 @@ impl FromStr for Keyword {
                 cost: ManaCost::zero(),
             })),
             "ripple" => Ok(Keyword::Ripple(1)),
+            // CR 702.63b: "Vanishing" without a number is the bare MTGJSON keyword
+            // name of a permanent printed without one (Out of Time), whose time
+            // counters come from another ability. A numbered Oracle "Vanishing N"
+            // replaces this placeholder when the keyword lists are merged.
+            "vanishing" => Ok(Keyword::Vanishing(0)),
             "totem" => Ok(Keyword::Totem),
             // Unit keywords added for MTGJSON keyword name recognition
             "bargain" => Ok(Keyword::Bargain),
@@ -3898,9 +4067,51 @@ impl FromStr for Keyword {
             "legendarylandwalk" => Ok(Keyword::Landwalk("Legendary".to_string())),
             "nonbasiclandwalk" => Ok(Keyword::Landwalk("Nonbasic".to_string())),
             "snowlandwalk" => Ok(Keyword::Landwalk("Snow".to_string())),
-            _ => Ok(Keyword::Unknown(s.to_string())),
+            // CR 702.14a: "[type]walk" for any other land subtype ("desertwalk").
+            // CR 702.14a + CR 702.14c: "[supertype] [type]walk" ("snow swampwalk")
+            // names a land with BOTH the supertype and the land type.
+            other => Ok(parse_land_subtype_walk(other)
+                .or_else(|| parse_supertype_qualified_land_subtype_walk(other))
+                .map_or_else(|| Keyword::Unknown(s.to_string()), Keyword::Landwalk)),
         }
     }
+}
+
+/// CR 702.14a: "[type]walk" where [type] is a land subtype ("desertwalk").
+/// Returns the canonical subtype the landwalk names.
+fn parse_land_subtype_walk(name: &str) -> Option<String> {
+    super::card_type::LAND_SUBTYPES
+        .iter()
+        .find(|subtype| {
+            all_consuming((
+                nom::bytes::complete::tag_no_case::<_, _, nom::error::Error<&str>>(**subtype),
+                tag("walk"),
+            ))
+            .parse(name)
+            .is_ok()
+        })
+        .map(|subtype| (*subtype).to_string())
+}
+
+/// CR 702.14a: "[supertype] [type]walk" — a land subtype qualified by a
+/// supertype ("snow swampwalk", "snow forestwalk"). The canonical qualifier
+/// lists every required characteristic separated by a space ("Snow Swamp");
+/// the blocking check requires a defending land with all of them (CR 702.14c).
+/// The keyword name arrives with its spaces removed ("snowswampwalk").
+fn parse_supertype_qualified_land_subtype_walk(name: &str) -> Option<String> {
+    let (rest, supertype) = nom::sequence::terminated(
+        nom::branch::alt((
+            nom::combinator::value(
+                "Snow",
+                nom::bytes::complete::tag_no_case::<_, _, nom::error::Error<&str>>("snow"),
+            ),
+            nom::combinator::value("Legendary", nom::bytes::complete::tag_no_case("legendary")),
+        )),
+        nom::combinator::opt(tag(" ")),
+    )
+    .parse(name)
+    .ok()?;
+    parse_land_subtype_walk(rest).map(|subtype| format!("{supertype} {subtype}"))
 }
 
 pub fn normalize_bands_with_other_quality(raw: &str) -> String {
@@ -4029,7 +4240,12 @@ pub fn parse_protection_target(s: &str) -> ProtectionTarget {
         "the chosen color"
         | "chosen color"
         | "the color of your choice"
-        | "color of your choice" => ProtectionTarget::ChosenColor,
+        | "color of your choice"
+        // CR 608.2d: "the color of its controller's choice" (Wishmonger, Pale
+        // Wayfarer) is the same fresh choice made by the target's controller;
+        // the parser names that chooser on the injected `Choose`.
+        | "the color of its controller's choice"
+        | "color of its controller's choice" => ProtectionTarget::ChosenColor,
         // CR 702.16 + CR 205.2: "the chosen card type" resolves at
         // runtime from the source permanent's chosen `CardType` attribute.
         // "the card type of your choice" is the as-resolved phrasing (Pippin,
@@ -4073,6 +4289,9 @@ pub fn parse_protection_target(s: &str) -> ProtectionTarget {
             // — a dynamic color set, expanded into concrete colors at grant time.
             if let Some(set) = parse_protection_color_set(&lower) {
                 return ProtectionTarget::EachColor(set);
+            }
+            if let Some(population) = parse_protection_mana_values_among(&lower) {
+                return ProtectionTarget::EachManaValueAmong(TargetFilter::Typed(population));
             }
             // CR 702.16a + CR 202.3: "mana value N or less/greater" — protection
             // from objects whose mana value satisfies a comparator threshold.
@@ -4128,9 +4347,9 @@ fn parse_protection_color_set(s: &str) -> Option<ProtectionColorSet> {
 
 /// CR 702.16i + CR 608.2c: "each of that creature's colors" / "each of that
 /// permanent's colors" — the colors of the object the enclosing ability
-/// already refers to, bound to the parent target. "That spell" and "its" are
-/// left untyped: they name a triggering spell or the protected object itself,
-/// which this referent does not cover. The demonstrative names an object
+/// already refers to, bound to the parent target; "each of that spell's colors"
+/// names the spell that triggered the ability (`TriggeringSource`). "Its" names
+/// the protected object itself and lowers to `ProtectionColorSet::OwnColors`. The demonstrative names an object
 /// an earlier instruction of the same ability chose, so the quality only
 /// appears inside a resolving effect, where it is latched
 /// (`effects::effect::snapshot_transient_modifications`); no printed static
@@ -4141,13 +4360,35 @@ fn parse_protection_referent_colors(s: &str) -> Option<ProtectionColorSet> {
     all_consuming(terminated(
         preceded(
             tag::<_, _, E<'_>>("each of that "),
-            terminated(alt((tag("creature"), tag("permanent"))), tag("'s colors")),
+            terminated(
+                alt((
+                    value(
+                        TargetFilter::ParentTarget,
+                        alt((tag("creature"), tag("permanent"))),
+                    ),
+                    // CR 608.2k: "that spell" in a triggered ability is the
+                    // spell its trigger condition referred to (Opal Titan).
+                    value(TargetFilter::TriggeringSource, tag("spell")),
+                )),
+                tag("'s colors"),
+            ),
         ),
         opt(tag(".")),
     ))
     .parse(s)
     .ok()
-    .map(|_| ProtectionColorSet::ColorsOf(TargetFilter::ParentTarget))
+    .map(|(_, referent)| ProtectionColorSet::ColorsOf(referent))
+    .or_else(|| {
+        // CR 702.16i + CR 105.2: "each of its colors" — the protected object's
+        // own colors (`ProtectionColorSet::OwnColors`).
+        all_consuming(terminated(
+            tag::<_, _, E<'_>>("each of its colors"),
+            opt(tag(".")),
+        ))
+        .parse(s)
+        .ok()
+        .map(|_| ProtectionColorSet::OwnColors)
+    })
 }
 
 /// CR 702.16a + CR 202.3: Parse "mana value N or less/greater" into a
@@ -4205,6 +4446,30 @@ fn parse_protection_typed_phrase(s: &str) -> Option<TypedFilter> {
     let mut filter = TypedFilter::default();
     filter.type_filters = type_filters;
     Some(filter)
+}
+
+/// CR 702.16a + CR 202.3 + CR 109.5: "each mana value among <type> you control".
+/// One trailing period is tolerated, as in [`parse_protection_color_set`].
+fn parse_protection_mana_values_among(s: &str) -> Option<TypedFilter> {
+    type E<'a> = nom::error::Error<&'a str>;
+
+    all_consuming(delimited(
+        tag::<_, _, E<'_>>("each mana value among "),
+        alt((
+            value(TypeFilter::Artifact, tag("artifacts")),
+            value(TypeFilter::Creature, tag("creatures")),
+            value(TypeFilter::Enchantment, tag("enchantments")),
+            value(TypeFilter::Permanent, tag("permanents")),
+        )),
+        (tag(" you control"), opt(tag("."))),
+    ))
+    .parse(s)
+    .ok()
+    .map(|(_, core)| TypedFilter {
+        type_filters: vec![core],
+        controller: Some(super::ability::ControllerRef::You),
+        ..TypedFilter::default()
+    })
 }
 
 fn parse_protection_mana_value_filter(s: &str) -> Option<TypedFilter> {
@@ -4436,7 +4701,14 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
             .map_err(|error| format!("Ripple: {error}")),
         "Totem" => Ok(Keyword::Totem),
         // Parameterized: ManaCost (new keywords)
-        "Warp" => Ok(Keyword::Warp(mana(data)?)),
+        // CR 702.185a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Warp" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Warp(cost))
+            } else {
+                Ok(Keyword::Warp(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Sneak" => Ok(Keyword::Sneak(mana(data)?)),
         "WebSlinging" => Ok(Keyword::WebSlinging(mana(data)?)),
         // Parameterized: u32 (new keywords)
@@ -4505,7 +4777,14 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
                 Ok(Keyword::Eternalize(EternalizeCost::Mana(mana(data)?)))
             }
         }
-        "Unearth" => Ok(Keyword::Unearth(mana(data)?)),
+        // CR 702.84a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Unearth" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Unearth(cost))
+            } else {
+                Ok(Keyword::Unearth(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Prowl" => Ok(Keyword::Prowl(mana(data)?)),
         "Morph" => {
             if let Ok(morph_cost) = serde_json::from_value::<MorphCost>(data.clone()) {
@@ -4518,7 +4797,14 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
         // CR 702.187b: MTGJSON may provide bare "Mayhem"; the Oracle parser
         // overwrites with the real mana cost extracted from reminder text.
         "Mayhem" => Ok(Keyword::Mayhem(mana(data)?)),
-        "Madness" => Ok(Keyword::Madness(mana(data)?)),
+        // CR 702.35a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Madness" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Madness(cost))
+            } else {
+                Ok(Keyword::Madness(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Miracle" => Ok(Keyword::Miracle(mana(data)?)),
         "Dash" => Ok(Keyword::Dash(mana(data)?)),
         // CR 702.119a: Historic bare Emerge payloads use only the mana cost,
@@ -4570,10 +4856,26 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
         "MoreThanMeetsTheEye" => Ok(Keyword::MoreThanMeetsTheEye(mana(data)?)),
         "Spectacle" => Ok(Keyword::Spectacle(mana(data)?)),
         // CR 702.173a: Freerunning alternative cost.
-        "Freerunning" => Ok(Keyword::Freerunning(mana(data)?)),
+        // Accepts both the legacy ManaCost payload and the AbilityCost one.
+        "Freerunning" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Freerunning(cost))
+            } else {
+                Ok(Keyword::Freerunning(AbilityCost::Mana {
+                    cost: mana(data)?,
+                }))
+            }
+        }
         "Surge" => Ok(Keyword::Surge(mana(data)?)),
         // CR 702.59a: Recover {cost}
-        "Recover" => Ok(Keyword::Recover(mana(data)?)),
+        // CR 702.59a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Recover" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Recover(cost))
+            } else {
+                Ok(Keyword::Recover(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Encore" => Ok(Keyword::Encore(mana(data)?)),
         "Buyback" => {
             // Accept both legacy ManaCost format and new BuybackCost tagged format.
@@ -4697,16 +4999,25 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
                             })
                     })
                     .unwrap_or_default();
+                let constraint = data
+                    .get("constraint")
+                    .map(|value| {
+                        serde_json::from_value(value.clone())
+                            .map_err(|e| format!("Craft constraint: {e}"))
+                    })
+                    .transpose()?;
                 Ok(Keyword::Craft {
                     cost: mana(cost_val)?,
                     materials,
                     count,
+                    constraint,
                 })
             } else {
                 Ok(Keyword::Craft {
                     cost: mana(data)?,
                     materials: craft_materials_default(),
                     count: CostObjectCount::exactly(1),
+                    constraint: None,
                 })
             }
         }
@@ -4819,7 +5130,15 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
             }
         }
         // CR 702.157
-        "Squad" => Ok(Keyword::Squad(mana(data)?)),
+        // CR 702.157a: Squad cost. Accepts both the legacy ManaCost payload
+        // and the AbilityCost one.
+        "Squad" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Squad(cost))
+            } else {
+                Ok(Keyword::Squad(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         // CR 702.56a: Replicate {cost}
         "Replicate" => serde_json::from_value(data.clone())
             .map(Keyword::Replicate)
@@ -4957,7 +5276,9 @@ pub mod test_helpers {
             Keyword::Bushido(3),
             Keyword::Frenzy(3),
             Keyword::Tribute(3),
-            Keyword::Unearth(mc("{2}{R}")),
+            Keyword::Unearth(AbilityCost::PayEnergy {
+                amount: QuantityExpr::Fixed { value: 8 },
+            }),
             Keyword::Afterlife(3),
             Keyword::Enchant(TargetFilter::SelfRef),
             Keyword::EtbCounter {
@@ -4991,7 +5312,9 @@ pub mod test_helpers {
             Keyword::morph(pay_life_cost()),
             Keyword::Megamorph(mc("{2}{R}")),
             Keyword::Mayhem(mc("{2}{R}")),
-            Keyword::Madness(mc("{2}{R}")),
+            Keyword::Madness(AbilityCost::Composite {
+                costs: vec![AbilityCost::Mana { cost: mc("{2}{B}") }, pay_life_cost()],
+            }),
             Keyword::Miracle(mc("{2}{R}")),
             Keyword::Dash(mc("{2}{R}")),
             Keyword::Emerge(EmergeCost::from_quality(
@@ -5039,6 +5362,7 @@ pub mod test_helpers {
                 cost: mc("{3}{B}"),
                 materials: TypedFilter::new(TypeFilter::Artifact).into(),
                 count: CostObjectCount::exactly(2),
+                constraint: None,
             },
             Keyword::Offspring(mc("{2}{R}")),
             Keyword::Impending {
@@ -5067,12 +5391,14 @@ pub mod test_helpers {
                 count: 2,
                 cost: mc("{1}{R}"),
             },
-            Keyword::Warp(mc("{2}{R}")),
+            Keyword::Warp(AbilityCost::Composite {
+                costs: vec![AbilityCost::Mana { cost: mc("{B}") }, pay_life_cost()],
+            }),
             Keyword::Sneak(mc("{2}{R}")),
             Keyword::WebSlinging(mc("{2}{R}")),
             Keyword::Mobilize(QuantityExpr::Fixed { value: 3 }),
             // CR 702.174a: Longstalk Brawl promises a Fish, not a card.
-            Keyword::Gift(GiftKind::TappedFish),
+            Keyword::Gift(GiftKind::Token(GiftTokenKind::TappedFish)),
             // CR 701.57a: the broken arm said 0.
             Keyword::Discover(3),
             Keyword::Poisonous(3),
@@ -5090,7 +5416,12 @@ pub mod test_helpers {
             Keyword::Teamwork(3),
             Keyword::Soulshift(3),
             Keyword::Backup(3),
-            Keyword::Squad(mc("{2}{R}")),
+            Keyword::Squad(AbilityCost::Exile {
+                count: 4,
+                zone: Some(crate::types::zones::Zone::Graveyard),
+                filter: None,
+                constraint: None,
+            }),
             Keyword::Typecycling {
                 cost: mc("{2}"),
                 subtype: "Plains".to_string(),
@@ -5104,7 +5435,7 @@ pub mod test_helpers {
             Keyword::Transmute(mc("{2}{R}")),
             Keyword::Transfigure(mc("{2}{R}")),
             Keyword::Escalate(pay_life_cost()),
-            Keyword::Recover(mc("{2}{R}")),
+            Keyword::Recover(pay_life_cost()),
             Keyword::Cleave(mc("{2}{R}")),
             Keyword::Replicate(ReplicateCost::Mana(mc("{2}{R}"))),
             Keyword::Awaken {
@@ -5112,7 +5443,11 @@ pub mod test_helpers {
                 cost: mc("{5}{W}{W}{W}"),
             },
             Keyword::MoreThanMeetsTheEye(mc("{2}{R}")),
-            Keyword::Freerunning(mc("{2}{R}")),
+            Keyword::Freerunning(AbilityCost::ReturnToHand {
+                count: 1,
+                filter: None,
+                from_zone: None,
+            }),
             Keyword::Specialize(mc("{2}{R}")),
             Keyword::Offering("Fox".to_string()),
             Keyword::Unknown("Xyzzy".to_string()),
@@ -5124,6 +5459,20 @@ pub mod test_helpers {
 mod tests {
     use super::test_helpers::{pay_life_cost, payload_bearing_samples};
     use super::*;
+
+    /// CR 702.63b: the bare MTGJSON name "Vanishing" (no number) is the
+    /// numberless keyword, not an unknown one.
+    #[test]
+    fn bare_vanishing_is_vanishing_without_a_number() {
+        assert_eq!(
+            "Vanishing".parse::<Keyword>().unwrap(),
+            Keyword::Vanishing(0)
+        );
+        assert_eq!(
+            "Vanishing:3".parse::<Keyword>().unwrap(),
+            Keyword::Vanishing(3)
+        );
+    }
 
     /// CR 702.16k + CR 608.2c: "protection from that player" names the player
     /// targeted by the enclosing ability, not a card type. The atomic-quality
@@ -5865,8 +6214,9 @@ mod tests {
 
     /// CR 702.16i + CR 608.2c: "each of that creature's colors" (Éowyn,
     /// Fearless Knight) and "each of that permanent's colors" (Samite Elder)
-    /// are the colors of the parent's referent. "That spell" (Opal Titan) and
-    /// "its" (Earnest Fellowship) name other referents and stay untyped.
+    /// are the colors of the parent's referent. "That spell" (Opal Titan) names
+    /// the triggering spell and "its" (Earnest Fellowship) the protected
+    /// object's own colors.
     #[test]
     fn parse_protection_target_referent_colors() {
         let referent =
@@ -5878,15 +6228,16 @@ mod tests {
         ] {
             assert_eq!(parse_protection_target(quality), referent, "{quality}");
         }
-        for quality in ["each of that spell's colors", "each of its colors"] {
-            assert!(
-                matches!(
-                    parse_protection_target(quality),
-                    ProtectionTarget::CardType(_)
-                ),
-                "{quality}"
-            );
-        }
+        assert_eq!(
+            parse_protection_target("each of that spell's colors"),
+            ProtectionTarget::EachColor(ProtectionColorSet::ColorsOf(
+                TargetFilter::TriggeringSource
+            ))
+        );
+        assert_eq!(
+            parse_protection_target("each of its colors"),
+            ProtectionTarget::EachColor(ProtectionColorSet::OwnColors)
+        );
     }
 
     /// CR 702.16 + CR 205.2: "the chosen card type" / "chosen card
@@ -6223,6 +6574,54 @@ mod tests {
         }
     }
 
+    /// CR 303.4a + CR 702.5a: a trailing characteristic qualifier narrows the
+    /// creature leg — "with power 3 or less" (Runner's Bane), "with mana value 2
+    /// or less" (Threads of Disloyalty), and the "or greater" direction.
+    #[test]
+    fn parse_enchant_creature_with_characteristic_qualifier() {
+        use super::super::ability::{Comparator, PtStat, PtValueScope, QuantityExpr};
+        let fixed = |value| QuantityExpr::Fixed { value };
+        for (phrase, prop) in [
+            (
+                "Enchant:creature with power 3 or less",
+                FilterProp::PtComparison {
+                    stat: PtStat::Power,
+                    scope: PtValueScope::Current,
+                    comparator: Comparator::LE,
+                    value: fixed(3),
+                },
+            ),
+            (
+                "Enchant:creature with toughness 4 or greater",
+                FilterProp::PtComparison {
+                    stat: PtStat::Toughness,
+                    scope: PtValueScope::Current,
+                    comparator: Comparator::GE,
+                    value: fixed(4),
+                },
+            ),
+            (
+                "Enchant:creature with mana value 2 or less",
+                FilterProp::Cmc {
+                    comparator: Comparator::LE,
+                    value: fixed(2),
+                },
+            ),
+        ] {
+            let Keyword::Enchant(TargetFilter::Typed(tf)) = Keyword::from_str(phrase).unwrap()
+            else {
+                panic!("expected typed Enchant for {phrase}");
+            };
+            assert_eq!(tf.type_filters, vec![TypeFilter::Creature], "{phrase}");
+            assert_eq!(tf.properties, vec![prop], "{phrase}");
+        }
+        // A qualifier with no comparator suffix is not an Enchant restriction.
+        assert!(!matches!(
+            Keyword::from_str("Enchant:creature with power 3"),
+            Ok(Keyword::Enchant(_))
+        ));
+    }
+
     #[test]
     fn parse_enchant_as_target_filter() {
         let enchant = Keyword::from_str("Enchant:creature").unwrap();
@@ -6257,6 +6656,7 @@ mod tests {
                 kind: AttachmentKind::Aura,
                 controller: None,
                 exclude_source: crate::types::ability::SourceExclusion::Exclude,
+                supertype: None,
             }),
             "expected FilterProp::HasAttachment {{ Aura, exclude_source }}; got {:?}",
             tf.properties
@@ -6512,7 +6912,12 @@ mod tests {
 
         // CR 702.157: Squad
         let squad = Keyword::from_str("Squad:{2}").unwrap();
-        assert!(matches!(squad, Keyword::Squad(ManaCost::Cost { .. })));
+        assert!(matches!(
+            squad,
+            Keyword::Squad(AbilityCost::Mana {
+                cost: ManaCost::Cost { .. }
+            })
+        ));
     }
 
     #[test]
@@ -6667,9 +7072,11 @@ mod tests {
             Keyword::Saddle(3),
             Keyword::Soulshift(5),
             Keyword::Backup(1),
-            Keyword::Squad(ManaCost::Cost {
-                shards: vec![],
-                generic: 2,
+            Keyword::Squad(AbilityCost::Mana {
+                cost: ManaCost::Cost {
+                    shards: vec![],
+                    generic: 2,
+                },
             }),
             Keyword::Typecycling {
                 cost: ManaCost::Cost {
@@ -6688,7 +7095,10 @@ mod tests {
     fn tagged_keyword_payloads_deserialize_without_substitution() {
         let gift: Keyword = serde_json::from_str(r#"{"Gift":{"type":"TappedFish"}}"#)
             .expect("Gift payload deserializes");
-        assert_eq!(gift, Keyword::Gift(GiftKind::TappedFish));
+        assert_eq!(
+            gift,
+            Keyword::Gift(GiftKind::Token(GiftTokenKind::TappedFish))
+        );
 
         let discover: Keyword =
             serde_json::from_str(r#"{"Discover": 7}"#).expect("Discover payload deserializes");
@@ -6874,6 +7284,7 @@ mod tests {
                                 },
                             ]),
                     )),
+                    constraint: None,
                 },
             ],
         }));
@@ -6933,7 +7344,9 @@ mod tests {
     #[test]
     fn recover_from_str_parses_cost() {
         let parsed = Keyword::from_str("recover:{2}{B}").unwrap();
-        let expected_cost = parse_keyword_mana_cost("{2}{B}");
+        let expected_cost = AbilityCost::Mana {
+            cost: parse_keyword_mana_cost("{2}{B}"),
+        };
         match parsed {
             Keyword::Recover(cost) => {
                 assert_eq!(cost, expected_cost, "Recover cost mismatch");
@@ -6945,11 +7358,22 @@ mod tests {
     /// CR 702.59a: Recover keyword discriminant and serde round-trip.
     #[test]
     fn recover_kind_and_round_trip() {
-        let kw = Keyword::Recover(parse_keyword_mana_cost("{2}{B}"));
+        let kw = Keyword::Recover(AbilityCost::Mana {
+            cost: parse_keyword_mana_cost("{2}{B}"),
+        });
         assert_eq!(kw.kind(), KeywordKind::Recover);
         let json = serde_json::to_value(&kw).unwrap();
         let deserialized: Keyword = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(kw, deserialized, "round-trip failed for {json}");
+        // Legacy payloads stored the bare ManaCost.
+        let legacy = serde_json::json!({
+            "Recover": serde_json::to_value(parse_keyword_mana_cost("{2}{B}")).unwrap(),
+        });
+        assert_eq!(
+            serde_json::from_value::<Keyword>(legacy).unwrap(),
+            kw,
+            "a legacy mana payload still loads"
+        );
     }
 
     /// CR 702.59a: Recover keyword_from_tagged deserialization.
@@ -6972,7 +7396,9 @@ mod tests {
     #[test]
     fn freerunning_from_str_parses_cost() {
         let parsed = Keyword::from_str("freerunning:{3}{B}{B}").unwrap();
-        let expected_cost = parse_keyword_mana_cost("{3}{B}{B}");
+        let expected_cost = AbilityCost::Mana {
+            cost: parse_keyword_mana_cost("{3}{B}{B}"),
+        };
         match parsed {
             Keyword::Freerunning(cost) => {
                 assert_eq!(cost, expected_cost, "Freerunning cost mismatch");
@@ -6984,7 +7410,9 @@ mod tests {
     /// CR 702.173a: Freerunning keyword discriminant and serde round-trip.
     #[test]
     fn freerunning_kind_and_round_trip() {
-        let kw = Keyword::Freerunning(parse_keyword_mana_cost("{3}{B}{B}"));
+        let kw = Keyword::Freerunning(AbilityCost::Mana {
+            cost: parse_keyword_mana_cost("{3}{B}{B}"),
+        });
         assert_eq!(kw.kind(), KeywordKind::Freerunning);
         let json = serde_json::to_value(&kw).unwrap();
         let deserialized: Keyword = serde_json::from_value(json.clone()).unwrap();
@@ -7003,7 +7431,8 @@ mod tests {
         let kw = keyword_from_tagged("Freerunning", &data).unwrap();
         assert_eq!(kw.kind(), KeywordKind::Freerunning);
         match kw {
-            Keyword::Freerunning(_) => {} // cost shape validated by ManaCost deser
+            // The legacy bare ManaCost payload reads as a mana cost.
+            Keyword::Freerunning(AbilityCost::Mana { .. }) => {}
             other => panic!("expected Keyword::Freerunning, got {other:?}"),
         }
     }
@@ -7506,7 +7935,22 @@ mod tests {
 
         // CR 702.174a: Longstalk Brawl gifts a tapped Fish, not a card.
         let gift: Keyword = serde_json::from_str(r#"{"Gift": {"type": "TappedFish"}}"#).unwrap();
-        assert_eq!(gift, Keyword::Gift(GiftKind::TappedFish));
+        assert_eq!(
+            gift,
+            Keyword::Gift(GiftKind::Token(GiftTokenKind::TappedFish))
+        );
+
+        // CR 702.174i: Octomancer gifts an 8/8 Octopus; the token family keeps
+        // the flat tag on the wire in both directions.
+        let octopus: Keyword = serde_json::from_str(r#"{"Gift": {"type": "Octopus"}}"#).unwrap();
+        assert_eq!(
+            octopus,
+            Keyword::Gift(GiftKind::Token(GiftTokenKind::Octopus))
+        );
+        assert_eq!(
+            serde_json::to_value(GiftKind::Token(GiftTokenKind::Octopus)).unwrap(),
+            serde_json::json!({"type": "Octopus"})
+        );
 
         // CR 702.62a: Rift Bolt — Suspend 1—{R}. The count drove the time
         // counters and the cost is what `effective_suspend_cost` reads.
@@ -7621,5 +8065,23 @@ mod tests {
                 parsed.unwrap()
             );
         }
+    }
+
+    /// CR 702.14a: "[type]walk" names any land subtype, not only the basics.
+    #[test]
+    fn land_subtype_walk_parses_any_land_subtype() {
+        assert_eq!(
+            "Desertwalk".parse::<Keyword>().unwrap(),
+            Keyword::Landwalk("Desert".to_string())
+        );
+        assert_eq!(
+            "Islandwalk".parse::<Keyword>().unwrap(),
+            Keyword::Landwalk("Island".to_string())
+        );
+        // Control: a word that is no land subtype stays unknown.
+        assert!(matches!(
+            "Sandwalk".parse::<Keyword>().unwrap(),
+            Keyword::Unknown(_)
+        ));
     }
 }

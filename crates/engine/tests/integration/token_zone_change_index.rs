@@ -73,7 +73,7 @@ use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::keywords::GiftKind;
+use engine::types::keywords::{GiftKind, GiftTokenKind};
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -1963,6 +1963,7 @@ fn copy_token_effect(additional_modifications: Vec<ContinuousModification>) -> E
         count: QuantityExpr::Fixed { value: 1 },
         extra_keywords: Vec::new(),
         additional_modifications,
+        attach_to: None,
     }
 }
 
@@ -2103,7 +2104,7 @@ fn drive_s6_observed(mint_batch: bool) -> (GameRunner, SiteRun, Vec<GameEvent>, 
     // `make_gift_ability`.
     let mut ability = ResolvedAbility::new(
         Effect::GiftDelivery {
-            kind: GiftKind::Treasure,
+            kind: GiftKind::Token(GiftTokenKind::Treasure),
         },
         Vec::new(),
         host,

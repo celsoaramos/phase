@@ -321,7 +321,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         // CR 115.1c: a draw replacement's target slot is its substitute head's
         // slot (Words of War's "deals 2 damage to any target"), so the slot's
         // polarity is the substitute's.
-        Effect::CreateDrawReplacement { replacement_effect } => {
+        Effect::CreateDrawReplacement { replacement_effect, .. } => {
             effect_polarity(&replacement_effect.effect)
         }
         // Pump: beneficial only if both modifiers are non-negative. The sign
@@ -588,6 +588,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::Endure { .. }
         | Effect::EpicCopy { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExileFromTopUntil { .. }
         | Effect::ExileHaunting { .. }
         | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
@@ -603,6 +604,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::FreeCastFromZones { .. }
         | Effect::GainActivatedAbilitiesOfTarget { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::GainEnergy { .. }
         | Effect::GiveControl { .. }
         | Effect::GoadAll { .. }
@@ -633,7 +635,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::PayCost { .. }
         | Effect::PhaseIn { .. }
         | Effect::Planeswalk
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::ProcessRadCounters
         | Effect::ProliferateTarget { .. }
         | Effect::PumpAll { .. }
@@ -650,6 +652,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         // CR 725.1: crowning a player OTHER than yourself ("target opponent
         // becomes the monarch"). Whether handing out the designation helps you
         // is card-specific — Jared Carthalion wants an opponent crowned so it
@@ -702,9 +705,11 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::UnattachAll { .. }
         | Effect::Unimplemented { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::VentureInto { .. }
         | Effect::VentureIntoDungeon
         | Effect::Vote { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. } => EffectPolarity::Contextual,
     }
 }
@@ -717,7 +722,7 @@ pub(crate) fn extract_target_filter(effect: &Effect) -> Option<&TargetFilter> {
         // engine's slot authority decides; an untargeted "each player returns a
         // permanent they control" substitute (Words of
         // Wind) declares none.
-        Effect::CreateDrawReplacement { replacement_effect } => {
+        Effect::CreateDrawReplacement { replacement_effect, .. } => {
             engine::types::ability::extract_target_filter_from_effect(&replacement_effect.effect)
         }
         // Beneficial effects
@@ -776,6 +781,11 @@ pub(crate) fn extract_target_filter(effect: &Effect) -> Option<&TargetFilter> {
             ..
         }
         | Effect::Unsuspect {
+            scope: EffectScope::Single,
+            target,
+            ..
+        }
+        | Effect::Ungoad {
             scope: EffectScope::Single,
             target,
             ..
@@ -1914,6 +1924,58 @@ pub(crate) fn aura_polarity(source: &GameObject) -> EffectPolarity {
     EffectPolarity::Contextual
 }
 
+/// The polarity of an unconditional phase trigger tied to the host's controller whose whole
+/// effect lands on "that player". A closed list; anything else is `None`.
+fn upkeep_polarity_for_host_controller(
+    trigger: &engine::types::ability::TriggerDefinition,
+) -> Option<EffectPolarity> {
+    if trigger.mode != TriggerMode::Phase
+        || trigger.valid_target != Some(TargetFilter::ParentTargetController)
+        || trigger.condition.is_some()
+        || trigger.optional
+    {
+        return None;
+    }
+    let execute = trigger.execute.as_deref()?;
+    if execute.optional || execute.condition.is_some() || execute.sub_ability.is_some() {
+        return None;
+    }
+    match &*execute.effect {
+        Effect::Draw {
+            target: TargetFilter::TriggeringPlayer,
+            ..
+        }
+        | Effect::GainLife {
+            player: TargetFilter::TriggeringPlayer,
+            ..
+        } => Some(EffectPolarity::Beneficial),
+        Effect::LoseLife {
+            target: Some(TargetFilter::TriggeringPlayer),
+            ..
+        }
+        | Effect::DealDamage {
+            target: TargetFilter::TriggeringPlayer,
+            ..
+        } => Some(EffectPolarity::Harmful),
+        _ => None,
+    }
+}
+
+/// An Aura with no statics and no abilities of its own, whose every trigger only pays the
+/// controller of the creature wearing it (Super Intelligence).
+pub(crate) fn aura_only_pays_the_host_controller(aura: &GameObject) -> bool {
+    let mut triggers = aura.trigger_definitions.iter_unchecked().peekable();
+    triggers.peek().is_some()
+        && aura.static_definitions.iter_unchecked().next().is_none()
+        && aura.abilities.is_empty()
+        && triggers.all(|entry| {
+            matches!(
+                upkeep_polarity_for_host_controller(&entry.definition),
+                Some(EffectPolarity::Beneficial)
+            )
+        })
+}
+
 /// Classify a trigger on an Aura as beneficial/harmful to the *enchanted
 /// permanent's controller* (the host's controller — not the aura's controller).
 /// Used by `aura_polarity` to flag auras whose value accrues to the host owner
@@ -1937,6 +1999,27 @@ fn trigger_mode_polarity_for_host(
             return polarity;
         }
     }
+    // "Whenever enchanted creature attacks or blocks, its controller loses 2 life" (Sinister
+    // Possession), "this Aura deals 2 damage to that land's controller" (Psychic Venom): the
+    // host's controller pays, so the Aura is a curse on whoever wears it.
+    if matches!(
+        &*execute.effect,
+        Effect::LoseLife {
+            target: Some(TargetFilter::ParentTargetController),
+            ..
+        } | Effect::DealDamage {
+            target: TargetFilter::ParentTargetController,
+            ..
+        }
+    ) {
+        return EffectPolarity::Harmful;
+    }
+    // CR 303.4 + CR 503.1a: "At the beginning of the upkeep of enchanted creature's
+    // controller, that player draws a card" (Super Intelligence): the trigger watches the
+    // host's controller, so "that player" is whoever wears the Aura.
+    if let Some(polarity) = upkeep_polarity_for_host_controller(trigger) {
+        return polarity;
+    }
     match trigger.mode {
         // "Whenever enchanted land is tapped for mana, its controller adds …"
         // — bonus mana goes to the host's controller.
@@ -1949,7 +2032,7 @@ fn trigger_mode_polarity_for_host(
 
 /// The filter names the permanent the source is attached to ("enchanted
 /// creature" / "equipped creature").
-fn filter_is_attached_host(filter: &TargetFilter) -> bool {
+pub(crate) fn filter_is_attached_host(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::AttachedTo => true,
         TargetFilter::Typed(typed) => typed.properties.iter().any(|p| {
@@ -1981,6 +2064,7 @@ pub(crate) fn static_mode_polarity(mode: &StaticMode) -> EffectPolarity {
         | StaticMode::CantBeTargeted { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::DamageCantBePrevented
         | StaticMode::Protection
         | StaticMode::CastWithFlash => EffectPolarity::Beneficial,
         // Continuous, cost changes, and others depend on modifications/context
@@ -2280,7 +2364,7 @@ pub(crate) fn modification_polarity(m: &ContinuousModification) -> EffectPolarit
         | ContinuousModification::AddSubtype { .. } => EffectPolarity::Beneficial,
         ContinuousModification::GrantTrigger { trigger } => granted_trigger_polarity(trigger),
         ContinuousModification::RemoveKeyword { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::RemoveSubtype { .. } => EffectPolarity::Harmful,
         // SetPower/SetToughness, SetColor, etc. are contextual — could go either way.
@@ -2627,9 +2711,10 @@ fn modification_rides_a_trick(modification: &ContinuousModification) -> bool {
             | ContinuousModification::GrantAbility { .. }
             | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+            | ContinuousModification::GrantKeywordsOfKind { .. }
             | ContinuousModification::GrantTrigger { .. }
             | ContinuousModification::GrantReplacement { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::AddType { .. }
             | ContinuousModification::RemoveType { .. }
             | ContinuousModification::AddSubtype { .. }
@@ -2648,6 +2733,7 @@ fn modification_rides_a_trick(modification: &ContinuousModification) -> bool {
             | ContinuousModification::AddAllBasicLandTypes
             | ContinuousModification::AddAllLandTypes
             | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddSubtypesOf { .. }
             | ContinuousModification::AddChosenColor { .. }
             | ContinuousModification::RemoveChosenKeyword
             | ContinuousModification::AddChosenKeyword
@@ -2655,7 +2741,7 @@ fn modification_rides_a_trick(modification: &ContinuousModification) -> bool {
             | ContinuousModification::AddColor { .. }
             | ContinuousModification::SwitchPowerToughness
             | ContinuousModification::AssignDamageFromToughness
-            | ContinuousModification::AssignDamageAsThoughUnblocked
+            | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
             | ContinuousModification::AssignNoCombatDamage
             | ContinuousModification::ChangeController
             | ContinuousModification::ChangeControllerToDesignation { .. }
@@ -2713,13 +2799,14 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantCauseSacrificeOrExile { .. }
         | StaticMode::CantCauseForcedAction { .. }
         | StaticMode::CastWithFlash
-        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::CastWithKeyword { .. }
         | StaticMode::CastWithAlternativeCost { .. }
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::ModifyCost { .. }
         | StaticMode::ImposeAdditionalCost { .. }
+        | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }
@@ -2727,6 +2814,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantGainLife
         | StaticMode::CantLoseLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::PlayerProtection(..)
         | StaticMode::MustAttackDefender { .. }
         | StaticMode::MustBlock
@@ -2738,6 +2826,9 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
+        | StaticMode::RevealFirstDraw { .. }
+        | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::GraveyardCastPermission { .. }
         | StaticMode::TopOfLibraryCastPermission { .. }
         | StaticMode::TopOfLibraryHasPlot
@@ -2748,6 +2839,9 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::CantChooseAsCastTarget { .. }
+        | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -2779,11 +2873,15 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::MustBeBlockedByAll { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::NoteAsPutInto { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -2791,11 +2889,14 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
         | StaticMode::MaximumHandSize { .. }
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantHaveKeyword { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
+        | StaticMode::StateBasedActionDoesntApply { .. }
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
@@ -2807,6 +2908,8 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockWhileTapped
+        | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -2835,6 +2938,8 @@ fn static_mode_is_bound_to_combat(mode: &StaticMode) -> bool {
             | StaticMode::MustAttack
             | StaticMode::MustAttackDefender { .. }
             | StaticMode::MustAttackAwayFromSource
+            | StaticMode::MustAttackIfControllerAttacks
+            | StaticMode::MustAttackWithAtLeastOneCreature { .. }
             | StaticMode::Goaded
             | StaticMode::MustBlock
             | StaticMode::MustBlockAttacker { .. }
@@ -3311,7 +3416,7 @@ mod temporary_combat_modifier_tests {
             Keyword::Escape(EscapeCost::Mana(mana())),
             Keyword::Embalm(EmbalmCost::Mana(mana())),
             Keyword::JumpStart,
-            Keyword::Unearth(mana()),
+            Keyword::Unearth(AbilityCost::Mana { cost: mana() }),
             Keyword::Changeling,
             Keyword::Flash,
             Keyword::Absorb(1),
@@ -3777,7 +3882,10 @@ This creature can't be blocked by creatures with power 2 or less."#,
             },
             StaticMode::CantBeBlockedByMoreThan { max: 1 },
             StaticMode::CantBeBlockedUnlessAllBlock,
-            StaticMode::MustBeBlocked { by: None },
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            },
             StaticMode::MustBeBlockedByAll { blockers: None },
             StaticMode::CanAttackWithDefender,
         ] {
@@ -3795,6 +3903,7 @@ This creature can't be blocked by creatures with power 2 or less."#,
             target: TargetFilter::ParentTarget,
             attacker: None,
             duration: Duration::UntilEndOfTurn,
+            scope: engine::types::ability::EffectScope::Single,
         };
         for rider in [set_tap_state(), pump_all(), forced_block] {
             assert_eq!(beside_a_pump(&rider), Whole, "{rider:?} rides a pump");
@@ -3938,6 +4047,7 @@ mod grant_trigger_polarity_tests {
         // so its polarity must read the substitute (harmful damage), not a
         // neutral carrier that lets the AI aim the damage at itself.
         let wrap = |effect: Effect| Effect::CreateDrawReplacement {
+            drawer: None,
             replacement_effect: Box::new(AbilityDefinition::new(AbilityKind::Spell, effect)),
         };
         let damage = wrap(Effect::DealDamage {
@@ -5722,7 +5832,7 @@ mod live_quantity_targeting_tests {
             }
         );
         assert_ineligible_on_root_and_fixed_child!("repeat_until", |node: &mut ResolvedAbility| {
-            node.repeat_until = Some(RepeatContinuation::ControllerChoice);
+            node.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
         });
         assert_ineligible_on_root_and_fixed_child!(
             "replacement_applied",
@@ -6890,6 +7000,28 @@ mod host_trigger_aura_polarity_tests {
         );
     }
 
+    /// Flag 261651cd: the upkeep belongs to the host's controller, and so does the card.
+    #[test]
+    fn upkeep_of_the_host_controller_reads_for_that_player() {
+        for (text, expected) in [
+            ("that player draws a card.", EffectPolarity::Beneficial),
+            ("that player loses 1 life.", EffectPolarity::Harmful),
+        ] {
+            let text = format!(
+                "Enchant creature\nAt the beginning of the upkeep of enchanted creature's controller, {text}"
+            );
+            assert_eq!(aura(&text, "Upkeep Test"), expected, "{text}");
+        }
+        // The Aura's own controller draws: nothing is said about who should wear it.
+        assert_eq!(
+            aura(
+                "Enchant creature\nAt the beginning of your upkeep, draw a card.",
+                "Own Upkeep Test"
+            ),
+            EffectPolarity::Contextual
+        );
+    }
+
     #[test]
     fn upkeep_damage_to_enchanted_creature_is_harmful() {
         assert_eq!(
@@ -6898,6 +7030,31 @@ mod host_trigger_aura_polarity_tests {
                 "Fatal Attraction"
             ),
             EffectPolarity::Harmful
+        );
+    }
+
+    /// Flag fe690476: life loss or damage aimed at the host's controller makes the Aura a
+    /// curse; the same loss aimed at another player does not.
+    #[test]
+    fn loss_for_the_host_controller_is_harmful() {
+        for (text, name) in [
+            (
+                "Enchant creature\nWhenever enchanted creature attacks or blocks, its controller loses 2 life.",
+                "Sinister Possession",
+            ),
+            (
+                "Enchant land\nWhenever enchanted land becomes tapped, this Aura deals 2 damage to that land's controller.",
+                "Psychic Venom",
+            ),
+        ] {
+            assert_eq!(aura(text, name), EffectPolarity::Harmful, "{name}");
+        }
+        assert_eq!(
+            aura(
+                "Enchant creature\nWhenever enchanted creature attacks, each opponent loses 2 life.",
+                "Drain Test"
+            ),
+            EffectPolarity::Contextual
         );
     }
 }

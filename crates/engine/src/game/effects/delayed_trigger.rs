@@ -81,6 +81,37 @@ fn payload_names_tracked_set(effect: &Effect) -> bool {
         .is_some_and(super::filter_references_tracked_set)
 }
 
+/// CR 603.7c + CR 608.2c: does a future event's object filter name the
+/// creating resolution's set through the explicit `TrackedSet(0)` sentinel
+/// ("whenever a creature that fought this way dies")? Such a condition names
+/// that publication, so an empty one is still its referent: an older set must
+/// never stand in for a population this resolution left empty.
+fn event_condition_names_tracked_set(condition: &DelayedTriggerCondition) -> bool {
+    fn names_sentinel(filter: &TargetFilter) -> bool {
+        match filter {
+            TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            } => true,
+            TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+                filters.iter().any(names_sentinel)
+            }
+            TargetFilter::Not { filter } => names_sentinel(filter),
+            _ => false,
+        }
+    }
+    let DelayedTriggerCondition::WheneverEvent { trigger, .. } = condition else {
+        return false;
+    };
+    [
+        &trigger.valid_card,
+        &trigger.valid_source,
+        &trigger.valid_target,
+    ]
+    .into_iter()
+    .flatten()
+    .any(names_sentinel)
+}
+
 fn declared_death_watch_slot(condition: &DelayedTriggerCondition) -> Option<usize> {
     use crate::types::ability::{TriggerDefinition, WheneverEventExpiry};
     use crate::types::triggers::TriggerMode;
@@ -99,6 +130,33 @@ fn declared_death_watch_slot(condition: &DelayedTriggerCondition) -> Option<usiz
         .destination(Zone::Graveyard)
         .valid_card(TargetFilter::ParentTargetSlot { index });
     (**trigger == expected).then_some(index)
+}
+
+/// CR 603.7c: "a planeswalker of that type" is fixed as the delayed trigger is
+/// created, so a second choice the same turn (double strike) leaves it alone.
+fn bind_chosen_planeswalker_type(
+    condition: &mut DelayedTriggerCondition,
+    choice: Option<&crate::types::ability::ChoiceValue>,
+) {
+    use crate::types::ability::{ChoiceValue, FilterProp, TypeFilter};
+    let (
+        DelayedTriggerCondition::WheneverEvent { trigger, .. },
+        Some(ChoiceValue::PlaneswalkerType(chosen)),
+    ) = (condition, choice)
+    else {
+        return;
+    };
+    if let Some(TargetFilter::Typed(filter)) = trigger.valid_card.as_mut() {
+        let before = filter.properties.len();
+        filter
+            .properties
+            .retain(|prop| !matches!(prop, FilterProp::IsChosenPlaneswalkerType));
+        if filter.properties.len() != before {
+            filter
+                .type_filters
+                .push(TypeFilter::Subtype(chosen.clone()));
+        }
+    }
 }
 
 fn bind_death_return_to_arrival(effect: &mut Effect) {
@@ -163,6 +221,9 @@ pub fn resolve(
             ))
         }
     };
+    if !uses_tracked_set {
+        upgrade_in_payload_tracked_set_returns(&mut effect_def);
+    }
 
     // CR 603.7c + CR 400.7e: Decide the expected-zone question from the
     // PARSER-EMITTED condition, while its `ParentTarget` anaphor is still
@@ -197,6 +258,7 @@ pub fn resolve(
     // CR 603.7a: the origin is the parsed condition and effect, before any binder rewrites them,
     // so each resolution of one creating ability makes the same delayed ability.
     let parsed_origin = (condition.clone(), (*effect_def.effect).clone());
+    bind_chosen_planeswalker_type(&mut condition, state.last_named_choice.as_ref());
     let delayed_watch_incarnation = if let Some(index) = declared_death_watch_slot(&condition) {
         // CR 400.7 + CR 603.7c: The ID-level read can succeed for an inherited
         // operand after a blink. Check this exact declaration's pin as well.
@@ -273,7 +335,9 @@ pub fn resolve(
         ) {
             // CR 400.7j: a payload naming the source finds only what this ability's own move moved, so it binds that publication as is, empty included.
             state.chain_tracked_set_id
-        } else if payload_names_tracked_set(&effect_def.effect) {
+        } else if payload_names_tracked_set(&effect_def.effect)
+            || event_condition_names_tracked_set(&condition)
+        {
             // CR 608.2c: the set is named, so a chain publication IS the
             // referent — empty included. With no chain publication at all
             // (a manually built ability, or a publisher that ran in an earlier
@@ -393,7 +457,16 @@ pub fn resolve(
         | DelayedTriggerCondition::WhenEntersBattlefield { .. }
         | DelayedTriggerCondition::WhenDiesOrExiled { .. } => Vec::new(),
     };
-    let references_empty_parent = ability.targets.is_empty()
+    // CR 608.2c: a forwarding producer is the most recent antecedent — "Attach
+    // it to this creature. When you lose control of that Equipment, unattach
+    // it." (Ogre Geargrabber) names the object the Attach handed on, as
+    // `targeting::parent_chain_referents` reads it (tier 1).
+    let parent_targets: Vec<TargetRef> = ability
+        .context
+        .forwarded_result_context
+        .as_ref()
+        .map_or_else(|| ability.targets.clone(), |forwarded| forwarded.targets.clone());
+    let references_empty_parent = parent_targets.is_empty()
         && over_fire_prone_triggers.iter().any(|trigger| {
             [
                 &trigger.valid_source,
@@ -413,7 +486,7 @@ pub fn resolve(
         return Ok(());
     }
 
-    bind_contextual_filter_to_condition(&mut condition, &ability.targets);
+    bind_contextual_filter_to_condition(&mut condition, &parent_targets);
 
     // CR 603.7b: The next-turn window is fixed at creation. The parser emits the
     // symbolic `AfterCreationTurn` floor (compile-time AST has no runtime turn
@@ -427,6 +500,25 @@ pub fn resolve(
         if matches!(after, crate::types::ability::TurnGate::AfterCreationTurn) {
             *after = crate::types::ability::TurnGate::After(state.turn_number);
         }
+    }
+
+    // CR 508.5 + CR 508.5a + CR 603.7c: "defending player" in a delayed trigger
+    // (its watched player or the turn its duration ends on) is the one defending
+    // player of the attack the creating ability refers to. There is no combat to
+    // read it from later, so bind it now; with no such player there is nothing
+    // the trigger could refer to, and none is created.
+    if whenever_event_names_defending_player(&condition) {
+        let Some(defender) =
+            crate::game::combat::resolve_defending_player(state, ability.source_id)
+        else {
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::CreateDelayedTrigger,
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(());
+        };
+        bind_whenever_event_defending_player(&mut condition, defender);
     }
 
     // CR 603.7a + CR 500.8: "that combat" names the phase the preceding
@@ -542,6 +634,14 @@ pub fn resolve(
         ability.controller,
         ability.context.chain_root_targets.clone(),
     );
+    // CR 400.7j + CR 603.7c: the delayed triggered ability is part of the
+    // effect of the spell or ability that created it, so it still finds the
+    // object that spell's or ability's cost moved to a public zone ("Return
+    // that card and the sacrificed card to the battlefield under your control
+    // at the beginning of your next upkeep" — Rescue from the Underworld).
+    if let Some(snapshot) = ability.cost_paid_object.clone() {
+        delayed_ability.set_cost_paid_object_recursive(snapshot);
+    }
 
     // CR 603.7: Bind the most recent tracked set to the built ability chain's
     // effect target filter, resolving sentinel TrackedSetId(0) or
@@ -945,11 +1045,24 @@ pub fn resolve(
                 });
             });
     }
+    // Fork (MagicFinder) — CR 603.7c: only a phase-delayed trigger freezes
+    // "that spell's mana value" (`ObjectManaValue { EventSource }`) at creation:
+    // its firing event (a phase beginning) names no spell. An event-delayed
+    // trigger ("When you cast that spell", Ogre Battlecaster) reads the spell
+    // from its own firing event and stays live.
+    let freeze_event_source = matches!(
+        condition,
+        DelayedTriggerCondition::AtNextPhase { .. }
+            | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
+            | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+            | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
+    );
     snapshot_parent_dependent_quantities_in_ability_chain(
         &mut delayed_ability,
         state,
         ability,
         first_instruction_amount,
+        freeze_event_source,
     );
 
     // CR 603.7c: freeze a `LastCreated` reference to the tokens just snapshotted
@@ -1151,6 +1264,11 @@ pub fn resolve(
             provenance: crate::types::identifiers::DelayedInstallIdentity::LegacyDelayed,
         },
         events,
+    );
+    crate::game::triggers::match_new_reflexive_with_earlier_actions(
+        state,
+        events,
+        ability.controller,
     );
 
     events.push(GameEvent::EffectResolved {
@@ -1482,7 +1600,8 @@ fn concretize_event_subject_leaves(filter: &mut TargetFilter) {
         TargetFilter::Typed(typed) => {
             for prop in &mut typed.properties {
                 match prop {
-                    crate::types::ability::FilterProp::DistinctFrom { reference } => {
+                    crate::types::ability::FilterProp::DistinctFrom { reference }
+                    | crate::types::ability::FilterProp::PairedWith { reference } => {
                         concretize_event_subject_leaves(reference);
                     }
                     // CR 608.2k + CR 701.3a: the binder counterpart of
@@ -1702,7 +1821,7 @@ fn condition_filter_groups(condition: &mut DelayedTriggerCondition) -> Vec<Vec<&
     fn trigger_filters(
         trigger: &mut crate::types::ability::TriggerDefinition,
     ) -> Vec<&mut TargetFilter> {
-        [
+        let mut filters: Vec<&mut TargetFilter> = [
             &mut trigger.valid_card,
             &mut trigger.valid_source,
             &mut trigger.valid_target,
@@ -1710,7 +1829,29 @@ fn condition_filter_groups(condition: &mut DelayedTriggerCondition) -> Vec<Vec<&
         ]
         .into_iter()
         .flatten()
-        .collect()
+        .collect();
+        if let Some(condition) = trigger.condition.as_mut() {
+            condition_object_filters(condition, &mut filters);
+        }
+        filters
+    }
+    /// CR 603.7c + CR 608.2k: an object the embedded trigger's condition names
+    /// ("a creature dealt damage by that creature dies" — Touch of Moonglove) is
+    /// bound like the trigger's own object filters.
+    fn condition_object_filters<'a>(
+        condition: &'a mut crate::types::ability::TriggerCondition,
+        out: &mut Vec<&'a mut TargetFilter>,
+    ) {
+        use crate::types::ability::TriggerCondition;
+        match condition {
+            TriggerCondition::DealtDamageThisTurnBySource { source } => out.push(source),
+            TriggerCondition::And { conditions } => {
+                for inner in conditions {
+                    condition_object_filters(inner, out);
+                }
+            }
+            _ => {}
+        }
     }
     match condition {
         DelayedTriggerCondition::WhenDies { filter, .. }
@@ -1757,6 +1898,86 @@ fn condition_cannot_match(filter_groups: &[Vec<&mut TargetFilter>]) -> bool {
 /// class, no tracked set) binds to the concrete object. Covers the whole
 /// zone-change condition family so "that creature dies / leaves play /
 /// enters" back-references all resolve identically.
+/// The parse-time "defending player" referents a `WheneverEvent` condition
+/// carries: the watched player (`PlayerMatching { DefendingPlayer }` on the
+/// trigger's `valid_target`) and the owner of its next-turn expiry.
+fn whenever_event_names_defending_player(condition: &DelayedTriggerCondition) -> bool {
+    let DelayedTriggerCondition::WheneverEvent { trigger, expiry } = condition else {
+        return false;
+    };
+    matches!(
+        expiry,
+        crate::types::ability::WheneverEventExpiry::UntilControllersNextTurn {
+            turn_of: crate::types::ability::NextTurnOwner::DefendingPlayer,
+            ..
+        }
+    ) || trigger
+        .valid_target
+        .as_ref()
+        .is_some_and(filter_names_defending_player)
+}
+
+fn filter_names_defending_player(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::PlayerMatching { player } => {
+            matches!(
+                **player,
+                crate::types::ability::PlayerFilter::DefendingPlayer
+            )
+        }
+        TargetFilter::Not { filter } => filter_names_defending_player(filter),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters.iter().any(filter_names_defending_player)
+        }
+        _ => false,
+    }
+}
+
+/// CR 508.5 + CR 603.7c: bind every "defending player" referent of a
+/// `WheneverEvent` condition to `defender`, the player fixed at creation.
+fn bind_whenever_event_defending_player(
+    condition: &mut DelayedTriggerCondition,
+    defender: crate::types::player::PlayerId,
+) {
+    let DelayedTriggerCondition::WheneverEvent { trigger, expiry } = condition else {
+        return;
+    };
+    if let crate::types::ability::WheneverEventExpiry::UntilControllersNextTurn {
+        turn_of, ..
+    } = expiry
+    {
+        if *turn_of == crate::types::ability::NextTurnOwner::DefendingPlayer {
+            *turn_of = crate::types::ability::NextTurnOwner::Player(defender);
+        }
+    }
+    if let Some(filter) = trigger.valid_target.as_mut() {
+        bind_defending_player_filter(filter, defender);
+    }
+}
+
+fn bind_defending_player_filter(
+    filter: &mut TargetFilter,
+    defender: crate::types::player::PlayerId,
+) {
+    match filter {
+        TargetFilter::PlayerMatching { player }
+            if matches!(
+                **player,
+                crate::types::ability::PlayerFilter::DefendingPlayer
+            ) =>
+        {
+            *filter = TargetFilter::SpecificPlayer { id: defender };
+        }
+        TargetFilter::Not { filter } => bind_defending_player_filter(filter, defender),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            for filter in filters {
+                bind_defending_player_filter(filter, defender);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn bind_contextual_filter_to_condition(
     condition: &mut DelayedTriggerCondition,
     parent_targets: &[TargetRef],
@@ -1992,6 +2213,24 @@ fn bind_tracked_set_to_condition(condition: &mut DelayedTriggerCondition, real_i
         | DelayedTriggerCondition::WhenLeavesPlayFiltered { filter, .. }
         | DelayedTriggerCondition::WhenEntersBattlefield { filter, .. }
         | DelayedTriggerCondition::WhenDiesOrExiled { filter, .. } => filter,
+        // CR 603.7c: an event trigger whose object filter names the creating
+        // resolution's set watches exactly those objects. Only the explicit set
+        // sentinel is bound here; a bare `ParentTarget` in an event filter keeps
+        // naming the parent's targets (bound by the contextual pass).
+        DelayedTriggerCondition::WheneverEvent { trigger, .. } => {
+            let trigger = trigger.as_mut();
+            for filter in [
+                &mut trigger.valid_card,
+                &mut trigger.valid_source,
+                &mut trigger.valid_target,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                bind_explicit_tracked_set_sentinel(filter, real_id);
+            }
+            return;
+        }
         _ => return,
     };
 
@@ -1999,6 +2238,23 @@ fn bind_tracked_set_to_condition(condition: &mut DelayedTriggerCondition, real_i
         *filter = TargetFilter::TrackedSet { id: real_id };
     } else {
         bind_tracked_set_subject_filter(filter, real_id);
+    }
+}
+
+/// CR 603.7c: replace only the `TrackedSet(0)` sentinel (possibly nested in
+/// `And`/`Or`/`Not`) with the creating resolution's set.
+fn bind_explicit_tracked_set_sentinel(filter: &mut TargetFilter, real_id: TrackedSetId) {
+    match filter {
+        TargetFilter::TrackedSet {
+            id: TrackedSetId(0),
+        } => *filter = TargetFilter::TrackedSet { id: real_id },
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            for child in filters {
+                bind_explicit_tracked_set_sentinel(child, real_id);
+            }
+        }
+        TargetFilter::Not { filter } => bind_explicit_tracked_set_sentinel(filter, real_id),
+        _ => {}
     }
 }
 
@@ -2040,6 +2296,7 @@ fn snapshot_parent_dependent_quantities(
     state: &GameState,
     ability: &ResolvedAbility,
     first_instruction_amount: Option<i32>,
+    freeze_event_source: bool,
 ) {
     match effect {
         Effect::Mana {
@@ -2051,19 +2308,37 @@ fn snapshot_parent_dependent_quantities(
                 | ManaProduction::ChosenColor { count, .. },
             ..
         } => {
-            snapshot_quantity_expr(count, state, ability, first_instruction_amount);
+            snapshot_quantity_expr(
+                count,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
         }
         Effect::DealDamage { amount, .. }
         | Effect::DamageAll { amount, .. }
         | Effect::DamageEachPlayer { amount, .. }
         | Effect::GainLife { amount, .. }
         | Effect::LoseLife { amount, .. } => {
-            snapshot_quantity_expr(amount, state, ability, first_instruction_amount);
+            snapshot_quantity_expr(
+                amount,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
         }
         Effect::Draw { count: amount, .. }
         | Effect::Mill { count: amount, .. }
         | Effect::PutCounter { count: amount, .. } => {
-            snapshot_quantity_expr(amount, state, ability, first_instruction_amount);
+            snapshot_quantity_expr(
+                amount,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
         }
         Effect::Pump {
             power, toughness, ..
@@ -2071,8 +2346,20 @@ fn snapshot_parent_dependent_quantities(
         | Effect::PumpAll {
             power, toughness, ..
         } => {
-            snapshot_pt_value(power, state, ability, first_instruction_amount);
-            snapshot_pt_value(toughness, state, ability, first_instruction_amount);
+            snapshot_pt_value(
+                power,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
+            snapshot_pt_value(
+                toughness,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
         }
         // CR 603.7c + CR 122.2: Snapshot counter-relative quantities inside
         // ChangeZone.enter_with_counters so the LKI-based counter count is
@@ -2083,13 +2370,25 @@ fn snapshot_parent_dependent_quantities(
             ..
         } => {
             for (_, qty) in enter_with_counters.iter_mut() {
-                snapshot_quantity_expr(qty, state, ability, first_instruction_amount);
+                snapshot_quantity_expr(
+                    qty,
+                    state,
+                    ability,
+                    first_instruction_amount,
+                    freeze_event_source,
+                );
             }
         }
         // CR 701.20a + CR 603.7a: a delayed reveal-until's match count ("until you reveal that many
         // creature cards" — Synthetic Destiny) is parent-dependent like any other payload count.
         Effect::RevealUntil { count, .. } => {
-            snapshot_quantity_expr(count, state, ability, first_instruction_amount);
+            snapshot_quantity_expr(
+                count,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
         }
         _ => {}
     }
@@ -2103,12 +2402,14 @@ fn snapshot_parent_dependent_quantities_in_ability_chain(
     state: &GameState,
     parent: &ResolvedAbility,
     first_instruction_amount: Option<i32>,
+    freeze_event_source: bool,
 ) {
     snapshot_parent_dependent_quantities(
         &mut ability.effect,
         state,
         parent,
         first_instruction_amount,
+        freeze_event_source,
     );
     // CR 608.2c: Else replaces this instruction; sub and coin outcomes follow it.
     for (edge, child) in ability.child_links_mut() {
@@ -2117,7 +2418,13 @@ fn snapshot_parent_dependent_quantities_in_ability_chain(
             crate::types::game_state::ChainStep::SubAbility
             | crate::types::game_state::ChainStep::CoinFlipBranch { .. } => None,
         };
-        snapshot_parent_dependent_quantities_in_ability_chain(child, state, parent, amount);
+        snapshot_parent_dependent_quantities_in_ability_chain(
+            child,
+            state,
+            parent,
+            amount,
+            freeze_event_source,
+        );
     }
 }
 
@@ -2126,9 +2433,16 @@ fn snapshot_pt_value(
     state: &GameState,
     ability: &ResolvedAbility,
     first_instruction_amount: Option<i32>,
+    freeze_event_source: bool,
 ) {
     if let PtValue::Quantity(expr) = value {
-        snapshot_quantity_expr(expr, state, ability, first_instruction_amount);
+        snapshot_quantity_expr(
+            expr,
+            state,
+            ability,
+            first_instruction_amount,
+            freeze_event_source,
+        );
     }
 }
 
@@ -2139,9 +2453,16 @@ fn snapshot_quantity_expr(
     state: &GameState,
     ability: &ResolvedAbility,
     first_instruction_amount: Option<i32>,
+    freeze_event_source: bool,
 ) {
     snapshot_quantity_leaves(expr, &|qty| {
-        snapshot_quantity_ref(qty, state, ability, first_instruction_amount)
+        snapshot_quantity_ref(
+            qty,
+            state,
+            ability,
+            first_instruction_amount,
+            freeze_event_source,
+        )
     });
 }
 
@@ -2161,7 +2482,7 @@ fn snapshot_quantity_leaves(
         | QuantityExpr::DivideRounded { inner, .. } => {
             snapshot_quantity_leaves(inner, snapshot);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for e in exprs.iter_mut() {
                 snapshot_quantity_leaves(e, snapshot);
             }
@@ -2189,6 +2510,7 @@ fn snapshot_quantity_ref(
     state: &GameState,
     ability: &ResolvedAbility,
     first_instruction_amount: Option<i32>,
+    freeze_event_source: bool,
 ) -> Option<i32> {
     use crate::types::ability::ObjectScope;
     // CR 603.7a + CR 608.2c + CR 608.2h: "that many"/"that much" in the payload's first
@@ -2275,6 +2597,50 @@ fn snapshot_quantity_ref(
                 .get(&spell_id)
                 .map(|obj| obj.spell_mana_value() as i32);
         }
+    }
+    // Fork (MagicFinder) — CR 603.7c + CR 608.2c: "where X is that spell's mana
+    // value" lowers to the event-source scope (`ObjectManaValue { EventSource }`).
+    // At fire time the delayed trigger's own event (a phase beginning) names no
+    // spell, so the ref must be frozen now: from the creating trigger event when
+    // there is one (the cast spell), else — a resolving spell's body, e.g. Plasm
+    // Capture's "Counter target spell. At the beginning of your next first main
+    // phase, add X mana …, where X is that spell's mana value" — from the spell
+    // that body's own text targeted. Without either it stays live, as before.
+    if freeze_event_source
+        && matches!(
+            qty,
+            QuantityRef::ObjectManaValue {
+                scope: ObjectScope::EventSource,
+            }
+        )
+    {
+        if let Some(spell_id) = state
+            .current_trigger_event
+            .as_ref()
+            .and_then(crate::game::targeting::extract_source_from_event)
+        {
+            return state
+                .objects
+                .get(&spell_id)
+                .map(|obj| obj.spell_mana_value() as i32);
+        }
+        let target_object_id = ability.targets.iter().find_map(|t| match t {
+            TargetRef::Object(id) => Some(*id),
+            _ => None,
+        })?;
+        return Some(
+            state
+                .objects
+                .get(&target_object_id)
+                .map(|obj| obj.effective_mana_value() as i32)
+                .or_else(|| {
+                    state
+                        .lki_cache
+                        .get(&target_object_id)
+                        .map(|lki| lki.mana_value as i32)
+                })
+                .unwrap_or(0),
+        );
     }
     let target_object_id = ability.targets.iter().find_map(|t| match t {
         TargetRef::Object(id) => Some(*id),
@@ -2379,6 +2745,11 @@ fn bind_tracked_set_to_effect(effect: &mut Effect, real_id: TrackedSetId) {
         } => {
             target.rebind_tracked_set_sentinel(real_id);
         }
+        // CR 603.7c: "returns those cards to their hand" (Suppress) — pin the
+        // return to THIS creation's published set, as for the mass moves above.
+        Effect::Bounce { target, .. } => {
+            target.rebind_tracked_set_sentinel(real_id);
+        }
         // Upgrade ChangeZone → ChangeZoneAll: ChangeZone uses ability.targets (empty for
         // delayed triggers), so it would move nothing. ChangeZoneAll scans by filter.
         Effect::ChangeZone {
@@ -2442,6 +2813,44 @@ fn bind_tracked_set_to_effect(effect: &mut Effect, real_id: TrackedSetId) {
             };
         }
         _ => {}
+    }
+}
+
+/// CR 603.7a + CR 608.2c: inside a delayed payload, "those cards" after an
+/// earlier zone move of the SAME payload ("at end of combat, exile it and up
+/// to one creature that saddled it this turn, then return those cards to the
+/// battlefield" — Fortune, Loyal Steed) names the whole set that move
+/// published when the payload resolves. The payload announces no targets, so
+/// a singular `ChangeZone` over the set would offer a one-card pick; it is the
+/// same mass move the creation-time binding makes of a set published before
+/// the trigger was created (`bind_tracked_set_to_effect`), keeping the
+/// sentinel so the move reads the payload's own publication.
+fn upgrade_in_payload_tracked_set_returns(payload: &mut AbilityDefinition) {
+    let mut seen_zone_move = false;
+    let mut node = Some(payload);
+    while let Some(current) = node {
+        let is_set_return = current.multi_target.is_none()
+            && matches!(
+                &*current.effect,
+                Effect::ChangeZone {
+                    origin: None,
+                    target: TargetFilter::TrackedSet {
+                        id: TrackedSetId(0)
+                    },
+                    // CR 712.14a: the mass move has no "transformed" entry; a
+                    // singular "return it … transformed" keeps its own move.
+                    enter_transformed: false,
+                    ..
+                }
+            );
+        if seen_zone_move && is_set_return {
+            bind_tracked_set_to_effect(&mut current.effect, TrackedSetId(0));
+        }
+        seen_zone_move |= matches!(
+            &*current.effect,
+            Effect::ChangeZone { .. } | Effect::ChangeZoneAll { .. }
+        );
+        node = current.sub_ability.as_deref_mut();
     }
 }
 
@@ -2553,7 +2962,8 @@ fn prop_refs_parent_object_anaphor_in(
     relation: HostRelation,
 ) -> bool {
     match prop {
-        crate::types::ability::FilterProp::DistinctFrom { reference } => {
+        crate::types::ability::FilterProp::DistinctFrom { reference }
+        | crate::types::ability::FilterProp::PairedWith { reference } => {
             filter_refs_parent_object_anaphor_in(reference, relation)
         }
         // CR 701.3a: a mass object set defined by attachment to the
@@ -3136,6 +3546,7 @@ mod tests {
             object_id: ObjectId(7),
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         });
         assert_eq!(triggering_source_destination_zone(&state), None);
     }
@@ -4816,6 +5227,46 @@ mod tests {
         );
     }
 
+    /// CR 508.5 + CR 603.7c: a `WheneverEvent` that names the defending player
+    /// creates nothing when there is no defending player to bind (no combat).
+    #[test]
+    fn defending_player_whenever_event_without_a_defender_creates_nothing() {
+        use crate::types::ability::{
+            NextTurnExpiryBoundary, NextTurnOwner, PlayerFilter, TurnGate, WheneverEventExpiry,
+        };
+        let mut state = GameState::new_two_player(42);
+        let mut trigger = TriggerDefinition::new(TriggerMode::SpellCast);
+        trigger.valid_target = Some(TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::DefendingPlayer),
+        });
+        let ability = ResolvedAbility::new(
+            Effect::CreateDelayedTrigger {
+                condition: DelayedTriggerCondition::WheneverEvent {
+                    trigger: Box::new(trigger),
+                    expiry: WheneverEventExpiry::UntilControllersNextTurn {
+                        after: TurnGate::AfterCreationTurn,
+                        ends: NextTurnExpiryBoundary::End,
+                        turn_of: NextTurnOwner::DefendingPlayer,
+                    },
+                },
+                effect: Box::new(AbilityDefinition::new(
+                    AbilityKind::Spell,
+                    Effect::Draw {
+                        count: QuantityExpr::Fixed { value: 1 },
+                        target: TargetFilter::Controller,
+                    },
+                )),
+                uses_tracked_set: false,
+            },
+            vec![],
+            ObjectId(5),
+            PlayerId(0),
+        );
+        let mut events = Vec::new();
+        resolve(&mut state, &ability, &mut events).unwrap();
+        assert!(state.delayed_triggers.is_empty());
+    }
+
     /// CR 603.7b: an "until your next turn" `WheneverEvent` is a multi-fire trigger
     /// (`one_shot == false`) whose symbolic `AfterCreationTurn` expiry floor is
     /// stamped to the concrete creation turn at resolution (Kang Dynasty). Reverting
@@ -4847,6 +5298,7 @@ mod tests {
                     expiry: WheneverEventExpiry::UntilControllersNextTurn {
                         after: TurnGate::AfterCreationTurn,
                         ends: crate::types::ability::NextTurnExpiryBoundary::Start,
+                        turn_of: crate::types::ability::NextTurnOwner::Controller,
                     },
                 },
                 effect: Box::new(effect_def),
@@ -4870,6 +5322,7 @@ mod tests {
             WheneverEventExpiry::UntilControllersNextTurn {
                 after: TurnGate::After(7),
                 ends: crate::types::ability::NextTurnExpiryBoundary::Start,
+                turn_of: crate::types::ability::NextTurnOwner::Controller,
             },
             "AfterCreationTurn must be stamped to After(creation turn = 7)"
         );
@@ -6531,6 +6984,7 @@ mod tests {
             &state,
             &ability,
             None,
+            false,
         );
         assert_eq!(
             value,

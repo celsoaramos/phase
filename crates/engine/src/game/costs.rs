@@ -1236,7 +1236,7 @@ pub(crate) fn pay_ability_cost_for_activation_with_loyalty_tally(
     context: &mut crate::types::ability::SpellContext,
     events: &mut Vec<GameEvent>,
 ) -> Result<PaymentOutcome, EngineError> {
-    pay_ability_cost_for_activation_with_cost_move_replacement(
+    let outcome = pay_ability_cost_for_activation_with_cost_move_replacement(
         state,
         player,
         source_id,
@@ -1246,7 +1246,35 @@ pub(crate) fn pay_ability_cost_for_activation_with_loyalty_tally(
         Some(&mut context.loyalty_counters_removed),
         context.granted_activation_mana_spending.as_deref(),
         events,
-    )
+    )?;
+    // CR 602.2b + CR 701.21a: a "Sacrifice ~" leg this payment reached sacrificed
+    // the source for the activation's own cost. A leg still unpaid in a paused
+    // payment's remainder is credited when that remainder is paid. Non-self
+    // sacrifice costs are selected and credited by `handle_sacrifice_for_cost`.
+    let unpaid = match &outcome {
+        PaymentOutcome::Paid => 0,
+        PaymentOutcome::Paused { remaining_cost } => {
+            remaining_cost.as_ref().map_or(0, self_sacrifice_cost_legs)
+        }
+        PaymentOutcome::Failed { .. } => self_sacrifice_cost_legs(cost),
+    };
+    context.credit_permanents_sacrificed_for_cost(
+        self_sacrifice_cost_legs(cost).saturating_sub(unpaid),
+    );
+    Ok(outcome)
+}
+
+/// CR 701.21a: how many "Sacrifice ~" legs a cost holds — each sacrifices the
+/// source permanent when paid. A choice between costs (`OneOf`) names no leg
+/// until its alternative is chosen, so it contributes none here.
+fn self_sacrifice_cost_legs(cost: &AbilityCost) -> u32 {
+    match cost {
+        AbilityCost::Sacrifice(sacrifice) => {
+            u32::from(matches!(sacrifice.target, TargetFilter::SelfRef))
+        }
+        AbilityCost::Composite { costs } => costs.iter().map(self_sacrifice_cost_legs).sum(),
+        _ => 0,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2108,15 +2136,34 @@ fn pay_ability_cost_inner(
         AbilityCost::Discard {
             self_scope: crate::types::ability::DiscardSelfScope::SourceCard,
             ..
-        } => match super::effects::discard::discard_as_cost(state, source_id, player, events) {
-            super::effects::discard::DiscardOutcome::Complete => {}
-            super::effects::discard::DiscardOutcome::NeedsReplacementChoice(choice_player) => {
-                pause_cost_payment_for_replacement_choice(state, choice_player);
-                return Ok(PaymentOutcome::Paused {
-                    remaining_cost: None,
-                });
+        } => {
+            // CR 702.29c + CR 702.29f: discarding a card to pay an activation
+            // cost of its own cycling or typecycling ability is cycling it.
+            // Mark it for the span of this discard only.
+            let cycled = matches!(
+                scope,
+                PaymentScope::Activation {
+                    ability_index: Some(index),
+                    ..
+                } if super::casting::activation_ability_definition(state, source_id, *index)
+                    .is_some_and(|ability| {
+                        ability.ability_tag == Some(crate::types::ability::AbilityTag::Cycling)
+                    })
+            );
+            let prior = state.cycling_cost_discard;
+            state.cycling_cost_discard = cycled;
+            let outcome = super::effects::discard::discard_as_cost(state, source_id, player, events);
+            state.cycling_cost_discard = prior;
+            match outcome {
+                super::effects::discard::DiscardOutcome::Complete => {}
+                super::effects::discard::DiscardOutcome::NeedsReplacementChoice(choice_player) => {
+                    pause_cost_payment_for_replacement_choice(state, choice_player);
+                    return Ok(PaymentOutcome::Paused {
+                        remaining_cost: None,
+                    });
+                }
             }
-        },
+        }
         // CR 702.37e + CR 118.1 + CR 118.3: Turn-face-up discard cost.
         AbilityCost::Discard {
             count,
@@ -2378,6 +2425,7 @@ fn pay_ability_cost_inner(
             filter: Some(TargetFilter::SelfRef),
             zone,
             count: 1,
+            ..
         } => {
             let obj = state.objects.get(&source_id).ok_or_else(|| {
                 EngineError::InvalidAction("Source object not found for exile cost".to_string())
@@ -2415,6 +2463,7 @@ fn pay_ability_cost_inner(
             count,
             zone,
             filter,
+            ..
         } if !matches!(filter, Some(TargetFilter::SelfRef))
             && matches!(scope, PaymentScope::Resolution { .. }) =>
         {
@@ -2786,6 +2835,23 @@ fn pay_ability_cost_inner(
                         events,
                     ) {
                         return Ok(outcome);
+                    }
+                }
+                // CR 118.1 + CR 705.1: "flip a coin" performed as a cost
+                // (Karplusan Minotaur's cumulative upkeep). The flip emits
+                // `CoinFlipped`, so "whenever you win/lose a coin flip" triggers
+                // see it (CR 705.2). CR 614.1a + CR 118.12: a Krark's Thumb keep
+                // choice parks the payment; the kept flip settles in
+                // `flip_coin::settle_cost_flip_keep` and the unpaid legs resume.
+                // A prevented flip (CR 614.6) is an action modified by an
+                // effect: the instruction was still carried out (CR 118.11).
+                Effect::FlipCoins { .. } => {
+                    if super::effects::flip_coin::flip_coin_as_cost(state, player, events)
+                        == super::effects::flip_coin::CostCoinFlip::AwaitingKeep
+                    {
+                        return Ok(PaymentOutcome::Paused {
+                            remaining_cost: None,
+                        });
                     }
                 }
                 _ => {
@@ -3235,6 +3301,7 @@ fn pay_ability_cost_inner(
             count,
             zone: Some(Zone::Library),
             filter: None,
+            ..
         } if matches!(scope, PaymentScope::Activation { .. }) => {
             let count = *count as usize;
             let top: Vec<ObjectId> = state
@@ -3809,24 +3876,9 @@ pub(crate) fn is_resolution_optional_payment_prompt_branch(cost: &AbilityCost) -
 /// "{N}, Pay M life."; every other leg (discard, sacrifice, energy) has no
 /// resume channel on this path.
 fn unless_composite_cost_shape(costs: &[AbilityCost]) -> bool {
-    // Fail closed: an empty composite is not a cost the adapter invents a
-    // payment for.
-    if costs.is_empty() {
-        return false;
-    }
-    let mut mana_seen = false;
-    let mut life_seen = false;
-    costs.iter().all(|cost| match cost {
-        AbilityCost::Mana { .. } if !mana_seen && !life_seen => {
-            mana_seen = true;
-            true
-        }
-        AbilityCost::PayLife { .. } => {
-            life_seen = true;
-            true
-        }
-        _ => false,
-    })
+    // CR 118.3: the shared mana-then-life shape authority, also the
+    // cumulative-upkeep support boundary for compound costs.
+    AbilityCost::is_mana_then_life_legs(costs)
 }
 
 /// Whether a leg spends or produces one of the shared resources (mana, life)
@@ -3959,7 +4011,19 @@ fn self_counter_placement_is_prohibited(
     counter_type: crate::types::counter::CounterType,
     count: u32,
 ) -> bool {
-    state.objects.get(&source_id).is_some_and(|object| {
+    counter_placement_is_prohibited(state, payer, source_id, counter_type, count)
+}
+
+/// CR 614.17b + CR 122.1: whether `count` counters a cost would put on `object`
+/// can't be put there, so a cost including that placement can't be chosen.
+pub(super) fn counter_placement_is_prohibited(
+    state: &GameState,
+    payer: PlayerId,
+    object: ObjectId,
+    counter_type: crate::types::counter::CounterType,
+    count: u32,
+) -> bool {
+    state.objects.get(&object).is_some_and(|object| {
         super::effects::counters::preview_counter_addition(
             state,
             payer,
@@ -4174,6 +4238,7 @@ pub(crate) fn single_choice_payment(cost: &AbilityCost) -> Option<SingleChoicePa
         AbilityCost::Sacrifice(SacrificeCost {
             target,
             requirement,
+            constraint: _,
         }) if requirement.fixed_count() == Some(1) => {
             Some(SingleChoicePayment::SacrificeOne { target })
         }
@@ -4349,8 +4414,22 @@ pub(crate) fn resolution_cost_includes_impossible_event(
                 std::slice::from_ref(cost),
                 DrawLegFrame::Resolution { ability },
             ),
-            // `supports_effect_cost_payment` admits exactly the three shapes above
-            // (source counters, fixed mana, a context-ref draw) and refuses every
+            // CR 614.17b + CR 118.3: a chosen-object effect cost whose
+            // description admits no object the effect can act on — none at all,
+            // or only ones the counters can't be put on.
+            _ if cost.chosen_object_effect_filter().is_some() => {
+                super::engine_payment_choices::chosen_object_effect_cost_impossible(
+                    state,
+                    payer,
+                    ability.source_id,
+                    cost,
+                )
+            }
+            // CR 705.1 + CR 614.17b: no effect states that a coin flip can't
+            // happen, so a coin-flip cost never includes an impossible event.
+            Effect::FlipCoins { .. } => false,
+            // `supports_effect_cost_payment` admits exactly the shapes above
+            // (source counters, fixed mana, a context-ref draw, one coin flip) and refuses every
             // other effect-cost shape upstream.
             // CR 614.17b: this arm swallows ANY widening of that predicate, not just a further
             // counter-placing one, so admitting any new effect-cost shape owes a matching arm
@@ -4374,6 +4453,14 @@ pub(crate) fn resolution_cost_includes_impossible_event(
                 .any(|c| resolution_cost_includes_impossible_event(state, payer, c, ability))
                 // CR 121.2b: draw legs that are each drawable can still exceed a per-turn limit together.
                 || !draw_legs_are_drawable(state, costs, DrawLegFrame::Resolution { ability })
+                // CR 702.24a + CR 601.2h: chosen-object legs that are each payable can still
+                // run out of objects together (Herald of Leshrac's distinct lands).
+                || super::engine_payment_choices::chosen_object_effect_cost_impossible(
+                    state,
+                    payer,
+                    ability.source_id,
+                    cost,
+                )
         }
         // CR 614.17b + CR 118.12a: exactly one option is paid, so the cost is unchoosable
         // only if EVERY option includes an impossible event.
@@ -4663,6 +4750,11 @@ fn can_pay_resolution(
         // CR 614.17b: it is offerable only if paying it does not require an event a
         // mandatory can't-effect forbids.
         AbilityCost::EffectCost { .. } if cost.supports_effect_cost_payment() => {
+            !resolution_cost_includes_impossible_event(state, payer, cost, ability)
+        }
+        // CR 118.3: a chosen-object effect cost can be paid when some object fits
+        // its description (the impossible-event check walks the choices).
+        AbilityCost::EffectCost { .. } if cost.chosen_object_effect_filter().is_some() => {
             !resolution_cost_includes_impossible_event(state, payer, cost, ability)
         }
         // Variants below have no resolution-time payment arm
@@ -5256,10 +5348,12 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             },
             AbilityCost::ExileMaterials { .. } => AbilityCost::ExileMaterials {
                 materials: TargetFilter::Any,
                 count: CostObjectCount::default(),
+                constraint: None,
             },
             AbilityCost::CollectEvidence { .. } => AbilityCost::CollectEvidence { amount: 1 },
             AbilityCost::ExileWithAggregate { .. } => AbilityCost::ExileWithAggregate {
@@ -5383,10 +5477,12 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: None,
+                constraint: None,
             },
             AbilityCost::ExileMaterials {
                 materials: TargetFilter::Any,
                 count: CostObjectCount::default(),
+                constraint: None,
             },
             AbilityCost::CollectEvidence { amount: 0 },
             AbilityCost::ExileWithAggregate {
@@ -5517,6 +5613,7 @@ mod tests {
                 count: 1,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             },
         ];
         assert!(accepted
@@ -5540,6 +5637,7 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: None,
+                constraint: None,
             },
             AbilityCost::PayLife {
                 amount: QuantityExpr::Fixed { value: 1 },
@@ -6415,6 +6513,7 @@ mod tests {
                     count: 1,
                     zone: None,
                     filter: Some(card_filter),
+                    constraint: None,
                 },
             ],
         };
@@ -6469,6 +6568,7 @@ mod tests {
                     count: 1,
                     zone: Some(Zone::Library),
                     filter: None,
+                    constraint: None,
                 },
                 AbilityCost::Mana {
                     cost: ManaCost::generic(1),
@@ -6518,6 +6618,7 @@ mod tests {
                     count: 2,
                     zone: Some(Zone::Battlefield),
                     filter: Some(TargetFilter::Typed(TypedFilter::new(TypeFilter::Artifact))),
+                    constraint: None,
                 },
             ],
         };
@@ -6564,6 +6665,7 @@ mod tests {
             count: 1,
             zone: None,
             filter: Some(TargetFilter::SelfRef),
+            constraint: None,
         };
         assert!(
             crate::game::casting::find_non_self_battlefield_removal_cost(&self_exile).is_none(),

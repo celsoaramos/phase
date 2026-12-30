@@ -37,7 +37,7 @@ pub fn quantity_expr_references_tracked_set(qty: &QuantityExpr) -> bool {
             QuantityRef::DistinctCardTypes { source }
             | QuantityRef::SharedCardTypes { source }
             | QuantityRef::DistinctSubtypes { source, .. }
-            | QuantityRef::DistinctColorsAmong { source } => {
+            | QuantityRef::DistinctColorsAmong { source, .. } => {
                 card_type_set_source_references_tracked_set(source)
             }
             QuantityRef::PropertyAggregate(aggregate) => {
@@ -56,7 +56,7 @@ pub fn quantity_expr_references_tracked_set(qty: &QuantityExpr) -> bool {
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. }
         | QuantityExpr::DivideRounded { inner, .. } => quantity_expr_references_tracked_set(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_expr_references_tracked_set)
         }
         QuantityExpr::UpTo { max } => quantity_expr_references_tracked_set(max),
@@ -84,6 +84,7 @@ pub fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         // published only when `next_sub_needs_tracked_set` reports a consumer.
         PlayerFilter::TrackedSetPossessor { .. } => true,
         PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::DeclaredPlayers { .. }
         | // Reads `last_zone_changed_ids` — a DIFFERENT ledger, unconditionally
         // recomputed after every effect and needing no publication gate.
@@ -96,6 +97,7 @@ pub fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         | PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -104,22 +106,32 @@ pub fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
+        | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::GrantingObjectCaster
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ControlsCount { .. }
         | PlayerFilter::PlayerAttribute { .. } => false,
         // The negation wrapper inherits its inner filter's consumption: an
         // "all except <tracked-set possessor>" scope still needs the set.
         PlayerFilter::AllExcept { exclude, .. } => player_filter_references_tracked_set(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(player_filter_references_tracked_set),
         // The union needs the set when any member does.
         PlayerFilter::AnyOf { filters } => filters.iter().any(player_filter_references_tracked_set),
     }

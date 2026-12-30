@@ -216,6 +216,9 @@ fn handle_activated_mode_choice(
         choice.ability_index,
         &mut choice.resolved,
     );
+    // CR 602.2b + CR 119.4: arm the tally of the life this activation's own
+    // cost pays, across every action of its payment.
+    state.activation_life_paid = Some(0);
 
     // CR 601.2b + CR 700.2a + CR 118.13a: a manually paid modal activation
     // announces how it will pay its printed Phyrexian symbols after its modes,

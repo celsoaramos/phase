@@ -18,7 +18,7 @@ use frame_vec::{FrameSlot, FrameVec};
 
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{
-    AbilityDefinition, ChosenGroupId, ContinuousEffectOnset, CostPaidObjectSnapshot,
+    AbilityDefinition, ChosenGroupId, CoinFlipStop, ContinuousEffectOnset, CostPaidObjectSnapshot,
     DieResultBranch, DieRollIgnoreRule, DieRollModifier, DiscardedCardResult, Effect, EffectKind,
     ForwardedResultContext, ObjectScope, ParentTargetMissingReason, QuantityExpr, QuantityRef,
     ResolvedAbility, RevealedCardsByPlayer, TargetRef,
@@ -249,8 +249,15 @@ pub enum PendingCoinFlipKind {
     /// CR 705.1: flips still owed after the one paused for the keep choice.
     Exactly { remaining: u32 },
     /// CR 705.2 + CR 608.2c: flips won so far in this run, before the paused one. Their
-    /// rewards are still owed: they are paid after the losing flip.
-    UntilLoss { wins_so_far: u32 },
+    /// rewards are still owed: they are paid after the losing flip. `stop` says
+    /// whether the flipper may also end the run after a won flip; `limit`, the
+    /// most coins the run flips ("N times or until you lose a flip").
+    UntilLoss {
+        wins_so_far: u32,
+        stop: CoinFlipStop,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
 }
 
 /// CR 608.2c: Lexical inputs to the selected coin branch, separate from its
@@ -376,6 +383,10 @@ enum PendingCoinFlipKindWire {
     },
     UntilLoss {
         wins_so_far: u32,
+        #[serde(default)]
+        stop: CoinFlipStop,
+        #[serde(default)]
+        limit: Option<u32>,
     },
     /// Legacy single flip: the same resume behaviour as `Exactly { remaining: 0 }`.
     Single,
@@ -389,14 +400,37 @@ enum PendingCoinFlipKindWire {
     },
 }
 
+impl PendingCoinFlipKind {
+    /// CR 705.2: the flips won so far in an until-loss run (an `Exactly` run pays
+    /// its rewards per flip and owes none).
+    pub fn wins_so_far(&self) -> u32 {
+        match self {
+            Self::Exactly { .. } => 0,
+            Self::UntilLoss { wins_so_far, .. } => *wins_so_far,
+        }
+    }
+}
+
 impl From<PendingCoinFlipKindWire> for PendingCoinFlipKind {
     fn from(wire: PendingCoinFlipKindWire) -> Self {
         match wire {
             PendingCoinFlipKindWire::Exactly { remaining }
             | PendingCoinFlipKindWire::FlipN { remaining } => Self::Exactly { remaining },
             PendingCoinFlipKindWire::Single => Self::Exactly { remaining: 0 },
-            PendingCoinFlipKindWire::UntilLoss { wins_so_far }
-            | PendingCoinFlipKindWire::UntilLose { wins_so_far } => Self::UntilLoss { wins_so_far },
+            PendingCoinFlipKindWire::UntilLoss {
+                wins_so_far,
+                stop,
+                limit,
+            } => Self::UntilLoss {
+                wins_so_far,
+                stop,
+                limit,
+            },
+            PendingCoinFlipKindWire::UntilLose { wins_so_far } => Self::UntilLoss {
+                wins_so_far,
+                stop: CoinFlipStop::OnLoss,
+                limit: None,
+            },
         }
     }
 }
@@ -1351,6 +1385,8 @@ impl DirectChoiceGate {
                     }
                 )
                 | (Self::CoinFlipKeep, WaitingFor::CoinFlipKeepChoice { .. })
+                // CR 705.2: the coin-flip frame also owns its run's continue choice.
+                | (Self::CoinFlipKeep, WaitingFor::CoinFlipContinueChoice { .. })
                 | (Self::DieRollKeep, WaitingFor::DieKeepChoice { .. })
                 | (Self::Proliferate, WaitingFor::ProliferateChoice { .. })
                 | (Self::MutateMerge, WaitingFor::MutateMergeChoice { .. })
@@ -8782,6 +8818,7 @@ fn migrate_legacy_counter_removal_replacement_pause(state: &mut GameState) {
                 | ProposedEvent::ProduceMana { .. }
                 | ProposedEvent::EmptyManaPool { .. }
                 | ProposedEvent::Planeswalk { .. }
+                | ProposedEvent::GameLoss { .. }
                 | ProposedEvent::Attach { .. } => None,
             })
     else {
@@ -12686,17 +12723,34 @@ mod tests {
         );
         assert_eq!(
             read(serde_json::json!({ "UntilLose": { "wins_so_far": 0 } })),
-            PendingCoinFlipKind::UntilLoss { wins_so_far: 0 }
+            PendingCoinFlipKind::UntilLoss {
+                wins_so_far: 0,
+                stop: CoinFlipStop::OnLoss,
+                limit: None,
+            }
         );
         assert_eq!(
             read(serde_json::json!({ "UntilLose": { "wins_so_far": 3 } })),
-            PendingCoinFlipKind::UntilLoss { wins_so_far: 3 }
+            PendingCoinFlipKind::UntilLoss {
+                wins_so_far: 3,
+                stop: CoinFlipStop::OnLoss,
+                limit: None,
+            }
         );
 
         // Positive control: the current kinds round-trip, and are written in the current shape.
         for kind in [
             PendingCoinFlipKind::Exactly { remaining: 4 },
-            PendingCoinFlipKind::UntilLoss { wins_so_far: 7 },
+            PendingCoinFlipKind::UntilLoss {
+                wins_so_far: 7,
+                stop: CoinFlipStop::OnLoss,
+                limit: None,
+            },
+            PendingCoinFlipKind::UntilLoss {
+                wins_so_far: 1,
+                stop: CoinFlipStop::OnLoss,
+                limit: Some(3),
+            },
         ] {
             let written = serde_json::to_value(&kind).expect("current kind serializes");
             assert_eq!(read(written.clone()), kind);
@@ -13320,6 +13374,7 @@ mod tests {
                 ability: Box::new(resolved_draw(111)),
                 tracked_members: Vec::new(),
                 iterated_counter_kinds: Vec::new(),
+                iterated_players: Vec::new(),
                 next_iteration: 0,
                 total_iterations: 0,
                 order_fixed: None,
@@ -13334,7 +13389,7 @@ mod tests {
 
         let repeat_until = GameState::new_two_player(112);
         let mut repeat_ability = resolved_draw(112);
-        repeat_ability.repeat_until = Some(RepeatContinuation::ControllerChoice);
+        repeat_ability.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
         let mut repeat_until = resume_priority_fixture(restore_v1_repeat_until_fixture(
             repeat_until,
             PendingRepeatUntil {
@@ -13604,6 +13659,7 @@ mod tests {
                 source_id: ObjectId(132),
                 controller: PlayerId(0),
                 chain_root_targets: Vec::new(),
+                later_choices: Vec::new(),
             },
         );
         crate::game::effects::vote::drain_active_vote_ballot(&mut vote, &mut Vec::new());

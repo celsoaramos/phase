@@ -411,6 +411,7 @@ fn recast_trigger(
         // trigger), while the card rides in `ability.targets` for the
         // `CastCopyOfCard` resolver to pick up as its copy source.
         Effect::CastCopyOfCard {
+            obligation: crate::types::ability::CopyCastObligation::May,
             target: TargetFilter::None,
             cost: ManaCost::zero(),
             count: None,

@@ -532,6 +532,7 @@ fn strip_non_copiable_state(copy: &mut GameObject) {
     copy.extra_loyalty_activations_this_turn = 0;
     copy.assigns_damage_from_toughness = false;
     copy.assigns_damage_as_though_unblocked = false;
+    copy.assigns_damage_as_though_unblocked_required = false;
     copy.assigns_no_combat_damage = false;
     copy.transformed = false;
     copy.modal_back_face = false;

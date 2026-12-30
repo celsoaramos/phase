@@ -149,8 +149,17 @@ fn effect_damage_source(
         // CR 120.1 (EachTarget) / triggering-event source or recipient: the
         // source is not resolvable from interactive target selection — see the
         // enum doc.
+        // CR 701.47c: the amassed Army is chosen while the ability resolves, so
+        // it is not known during target selection either.
+        // CR 201.5a: the granter is stamped on the resolving ability, which the
+        // policy context does not carry.
         Some(
-            DamageSource::EachTarget | DamageSource::TriggeringSource | DamageSource::EventTarget,
+            DamageSource::EachTarget
+            | DamageSource::TriggeringSource
+            | DamageSource::EventTarget
+            | DamageSource::BlockedAttacker
+            | DamageSource::AmassedArmy
+            | DamageSource::GrantingObject,
         ) => EffectDamageSource::Unresolved,
     }
 }
@@ -226,7 +235,7 @@ impl DamageOutcome {
     /// SOURCE's characteristics (CR 120.3). The single authority for that
     /// routing, shared by the pending spell, the stack's committed damage and
     /// the queued follow-up triggers so the three can never disagree.
-    fn add_dealt(&mut self, state: &GameState, source_id: ObjectId, dealt: u32, is_creature: bool) {
+    pub(crate) fn add_dealt(&mut self, state: &GameState, source_id: ObjectId, dealt: u32, is_creature: bool) {
         // CR 120.3d + CR 702.80a + CR 702.90c: wither/infect damage to a
         // creature is dealt as -1/-1 counters and is never marked.
         if is_creature

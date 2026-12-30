@@ -193,6 +193,7 @@ impl CastUndoAction {
             | GameAction::DeclineShortcut
             | GameAction::PrecastCopyShortcut { .. }
             | GameAction::EndContinuousEffect { .. }
+            | GameAction::IgnoreStaticEffect { .. }
             | GameAction::BeginResolveAll { .. }
             | GameAction::RespondResolveAllConsent { .. }
             | GameAction::RevokeResolveAllConsent { .. } => Self::Casting,
@@ -1779,6 +1780,11 @@ pub(crate) fn restore_legacy_pitch_cost_resume(state: &mut GameState) {
             count,
             zone: Some(leg_zone),
             filter: filter.cloned(),
+            constraint: elected
+                .as_ref()
+                .and_then(casting::find_non_self_exile_constraint)
+                .cloned()
+                .map(Box::new),
         })
     else {
         return;
@@ -2220,6 +2226,7 @@ pub(super) fn handle_exile_materials_for_cost(
     state: &mut GameState,
     player: PlayerId,
     materials: TargetFilter,
+    constraint: Option<&crate::types::ability::ChooseFromZoneConstraint>,
     pending_cast: PendingCast,
     bounds: (usize, usize),
     legal_cards: &[ObjectId],
@@ -2230,6 +2237,7 @@ pub(super) fn handle_exile_materials_for_cost(
         state,
         player,
         materials,
+        constraint,
         pending_cast,
         bounds,
         legal_cards,
@@ -2256,7 +2264,12 @@ pub(super) fn handle_collect_evidence_cancel(
     // was accepted as an option, which is offered only while it is payable, so
     // there is no cast to back out of and no priority to return to: the prompt
     // stays until evidence is chosen.
-    if matches!(resume, CollectEvidenceResume::Resolution { .. }) {
+    // CR 118.12: an unless payment the payer chose to make is likewise paid
+    // while the guarded ability resolves; it was offered only while payable.
+    if matches!(
+        resume,
+        CollectEvidenceResume::Resolution { .. } | CollectEvidenceResume::UnlessPayment { .. }
+    ) {
         return Err(EngineError::ActionNotAllowed(
             "Collect evidence was chosen while resolving; choose the evidence to exile".into(),
         ));

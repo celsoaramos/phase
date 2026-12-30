@@ -47,6 +47,7 @@ import { getBoardChoiceView } from "../../viewmodel/gameStateView.ts";
 import { BoosterPackModal, boosterPackEntries } from "./BoosterPackModal.tsx";
 import { NamedChoiceModal, SecretAgendaModal } from "./NamedChoiceModal.tsx";
 import { VoteChoiceModal } from "./VoteChoiceModal.tsx";
+import { ShieldPreventionSplitModal } from "./ShieldPreventionSplitModal.tsx";
 import { SpecializeColorModal } from "./SpecializeColorModal.tsx";
 import { RoomDoorChoiceModal } from "./RoomDoorChoiceModal.tsx";
 import {
@@ -65,6 +66,7 @@ import { ProliferateModal } from "./ProliferateModal.tsx";
 import { CategoryChoiceModal } from "./CategoryChoiceModal.tsx";
 import { EachPlayerCopyChosenModal } from "./EachPlayerCopyChosenModal.tsx";
 import {
+  CoinFlipContinueModal,
   CoinFlipKeepModal,
   DieKeepModal,
   DigModal,
@@ -243,6 +245,9 @@ export function CardChoiceModal() {
     case "CoinFlipKeepChoice":
       if (!canActForWaitingState) return null;
       return <CoinFlipKeepModal data={waitingFor.data} />;
+    case "CoinFlipContinueChoice":
+      if (!canActForWaitingState) return null;
+      return <CoinFlipContinueModal data={waitingFor.data} />;
     case "DieKeepChoice":
       if (!canActForWaitingState) return null;
       return <DieKeepModal data={waitingFor.data} />;
@@ -359,6 +364,9 @@ export function CardChoiceModal() {
     case "DamageSourceChoice":
       if (!canActForWaitingState) return null;
       return <DamageSourceModal data={waitingFor.data} />;
+    case "ShieldPreventionSplit":
+      if (!canActForWaitingState) return null;
+      return <ShieldPreventionSplitModal data={waitingFor.data} />;
     case "VoteChoice":
       if (!canActForWaitingState) return null;
       return <VoteChoiceModal data={waitingFor.data} />;
@@ -1107,8 +1115,10 @@ function ChooseFromZoneModal({ data }: { data: ChooseFromZoneChoice["data"] }) {
             selectedIds,
             selectionRule.categories,
           );
+        case "MatchEachFilter":
         case "TotalManaValue":
         case "SharesQualities":
+        case "SameOwner":
           // The engine validates the selected set on submission.
           return true;
         default: {
@@ -2730,7 +2740,34 @@ function PayCostDispatch({ data, promptKey }: { data: PayCost["data"]; promptKey
       return <ExilePermanentForCostModal key={promptKey} data={data} />;
     case "ExileFromManaZone":
       return <ExileForManaAbilityModal key={promptKey} data={data} zone={data.kind.zone} />;
+    case "EffectOnChosen":
+      return <EffectOnChosenModal key={promptKey} data={data} />;
   }
+}
+
+// CR 118.3 + CR 702.24a: choose the object an effect-as-cost acts on
+// (Sheltering Ancient's counter, Herald of Leshrac's land), one choice per
+// age counter. The engine offers only the objects that keep the whole payment
+// possible and pays every leg once the last one is chosen.
+function EffectOnChosenModal({ data }: { data: PayCost["data"] }) {
+  const { t } = useTranslation("game");
+  const done = data.kind.type === "EffectOnChosen" ? (data.kind.chosen?.length ?? 0) : 0;
+  const legs = data.kind.type === "EffectOnChosen" ? data.kind.legs : 1;
+  return (
+    <PermanentCostModal
+      data={data}
+      choices={data.choices}
+      title={t("cardChoice.effectOnChosen.title")}
+      subtitle={t("cardChoice.effectOnChosen.subtitle", { current: done + 1, total: legs })}
+      label={t("cardChoice.effectOnChosen.label")}
+      maxSelections={1}
+      minSelections={1}
+      labelCount={1}
+      selectedClassName="z-10 ring-2 ring-amber-300/80"
+      overlayClassName="absolute inset-0 flex items-center justify-center rounded-lg bg-amber-500/20"
+      badgeClassName="rounded-full bg-amber-500/90 px-3 py-1 text-xs font-bold text-white"
+    />
+  );
 }
 
 // CR 601.2h + CR 701.13: Exile a battlefield permanent you control as an

@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "RepeatContinuation can name the player who decides a repeat (Trade Secrets), written as PlayerChoice { decider }; the controller's decision keeps the ControllerChoice form"
+}

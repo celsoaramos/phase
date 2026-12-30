@@ -105,6 +105,7 @@ pub fn resolve(
         second_keep: None,
         prior_kept: vec![],
         constraint: None,
+        conditional_enter_with_counters: Vec::new(),
     };
 
     events.push(GameEvent::EffectResolved {

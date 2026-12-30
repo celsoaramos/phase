@@ -1,6 +1,7 @@
 use crate::types::game_state::GameState;
 use crate::types::mana::{ManaColor, ManaCost};
 use crate::types::player::PlayerId;
+use crate::types::statics::StaticMode;
 
 /// Count a player's devotion to the given colors.
 ///
@@ -29,7 +30,42 @@ pub fn count_devotion(state: &GameState, player: PlayerId, colors: &[ManaColor])
             }
         }
     }
-    total
+    // CR 700.5a: devotion is calculated "taking into account any effects that
+    // modify devotion"; an increase to each color and each combination of
+    // colors applies to every nonempty color set.
+    if colors.is_empty() {
+        total
+    } else {
+        total.saturating_add(devotion_increase(state, player))
+    }
+}
+
+/// CR 700.5a: the sum of the functioning devotion increases that apply to
+/// `player` (Altar of the Pantheon).
+///
+/// The sweep picks the devotion-increase statics BEFORE any condition is
+/// evaluated: a devotion-gated static (a Theros god's "as long as your
+/// devotion … is less than five") would otherwise call back into
+/// `count_devotion` while its own condition is being read. No
+/// `static_kind_present` shortcut: layers read devotion while they derive the
+/// board, before that index is rebuilt, so it can miss an increase that just
+/// entered.
+fn devotion_increase(state: &GameState, player: PlayerId) -> u32 {
+    let context = super::static_abilities::StaticCheckContext {
+        player_id: Some(player),
+        ..Default::default()
+    };
+    super::functioning_abilities::game_functioning_statics(state)
+        .filter_map(|(obj, def)| match def.mode {
+            StaticMode::IncreaseDevotion { amount } => {
+                super::static_abilities::static_ability_match_applies(
+                    state, &def.mode, &context, obj, def,
+                )
+                .then_some(amount)
+            }
+            _ => None,
+        })
+        .fold(0, u32::saturating_add)
 }
 
 /// CR 107.4a + CR 107.4e + CR 202.1: Count colored mana symbols of `color` in a

@@ -7,13 +7,15 @@ use nom::sequence::{preceded, terminated};
 use nom::Parser;
 
 use crate::types::ability::{
-    ChosenCounterCountCondition, Comparator, CounterMoveSelection, CounterTransferMode,
-    DoublePTMode, DoubleTarget, Effect, EffectScope, EventCounterReproductionCount, FilterProp,
-    MultiTargetSpec, ObjectScope, QuantityExpr, QuantityRef, TargetFilter, XModification,
+    AbilityCost, ChosenCounterCountCondition, Comparator, CounterCostSelection,
+    CounterMoveSelection, CounterTransferMode, DoublePTMode, DoubleTarget, Effect, EffectScope,
+    EventCounterReproductionCount, FilterProp, MultiTargetSpec, ObjectScope, QuantityExpr,
+    QuantityRef, TargetFilter, XModification,
 };
-use crate::types::counter::{parse_counter_type, CounterType};
+use crate::types::counter::{parse_counter_type, CounterMatch, CounterType};
 use crate::types::mana::ManaColor;
 
+use super::super::oracle_ir::context::BareCardAggregateBinding;
 use super::super::oracle_nom::bridge::nom_on_lower;
 use super::super::oracle_nom::filter::parse_plural_core_type_noun;
 use super::super::oracle_nom::primitives as nom_primitives;
@@ -21,12 +23,12 @@ use super::super::oracle_nom::quantity as nom_quantity;
 use super::super::oracle_target::{
     parse_target, parse_target_with_ctx, parse_type_phrase_folding_with_ctx,
 };
-use super::super::oracle_util::{parse_count_expr, parse_number};
+use super::super::oracle_util::parse_count_expr;
 use super::lower::{
     parse_bounded_target_cardinality, parse_for_each_multiplier_prefix,
     strip_optional_target_prefix,
 };
-use super::{resolve_it_pronoun, ParseContext};
+use super::{apply_other_than_that_object_suffix, resolve_it_pronoun, ParseContext};
 #[cfg(debug_assertions)]
 use crate::parser::oracle_ir::ast::assert_no_compound_remainder;
 use crate::parser::oracle_ir::ast::replace_fixed_quantity;
@@ -519,50 +521,10 @@ fn resolve_counter_placement_target<'a>(
     let target_text =
         strip_where_x_tail_ascii(target_text, &lower[lower.len() - target_text.len()..]);
     let (target, remainder) = parse_target_with_ctx(target_text, ctx);
-    let (target, remainder) = apply_other_than_that_recipient_suffix(target, remainder, ctx);
+    // The shared target parser stops after the recipient phrase, leaving
+    // `other than that creature` for the shared distinctness rider.
+    let (target, remainder) = apply_other_than_that_object_suffix(target, remainder, ctx);
     (target, remainder, multi)
-}
-
-/// Consume an object-anaphoric distinctness rider on a counter recipient.
-///
-/// The shared target parser correctly stops after the recipient phrase, leaving
-/// `other than that creature` for the counter grammar. Keep the restriction on
-/// the typed recipient so ordinary follow-up suffixes (such as `equal to …` or
-/// `for each …`) still receive the remaining text.
-fn apply_other_than_that_recipient_suffix<'a>(
-    target: TargetFilter,
-    remainder: &'a str,
-    ctx: &mut ParseContext,
-) -> (TargetFilter, &'a str) {
-    let TargetFilter::Typed(mut typed) = target else {
-        return (target, remainder);
-    };
-    let lower = remainder.to_lowercase();
-    let Ok((remaining, ())) = parse_other_than_that_recipient_suffix(&lower) else {
-        return (TargetFilter::Typed(typed), remainder);
-    };
-    let consumed = lower.len() - remaining.len();
-    typed.properties.push(FilterProp::DistinctFrom {
-        reference: Box::new(resolve_it_pronoun(ctx)),
-    });
-    (TargetFilter::Typed(typed), &remainder[consumed..])
-}
-
-fn parse_other_than_that_recipient_suffix(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
-        terminated(
-            preceded(
-                space1,
-                preceded(
-                    tag("other than that "),
-                    alt((tag("creature"), tag("permanent"), tag("token"), tag("card"))),
-                ),
-            ),
-            peek(alt((eof, tag(" "), tag(","), tag(".")))),
-        ),
-    )
-    .parse(input)
 }
 
 /// CR 107.3i: Trim a trailing `, where X is …` or ` where X is …` binding
@@ -651,6 +613,11 @@ pub(super) fn try_parse_put_chosen_counter(input: &str) -> Option<Effect> {
     .parse(recipient_text)
     {
         (TargetFilter::ParentTarget, remainder)
+    } else if let Ok((remainder, ())) = parse_created_token_choice(recipient_text) {
+        // CR 608.2d: "either of those tokens" names no target; one of the
+        // tokens the chain just created is chosen as the instruction resolves.
+        // The caller admits it only after a token creation.
+        (TargetFilter::LastCreated, remainder)
     } else {
         let (target, remainder) = parse_target(recipient_text);
         // `Any` is this parser's "no recipient recognized", not a legal
@@ -686,6 +653,19 @@ pub(super) fn try_parse_put_chosen_counter(input: &str) -> Option<Effect> {
         count: QuantityExpr::Fixed { value: 1 },
         target_condition,
     })
+}
+
+/// CR 608.2d: "either of those tokens" / "one of those tokens" — a single
+/// recipient chosen from the tokens the chain just created.
+fn parse_created_token_choice(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            alt((tag("either of "), tag("one of "))),
+            tag("those tokens"),
+        ),
+    )
+    .parse(input)
 }
 
 /// CR 122.1: The anaphor naming the permanent or player whose counters an
@@ -768,7 +748,7 @@ pub(super) fn try_parse_put_counter<'a>(
             //   eager: "a number of counters equal to X ..." (counter type absent
             //          or implicit — rare in practice)
             //   trailing: "a number of {type} counters equal to X ..." (Gruff class)
-            match parse_counter_equal_to(after_phrase) {
+            match parse_counter_equal_to(after_phrase, ctx.bare_card_aggregate_source) {
                 Ok((rest, qty)) => {
                     let rest = rest.strip_prefix(' ').unwrap_or(rest);
                     (qty, rest, false, false)
@@ -822,7 +802,7 @@ pub(super) fn try_parse_put_counter<'a>(
     //   post-target: "a number of +1/+1 counters on ~ equal to that creature's power" (Vincent Valentine)
     // Try consuming "equal to" here; if absent, defer to post-target resolution.
     let (mut count_expr, after_counter_word, dynamic_deferred) = if dynamic_pending {
-        match parse_counter_equal_to(after_counter_word) {
+        match parse_counter_equal_to(after_counter_word, ctx.bare_card_aggregate_source) {
             Ok((after_clause, qty)) => {
                 // allow-noncombinator: whitespace trim after nom combinator result, not dispatch
                 let after_clause = after_clause.strip_prefix(' ').unwrap_or(after_clause);
@@ -849,7 +829,7 @@ pub(super) fn try_parse_put_counter<'a>(
     // the clause wasn't found before "on {target}" and must appear here.
     if dynamic_deferred {
         let trimmed = remainder.trim_start();
-        match parse_counter_equal_to(trimmed) {
+        match parse_counter_equal_to(trimmed, ctx.bare_card_aggregate_source) {
             Ok((after_clause, qty)) => {
                 count_expr = if rebind_deferred_to_placement_object {
                     rebind_post_target_counter_quantity(qty, trimmed, &target)
@@ -989,8 +969,14 @@ fn parse_counter_for_each_suffix(remainder: &str) -> Option<(QuantityExpr, &str)
 /// to " phrase up to the first clause boundary so a trailing clause (", then …")
 /// stays in the returned remainder, mirroring nom's consume-and-remainder
 /// contract.
+///
+/// `bare_cards` is the chunk's proven referent for a bare "those cards"
+/// ("equal to the greatest mana value among those cards" after a batched
+/// "whenever one or more cards leave your graveyard" — Amzu, Swarm's Hunger),
+/// the same binding the life and damage counts read (CR 603.2c + CR 608.2c).
 fn parse_counter_equal_to(
     input: &str,
+    bare_cards: Option<BareCardAggregateBinding>,
 ) -> crate::parser::oracle_nom::error::OracleResult<'_, QuantityExpr> {
     // Typed-quantity grammar first; it owns proper remainder handling.
     if let Ok((rest, qty)) = nom_quantity::parse_equal_to(input) {
@@ -1030,6 +1016,14 @@ fn parse_counter_equal_to(
     let phrase = phrase_raw.trim_end();
     if let Some(expr) = crate::parser::oracle_quantity::parse_cda_quantity(phrase) {
         return Ok((&after_equal[phrase.len()..], expr));
+    }
+    if let Some(qty) = bare_cards.and_then(|binding| {
+        all_consuming(|i| nom_quantity::parse_contextual_bare_card_aggregate_ref(i, binding))
+            .parse(phrase)
+            .ok()
+            .map(|(_, qty)| qty)
+    }) {
+        return Ok((&after_equal[phrase.len()..], QuantityExpr::Ref { qty }));
     }
 
     // CR 706.2: event-context back-reference fallback ("equal to the result").
@@ -1138,6 +1132,12 @@ fn rebind_counter_quantity_scope(count: QuantityExpr, scope: ObjectScope) -> Qua
                 .map(|expr| rebind_counter_quantity_scope(expr, scope))
                 .collect(),
         },
+        QuantityExpr::Min { exprs } => QuantityExpr::Min {
+            exprs: exprs
+                .into_iter()
+                .map(|expr| rebind_counter_quantity_scope(expr, scope))
+                .collect(),
+        },
         QuantityExpr::UpTo { max } => QuantityExpr::UpTo {
             max: Box::new(rebind_counter_quantity_scope(*max, scope)),
         },
@@ -1182,6 +1182,60 @@ pub(super) fn parse_counter_anaphor(input: &str) -> OracleResult<'_, ()> {
     .parse(input)
 }
 
+/// CR 608.2d + CR 609.3: "remove N [kind] counters from among <objects>" with
+/// an exact N (Overseer of Vault 76). The removal is all-or-nothing: the
+/// controller distributes exactly N among the members, and with fewer than N
+/// such counters there the instruction can't be performed. That is the
+/// existing "remove N counters from among" cost shape
+/// ([`AbilityCost::RemoveCounter`] with `AmongObjects`), paid while resolving
+/// — as `TapAggregate` lowers to a resolution-time `TapCreatures` payment — so
+/// a "When you do" rider follows whether the removal happened. Declines an
+/// "up to"/"any number of"/"all" count and anything that isn't a plain
+/// untargeted population the mass gate would enumerate.
+pub(super) fn try_parse_exact_removal_from_among(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<AbilityCost> {
+    type E<'a> = OracleError<'a>;
+    let (rest, _) = tag::<_, _, E>("remove ").parse(lower).ok()?;
+    if alt((tag::<_, _, E>("up to "), tag("any number of "), tag("all ")))
+        .parse(rest)
+        .is_ok()
+    {
+        return None;
+    }
+    let (count, rest) = parse_count_expr(rest).ok()??;
+    let QuantityExpr::Fixed { value: n } = count else {
+        return None;
+    };
+    let count = u32::try_from(n).ok().filter(|n| *n > 0)?;
+    let rest = rest.trim_start();
+    let (rest, counter_type) = match alt((tag::<_, _, E>("counters"), tag("counter"))).parse(rest) {
+        Ok((rest, _)) => (rest, CounterMatch::Any),
+        Err(_) => {
+            let (rest, kind) = nom_primitives::parse_counter_type_typed(rest).ok()?;
+            let (rest, _) = preceded(space1, alt((tag::<_, _, E>("counters"), tag("counter"))))
+                .parse(rest)
+                .ok()?;
+            (rest, CounterMatch::OfType(kind))
+        }
+    };
+    let (population_text, _) = tag::<_, _, E>(" from among ").parse(rest).ok()?;
+    let population_text = population_text.trim().trim_end_matches('.');
+    let (target, remainder) = resolve_counter_target_with_remainder(population_text, ctx);
+    let admissible = target.names_enumerable_population()
+        && !target.is_context_ref()
+        && !target.contains_source_attachment_host()
+        && !contains_target_word(population_text)
+        && remainder.trim().is_empty()
+        && population_names_at_most_one_zone(&target);
+    admissible.then_some(AbilityCost::RemoveCounter {
+        count,
+        counter_type,
+        target: Some(target),
+        selection: CounterCostSelection::AmongObjects,
+    })
+}
 pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> Option<Effect> {
     // "remove N {type} counter(s) from {target}" or "remove all counters from {target}"
     // CR 122.1: Counter type is optional — "remove all counters" removes every type.
@@ -1211,6 +1265,10 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         });
     }
 
+    if let Some(effect) = try_parse_remove_a_number_of_counters(after_remove, ctx) {
+        return Some(effect);
+    }
+
     // CR 122.1: "remove all" uses sentinel count -1, resolved to actual count at runtime.
     // Also handle "up to N" prefix (player may remove fewer).
     // CR 615.5 + CR 608.2h: "that many" / "that much" binds the prevented-damage
@@ -1219,9 +1277,19 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
     // amount is the info the rider reads from the prevented event at resolution.
     // Resolves to `EventContextAmount`, matching the `PutCounter` "that many"
     // path used by the Vigor / Phyrexian Hydra cohort.
+    // CR 122.1 + CR 107.1b: "remove all but N <kind> counters" keeps N of that
+    // kind (Lily Bowen, Raging Grandma). The kept number is read here; the count
+    // becomes the recipient's counters of that kind less N, floored at zero, once
+    // the kind is known below.
+    let mut all_but_kept = None;
     let (count, rest) = if let Ok((rest, qty)) = nom_quantity::parse_that_much_or_many(after_remove)
     {
         (QuantityExpr::Ref { qty }, rest.trim_start())
+    } else if let Some((kept, rest)) = nom_on_lower(after_remove, after_remove, |i| {
+        preceded(tag("all but "), nom_primitives::parse_number).parse(i)
+    }) {
+        all_but_kept = Some(kept);
+        (QuantityExpr::Fixed { value: -1 }, rest.trim_start())
     } else if let Some(((), rest)) = nom_on_lower(after_remove, after_remove, |i| {
         value((), tag("all ")).parse(i)
     }) {
@@ -1256,8 +1324,9 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         let (max, r) = parse_count_expr(rest.trim()).ok()??;
         (QuantityExpr::up_to(max), r)
     } else {
-        let (n, r) = parse_number(after_remove)?;
-        (QuantityExpr::Fixed { value: n as i32 }, r)
+        // CR 107.3a: an announced X ("remove X time counters" — Timecrafting)
+        // keeps its value; `parse_number` would read X as 0.
+        parse_count_expr(after_remove).ok()??
     };
 
     // Try matching "counter(s)" directly (untyped: "remove all counters from ...").
@@ -1278,28 +1347,60 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         (Some(counter_type), after_cw)
     };
     let after_counter_word = after_counter_word.trim_start();
+    // CR 122.1 + CR 107.1b: the kept-N form names one counter kind and counts
+    // the recipient's counters of it. An untyped "all but N counters" leaves
+    // which kinds go unsaid, so it declines.
+    let kept_kind = match all_but_kept {
+        Some(kept) => Some((i32::try_from(kept).ok()?, counter_type.clone()?)),
+        None => None,
+    };
+    let count_for = |count: QuantityExpr, target: &TargetFilter| match &kept_kind {
+        Some((kept, kind)) => QuantityExpr::ClampMin {
+            inner: Box::new(QuantityExpr::Offset {
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::CountersOn {
+                        scope: post_target_counter_quantity_scope(target),
+                        counter_type: Some(kind.clone()),
+                    },
+                }),
+                offset: -kept,
+            }),
+            minimum: 0,
+        },
+        None => count,
+    };
 
     let ((), target_text) = nom_on_lower(after_counter_word, after_counter_word, |i| {
         value((), tag("from ")).parse(i)
     })?;
     let target_text = target_text.trim();
 
-    // CR 608.2d: "remove any number of counters from among <objects>" distributes
-    // the removal, at resolution, among any number of UNTARGETED permanents — a
-    // MULTI-SOURCE choice. The single-source interactive path (Rhys, Tetravus)
-    // cannot model "from among", so leave such cards Unimplemented (out of scope)
-    // rather than silently collapsing them to a single-source removal (Galloping
-    // Lizrog, Eventide's Shadow, and the capped "remove up to three stun
-    // counters from among all permanents" of Sensational Spider-Man). Scoped to
-    // the `UpTo` ("any number" / "up to N") branches so non-interactive removals
-    // are untouched.
-    if count.is_up_to()
-        && nom_on_lower(target_text, target_text, |i| {
+    // CR 608.2d + CR 107.1c: "remove any number of counters from among
+    // <objects>" / "remove up to N … from among <objects>" distributes the
+    // removal, at resolution, among the UNTARGETED members of a population (a
+    // multi-source choice whose cap is their shared total — Galloping Lizrog,
+    // Eventide's Shadow, Sensational Spider-Man). It lowers to the mass scope
+    // with the `UpTo` count, which the resolver offers member by member. A
+    // population the mass gate would not enumerate declines.
+    if count.is_up_to() {
+        if let Some(((), population_text)) = nom_on_lower(target_text, target_text, |i| {
             value((), tag("among ")).parse(i)
-        })
-        .is_some()
-    {
-        return None;
+        }) {
+            let population_text = population_text.trim().trim_end_matches('.');
+            let (target, remainder) = resolve_counter_target_with_remainder(population_text, ctx);
+            let admissible = target.names_enumerable_population()
+                && !target.is_context_ref()
+                && !target.contains_source_attachment_host()
+                && !contains_target_word(population_text)
+                && remainder.trim().is_empty()
+                && population_names_at_most_one_zone(&target);
+            return admissible.then_some(Effect::RemoveCounter {
+                counter_type,
+                count,
+                target,
+                scope: EffectScope::All,
+            });
+        }
     }
 
     // CR 115.10a + CR 608.2d: a recipient the text chooses ("a creature you
@@ -1319,7 +1420,7 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         let target = resolve_remove_counter_from_target(target_text, ctx);
         return Some(Effect::RemoveCounter {
             counter_type,
-            count,
+            count: count_for(count, &target),
             target,
             scope: EffectScope::Single,
         });
@@ -1346,20 +1447,23 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
     if target.is_context_ref() || target.contains_source_attachment_host() {
         return Some(Effect::RemoveCounter {
             counter_type,
-            count,
+            count: count_for(count, &target),
             target,
             scope: EffectScope::Single,
         });
     }
 
     match source {
+        // CR 122.1: the kept-N count reads one recipient's counters, so it is
+        // never a population's per-member count.
+        RemovalSource::Mass if all_but_kept.is_some() => None,
         RemovalSource::Mass
             if mass_removal_is_admissible(&target, remainder, counter_type.as_ref(), &count) =>
         {
             Some(Effect::RemoveCounter {
                 counter_type,
                 count,
-                target,
+                target: other_than_chain_referent(target, ctx),
                 scope: EffectScope::All,
             })
         }
@@ -1368,6 +1472,59 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         // the caller's fall-through rather than a guessed scope.
         RemovalSource::Mass | RemovalSource::Unclassified | RemovalSource::Chosen => None,
     }
+}
+
+/// CR 122.1 + CR 107.1b: "remove a number of <kind> counters … equal to <qty>"
+/// — the count is a dynamic quantity whose "equal to" clause comes either
+/// before the recipient ("remove a number of loyalty counters equal to that
+/// card's mana value from ~" — Jace, Mirror Mage) or after it ("remove a number
+/// of +1/+1 counters from ~ equal to the result" — Jumbo Imp). Only one chosen
+/// or context-bound recipient is read; a population declines.
+fn try_parse_remove_a_number_of_counters(
+    after_remove: &str,
+    ctx: &mut ParseContext,
+) -> Option<Effect> {
+    let rest = try_strip_a_number_of(after_remove)?;
+    let (rest, counter_type) = nom_primitives::parse_counter_type_typed(rest).ok()?;
+    let (rest, _) = (
+        space1::<_, OracleError<'_>>,
+        alt((tag("counters"), tag("counter"))),
+        space1,
+    )
+        .parse(rest)
+        .ok()?;
+    let (count, target_text) = if let Ok((after_qty, count)) =
+        parse_counter_equal_to(rest, ctx.bare_card_aggregate_source)
+    {
+        let (target_text, _) = preceded(space1::<_, OracleError<'_>>, tag("from "))
+            .parse(after_qty)
+            .ok()?;
+        (count, target_text)
+    } else {
+        let (after_from, _) = tag::<_, _, OracleError<'_>>("from ").parse(rest).ok()?;
+        let (_, (target_text, _)) = nom_primitives::split_once_on(after_from, " equal to ").ok()?;
+        // The quantity clause starts after the space that ends the recipient.
+        let (tail, count) = parse_counter_equal_to(
+            &after_from[target_text.len() + 1..],
+            ctx.bare_card_aggregate_source,
+        )
+        .ok()?;
+        all_consuming(opt(tag::<_, _, OracleError<'_>>(".")))
+            .parse(tail.trim())
+            .ok()?;
+        (count, target_text)
+    };
+    let target_text = target_text.trim().trim_end_matches('.');
+    if classify_removal_source(target_text) == RemovalSource::Mass {
+        return None;
+    }
+    let target = resolve_remove_counter_from_target(target_text, ctx);
+    Some(Effect::RemoveCounter {
+        counter_type: Some(counter_type),
+        count,
+        target,
+        scope: EffectScope::Single,
+    })
 }
 
 /// How a remove-counter "from <recipient>" phrase names its recipient.
@@ -1439,7 +1596,9 @@ fn classify_removal_source(text: &str) -> RemovalSource {
 ///    or "each suspended card");
 ///  * the population phrase was consumed whole: a dropped tail such as "and
 ///    each suspended card" would silently halve the instruction;
-///  * the population is on the battlefield, the zone the resolver enumerates;
+///  * the population lives in ONE zone, the zone the resolver enumerates
+///    (the battlefield by default; CR 122.1: cards in other zones carry
+///    counters too — "each other card you own in exile", Alaundo the Seer);
 ///  * the count is "all" (`Fixed(-1)`, any kind) or a fixed positive number of a
 ///    NAMED kind. An untyped finite count ("remove a counter from each
 ///    creature") is a per-object choice of kind (CR 608.2d), and "up to" or a
@@ -1462,12 +1621,13 @@ fn mass_removal_is_admissible(
         | QuantityExpr::UpTo { .. }
         | QuantityExpr::Power { .. }
         | QuantityExpr::Difference { .. }
-        | QuantityExpr::Max { .. } => false,
+        | QuantityExpr::Max { .. }
+        | QuantityExpr::Min { .. } => false,
     };
     target.names_enumerable_population()
         && !target.is_context_ref()
         && remainder.trim().is_empty()
-        && recipient_zone_is_battlefield(target)
+        && population_names_at_most_one_zone(target)
         && count_is_supported
 }
 
@@ -1479,6 +1639,36 @@ fn mass_removal_is_admissible(
 pub(super) fn remove_counter_exact_selection_count(lower: &str) -> Option<u32> {
     let descriptor = remove_counter_each_of_descriptor(lower)?;
     parse_fixed_count_descriptor(descriptor).map(|(count, _)| count)
+}
+
+/// CR 115.1d + CR 107.1c + CR 608.2d: The untargeted resolution-time selection
+/// of a remove-counter clause: a fixed "from each of N <permanents>"
+/// (`Exactly`) or "from any number of <permanents>" (`AnyNumber`). "each of any
+/// number of" keeps its announced choice (Garnet) and "any number of target"
+/// stays targeted, so neither is a selection here.
+pub(super) fn remove_counter_object_selection(
+    lower: &str,
+) -> Option<crate::types::ability::ObjectSelectionCardinality> {
+    use crate::types::ability::ObjectSelectionCardinality;
+    if let Some(count) = remove_counter_exact_selection_count(lower) {
+        return Some(ObjectSelectionCardinality::Exactly { count });
+    }
+    let ((), descriptor) = nom_on_lower(lower, lower, |input| {
+        preceded(
+            take_until(" from any number of "),
+            value((), tag(" from any number of ")),
+        )
+        .parse(input)
+    })?;
+    let targeted = nom_on_lower(descriptor, descriptor, |input| {
+        value(
+            (),
+            alt((tag("target "), tag("other target "), tag("another target "))),
+        )
+        .parse(input)
+    })
+    .is_some();
+    (!targeted).then_some(ObjectSelectionCardinality::AnyNumber)
 }
 
 /// CR 601.2c: Recover the announced target cardinality in the targeted
@@ -1670,6 +1860,30 @@ pub(super) fn try_parse_move_counters<'a>(
 ) -> Option<(Effect, &'a str, Option<MultiTargetSpec>)> {
     let ((), after_put) = nom_on_lower(lower, lower, |i| value((), tag("put ")).parse(i))?;
     let after_put = after_put.trim();
+    // CR 122.8: "put the same number of each kind of counter on <recipient>"
+    // (Denry Klin, Editor in Chief) copies every kind of counter the ability's
+    // source has, each in the same number, onto the recipient — the source's
+    // counters are the comparison the phrase leaves implicit ("the same number
+    // as ~ has"), named by the intervening "if ~ has counters on it".
+    if let Some(((), after_on)) = nom_on_lower(after_put, after_put, |i| {
+        value(
+            (),
+            (
+                tag("the same number of each kind of counter"),
+                opt(tag("s")),
+                tag(" on "),
+            ),
+        )
+        .parse(i)
+    }) {
+        return Some(move_counters_onto_recipient(
+            text,
+            after_on,
+            ctx,
+            TargetFilter::SelfRef,
+            None,
+        ));
+    }
     // Detect the possessive source: "~'s " / "its " / "this creature's " /
     // "those ". The possessive may be followed by a typed counter name
     // ("its +1/+1 counters", Selfless Police Captain) or the bare noun
@@ -1716,19 +1930,45 @@ pub(super) fn try_parse_move_counters<'a>(
     let ((), after_on) = nom_on_lower(after_counter_word, after_counter_word, |i| {
         value((), tag(" on ")).parse(i)
     })?;
+    Some(move_counters_onto_recipient(
+        text,
+        after_on,
+        ctx,
+        source,
+        counter_type,
+    ))
+}
 
+/// CR 122.8: the recipient half of a "put <source's> counters on <recipient>"
+/// clause — `after_on` is the text after " on ", a suffix of `text`.
+fn move_counters_onto_recipient<'a>(
+    text: &'a str,
+    after_on: &str,
+    ctx: &mut ParseContext,
+    source: TargetFilter,
+    counter_type: Option<CounterType>,
+) -> (Effect, &'a str, Option<MultiTargetSpec>) {
     // Compute byte offset into original `text` for parse_target.
     let offset_in_text = text.len() - after_on.len();
     let (parsed_target, remainder) =
         parse_target_with_ctx(&text[offset_in_text..], &mut ctx.clone_player_antecedents());
-    let target =
-        counter_anaphor_created_token_binding(after_on.trim(), ctx).unwrap_or(parsed_target);
+    // CR 608.2k + CR 608.2c: "that creature" in a trigger whose subject is a
+    // non-self object names the triggering object (Denry Klin: "Whenever a
+    // nontoken creature you control enters, … on that creature") — the same
+    // re-anchor the counter-placement recipient applies.
+    let target = if super::super::oracle_target::resolve_demonstrative_target(after_on.trim(), ctx)
+        .is_some()
+    {
+        TargetFilter::TriggeringSource
+    } else {
+        counter_anaphor_created_token_binding(after_on.trim(), ctx).unwrap_or(parsed_target)
+    };
     // CR 115.6: "up to one target …" (Heroic Sacrifice, Scolding
     // Administrator) announces a zero-inclusive slot; without the spec the
     // trigger would demand a recipient and strand a chained conjunct.
     let multi_target = counter_recipient_quantifier(after_on).map(|(spec, _)| spec);
 
-    Some((
+    (
         Effect::MoveCounters {
             // CR 122.8: when a leaves-the-battlefield trigger puts a departed
             // object's counters onto another object, the same number/kinds the
@@ -1744,7 +1984,7 @@ pub(super) fn try_parse_move_counters<'a>(
         },
         remainder,
         multi_target,
-    ))
+    )
 }
 
 /// CR 122.5: Parse "move [all/N] [type] counter(s) from [source] onto/to [target]".
@@ -1796,6 +2036,32 @@ pub(super) fn try_parse_move_counters_from(lower: &str, ctx: &mut ParseContext) 
     // Parse source target — delimited by " onto " or " to ".
     let (source_text, target_text) = split_move_counter_from_clause(after_from)?;
 
+    // CR 122.5 + CR 608.2d: "move any number of counters from among
+    // <population> onto <one recipient>" gathers from the untargeted members of
+    // a population (Slippery Bogbonder). A population the resolver cannot
+    // enumerate, or one that names a target, declines.
+    if let Some(((), population_text)) = nom_on_lower(source_text, source_text, |i| {
+        value((), tag("among ")).parse(i)
+    }) {
+        if !any_number || contains_target_word(population_text) {
+            return None;
+        }
+        let (source, remainder) = resolve_counter_target_with_remainder(population_text, ctx);
+        let target = resolve_counter_target(target_text, ctx);
+        let admissible = source.names_enumerable_population()
+            && !source.is_context_ref()
+            && remainder.trim().is_empty()
+            && population_names_at_most_one_zone(&source)
+            && !matches!(target, TargetFilter::Any);
+        return admissible.then_some(Effect::MoveCounters {
+            source,
+            counter_type,
+            count: None,
+            mode: CounterTransferMode::Move,
+            selection: CounterMoveSelection::ResolutionGatherAnyNumber,
+            target,
+        });
+    }
     let source = resolve_counter_target(source_text, ctx);
     let target = resolve_counter_target(target_text, ctx);
     let selection = if any_number {
@@ -1855,13 +2121,45 @@ fn counter_recipient_is_resolvable(target: &TargetFilter) -> bool {
 /// resolves to nothing there. Refuse it at the parser so the clause stays an
 /// honest `Effect::unimplemented` instead of lowering to an effect that silently
 /// does nothing. Every zone the filter names must be the battlefield; naming
-/// none is the battlefield default and is admissible. The mass counter removal
-/// gate (`mass_removal_is_admissible`) applies the same test, since its resolver
-/// (`effects::resolved_battlefield_population_ids`) also enumerates only the
-/// battlefield. The multiplication resolver's gate carries the same
-/// conjunct as an independent second guard; the mass removal resolver relies on
-/// this parser gate alone. Widening this to a zone-aware enumeration must move
-/// every consumer.
+/// none is the battlefield default and is admissible. The multiplication
+/// resolver's gate carries the same conjunct as an independent second guard.
+/// The mass counter removal gate is zone-aware instead
+/// (`population_names_at_most_one_zone`), matching its resolver.
+/// CR 608.2c: "each other card you own in exile" after an instruction that
+/// exiled a card ("exile a card from your hand and put … time counters on it
+/// … Then remove a time counter from each other card you own in exile" —
+/// Alaundo the Seer) is "other" than that card. A population in a zone other
+/// than the battlefield cannot hold the permanent whose ability this is, so
+/// when the chain has an earlier object referent, "other" names it: the
+/// source-relative `Another` becomes `DistinctFrom { ParentTarget }`.
+fn other_than_chain_referent(target: TargetFilter, ctx: &ParseContext) -> TargetFilter {
+    let TargetFilter::Typed(mut typed) = target else {
+        return target;
+    };
+    let off_battlefield = matches!(
+        TargetFilter::Typed(typed.clone()).population_zones().as_slice(),
+        [zone] if *zone != crate::types::zones::Zone::Battlefield
+    );
+    if off_battlefield
+        && ctx.parent_target_available
+        && typed.properties.contains(&FilterProp::Another)
+    {
+        typed.properties.retain(|prop| *prop != FilterProp::Another);
+        typed.properties.push(FilterProp::DistinctFrom {
+            reference: Box::new(TargetFilter::ParentTarget),
+        });
+    }
+    TargetFilter::Typed(typed)
+}
+
+/// CR 400.1 + CR 122.1: the mass counter removal resolver
+/// (`counters::counter_removal_targets`) enumerates the single zone its
+/// population names, the battlefield when it names none. A population spread
+/// over several zones has no single zone to scan and is refused.
+fn population_names_at_most_one_zone(target: &TargetFilter) -> bool {
+    matches!(target.population_zones().as_slice(), [] | [_])
+}
+
 fn recipient_zone_is_battlefield(target: &TargetFilter) -> bool {
     // Every zone the filter names, not only the first `InZone` it finds: an
     // `InAnyZone` set or a later disjunct can name another zone.
@@ -2306,6 +2604,62 @@ mod tests {
 
     fn default_ctx() -> ParseContext {
         ParseContext::default()
+    }
+
+    /// CR 608.2d + CR 609.3: an exact "remove N [kind] counters from among
+    /// <objects>" is the all-or-nothing "from among" removal paid at
+    /// resolution; "up to", "all" and a targeted population stay with the
+    /// ordinary removal grammar.
+    #[test]
+    fn exact_removal_from_among_is_a_resolution_payment() {
+        let cost = try_parse_exact_removal_from_among(
+            "remove three quest counters from among permanents you control",
+            &mut default_ctx(),
+        )
+        .expect("exact from-among removal");
+        let AbilityCost::RemoveCounter {
+            count,
+            counter_type,
+            target: Some(TargetFilter::Typed(filter)),
+            selection: CounterCostSelection::AmongObjects,
+        } = cost
+        else {
+            panic!("expected an among RemoveCounter cost, got {cost:?}");
+        };
+        assert_eq!(count, 3);
+        assert_eq!(
+            counter_type,
+            CounterMatch::OfType(crate::types::counter::parse_counter_type("quest"))
+        );
+        assert_eq!(filter.type_filters, vec![TypeFilter::Permanent]);
+        assert_eq!(filter.controller, Some(ControllerRef::You));
+
+        let any_kind = try_parse_exact_removal_from_among(
+            "remove two counters from among creatures you control",
+            &mut default_ctx(),
+        )
+        .expect("any-kind from-among removal");
+        assert!(matches!(
+            any_kind,
+            AbilityCost::RemoveCounter {
+                count: 2,
+                counter_type: CounterMatch::Any,
+                ..
+            }
+        ));
+
+        for declined in [
+            "remove up to three quest counters from among permanents you control",
+            "remove all quest counters from among permanents you control",
+            "remove three quest counters from among target permanents",
+            "remove three quest counters from target permanent",
+            "remove x counters from among permanents you control",
+        ] {
+            assert!(
+                try_parse_exact_removal_from_among(declined, &mut default_ctx()).is_none(),
+                "{declined}"
+            );
+        }
     }
 
     /// CR 608.2c + CR 122.1: Aven Courier's destination and chosen-counter
@@ -3575,23 +3929,63 @@ mod tests {
         assert_eq!(count, QuantityExpr::up_to(QuantityExpr::Fixed { value: 4 }));
     }
 
-    /// CR 608.2d: the capped "up to N ... from among <objects>" is the same
-    /// multi-source distribution as "any number ... from among", which the
-    /// single-source removal cannot model; it stays out of this builder. The
-    /// positive control is the single-source sibling of the same clause.
+    /// CR 608.2d + CR 107.1c: "up to N" / "any number of" counters "from
+    /// among" a population is the mass scope with the `UpTo` count: the cap is
+    /// the members' shared total, chosen member by member at resolution. A
+    /// population that names a target, or a single-source recipient, is not
+    /// this reading.
     #[test]
-    fn remove_counter_up_to_n_from_among_is_not_a_single_source_removal() {
-        assert!(
-            try_parse_remove_counter(
-                "remove up to three stun counters from target permanent",
-                &mut default_ctx(),
-            )
-            .is_some(),
-            "reach guard: the single-source clause parses"
+    fn remove_counter_from_among_a_population_is_a_shared_cap_mass_removal() {
+        for (text, counter_type, count) in [
+            (
+                "remove up to three stun counters from among all permanents",
+                Some(CounterType::Stun),
+                QuantityExpr::up_to(QuantityExpr::Fixed { value: 3 }),
+            ),
+            (
+                "remove any number of +1/+1 counters from among creatures you control",
+                Some(CounterType::Plus1Plus1),
+                QuantityExpr::up_to(QuantityExpr::Fixed { value: -1 }),
+            ),
+            (
+                "remove any number of counters from among permanents on the battlefield",
+                None,
+                QuantityExpr::up_to(QuantityExpr::Fixed { value: -1 }),
+            ),
+        ] {
+            let result = try_parse_remove_counter(text, &mut default_ctx());
+            let Some(Effect::RemoveCounter {
+                counter_type: parsed_type,
+                count: parsed_count,
+                target,
+                scope: EffectScope::All,
+            }) = result
+            else {
+                panic!("{text}: expected a mass RemoveCounter, got {result:?}");
+            };
+            assert_eq!(parsed_type, counter_type, "{text}");
+            assert_eq!(parsed_count, count, "{text}");
+            assert!(target.names_enumerable_population(), "{text}: {target:?}");
+        }
+        // The single-source sibling keeps its scope.
+        let single = try_parse_remove_counter(
+            "remove up to three stun counters from target permanent",
+            &mut default_ctx(),
         );
+        assert!(
+            matches!(
+                single,
+                Some(Effect::RemoveCounter {
+                    scope: EffectScope::Single,
+                    ..
+                })
+            ),
+            "{single:?}"
+        );
+        // A population that names a target is not enumerable this way.
         assert_eq!(
             try_parse_remove_counter(
-                "remove up to three stun counters from among all permanents",
+                "remove any number of counters from among creatures target player controls",
                 &mut default_ctx(),
             ),
             None
@@ -3725,6 +4119,52 @@ mod tests {
             tf.type_filters
         );
         assert_eq!(tf.controller, Some(ControllerRef::You));
+    }
+
+    /// CR 107.1c + CR 608.2d: "remove … from any number of <permanents>" is an
+    /// untargeted any-number selection followed by removal from the chosen
+    /// set; "each of any number of" and "any number of target" are not.
+    #[test]
+    fn remove_counter_from_any_number_is_an_untargeted_selection() {
+        use crate::types::ability::ObjectSelectionCardinality;
+        assert_eq!(
+            remove_counter_object_selection(
+                "remove all counters from any number of artifacts, creatures, and enchantments"
+            ),
+            Some(ObjectSelectionCardinality::AnyNumber)
+        );
+        assert_eq!(
+            remove_counter_object_selection(
+                "remove a +1/+1 counter from each of two creatures you control"
+            ),
+            Some(ObjectSelectionCardinality::Exactly { count: 2 })
+        );
+        for text in [
+            "remove a lore counter from each of any number of sagas you control",
+            "remove a +1/+1 counter from any number of target creatures",
+            "remove all counters from target permanent",
+        ] {
+            assert_eq!(remove_counter_object_selection(text), None, "{text}");
+        }
+        let clause = super::super::parse_effect_clause(
+            "remove all counters from any number of artifacts, creatures, and enchantments",
+            &mut default_ctx(),
+        );
+        let Effect::ChooseObjectsIntoTrackedSet {
+            min: 0, max: None, ..
+        } = &clause.effect
+        else {
+            panic!("expected an any-number selection, got {:?}", clause.effect);
+        };
+        let removal = clause.sub_ability.as_deref().expect("removal follows");
+        assert!(matches!(
+            &*removal.effect,
+            Effect::RemoveCounter {
+                counter_type: None,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ));
     }
 
     /// CR 115.1d: Post-parse fixup must attach `MultiTargetSpec::unlimited(0)` for
@@ -3874,6 +4314,45 @@ mod tests {
             CounterMoveSelection::ResolutionDistributionAnyNumber
         );
         assert!(matches!(target, TargetFilter::Typed { .. }));
+    }
+
+    /// CR 122.5 + CR 608.2d: "move any number of counters from among
+    /// <population> onto <recipient>" gathers from the population's members
+    /// (Slippery Bogbonder). The population is the source filter, untargeted;
+    /// a counted move or a targeted population is not this reading.
+    #[test]
+    fn move_any_number_from_among_a_population_gathers_onto_one_recipient() {
+        let result = try_parse_move_counters_from(
+            "move any number of counters from among creatures you control onto target creature",
+            &mut default_ctx(),
+        );
+        let Some(Effect::MoveCounters {
+            source,
+            counter_type,
+            count,
+            mode,
+            selection,
+            target,
+        }) = result
+        else {
+            panic!("expected MoveCounters, got {result:?}");
+        };
+        assert!(source.names_enumerable_population(), "{source:?}");
+        assert_eq!(counter_type, None);
+        assert_eq!(count, None);
+        assert_eq!(mode, CounterTransferMode::Move);
+        assert_eq!(selection, CounterMoveSelection::ResolutionGatherAnyNumber);
+        assert!(matches!(target, TargetFilter::Typed { .. }), "{target:?}");
+        for declined in [
+            "move two counters from among creatures you control onto target creature",
+            "move any number of counters from among creatures target player controls onto target creature",
+        ] {
+            assert_eq!(
+                try_parse_move_counters_from(declined, &mut default_ctx()),
+                None,
+                "{declined}"
+            );
+        }
     }
 
     #[test]
@@ -4619,6 +5098,42 @@ mod tests {
         assert_eq!(multi_target, None, "a bare recipient declares no spec");
     }
 
+    /// CR 122.8 + CR 608.2k: "put the same number of each kind of counter on
+    /// that creature" copies every kind of the source's counters onto the
+    /// triggering creature; outside a non-self trigger "that creature" keeps
+    /// the parsed recipient.
+    #[test]
+    fn same_number_of_each_kind_copies_the_sources_counters() {
+        use crate::types::ability::TypedFilter;
+        let lower = "put the same number of each kind of counter on that creature";
+        let mut ctx = default_ctx();
+        ctx.subject = Some(TargetFilter::Typed(TypedFilter::creature()));
+        let result = try_parse_move_counters(lower, lower, &mut ctx);
+        let Some((
+            Effect::MoveCounters {
+                source,
+                counter_type: None,
+                count: None,
+                mode: CounterTransferMode::Put,
+                target,
+                ..
+            },
+            _,
+            None,
+        )) = result
+        else {
+            panic!("expected MoveCounters, got {result:?}");
+        };
+        assert_eq!(source, TargetFilter::SelfRef);
+        assert_eq!(target, TargetFilter::TriggeringSource);
+
+        let result = try_parse_move_counters(lower, lower, &mut default_ctx());
+        let Some((Effect::MoveCounters { target, .. }, _, _)) = result else {
+            panic!("expected MoveCounters, got {result:?}");
+        };
+        assert_ne!(target, TargetFilter::TriggeringSource);
+    }
+
     /// CR 122.1b: Avenging Huntbonder (NCC) attack trigger places a `double
     /// strike` keyword counter. Pre-fix, `try_parse_put_counter` sliced the
     /// counter type at the first whitespace and produced
@@ -4694,7 +5209,7 @@ mod tests {
     /// remainder — the event-context fallback must not regress the primary path.
     #[test]
     fn counter_equal_to_typed_quantity_unchanged() {
-        let (rest, qty) = parse_counter_equal_to("equal to its power then draw").unwrap();
+        let (rest, qty) = parse_counter_equal_to("equal to its power then draw", None).unwrap();
         assert!(matches!(qty, QuantityExpr::Ref { .. }));
         // "its power" is consumed; the trailing clause survives in the remainder.
         assert_eq!(rest, " then draw", "trailing clause must survive: {rest:?}");
@@ -4708,7 +5223,7 @@ mod tests {
     /// invariant the where-X binding depends on).
     #[test]
     fn counter_equal_to_the_result_binds_event_context_amount() {
-        let (rest, qty) = parse_counter_equal_to("equal to the result").unwrap();
+        let (rest, qty) = parse_counter_equal_to("equal to the result", None).unwrap();
         assert_eq!(
             qty,
             QuantityExpr::Ref {
@@ -4723,7 +5238,8 @@ mod tests {
     /// for-each / conditional clauses are not silently swallowed).
     #[test]
     fn counter_equal_to_the_result_preserves_trailing_clause() {
-        let (rest, qty) = parse_counter_equal_to("equal to the result, then draw a card").unwrap();
+        let (rest, qty) =
+            parse_counter_equal_to("equal to the result, then draw a card", None).unwrap();
         assert_eq!(
             qty,
             QuantityExpr::Ref {
@@ -5283,6 +5799,53 @@ mod tests {
 
     /// P1: Aether Snap's removal names no target: every counter of every kind
     /// on every permanent, with no target slot.
+    /// CR 122.1 + CR 107.1b: "remove all but N <kind> counters" counts the
+    /// recipient's counters of that kind less N, floored at zero, read on the
+    /// object the clause names; the untyped and population forms decline.
+    #[test]
+    fn remove_all_but_n_counters_keeps_n_on_the_recipient() {
+        let kept = |scope: ObjectScope, kind: CounterType, offset: i32| QuantityExpr::ClampMin {
+            inner: Box::new(QuantityExpr::Offset {
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::CountersOn {
+                        scope,
+                        counter_type: Some(kind),
+                    },
+                }),
+                offset,
+            }),
+            minimum: 0,
+        };
+        match remove_counter("remove all but one +1/+1 counter from ~") {
+            Some(Effect::RemoveCounter { count, target, .. }) => {
+                assert_eq!(target, TargetFilter::SelfRef);
+                assert_eq!(
+                    count,
+                    kept(ObjectScope::Source, CounterType::Plus1Plus1, -1)
+                );
+            }
+            other => panic!("expected RemoveCounter, got {other:?}"),
+        }
+        match remove_counter("remove all but two charge counters from target artifact") {
+            Some(Effect::RemoveCounter { count, .. }) => {
+                assert_eq!(
+                    count,
+                    kept(
+                        ObjectScope::Target,
+                        CounterType::Generic("charge".to_string()),
+                        -2
+                    )
+                );
+            }
+            other => panic!("expected RemoveCounter, got {other:?}"),
+        }
+        assert!(remove_counter("remove all but one counter from target permanent").is_none());
+        assert!(
+            remove_counter("remove all but one +1/+1 counter from each creature you control")
+                .is_none()
+        );
+    }
+
     #[test]
     fn remove_all_counters_from_all_permanents_is_mass() {
         let effect = remove_counter("remove all counters from all permanents")
@@ -5385,6 +5948,26 @@ mod tests {
         assert_eq!(scope_of(&typed), EffectScope::All);
     }
 
+    /// CR 122.1 + CR 400.1: a population in one zone other than the battlefield
+    /// ("each card you own in exile") is a mass removal over that zone.
+    #[test]
+    fn single_zone_exile_population_is_mass() {
+        let effect = remove_counter("remove a time counter from each card you own in exile")
+            .expect("the exile population parses");
+        let Effect::RemoveCounter {
+            target,
+            scope: EffectScope::All,
+            ..
+        } = &effect
+        else {
+            panic!("expected mass removal, got {effect:?}");
+        };
+        assert_eq!(
+            target.population_zones(),
+            vec![crate::types::zones::Zone::Exile]
+        );
+    }
+
     /// N3: anaphors and self references stay single-scope context references.
     #[test]
     fn anaphoric_recipients_stay_single_scope() {
@@ -5481,11 +6064,6 @@ mod tests {
             (
                 "Remove two time counters from each permanent and each suspended card.",
                 "Remove two time counters from each permanent.",
-            ),
-            // Non-battlefield zone (Alaundo the Seer).
-            (
-                "Remove a time counter from each other card you own in exile.",
-                "Remove a time counter from each other creature you control.",
             ),
         ] {
             let refused_def = super::super::parse_effect_chain(
@@ -5636,11 +6214,12 @@ mod tests {
     }
 
     /// N2: Sensational Spider-Man's "up to three ... from among all permanents"
-    /// is still refused by the multi-source "from among" rule, not reclassified.
+    /// is the shared-cap mass removal, distinct from the single-target form.
     #[test]
-    fn up_to_from_among_stays_refused() {
+    fn up_to_from_among_is_a_mass_removal() {
         let text = "remove up to three stun counters from among all permanents";
-        assert!(remove_counter(text).is_none());
+        let among = remove_counter(text).expect("from-among removal parses");
+        assert_eq!(scope_of(&among), EffectScope::All);
         // Reach guard: the same count and kind parse against a single target.
         let single = remove_counter("remove up to three stun counters from target permanent")
             .expect("single up-to removal parses");

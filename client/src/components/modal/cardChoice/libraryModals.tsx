@@ -21,6 +21,7 @@ type ArrangePlanarDeckTopChoice = Extract<
   { type: "ArrangePlanarDeckTopChoice" }
 >;
 type CoinFlipKeepChoice = Extract<WaitingFor, { type: "CoinFlipKeepChoice" }>;
+type CoinFlipContinueChoice = Extract<WaitingFor, { type: "CoinFlipContinueChoice" }>;
 type DieKeepChoice = Extract<WaitingFor, { type: "DieKeepChoice" }>;
 type DigChoice = Extract<WaitingFor, { type: "DigChoice" }>;
 type DigRestSplitChoice = Extract<WaitingFor, { type: "DigRestSplitChoice" }>;
@@ -616,6 +617,29 @@ export function RevealUntilBottomOrderModal({
   );
 }
 
+export function CoinFlipContinueModal({ data }: { data: CoinFlipContinueChoice["data"] }) {
+  const { t } = useTranslation("game");
+  const dispatch = useGameDispatch();
+
+  return (
+    <ChoiceOverlay
+      title={t("coinFlip.continue.title")}
+      subtitle={t("coinFlip.continue.subtitle", { count: data.wins_so_far })}
+    >
+      <div className="flex flex-col gap-3">
+        <ConfirmButton
+          label={t("coinFlip.buttons.flipAgain")}
+          onClick={() => dispatch({ type: "DecideOptionalEffect", data: { accept: true } })}
+        />
+        <ConfirmButton
+          label={t("coinFlip.buttons.stop")}
+          onClick={() => dispatch({ type: "DecideOptionalEffect", data: { accept: false } })}
+        />
+      </div>
+    </ChoiceOverlay>
+  );
+}
+
 export function CoinFlipKeepModal({ data }: { data: CoinFlipKeepChoice["data"] }) {
   const { t } = useTranslation("game");
   const dispatch = useGameDispatch();
@@ -1061,11 +1085,21 @@ export function RevealModal({ data }: { data: RevealChoice["data"] }) {
   const hoverProps = useInspectHoverProps();
   const [selected, setSelected] = useState<ObjectId[]>([]);
   const isOptional = data.optional === true;
-  // Engine-published cardinality: `null` = any number (CR 107.1c), otherwise
-  // the exact count a selection must hold (one when omitted).
+  // Engine-published cardinality: `null` = any number (CR 107.1c) or "up to N"
+  // (CR 608.2d, bounded by `upToCount`), otherwise the exact count a selection
+  // must hold (one when omitted).
+  const cardinality = data.cardinality;
+  const upToCount =
+    typeof cardinality === "object" && "UpTo" in cardinality ? cardinality.UpTo.count : null;
   const exactCount =
-    data.cardinality === "AnyNumber" ? null : (data.cardinality?.Exactly.count ?? 1);
+    cardinality === "AnyNumber" || upToCount !== null
+      ? null
+      : cardinality && "Exactly" in cardinality
+        ? cardinality.Exactly.count
+        : 1;
   const isAnyNumber = exactCount === null;
+  // CR 701.20a: the engine marks the hand owner's pick of which cards to show.
+  const isShowSelection = typeof data.role === "object" && "ShowSelection" in data.role;
   const canConfirm = exactCount === null || selected.length === exactCount;
 
   const handleConfirm = useCallback(() => {
@@ -1088,10 +1122,11 @@ export function RevealModal({ data }: { data: RevealChoice["data"] }) {
         if (prev.includes(id)) return prev.filter((cardId) => cardId !== id);
         if (exactCount === 1) return [id];
         if (exactCount !== null && prev.length >= exactCount) return prev;
+        if (upToCount !== null && prev.length >= upToCount) return prev;
         return [...prev, id];
       });
     },
-    [exactCount],
+    [exactCount, upToCount],
   );
 
   if (!objects) return null;
@@ -1099,18 +1134,20 @@ export function RevealModal({ data }: { data: RevealChoice["data"] }) {
   return (
     <ChoiceOverlay
       title={
-        isOptional || isAnyNumber
+        isOptional || isAnyNumber || isShowSelection
           ? t("cardChoice.reveal.titleReveal")
           : t("cardChoice.reveal.titleOpponentHand")
       }
       subtitle={
-        isAnyNumber
-          ? t("cardChoice.reveal.subtitleRevealAnyNumber")
-          : isOptional
-            ? t("cardChoice.reveal.subtitleReveal")
-            : exactCount === 1
-              ? t("cardChoice.reveal.subtitleChoose")
-              : t("cardChoice.reveal.subtitleChooseCount", { count: exactCount })
+        upToCount !== null
+          ? t("cardChoice.search.subtitleUpTo", { count: upToCount })
+          : isAnyNumber
+            ? t("cardChoice.reveal.subtitleRevealAnyNumber")
+            : isOptional
+              ? t("cardChoice.reveal.subtitleReveal")
+              : exactCount === 1
+                ? t("cardChoice.reveal.subtitleChoose")
+                : t("cardChoice.reveal.subtitleChooseCount", { count: exactCount })
       }
       footer={
         <div className="flex gap-2">

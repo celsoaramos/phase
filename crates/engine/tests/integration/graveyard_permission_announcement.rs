@@ -1384,13 +1384,12 @@ fn a_granted_counter_rider_is_latched_when_the_grant_ends_mid_payment() {
 }
 
 /// CR 118.9 + CR 118.9a: a graveyard permission whose extra cost is itself an
-/// alternative cost authorizes neither a Blitz cast (a spell takes only one
-/// alternative cost) nor, on this route, a printed-cost cast (which would owe
-/// that alternative instead of the mana cost, and isn't implemented): the
-/// Guardian can't be cast through it. The same permission with an additional
-/// cost is the reach control.
+/// alternative cost authorizes no Blitz cast (a spell takes only one
+/// alternative cost), but its printed-cost cast pays that alternative instead
+/// of the mana cost: the Guardian is cast for 1 life and no mana. The same
+/// permission with an additional cost pays the life on top of the mana cost.
 #[test]
-fn an_alternative_cost_permission_authorizes_no_graveyard_cast() {
+fn an_alternative_cost_permission_pays_its_cost_instead_of_the_mana_cost() {
     use engine::types::ability::{AbilityCost, QuantityExpr};
     use engine::types::statics::{CastCostMode, CastExtraCost, StaticMode};
     for mode in [CastCostMode::Additional, CastCostMode::Alternative] {
@@ -1403,12 +1402,40 @@ fn an_alternative_cost_permission_authorizes_no_graveyard_cast() {
                 mode,
             });
         }
-        let (runner, _host, guardian) = shared_slot_board(vec![permission], None);
-        let offered = offered_cast(&runner, guardian).is_some();
+        let (mut runner, _host, guardian) = shared_slot_board(vec![permission], None);
+        let mana_before = runner.state().players[0].mana_pool.total();
+        let life_before = runner.state().players[0].life;
+        let action = offered_cast(&runner, guardian)
+            .unwrap_or_else(|| panic!("{mode:?}: the graveyard cast is offered"));
+        runner.act(action).expect("the offered cast is accepted");
+        // The Additional permission still lets Blitz be chosen; the printed
+        // cost is the one this case measures.
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::AlternativeCastChoice { .. }
+        ) {
+            runner
+                .act(GameAction::ChooseAlternativeCast {
+                    choice: engine::types::actions::AlternativeCastDecision::Normal,
+                })
+                .expect("the printed-cost cast is chosen");
+        }
         assert_eq!(
-            offered,
-            mode == CastCostMode::Additional,
-            "{mode:?}: offered {offered}"
+            runner.state().objects[&guardian].zone,
+            Zone::Stack,
+            "{mode:?}: {:?}",
+            runner.state().waiting_for
+        );
+        assert_eq!(runner.state().players[0].life, life_before - 1, "{mode:?}");
+        let mana_paid = mana_before - runner.state().players[0].mana_pool.total();
+        assert_eq!(
+            mana_paid,
+            if mode == CastCostMode::Alternative {
+                0
+            } else {
+                4
+            },
+            "{mode:?}"
         );
     }
 }

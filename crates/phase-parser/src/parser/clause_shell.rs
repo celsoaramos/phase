@@ -62,6 +62,8 @@
 //! - `you may put ... {from among | of them | of those cards}` — Dig
 //!   keep-from-among grammar; generic `put it onto the battlefield` peels
 //!   through.
+//! - `you may choose ..., then do the same for ...` — one up-to choice of a
+//!   card per description (its `up_to` is the "may").
 //! - `you may activate ... any time you could cast an instant` — instant-timing
 //!   activation permission grant (Jace's Machinations / tagged-ability class);
 //!   unrelated `you may activate ...` grants (e.g. Comet's extra loyalty
@@ -302,16 +304,6 @@ fn peel_inner(text: String, mut ctx: ClauseContext) -> (String, ClauseContext) {
         }
     }
 
-    // CR 705.2: Redundant "for each flip you won, " coin-flip quantifier — the
-    // flip loop (`complete_run` / the `FlipCoins` win branch) already runs
-    // the win effect once per win, so drop the prefix (no `repeat_for`) and keep
-    // peeling the bare imperative. Must precede the generic for-each peel, which
-    // cannot strip "flip(s) you won" (not a countable clause) and would leave
-    // the text to fall through to an `Unimplemented` "for" dispatch (#5966).
-    if let Some(rest) = super::oracle_effect::lower::strip_redundant_flip_win_quantifier(&text) {
-        return peel_inner(rest, ctx);
-    }
-
     // Repeat-for: "for each [qty], " leading prefix (CR 608.2c: the instruction is
     // followed as written, once per counted iteration). CR 102.2: "for each
     // opponent, choose … that player controls" is a per-opponent choice, not a
@@ -319,6 +311,8 @@ fn peel_inner(text: String, mut ctx: ClauseContext) -> (String, ClauseContext) {
     // target's counters (CR 701.34a + CR 122.1).
     if ctx.repeat_for.is_none()
         && !super::oracle_effect::is_for_each_opponent_choose_controlled(&text.to_lowercase())
+        && !super::oracle_effect::is_for_each_player_exile_controlled(&text.to_lowercase())
+        && !super::oracle_effect::is_for_each_player_cast_this_way(&text.to_lowercase())
         && !super::oracle_effect::is_targeted_counter_kind_iteration(&text)
         && !super::oracle_effect::is_object_exiler_play_grant(&text.to_lowercase())
     {
@@ -436,9 +430,18 @@ fn try_peel_opponent_may_prefix(
         value((), tag("each player may ")).parse(i)
     }) {
         let rest_lower = rest.trim_start().to_lowercase();
+        // CR 608.2g + CR 118.9: "each player may cast <card> without paying
+        // its mana cost" (Guff Rewrites History) is a cast each player makes
+        // while the spell resolves, so it fans out per player like any other
+        // optional instruction; only the lingering play/cast permission
+        // (Rocco, Street Chef) keeps its subject for the grant parser.
         if alt((tag::<_, _, OracleError<'_>>("play "), tag("cast ")))
             .parse(rest_lower.as_str())
             .is_err()
+            || crate::parser::oracle_nom::primitives::scan_contains(
+                &rest_lower,
+                "without paying its mana cost",
+            )
         {
             return Some((None, Some(PlayerFilter::All), rest.to_string()));
         }
@@ -534,6 +537,7 @@ fn peel_you_may_prefix(text: &str, blocklist: YouMayBlocklist) -> Option<String>
         YouMayBlocklist::ChunkLoop => {
             is_specialized_you_may_retarget_phrase(&rest_lower)
                 || is_you_may_pay_to_end_effect_phrase(&rest_lower)
+                || is_specialized_choose_each_body(&rest_lower)
         }
     };
     if blocked {
@@ -601,6 +605,17 @@ fn is_specialized_duration_carrier(text_lower: &str) -> bool {
         // requires the " this turn" suffix to discriminate the turn-scoped
         // grant from the printed static ("on each of your turns") form.
         parse_additional_land_head,
+        // CR 603.7: "when you cast it this turn, <body> until end of turn"
+        // (Havengul Lich) — the duration belongs to the delayed trigger's
+        // body, which `try_parse_when_you_cast_parent` parses whole.
+        value(
+            (),
+            (
+                tag("when you cast "),
+                alt((tag("it"), tag("that card"), tag("that spell"))),
+                tag(" this turn, "),
+            ),
+        ),
     ))
     .parse(text_lower);
     bare_tracked_exile_grant || head.is_ok()
@@ -624,7 +639,11 @@ fn parse_additional_land_head(input: &str) -> nom::IResult<&str, (), OracleError
             (
                 tag("play "),
                 opt(tag("up to ")),
-                crate::parser::oracle_nom::primitives::parse_number,
+                alt((
+                    value((), crate::parser::oracle_nom::primitives::parse_number),
+                    // CR 107.3a: "play X additional lands" (Nahiri's Lithoforming).
+                    value((), tag("x")),
+                )),
                 tag(" additional lands"),
             ),
         ),
@@ -756,6 +775,21 @@ pub(crate) fn is_specialized_you_may_phrase(rest_lower: &str) -> bool {
     is_specialized_reveal_body(rest_lower)
         || is_specialized_put_body(rest_lower)
         || is_specialized_activate_body(rest_lower)
+        || is_specialized_choose_each_body(rest_lower)
+}
+
+/// CR 608.2d: "you may choose <a card> …, then do the same for <cards> …"
+/// (Queen Kayla bin-Kroog) is one choice of a card per description in which
+/// each pick may be left unmade; the "may" is that choice's own `up_to`
+/// (choosing nothing is the decline), so the surface stays intact and is not
+/// peeled into a separate optional prompt.
+fn is_specialized_choose_each_body(rest_lower: &str) -> bool {
+    let Ok((after_choose, _)) = tag::<_, _, OracleError<'_>>("choose ").parse(rest_lower) else {
+        return false;
+    };
+    take_until::<_, _, OracleError<'_>>(", then do the same for ")
+        .parse(after_choose)
+        .is_ok()
 }
 
 /// CR 606.3 + CR 304.5 + CR 602.5e + CR 608.2d: "you may activate ... any

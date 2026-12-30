@@ -90,6 +90,8 @@ fn dig(keep: u32, count: i32, source: DigSource) -> Effect {
         enter_with_counters: vec![],
         second_keep: None,
         constraint: None,
+        selection: Default::default(),
+        conditional_enter_with_counters: Vec::new(),
     }
 }
 

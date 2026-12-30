@@ -309,6 +309,8 @@ pub(crate) fn parse_saga_chapters(lines: &[&str], _card_name: &str) -> SagaChapt
         }
     }
 
+    bind_later_chapter_exiled_card(&mut triggers);
+
     // CR 714.3a: As a Saga enters the battlefield, its controller puts a lore counter on it.
     //
     // Provenance convention for a SYNTHESIZED rule item: the source text is the
@@ -340,6 +342,54 @@ pub(crate) fn parse_saga_chapters(lines: &[&str], _card_name: &str) -> SagaChapt
     let etb_line = chapters.first().map_or(0, |(_, _, idx)| *idx);
 
     (triggers, (etb_line, etb_replacement), consumed)
+}
+
+/// CR 607.2a + CR 714.2b: "Return the exiled card …" in a LATER chapter (The
+/// Princess Takes Flight III) names the card an earlier chapter of the same
+/// Saga exiled. Each chapter is its own triggered ability, so the chain's
+/// "most recent set" sentinel binds nothing there; the reference is the Saga's
+/// linked exile. Rewriting it to `ExiledBySource` also makes the earlier
+/// chapter's exile record the link (the Saga is now a linked-exile consumer).
+fn bind_later_chapter_exiled_card(triggers: &mut [(usize, Lowered<TriggerDefinition>)]) {
+    use crate::types::identifiers::TrackedSetId;
+    let exiles = |def: &AbilityDefinition| {
+        let mut node = Some(def);
+        while let Some(current) = node {
+            if matches!(
+                &*current.effect,
+                Effect::ChangeZone {
+                    destination: Zone::Exile,
+                    ..
+                }
+            ) {
+                return true;
+            }
+            node = current.sub_ability.as_deref();
+        }
+        false
+    };
+    let mut earlier_exile = false;
+    for (_, lowered) in triggers.iter_mut() {
+        let Some(execute) = lowered.value.execute.as_mut() else {
+            continue;
+        };
+        if earlier_exile {
+            if let Effect::ChangeZone { origin, target, .. } = &mut *execute.effect {
+                if origin.is_none()
+                    && matches!(
+                        target,
+                        TargetFilter::TrackedSet {
+                            id: TrackedSetId(0)
+                        }
+                    )
+                {
+                    *origin = Some(Zone::Exile);
+                    *target = TargetFilter::ExiledBySource;
+                }
+            }
+        }
+        earlier_exile |= exiles(execute);
+    }
 }
 
 /// Check if a line is a saga chapter (e.g. "I —", "II —", "III —").

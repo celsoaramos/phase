@@ -22,10 +22,10 @@
 //! saw a raw-text `QuantityRef::Variable` and returned 0 — which is exactly what
 //! each assertion discriminates against.
 //!
-//! The participle list is deliberately restricted to the causes the engine
-//! actually stamps. "goaded" is NOT bound: `game/effects/goad.rs` publishes no
-//! tracked set, so Havoc Eater's "the total power of creatures goaded this way"
-//! would aggregate over an empty set and silently read 0. It stays an honest red.
+//! The participle list is deliberately restricted to producers whose population
+//! the engine actually publishes. "goaded" is bound since a targeted goad
+//! publishes its targets (Havoc Eater's "the total power of creatures goaded
+//! this way"; its game test lives in `mf_cobertura_20261218_cel1`).
 //!
 //! Oracle text below is read from the card export, not from memory.
 
@@ -164,19 +164,11 @@ fn this_way_singular_referent_reads_the_one_member_not_zero() {
     );
 }
 
-/// Negative control: "creatures goaded this way" (Havoc Eater) must NOT bind.
-///
-/// `game/effects/goad.rs` publishes no tracked set, so a `TrackedSetAggregate`
-/// here would aggregate over whatever unrelated set happened to be published
-/// last — or over nothing — and silently resolve to 0 while reading as
-/// supported. Binding it would manufacture exactly the lying-green class that
-/// #57 exists to eliminate. It must stay an honest red until goad publishes its
-/// set.
-///
-/// This asserts the PARSE, not the resolve: the clause must not lower to a
-/// quantity at all.
+/// "creatures goaded this way" (Havoc Eater) binds the chain tracked set a
+/// goad publishes (CR 701.15a + CR 608.2c), so the clause lowers to a quantity
+/// instead of an unimplemented gap.
 #[test]
-fn goaded_this_way_stays_an_honest_red_until_goad_publishes_a_set() {
+fn goaded_this_way_binds_the_published_goad_set() {
     let parsed = parse_oracle_text(
         "Put X +1/+1 counters on ~, where X is the total power of creatures goaded this way.",
         "~",
@@ -184,16 +176,12 @@ fn goaded_this_way_stays_an_honest_red_until_goad_publishes_a_set() {
         &["Creature".to_string()],
         &[],
     );
-    let has_unimplemented = parsed
-        .abilities
-        .iter()
-        .any(|def| matches!(&*def.effect, Effect::Unimplemented { .. }));
-
     assert!(
-        has_unimplemented,
-        "\"creatures goaded this way\" must remain an honest Effect::unimplemented gap: \
-         goad publishes no tracked set, so binding it to TrackedSetAggregate would \
-         resolve to 0 while rendering as supported. Parsed: {:?}",
+        !parsed
+            .abilities
+            .iter()
+            .any(|def| matches!(&*def.effect, Effect::Unimplemented { .. })),
+        "\"creatures goaded this way\" must bind. Parsed: {:?}",
         parsed.abilities
     );
 }

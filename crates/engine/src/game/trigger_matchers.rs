@@ -5,9 +5,9 @@ use std::sync::LazyLock;
 use crate::game::game_object::LinkedAbilitySource;
 use crate::types::ability::{
     rewrite_filter_props, AbilityTag, BlockerCountThreshold, CoinFlipResult, ControllerRef,
-    DamageKindFilter, DestinationConstraint, DieResultFilter, EffectKind, FilterProp,
-    ManaAbilityProducedFilter, OriginConstraint, PlayOriginQualifier, TargetFilter, TargetRef,
-    TriggerDefinition, TypedFilter,
+    DamageKindFilter, DamageReceivedGrouping, DestinationConstraint, DieResultFilter, EffectKind,
+    FilterProp, ManaAbilityProducedFilter, NaturalDieFace, OriginConstraint, PlayOriginQualifier,
+    TargetFilter, TargetRef, TriggerDefinition, TypedFilter,
 };
 use crate::types::events::{
     BoundActivationCost, ExertOrigin, GameEvent, PlayerActionKind, TriggeredAbilityOrigin,
@@ -151,6 +151,9 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::Phase | TriggerMode::PayEcho | TriggerMode::PayCumulativeUpkeep => {
             silent(match_phase)
         }
+        // CR 702.24a: not paying is observed before the sacrifice it causes.
+        TriggerMode::CumulativeUpkeepUnpaid => silent(match_cumulative_upkeep_unpaid),
+        TriggerMode::UpkeepCostPaid { .. } => silent(match_upkeep_cost_paid),
         TriggerMode::BecomesTarget | TriggerMode::BecomesTargetOnce => silent(match_becomes_target),
         TriggerMode::LandPlayed => silent(match_land_played),
         TriggerMode::PlayCard => silent(match_play_card_without_reader),
@@ -189,6 +192,7 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::CycledOrDiscarded => silent(match_cycled_or_discarded),
         TriggerMode::Shuffled => silent(match_shuffled),
         TriggerMode::Revealed => silent(match_revealed),
+        TriggerMode::FirstDrawRevealed => silent(match_first_draw_revealed),
         TriggerMode::TapsForMana => silent(match_taps_for_mana),
         // CR 603.10d: a control-loss trigger looks back in time, so the mode (both sides) is
         // classed with departures.
@@ -199,6 +203,7 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::Immediate | TriggerMode::Always => fires(match_always),
         TriggerMode::Explored => silent(match_explored),
         TriggerMode::TurnFaceUp => silent(match_turn_face_up),
+        TriggerMode::TurnFaceDown => silent(match_turn_face_down),
         TriggerMode::ManifestDread => silent(match_manifest_dread),
         TriggerMode::DayTimeChanges => silent(match_day_time_changes),
         TriggerMode::CommitCrime => silent(match_commit_crime),
@@ -230,6 +235,10 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::UnlockDoor => silent(match_unlock_door),
         TriggerMode::FullyUnlock => silent(match_fully_unlock),
         TriggerMode::TakesInitiative => silent(match_takes_initiative),
+        // CR 702.174c: "Whenever [a player] give[s] a gift".
+        TriggerMode::GiveGift => silent(match_give_gift),
+        // CR 119.4: "Whenever [a player] pay[s] life".
+        TriggerMode::PayLife => silent(match_pay_life),
         // CR 702.110a + CR 702.110b: the exploiting creature may sacrifice itself.
         TriggerMode::Exploited => fires(match_exploited),
         TriggerMode::BecomeRenowned => silent(match_become_renowned),
@@ -280,7 +289,6 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         | TriggerMode::SpellAbilityCast
         | TriggerMode::SpellAbilityCopy
         | TriggerMode::CounterTypeAddedAll
-        | TriggerMode::PayLife
         | TriggerMode::PhaseOutAll
         | TriggerMode::NewGame
         | TriggerMode::Championed
@@ -290,7 +298,6 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         | TriggerMode::ClaimPrize
         | TriggerMode::Devoured
         | TriggerMode::Forage
-        | TriggerMode::GiveGift
         | TriggerMode::Mentored
         | TriggerMode::Proliferate
         | TriggerMode::SeekAll
@@ -331,6 +338,32 @@ static TRIGGER_REGISTRY: LazyLock<HashMap<TriggerMode, TriggerMatcher>> =
 /// Cached accessor for the trigger-matcher registry. Built once on first use.
 pub fn trigger_registry() -> &'static HashMap<TriggerMode, TriggerMatcher> {
     &TRIGGER_REGISTRY
+}
+
+/// The registry key a trigger mode is looked up under. CR 603.2 + CR 603.3b:
+/// the registry holds one key per observer shape ("a permanent entering causes
+/// a triggered ability to trigger"); the entering permanent's card types (CR
+/// 603.6a: "a creature entering", Aboleth Spawn) are a per-card restriction the
+/// matcher reads off the mode, not a different shape, so they are dropped from
+/// the key.
+pub fn trigger_registry_key(mode: &TriggerMode) -> Cow<'_, TriggerMode> {
+    match mode {
+        TriggerMode::AbilityTriggered {
+            cause:
+                TriggerCause::EntersBattlefield {
+                    core_types,
+                    entrant,
+                },
+            source,
+        } if !core_types.is_empty() => Cow::Owned(TriggerMode::AbilityTriggered {
+            cause: TriggerCause::EntersBattlefield {
+                core_types: Vec::new(),
+                entrant: entrant.clone(),
+            },
+            source: source.clone(),
+        }),
+        _ => Cow::Borrowed(mode),
+    }
 }
 
 pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
@@ -396,6 +429,19 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     r.insert(TriggerMode::PayEcho, match_phase);
     // CR 702.24a: Cumulative upkeep — at-upkeep tax trigger; same matcher shape as Echo.
     r.insert(TriggerMode::PayCumulativeUpkeep, match_phase);
+    r.insert(
+        TriggerMode::CumulativeUpkeepUnpaid,
+        match_cumulative_upkeep_unpaid,
+    );
+    for keyword in [
+        crate::types::triggers::UpkeepCostKeyword::CumulativeUpkeep,
+        crate::types::triggers::UpkeepCostKeyword::Echo,
+    ] {
+        r.insert(
+            TriggerMode::UpkeepCostPaid { keyword },
+            match_upkeep_cost_paid,
+        );
+    }
     r.insert(TriggerMode::BecomesTarget, match_becomes_target);
     r.insert(TriggerMode::BecomesTargetOnce, match_becomes_target);
     r.insert(TriggerMode::LandPlayed, match_land_played);
@@ -453,6 +499,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     r.insert(TriggerMode::CycledOrDiscarded, match_cycled_or_discarded);
     r.insert(TriggerMode::Shuffled, match_shuffled);
     r.insert(TriggerMode::Revealed, match_revealed);
+    r.insert(TriggerMode::FirstDrawRevealed, match_first_draw_revealed);
     r.insert(TriggerMode::TapsForMana, match_taps_for_mana);
     r.insert(TriggerMode::Transformed, match_transformed);
     r.insert(TriggerMode::Fight, match_fight);
@@ -463,6 +510,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
 
     // Promoted trigger matchers -- face-down mechanics
     r.insert(TriggerMode::TurnFaceUp, match_turn_face_up);
+    r.insert(TriggerMode::TurnFaceDown, match_turn_face_down);
     // CR 701.62: Manifest Dread actor-side trigger.
     r.insert(TriggerMode::ManifestDread, match_manifest_dread);
 
@@ -637,7 +685,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         TriggerMode::SpellAbilityCopy,
         // TriggerMode::CounterPlayerAddedAll — moved to real matcher above
         TriggerMode::CounterTypeAddedAll,
-        TriggerMode::PayLife,
+        // TriggerMode::PayLife — moved to real matcher below
         // TriggerMode::PhaseOut — moved to real matcher above
         TriggerMode::PhaseOutAll,
         TriggerMode::NewGame,
@@ -660,7 +708,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         TriggerMode::ClaimPrize,
         TriggerMode::Devoured,
         TriggerMode::Forage,
-        TriggerMode::GiveGift,
+        // TriggerMode::GiveGift — moved to real matcher below
         TriggerMode::Mentored,
         // TriggerMode::Mutates — moved to real matcher below
         TriggerMode::SeekAll,
@@ -677,6 +725,13 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     for mode in unimplemented_modes {
         r.insert(mode, match_unimplemented);
     }
+
+    // CR 702.174c: a player gives a gift as a gift-promised spell or gift
+    // trigger they control resolves.
+    r.insert(TriggerMode::GiveGift, match_give_gift);
+
+    // CR 119.4: a player pays life as a cost.
+    r.insert(TriggerMode::PayLife, match_pay_life);
 
     // CR 702.100a: Evolve — fires when a creature the trigger controller
     // controls enters the battlefield. build_evolve_trigger sets
@@ -1298,6 +1353,34 @@ fn subject_counters_at_event_boundary(
 /// absent or is `SelfRef` (the trigger source is its own subject and the
 /// "that many" math degenerates to 1). Callers fall back to the existing
 /// `EventContextAmount` cascade in `quantity.rs`.
+/// CR 603.2c: "that many" for a batched trigger — the subjects of its firing
+/// group that the trigger matched. A disjunctive zone-change trigger (CR 603.2:
+/// `zone_change_clauses`) has no single `valid_card`; each of its events counts
+/// when it matches some clause (Hero of Bretagard: cards exiled from your hand
+/// plus permanents a spell or ability you control exiled). Every other trigger
+/// counts through its `valid_card` ([`count_trigger_subjects_in_batch`]).
+pub(crate) fn count_batched_trigger_subjects(
+    state: &GameState,
+    definition: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    events: &[GameEvent],
+) -> Option<u32> {
+    if definition.zone_change_clauses.is_empty() {
+        return count_trigger_subjects_in_batch(
+            state,
+            definition.valid_card.as_ref(),
+            source_context,
+            events,
+        );
+    }
+    Some(usize_to_u32_saturating(
+        events
+            .iter()
+            .filter(|event| match_changes_zone(event, definition, source_context, state))
+            .count(),
+    ))
+}
+
 pub(crate) fn count_trigger_subjects_in_batch(
     state: &GameState,
     valid_card: Option<&TargetFilter>,
@@ -1484,6 +1567,8 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -1499,6 +1584,7 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::PlayerEliminated { .. }
@@ -1532,6 +1618,8 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::AttractionsRolledToVisit { .. }
         | GameEvent::AttractionVisited { .. }
@@ -1817,17 +1905,18 @@ pub(super) fn match_changes_zone(
         // graveyard" disjunction).
         if !trigger.zone_change_clauses.is_empty() {
             return trigger.zone_change_clauses.iter().any(|clause| {
-                zone_change_clause_matches(
-                    &clause.origin,
-                    clause.destination.as_ref(),
-                    &clause.destination_constraint,
-                    clause.valid_card.as_ref(),
-                    from,
-                    to,
-                    record,
-                    source_context,
-                    state,
-                )
+                zone_change_cause_matches(clause.caused_by.as_ref(), record, source_context, state)
+                    && zone_change_clause_matches(
+                        &clause.origin,
+                        clause.destination.as_ref(),
+                        &clause.destination_constraint,
+                        clause.valid_card.as_ref(),
+                        from,
+                        to,
+                        record,
+                        source_context,
+                        state,
+                    )
             });
         }
         // Scalar single-clause path. CR 603.10a: `origin_zones` is a disjunctive
@@ -1848,6 +1937,33 @@ pub(super) fn match_changes_zone(
         )
     } else {
         false
+    }
+}
+
+/// CR 609.1 + CR 608.2c + CR 109.5: "a spell or ability [player] controls
+/// exiles / causes ..." — the move's recorded cause (the resolving spell or
+/// ability that carried it out, with its controller as it resolved, CR 113.8)
+/// is controlled by the clause's player, read from the trigger's controller.
+/// A move no resolving instruction carried out (a cost, a state-based action)
+/// has no cause and matches no cause requirement.
+fn zone_change_cause_matches(
+    caused_by: Option<&ControllerRef>,
+    record: &crate::types::game_state::ZoneChangeRecord,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let Some(caused_by) = caused_by else {
+        return true;
+    };
+    let Some(cause) = record.cause else {
+        return false;
+    };
+    let you = source_context.source_read(state).controller();
+    match caused_by {
+        ControllerRef::You => cause.controller == you,
+        // CR 102.3: teammates are not opponents.
+        ControllerRef::Opponent => super::players::is_opponent(state, you, cause.controller),
+        _ => false,
     }
 }
 
@@ -1888,6 +2004,9 @@ pub(super) fn is_whole_step_player_combat_damage(trigger: &TriggerDefinition) ->
 pub(super) fn listens_on_aggregate_combat_damage_done(trigger: &TriggerDefinition) -> bool {
     is_whole_step_player_combat_damage(trigger)
         || (trigger.mode == TriggerMode::DamageDone
+            // CR 120.4b + CR 603.2c: a per-source occurrence reads each source's
+            // own damage records, combat damage to players included.
+            && trigger.damage_received_grouping != DamageReceivedGrouping::PerSource
             && matches!(
                 trigger.valid_source,
                 Some(ref filter) if !matches!(filter, TargetFilter::SelfRef)
@@ -2712,7 +2831,7 @@ pub(super) fn attack_firings(
                 trigger.attack_target_filter,
                 Some(
                     AttackTargetFilter::Player
-                        | AttackTargetFilter::Monarch
+                        | AttackTargetFilter::DesignationHolder { .. }
                         | AttackTargetFilter::PlayerOrPlaneswalker
                 )
             );
@@ -3013,24 +3132,13 @@ fn attack_target_matches(
     source_context: &TriggerSourceContext,
 ) -> bool {
     if let Some(filter) = trigger.attack_target_filter.as_ref() {
-        if !attack_target_type_matches(target, filter) {
+        let defending_player = crate::game::combat::defending_player_for_target_or(
+            state,
+            target,
+            fallback_defending_player,
+        );
+        if !attack_target_filter_matches(state, target, defending_player, filter) {
             return false;
-        }
-        // CR 725.1: "attacks the monarch" additionally requires the defending
-        // player to currently hold the monarch designation. The monarch is a
-        // dynamic single-player identity, so it cannot be evaluated by the pure
-        // type matcher above — it is checked here against `state.monarch`. If no
-        // player is the monarch (CR 725.1), the trigger does not fire (The Spear
-        // of Bashenga).
-        if matches!(filter, crate::types::triggers::AttackTargetFilter::Monarch) {
-            let defending_player = crate::game::combat::defending_player_for_target_or(
-                state,
-                target,
-                fallback_defending_player,
-            );
-            if state.monarch != Some(defending_player) {
-                return false;
-            }
         }
     }
 
@@ -3043,6 +3151,38 @@ fn attack_target_matches(
         valid_player_matches(trigger, state, defending_player, source_context)
     } else {
         true
+    }
+}
+
+/// CR 508.3a + CR 725.1 + CR 726.1: the single authority for an attacked
+/// object against a trigger's `attack_target_filter`. The type of the attacked
+/// object is checked by [`attack_target_type_matches`]; "attacks the monarch" /
+/// "attack the player who has the initiative" additionally requires
+/// `defending_player` to hold the designation now. The holder is a dynamic
+/// single-player identity, so it is read from the live state; while nobody holds
+/// it, the filter matches nothing (The Spear of Bashenga, Loot Dispute).
+pub(super) fn attack_target_filter_matches(
+    state: &GameState,
+    target: crate::game::combat::AttackTarget,
+    defending_player: PlayerId,
+    filter: &crate::types::triggers::AttackTargetFilter,
+) -> bool {
+    if !attack_target_type_matches(target, filter) {
+        return false;
+    }
+    match filter {
+        crate::types::triggers::AttackTargetFilter::DesignationHolder { designation } => {
+            state.designation_holder(*designation) == Some(defending_player)
+        }
+        crate::types::triggers::AttackTargetFilter::Player
+        | crate::types::triggers::AttackTargetFilter::Planeswalker { .. }
+        | crate::types::triggers::AttackTargetFilter::PlayerOrPlaneswalker
+        | crate::types::triggers::AttackTargetFilter::Battle
+        | crate::types::triggers::AttackTargetFilter::Owner
+        | crate::types::triggers::AttackTargetFilter::OwnerOrPlaneswalker
+        | crate::types::triggers::AttackTargetFilter::PlayerOrPermanents
+        | crate::types::triggers::AttackTargetFilter::PlayerAttackedBySourceThisTurn
+        | crate::types::triggers::AttackTargetFilter::PlaneswalkerWithSubtype { .. } => true,
     }
 }
 
@@ -3066,10 +3206,10 @@ pub(super) fn attack_target_type_matches(
             crate::types::triggers::AttackTargetFilter::Battle,
             crate::game::combat::AttackTarget::Battle(_)
         ) | (
-            // CR 725.1: "attacks the monarch" is a Player-type attack; the
-            // monarch-identity constraint is applied statefully in
-            // `attack_target_matches` (The Spear of Bashenga).
-            crate::types::triggers::AttackTargetFilter::Monarch,
+            // CR 725.1 + CR 726.1: "attacks the monarch" / "the player who has
+            // the initiative" is a Player-type attack; the holder constraint is
+            // applied statefully in `attack_target_matches`.
+            crate::types::triggers::AttackTargetFilter::DesignationHolder { .. },
             crate::game::combat::AttackTarget::Player(_)
         )
     )
@@ -3222,6 +3362,15 @@ pub(super) fn matching_block_events(
                         return None;
                     }
                     emitted_blockers.push(*blocker);
+                }
+                // CR 509.3b + CR 608.2c: "a creature … blocks this creature" (Mirror Shield)
+                // names the blocker as "that creature"; the per-pair event carries both ends,
+                // where a bare declaration would read back the source itself.
+                if matches!(attacker_filter, Some(TargetFilter::SelfRef)) {
+                    return Some(GameEvent::AttackerBecameBlockedByFilteredBlocker {
+                        attacker: *attacker,
+                        blocker: *blocker,
+                    });
                 }
                 // CR 509.3b: qualified blocking retains each attacker binding.
                 Some(GameEvent::BlockersDeclared {
@@ -3498,7 +3647,16 @@ pub(super) fn match_counter_removed(
         ..
     } = event
     {
-        if !valid_card_matches(trigger, state, *object_id, source_context) {
+        // CR 603.2 + CR 603.12: the removal happened while the subject was on
+        // the battlefield; a source that left afterwards (a 0/0 put into the
+        // graveyard by CR 704.5f before the trigger is checked — Magma
+        // Pummeler's reflexive "When one or more counters are removed from ~
+        // this way") is matched as the incarnation it was.
+        let subject_matches = valid_card_matches(trigger, state, *object_id, source_context)
+            || trigger.valid_card.as_ref().is_some_and(|filter| {
+                own_departed_subject_matches(state, *object_id, filter, source_context)
+            });
+        if !subject_matches {
             return false;
         }
         // CR 310.12b + CR 714.2b-mirror: Apply counter filter (type + optional
@@ -3550,38 +3708,22 @@ pub(super) fn match_taps(
         ..
     } = event
     {
-        // If valid_card is set, check the tapped object matches (e.g. "opponent's creature")
-        if trigger.valid_card.is_some() {
-            if !valid_card_matches(trigger, state, *object_id, source_context) {
+        // CR 701.26a + CR 109.5: "you tap <permanent>" names the tapper — the
+        // tap must be caused by an object `valid_source` admits (one you
+        // control). "<permanent> becomes tapped" carries no source and is
+        // satisfied by any tap, including a player tapping their own
+        // permanent for mana or to attack.
+        if trigger.valid_source.is_some() {
+            let Some(cause_id) = caused_by else {
+                return false;
+            };
+            if !valid_source_matches(trigger, state, *cause_id, source_context) {
                 return false;
             }
-            // CR 701.26: "you tap an untapped creature an opponent controls" requires
-            // an external cause. Only apply caused_by gating when the trigger explicitly
-            // filters for opponent-controlled objects.
-            let requires_opponent = matches!(
-                &trigger.valid_card,
-                Some(TargetFilter::Typed(TypedFilter {
-                    controller: Some(ControllerRef::Opponent),
-                    ..
-                }))
-            );
-            if requires_opponent {
-                match caused_by {
-                    Some(cause_id) => {
-                        // The cause must be controlled by the trigger's controller
-                        let trigger_controller = source_context.source_read(state).controller();
-                        let cause_controller = state.objects.get(cause_id).map(|o| o.controller);
-                        if Some(trigger_controller) != cause_controller {
-                            return false;
-                        }
-                    }
-                    None => {
-                        // Self-initiated tap — doesn't qualify as "you tap opponent's creature"
-                        return false;
-                    }
-                }
-            }
-            true
+        }
+        // If valid_card is set, check the tapped object matches (e.g. "opponent's creature")
+        if trigger.valid_card.is_some() {
+            valid_card_matches(trigger, state, *object_id, source_context)
         } else {
             *object_id == source_id
         }
@@ -3711,8 +3853,16 @@ pub(super) fn match_drawn(
     source_context: &TriggerSourceContext,
     state: &GameState,
 ) -> bool {
-    if let GameEvent::CardDrawn { player_id, .. } = event {
+    if let GameEvent::CardDrawn {
+        player_id,
+        object_id,
+        ..
+    } = event
+    {
+        // CR 603.2: the drawn card itself may be qualified ("Whenever you reveal
+        // a land card this way", read against the revealed first draw).
         valid_player_matches(trigger, state, *player_id, source_context)
+            && valid_card_matches(trigger, state, *object_id, source_context)
     } else {
         false
     }
@@ -3798,6 +3948,15 @@ pub(super) fn match_sacrificed(
     let GameEvent::PermanentSacrificed { object_id, .. } = event else {
         return false;
     };
+    // CR 603.10a + CR 400.7: when the sacrificed permanent is the trigger's own
+    // source, the filter is answered against that departed incarnation's
+    // battlefield record alone, so "another" never matches the source itself
+    // (Bag of Devouring sacrificed to pay for its own ability).
+    if source_event_subject_id(source_context) == *object_id {
+        return trigger.valid_card.as_ref().is_none_or(|filter| {
+            own_departed_subject_matches(state, *object_id, filter, source_context)
+        });
+    }
     // CR 603.10a: Sacrifice triggers "look back in time." The sacrificed permanent may
     // already be in the graveyard with its granted characteristics pruned (CR 400.7), or
     // — for a token (CR 111.7) — have ceased to exist and been removed from
@@ -3812,17 +3971,30 @@ pub(super) fn match_sacrificed(
     // trigger's source IS the sacrificed object, answer the filter against its
     // battlefield departure record — the same look-back authority the ceased
     // (token) arm of `subject_filter_matches_with_lki` uses.
-    if source_event_subject_id(source_context) != *object_id {
+    trigger.valid_card.as_ref().is_some_and(|filter| {
+        own_departed_subject_matches(state, *object_id, filter, source_context)
+    })
+}
+
+/// CR 603.2 + CR 400.7: whether `object_id` — the trigger's OWN source, which
+/// has since left the battlefield — satisfied `filter` as the battlefield
+/// incarnation the source context was latched from. The event happened while
+/// that incarnation existed, so it triggered then (CR 603.2); the live object
+/// is a new graveyard object, so a `SelfRef` filter answered against it can
+/// never hold. The battlefield departure record of THIS incarnation is the
+/// look-back authority (not merely the latest move of the id: the graveyard
+/// card may already have moved again within the same batch).
+fn own_departed_subject_matches(
+    state: &GameState,
+    object_id: ObjectId,
+    filter: &TargetFilter,
+    source_context: &TriggerSourceContext,
+) -> bool {
+    if source_event_subject_id(source_context) != object_id {
         return false;
     }
-    // Bind to the departure row of THIS incarnation (the one the source context
-    // was latched from), not merely the latest move of the id: the graveyard card
-    // may already have moved again within the same batch.
-    let Some(filter) = trigger.valid_card.as_ref() else {
-        return false;
-    };
     let Some(record) = state.zone_changes_this_turn.iter().rev().find(|change| {
-        change.object_id == *object_id
+        change.object_id == object_id
             && change.from_zone == Some(Zone::Battlefield)
             && change
                 .trigger_source_context
@@ -4059,12 +4231,19 @@ pub(super) fn match_commit_crime(
 /// CR 719.2: Match CaseSolved events for the trigger's source object.
 pub(super) fn match_case_solved(
     event: &GameEvent,
-    _trigger: &TriggerDefinition,
+    trigger: &TriggerDefinition,
     source_context: &TriggerSourceContext,
-    _state: &GameState,
+    state: &GameState,
 ) -> bool {
-    let source_id = source_event_subject_id(source_context);
-    matches!(event, GameEvent::CaseSolved { object_id } if *object_id == source_id)
+    let GameEvent::CaseSolved { object_id } = event else {
+        return false;
+    };
+    // CR 719.3b: a source-bound trigger watches its own Case; "whenever you
+    // solve a Case" carries a `valid_card` filter naming any Case it admits.
+    match trigger.valid_card {
+        None => *object_id == source_event_subject_id(source_context),
+        Some(_) => valid_card_matches(trigger, state, *object_id, source_context),
+    }
 }
 
 /// CR 716.2a: "When this Class becomes level N" triggers.
@@ -4533,6 +4712,28 @@ pub(super) fn match_revealed(
             ..
         }
     )
+}
+
+/// CR 701.20a + CR 603.2: "Whenever you reveal a <type> card this way" — the
+/// trigger source's own first-draw reveal static revealed the card, and the
+/// revealed card matches `valid_card` (read with LKI: the card may have left
+/// its owner's hand since it was revealed as it was drawn).
+pub(super) fn match_first_draw_revealed(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let GameEvent::FirstDrawRevealed {
+        object_id,
+        source_id,
+        ..
+    } = event
+    else {
+        return false;
+    };
+    *source_id == source_event_subject_id(source_context)
+        && valid_card_matches_with_lki(trigger, state, *object_id, source_context)
 }
 
 /// Card-identity predicate for `TapsForMana` triggers: does the permanent that
@@ -5220,6 +5421,22 @@ pub(super) fn match_turn_face_up(
     true
 }
 
+/// CR 701.27b + CR 708.2a: a face-up permanent was turned face down. The
+/// subject filter is read on the permanent ("this creature"); it is matched
+/// against the face-down object, which is the same object (CR 708.2a changes
+/// its characteristics, not its identity).
+pub(super) fn match_turn_face_down(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let GameEvent::TurnedFaceDown { object_id } = event else {
+        return false;
+    };
+    trigger.valid_card.is_none() || valid_card_matches(trigger, state, *object_id, source_context)
+}
+
 /// CR 701.62 + CR 701.62b: ManifestDread fires after a player finishes resolving
 /// the "manifest dread" keyword action. Uses `GameEvent::EffectResolved`
 /// emitted by `crate::game::effects::manifest_dread`.
@@ -5438,7 +5655,14 @@ fn becomes_blocked_attacker_matches(
                     .attackers
                     .iter()
                     .find(|info| info.object_id == attacker)
-                    .is_some_and(|info| attack_target_type_matches(info.attack_target, filter))
+                    .is_some_and(|info| {
+                        attack_target_filter_matches(
+                            state,
+                            info.attack_target,
+                            info.defending_player,
+                            filter,
+                        )
+                    })
             })
         })
 }
@@ -5917,11 +6141,14 @@ pub(super) fn matching_you_attack_unblocked_pairs(
             }) {
                 return None;
             }
-            if trigger
-                .attack_target_filter
-                .as_ref()
-                .is_some_and(|filter| !attack_target_type_matches(attacker.attack_target, filter))
-            {
+            if trigger.attack_target_filter.as_ref().is_some_and(|filter| {
+                !attack_target_filter_matches(
+                    state,
+                    attacker.attack_target,
+                    attacker.defending_player,
+                    filter,
+                )
+            }) {
                 return None;
             }
             if trigger.valid_target.is_some() {
@@ -6004,11 +6231,14 @@ pub(super) fn matching_you_attack_pairs(
             // battle") lives solely in `attack_target_filter`; `valid_target` carries
             // only attacking-player scope (CR 506.2), mirroring
             // `matching_you_attack_unblocked_pairs`.
-            if trigger
-                .attack_target_filter
-                .as_ref()
-                .is_some_and(|filter| !attack_target_type_matches(target, filter))
-            {
+            if trigger.attack_target_filter.as_ref().is_some_and(|filter| {
+                let defending = crate::game::combat::defending_player_for_target_or(
+                    state,
+                    target,
+                    *defending_player,
+                );
+                !attack_target_filter_matches(state, target, defending, filter)
+            }) {
                 return None;
             }
             Some((*id, target))
@@ -6030,7 +6260,7 @@ pub(super) fn you_attack_binds_attacked_player(trig_def: &TriggerDefinition) -> 
         trig_def.attack_target_filter,
         Some(
             crate::types::triggers::AttackTargetFilter::Player
-                | crate::types::triggers::AttackTargetFilter::Monarch
+                | crate::types::triggers::AttackTargetFilter::DesignationHolder { .. }
         )
     )
 }
@@ -6118,6 +6348,7 @@ pub(super) fn match_rolled_die(
         player_id,
         sides,
         result,
+        natural,
         ..
     } = event
     {
@@ -6133,6 +6364,13 @@ pub(super) fn match_rolled_die(
             let ok = match filter {
                 DieResultFilter::Exact(faces) => faces.contains(&rolled),
                 DieResultFilter::AtLeast(min) => rolled >= *min,
+                // CR 706.2: the natural result is the face before modifiers; a
+                // roll recorded without one never matches.
+                DieResultFilter::Natural(face) => natural.is_some_and(|natural| match face {
+                    NaturalDieFace::Value(value) => natural == *value,
+                    // CR 706.1a: an N-sided die's faces run from 1 to N.
+                    NaturalDieFace::Highest => natural == *sides,
+                }),
             };
             if !ok {
                 return false;
@@ -6552,6 +6790,86 @@ pub(super) fn match_takes_initiative(
     } else {
         false
     }
+}
+
+/// CR 702.174c: Matches when the trigger's player scope gave a gift.
+pub(super) fn match_give_gift(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    if let GameEvent::GiftGiven { player_id } = event {
+        valid_player_matches(trigger, state, *player_id, source_context)
+    } else {
+        false
+    }
+}
+
+/// CR 119.4 + CR 118.3b: "Whenever [a player] pay[s] life" — fires when the
+/// player the trigger names pays a nonzero amount of life (CR 119.4b: paying 0
+/// life is no payment event).
+pub(super) fn match_pay_life(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    if let GameEvent::LifePaid { player_id, .. } = event {
+        valid_player_matches(trigger, state, *player_id, source_context)
+    } else {
+        false
+    }
+}
+
+/// CR 702.24a + CR 603.2: "When a player doesn't pay ~'s cumulative upkeep" —
+/// matches the unpaid upkeep of the permanent named by `valid_card` (the
+/// trigger's own source for every printed card). `valid_target` optionally
+/// gates the player who didn't pay.
+pub(super) fn match_cumulative_upkeep_unpaid(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let GameEvent::CumulativeUpkeepUnpaid { player, source_id } = event else {
+        return false;
+    };
+    if trigger.valid_card.is_some()
+        && !valid_card_matches(trigger, state, *source_id, source_context)
+    {
+        return false;
+    }
+    valid_player_matches(trigger, state, *player, source_context)
+}
+
+/// CR 702.24a + CR 702.30a + CR 603.2: "Whenever you pay ~'s cumulative
+/// upkeep" / "When ~'s echo cost is paid" — matches a paid upkeep cost of the
+/// trigger's keyword for the permanent named by `valid_card`; `valid_target`
+/// optionally gates the paying player.
+pub(super) fn match_upkeep_cost_paid(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let GameEvent::UpkeepCostPaid {
+        player,
+        source_id,
+        keyword,
+    } = event
+    else {
+        return false;
+    };
+    if trigger.mode != (TriggerMode::UpkeepCostPaid { keyword: *keyword }) {
+        return false;
+    }
+    if trigger.valid_card.is_some()
+        && !valid_card_matches(trigger, state, *source_id, source_context)
+    {
+        return false;
+    }
+    valid_player_matches(trigger, state, *player, source_context)
 }
 
 /// CR 702.49a: Matches when a player activates a ninjutsu-family ability.
@@ -7814,7 +8132,7 @@ mod tests {
     }
 
     /// Issue #5249 — The Spear of Bashenga: "Whenever equipped creature attacks
-    /// the monarch, ...". `AttackTargetFilter::Monarch` is a Player-type attack
+    /// the monarch, ...". `AttackTargetFilter::DesignationHolder` is a Player-type attack
     /// whose defending player must currently hold the monarch designation
     /// (CR 725.1). The identity check is stateful (`state.monarch`), so it lives
     /// in `attack_target_matches`, not the pure type matcher. Attacking the
@@ -7824,7 +8142,11 @@ mod tests {
     fn attack_target_matches_monarch_requires_monarch_defender() {
         let mut state = setup();
         let mut trigger = make_trigger(TriggerMode::Attacks);
-        trigger.attack_target_filter = Some(crate::types::triggers::AttackTargetFilter::Monarch);
+        trigger.attack_target_filter = Some(
+            crate::types::triggers::AttackTargetFilter::DesignationHolder {
+                designation: crate::types::ability::Designation::Monarch,
+            },
+        );
         let source_id = ObjectId(99);
 
         // P1 is the monarch; attacking P1 matches.
@@ -8523,6 +8845,7 @@ mod tests {
                 player_id: PlayerId(0),
                 sides: 20,
                 result: Some(13),
+                natural: Some(13),
                 pre_entry_source: None,
             },
             &trigger,
@@ -8534,6 +8857,7 @@ mod tests {
                 player_id: PlayerId(0),
                 sides: 6,
                 result: Some(4),
+                natural: Some(4),
                 pre_entry_source: None,
             },
             &trigger,
@@ -8545,6 +8869,7 @@ mod tests {
                 player_id: PlayerId(1),
                 sides: 20,
                 result: Some(13),
+                natural: Some(13),
                 pre_entry_source: None,
             },
             &trigger,
@@ -8567,6 +8892,7 @@ mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result,
+            natural: result,
             pre_entry_source: None,
         };
 
@@ -9793,6 +10119,8 @@ mod tests {
                     stack_entry: None,
                     activation_cost: BoundActivationCost::Cost(Box::new(AbilityCost::Tap)),
                     loyalty_counters_removed: None,
+                    permanents_sacrificed: None,
+                    life_paid: None,
                 },
                 trigger,
                 &test_trigger_source_context(&state, source),
@@ -9842,6 +10170,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -9858,6 +10188,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -9901,6 +10233,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -9917,6 +10251,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -9962,6 +10298,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             };
             assert!(!match_ability_activated(
                 &collected, &trigger, &context, &state
@@ -10064,6 +10402,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10098,6 +10438,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10113,6 +10455,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10147,6 +10491,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10183,6 +10529,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10220,6 +10568,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10272,6 +10622,8 @@ mod tests {
                     stack_entry: None,
                     activation_cost: crate::types::events::BoundActivationCost::Unknown,
                     loyalty_counters_removed: None,
+                    permanents_sacrificed: None,
+                    life_paid: None,
                 };
                 assert_eq!(
                     match_loyalty_ability_activated(&event, &trigger, &context, state),
@@ -10361,6 +10713,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             };
             let matches = |state: &GameState, player, source| {
                 match_loyalty_ability_activated(
@@ -10842,6 +11196,7 @@ mod tests {
                 destination: Some(Zone::Graveyard),
                 destination_constraint: DestinationConstraint::Any,
                 valid_card: None,
+                caused_by: None,
             },
             // Clause 2: a creature card put into a graveyard from anywhere
             // other than the battlefield.
@@ -10850,6 +11205,7 @@ mod tests {
                 destination: Some(Zone::Graveyard),
                 destination_constraint: DestinationConstraint::Any,
                 valid_card: None,
+                caused_by: None,
             },
             // Clause 3: a creature card leaves the graveyard (any destination).
             ZoneChangeClause {
@@ -10857,6 +11213,7 @@ mod tests {
                 destination: None,
                 destination_constraint: DestinationConstraint::Any,
                 valid_card: None,
+                caused_by: None,
             },
         ];
 
@@ -10960,6 +11317,7 @@ mod tests {
             destination: Some(Zone::Battlefield),
             destination_constraint: DestinationConstraint::Any,
             valid_card: None,
+            caused_by: None,
         }];
 
         // Hand → Battlefield: Hand is in the allowed set, must match.
@@ -11139,6 +11497,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -11168,6 +11527,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(!match_player_action(
             &event,
@@ -11197,6 +11557,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -11226,6 +11587,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -11255,6 +11617,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(!match_player_action(
             &event,
@@ -11284,6 +11647,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -14711,6 +15075,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         let trigger = make_trigger(TriggerMode::Shuffled);
         assert!(match_shuffled(
@@ -14744,6 +15109,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_shuffled(
             &opp_event,
@@ -14759,6 +15125,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(!match_shuffled(
             &self_event,
@@ -18336,12 +18703,17 @@ mod tests {
         trigger.valid_card = Some(TargetFilter::Typed(
             TypedFilter::creature().controller(ControllerRef::Opponent),
         ));
+        // "you tap": the tap's cause must be something you control.
+        trigger.valid_source = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ));
 
         // Tapped by your effect — should fire
         let event = GameEvent::PermanentTapped {
             object_id: opp_creature,
             caused_by: Some(your_source),
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(match_taps(
             &event,
@@ -18376,12 +18748,17 @@ mod tests {
         trigger.valid_card = Some(TargetFilter::Typed(
             TypedFilter::creature().controller(ControllerRef::Opponent),
         ));
+        // "you tap": the tap's cause must be something you control.
+        trigger.valid_source = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ));
 
         // Self-initiated tap (e.g. mana ability) — should NOT fire
         let event = GameEvent::PermanentTapped {
             object_id: opp_creature,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(!match_taps(
             &event,
@@ -18422,6 +18799,7 @@ mod tests {
             object_id: own_creature,
             caused_by: Some(trigger_src),
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(!match_taps(
             &event,
@@ -18463,6 +18841,7 @@ mod tests {
             object_id: any_creature,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(match_taps(
             &event,
@@ -18483,6 +18862,7 @@ mod tests {
             object_id: any_creature,
             caused_by: Some(opp_source),
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(match_taps(
             &event2,
@@ -18490,6 +18870,63 @@ mod tests {
             &test_trigger_source_context(&state, trigger_src),
             &state
         ));
+    }
+
+    /// CR 701.26a: "<permanent> an opponent controls becomes tapped" (Lifetap,
+    /// Verity Circle) names no tapper — an opponent tapping their own
+    /// permanent satisfies it; "you tap" (a `valid_source`) refuses a tap an
+    /// opponent's object caused.
+    #[test]
+    fn opponent_permanent_becomes_tapped_fires_on_any_tap() {
+        let mut state = setup();
+        let trigger_src = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Lifetap".to_string(),
+            Zone::Battlefield,
+        );
+        let opp_creature = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(1),
+            "Bear".to_string(),
+            Zone::Battlefield,
+        );
+        let opp_source = create_object(
+            &mut state,
+            CardId(3),
+            PlayerId(1),
+            "Opp Source".to_string(),
+            Zone::Battlefield,
+        );
+        if let Some(obj) = state.objects.get_mut(&opp_creature) {
+            obj.card_types.core_types.push(CoreType::Creature);
+        }
+        let mut trigger = make_trigger(TriggerMode::Taps);
+        trigger.valid_card = Some(TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::Opponent),
+        ));
+        let context = test_trigger_source_context(&state, trigger_src);
+        for caused_by in [None, Some(opp_source)] {
+            let event = GameEvent::PermanentTapped {
+                object_id: opp_creature,
+                caused_by,
+                incarnation: None,
+                occasion: Default::default(),
+            };
+            assert!(match_taps(&event, &trigger, &context, &state));
+        }
+        trigger.valid_source = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ));
+        let event = GameEvent::PermanentTapped {
+            object_id: opp_creature,
+            caused_by: Some(opp_source),
+            incarnation: None,
+            occasion: Default::default(),
+        };
+        assert!(!match_taps(&event, &trigger, &context, &state));
     }
 
     // ── Work Item 6: Expend ───────────────────────────────────────
@@ -19975,6 +20412,47 @@ mod tests {
         ));
     }
 
+    /// CR 701.27b + CR 708.2a: a `TurnFaceDown` matcher reads `TurnedFaceDown`
+    /// for its subject ("this creature"), not another permanent turning, and
+    /// never a face-up event.
+    #[test]
+    fn match_turn_face_down_reads_its_subject() {
+        let mut state = setup();
+        let source = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Shapeshifter".to_string(),
+            Zone::Battlefield,
+        );
+        let other = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Other".to_string(),
+            Zone::Battlefield,
+        );
+        let mut trigger = make_trigger(TriggerMode::TurnFaceDown);
+        trigger.valid_card = Some(TargetFilter::SelfRef);
+        let context = test_trigger_source_context(&state, source);
+        let fires = |object_id| {
+            match_turn_face_down(
+                &GameEvent::TurnedFaceDown { object_id },
+                &trigger,
+                &context,
+                &state,
+            )
+        };
+        assert!(fires(source));
+        assert!(!fires(other));
+        let face_up = GameEvent::TurnedFaceUp {
+            object_id: source,
+            incarnation: None,
+            zone: Some(Zone::Battlefield),
+        };
+        assert!(!match_turn_face_down(&face_up, &trigger, &context, &state));
+    }
+
     #[test]
     fn match_turn_face_up_rejects_opponent_controller_for_you_filter() {
         let mut state = setup();
@@ -20404,6 +20882,7 @@ mod tests {
         let event = GameEvent::VoteResolved {
             source_id: source,
             tallies: vec![("friend".to_string(), 2), ("foe".to_string(), 1)],
+            ballots: Vec::new(),
         };
         assert!(
             match_vote_resolved(
@@ -20458,6 +20937,7 @@ mod tests {
             &[GameEvent::VoteResolved {
                 source_id: source,
                 tallies: vec![("unity".to_string(), 2)],
+                ballots: Vec::new(),
             }],
         );
 
@@ -21813,7 +22293,12 @@ mod tests {
             "a restriction-only scope binds no attacked player"
         );
         // Paired positives: the player-typed slots still bind.
-        for filter in [AttackTargetFilter::Player, AttackTargetFilter::Monarch] {
+        for filter in [
+            AttackTargetFilter::Player,
+            AttackTargetFilter::DesignationHolder {
+                designation: crate::types::ability::Designation::Monarch,
+            },
+        ] {
             let mut sibling = make_trigger(TriggerMode::Attacks);
             sibling.attack_target_filter = Some(filter);
             assert!(

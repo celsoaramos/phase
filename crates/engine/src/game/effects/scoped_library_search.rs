@@ -634,6 +634,7 @@ fn prepare_scoped_group(
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             });
             state.players_who_searched_library_this_turn.insert(player);
             state
@@ -1097,6 +1098,7 @@ pub(crate) fn shuffle_then_place(
     state: &mut GameState,
     search_keys: &[PlayerId],
     placement: ScopedShufflePlacement,
+    source_id: Option<ObjectId>,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
     let participants: Vec<_> = crate::game::players::apnap_order(state)
@@ -1127,7 +1129,7 @@ pub(crate) fn shuffle_then_place(
             .map(|(_, identity)| identity.object_id)
             .collect();
         crate::game::library::resolve_and_apply_library_shuffle_excluding(
-            state, searcher, &excluded, events,
+            state, searcher, &excluded, source_id, events,
         )
         .map_err(|error| EffectError::InvalidParam(error.to_string()))?;
     }

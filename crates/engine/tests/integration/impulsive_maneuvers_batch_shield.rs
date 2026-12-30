@@ -401,12 +401,14 @@ fn chosen_source_one_shot_damage_replacement_doubles_every_trample_recipient() {
     let ability = ResolvedAbility::new(
         Effect::CreateDamageReplacement {
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: engine::types::ability::ReplacementMode::Mandatory,
             source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
             combat_scope: None,
             target_filter: None,
             modification: Some(DamageModification::Double),
             redirect_to: None,
             redirect_amount: None,
+            redirect_amount_dynamic: None,
             redirect_object_filter: None,
             recipient_object_filter: None,
         },

@@ -1,4 +1,5 @@
 use crate::game::filter::{matches_target_filter, FilterContext};
+use crate::game::game_object::AttachTarget;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::game_object::{
     BackFaceData, DisplayIdentity, DisplaySource, GameObject, MergeKind,
@@ -116,6 +117,14 @@ pub(crate) fn resolve_copy_token_specs(
             ),
             _ => return Err(EffectError::MissingParam("CopyTokenOf".to_string())),
         };
+    // CR 607.1d + CR 707.9a: a quoted triggered ability the copy exception gives
+    // the token names, as "the exiled card", what this resolution exiled.
+    let mut additional_modifications = additional_modifications;
+    for modification in &mut additional_modifications {
+        if let ContinuousModification::GrantTrigger { trigger } = modification {
+            crate::game::targeting::bind_created_exile_returns(state, trigger);
+        }
+    }
 
     // CR 609.3: an empty zone choice supplied no donor. It cannot fall
     // through to the source of the ability as an unbound "it" could.
@@ -207,138 +216,148 @@ pub(crate) fn resolve_copy_token_specs(
     } else if let Some(sources) = attached_sources {
         sources
     } else {
-        let copy_source_ids: Vec<ObjectId> = if let Some(source_filter) = source_filter {
-            let zones = {
-                let explicit_zones = source_filter.extract_zones();
-                if explicit_zones.is_empty() {
-                    vec![Zone::Battlefield]
-                } else {
-                    explicit_zones
-                }
-            };
-            let filter_ctx = FilterContext::from_ability(ability);
-            // CR 607.2a: a pile filter's direct `ExiledBySource` membership reads the link store once for this scan, not per candidate.
-            let pile = crate::game::filter::scan_linked_pile(state, source_filter, &filter_ctx);
-            let filter_ctx = filter_ctx.scoped_to(&pile);
-            zones
-                .into_iter()
-                .flat_map(|zone| targeting::zone_object_ids(state, zone))
-                .filter(|id| matches_target_filter(state, *id, source_filter, &filter_ctx))
-                .collect()
-        } else if matches!(target_filter, TargetFilter::ExiledBySource)
-            && matches!(
-                ability.linked_exile_role,
-                Some(crate::types::ability::LinkedExileRole::Reader { .. })
-            )
-        {
-            // CR 607.3: the definite operand creates a copy of each card.
-            ability
-                .context
-                .linked_exile_reader
-                .into_iter()
-                .flat_map(|reader| {
-                    crate::game::players::linked_exile_cards_for_supplier(state, reader)
-                })
-                .map(|entry| entry.exiled_id)
-                .collect()
-        } else if matches!(target_filter, TargetFilter::ExiledBySource) {
-            // CR 607.2a + CR 400.7: read the linked exile of the acting
-            // incarnation. A departed trigger source keeps its own pile even
-            // if the permanent returned and exiled a different card.
-            let linked = match ability.trigger_source.as_ref() {
-                Some(source) if !ability.source_is_current(state) => {
-                    crate::game::players::linked_exile_pile(state, source)
-                }
-                _ => crate::game::players::linked_exile_cards_for_source(state, ability.source_id),
-            };
-            linked
-                .into_iter()
-                .filter(|entry| entry.is_still_exiled(state))
-                .map(|entry| entry.exiled_id)
-                .collect()
-        } else if matches!(target_filter, TargetFilter::CostPaidObject) {
-            // CR 400.7: resolve through the shared live-reference guard — a
-            // referent that changed zones is a new object and must not become the
-            // copy source (no fallback to a same-id object).
-            // An ABSENT referent is a malformed ability (nothing was ever bound) and
-            // stays a parameter error. A PRESENT but stale referent is different:
-            // the object was bound and then became a new object (CR 400.7), so the
-            // copy has no legal source and resolves as a clean no-op through the
-            // empty-source path below, which still emits `EffectResolved`.
-            //
-            // CR 608.2c + CR 701.68c: an earlier instruction of this resolution
-            // can bind the referent instead of a cost ("the blighted creature"),
-            // so the read goes through the shared ladder. Absence stays an error
-            // for either binder: a chain whose producer can produce nothing is
-            // gated at that producer, so only a chain with no producer reaches it.
-            if ability.cost_paid_object.is_none() && ability.effect_context_object.is_none() {
-                // CR 607.2a: "the exiled card" with no bound referent is the card
-                // this source exiled via a linked "until ~ leaves the battlefield"
-                // effect (Mardu Siegebreaker's attack trigger). Only a source with
-                // no live link is the malformed-ability case.
-                let linked: Vec<ObjectId> =
-                    crate::game::exile_links::live_links_for_source(state, ability.source_id)
-                        .map(|link| link.exiled_id)
-                        .filter(|id| {
-                            state
-                                .objects
-                                .get(id)
-                                .is_some_and(|obj| obj.zone == Zone::Exile)
-                        })
-                        .collect();
-                if linked.is_empty()
-                    && !crate::game::exile_links::source_is_linked_exile_consumer(
+        let copy_source_ids: Vec<ObjectId> =
+            if matches!(source_filter, Some(TargetFilter::TriggeringSource)) {
+                // CR 603.2c + CR 707.2: "for each of them" on a batched trigger
+                // (Kambal, Profiteering Mayor) — one copy per object of the
+                // current trigger batch, each once, in event order.
+                super::trigger_batch_object_ids(state)
+            } else if let Some(source_filter) = source_filter {
+                let zones = {
+                    let explicit_zones = source_filter.extract_zones();
+                    if explicit_zones.is_empty() {
+                        vec![Zone::Battlefield]
+                    } else {
+                        explicit_zones
+                    }
+                };
+                let filter_ctx = FilterContext::from_ability(ability);
+                // CR 607.2a: a pile filter's direct `ExiledBySource` membership reads the link store once for this scan, not per candidate.
+                let pile = crate::game::filter::scan_linked_pile(state, source_filter, &filter_ctx);
+                let filter_ctx = filter_ctx.scoped_to(&pile);
+                zones
+                    .into_iter()
+                    .flat_map(|zone| targeting::zone_object_ids(state, zone))
+                    .filter(|id| matches_target_filter(state, *id, source_filter, &filter_ctx))
+                    .collect()
+            } else if matches!(target_filter, TargetFilter::ExiledBySource)
+                && matches!(
+                    ability.linked_exile_role,
+                    Some(crate::types::ability::LinkedExileRole::Reader { .. })
+                )
+            {
+                // CR 607.3: the definite operand creates a copy of each card.
+                ability
+                    .context
+                    .linked_exile_reader
+                    .into_iter()
+                    .flat_map(|reader| {
+                        crate::game::players::linked_exile_cards_for_supplier(state, reader)
+                    })
+                    .map(|entry| entry.exiled_id)
+                    .collect()
+            } else if matches!(target_filter, TargetFilter::ExiledBySource) {
+                // CR 607.2a + CR 400.7: read the linked exile of the acting
+                // incarnation. A departed trigger source keeps its own pile even
+                // if the permanent returned and exiled a different card.
+                let linked = match ability.trigger_source.as_ref() {
+                    Some(source) if !ability.source_is_current(state) => {
+                        crate::game::players::linked_exile_pile(state, source)
+                    }
+                    _ => crate::game::players::linked_exile_cards_for_source(
                         state,
                         ability.source_id,
-                    )
-                {
-                    return Err(EffectError::MissingParam(
-                        "CopyTokenOf requires a cost-paid object".to_string(),
-                    ));
-                }
+                    ),
+                };
                 linked
-            } else {
-                crate::game::effects::resolved_effect_object_ids(state, ability, target_filter)
-            }
-        } else if matches!(
-            target_filter,
-            TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
-        ) {
-            let effective_filter =
-                crate::game::targeting::resolve_tracked_set_sentinel(state, target_filter.clone());
-            let id = match &effective_filter {
-                TargetFilter::TrackedSet { id } | TargetFilter::TrackedSetFiltered { id, .. } => {
-                    *id
+                    .into_iter()
+                    .filter(|entry| entry.is_still_exiled(state))
+                    .map(|entry| entry.exiled_id)
+                    .collect()
+            } else if matches!(target_filter, TargetFilter::CostPaidObject) {
+                // CR 400.7: resolve through the shared live-reference guard — a
+                // referent that changed zones is a new object and must not become the
+                // copy source (no fallback to a same-id object).
+                // An ABSENT referent is a malformed ability (nothing was ever bound) and
+                // stays a parameter error. A PRESENT but stale referent is different:
+                // the object was bound and then became a new object (CR 400.7), so the
+                // copy has no legal source and resolves as a clean no-op through the
+                // empty-source path below, which still emits `EffectResolved`.
+                //
+                // CR 608.2c + CR 701.68c: an earlier instruction of this resolution
+                // can bind the referent instead of a cost ("the blighted creature"),
+                // so the read goes through the shared ladder. Absence stays an error
+                // for either binder: a chain whose producer can produce nothing is
+                // gated at that producer, so only a chain with no producer reaches it.
+                if ability.cost_paid_object.is_none() && ability.effect_context_object.is_none() {
+                    // CR 607.2a: "the exiled card" with no bound referent is the card
+                    // this source exiled via a linked "until ~ leaves the battlefield"
+                    // effect (Mardu Siegebreaker's attack trigger). Only a source with
+                    // no live link is the malformed-ability case.
+                    let linked: Vec<ObjectId> =
+                        crate::game::exile_links::live_links_for_source(state, ability.source_id)
+                            .map(|link| link.exiled_id)
+                            .filter(|id| {
+                                state
+                                    .objects
+                                    .get(id)
+                                    .is_some_and(|obj| obj.zone == Zone::Exile)
+                            })
+                            .collect();
+                    if linked.is_empty()
+                        && !crate::game::exile_links::source_is_linked_exile_consumer(
+                            state,
+                            ability.source_id,
+                        )
+                    {
+                        return Err(EffectError::MissingParam(
+                            "CopyTokenOf requires a cost-paid object".to_string(),
+                        ));
+                    }
+                    linked
+                } else {
+                    crate::game::effects::resolved_effect_object_ids(state, ability, target_filter)
                 }
-                _ => unreachable!("tracked-set filter resolved to non-tracked filter"),
-            };
-            let filter_ctx = FilterContext::from_ability(ability);
-            state
-                .tracked_object_sets
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|id| matches_target_filter(state, *id, &effective_filter, &filter_ctx))
-                .collect()
-        } else {
-            // CR 608.2c + 603.10a: Delegate to the unified 3-tier dispatch so
-            // `None` / `ParentTarget` fall back to source only when
-            // `ability.targets` is empty. An own-source `SelfRef`, or an
-            // inferred own-source `ParentTarget` / `None`, never reaches this
-            // branch: it is read through `copy_source` above, which never reads
-            // `ability.targets`, so a chained `CopyTokenOf { target: SelfRef }`
-            // sub-ability cannot inherit the parent's targets via chain
-            // propagation in `effects::mod.rs::resolve_ability_chain` (issue
-            // #323 class).
-            // CR 707.2 + CR 608.2h: the copy reads the referent's copiable values.
-            crate::game::effects::resolved_effect_object_ids_with(
-                state,
-                resolution_ability,
+            } else if matches!(
                 target_filter,
-                crate::game::targeting::ReferentRead::Inform,
-            )
-        };
+                TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+            ) {
+                let effective_filter = crate::game::targeting::resolve_tracked_set_sentinel(
+                    state,
+                    target_filter.clone(),
+                );
+                let id = match &effective_filter {
+                    TargetFilter::TrackedSet { id }
+                    | TargetFilter::TrackedSetFiltered { id, .. } => *id,
+                    _ => unreachable!("tracked-set filter resolved to non-tracked filter"),
+                };
+                let filter_ctx = FilterContext::from_ability(ability);
+                state
+                    .tracked_object_sets
+                    .get(&id)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|id| matches_target_filter(state, *id, &effective_filter, &filter_ctx))
+                    .collect()
+            } else {
+                // CR 608.2c + 603.10a: Delegate to the unified 3-tier dispatch so
+                // `None` / `ParentTarget` fall back to source only when
+                // `ability.targets` is empty. An own-source `SelfRef`, or an
+                // inferred own-source `ParentTarget` / `None`, never reaches this
+                // branch: it is read through `copy_source` above, which never reads
+                // `ability.targets`, so a chained `CopyTokenOf { target: SelfRef }`
+                // sub-ability cannot inherit the parent's targets via chain
+                // propagation in `effects::mod.rs::resolve_ability_chain` (issue
+                // #323 class).
+                // CR 707.2 + CR 608.2h: the copy reads the referent's copiable values.
+                crate::game::effects::resolved_effect_object_ids_with(
+                    state,
+                    resolution_ability,
+                    target_filter,
+                    crate::game::targeting::ReferentRead::Inform,
+                )
+            };
         copy_source_ids
             .into_iter()
             .map(|id| {
@@ -354,6 +373,15 @@ pub(crate) fn resolve_copy_token_specs(
     if copy_sources.is_empty() {
         return Ok(Vec::new());
     }
+
+    // CR 303.4f + CR 701.3a: "attached to that creature" — one host for the batch.
+    let attach_to = match &ability.effect {
+        Effect::CopyTokenOf {
+            attach_to: Some(filter),
+            ..
+        } => super::token::resolve_attach_host(state, ability, filter),
+        _ => None,
+    };
 
     // CR 707.2 + CR 115.1d: Build one spec per copy source. All source values
     // were read in Step 1, before the first creation, so later SBAs (e.g.,
@@ -395,6 +423,7 @@ pub(crate) fn resolve_copy_token_specs(
             // bound so donor-referential exceptions halve donor values.
             donor: Some(source.incarnation),
             double_faced,
+            attach_to,
         });
     }
     Ok(specs)
@@ -493,6 +522,12 @@ pub(crate) enum CopySourceReferent {
     OwnSource,
     /// An object the effect's route identified at resolution.
     Object(ObjectId),
+    /// CR 303.4 + CR 301.5: the permanent the ability's source (an Aura or
+    /// Equipment) is attached to — "a copy of enchanted creature" / "of that
+    /// creature" after "enters attached to a creature". Read through the
+    /// captured source incarnation's host, with the host's last-known values
+    /// once it has left (CR 608.2h).
+    AttachmentHost,
 }
 
 fn copies_attachment_host(effect: &Effect) -> bool {
@@ -828,6 +863,15 @@ pub(crate) fn copy_source(
         CopySourceReferent::OwnSource => {
             CopySource::last_known(state, captured_own_source(ability)?)
         }
+        CopySourceReferent::AttachmentHost => {
+            match targeting::source_attachment_host_provenance(state, ability) {
+                HostProvenance::Live(host) => CopySource::live(state, host.object_id),
+                HostProvenance::Departed { host, record } => {
+                    CopySource::departed_attachment_host(state, host, record)
+                }
+                HostProvenance::Unknown => None,
+            }
+        }
     }
 }
 
@@ -957,6 +1001,18 @@ fn scratch_face_object() -> GameObject {
 /// this creature" as a token (`CopyTokenOf`) or as a permanent becoming a copy
 /// (`BecomeCopy`), and the keyword handlers that build such a copy (Myriad,
 /// CR 702.116a; Encore, CR 702.141a).
+/// CR 303.4 + CR 707.2: whether a copy effect's copy source is its source's
+/// attachment host ("becomes a copy of enchanted creature").
+pub(crate) fn copies_source_attachment_host(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::BecomeCopy {
+            target: TargetFilter::AttachedTo,
+            ..
+        }
+    )
+}
+
 pub(crate) fn copies_own_source(effect: &Effect) -> bool {
     matches!(
         effect,
@@ -1635,6 +1691,7 @@ fn apply_redirected_copy_batch(
                 entry_choices: Vec::new(),
                 resulting_next_object_id: state.next_object_id,
                 entry_zone: Some(zone),
+                zone_change_cause: crate::game::zones::current_zone_change_cause(state),
                 cause,
             };
             state
@@ -1763,6 +1820,7 @@ fn apply_copy_token_batch_on_board(
         controller,
         donor,
         double_faced,
+        attach_to,
     } = copy;
     let name = values.name.clone();
     // CR 508.4: a resume carries the earlier ids so they are republished, but a
@@ -1879,6 +1937,7 @@ fn apply_copy_token_batch_on_board(
                 controller,
                 donor,
                 double_faced: double_faced.clone(),
+                attach_to,
             });
             // CR 707.9b/9c: this seam only runs when every exception is
             // stampable onto copiable values before entry, so the body is
@@ -1915,7 +1974,7 @@ fn apply_copy_token_batch_on_board(
                     enters_attacking,
                     attack_destination: attack_destination.clone(),
                     blocking_attacker,
-                    attach_to: None,
+                    attach_to,
                     sacrifice_at: sacrifice_at.clone(),
                     remaining_count: final_count.saturating_sub(index + 1),
                     created_ids: created_ids.clone(),
@@ -2014,6 +2073,7 @@ fn apply_copy_token_batch_on_board(
             controller,
             donor,
             double_faced: double_faced.clone(),
+            attach_to,
         });
         // CR 707.9: unlike the liminal seam, this one applies its exceptions
         // AFTER the birth through `apply_token_modifications`, which is pausable,
@@ -2239,6 +2299,7 @@ fn apply_copy_token_batch_on_board(
             ),
             None => crate::game::zone_pipeline::EnteringAuraHosts::NotApplicable,
         };
+        let hosts = restrict_to_named_host(hosts, attach_to);
         if matches!(
             &hosts,
             crate::game::zone_pipeline::EnteringAuraHosts::Hosts { legal_targets, .. }
@@ -2286,6 +2347,7 @@ fn apply_copy_token_batch_on_board(
                 entry_choices,
                 resulting_next_object_id: state.next_object_id,
                 entry_zone: None,
+                zone_change_cause: crate::game::zones::current_zone_change_cause(state),
                 cause,
             };
             state
@@ -2296,9 +2358,11 @@ fn apply_copy_token_batch_on_board(
 
         match crate::game::zone_pipeline::apply_entering_aura_hosts(state, token_id, hosts, events)
         {
+            crate::game::zone_pipeline::EnteringAuraAttachment::NotApplicable => {
+                attach_entered_copy_to_named_host(state, token_id, attach_to, events);
+            }
             // `NoLegalHost` is unreachable here — the empty-host arm above `continue`d.
-            crate::game::zone_pipeline::EnteringAuraAttachment::NotApplicable
-            | crate::game::zone_pipeline::EnteringAuraAttachment::Attached
+            crate::game::zone_pipeline::EnteringAuraAttachment::Attached
             | crate::game::zone_pipeline::EnteringAuraAttachment::NoLegalHost => {}
             crate::game::zone_pipeline::EnteringAuraAttachment::NeedsChoice {
                 controller: chooser,
@@ -2468,6 +2532,36 @@ impl CopyBatchIdSink<'_> {
             CopyBatchIdSink::BatchLocal(ids) => (**ids).clone(),
             CopyBatchIdSink::ResumedBatch => state.last_created_token_ids.clone(),
         }
+    }
+}
+
+/// CR 303.4f: an Aura copy created "attached to that creature" has that one host;
+/// when it can't legally enchant it, there is no legal host (CR 303.4g).
+fn restrict_to_named_host(
+    mut hosts: crate::game::zone_pipeline::EnteringAuraHosts,
+    named: Option<AttachTarget>,
+) -> crate::game::zone_pipeline::EnteringAuraHosts {
+    if let (
+        crate::game::zone_pipeline::EnteringAuraHosts::Hosts { legal_targets, .. },
+        Some(named),
+    ) = (&mut hosts, named)
+    {
+        let named = super::attach::target_ref_from_attach_target(named);
+        legal_targets.retain(|target| *target == named);
+    }
+    hosts
+}
+
+/// CR 701.3a + CR 701.3b: an Equipment (or Fortification) copy created "attached
+/// to that creature" is attached as it is created; an illegal host does nothing.
+fn attach_entered_copy_to_named_host(
+    state: &mut GameState,
+    token_id: ObjectId,
+    named: Option<AttachTarget>,
+    events: &mut Vec<GameEvent>,
+) {
+    if let Some(AttachTarget::Object(host)) = named {
+        super::attach::attach_to_with_events(state, token_id, host, events);
     }
 }
 
@@ -2722,6 +2816,7 @@ pub(crate) fn continue_copy_token_after_entry_payment(
             ),
             None => crate::game::zone_pipeline::EnteringAuraHosts::NotApplicable,
         };
+        let hosts = restrict_to_named_host(hosts, tail.copy.attach_to);
         if matches!(
             &hosts,
             crate::game::zone_pipeline::EnteringAuraHosts::Hosts { legal_targets, .. }
@@ -2769,6 +2864,7 @@ pub(crate) fn continue_copy_token_after_entry_payment(
                     entry_choices: vec![ChosenAttribute::Number(answer)],
                     resulting_next_object_id: state.next_object_id,
                     entry_zone: None,
+                    zone_change_cause: crate::game::zones::current_zone_change_cause(state),
                     cause,
                 };
                 state
@@ -2783,8 +2879,10 @@ pub(crate) fn continue_copy_token_after_entry_payment(
             match crate::game::zone_pipeline::apply_entering_aura_hosts(
                 state, token_id, hosts, events,
             ) {
-                crate::game::zone_pipeline::EnteringAuraAttachment::NotApplicable
-                | crate::game::zone_pipeline::EnteringAuraAttachment::Attached
+                crate::game::zone_pipeline::EnteringAuraAttachment::NotApplicable => {
+                    attach_entered_copy_to_named_host(state, token_id, tail.copy.attach_to, events);
+                }
+                crate::game::zone_pipeline::EnteringAuraAttachment::Attached
                 | crate::game::zone_pipeline::EnteringAuraAttachment::NoLegalHost => {}
                 crate::game::zone_pipeline::EnteringAuraAttachment::NeedsChoice {
                     controller: chooser,
@@ -3509,9 +3607,10 @@ fn add_copy_subtype(
                 | GrantAbility { .. }
                 | GrantAllActivatedAbilitiesOf { .. }
                 | GrantAllTriggeredAbilitiesOf { .. }
+                | GrantKeywordsOfKind { .. }
                 | GrantTrigger { .. }
                 | GrantReplacement { .. }
-                | RemoveAllAbilities
+                | RemoveAllAbilities { .. }
                 | RemoveType { .. }
                 | AddSubtype { .. }
                 | RemoveSubtype { .. }
@@ -3528,6 +3627,7 @@ fn add_copy_subtype(
                 | AddAllBasicLandTypes
                 | AddAllLandTypes
                 | AddChosenSubtype { .. }
+                | AddSubtypesOf { .. }
                 | AddChosenColor { .. }
                 | RemoveChosenKeyword
                 | AddChosenKeyword
@@ -3537,7 +3637,7 @@ fn add_copy_subtype(
                 | GrantStaticAbility { .. }
                 | SwitchPowerToughness
                 | AssignDamageFromToughness
-                | AssignDamageAsThoughUnblocked
+                | AssignDamageAsThoughUnblocked { .. }
                 | AssignNoCombatDamage
                 | ChangeController
                 | ChangeControllerToDesignation { .. }
@@ -3791,6 +3891,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            attach_to: None,
         };
         let mut events = Vec::new();
         let status = apply_copy_token_after_replacement(
@@ -3909,6 +4010,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            attach_to: None,
         }
     }
 
@@ -4259,6 +4361,7 @@ mod tests {
                         subtype: "Zombie".to_string(),
                     },
                 ],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -4335,6 +4438,7 @@ mod tests {
                 additional_modifications: vec![ContinuousModification::SetCardTypes {
                     core_types: vec![CoreType::Enchantment],
                 }],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -4432,6 +4536,7 @@ mod tests {
                     additional_modifications: vec![ContinuousModification::RemoveType {
                         core_type: CoreType::Creature,
                     }],
+                    attach_to: None,
                 },
                 vec![],
                 source_id,
@@ -4578,6 +4683,7 @@ mod tests {
                         count: QuantityExpr::Fixed { value: 1 },
                         extra_keywords: vec![],
                         additional_modifications: vec![modification.clone()],
+                        attach_to: None,
                     },
                     vec![],
                     source_id,
@@ -4663,6 +4769,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -4744,6 +4851,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -4838,6 +4946,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -4960,6 +5069,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5095,6 +5205,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5153,6 +5264,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 3 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5205,6 +5317,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5272,6 +5385,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(target_id)],
             source_id,
@@ -5351,6 +5465,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(food)],
             source_id,
@@ -5401,6 +5516,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             // The chosen opponent target.
             vec![TargetRef::Player(PlayerId(1))],
@@ -5451,6 +5567,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5491,6 +5608,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5566,6 +5684,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 2 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5635,6 +5754,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5697,6 +5817,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5736,6 +5857,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -5791,6 +5913,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![Keyword::Haste],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -5859,6 +5982,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![Keyword::Haste],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(bear_a), TargetRef::Object(bear_b)],
             twinflame_src,
@@ -5921,6 +6045,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
         let ability = ResolvedAbility::new(effect, targets, vat, PlayerId(0));
         let (_, entry) = CopyEntryState::resolve(&state, &ability).unwrap();
@@ -5997,6 +6122,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -6069,6 +6195,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -6171,6 +6298,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -6258,6 +6386,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -6317,6 +6446,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -6397,6 +6527,7 @@ mod tests {
                 additional_modifications: vec![ContinuousModification::RemoveSupertype {
                     supertype: Supertype::Legendary,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6464,6 +6595,7 @@ mod tests {
                 additional_modifications: vec![ContinuousModification::AddSupertype {
                     supertype: Supertype::Legendary,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6528,6 +6660,7 @@ mod tests {
                 additional_modifications: vec![ContinuousModification::RemoveSupertype {
                     supertype: Supertype::Legendary,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6833,6 +6966,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     if_type: None,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6911,6 +7045,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     if_type: None,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             ObjectId(100),
@@ -7031,6 +7166,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     if_type: Some(CoreType::Creature),
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -7096,6 +7232,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -7172,6 +7309,7 @@ mod tests {
                     },
                     ContinuousModification::SetStartingLoyalty { value: 1 },
                 ],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -7293,6 +7431,7 @@ mod tests {
                 additional_modifications: vec![ContinuousModification::RemoveSupertype {
                     supertype: Supertype::Legendary,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(equipped_id)],
             helm_id,
@@ -7405,6 +7544,7 @@ mod tests {
                     ContinuousModification::SetPower { value: 1 },
                     ContinuousModification::SetToughness { value: 1 },
                 ],
+                attach_to: None,
             },
             vec![],
             parent_id,
@@ -7520,6 +7660,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             parent_id,
@@ -7616,6 +7757,7 @@ mod tests {
                         },
                     },
                 ],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -7933,6 +8075,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     extra_keywords: vec![],
                     additional_modifications: vec![],
+                    attach_to: None,
                 },
                 vec![],
                 source,
@@ -8472,6 +8615,7 @@ mod tests {
             source_id,
             controller: PlayerId(0),
             donor: None,
+            attach_to: None,
         };
         let mut events = Vec::new();
         let status = apply_copy_token_after_replacement_with_created_ids(

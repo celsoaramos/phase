@@ -9,9 +9,67 @@ use super::{
     mana_transform::*, restriction::*, same_is_true::*, type_change::*,
 };
 use crate::parser::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
-use crate::types::ability::Designation;
-use crate::types::statics::ProhibitionScope;
+use crate::types::ability::{CardPlayMode, Designation};
+use crate::types::statics::{ExtraVoteObligation, ProhibitionScope};
 use nom::combinator::peek;
+
+/// CR 604.1 + CR 607.2e: routing gate for "Note the [property] of each
+/// [object] as it's put into [zone]" — the line opens with no verb the static
+/// classifier keys on. Routes only; `parse_note_as_put_into` decides whether
+/// the whole line parses.
+pub(crate) fn is_note_as_put_into_static(lower: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>("note the "),
+        nom_quantity::parse_aggregate_property,
+        tag(" of each "),
+    )
+        .parse(lower)
+        .is_ok()
+}
+
+/// CR 604.1 + CR 607.2e + CR 108.2: "Note the [property] of each [object] as
+/// it's put into [zone]." (Bell Borca, Spectral Sergeant: "Note the mana value
+/// of each card as it's put into exile."). The noted objects ride `affected`;
+/// "card" names only objects represented by a card, so tokens are excluded.
+fn parse_note_as_put_into(lower: &str, text: &str) -> Option<StaticDefinition> {
+    let lower = lower.trim_end_matches('.');
+    let (rest, (_, property, _)) = (
+        tag::<_, _, OracleError<'_>>("note the "),
+        nom_quantity::parse_aggregate_property,
+        tag(" of each "),
+    )
+        .parse(lower)
+        .ok()?;
+    let (filter, rest) = parse_type_phrase_folding(rest);
+    let (rest, zone) = preceded(
+        alt((
+            tag::<_, _, OracleError<'_>>(" as it's put into "),
+            tag(" as it\u{2019}s put into "),
+            tag(" as it is put into "),
+        )),
+        nom_filter::parse_zone_word,
+    )
+    .parse(rest)
+    .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if typed
+        .type_filters
+        .iter()
+        .any(|type_filter| matches!(type_filter, TypeFilter::Card))
+    {
+        typed.properties.push(FilterProp::NonToken);
+    }
+    Some(
+        StaticDefinition::new(StaticMode::NoteAsPutInto { zone, property })
+            .affected(TargetFilter::Typed(typed))
+            .description(text.to_string()),
+    )
+}
 
 /// CR 201.5: Consume a self-reference subject — `~` (produced by
 /// `normalize_card_name_refs` for "text that refers to the object it's on by
@@ -62,6 +120,110 @@ fn try_parse_inverted_self_restriction(
     Some(def)
 }
 
+/// CR 702.138d: "[This permanent] escapes with [ability]" means "If this
+/// permanent escaped, it has [ability]." The quoted ability is granted to the
+/// permanent itself, gated on the persistent escape marker (CR 702.138b: the
+/// permanent escaped if the spell that became it was cast with escape), which
+/// is not turn-scoped.
+/// CR 205.3m + CR 111.1: "Creatures you control that are Zombies and/or tokens
+/// get +1/+1 and have flying" (On Wings of Gold) — a relative clause the
+/// type-phrase grammar reads whole (a disjunction lowers to `Or` legs over the
+/// base phrase; any leg satisfies the clause). It is taken only when the
+/// grammar consumed the clause up to the predicate verb, so a clause no grammar
+/// reads keeps its previous handling.
+fn relative_clause_subject(original: &str) -> Option<(TargetFilter, &str)> {
+    let (filter, rest) = parse_type_phrase_folding(original);
+    if matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let lower = rest.to_lowercase();
+    peek(alt((
+        tag::<_, _, OracleError<'_>>("get "),
+        tag("gets "),
+        tag("have "),
+        tag("has "),
+    )))
+    .parse(lower.as_str())
+    .ok()?;
+    Some((filter, rest))
+}
+
+/// CR 509.1b + CR 109.5: "your opponents can't block with creatures with even
+/// mana values" (Void Winnower) — a block restriction on the creatures the
+/// named players control that match the object phrase.
+fn parse_players_cant_block_with(
+    original: &str,
+    lower: &str,
+    text: &str,
+) -> Option<StaticDefinition> {
+    let (rest, controller) = terminated(
+        alt((
+            value(
+                ControllerRef::Opponent,
+                alt((
+                    tag::<_, _, OracleError<'_>>("your opponents"),
+                    tag("each opponent"),
+                )),
+            ),
+            value(ControllerRef::You, tag("you")),
+        )),
+        alt((tag(" can't block with "), tag(" cannot block with "))),
+    )
+    .parse(lower)
+    .ok()?;
+    let object = &original[original.len() - rest.len()..];
+    let (filter, remainder) = parse_type_phrase_folding(object);
+    if !matches!(remainder.trim(), "" | ".") || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    let filter = crate::parser::oracle_nom::condition::inject_controller(filter, controller);
+    Some(
+        StaticDefinition::new(StaticMode::CantBlock)
+            .affected(filter)
+            .description(text.to_string()),
+    )
+}
+
+fn parse_escapes_with_quoted_ability(text: &str, lower: &str) -> Option<StaticDefinition> {
+    let (rest, _) = (
+        parse_self_reference_subject,
+        tag::<_, _, OracleError<'_>>(" escapes with "),
+    )
+        .parse(lower)
+        .ok()?;
+    nom::combinator::all_consuming((
+        nom::sequence::delimited(
+            tag::<_, _, OracleError<'_>>("\""),
+            nom::bytes::complete::take_until("\""),
+            tag("\""),
+        ),
+        nom::combinator::opt(tag(".")),
+    ))
+    .parse(rest)
+    .ok()?;
+    let modifications =
+        super::keyword_grant::parse_quoted_ability_modifications(&text[text.len() - rest.len()..]);
+    if modifications.is_empty() {
+        return None;
+    }
+    Some(
+        StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(modifications)
+            .condition(StaticCondition::CastVariantPaid {
+                variant: crate::types::ability::CastVariantPaid::Escape,
+            })
+            .description(text.to_string()),
+    )
+}
+
+/// CR 702.12a: "<self-ref> is indestructible".
+fn parse_self_is_indestructible(input: &str) -> OracleResult<'_, ()> {
+    let (input, ()) = parse_self_reference_subject(input)?;
+    value((), tag(" is indestructible")).parse(input)
+}
+
 /// CR 613.1f + CR 611.3a: a self-referential keyword grant with a trailing
 /// "as long as" gate — `"<self-ref> has <keyword> as long as <condition>"`.
 /// Returns `(keyword_text, condition_text)`, both slices of `input`.
@@ -103,15 +265,28 @@ fn parse_self_keyword_as_long_as(input: &str) -> OracleResult<'_, (&str, &str)> 
 /// <zones>" — the typed sibling of the Grafdigger's Cage prohibition. The type
 /// phrase must be fully consumed and name a real type; the zone list comes from
 /// the shared zone-name reader.
+///
+/// CR 305.1 + CR 116.2a: "[subject] can't play <type> cards from <zones>"
+/// (Tomik, Distinguished Advokist: "Your opponents can't play land cards from
+/// graveyards") is the same prohibition on the `Play` action axis, which also
+/// covers playing a land.
 fn parse_cant_cast_typed_spells_from(tp: &TextPair<'_>, text: &str) -> Option<StaticDefinition> {
     let (who, predicate) = strip_casting_prohibition_subject(tp.lower)?;
-    let (_, (_, type_text, _)) = (
-        tag::<_, _, OracleError<'_>>("can't cast "),
-        take_until(" spells from "),
-        tag(" spells from "),
-    )
-        .parse(predicate)
-        .ok()?;
+    let (_, (play_mode, type_text)) = alt((
+        (
+            value(
+                CardPlayMode::Cast,
+                tag::<_, _, OracleError<'_>>("can't cast "),
+            ),
+            terminated(take_until(" spells from "), tag(" spells from ")),
+        ),
+        (
+            value(CardPlayMode::Play, tag("can't play ")),
+            terminated(take_until(" cards from "), tag(" cards from ")),
+        ),
+    ))
+    .parse(predicate)
+    .ok()?;
     let (filter, remainder) = parse_type_phrase_folding(type_text);
     let TargetFilter::Typed(mut typed) = filter else {
         return None;
@@ -125,7 +300,7 @@ fn parse_cant_cast_typed_spells_from(tp: &TextPair<'_>, text: &str) -> Option<St
     }
     typed.properties.push(FilterProp::InAnyZone { zones });
     Some(
-        StaticDefinition::new(StaticMode::CantCastFrom { who })
+        StaticDefinition::new(StaticMode::CantCastFrom { who, play_mode })
             .affected(TargetFilter::Typed(typed))
             .description(text.to_string()),
     )
@@ -293,6 +468,16 @@ fn parse_static_additional_land_drop_count(input: &str) -> OracleResult<'_, u8> 
 /// apostrophe and the singular form are admitted so the combinator covers
 /// reprints and the "during each player's untap step" wording without a flat
 /// alt of full sentences.
+/// The controller-scoped sibling of [`parse_during_their_untap_step_suffix`]:
+/// " during your untap step".
+fn parse_during_your_untap_step_suffix(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        all_consuming((space1, tag("during your untap step"), opt(tag(".")), space0)),
+    )
+    .parse(input)
+}
+
 fn parse_during_their_untap_step_suffix(input: &str) -> OracleResult<'_, ()> {
     value(
         (),
@@ -368,20 +553,56 @@ fn parse_max_untap_per_type_static(tp: &TextPair<'_>, text: &str) -> Option<Stat
         return Some(def);
     }
 
-    let rest = nom_tag_tp(tp, "players can't untap more than ")?;
+    // Fork (MagicFinder) — CR 502.3 + CR 102.3: "Your opponents can't untap
+    // more than N <type> during their untap steps" (Dovin Baan's emblem). The
+    // untap step belongs to the active player, so the opponent-only scope is
+    // the cap gated to an opponent's turn.
+    // CR 502.3 + CR 102.1: "You can't untap more than N <type> during your untap
+    // step" (Mungha Wurm) is the same cap gated to its controller's own turn.
+    let (rest, untapper) =
+        if let Some(rest) = nom_tag_tp(tp, "your opponents can't untap more than ") {
+            (rest, UntapCapScope::Opponents)
+        } else if let Some(rest) = nom_tag_tp(tp, "you can't untap more than ") {
+            (rest, UntapCapScope::You)
+        } else {
+            (
+                nom_tag_tp(tp, "players can't untap more than ")?,
+                UntapCapScope::Players,
+            )
+        };
     let (after_count, count) = nom_primitives::parse_number(rest.lower).ok()?;
     let (filter, remainder) = parse_type_phrase_folding(after_count.trim_start());
-    parse_during_their_untap_step_suffix(remainder).ok()?;
+    match untapper {
+        UntapCapScope::You => parse_during_your_untap_step_suffix(remainder).ok()?,
+        UntapCapScope::Opponents | UntapCapScope::Players => {
+            parse_during_their_untap_step_suffix(remainder).ok()?
+        }
+    };
     // Require a real permanent-type filter (parse_type_phrase_folding returns a typed
     // filter for "creature"/"artifact"/"permanent"/"nonbasic land"); a bare
     // unrecognized subject would over-broaden the cap.
     if !matches!(&filter, TargetFilter::Typed(_)) {
         return None;
     }
-    Some(
-        StaticDefinition::new(StaticMode::MaxUntapPerType { filter, max: count })
-            .description(text.to_string()),
-    )
+    let mut def = StaticDefinition::new(StaticMode::MaxUntapPerType { filter, max: count })
+        .description(text.to_string());
+    def.condition = match untapper {
+        UntapCapScope::Players => None,
+        UntapCapScope::Opponents => Some(StaticCondition::DuringOpponentsTurn),
+        UntapCapScope::You => Some(StaticCondition::DuringYourTurn),
+    };
+    Some(def)
+}
+
+/// Whose untap step a `MaxUntapPerType` cap restricts: every player's
+/// ("players can't untap"), only the opponents' ("your opponents can't untap"),
+/// or only its controller's ("you can't untap"). The untap step belongs to the
+/// active player (CR 502.3), so the scope is a turn gate.
+#[derive(Clone, Copy)]
+enum UntapCapScope {
+    Players,
+    Opponents,
+    You,
 }
 
 /// CR 102.2 + CR 102.3: the step owner of a Seedborn-class grant — "each other
@@ -610,29 +831,37 @@ fn parse_skip_step_static(tp: &TextPair<'_>, text: &str) -> Option<StaticDefinit
     // replace a named step with nothing. Keep the subject axis explicit so
     // controller-scoped "your" and all-player "players/their" text share the
     // same StaticMode without over-broadening either one.
-    let (_, (affected, step)) = all_consuming(terminated(
-        alt((
-            map(
-                preceded(
-                    tag::<_, _, OracleError<'_>>("skip your "),
-                    parse_step_name_nom,
+    //
+    // A trailing " if <condition>" gate (Gibbering Descent's hellbent "Skip
+    // your upkeep step if you have no cards in hand") is read by the single
+    // condition authority, as the leading "As long as <condition>, …" form
+    // is: the skip applies only while the condition holds.
+    let (_, ((affected, step), condition)) = all_consuming(terminated(
+        nom::sequence::pair(
+            alt((
+                map(
+                    preceded(
+                        tag::<_, _, OracleError<'_>>("skip your "),
+                        parse_step_name_nom,
+                    ),
+                    |step| (TargetFilter::Controller, step),
                 ),
-                |step| (TargetFilter::Controller, step),
-            ),
-            map(parse_all_player_skip_step, |step| {
-                (TargetFilter::Player, step)
-            }),
-        )),
+                map(parse_all_player_skip_step, |step| {
+                    (TargetFilter::Player, step)
+                }),
+            )),
+            opt(preceded(tag(" if "), nom_condition::parse_inner_condition)),
+        ),
         opt(tag(".")),
     ))
     .parse(tp.lower)
     .ok()?;
 
-    Some(
-        StaticDefinition::new(StaticMode::SkipStep { step })
-            .affected(affected)
-            .description(text.to_string()),
-    )
+    let mut def = StaticDefinition::new(StaticMode::SkipStep { step })
+        .affected(affected)
+        .description(text.to_string());
+    def.condition = condition;
+    Some(def)
 }
 
 #[derive(Clone, Copy)]
@@ -705,6 +934,29 @@ fn parse_reveal_hand_static(tp: &TextPair<'_>, text: &str) -> Option<StaticDefin
 
     Some(
         StaticDefinition::new(StaticMode::RevealHand { who })
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string()),
+    )
+}
+
+/// CR 701.25b: "You may look at an additional <N> card(s) each time you
+/// surveil" (Enhanced Surveillance) — the surveil look count grows by N.
+fn parse_surveil_look_additional_static(tp: &TextPair<'_>, text: &str) -> Option<StaticDefinition> {
+    let (_, count) = all_consuming(terminated(
+        nom::sequence::delimited(
+            (opt(tag("you may ")), tag("look at an additional ")),
+            nom_primitives::parse_number,
+            (
+                alt((tag(" cards"), tag(" card"))),
+                tag(" each time you surveil"),
+            ),
+        ),
+        (opt(tag(".")), space0),
+    ))
+    .parse(tp.lower)
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::SurveilLookAdditional { count })
             .affected(TargetFilter::SelfRef)
             .description(text.to_string()),
     )
@@ -864,6 +1116,67 @@ pub(crate) fn parse_damage_not_removed_during_cleanup(
     )
 }
 
+/// CR 615.12 + CR 604.1: the bare, unscoped "Damage can't be prevented." printed
+/// on a permanent (Leyline of Punishment, Everlasting Torment) — a static that
+/// makes every source's damage unpreventable while the permanent is on the
+/// battlefield. A stated duration ("... this turn", Skullcrack) or any other
+/// tail is a resolving spell's one-shot restriction and declines here.
+pub(crate) fn parse_global_damage_cant_be_prevented(
+    tp: &TextPair,
+    text: &str,
+) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("damage can't be prevented"),
+        opt(tag(".")),
+    ))
+    .parse(tp.lower.trim_end())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::DamageCantBePrevented)
+            .affected(TargetFilter::Any)
+            .description(text.to_string()),
+    )
+}
+
+/// CR 120.3 + CR 702.80a + CR 702.90b + CR 702.90c: "All damage is dealt
+/// [to you] as though its source had <wither|infect>." (Everlasting Torment;
+/// Phyrexian Unlife's gated body). `affected` names the damage RECIPIENT: every
+/// recipient for the bare form, the controller for "to you". Only the
+/// damage-result keywords the damage pipeline consults are accepted, so any
+/// other keyword stays an honest gap.
+pub(crate) fn parse_damage_dealt_as_though_source_had(
+    tp: &TextPair,
+    text: &str,
+) -> Option<StaticDefinition> {
+    use crate::types::keywords::KeywordKind;
+    let (_, (recipient, keyword)) = all_consuming(terminated(
+        preceded(
+            tag::<_, _, OracleError<'_>>("all damage is dealt"),
+            (
+                alt((
+                    value(TargetFilter::Controller, tag(" to you")),
+                    value(TargetFilter::Any, tag("")),
+                )),
+                preceded(
+                    tag(" as though its source had "),
+                    alt((
+                        value(KeywordKind::Wither, tag("wither")),
+                        value(KeywordKind::Infect, tag("infect")),
+                    )),
+                ),
+            ),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(tp.lower.trim_end())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::DamageDealtAsThoughSourceHad { keyword })
+            .affected(recipient)
+            .description(text.to_string()),
+    )
+}
+
 /// CR 120.6 + CR 704.5g: "Lethal damage dealt to <subject> is determined by their power rather
 /// than their toughness." (Zilortha, Strength Incarnate). Exact grammar on purpose: only the
 /// power-for-toughness substitution is modelled, so any other shape keeps its honest
@@ -883,6 +1196,31 @@ fn parse_lethal_damage_determined_by_power(input: &str) -> OracleResult<'_, Targ
 
 pub(crate) fn is_lethal_damage_determined_by_power_static(lower: &str) -> bool {
     parse_lethal_damage_determined_by_power(lower).is_ok()
+}
+
+/// CR 700.5 + CR 700.5a: "Your devotion to each color and each combination of
+/// colors is increased by <N>." (Altar of the Pantheon). The subject, the
+/// color scope and the amount are separate axes of the grammar.
+fn parse_devotion_increase(input: &str) -> OracleResult<'_, u32> {
+    let (input, _) = tag("your devotion to ").parse(input)?;
+    let (input, _) = tag("each color and each combination of colors").parse(input)?;
+    let (input, _) = tag(" is increased by ").parse(input)?;
+    let (input, amount) = nom_primitives::parse_number(input)?;
+    let (input, _) = opt(tag(".")).parse(input)?;
+    eof(input)?;
+    Ok((input, amount))
+}
+
+/// CR 700.5a: a devotion modifier is read whenever the controller's devotion
+/// is totalled, so it is a player-scoped static on the controller.
+fn try_parse_devotion_increase_static(text: &str, lower: &str) -> Option<StaticDefinition> {
+    nom_on_lower(text, lower, parse_devotion_increase).map(|(amount, _)| {
+        StaticDefinition::new(StaticMode::IncreaseDevotion { amount })
+            .affected(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::You),
+            ))
+            .description(text.to_string())
+    })
 }
 
 pub(crate) fn try_parse_lethal_damage_determined_by_power_static(
@@ -1085,6 +1423,7 @@ fn cant_be_targeted_subject(tp: &TextPair<'_>) -> Option<TargetFilter> {
     })?;
     let subject = tp.original.get(..before.len())?.trim();
     super::shared::parse_rule_static_subject_filter(subject)
+        .or_else(|| super::evasion::parse_two_object_subjects(subject))
 }
 
 /// Inert, coverage-visible gap for a targeting prohibition the engine cannot
@@ -1122,6 +1461,24 @@ pub(crate) fn parse_static_line_inner(
     let lower = text.to_lowercase();
     let tp = TextPair::new(&text, &lower);
 
+    // CR 508.1c + CR 509.1b: "~ can't attack unless <companions> also attack"
+    // (Okk, Orcish Conscripts, Scarred Puma). Runs first: the rule-static grammar
+    // and the generic "can't attack" / "can't block" arms would read the
+    // companion clause as an unrecognized condition on a blanket prohibition.
+    if let Some((action, min_others, filter)) = parse_companion_combat_restriction(tp.lower) {
+        return Some(
+            StaticDefinition::new(StaticMode::CombatAlone {
+                action,
+                requirement: CombatAloneRequirement::NeedsCompanions { min_others, filter },
+            })
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string()),
+        );
+    }
+
+    if let Some(def) = super::same_is_true::parse_owned_off_battlefield_type_static(&text, &lower) {
+        return Some(def);
+    }
     if let Some(def) = parse_same_is_true_type_static(&text, &lower) {
         return Some(def);
     }
@@ -1156,9 +1513,26 @@ pub(crate) fn parse_static_line_inner(
     if let Some(def) = parse_damage_not_removed_during_cleanup(&tp, &text) {
         return Some(def);
     }
+    // CR 615.12: "Damage can't be prevented." printed on a permanent.
+    if let Some(def) = parse_global_damage_cant_be_prevented(&tp, &text) {
+        return Some(def);
+    }
+    // CR 120.3 + CR 702.80a + CR 702.90b: "All damage is dealt ... as though its
+    // source had wither/infect."
+    if let Some(def) = parse_damage_dealt_as_though_source_had(&tp, &text) {
+        return Some(def);
+    }
     // CR 120.6 + CR 704.5g: "Lethal damage dealt to [subject] is determined by their power
     // rather than their toughness." (Zilortha, Strength Incarnate).
     if let Some(def) = try_parse_lethal_damage_determined_by_power_static(&text, &lower) {
+        return Some(def);
+    }
+    // CR 700.5a: "Your devotion to each color … is increased by N."
+    if let Some(def) = try_parse_devotion_increase_static(&text, &lower) {
+        return Some(def);
+    }
+    // CR 702.138d: "[This permanent] escapes with \"[ability]\"".
+    if let Some(def) = parse_escapes_with_quoted_ability(&text, &lower) {
         return Some(def);
     }
     // CR 101.2 + CR 109.5: "Each opponent who [did X] this turn can't [Y]" —
@@ -1197,6 +1571,16 @@ pub(crate) fn parse_static_line_inner(
         if let Some(def) = try_parse_impose_additional_cost(&text, &lower) {
             return Some(def);
         }
+    }
+
+    // CR 903.8: a commander replacing its own commander tax with life.
+    if let Some(def) = try_parse_commander_tax_life_replacement(&text, &lower) {
+        return Some(def);
+    }
+
+    // CR 601.2b + CR 614.1c: an elective additional cost granted to spells.
+    if let Some(def) = try_parse_granted_spell_additional_cost(&text, &lower) {
+        return Some(def);
     }
 
     if let Some(mode) = parse_max_combat_creatures_static(&lower) {
@@ -1244,6 +1628,12 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // CR 606.4 + CR 606.5: "<subject>' loyalty abilities you activate cost an
+    // additional [+N] to activate" (Carth the Lion).
+    if let Some(def) = parse_loyalty_cost_modifier_static(&tp, &text) {
+        return Some(def);
+    }
+
     // CR 510.1c: Attached-object conditional variants must precede the generic
     // inverted "As long as ..." rewrite so the condition binds to the
     // enchanted/equipped creature rather than becoming an unrecognized SelfRef
@@ -1267,7 +1657,12 @@ pub(crate) fn parse_static_line_inner(
     // CR 509.1b + CR 609.4 + CR 702.28b: "<subject> can block creatures with shadow
     // as though they didn't have shadow" / "... as though it had shadow" — per-source
     // permission to block shadow attackers (Heartwood Dryad, Wall of Diffusion).
-    if let Some(def) = parse_block_shadow_as_though(&tp, &text) {
+    // CR 702.9b + CR 702.17b: the flying sibling "<subject> can block <attackers>
+    // as though it had reach" (Dragon Hunter) shares the arm.
+    if let Some(def) = parse_block_shadow_as_though(&tp, &text)
+        .or_else(|| parse_block_as_though_reach(&tp, &text))
+        .or_else(|| parse_block_as_though_untapped(&tp, &text))
+    {
         return Some(def);
     }
 
@@ -1357,6 +1752,45 @@ pub(crate) fn parse_static_line_inner(
                     attach_leading_condition(&mut def, condition);
                     def.description = Some(text.to_string());
                     return Some(def);
+                }
+            }
+            // CR 611.3a + CR 601.2a: "As long as <condition>, you may cast this
+            // card from your graveyard[ by paying …]. If you cast this card this
+            // way and it would be put into your graveyard, exile it instead."
+            // (Glimpse the Cosmos). The canonical rewrite would put the gate
+            // after the linked destination sentence, where the permission
+            // grammar doesn't read it: parse the isolated effect clause and
+            // attach the gate, only when it is typed.
+            {
+                let effect_lower = split.effect_text.to_lowercase();
+                if let Some(mut def) =
+                    try_parse_graveyard_cast_permission(&split.effect_text, &effect_lower)
+                {
+                    if let Some(condition) = parse_static_condition(&split.condition_text) {
+                        attach_leading_condition(&mut def, condition);
+                        def.description = Some(text.to_string());
+                        return Some(def);
+                    }
+                }
+            }
+            // CR 611.3a + CR 120.3 + CR 615.12: "As long as <condition>, all
+            // damage is dealt to you as though its source had infect." (Phyrexian
+            // Unlife). The damage rule-modification statics are end-anchored, so
+            // the canonical rewrite's trailing gate defeats them: parse the
+            // isolated effect clause and attach the gate, only when it is typed.
+            {
+                let effect_lower = split.effect_text.to_lowercase();
+                let tp_effect = TextPair::new(&split.effect_text, &effect_lower);
+                if let Some(mut def) =
+                    parse_damage_dealt_as_though_source_had(&tp_effect, &split.effect_text).or_else(
+                        || parse_global_damage_cant_be_prevented(&tp_effect, &split.effect_text),
+                    )
+                {
+                    if let Some(condition) = parse_static_condition(&split.condition_text) {
+                        attach_leading_condition(&mut def, condition);
+                        def.description = Some(text.to_string());
+                        return Some(def);
+                    }
                 }
             }
             if let Some(mut def) = parse_static_line_inner(&split.canonical, InvertedAsLongAs::Skip)
@@ -1469,18 +1903,30 @@ pub(crate) fn parse_static_line_inner(
         // The optional comma after "while voting" is a single `opt` axis rather
         // than two flat full-sentence permutations (CLAUDE.md: compose
         // combinators, don't enumerate permutations).
-        let res: nom::IResult<&str, (), OracleError<'_>> = nom::combinator::value(
-            (),
-            (
-                nom::bytes::complete::tag("while voting"),
-                nom::combinator::opt(nom::bytes::complete::tag(",")),
-                nom::bytes::complete::tag(" you may vote an additional time"),
-            ),
-        )
-        .parse(lower_trim);
-        if res.is_ok() {
+        let res: nom::IResult<&str, ExtraVoteObligation, OracleError<'_>> =
+            nom::sequence::preceded(
+                (
+                    nom::bytes::complete::tag("while voting"),
+                    nom::combinator::opt(nom::bytes::complete::tag(",")),
+                ),
+                // CR 701.38d: "you may vote an additional time" lets the voter
+                // decline the additional vote; "you get an additional vote"
+                // (Brago's Representative) always casts it.
+                nom::branch::alt((
+                    nom::combinator::value(
+                        ExtraVoteObligation::May,
+                        nom::bytes::complete::tag(" you may vote an additional time"),
+                    ),
+                    nom::combinator::value(
+                        ExtraVoteObligation::Must,
+                        nom::bytes::complete::tag(" you get an additional vote"),
+                    ),
+                )),
+            )
+            .parse(lower_trim);
+        if let Ok((_, obligation)) = res {
             return Some(
-                StaticDefinition::new(StaticMode::GrantsExtraVote)
+                StaticDefinition::new(StaticMode::GrantsExtraVote { obligation })
                     .affected(TargetFilter::Player)
                     .description(text.to_string()),
             );
@@ -1608,6 +2054,9 @@ pub(crate) fn parse_static_line_inner(
     // "you may cast Dragon spells without paying their mana costs" relies on
     // CR 601.2's implicit hand zone.
     if let Some(result) = try_parse_cast_free_permission(&text, &lower) {
+        return Some(result);
+    }
+    if let Some(result) = super::restriction::try_parse_first_spell_free_permission(&text, &lower) {
         return Some(result);
     }
 
@@ -1738,6 +2187,12 @@ pub(crate) fn parse_static_line_inner(
     // --- "Your opponents/Players play with their hands revealed" ---
     // CR 400.2 + CR 701.20a: continuous effect making hand cards public.
     if let Some(def) = parse_reveal_hand_static(&tp, &text) {
+        return Some(def);
+    }
+
+    // --- "You may look at an additional N cards each time you surveil" ---
+    // CR 701.25b. Runtime integration lives in `effects::surveil::resolve`.
+    if let Some(def) = parse_surveil_look_additional_static(&tp, &text) {
         return Some(def);
     }
 
@@ -1997,6 +2452,18 @@ pub(crate) fn parse_static_line_inner(
     // `typed_filter_for_subtype` + `parse_subtype` (plural normalization) for the filter
     // construction and `TargetFilter::Or` for the union case.
     if let Some(rest) = nom_tag_tp(&tp, "each creature you control that's a ") {
+        // A leg the capitalized-subtype list cannot read ("that's a Zombie or a
+        // token") is read with the whole clause by the type-phrase grammar
+        // first, so the list does not stop at it and drop it.
+        if let Some((filter, predicate)) = nom_tag_tp(&tp, "each ")
+            .and_then(|after_each| relative_clause_subject(after_each.original))
+        {
+            if let Some(def) =
+                parse_continuous_gets_has(predicate, filter, &text, PrintedSubject::Other)
+            {
+                return Some(def);
+            }
+        }
         if let Some((filter, predicate)) = try_parse_thats_a_subtype_list(rest.original) {
             if let Some(def) =
                 parse_continuous_gets_has(predicate, filter, &text, PrintedSubject::Other)
@@ -2246,6 +2713,8 @@ pub(crate) fn parse_static_line_inner(
                     ),
                     color_rest_original.trim_start(),
                 )
+            } else if let Some(found) = relative_clause_subject(tp.original) {
+                found
             } else {
                 (
                     TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
@@ -2430,6 +2899,9 @@ pub(crate) fn parse_static_line_inner(
     // `parse_continuous_gets_has` path via `parse_continuous_modifications`;
     // this is the residual dispatcher that catches the shapes those code
     // paths don't strip — primarily self-references.
+    if let Some(def) = super::type_change::parse_every_nonbasic_land_type_grant(&tp, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_all_creature_types_grant(&tp, &text) {
         return Some(def);
     }
@@ -2573,6 +3045,22 @@ pub(crate) fn parse_static_line_inner(
 
     if let Some(def) = parse_contextual_continuous_subject_static(&tp, &text) {
         return Some(def);
+    }
+
+    // CR 702.12a + CR 702.12b: the pre-keyword adjective form "<self-ref> is
+    // indestructible" (Fruitcake Elemental) states the indestructible static
+    // ability of the object itself.
+    if let Ok((rest, ())) = parse_self_is_indestructible(tp.lower) {
+        if rest.trim_end_matches('.').trim().is_empty() {
+            return Some(
+                StaticDefinition::continuous()
+                    .affected(TargetFilter::SelfRef)
+                    .modifications(vec![ContinuousModification::AddKeyword {
+                        keyword: Keyword::Indestructible,
+                    }])
+                    .description(text.to_string()),
+            );
+        }
     }
 
     // --- "<self-ref> has [keyword] as long as ..." (must be before generic self-ref "has") ---
@@ -2723,6 +3211,19 @@ pub(crate) fn parse_static_line_inner(
         Some((before, after)) => (before, Some(after)),
         None => (tp, None),
     };
+    // CR 611.3a: "~ isn't a <type> unless <condition>" (Arvinox, the Mind
+    // Flail) removes the type exactly while <condition> is false. The shared
+    // unless-condition authority supplies the negated gate.
+    let (effect_slice_tp, unless_condition) = match trailing_condition_tp {
+        Some(_) => (effect_slice_tp, None),
+        None => match effect_slice_tp.split_around(" unless ") {
+            Some((before, _)) => (
+                before,
+                parse_unless_static_condition(&effect_slice_tp, Some(&TargetFilter::SelfRef)),
+            ),
+            None => (effect_slice_tp, None),
+        },
+    };
     if let Ok((_, (_, type_rest))) =
         nom_primitives::split_once_on(effect_slice_tp.lower, "isn't a ")
     {
@@ -2760,6 +3261,8 @@ pub(crate) fn parse_static_line_inner(
                 let condition = parse_static_condition(cond_text).unwrap_or_else(|| {
                     unparsed_gate_condition(cond_text, ConditionGatePolarity::Positive)
                 });
+                def = def.condition(condition);
+            } else if let Some(condition) = unless_condition {
                 def = def.condition(condition);
             }
             return Some(def);
@@ -3009,22 +3512,41 @@ pub(crate) fn parse_static_line_inner(
     if let Some((_, restriction, rest)) =
         nom_primitives::scan_preceded(tp.lower, parse_alone_combat_restriction)
     {
-        if rest.trim().is_empty() {
+        // CR 506.5 + CR 611.3a: a trailing "unless <condition>" (Pipsqueak,
+        // Rebel Strongarm: "can't attack alone unless he has a +1/+1 counter on
+        // him") lifts the restriction while the condition holds. The compound
+        // "attack or block alone" has no gated printing; it keeps the bare form.
+        let unless_gate = !matches!(restriction, AloneCombatRestriction::AttackOrBlock)
+            && tag::<_, _, OracleError<'_>>(" unless ").parse(rest).is_ok();
+        if rest.trim().is_empty() || unless_gate {
             let action = match restriction {
                 AloneCombatRestriction::Attack | AloneCombatRestriction::AttackOrBlock => {
                     CombatAloneAction::Attack
                 }
                 AloneCombatRestriction::Block => CombatAloneAction::Block,
             };
-            return Some(
-                StaticDefinition::new(StaticMode::CombatAlone {
-                    action,
-                    requirement: CombatAloneRequirement::NeedsCompanion,
-                })
-                .affected(TargetFilter::SelfRef)
-                .description(text.to_string()),
-            );
+            let mut def = StaticDefinition::new(StaticMode::CombatAlone {
+                action,
+                requirement: CombatAloneRequirement::NeedsCompanion,
+            })
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string());
+            if unless_gate {
+                if let Some(condition) =
+                    parse_unless_static_condition(&tp, Some(&TargetFilter::SelfRef))
+                {
+                    attach_gated_condition(&mut def, condition, rest.trim());
+                }
+            }
+            return Some(def);
         }
+    }
+
+    // CR 509.1b: "<players> can't block with <creatures>" (Void Winnower) —
+    // the restriction falls on the matching creatures those players control,
+    // not on this permanent.
+    if let Some(def) = parse_players_cant_block_with(tp.original, tp.lower, &text) {
+        return Some(def);
     }
 
     // --- "~ can't block" ---
@@ -3142,6 +3664,13 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // --- "<subject> can't activate abilities that aren't mana abilities[ or loyalty abilities]" ---
+    // CR 602.5 + CR 605.1a + CR 606.2: Overwhelming Splendor — every non-mana
+    // activation, optionally sparing loyalty abilities, is prohibited for the subject.
+    if let Some(def) = parse_subject_cant_activate_nonmana(&tp, &text) {
+        return Some(def);
+    }
+
     // --- "~ can be attached only to {filter}" ---
     // CR 301.5 + CR 303.4 + CR 701.3a: Positive attachment restriction on an
     // Aura/Equipment — the source can only attach to a host matching the parsed
@@ -3216,7 +3745,12 @@ pub(crate) fn parse_static_line_inner(
         })
         .affected(TargetFilter::SelfRef)
         .description(text.to_string());
-        if let Some(condition) = parse_unless_static_condition(&tp, def.affected.as_ref()) {
+        // CR 605.1a: "unless they're mana abilities" is the exemption read
+        // above, not a gate on the prohibition.
+        let unless_is_exemption = exemption != ActivationExemption::None;
+        if let Some(condition) = parse_unless_static_condition(&tp, def.affected.as_ref())
+            .filter(|_| !unless_is_exemption)
+        {
             // CR 602.5 + CR 118.12a: the prohibition is enforced when a player
             // "can't begin to activate an ability that's prohibited from being
             // activated" — a legality check at activation, which runs no
@@ -3224,6 +3758,10 @@ pub(crate) fn parse_static_line_inner(
             // deferred rather than accepted (see `attach_gated_condition`).
             attach_gated_condition(&mut def, condition, tp.original);
         }
+        return Some(def);
+    }
+
+    if let Some(def) = parse_cant_choose_as_cast_target(tp.lower, &text) {
         return Some(def);
     }
 
@@ -3276,22 +3814,48 @@ pub(crate) fn parse_static_line_inner(
     // --- "<subject> can't be the target" or "<subject> can't be targeted" ---
     // CR 109.2a + CR 115.1: the prohibition binds the subject it names, not the
     // source: `affected` is the parsed subject (`~` / "this creature" -> SelfRef,
-    // "creatures you control" -> its typed filter). A subject no existing
-    // building block types (Tomik's two-zone "lands on the battlefield and land
-    // cards in graveyards") makes the line an explicit, inert coverage gap rather
-    // than a prohibition stamped on the source.
+    // "creatures you control" -> its typed filter, Tomik's two-zone "lands on the
+    // battlefield and land cards in graveyards" -> an `Or` of both sets). A
+    // subject no existing building block types makes the line an explicit, inert
+    // coverage gap rather than a prohibition stamped on the source.
     if nom_primitives::scan_contains(tp.lower, "be the target")
         || nom_primitives::scan_contains(tp.lower, "be targeted")
     {
         let subject = cant_be_targeted_subject(&tp);
+        // CR 611.3a: a trailing "unless <condition>" / "as long as <condition>"
+        // rider (Lurker: "can't be the target of spells unless it attacked or
+        // blocked this turn") gates the prohibition; the prohibition itself is
+        // classified on the rider-free body, and the rider is attached through the
+        // single trailing-gate authority below.
+        let body_lower = tp
+            .split_around_outside_quotes(" unless ")
+            .map(|(body, _)| body.lower)
+            .or_else(|| {
+                super::shared::split_trailing_gate_condition_with_body(&tp)
+                    .map(|(body, _)| &tp.lower[..body.len()])
+            });
+        let classified_lower = body_lower.unwrap_or(tp.lower);
+        let gate = |def: StaticDefinition| -> StaticDefinition {
+            let mut def = def;
+            if body_lower.is_some() {
+                if let Some(condition) =
+                    super::static_helpers::parse_trailing_gate_condition(&tp, def.affected.as_ref())
+                {
+                    attach_gated_condition(&mut def, condition, tp.original);
+                }
+            }
+            def
+        };
         // CR 115.1: a source-kind / source-quality qualifier ("of spells", "of black
         // or red spells your opponents control") is not expressible by
         // `CantBeTargeted { who }`; fail closed rather than emit a blanket mode.
-        if crate::parser::oracle_keyword::is_source_qualified_cant_be_targeted(tp.lower) {
+        if crate::parser::oracle_keyword::is_source_qualified_cant_be_targeted(classified_lower) {
             return Some(cant_be_targeted_gap(subject, &text));
         }
         // CR 702.18a / CR 702.11b / CR 109.5: Descriptive targeting prohibition.
-        if let Some(scope) = crate::parser::oracle_keyword::classify_cant_be_targeted(tp.lower) {
+        if let Some(scope) =
+            crate::parser::oracle_keyword::classify_cant_be_targeted(classified_lower)
+        {
             let Some(affected) = subject else {
                 return Some(cant_be_targeted_gap(None, &text));
             };
@@ -3300,11 +3864,11 @@ pub(crate) fn parse_static_line_inner(
             if let crate::parser::oracle_keyword::CantBeTargetedScope::Restricted(restriction) =
                 scope
             {
-                return Some(
+                return Some(gate(
                     StaticDefinition::new(StaticMode::CantBeTargetedBy { restriction })
                         .affected(affected)
                         .description(text.to_string()),
-                );
+                ));
             }
             let who = match scope {
                 crate::parser::oracle_keyword::CantBeTargetedScope::OpponentsOnly => {
@@ -3318,11 +3882,11 @@ pub(crate) fn parse_static_line_inner(
                     unreachable!("color-qualified targeting restriction is handled above")
                 }
             };
-            return Some(
+            return Some(gate(
                 StaticDefinition::new(StaticMode::CantBeTargeted { who })
                     .affected(affected)
                     .description(text.to_string()),
-            );
+            ));
         }
     }
 
@@ -3533,9 +4097,12 @@ pub(crate) fn parse_static_line_inner(
                 ..TypedFilter::default()
             });
             return Some(
-                StaticDefinition::new(StaticMode::CantCastFrom { who })
-                    .affected(affected)
-                    .description(text.to_string()),
+                StaticDefinition::new(StaticMode::CantCastFrom {
+                    who,
+                    play_mode: CardPlayMode::Cast,
+                })
+                .affected(affected)
+                .description(text.to_string()),
             );
         }
     }
@@ -3583,6 +4150,12 @@ pub(crate) fn parse_static_line_inner(
         if let Some(cond) = condition {
             def.condition = Some(cond);
         }
+        return Some(def);
+    }
+
+    // CR 604.1 + CR 607.2e: "Note the [property] of each [card] as it's put
+    // into [zone]." (Bell Borca, Spectral Sergeant).
+    if let Some(def) = parse_note_as_put_into(tp.lower, &text) {
         return Some(def);
     }
 
@@ -3881,21 +4454,43 @@ pub(crate) fn parse_static_line_inner(
     // granted ability "This Equipment's equip abilities cost {2} less to activate"
     // (keyword = "equip", subject = SelfRef). Distinct from the "<keyword>
     // abilities of [subject]" form above by its possessive ("'s") grammar.
-    if let Some(((subject, keyword, amount, mode), _)) = nom_on_lower(tp.original, tp.lower, |i| {
-        let (i, subject) = take_until("'s ").parse(i)?;
-        let (i, _) = tag("'s ").parse(i)?;
-        let (i, keyword) = parse_taggable_ability_keyword(i)?;
-        let (i, _) = tag(" abilities cost ").parse(i)?;
-        let (i, amount) =
-            nom::sequence::delimited(tag("{"), nom_primitives::parse_number, tag("}")).parse(i)?;
-        let (i, _) = tag(" ").parse(i)?;
-        let (i, mode) = alt((
-            value(CostModifyMode::Reduce, tag("less to activate")),
-            value(CostModifyMode::Raise, tag("more to activate")),
-        ))
-        .parse(i)?;
-        Ok((i, (subject.to_string(), keyword, amount, mode)))
-    }) {
+    // CR 115.9b + CR 602.2b: an optional "if it targets <filter>" tail gates the
+    // modifier on the activation's committed targets (Ghostfire Blade: "This
+    // Equipment's equip ability costs {2} less to activate if it targets a
+    // colorless creature"). A tail that does not read whole declines the line.
+    if let Some(((subject, keyword, amount, mode, targets), _)) =
+        nom_on_lower(tp.original, tp.lower, |i| {
+            let (i, subject) = take_until("'s ").parse(i)?;
+            let (i, _) = tag("'s ").parse(i)?;
+            let (i, keyword) = parse_taggable_ability_keyword(i)?;
+            let (i, _) = alt((tag(" abilities cost "), tag(" ability costs "))).parse(i)?;
+            let (i, amount) =
+                nom::sequence::delimited(tag("{"), nom_primitives::parse_number, tag("}"))
+                    .parse(i)?;
+            let (i, _) = tag(" ").parse(i)?;
+            let (i, mode) = alt((
+                value(CostModifyMode::Reduce, tag("less to activate")),
+                value(CostModifyMode::Raise, tag("more to activate")),
+            ))
+            .parse(i)?;
+            let (i, targets) = opt(preceded(
+                tag(" if it targets "),
+                nom::bytes::complete::take_till(|c| c == '.'),
+            ))
+            .parse(i)?;
+            let targets = match targets {
+                None => None,
+                Some(target_text) => {
+                    let (filter, remainder) = parse_type_phrase_folding(target_text.trim());
+                    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+                        return Err(oracle_err(i));
+                    }
+                    Some(filter)
+                }
+            };
+            Ok((i, (subject.to_string(), keyword, amount, mode, targets)))
+        })
+    {
         // CR 109.5: "This Equipment's …" (and other "this <type>" possessives)
         // self-reference the source permanent → SelfRef, so the static affects
         // only this object's equip ability — not every Equipment. Mirrors the
@@ -3921,7 +4516,7 @@ pub(crate) fn parse_static_line_inner(
                 // Source-scoped ("<subject>'s <keyword> abilities"): scope is the
                 // `affected` filter below; no activator gate.
                 activator: None,
-                targets: None,
+                targets,
                 frequency: None,
             })
             .affected(affected)
@@ -4206,6 +4801,14 @@ pub(crate) fn parse_static_line_inner(
             return Some(def);
         }
     }
+    // CR 601.2f + CR 903.3d: "Your commander costs {N} less to cast …".
+    if let Some(def) = super::cost_mod::parse_commander_cost_modification(&text, &lower) {
+        return Some(def);
+    }
+    // CR 601.2f + CR 118.9: "Blitz costs you pay cost {N} less …".
+    if let Some(def) = super::cost_mod::parse_alternative_cost_keyword_modification(&text, &lower) {
+        return Some(def);
+    }
 
     // --- "must be blocked [by <quality>] if able" (CR 509.1c) ---
     if nom_primitives::scan_contains(tp.lower, "must be blocked") {
@@ -4213,7 +4816,7 @@ pub(crate) fn parse_static_line_inner(
         // quality is never silently weakened to the bare "any blocker" (None)
         // requirement. Mirrors the attached-grant paths (grammar.rs / shared.rs)
         // which distinguish the same three cases via the shared conjunct helper:
-        //   * Recognized quality   → typed `MustBeBlocked { by: Some(filter) }`.
+        //   * Recognized quality   → typed `MustBeBlocked { by: Some(filter), min_blockers: 1 }`.
         //   * Unrecognized quality → leave the line Unimplemented (`return None`);
         //     emitting `by: None` here would force a block by ANY creature and
         //     drop the quality restriction. Falling through surfaces the gap to
@@ -4222,17 +4825,23 @@ pub(crate) fn parse_static_line_inner(
         match extract_must_be_blocked_by_conjunct(tp.lower) {
             Some(MustBeBlockedByConjunct::Recognized(filter)) => {
                 return Some(
-                    StaticDefinition::new(StaticMode::MustBeBlocked { by: Some(filter) })
-                        .affected(TargetFilter::SelfRef)
-                        .description(text.to_string()),
+                    StaticDefinition::new(StaticMode::MustBeBlocked {
+                        by: Some(filter),
+                        min_blockers: 1,
+                    })
+                    .affected(TargetFilter::SelfRef)
+                    .description(text.to_string()),
                 );
             }
             Some(MustBeBlockedByConjunct::Unrecognized(_)) => return None,
             None => {
                 return Some(
-                    StaticDefinition::new(StaticMode::MustBeBlocked { by: None })
-                        .affected(TargetFilter::SelfRef)
-                        .description(text.to_string()),
+                    StaticDefinition::new(StaticMode::MustBeBlocked {
+                        by: None,
+                        min_blockers: 1,
+                    })
+                    .affected(TargetFilter::SelfRef)
+                    .description(text.to_string()),
                 );
             }
         }
@@ -4306,11 +4915,30 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // --- "<permanents> aren't put into their owners' graveyards for having 0
+    // loyalty" (CR 704.5i): Sanctum Lurker.
+    if let Some(def) = parse_state_based_action_exemption(&tp, &text) {
+        return Some(def);
+    }
+
     // --- "You may cast [type] spells as though they had flash" (CR 601.3b / CR 702.8a) ---
     // Emits `CastWithFlash` with the spell-type filter, a timing permission read
     // by `spell_has_effective_flash` that preserves the "creature spells" restriction.
     if let Some(def) = parse_cast_as_though_flash_static(&tp, &text) {
         return Some(def);
+    }
+
+    // CR 601.3b + CR 513.1: "During each opponent's end step, you may cast
+    // [type] spells as though they had flash." (Final-Word Phantom) — the same
+    // flash grant, gated on an opponent's end step.
+    if let Some(rest) = nom_tag_tp(&tp, "during each opponent's end step, ")
+        .or_else(|| nom_tag_tp(&tp, "during each opponent\u{2019}s end step, "))
+    {
+        if let Some(mut def) = parse_cast_as_though_flash_static(&rest, rest.original) {
+            def.condition = Some(StaticCondition::DuringOpponentsEndStep);
+            def.description = Some(text.to_string());
+            return Some(def);
+        }
     }
 
     // --- "[Type] spells you cast [from zone] have [keyword]" (CR 702.51a) ---
@@ -4343,6 +4971,11 @@ pub(crate) fn parse_static_line_inner(
     if let Some(def) = parse_extra_blockers_static(&text) {
         return Some(def);
     }
+    // CR 302.6 + CR 702.10b: "<subject> can attack as though it had haste
+    // [unless <condition>]" (Chaos Lord).
+    if let Some(def) = parse_haste_attack_static(&text) {
+        return Some(def);
+    }
     if let Some((body, condition_text)) = split_trailing_gate_condition_with_body(&tp) {
         if let Some(mut def) = parse_extra_blockers_static(body) {
             // CR 118.12a: same fail-closed acceptance bar as the `CantPlayLand`
@@ -4359,8 +4992,13 @@ pub(crate) fn parse_static_line_inner(
     // — printed permanent forced-block ("lure") static (Ochran Assassin, Breaker
     // of Armies, Prized Unicorn, Lure). The one-shot "… target creature this turn
     // do so" spell form is left to `try_parse_mass_forced_block` in the effect
-    // parser. ---
-    if let Some(def) = parse_forced_block_static(&text) {
+    // parser. CR 508.1d: the conditional attack requirement "If a creature
+    // <controller> attacks, all creatures that player controls attack if able"
+    // (War's Toll) shares this arm so the hot dispatch frame gains no binding. ---
+    if let Some(def) = parse_forced_block_static(&text)
+        .or_else(|| parse_conditional_attack_requirement_static(&text))
+        .or_else(|| parse_player_attack_requirement_static(&text))
+    {
         return Some(def);
     }
 
@@ -4797,4 +5435,36 @@ mod structural_marker_tests {
             );
         }
     }
+}
+
+/// CR 113.6e + CR 601.2c: "You can't choose <type phrase> as this spell's
+/// target as you cast it" (Enthralling Hold: "an untapped creature"; Dream
+/// Leash: "an untapped permanent"). A restriction on how the spell is cast:
+/// the phrase's objects are not legal choices when its target is announced.
+#[inline(never)]
+fn parse_cant_choose_as_cast_target(lower: &str, text: &str) -> Option<StaticDefinition> {
+    let (after, phrase) = nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>("you can't choose "),
+        take_until(" as this spell's target"),
+        tag(" as this spell's target"),
+    )
+    .parse(lower)
+    .ok()?;
+    let (after, ()) =
+        crate::parser::oracle_nom::duration::parse_cast_snapshot_suffix(after).ok()?;
+    all_consuming(opt(tag::<_, _, OracleError<'_>>(".")))
+        .parse(after)
+        .ok()?;
+    let (phrase, _) = opt(alt((tag::<_, _, OracleError<'_>>("an "), tag("a "))))
+        .parse(phrase)
+        .ok()?;
+    let (filter, remainder) = parse_type_phrase_folding(phrase);
+    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    Some(
+        StaticDefinition::new(StaticMode::CantChooseAsCastTarget { filter })
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string()),
+    )
 }

@@ -150,114 +150,121 @@ pub fn resolve(
         //   abilities) — not just a name. A name->registry round-trip would miss
         //   here because the registry only preloads statically-named conjures.
         // An unresolved reference conjures nothing.
-        let identity = match &conjure_card.source {
-            ConjureSource::Named { name } => ConjuredIdentity::named(state, name),
+        // CR 603.2c + CR 707.2: a duplicate of each object of a batched
+        // trigger's event ("for each of them, conjure a duplicate of it" —
+        // Mythweaver Poq) is one identity per member; every other reference
+        // names one card.
+        let identities: Vec<ConjuredIdentity> = match &conjure_card.source {
+            ConjureSource::Named { name } => vec![ConjuredIdentity::named(state, name)],
             ConjureSource::Duplicate { duplicate_of } => {
-                match resolve_duplicate_reference(state, ability, duplicate_of)
-                    .and_then(|id| compute_current_copiable_values(state, id))
-                {
-                    Some(values) => ConjuredIdentity::Duplicate(Box::new(values)),
-                    None => continue,
-                }
+                resolve_duplicate_references(state, ability, duplicate_of)
+                    .into_iter()
+                    .filter_map(|id| compute_current_copiable_values(state, id))
+                    .map(|values| ConjuredIdentity::Duplicate(Box::new(values)))
+                    .collect()
             }
         };
-        let card_name = match &identity {
-            ConjuredIdentity::Named { name, .. } => name.clone(),
-            ConjuredIdentity::Duplicate(values) => values.name.clone(),
-        };
+        for identity in identities {
+            let card_name = match &identity {
+                ConjuredIdentity::Named { name, .. } => name.clone(),
+                ConjuredIdentity::Duplicate(values) => values.name.clone(),
+            };
 
-        // One independent copy per affected player, each in that player's own
-        // library. For the single-recipient default (`recipients == [controller]`)
-        // this is exactly the historical behavior.
-        for &recipient in &recipients {
-            for _ in 0..count {
-                let obj_id = zones::create_object(
-                    state,
-                    CardId(0),
-                    recipient,
-                    card_name.clone(),
-                    destination,
-                );
-                created_ids.push(obj_id);
+            // One independent copy per affected player, each in that player's own
+            // library. For the single-recipient default (`recipients == [controller]`)
+            // this is exactly the historical behavior.
+            for &recipient in &recipients {
+                for _ in 0..count {
+                    let obj_id = zones::create_object(
+                        state,
+                        CardId(0),
+                        recipient,
+                        card_name.clone(),
+                        destination,
+                    );
+                    created_ids.push(obj_id);
 
-                // CR 613.7d: an object receives a timestamp when it enters a zone.
-                // Stage 2 stamps battlefield entries only, so only draw one when the
-                // conjured card lands on the battlefield. Drawn before the `get_mut`
-                // borrow (`next_timestamp` takes `&mut self`).
-                let entry_timestamp =
-                    (destination == Zone::Battlefield).then(|| state.next_timestamp());
+                    // CR 613.7d: an object receives a timestamp when it enters a zone.
+                    // Stage 2 stamps battlefield entries only, so only draw one when the
+                    // conjured card lands on the battlefield. Drawn before the `get_mut`
+                    // borrow (`next_timestamp` takes `&mut self`).
+                    let entry_timestamp =
+                        (destination == Zone::Battlefield).then(|| state.next_timestamp());
 
-                if let Some(obj) = state.objects.get_mut(&obj_id) {
-                    identity.install(obj);
+                    if let Some(obj) = state.objects.get_mut(&obj_id) {
+                        identity.install(obj);
 
-                    if destination == Zone::Battlefield {
-                        // CR 302.6: A creature entering the battlefield has summoning
-                        // sickness unless its controller has controlled it continuously
-                        // since their most recent turn began. A conjured permanent is a
-                        // brand-new object, so it must run the same entry reset (summoning
-                        // sickness, marked damage, per-turn activation flags) as any other
-                        // battlefield entry — otherwise a conjured creature could attack or
-                        // tap for {T} costs the turn it appears. Delegate to the single
-                        // authority rather than setting flags ad hoc.
-                        obj.reset_for_battlefield_entry(
-                            state.turn_number,
-                            entry_timestamp.expect("battlefield entry draws a timestamp"),
-                        );
+                        if destination == Zone::Battlefield {
+                            // CR 302.6: A creature entering the battlefield has summoning
+                            // sickness unless its controller has controlled it continuously
+                            // since their most recent turn began. A conjured permanent is a
+                            // brand-new object, so it must run the same entry reset (summoning
+                            // sickness, marked damage, per-turn activation flags) as any other
+                            // battlefield entry — otherwise a conjured creature could attack or
+                            // tap for {T} costs the turn it appears. Delegate to the single
+                            // authority rather than setting flags ad hoc.
+                            obj.reset_for_battlefield_entry(
+                                state.turn_number,
+                                entry_timestamp.expect("battlefield entry draws a timestamp"),
+                            );
 
-                        // Apply tapped state for "onto the battlefield tapped" patterns.
-                        if tapped {
-                            obj.tapped = true;
+                            // Apply tapped state for "onto the battlefield tapped" patterns.
+                            if tapped {
+                                obj.tapped = true;
+                            }
                         }
                     }
-                }
 
-                if destination == Zone::Battlefield {
-                    // Battlefield entry: incremental re-derive candidate for this
-                    // conjured object (escalates to Full if it sources effects/etc.).
-                    crate::game::layers::mark_layers_entered(state, obj_id);
+                    if destination == Zone::Battlefield {
+                        // Battlefield entry: incremental re-derive candidate for this
+                        // conjured object (escalates to Full if it sources effects/etc.).
+                        crate::game::layers::mark_layers_entered(state, obj_id);
 
-                    // CR 603.6a: Conjuring places a card from outside the game
-                    // directly onto the battlefield — a zone change from `None`.
-                    // Emit `ZoneChanged { from: None, to: Battlefield }` (in addition to
-                    // `ObjectConjured`, which animation/logging consumers still read) so
-                    // every enters-the-battlefield triggered ability fires through the
-                    // same matcher path used for normal entries and token creation
-                    // (e.g. Verdant Dread's "another Verdant Dread enters" manifest-dread
-                    // trigger, Soul Warden, Panharmonicon). Without this the conjured
-                    // permanent enters silently and no ETB ability ever triggers.
-                    //
-                    // Conjuring is an Alchemy/Arena digital-only mechanic with NO
-                    // Comprehensive Rules entry — the string "conjure" does not occur in the
-                    // CR. The rules cited here are the ones the operation borrows: CR 400.7
-                    // (the zone change), CR 608.2i (the battlefield-entry bookkeeping),
-                    // CR 603.2c + CR 603.6a (why the index is load-bearing for batched ETB
-                    // triggers).
-                    //
-                    // CR 400.7 + CR 608.2i + CR 603.2c: route the record and the emit through
-                    // the single `from: None → Battlefield` authority so the emitted record
-                    // carries this turn's real zone-change index instead of the `0`
-                    // placeholder, and so the CR 608.2i battlefield-entry row is written
-                    // exactly once (the authority calls `record_battlefield_entry` itself —
-                    // a co-located second call here would double-count it).
-                    crate::game::zones::record_and_emit_entry_from_no_zone(state, obj_id, events)
+                        // CR 603.6a: Conjuring places a card from outside the game
+                        // directly onto the battlefield — a zone change from `None`.
+                        // Emit `ZoneChanged { from: None, to: Battlefield }` (in addition to
+                        // `ObjectConjured`, which animation/logging consumers still read) so
+                        // every enters-the-battlefield triggered ability fires through the
+                        // same matcher path used for normal entries and token creation
+                        // (e.g. Verdant Dread's "another Verdant Dread enters" manifest-dread
+                        // trigger, Soul Warden, Panharmonicon). Without this the conjured
+                        // permanent enters silently and no ETB ability ever triggers.
+                        //
+                        // Conjuring is an Alchemy/Arena digital-only mechanic with NO
+                        // Comprehensive Rules entry — the string "conjure" does not occur in the
+                        // CR. The rules cited here are the ones the operation borrows: CR 400.7
+                        // (the zone change), CR 608.2i (the battlefield-entry bookkeeping),
+                        // CR 603.2c + CR 603.6a (why the index is load-bearing for batched ETB
+                        // triggers).
+                        //
+                        // CR 400.7 + CR 608.2i + CR 603.2c: route the record and the emit through
+                        // the single `from: None → Battlefield` authority so the emitted record
+                        // carries this turn's real zone-change index instead of the `0`
+                        // placeholder, and so the CR 608.2i battlefield-entry row is written
+                        // exactly once (the authority calls `record_battlefield_entry` itself —
+                        // a co-located second call here would double-count it).
+                        crate::game::zones::record_and_emit_entry_from_no_zone(
+                            state, obj_id, events,
+                        )
                         .expect("conjured object was just created");
-                }
+                    }
 
-                events.push(GameEvent::ObjectConjured {
-                    object_id: obj_id,
-                    name: card_name.clone(),
-                });
+                    events.push(GameEvent::ObjectConjured {
+                        object_id: obj_id,
+                        name: card_name.clone(),
+                    });
 
-                // `create_object` appended this copy to the bottom of the recipient's
-                // library. Defer positional placement until every copy exists so the
-                // whole group is slotted into the final top-N window atomically.
-                if destination == Zone::Library && library_position.is_some() {
-                    match library_placements
-                        .iter_mut()
-                        .find(|(pid, _)| *pid == recipient)
-                    {
-                        Some((_, ids)) => ids.push(obj_id),
-                        None => library_placements.push((recipient, vec![obj_id])),
+                    // `create_object` appended this copy to the bottom of the recipient's
+                    // library. Defer positional placement until every copy exists so the
+                    // whole group is slotted into the final top-N window atomically.
+                    if destination == Zone::Library && library_position.is_some() {
+                        match library_placements
+                            .iter_mut()
+                            .find(|(pid, _)| *pid == recipient)
+                        {
+                            Some((_, ids)) => ids.push(obj_id),
+                            None => library_placements.push((recipient, vec![obj_id])),
+                        }
                     }
                 }
             }
@@ -309,6 +316,22 @@ pub fn resolve(
 /// copied. The reference is either the inherited parent target ("it" / "that
 /// card") or an explicit target ("target … card exiled with ~"); either way it
 /// resolves to a single object whose name identifies the card to conjure.
+fn resolve_duplicate_references(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    reference: &TargetFilter,
+) -> Vec<ObjectId> {
+    if matches!(reference, TargetFilter::TriggeringSource) {
+        let members = crate::game::effects::trigger_batch_object_ids(state);
+        if !members.is_empty() {
+            return members;
+        }
+    }
+    resolve_duplicate_reference(state, ability, reference)
+        .into_iter()
+        .collect()
+}
+
 fn resolve_duplicate_reference(
     state: &GameState,
     ability: &ResolvedAbility,

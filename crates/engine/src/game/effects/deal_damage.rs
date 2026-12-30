@@ -880,6 +880,55 @@ fn partition_intrinsic_excess(
     )
 }
 
+/// CR 120.3 + CR 604.1: whether a functioning `DamageDealtAsThoughSourceHad`
+/// static of `keyword` covers damage dealt to `recipient` (Everlasting Torment:
+/// every recipient, wither; Phyrexian Unlife: its controller, infect). Read as
+/// the damage is dealt, so the static's condition is current.
+pub(crate) fn damage_dealt_as_though_source_had(
+    state: &GameState,
+    recipient: &TargetRef,
+    keyword: KeywordKind,
+) -> bool {
+    let context = match recipient {
+        TargetRef::Object(id) => crate::game::static_abilities::StaticCheckContext {
+            target_id: Some(*id),
+            ..Default::default()
+        },
+        TargetRef::Player(player) => crate::game::static_abilities::StaticCheckContext {
+            player_id: Some(*player),
+            ..Default::default()
+        },
+    };
+    crate::game::static_abilities::check_static_ability(
+        state,
+        crate::types::statics::StaticMode::DamageDealtAsThoughSourceHad { keyword },
+        &context,
+    )
+}
+
+/// CR 120.3 + CR 702.80a + CR 702.90b + CR 702.90c: the source's damage
+/// characteristics as this damage is dealt to `recipient`. Damage dealt "as
+/// though its source had" wither or infect follows that keyword's damage
+/// results even though the source has no such ability; the source's own
+/// keywords are unchanged.
+pub(crate) fn damage_context_for_recipient<'a>(
+    state: &GameState,
+    ctx: &'a DamageContext,
+    recipient: &TargetRef,
+) -> std::borrow::Cow<'a, DamageContext> {
+    let wither =
+        !ctx.has_wither && damage_dealt_as_though_source_had(state, recipient, KeywordKind::Wither);
+    let infect =
+        !ctx.has_infect && damage_dealt_as_though_source_had(state, recipient, KeywordKind::Infect);
+    if !(wither || infect) {
+        return std::borrow::Cow::Borrowed(ctx);
+    }
+    let mut ctx = ctx.clone();
+    ctx.has_wither |= wither;
+    ctx.has_infect |= infect;
+    std::borrow::Cow::Owned(ctx)
+}
+
 /// Caller is responsible for emitting `EffectResolved`. This helper only emits
 /// `DamageDealt` (and downstream `LifeChanged` via the life helpers).
 pub(crate) fn apply_damage_after_replacement(
@@ -901,6 +950,9 @@ pub(crate) fn apply_damage_after_replacement(
         );
         return DamageResult::Applied(0);
     };
+    // CR 120.3 + CR 702.80a + CR 702.90b: a rule-modifying static may make this
+    // damage behave as though its source had wither or infect.
+    let ctx = &*damage_context_for_recipient(state, ctx, t);
 
     let recipient = match t {
         TargetRef::Object(object) => state.objects.get(object),
@@ -1339,6 +1391,7 @@ fn creature_damage_counter_proposal(
     amount: u32,
     cause: CounterCause,
 ) -> Option<ProposedEvent> {
+    let ctx = &*damage_context_for_recipient(state, ctx, &TargetRef::Object(object_id));
     if amount == 0 || !(ctx.has_infect || ctx.has_wither) {
         return None;
     }
@@ -1416,6 +1469,8 @@ fn damage_result_may_prompt(
     if amount == 0 {
         return false;
     }
+    // CR 120.3: the recipient-scoped "as though its source had" damage results.
+    let ctx = &*damage_context_for_recipient(state, ctx, target);
     let may_prompt = |event: &ProposedEvent| {
         replacement::proposed_event_prompt_cause(state, event, replacement::replacement_registry())
             .may_open_player_choice()
@@ -1752,6 +1807,11 @@ fn emit_damage_dealt_at_recipient(
                     record.source_zone = crate::types::zones::Zone::Stack;
                 }
             }
+        }
+        // CR 120.9 + CR 500.1: damage dealt to a player is also kept for the
+        // whole game ("each opponent dealt combat damage this game by …").
+        if matches!(record.target, TargetRef::Player(_)) {
+            state.player_damage_this_game.push_back(record.clone());
         }
         state.damage_dealt_this_turn.push_back(record);
         // CR 120.3 + CR 702.11b + CR 613.1f: Mark the source as having
@@ -2580,6 +2640,7 @@ fn run_damage_batch_phases(
         mut schedule,
         awaited_context: _,
         mut lifelink,
+        shield_allotments,
     } = parked;
     // CR 614.9: older saves kept ordinary waiting portions in `remaining` and
     // only capped children in `split`. New ordinary queued portions have context.
@@ -2604,6 +2665,8 @@ fn run_damage_batch_phases(
         ledger.held_riders = Some(held);
         ledger.split_portions = Some(Vec::new());
         ledger.damage_instruction_result = ability.context.direct_damage_result;
+        // CR 615.7: the shield shares chosen before a pause still cap their shields.
+        ledger.shield_allotments = shield_allotments;
     }
     let order = crate::game::players::apnap_order(state);
     let mut portions: std::collections::VecDeque<BatchPortion> =
@@ -2674,6 +2737,45 @@ fn run_damage_batch_phases(
         if !asking && shield_is_still_choosable(state, &proposed, &deferred, &portions, &split) {
             waiting.push_back((ctx, proposed));
             continue;
+        }
+        // CR 615.7: when this portion and another source's damage meet one limited shield and
+        // the shield can't take all of it, the damaged player chooses which damage it takes:
+        // asked here, before the portion's replacement, and kept for the rest of the batch.
+        if let Some(prompt) =
+            shield_split_prompt(state, &proposed, &portions, &split, &waiting, &deferred)
+        {
+            match parked_choice {
+                Some(choice) => deferred.push(choice),
+                None => portions.push_front(BatchPortion::Gated {
+                    ctx,
+                    event: proposed,
+                }),
+            }
+            state.waiting_for = prompt;
+            let remaining = park_waiting(portions, waiting, split);
+            let held = take_held_riders(state);
+            let prevention_tally = take_batch_prevention_tally(state);
+            return park_damage_batch(
+                state,
+                ability,
+                kind,
+                &replaced,
+                Vec::new(),
+                None,
+                ParkedDamageBatch {
+                    deferred,
+                    held,
+                    split: remaining,
+                    outcomes: None,
+                    prevention_tally,
+                    schedule,
+                    awaited_context: None,
+                    lifelink,
+                    shield_allotments: Vec::new(),
+                },
+                boundary,
+                &[],
+            );
         }
         let result = match parked_choice {
             Some(choice) => replacement::repropose_deferred_damage(
@@ -2773,6 +2875,7 @@ fn run_damage_batch_phases(
                         schedule,
                         awaited_context: Some(ctx.named_source()),
                         lifelink,
+                        shield_allotments: Vec::new(),
                     },
                     boundary,
                     &[],
@@ -3409,6 +3512,124 @@ fn shield_is_still_choosable(
             .map(portion_event)
             .chain(split.iter().map(portion_event))
             .any(|other| replacement::damage_event_chooses_among(state, &other, &shields))
+}
+
+/// CR 615.7: "If damage would be dealt to the shielded permanent or player by two or more
+/// applicable sources at the same time, the player or the controller of the permanent chooses
+/// which damage the shield prevents." The prompt this portion owes before its replacement: how
+/// much of a limited shield's remaining capacity goes to this source's damage, when damage from
+/// another source in the batch meets the same shield and the shield can't take all of it.
+/// `None` when no choice is owed: one source, capacity for all of it, a share already chosen,
+/// or only one share possible.
+#[inline(never)]
+fn shield_split_prompt(
+    state: &GameState,
+    proposed: &ProposedEvent,
+    portions: &std::collections::VecDeque<BatchPortion>,
+    split: &std::collections::VecDeque<BatchPortion>,
+    waiting: &std::collections::VecDeque<(DamageContext, ProposedEvent)>,
+    deferred: &[DeferredDamageChoice],
+) -> Option<WaitingFor> {
+    let ProposedEvent::Damage {
+        source_id,
+        target,
+        amount,
+        ..
+    } = proposed
+    else {
+        return None;
+    };
+    if *amount == 0 {
+        return None;
+    }
+    // The other damage of the same simultaneous event still to be replaced.
+    let others: Vec<ProposedEvent> = portions
+        .iter()
+        .chain(split.iter())
+        .map(portion_event)
+        .chain(waiting.iter().map(|(_, event)| event.clone()))
+        .chain(deferred.iter().map(|choice| ProposedEvent::Damage {
+            source_id: choice.source,
+            target: choice.target.clone(),
+            amount: choice.amount,
+            is_combat: choice.is_combat,
+            source_name: None,
+            source_incarnation: None,
+            applied: choice.applied.iter().copied().collect(),
+        }))
+        .filter(|event| {
+            matches!(event, ProposedEvent::Damage { source_id: other, amount, .. }
+                if other != source_id && *amount > 0)
+        })
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    replacement::spendable_shields_for(state, proposed)
+        .into_iter()
+        .find_map(|shield| {
+            let (remaining, description) = replacement::limited_shield_capacity(state, shield)?;
+            if remaining == 0
+                || replacement::batch_shield_allotment(state, shield, *source_id, target).is_some()
+            {
+                return None;
+            }
+            let others_amount: u32 = others
+                .iter()
+                .filter(|event| replacement::spendable_shields_for(state, event).contains(&shield))
+                .map(|event| match event {
+                    ProposedEvent::Damage { amount, .. } => *amount,
+                    _ => 0,
+                })
+                .fold(0u32, u32::saturating_add);
+            if others_amount == 0 || amount.saturating_add(others_amount) <= remaining {
+                return None;
+            }
+            // The shield takes as much damage as it can (CR 615.7: each 1 damage is prevented
+            // until it is reduced to 0), so this source takes at least what the others can't.
+            let max = remaining.min(*amount);
+            let min = remaining.saturating_sub(others_amount).min(max);
+            if min == max {
+                return None;
+            }
+            let player = match target {
+                TargetRef::Player(player) => *player,
+                TargetRef::Object(id) => state.objects.get(id)?.controller,
+            };
+            Some(WaitingFor::ShieldPreventionSplit {
+                player,
+                shield,
+                description: description.unwrap_or_default(),
+                damage_source: *source_id,
+                recipient: target.clone(),
+                remaining,
+                min,
+                max,
+            })
+        })
+}
+
+/// CR 615.7: hand the damaged player's share of a shield to the paused batch that asked for it,
+/// the newest parked damage batch. `false` when no batch is parked.
+pub(crate) fn record_shield_allotment(
+    state: &mut GameState,
+    allotment: crate::types::ability::ShieldAllotment,
+) -> bool {
+    let Some(batch) = state
+        .resolution_stack
+        .ability_continuations_from_top_mut()
+        .map(|pending| pending.chain.as_mut())
+        .find(|chain| matches!(chain.effect, Effect::ResumeDamageBatch { .. }))
+    else {
+        return false;
+    };
+    batch
+        .context
+        .parked_damage_batch
+        .get_or_insert_with(Default::default)
+        .shield_allotments
+        .push(allotment);
+    true
 }
 
 /// CR 120.1: the damage event a queued portion proposes, before its gate.
@@ -4125,6 +4346,13 @@ pub(crate) fn park_damage_batch(
         ability,
     );
     let mut node = node;
+    let mut parked = parked;
+    // CR 615.7: the shield shares the batch has been given go with it through the pause.
+    if parked.shield_allotments.is_empty() {
+        if let Some(ledger) = state.damage_batch_ledger.as_ref() {
+            parked.shield_allotments = ledger.shield_allotments.clone();
+        }
+    }
     node.context.damage_delivery_owner = current_damage_delivery_owner();
     // CR 113.7a + CR 608.2h: the parked members resume through the parent's latch,
     // filtered per member (`member_damage_context`), exactly as they were built.
@@ -4519,6 +4747,13 @@ pub(crate) fn hold_riders_for_awaited_portion<T>(
         .parked_damage_batch
         .as_ref()
         .and_then(|parked| parked.awaited_context.clone());
+    // CR 615.7: a shield share chosen for this portion caps the shield the answer applies.
+    let shield_allotments = batch
+        .context
+        .parked_damage_batch
+        .as_ref()
+        .map(|parked| parked.shield_allotments.clone())
+        .unwrap_or_default();
     // CR 608.2f + CR 700.1: the answer re-scans its portion under the guards its batch read
     // (`replacement::continue_replacement` reads them off the parked record only when no ledger
     // is open, so this one carries them).
@@ -4539,6 +4774,7 @@ pub(crate) fn hold_riders_for_awaited_portion<T>(
         split_portions: Some(Vec::new()),
         unpreventable_combat_riders: None,
         damage_instruction_result,
+        shield_allotments,
         ..ledger
     }));
     // CR 615.13: the answered portion's prevention is part of its batch's one application, so
@@ -4812,6 +5048,13 @@ fn remaining_damage_chain(
                     .map(|pin| pin.incarnation)
                 })
             }
+            // CR 509.3c: the blocked attacker's incarnation stamped on its event.
+            Some(Some(DamageSource::BlockedAttacker)) => state
+                .current_trigger_event
+                .as_ref()
+                .and_then(crate::game::targeting::blocked_attacker_of_event)
+                .filter(|(attacker, _)| *attacker == damage_source_id)
+                .and_then(|(_, incarnation)| incarnation),
             Some(Some(DamageSource::EventTarget)) => {
                 state.current_trigger_event.as_ref().and_then(|ev| {
                     crate::game::targeting::event_target_incarnation_for_state(
@@ -5937,7 +6180,52 @@ fn single_damage_source(
                 })
                 .unwrap_or_else(|| DamageContext::fallback(ability.source_id, ability.controller)),
         ),
+        // CR 509.3c + CR 120.1: "Whenever equipped creature becomes blocked, it
+        // deals …" — the attacker of the triggering block event deals the
+        // damage. Its stamped incarnation pins a departed attacker's last known
+        // information (Ib Halfheart sacrifices it first, CR 608.2h).
+        Some(DamageSource::BlockedAttacker) => Some(
+            state
+                .current_trigger_event
+                .as_ref()
+                .and_then(crate::game::targeting::blocked_attacker_of_event)
+                .map(|(attacker, incarnation)| {
+                    let latch = trigger_latch_for_member(&ability.trigger_source, attacker);
+                    damage_context_for_subject(
+                        state,
+                        attacker,
+                        ability.controller,
+                        latch.as_ref(),
+                        incarnation,
+                    )
+                })
+                .unwrap_or_else(|| DamageContext::fallback(ability.source_id, ability.controller)),
+        ),
         Some(DamageSource::Referent { object }) => object.and_then(|pin| {
+            filter::read_pinned_permanent(
+                state,
+                pin,
+                |live| Some(exact_live_damage_context(state, live)),
+                |lki| Some(latched_damage_context(pin.object_id, pin.incarnation, lki)),
+            )
+        }),
+        // CR 701.47c + CR 608.2h: the Army the current amass instruction chose,
+        // read live while it is still that object, otherwise through its last
+        // known information. No amass binding means no Army deals damage.
+        Some(DamageSource::AmassedArmy) => ability.amassed_army_object.as_ref().map(|snap| {
+            match snap
+                .live_object_id(state)
+                .and_then(|live| state.objects.get(&live))
+            {
+                Some(live) => exact_live_damage_context(state, live),
+                None => latched_damage_context(snap.object_id, snap.incarnation, &snap.lki),
+            }
+        }),
+        // CR 201.5a + CR 113.7a + CR 608.2h: the object that granted this
+        // ability deals the damage, live while it is still that object,
+        // otherwise through its last known information (Blazing Torch is
+        // sacrificed as the cost). No granter stamp means no source.
+        Some(DamageSource::GrantingObject) => ability.context.granting_object.and_then(|pin| {
             filter::read_pinned_permanent(
                 state,
                 pin,
@@ -5985,7 +6273,10 @@ pub fn division_source_has_deathtouch(state: &GameState, scope: &DistributionSco
                     DamageSource::Target
                     | DamageSource::TriggeringSource
                     | DamageSource::EventTarget
-                    | DamageSource::Referent { .. },
+                    | DamageSource::BlockedAttacker
+                    | DamageSource::Referent { .. }
+                    | DamageSource::AmassedArmy
+                    | DamageSource::GrantingObject,
                 )
                 | None => single_damage_source(state, pending_effect, *damage_source)
                     .is_some_and(|ctx| ctx.has_deathtouch),
@@ -6599,6 +6890,16 @@ fn collect_all_damage(
     // CR 120.3: Collect matching player IDs when the effect also targets players.
     // The player set is part of the same damage event as the object set.
     let matching_players: Vec<PlayerId> = match player_filter {
+        // CR 115.1 + CR 608.2c: an audience anchored to this resolving chain —
+        // the announced player target, the players an earlier instruction
+        // declared ("that player and each creature that player controls"), or
+        // the player of the running "for each player" copy (CR 115.10) — is
+        // read from the ability itself, not from a global predicate.
+        Some(
+            pf @ (PlayerFilter::TargetPlayer
+            | PlayerFilter::ScopedPlayer
+            | PlayerFilter::DeclaredPlayers { .. }),
+        ) => crate::game::effects::speed_effects::players_for_filter(state, &pf, ability),
         Some(pf) => collect_matching_players(
             state,
             pf,
@@ -6700,6 +7001,8 @@ fn collect_matching_players(
                         source_id,
                     ),
                     PlayerFilter::Opponent => p.id != source_controller,
+                    // CR 102.1: the player whose turn it is.
+                    PlayerFilter::ActivePlayer => p.id == state.active_player,
                     PlayerFilter::DefendingPlayer => {
                         crate::game::targeting::resolve_event_context_target_for_event_or_state(
                             state,
@@ -6761,6 +7064,29 @@ fn collect_matching_players(
                             source_id,
                         )
                     }
+                    // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+                    PlayerFilter::DieRollRankThisWay { relation, function } => {
+                        crate::game::players::has_die_roll_rank_this_way(
+                            state,
+                            p.id,
+                            source_controller,
+                            relation,
+                            function,
+                        )
+                    }
+                    // CR 120.1 + CR 608.2c: dealt damage during this resolution.
+                    PlayerFilter::DealtDamageThisWay { relation } => {
+                        crate::game::players::was_dealt_damage_this_way(
+                            state,
+                            p.id,
+                            source_controller,
+                            relation,
+                        )
+                    }
+                    // CR 725.1 + CR 726.1: the current holder of the designation.
+                    PlayerFilter::DesignationHolder { designation } => {
+                        state.designation_holder(designation) == Some(p.id)
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players
@@ -6786,6 +7112,20 @@ fn collect_matching_players(
                     PlayerFilter::OwnersOfCardsExiledBySource => {
                         crate::game::players::owns_card_exiled_by_source(state, p.id, source_id)
                     }
+                    // CR 108.3: the owner of the ability's source.
+                    PlayerFilter::SourceOwner => {
+                        super::object_owner_with_lki(state, source_id) == Some(p.id)
+                    }
+                    // CR 607.2d: answered by the generic predicate authority.
+                    PlayerFilter::SourceChosenPlayers { .. } => {
+                        crate::game::effects::matches_player_scope(
+                            state,
+                            p.id,
+                            &player_filter,
+                            source_controller,
+                            source_id,
+                        )
+                    }
                     PlayerFilter::TriggeringPlayer => state
                         .current_trigger_event
                         .as_ref()
@@ -6793,7 +7133,8 @@ fn collect_matching_players(
                         .is_some_and(|pid| pid == p.id),
                     // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's
                     // controller. Delegates to the single scope authority.
-                    PlayerFilter::TriggeringSourceController => {
+                    PlayerFilter::TriggeringSourceController
+                    | PlayerFilter::TriggeringSpellTargetController => {
                         crate::game::effects::matches_player_scope(
                             state,
                             p.id,
@@ -6831,6 +7172,19 @@ fn collect_matching_players(
                     // for the recorded choice index. Mirrors the
                     // `ZoneChangedThisWay` arm — consults the transient
                     // `last_vote_ballots` ledger.
+                    // CR 701.38 + CR 603.2: each player in `relation` whose ballots in the
+                    // vote that triggered this ability share (or don't share) a choice
+                    // with the controller's ballots.
+                    PlayerFilter::VotedRelativeToController {
+                        relation,
+                        agreement,
+                    } => crate::game::quantity::voted_relative_to_controller(
+                        state,
+                        p.id,
+                        source_controller,
+                        relation,
+                        agreement,
+                    ),
                     PlayerFilter::VotedFor { choice_index } => state
                         .last_vote_ballots
                         .iter()
@@ -6843,8 +7197,10 @@ fn collect_matching_players(
                     PlayerFilter::ParentObjectTargetController
                     | PlayerFilter::ParentObjectTargetOwner
                     | PlayerFilter::TargetPlayer
+                    | PlayerFilter::ScopedPlayer
                     | PlayerFilter::DeclaredPlayers { .. }
                     | PlayerFilter::GrantingObjectCaster
+                    | PlayerFilter::GrantingEffectController { .. }
                     | PlayerFilter::ChosenPlayer { .. } => false,
                     // CR 109.4 + CR 109.5: "each [player class] who controls
                     // [comparator] [count] [filter]" — candidate satisfies both
@@ -7151,6 +7507,8 @@ fn collect_each_player_damage<'a>(
                         ability.source_id,
                     ),
                     PlayerFilter::Opponent => p.id != ability.controller,
+                    // CR 102.1: the player whose turn it is.
+                    PlayerFilter::ActivePlayer => p.id == state.active_player,
                     PlayerFilter::DefendingPlayer => {
                         crate::game::targeting::resolve_event_context_target_for_event_or_state(
                             state,
@@ -7212,6 +7570,29 @@ fn collect_each_player_damage<'a>(
                                 p.id,
                             )
                     }
+                    // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+                    PlayerFilter::DieRollRankThisWay { relation, function } => {
+                        crate::game::players::has_die_roll_rank_this_way(
+                            state,
+                            p.id,
+                            ability.controller,
+                            *relation,
+                            *function,
+                        )
+                    }
+                    // CR 120.1 + CR 608.2c: dealt damage during this resolution.
+                    PlayerFilter::DealtDamageThisWay { relation } => {
+                        crate::game::players::was_dealt_damage_this_way(
+                            state,
+                            p.id,
+                            ability.controller,
+                            *relation,
+                        )
+                    }
+                    // CR 725.1 + CR 726.1: the current holder of the designation.
+                    PlayerFilter::DesignationHolder { designation } => {
+                        state.designation_holder(*designation) == Some(p.id)
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players
@@ -7241,6 +7622,18 @@ fn collect_each_player_damage<'a>(
                             ability.source_id,
                         )
                     }
+                    // CR 108.3: the owner of the ability's source.
+                    PlayerFilter::SourceOwner => super::source_owner(state, ability) == Some(p.id),
+                    // CR 607.2d: answered by the generic predicate authority.
+                    PlayerFilter::SourceChosenPlayers { .. } => {
+                        crate::game::effects::matches_player_scope(
+                            state,
+                            p.id,
+                            &player_filter,
+                            ability.controller,
+                            ability.source_id,
+                        )
+                    }
                     PlayerFilter::TriggeringPlayer => state
                         .current_trigger_event
                         .as_ref()
@@ -7248,7 +7641,8 @@ fn collect_each_player_damage<'a>(
                         .is_some_and(|pid| pid == p.id),
                     // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's
                     // controller. Delegates to the single scope authority.
-                    PlayerFilter::TriggeringSourceController => {
+                    PlayerFilter::TriggeringSourceController
+                    | PlayerFilter::TriggeringSpellTargetController => {
                         crate::game::effects::matches_player_scope(
                             state,
                             p.id,
@@ -7284,6 +7678,19 @@ fn collect_each_player_damage<'a>(
                         }),
                     // CR 608.2c + CR 701.38: Match each player who cast a vote
                     // for the recorded choice index in the most recent vote.
+                    // CR 701.38 + CR 603.2: each player in `relation` whose ballots in the
+                    // vote that triggered this ability share (or don't share) a choice
+                    // with the controller's ballots.
+                    PlayerFilter::VotedRelativeToController {
+                        relation,
+                        agreement,
+                    } => crate::game::quantity::voted_relative_to_controller(
+                        state,
+                        p.id,
+                        ability.controller,
+                        *relation,
+                        *agreement,
+                    ),
                     PlayerFilter::VotedFor { choice_index } => state
                         .last_vote_ballots
                         .iter()
@@ -7296,8 +7703,10 @@ fn collect_each_player_damage<'a>(
                     PlayerFilter::ParentObjectTargetController
                     | PlayerFilter::ParentObjectTargetOwner
                     | PlayerFilter::TargetPlayer
+                    | PlayerFilter::ScopedPlayer
                     | PlayerFilter::DeclaredPlayers { .. }
                     | PlayerFilter::GrantingObjectCaster
+                    | PlayerFilter::GrantingEffectController { .. }
                     | PlayerFilter::ChosenPlayer { .. } => false,
                     // CR 109.4 + CR 109.5: "each [player class] who controls
                     // [comparator] [count] [filter]" — candidate satisfies both
@@ -7603,7 +8012,9 @@ fn resolve_each_source_deals_damage_portions(
                 .then_some(*id)
             })
             .collect(),
-        EachDamageRecipient::Shared(_) | EachDamageRecipient::EachController => {
+        EachDamageRecipient::Shared(_)
+        | EachDamageRecipient::EachController
+        | EachDamageRecipient::Players(_) => {
             let resolved_sources =
                 crate::game::effects::resolved_object_filter(state, ability, sources);
             let filter_ctx = filter::FilterContext::from_ability(ability);
@@ -7624,6 +8035,19 @@ fn resolve_each_source_deals_damage_portions(
     let shared_recipients = match recipient {
         EachDamageRecipient::Shared(filter) => {
             resolve_effect_recipients(state, ability, filter, false)
+        }
+        // CR 120.1 + CR 616.1: "each opponent" is read once for the whole batch,
+        // in APNAP order so simultaneous replacement choices are asked that way.
+        EachDamageRecipient::Players(player_filter) => {
+            let named = crate::game::effects::speed_effects::players_for_filter(
+                state,
+                player_filter,
+                ability,
+            );
+            players_in_apnap_order(state)
+                .filter(|player| !player.is_eliminated && named.contains(&player.id))
+                .map(|player| TargetRef::Player(player.id))
+                .collect()
         }
         EachDamageRecipient::EachController | EachDamageRecipient::OtherBatchSource { .. } => {
             Vec::new()
@@ -7660,7 +8084,7 @@ fn resolve_each_source_deals_damage_portions(
             &ability.trigger_source,
         );
         match recipient {
-            EachDamageRecipient::Shared(_) => {
+            EachDamageRecipient::Shared(_) | EachDamageRecipient::Players(_) => {
                 for recip in &shared_recipients {
                     entries.push((source_id, ctx.clone(), recip.clone(), amt));
                 }
@@ -15320,6 +15744,7 @@ mod attacked_referent_recipient_tests {
             object_id: triggering_creature,
             caused_by: None,
             incarnation: Some(triggering_old),
+            occasion: Default::default(),
         });
         let mut ability = stamped(each_player(Some(DamageSource::TriggeringSource)), source);
         ability.trigger_source = host_latch;

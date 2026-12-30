@@ -128,6 +128,18 @@ const SILVAN_REVELER_ORACLE: &str = "When this creature enters, draw a card, the
 const CRAGGANWICK_BODY: &str = "discard a card at random. If you discard a creature card this way, this creature deals damage equal to that card's power to target player or planeswalker.";
 const NARSET_BODY: &str = "Draw a card, then you may discard a card. When you discard a nonland card this way, Narset deals damage equal to that card's mana value to target creature or planeswalker.";
 
+/// CR 601.2c + CR 115.1: the reflexive damage rider declares its own recipient,
+/// so a hand-built resolution supplies that target on the rider (the root's
+/// discard announces none).
+fn with_damage_rider_target(mut ability: ResolvedAbility, target: TargetRef) -> ResolvedAbility {
+    let rider = ability
+        .sub_ability
+        .as_deref_mut()
+        .expect("the discard carries its damage rider");
+    rider.targets = vec![target];
+    ability
+}
+
 /// Set an explicit printed mana cost on an already-created object so its mana
 /// value is deterministic for "its mana value" assertions.
 fn set_mv(runner: &mut GameRunner, id: ObjectId, generic: u32) {
@@ -215,10 +227,10 @@ fn cragganwick_cremator_damages_selected_player_not_discarded_card() {
         .power = Some(6);
 
     let def = parse_effect_chain(CRAGGANWICK_BODY, AbilityKind::Spell);
-    let ability = ResolvedAbility {
-        targets: vec![TargetRef::Player(P1)],
-        ..build_resolved_from_def(&def, source, P0)
-    };
+    let ability = with_damage_rider_target(
+        build_resolved_from_def(&def, source, P0),
+        TargetRef::Player(P1),
+    );
     let before = life_total(&runner, P1);
     let mut events = Vec::new();
     resolve_ability_chain(runner.state_mut(), &ability, &mut events, 0)
@@ -228,15 +240,18 @@ fn cragganwick_cremator_damages_selected_player_not_discarded_card() {
     assert_eq!(runner.state().objects[&discarded].zone, Zone::Graveyard);
 }
 
-/// CR 603.12 + CR 603.3d (fail closed): Narset's −2 reflexive ("When you discard
-/// a nonland card this way, Narset deals damage equal to that card's mana value
-/// to target creature or planeswalker") has its explicit recipient misbound to
-/// the parent's target by the gated-anaphor rewrite. A reflexive created by a
-/// discard has no parent target to inherit, so the clause is honestly
-/// unsupported rather than a damage effect that can never choose its target.
+/// CR 603.12 + CR 603.3d: Narset's −2 reflexive ("When you discard a nonland
+/// card this way, Narset deals damage equal to that card's mana value to target
+/// creature or planeswalker") keeps its own declared recipient: "that card" is
+/// read only by the damage amount, so the gated-anaphor rewrite no longer moves
+/// the recipient onto a parent target the discard never announced.
 #[test]
-fn narset_reflexive_with_a_misbound_recipient_fails_closed() {
-    let def = parse_effect_chain(NARSET_BODY, AbilityKind::Spell);
+fn narset_reflexive_keeps_its_own_declared_recipient() {
+    // The bare body has no card name to normalize, so name the source as `~`.
+    let def = parse_effect_chain(
+        &NARSET_BODY.replace("Narset deals", "~ deals"),
+        AbilityKind::Spell,
+    );
     let reflexive = def
         .sub_ability
         .as_deref()
@@ -252,10 +267,21 @@ fn narset_reflexive_with_a_misbound_recipient_fails_closed() {
     assert!(
         matches!(
             reflexive.effect.as_ref(),
-            Effect::Unimplemented { name, .. } if name == "zone_change_reflexive_unbound_referent"
+            Effect::DealDamage {
+                target: TargetFilter::Or { .. },
+                ..
+            }
         ),
-        "got {:?}",
+        "the reflexive deals damage to its own creature-or-planeswalker target, got {:?}",
         reflexive.effect
+    );
+    assert!(
+        reflexive
+            .condition
+            .as_ref()
+            .is_some_and(AbilityCondition::has_when_you_do_marker),
+        "the reflexive gate is claimed, got {:?}",
+        reflexive.condition
     );
 }
 
@@ -895,24 +921,24 @@ fn cragganwick_cremator_damages_targeted_player_not_discarded_card() {
         reflexive_damage.condition
     );
     match reflexive_damage.effect.as_ref() {
-        Effect::DealDamage { target, .. } => assert_eq!(
-            *target,
-            TargetFilter::ParentTarget,
+        Effect::DealDamage { target, .. } => assert!(
+            matches!(target, TargetFilter::Or { .. }),
             "Cragganwick Cremator's damage recipient ('target player or \
              planeswalker') must remain the ability's own declared target — \
-             not be redirected to the discarded card (LastZoneChanged)"
+             neither redirected to the discarded card (LastZoneChanged) nor \
+             collapsed onto a parent target the discard never announced; got {target:?}"
         ),
         other => panic!("expected a DealDamage reflexive rider, got {other:?}"),
     }
 
     // End-to-end sanity check: once a target is supplied, the damage lands
-    // there (confirming `ParentTarget` resolves through `ability.targets` as
-    // expected, and is not incidentally short-circuited elsewhere).
-    let ability = build_resolved_from_def(&def, source, P0);
-    let ability = ResolvedAbility {
-        targets: vec![TargetRef::Player(P1)],
-        ..ability
-    };
+    // there (confirming the declared recipient resolves through the rider's
+    // own `targets` as expected, and is not incidentally short-circuited
+    // elsewhere).
+    let ability = with_damage_rider_target(
+        build_resolved_from_def(&def, source, P0),
+        TargetRef::Player(P1),
+    );
 
     let life_before = life(&runner, P1);
     let mut events = Vec::new();
@@ -964,12 +990,12 @@ fn narset_minus_two_ability() -> engine::types::ability::AbilityDefinition {
     minus_two
 }
 
-/// CR 603.12 + CR 701.9a (fail closed): the full printed Narset −2 through the
-/// production parser fails closed on its reflexive clause. The #8250
-/// recipient-rebind regression stays pinned on its supported "If" sibling,
+/// CR 603.12 + CR 701.9a: the full printed Narset −2 through the production
+/// parser reads its reflexive clause as damage to its own declared target.
+/// The #8250 recipient-rebind regression stays pinned on its "If" sibling,
 /// `cragganwick_cremator_damages_targeted_player_not_discarded_card`.
 #[test]
-fn narset_printed_minus_two_reflexive_fails_closed() {
+fn narset_printed_minus_two_reflexive_keeps_its_own_target() {
     let def = narset_minus_two_ability();
     let reflexive = def
         .sub_ability
@@ -979,9 +1005,20 @@ fn narset_printed_minus_two_reflexive_fails_closed() {
     assert!(
         matches!(
             reflexive.effect.as_ref(),
-            Effect::Unimplemented { name, .. } if name == "zone_change_reflexive_unbound_referent"
+            Effect::DealDamage {
+                target: TargetFilter::Or { .. },
+                ..
+            }
         ),
-        "got {:?}",
+        "the reflexive deals damage to its own creature-or-planeswalker target, got {:?}",
         reflexive.effect
+    );
+    assert!(
+        reflexive
+            .condition
+            .as_ref()
+            .is_some_and(AbilityCondition::has_when_you_do_marker),
+        "the reflexive gate is claimed, got {:?}",
+        reflexive.condition
     );
 }

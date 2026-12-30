@@ -3,8 +3,9 @@ use std::str::FromStr;
 use crate::database::mtgjson::{parse_mtgjson_mana_cost, AtomicCard};
 use crate::game::printed_cards::derive_colors_from_mana_cost;
 use crate::parser::oracle::{
-    compute_deck_copy_limit_from_text, compute_no_maximum_deck_size_from_text,
-    compute_pregame_color_choice_from_text, oracle_text_allows_commander, parse_oracle_text,
+    compute_color_identity_exemption_from_text, compute_deck_copy_limit_from_text,
+    compute_no_maximum_deck_size_from_text, compute_pregame_color_choice_from_text,
+    oracle_text_allows_commander, parse_oracle_text,
 };
 use crate::parser::oracle_keyword::{
     expand_protection_parts, keyword_display_name, parse_granted_keyword_fragment,
@@ -299,6 +300,14 @@ impl KeywordTriggerInstaller {
     pub fn triggers_for(keyword: &Keyword) -> Vec<TriggerDefinition> {
         match keyword {
             Keyword::Echo(cost) => vec![build_echo_trigger(cost.clone())],
+            // CR 702.35a: a granted madness brings its linked "exiled this way"
+            // trigger, which functions from exile; the discard-to-exile half is
+            // the virtual granted-madness replacement (`game::replacement`).
+            Keyword::Madness(cost) => vec![build_madness_trigger(
+                crate::game::casting::split_alt_cost_components(cost)
+                    .0
+                    .unwrap_or_else(ManaCost::zero),
+            )],
             // CR 702.24a: Cumulative upkeep — at the beginning of your upkeep,
             // put an age counter on this permanent, then sacrifice it unless
             // you pay its upkeep cost for each age counter on it.
@@ -778,6 +787,7 @@ pub fn synthesize_craft(face: &mut CardFace) {
             cost,
             materials,
             count,
+            constraint,
         } = kw
         else {
             continue;
@@ -813,12 +823,14 @@ pub fn synthesize_craft(face: &mut CardFace) {
                         count: 1,
                         zone: Some(Zone::Battlefield),
                         filter: Some(TargetFilter::SelfRef),
+                        constraint: None,
                     },
                     // CR 702.167a/b: "Exile [materials] from among permanents you
                     // control and/or cards in your graveyard."
                     AbilityCost::ExileMaterials {
                         materials: materials.clone(),
                         count: *count,
+                        constraint: constraint.clone().map(Box::new),
                     },
                 ],
             })
@@ -862,8 +874,9 @@ pub fn synthesize_ninjutsu_family(face: &mut CardFace) {
     face.abilities.extend(abilities);
 }
 
-// Warp is handled at runtime via Keyword::Warp(ManaCost):
-// - `prepare_spell_cast` overrides the mana cost when cast from hand
+// Warp is handled at runtime via Keyword::Warp(AbilityCost):
+// - `prepare_spell_cast` overrides the mana cost with its mana part when cast
+//   from hand (or from the graveyard under a "using its warp ability" grant)
 // - `stack.rs::resolve_top` creates a delayed exile trigger on resolution
 
 /// CR 702.181a: Build the Mobilize attack trigger — "Whenever this creature
@@ -2261,14 +2274,14 @@ mod pregame_color_choice_tests {
         }
     }
 
-    /// CR 604.3a: the marker records only the linked choice. The paragraph's "~ is the chosen
-    /// color" characteristic-defining ability stays unimplemented, so each class card stays red
-    /// in coverage until phase-rs/phase#5819 models it.
-    ///
-    /// Preservation: the unimplemented assertions hold before the marker exists, and fail if
-    /// the recognizer is wired into line dispatch.
+    /// CR 604.3a + CR 607.2p: the marker records the linked choice, and the paragraph's "~ is
+    /// the chosen color" sentence is the characteristic-defining ability that reads it: a
+    /// color-setting CDA on the card itself, functioning in every zone. No part of a class
+    /// face stays unimplemented.
     #[test]
-    fn the_chosen_color_sentence_stays_unimplemented() {
+    fn the_chosen_color_sentence_is_the_linked_cda() {
+        use crate::types::ability::ContinuousModification;
+        use crate::types::statics::StaticMode;
         for face in class_faces() {
             // Paired positive on the same face: the paragraph reached the recognizer.
             assert_eq!(
@@ -2277,21 +2290,26 @@ mod pregame_color_choice_tests {
                 "reach guard: the build stamps {}",
                 face.name
             );
-            assert!(
-                crate::game::coverage::card_face_has_unimplemented_parts(&face),
-                "{} must stay red in coverage",
-                face.name
+            let cda = face
+                .static_abilities
+                .iter()
+                .find(|def| {
+                    def.characteristic_defining
+                        && def
+                            .modifications
+                            .iter()
+                            .any(|m| matches!(m, ContinuousModification::AddChosenColor { .. }))
+                })
+                .unwrap_or_else(|| panic!("{} defines its color from the choice", face.name));
+            assert_eq!(cda.mode, StaticMode::Continuous);
+            assert_eq!(
+                cda.affected,
+                Some(crate::types::ability::TargetFilter::SelfRef)
             );
-            let chosen_color_sentence_is_unimplemented = face.abilities.iter().any(|ability| {
-                matches!(&*ability.effect, Effect::Unimplemented { .. })
-                    && ability
-                        .description
-                        .as_deref()
-                        .is_some_and(|description| description.contains("is the chosen color"))
-            });
+            assert_eq!(cda.active_zones.len(), 7, "{}: every zone", face.name);
             assert!(
-                chosen_color_sentence_is_unimplemented,
-                "CR 604.3a: {}'s \"is the chosen color\" sentence must stay unimplemented",
+                !crate::game::coverage::card_face_has_unimplemented_parts(&face),
+                "{} is fully implemented",
                 face.name
             );
         }
@@ -2841,6 +2859,7 @@ pub(crate) fn scavenge_ability_for_keyword(keyword: &Keyword) -> Option<AbilityD
                 count: 1,
                 zone: Some(Zone::Graveyard),
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             },
         ],
     };
@@ -3694,7 +3713,14 @@ pub fn synthesize_entwine(face: &mut CardFace) {
 /// for its madness cost or put it into their graveyard.
 pub fn synthesize_madness_intrinsics(face: &mut CardFace) {
     let Some(cost) = face.keywords.iter().find_map(|kw| match kw {
-        Keyword::Madness(cost) => Some(cost.clone()),
+        // CR 702.35a + CR 601.2g: the offer names the madness cost's mana part;
+        // any non-mana part ("Pay 8 life") is charged with the cast itself
+        // (`alternative_cost_residual`, CR 601.2h).
+        Keyword::Madness(cost) => Some(
+            crate::game::casting::split_alt_cost_components(cost)
+                .0
+                .unwrap_or_else(ManaCost::zero),
+        ),
         _ => None,
     }) else {
         return;
@@ -3753,19 +3779,27 @@ pub fn synthesize_madness_intrinsics(face: &mut CardFace) {
             )
     });
     if !already_has_trigger {
-        let trigger = TriggerDefinition::new(TriggerMode::Discarded)
-            .valid_card(TargetFilter::SelfRef)
-            .trigger_zones(vec![Zone::Exile])
-            .execute(AbilityDefinition::new(
-                AbilityKind::Spell,
-                Effect::MadnessCast { cost },
-            ))
-            .description(
-                "CR 702.35a: When this card is exiled this way, its owner may cast it for its madness cost or put it into their graveyard."
-                    .to_string(),
-            );
-        face.triggers.push(trigger);
+        face.triggers.push(build_madness_trigger(cost));
     }
+}
+
+/// CR 702.35a: madness's linked triggered ability — "When this card is exiled
+/// this way, its owner may cast it by paying [cost] rather than paying its mana
+/// cost. If that player doesn't, they put this card into their graveyard."
+/// `cost` is the madness cost's mana part (CR 601.2g); shared by printed
+/// madness and a granted one (`KeywordTriggerInstaller`).
+fn build_madness_trigger(cost: ManaCost) -> TriggerDefinition {
+    TriggerDefinition::new(TriggerMode::Discarded)
+        .valid_card(TargetFilter::SelfRef)
+        .trigger_zones(vec![Zone::Exile])
+        .execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::MadnessCast { cost },
+        ))
+        .description(
+            "CR 702.35a: When this card is exiled this way, its owner may cast it for its madness cost or put it into their graveyard."
+                .to_string(),
+        )
 }
 
 /// CR 702.52a: Dredge — "As long as you have at least N cards in your library,
@@ -4035,6 +4069,7 @@ fn offspring_etb_copy_trigger_for_ordinal(origin_ordinal: u32) -> TriggerDefinit
                 ContinuousModification::SetPower { value: 1 },
                 ContinuousModification::SetToughness { value: 1 },
             ],
+            attach_to: None,
         },
     );
     TriggerDefinition::new(TriggerMode::ChangesZone)
@@ -4231,6 +4266,7 @@ fn install_etb_copy_on_additional_cost(face: &mut CardFace, spec: EtbCopyOnAddit
             count: spec.count,
             extra_keywords: vec![],
             additional_modifications: spec.additional_modifications,
+            attach_to: None,
         },
     );
     let trigger = TriggerDefinition::new(TriggerMode::ChangesZone)
@@ -4315,8 +4351,11 @@ pub fn synthesize_squad(face: &mut CardFace) {
     for (squad_ordinal, squad_cost) in squad_costs.into_iter().enumerate() {
         let squad_ordinal = u32::try_from(squad_ordinal).unwrap_or(u32::MAX);
         install_etb_copy_on_additional_cost(face, EtbCopyOnAdditionalCost {
+            // CR 702.157a + CR 601.2f: the squad cost (mana or not, Ruthless
+            // Radrat's "Exile four cards from your graveyard") is the
+            // repeatable additional cost itself.
             additional_cost: AdditionalCost::Optional {
-                cost: AbilityCost::Mana { cost: squad_cost },
+                cost: squad_cost,
                 printed_additional_cost_ordinal: None,
                 repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
             },
@@ -5775,6 +5814,7 @@ fn build_double_team_trigger() -> TriggerDefinition {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         },
     )
     .description("Create a tapped attacking token copy of this creature".to_string());
@@ -5788,7 +5828,7 @@ fn build_double_team_trigger() -> TriggerDefinition {
 }
 
 fn build_echo_trigger(cost: EchoCost) -> TriggerDefinition {
-    let sac = AbilityDefinition::new(
+    let mut sac = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::Sacrifice {
             target: TargetFilter::SelfRef,
@@ -5796,6 +5836,10 @@ fn build_echo_trigger(cost: EchoCost) -> TriggerDefinition {
             min_count: 0,
         },
     );
+    // CR 702.30a: the keyword origin rides the resolution context to the
+    // pay-or-sacrifice instruction, so paying it is reported as "~'s echo cost
+    // is paid".
+    sac.ability_tag = Some(AbilityTag::Echo);
     let mut trigger = TriggerDefinition::new(TriggerMode::PayEcho)
         .phase(Phase::Upkeep)
         .valid_target(TargetFilter::Controller)
@@ -5914,7 +5958,7 @@ pub(crate) fn build_cumulative_upkeep_trigger(base_cost: AbilityCost) -> Trigger
     // Outer execute: "put an age counter on ~", then the sacrifice-or-pay
     // branch. CR 122.1: AddCounter is the typed primitive for placing a
     // counter on a permanent.
-    let execute = AbilityDefinition::new(
+    let mut execute = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::PutCounter {
             counter_type: CounterType::Age,
@@ -5923,6 +5967,10 @@ pub(crate) fn build_cumulative_upkeep_trigger(base_cost: AbilityCost) -> Trigger
         },
     )
     .sub_ability(sacrifice_branch);
+    // CR 702.24a: the keyword origin rides the resolution context down to the
+    // pay-or-sacrifice instruction, so declining it is reported as "a player
+    // doesn't pay ~'s cumulative upkeep".
+    execute.ability_tag = Some(AbilityTag::CumulativeUpkeep);
 
     TriggerDefinition::new(TriggerMode::PayCumulativeUpkeep)
         .phase(Phase::Upkeep)
@@ -6161,6 +6209,7 @@ fn build_provoke_trigger() -> TriggerDefinition {
             target: TargetFilter::ParentTarget,
             attacker: Some(crate::types::ability::ForceBlockAttackerRef::Source),
             duration: Duration::UntilEndOfCombat,
+            scope: crate::types::ability::EffectScope::Single,
         },
     )
     .description(
@@ -7162,7 +7211,7 @@ fn build_recover_self_change_zone(destination: Zone) -> Effect {
 /// Single source of truth for the Recover trigger shape, shared by the printed
 /// path (`synthesize_recover`) and the runtime-granted path
 /// (`KeywordTriggerInstaller::triggers_for`) per CR 604.1.
-fn build_recover_trigger(cost: ManaCost) -> TriggerDefinition {
+fn build_recover_trigger(cost: AbilityCost) -> TriggerDefinition {
     // Pay-success alternative (CR 608.2c "if you do"): return this card from the
     // graveyard to its owner's hand.
     let return_to_hand = AbilityDefinition::new(
@@ -7179,7 +7228,7 @@ fn build_recover_trigger(cost: ManaCost) -> TriggerDefinition {
         build_recover_self_change_zone(Zone::Exile),
     )
     .unless_pay(UnlessPayModifier {
-        cost: AbilityCost::Mana { cost },
+        cost,
         // CR 702.59a: "you may pay" — the controller of the Recover card pays.
         payer: TargetFilter::Controller,
     })
@@ -7923,7 +7972,9 @@ pub fn synthesize_vanishing(face: &mut CardFace) {
     }
 
     // ETB-with-N-time-counters replacement, per-N idempotent (mirrors Modular).
-    for &n in &vanishing_values {
+    // CR 702.63b: Vanishing without a number (`Vanishing(0)`) has only the two
+    // triggered abilities, no enters-with-counters replacement.
+    for &n in vanishing_values.iter().filter(|n| **n > 0) {
         let needed = vanishing_values.iter().filter(|m| **m == n).count();
         let existing = face
             .replacements
@@ -9554,6 +9605,20 @@ pub fn synthesize_devour(face: &mut CardFace) {
             }
         };
 
+        // CR 702.82b: "it devoured" means sacrificed as a result of its devour
+        // ability as it entered, so the permanents the sacrifice took are filed
+        // on this permanent for "each creature it devoured" readers.
+        let record_devoured = AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::RememberCard {
+                target: TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                },
+                retention: crate::types::ability::RememberRetention::Accumulate,
+                remembered_as: crate::types::ability::RememberedAs::Devoured,
+            },
+        );
+
         let put_counters = AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::PutCounter {
@@ -9561,7 +9626,8 @@ pub fn synthesize_devour(face: &mut CardFace) {
                 count: counter_count,
                 target: TargetFilter::SelfRef,
             },
-        );
+        )
+        .sub_ability(record_devoured);
 
         // CR 702.82a / CR 702.82c: "you may sacrifice any number of [quality]
         // permanents" — a ranged `UpTo` choice bounded by the controller's
@@ -9895,9 +9961,15 @@ pub fn synthesize_suspend(face: &mut CardFace) {
                     if *counter_type == CounterType::Time
             )
     });
-    // CR 702.62a: no card prints suspend 0 ("X can't be 0", Aeon Chronicler); a count of 0 is
-    // the placeholder for an unread X, whose cost reads {0} too.
-    if time_counters > 0 && !already_has_activation {
+    // CR 702.62a: no card prints suspend 0. A count of 0 is either the bare
+    // granted/placeholder "suspend" (no cost to pay, so no hand action) or a
+    // printed "Suspend X—[cost]", whose cost carries the {X}.
+    // CR 107.3d: that X is announced as the special action is taken. Every
+    // Suspend X card (Aeon Chronicler, Benalish Commander, Detritivore, Fungal
+    // Behemoth, Roiling Horror) prints "X can't be 0" with it; the line loop
+    // strips that annotation before keyword routing, so the floor rides here.
+    let x_suspend = time_counters == 0 && suspend_cost.has_x();
+    if (time_counters > 0 || x_suspend) && !already_has_activation {
         let composite_cost = AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
@@ -9908,6 +9980,7 @@ pub fn synthesize_suspend(face: &mut CardFace) {
                     count: 1,
                     zone: Some(Zone::Hand),
                     filter: Some(TargetFilter::SelfRef),
+                    constraint: None,
                 },
             ],
         };
@@ -9918,8 +9991,16 @@ pub fn synthesize_suspend(face: &mut CardFace) {
             // takes the canonical `as_str()` value ("time").
             Effect::PutCounter {
                 counter_type: CounterType::Time,
-                count: QuantityExpr::Fixed {
-                    value: time_counters as i32,
+                count: if x_suspend {
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::Variable {
+                            name: "X".to_string(),
+                        },
+                    }
+                } else {
+                    QuantityExpr::Fixed {
+                        value: time_counters as i32,
+                    }
                 },
                 target: TargetFilter::SelfRef,
             },
@@ -9927,6 +10008,10 @@ pub fn synthesize_suspend(face: &mut CardFace) {
         .cost(composite_cost)
         .activation_restrictions(vec![ActivationRestriction::MatchesCardCastTiming]);
         def.activation_zone = Some(Zone::Hand);
+        if x_suspend {
+            // "X can't be 0."
+            def.min_x_value = 1;
+        }
         face.abilities.push(def);
     }
 
@@ -10063,6 +10148,7 @@ pub(crate) fn build_plot_activation(
                 count: 1,
                 zone: Some(exile_zone),
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             },
         ],
     };
@@ -11396,6 +11482,7 @@ fn build_oracle_face_inner(
         deck_copy_limit: None,
         deck_size_override: None,
         pregame_color_choice: None,
+        color_identity_exemption: None,
         metadata: Default::default(),
         rarities: Default::default(),
         attraction_lights: vec![],
@@ -11411,10 +11498,17 @@ fn build_oracle_face_inner(
     // CR 903.5a: deck-construction maximum-size override (Whtz / Covert
     // Blue Mage class). Read at deck-validation time, never at runtime.
     face.deck_size_override = compute_no_maximum_deck_size(&face);
+    // CR 903.4 + CR 903.5c: the Rulebreaker color-identity exemption (Seluma, Valko
+    // Indorian, The Everforger class). Read at deck-validation time, never at runtime.
+    face.color_identity_exemption = face
+        .oracle_text
+        .as_deref()
+        .and_then(compute_color_identity_exemption_from_text);
     // CR 903.4b: a commander whose player chooses its color before the game begins. Only the
     // pre-game choice is recorded. Deck validation and the companion check read it, and the deck
-    // load latches the colors the deck fixes for the whole game; the paragraph's "~ is the chosen
-    // color" sentence still parses as unimplemented.
+    // load latches the colors the deck fixes for the whole game and seeds them on the commander
+    // object; the paragraph's "~ is the chosen color" sentence parses as the linked color CDA
+    // (CR 607.2p).
     face.pregame_color_choice = face
         .oracle_text
         .as_deref()
@@ -13863,9 +13957,11 @@ mod madness_synthesis_tests {
 
     fn madness_face() -> CardFace {
         let mut face = CardFace::default();
-        face.keywords.push(Keyword::Madness(ManaCost::Cost {
-            shards: vec![crate::types::mana::ManaCostShard::Red],
-            generic: 0,
+        face.keywords.push(Keyword::Madness(AbilityCost::Mana {
+            cost: ManaCost::Cost {
+                shards: vec![crate::types::mana::ManaCostShard::Red],
+                generic: 0,
+            },
         }));
         face
     }
@@ -16356,6 +16452,7 @@ mod provoke_synthesis_tests {
                     target: TargetFilter::ParentTarget,
                     attacker: Some(crate::types::ability::ForceBlockAttackerRef::Source),
                     duration: Duration::UntilEndOfCombat,
+                    scope: crate::types::ability::EffectScope::Single,
                 }
             ),
             "sub-ability must force-block the parent (untapped) target via ParentTarget, got {:?}",
@@ -18620,6 +18717,7 @@ mod myriad_runtime_tests {
         state.priority_player = PlayerId(0);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,
@@ -19256,6 +19354,7 @@ mod cumulative_upkeep_synthesis_tests {
             count: 1,
             zone: None,
             filter: None,
+            constraint: None,
         });
         assert_eq!(
             KeywordTriggerInstaller::triggers_for(&exile_kw).len(),
@@ -19274,6 +19373,7 @@ mod cumulative_upkeep_synthesis_tests {
                     count: 1,
                     zone: None,
                     filter: None,
+                    constraint: None,
                 },
             ],
         });
@@ -19291,6 +19391,7 @@ mod cumulative_upkeep_synthesis_tests {
                 count: 1,
                 zone: None,
                 filter: None,
+                constraint: None,
             }));
         synthesize_cumulative_upkeep(&mut face);
         assert!(
@@ -19382,8 +19483,9 @@ mod cumulative_upkeep_synthesis_tests {
             "Composite of Mana costs must install exactly one cumulative-upkeep trigger"
         );
 
-        // Mixed Composite is not currently payable end-to-end.
-        let composite_mixed_kw = Keyword::CumulativeUpkeep(AbilityCost::Composite {
+        // CR 118.3 + CR 702.24a: mana then life ("Pay {B} and 1 life" —
+        // Infernal Darkness) is paid in sequence, so it installs.
+        let composite_mana_life_kw = Keyword::CumulativeUpkeep(AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
                     cost: ManaCost::generic(1),
@@ -19394,9 +19496,27 @@ mod cumulative_upkeep_synthesis_tests {
             ],
         });
         assert_eq!(
+            KeywordTriggerInstaller::triggers_for(&composite_mana_life_kw).len(),
+            1,
+            "a Mana-then-PayLife Composite must install exactly one cumulative-upkeep trigger"
+        );
+
+        // Any other mixed Composite (here life before mana) has no sequenced
+        // payment and stays unsupported.
+        let composite_mixed_kw = Keyword::CumulativeUpkeep(AbilityCost::Composite {
+            costs: vec![
+                AbilityCost::PayLife {
+                    amount: QuantityExpr::Fixed { value: 1 },
+                },
+                AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
+                },
+            ],
+        });
+        assert_eq!(
             KeywordTriggerInstaller::triggers_for(&composite_mixed_kw).len(),
             0,
-            "mixed Composite costs must remain unsupported until sequenced payment exists"
+            "mixed Composite costs other than mana-then-life must remain unsupported"
         );
     }
 }
@@ -19591,6 +19711,7 @@ mod scavenge_synthesis_tests {
                         count: 1,
                         zone: Some(Zone::Graveyard),
                         filter: Some(TargetFilter::SelfRef),
+                        ..
                     }
                 ));
             }
@@ -20767,6 +20888,7 @@ mod plot_synthesis_tests {
                         count: 1,
                         zone: Some(Zone::Hand),
                         filter: Some(TargetFilter::SelfRef),
+                        ..
                     }
                 ));
             }
@@ -21904,7 +22026,9 @@ mod recover_synthesis_tests {
         CardFace {
             name: "Recoverer".to_string(),
             oracle_text: Some("Recover {1}{B}".to_string()),
-            keywords: vec![Keyword::Recover(recover_cost())],
+            keywords: vec![Keyword::Recover(AbilityCost::Mana {
+                cost: recover_cost(),
+            })],
             card_type: crate::types::card_type::CardType {
                 core_types: vec![CoreType::Creature],
                 ..Default::default()
@@ -22063,7 +22187,9 @@ mod recover_synthesis_tests {
     /// symmetric removal.
     #[test]
     fn triggers_for_recover_matches_keyword_kind() {
-        let kw = Keyword::Recover(recover_cost());
+        let kw = Keyword::Recover(AbilityCost::Mana {
+            cost: recover_cost(),
+        });
         let triggers = KeywordTriggerInstaller::triggers_for(&kw);
         assert_eq!(triggers.len(), 1);
         assert!(is_recover_trigger(&triggers[0]));
@@ -22425,7 +22551,9 @@ mod squad_synthesis_tests {
             shards: vec![ManaCostShard::White],
         };
         let mut face = CardFace {
-            keywords: vec![Keyword::Squad(squad_cost.clone())],
+            keywords: vec![Keyword::Squad(AbilityCost::Mana {
+                cost: squad_cost.clone(),
+            })],
             ..CardFace::default()
         };
 
@@ -22476,9 +22604,11 @@ mod squad_synthesis_tests {
     #[test]
     fn synthesize_squad_is_idempotent() {
         let mut face = CardFace {
-            keywords: vec![Keyword::Squad(ManaCost::Cost {
-                generic: 2,
-                shards: vec![],
+            keywords: vec![Keyword::Squad(AbilityCost::Mana {
+                cost: ManaCost::Cost {
+                    generic: 2,
+                    shards: vec![],
+                },
             })],
             ..CardFace::default()
         };
@@ -22496,13 +22626,17 @@ mod squad_synthesis_tests {
     fn synthesize_squad_emits_one_trigger_per_instance() {
         let mut face = CardFace {
             keywords: vec![
-                Keyword::Squad(ManaCost::Cost {
-                    generic: 1,
-                    shards: vec![],
+                Keyword::Squad(AbilityCost::Mana {
+                    cost: ManaCost::Cost {
+                        generic: 1,
+                        shards: vec![],
+                    },
                 }),
-                Keyword::Squad(ManaCost::Cost {
-                    generic: 2,
-                    shards: vec![],
+                Keyword::Squad(AbilityCost::Mana {
+                    cost: ManaCost::Cost {
+                        generic: 2,
+                        shards: vec![],
+                    },
                 }),
             ],
             ..CardFace::default()
@@ -24844,9 +24978,11 @@ mod bloodthirst_synthesis_tests {
     /// and parser-extracted Oracle keyword.
     #[test]
     fn merge_extracted_keywords_does_not_duplicate_equal_parameterized_keyword() {
-        let squad_cost = ManaCost::Cost {
-            shards: vec![ManaCostShard::White],
-            generic: 1,
+        let squad_cost = AbilityCost::Mana {
+            cost: ManaCost::Cost {
+                shards: vec![ManaCostShard::White],
+                generic: 1,
+            },
         };
         let mut base = vec![Keyword::Squad(squad_cost.clone())];
         merge_extracted_keywords(&mut base, vec![Keyword::Squad(squad_cost.clone())]);

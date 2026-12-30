@@ -385,6 +385,7 @@ fn scoped_players(scope: &PlayerFilter) -> Option<&'static [PlayerId]> {
         PlayerFilter::Opponent => Some(&[OPPONENT]),
         PlayerFilter::All => Some(&[CONTROLLER, OPPONENT]),
         PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -393,23 +394,32 @@ fn scoped_players(scope: &PlayerFilter) -> Option<&'static [PlayerId]> {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::AllExcept { .. }
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
+        | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
+        | PlayerFilter::SourceChosenPlayers { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ControlsCount { .. }
         | PlayerFilter::PlayerAttribute { .. }
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::AnyOf { .. }
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::TrackedSetPossessor { .. } => None,
     }
@@ -787,7 +797,8 @@ fn effect_projection(effect: &Effect) -> Projection {
                     | QuantityExpr::UpTo { .. }
                     | QuantityExpr::Power { .. }
                     | QuantityExpr::Difference { .. }
-                    | QuantityExpr::Max { .. } => 1,
+                    | QuantityExpr::Max { .. }
+                    | QuantityExpr::Min { .. } => 1,
                 };
                 b.add_counter(
                     class,
@@ -1033,6 +1044,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -1044,7 +1056,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::TimeTravel
         | Effect::BecomeMonarch { .. }
         | Effect::NoOp
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -1099,6 +1111,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -1126,6 +1139,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -1210,12 +1224,14 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::Intensify { .. }
         | Effect::DraftFromSpellbook { .. }
@@ -1348,10 +1364,14 @@ fn trigger_axis(trig: &TriggerDefinition) -> Option<AxisKey> {
         | TriggerMode::DiscardedAll
         | TriggerMode::Exiled
         | TriggerMode::Revealed
+        | TriggerMode::FirstDrawRevealed
         | TriggerMode::Shuffled
         | TriggerMode::PayCumulativeUpkeep
+        | TriggerMode::CumulativeUpkeepUnpaid
+        | TriggerMode::UpkeepCostPaid { .. }
         | TriggerMode::PayEcho
         | TriggerMode::TurnFaceUp
+        | TriggerMode::TurnFaceDown
         | TriggerMode::Transformed
         | TriggerMode::PhaseIn
         | TriggerMode::PhaseOut
@@ -1558,9 +1578,9 @@ fn collect_effects_in_effect<'a>(
         } => collect_effects(d, out),
         Effect::CreateDelayedTrigger { effect, .. } => collect_effects(effect, out),
         // CR 614.6: a draw replacement's substitute is a nested definition.
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            collect_effects(replacement_effect, out)
-        }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => collect_effects(replacement_effect, out),
         Effect::CreateBoon { trigger, .. } => {
             if let Some(execute) = trigger.execute.as_deref() {
                 collect_effects(execute, out)
@@ -3440,6 +3460,7 @@ mod tests {
                 count: fixed(3),
                 extra_keywords: Vec::new(),
                 additional_modifications: Vec::new(),
+                attach_to: None,
             },
             Effect::CreateTokenCopyFromPool {
                 owner: TargetFilter::Controller,
@@ -3483,7 +3504,12 @@ mod tests {
 
         // CR 701.36b: whether populate mints depends on a creature token its controller holds at
         // resolution, which the effect does not carry.
-        assert_eq!(token_family_readers(&Effect::Populate), [false; 2]);
+        assert_eq!(
+            token_family_readers(&Effect::Populate {
+                entry: Default::default()
+            }),
+            [false; 2]
+        );
     }
 
     #[test]

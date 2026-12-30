@@ -3524,6 +3524,7 @@ fn profusion_then_sea_gate_with_tower(
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
         );
         runner
             .state_mut()

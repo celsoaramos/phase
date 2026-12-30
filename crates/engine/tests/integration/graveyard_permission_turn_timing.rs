@@ -615,14 +615,18 @@ fn your_turns_permissions_carry_during_your_turn() {
 
 /// Leg C: a printed gate the parser can't fully model declines the whole
 /// permission, so the card isn't castable from the graveyard at the wrong
-/// price. Positive control: a modelled gate keeps its permission.
+/// price. Risen Executioner's cost-shaped "if you pay {1} more …" is not a
+/// gate: it is modeled as the unconditioned permission plus a self cost
+/// increase scoped to the graveyard cast (CR 601.2f). Positive control: a
+/// modelled gate keeps its permission.
 #[test]
 fn unmodelled_permission_gate_declines_the_permission() {
     let risen =
         graveyard_permission_conditions(RISEN_EXECUTIONER, "Risen Executioner", &["Creature"]);
-    assert!(
-        risen.is_empty(),
-        "Risen Executioner's cost-shaped gate is unmodelled: no permission, got {risen:?}"
+    assert_eq!(
+        risen,
+        vec![None],
+        "Risen Executioner's permission carries no gate, got {risen:?}"
     );
     let parsed = parse_oracle_text(
         RISEN_EXECUTIONER,
@@ -632,10 +636,21 @@ fn unmodelled_permission_gate_declines_the_permission() {
         &strings(&["Zombie", "Warrior"]),
     );
     assert!(
-        serde_json::to_string(&parsed.abilities)
+        parsed.statics.iter().any(|s| matches!(
+            s.mode,
+            StaticMode::ModifyCost {
+                mode: engine::types::statics::CostModifyMode::Raise,
+                ..
+            }
+        )),
+        "the {{1}}-per-creature increase is a self cost modifier: {:?}",
+        parsed.statics
+    );
+    assert!(
+        !serde_json::to_string(&parsed.abilities)
             .unwrap()
             .contains("Unimplemented"),
-        "the line falls through to an honest Unimplemented"
+        "nothing is left unparsed"
     );
 
     let oathsworn = graveyard_permission_conditions(

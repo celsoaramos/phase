@@ -146,6 +146,9 @@ pub(crate) fn handle_select_modes(
         .ok_or_else(|| EngineError::InvalidAction("Modal spell object not found".to_string()))?;
     let abilities = obj.abilities.clone();
 
+    // CR 601.2c: the chosen mode's own group restriction on its targets.
+    pending.target_constraints =
+        super::ability_utils::target_constraints_for_chosen_modes(&modal, &abilities, &indices);
     // Build a chain of ResolvedAbility from chosen modes (in order)
     let mut resolved = build_chained_resolved(&abilities, &indices, pending.object_id, controller)?;
     resolved.set_context_recursive(pending.ability.context.clone());
@@ -826,25 +829,32 @@ pub(crate) fn emit_ability_activated(
     announced_zone: crate::types::zones::Zone,
     events: &mut Vec<GameEvent>,
 ) -> usize {
-    let loyalty_counters_removed = if kind == crate::types::events::ActivatedAbilityKind::Loyalty {
-        stack_entry
-            .and_then(|placed| {
-                state.stack.iter().find_map(|entry| {
-                    (entry.id == placed).then_some(match &entry.kind {
-                        StackEntryKind::ActivatedAbility { ability, .. } => {
-                            ability.context.loyalty_counters_removed
-                        }
-                        StackEntryKind::Spell { .. }
-                        | StackEntryKind::TriggeredAbility { .. }
-                        | StackEntryKind::KeywordAction { .. }
-                        | StackEntryKind::CombatDamage { .. } => None,
-                    })
-                })
+    // CR 602.2a: the activated ability this activation placed on the stack.
+    let placed_context = stack_entry.and_then(|placed| {
+        state.stack.iter().find_map(|entry| {
+            (entry.id == placed).then_some(match &entry.kind {
+                StackEntryKind::ActivatedAbility { ability, .. } => Some(&ability.context),
+                StackEntryKind::Spell { .. }
+                | StackEntryKind::TriggeredAbility { .. }
+                | StackEntryKind::KeywordAction { .. }
+                | StackEntryKind::CombatDamage { .. } => None,
             })
-            .flatten()
+        })
+    });
+    let placed_context = placed_context.flatten();
+    let loyalty_counters_removed = if kind == crate::types::events::ActivatedAbilityKind::Loyalty {
+        placed_context.and_then(|context| context.loyalty_counters_removed)
     } else {
         None
     };
+    // CR 602.2b + CR 701.21a: the permanents the completed payment sacrificed. A
+    // mana ability uses no stack (CR 605.3b), so it carries no tally.
+    let permanents_sacrificed =
+        placed_context.and_then(|context| context.permanents_sacrificed_for_cost);
+    // CR 602.2b + CR 119.4: the life the completed payment paid, for the
+    // activation this placement put on the stack. A mana ability uses no stack
+    // (CR 605.3b) and reads no tally.
+    let life_paid = stack_entry.and(state.activation_life_paid);
     let departed = announced_zone == Zone::Battlefield
         && state
             .objects
@@ -862,6 +872,8 @@ pub(crate) fn emit_ability_activated(
         stack_entry,
         activation_cost,
         loyalty_counters_removed,
+        permanents_sacrificed,
+        life_paid,
     });
     events.len() - 1
 }
@@ -888,7 +900,9 @@ pub(crate) fn emit_keyword_ability_event_if_tagged(
     };
     if let Some(ability_tag) = def.ability_tag {
         // CR 702.29c + CR 702.29f: Cycling uses the dedicated placement event.
-        if ability_tag == AbilityTag::Cycling {
+        // CR 716.2a: gaining a Class level is announced by its own
+        // `ClassLevelGained` event when the ability resolves.
+        if matches!(ability_tag, AbilityTag::Cycling | AbilityTag::ClassLevel) {
             return;
         }
         // CR 702.177a + CR 605.1a + CR 605.3b: Keep the mana route's Exhaust

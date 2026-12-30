@@ -192,6 +192,7 @@
       "title": "Scelto",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Giocatore {{id}}",
+      "playerLabelValue": "Giocatore {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Sconosciuto",
       "kind": {
@@ -614,6 +615,8 @@
     "pendingHasKeyword": "La prossima magia ha {{keyword}}",
     "pendingFlash": "La prossima magia può essere lanciata come se avesse lampo",
     "pendingFree": "La prossima magia senza pagare il suo costo di mana",
+    "pendingAlternativeCost": "La prossima magia può essere lanciata pagando un costo alternativo",
+    "pendingEntersWithCounter": "La prossima magia entra con un segnalino {{counter}} aggiuntivo",
     "pendingCheaper": "La prossima magia costa {{amount}} in meno",
     "companion": "Compagno",
     "unboundedTooltip": "{{resource}} illimitato (∞)",
@@ -665,6 +668,7 @@
     "onlyForSpellProperty": "Spendi solo per lanciare magie con una proprietà specifica",
     "impossible": "Questo mana non può essere speso",
     "convokePayment": "Pagamento di Convocare",
+    "notForGenericMana": "Non paga costi generici",
     "grantsProperty": "Concede una proprietà alla magia",
     "grantCantBeCountered": "Spendi per questa magia per renderla impossibile da neutralizzare"
   },
@@ -1322,6 +1326,7 @@
       },
       "impossible": "Questo mana non può essere speso.",
       "convokePayment": "Solo per questo pagamento di convocazione.",
+      "notForGenericMana": "Non può essere speso per pagare costi di mana generico.",
       "anySpell": "qualsiasi"
     },
     "defiler": {
@@ -1499,6 +1504,8 @@
     "eachPlayerCopyChosen": {
       "singleTitle": "Scegli una creatura da copiare",
       "singlePrompt": "La creatura che scegli viene copiata.",
+      "gainControlTitle": "Scegli una creatura di cui ottenere il controllo",
+      "gainControlPrompt": "Ottieni il controllo della creatura che scegli.",
       "title": "Choose creatures to copy",
       "prompt": "The first creature you choose is copied; if you choose a second, its power becomes +1/+1 counters on the copy.",
       "confirm": "Conferma",
@@ -1799,6 +1806,11 @@
       "subtitle": "Scegli un permanente da cui rimuovere un segnalino",
       "label": "Rimuovi"
     },
+    "effectOnChosen": {
+      "title": "Paga il costo",
+      "subtitle": "Scegli per il costo ({{current}} di {{total}})",
+      "label": "Scegli"
+    },
     "blight": {
       "title": "Putrefazione",
       "subtitle_one": "Metti un segnalino -1/-1 su {{count}} creatura che controlli",
@@ -1962,6 +1974,13 @@
     "damageSource": {
       "title": "Sorgente del danno",
       "subtitle": "Scegli una sorgente"
+    },
+    "shieldSplit": {
+      "title": "Dividi lo scudo",
+      "subtitle": "Quanto di {{shield}} ({{remaining}} rimasti) previene il danno di {{source}}? Il resto va alle altre fonti.",
+      "inputAria": "Danno da prevenire",
+      "confirm": "Conferma",
+      "prevent": "Previeni {{value}} da {{source}}"
     },
     "manifestDread": {
       "title": "Manifesta Terrore",
@@ -2244,6 +2263,7 @@
         "treasure": "un Tesoro",
         "food": "un Cibo",
         "tappedFish": "un Pesce TAPpato",
+        "octopus": "un Polpo",
         "extraTurn": "un turno extra"
       }
     }
@@ -2771,7 +2791,8 @@
     "titleVote": "Vota",
     "subtitleLabel": "Scegli un'etichetta per {{name}}",
     "subtitleVoteRemaining": "Esprimi un voto ({{count}} rimanenti)",
-    "subtitleVote": "Esprimi il tuo voto"
+    "subtitleVote": "Esprimi il tuo voto",
+    "skipVote": "Salta il voto"
   },
   "advance": {
     "resolve": "Risolvi",
@@ -2828,7 +2849,8 @@
   "counterRemoval": {
     "title": "Remove {{counter}} counters",
     "subtitle": "{{source}} has {{count}} available. Remaining: {{remaining}}",
-    "removeLabel": "Remove"
+    "removeLabel": "Remove",
+    "minimum": "Remove at least {{min}}."
   },
   "coinFlip": {
     "keep": {
@@ -2838,7 +2860,13 @@
       "tails": "Tails"
     },
     "buttons": {
-      "keep": "Keep this"
+      "keep": "Keep this",
+      "flipAgain": "Lancia ancora",
+      "stop": "Fermati"
+    },
+    "continue": {
+      "title": "Continuare a lanciare?",
+      "subtitle": "Lanci vinti finora: {{count}}. Lanciare ancora o fermarsi e tenerli?"
     }
   },
   "dieRoll": {
@@ -2972,6 +3000,13 @@
     "subtitle_other": "You may reveal the top {{count}} cards. Same-named cards can be cast free; the rest go to the bottom.",
     "reveal_one": "Reveal {{count}} card",
     "reveal_other": "Reveal {{count}} cards",
+    "decline": "Don't reveal"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
     "decline": "Don't reveal"
   },
   "sandboxTools": {

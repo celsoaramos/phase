@@ -221,6 +221,7 @@ fn redact_paid_cast_cleanup_authority(waiting_for: &mut WaitingFor) {
         | WaitingFor::OpponentGuess { .. }
         | WaitingFor::SpellbookDraft { .. }
         | WaitingFor::DamageSourceChoice { .. }
+        | WaitingFor::ShieldPreventionSplit { .. }
         | WaitingFor::ModeChoice { .. }
         | WaitingFor::DiscardToHandSize { .. }
         | WaitingFor::OptionalCostChoice { .. }
@@ -244,6 +245,7 @@ fn redact_paid_cast_cleanup_authority(waiting_for: &mut WaitingFor) {
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::LoopShortcut { .. }
         | WaitingFor::RespondToShortcut { .. }
@@ -271,6 +273,7 @@ fn redact_paid_cast_cleanup_authority(waiting_for: &mut WaitingFor) {
         | WaitingFor::HarmonizeTapChoice { .. }
         | WaitingFor::RevealUntilKeptChoice { .. }
         | WaitingFor::RepeatDecision { .. }
+        | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::TopOrBottomChoice { .. }
         | WaitingFor::PopulateChoice { .. }
         | WaitingFor::ClashChooseOpponent { .. }
@@ -1171,9 +1174,12 @@ pub(crate) fn identity_projection_for_viewer(
         // affected filter matches this permanent.
         // CR 708.9: at the end of each game, all face-down permanents,
         // components of merged permanents, and spells are revealed to all players.
+        // CR 701.20e: a viewer who was instructed to look at this exact face-down
+        // permanent ("Look at target face-down creature") knows its identity.
         let viewer_may_look = matches!(state.waiting_for, WaitingFor::GameOver { .. })
             || can_view_private_for_player(controller)
-            || viewer_may_look_at_face_down(state, obj_id, &can_view_private_for_player);
+            || viewer_may_look_at_face_down(state, obj_id, &can_view_private_for_player)
+            || state.viewer_knows_card_identity(viewer, obj_id);
         projections.insert(
             obj_id,
             if viewer_may_look {
@@ -1369,7 +1375,8 @@ fn redact_activation_records(filtered: &mut GameState) {
                 CollectEvidenceResume::Casting { pending_cast, .. } => clear(pending_cast),
                 CollectEvidenceResume::Effect { .. }
                 | CollectEvidenceResume::Resolution { .. }
-                | CollectEvidenceResume::ManaAbility { .. } => {}
+                | CollectEvidenceResume::ManaAbility { .. }
+                | CollectEvidenceResume::UnlessPayment { .. } => {}
             },
             PendingCostMoveResume::LoyaltyActivation { resolved, .. } => {
                 resolved.activation_record = None;
@@ -1687,6 +1694,7 @@ pub(super) fn begin_foreign_library_look_boundary(
         | GameAction::DeclineShortcut
         | GameAction::PrecastCopyShortcut { .. }
         | GameAction::EndContinuousEffect { .. }
+        | GameAction::IgnoreStaticEffect { .. }
         | GameAction::BeginResolveAll { .. }
         | GameAction::RespondResolveAllConsent { .. }
         | GameAction::RevokeResolveAllConsent { .. } => return,
@@ -3149,6 +3157,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         ref second_keep,
         ref prior_kept,
         ref constraint,
+        ref conditional_enter_with_counters,
     } = state.waiting_for
     {
         if !can_view_private_for_player(player) {
@@ -3200,6 +3209,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     prior_kept: prior_kept.iter().map(|_| ObjectId(0)).collect(),
                     // The budget is printed on the card (public); it names no card.
                     constraint: constraint.clone(),
+                    conditional_enter_with_counters: conditional_enter_with_counters.clone(),
                 };
             } else {
                 // CR 701.20e + CR 608.2h: private pile — every other viewer
@@ -3238,6 +3248,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     prior_kept: prior_kept.iter().map(|_| ObjectId(0)).collect(),
                     // The budget is printed on the card (public); it names no card.
                     constraint: constraint.clone(),
+                    conditional_enter_with_counters: conditional_enter_with_counters.clone(),
                 };
             }
         }
@@ -3428,6 +3439,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
     if let WaitingFor::VoteChoice {
         player,
         remaining_votes,
+        optional_votes,
         ref options,
         ref option_labels,
         ref remaining_voters,
@@ -3442,12 +3454,14 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         visibility,
         ref chain_root_targets,
         ballots: _,
+        ref candidate_players,
     } = state.waiting_for
     {
         if visibility == crate::types::ability::VoteVisibility::Secret {
             filtered.waiting_for = WaitingFor::VoteChoice {
                 player,
                 remaining_votes,
+                optional_votes,
                 options: options.clone(),
                 option_labels: option_labels.clone(),
                 remaining_voters: remaining_voters.clone(),
@@ -3462,6 +3476,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                 outcome_template: outcome_template.clone(),
                 visibility,
                 chain_root_targets: chain_root_targets.clone(),
+                candidate_players: candidate_players.clone(),
             };
         }
     }
@@ -3852,6 +3867,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                 ref graveyard_replacement,
                 ref enters_with_modifications,
                 ref member_pool,
+                ref per_owner,
             },
     } = state.waiting_for
     {
@@ -3876,6 +3892,9 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     // public-zone cards, but the redaction is uniform — the
                     // opponent-facing view never needs the pool.
                     member_pool: member_pool.iter().map(|_| ObjectId(0)).collect(),
+                    // CR 400.2: the share names only the owners of cards
+                    // already cast — public once they went to the stack.
+                    per_owner: per_owner.clone(),
                 },
             };
         }
@@ -5038,14 +5057,51 @@ fn viewer_may_look_at_exiled_with_source(
         return false;
     }
     super::functioning_abilities::battlefield_active_statics(state).any(|(source, def)| {
-        matches!(def.mode, StaticMode::MayLookAtFaceDown)
-            && matches!(def.affected, Some(TargetFilter::ExiledBySource))
-            && can_view_private_for_player(source.controller)
-            && state
+        if !matches!(def.mode, StaticMode::MayLookAtFaceDown)
+            || !state
                 .exile_links
                 .iter()
                 .any(|link| link.source_id == source.id && link.exiled_id == object_id)
+        {
+            return false;
+        }
+        match def.affected.as_ref() {
+            Some(TargetFilter::ExiledBySource) => can_view_private_for_player(source.controller),
+            // CR 406.3 + CR 406.6: "Each player may look at cards they exiled
+            // with ~" (Shared Fate) — each player looks at the pool cards that
+            // player exiled, whoever controls the source.
+            Some(filter) if names_each_players_own_exiles(filter) => state
+                .objects
+                .get(&object_id)
+                .and_then(|object| object.exiled_by)
+                .is_some_and(|exiler| can_view_private_for_player(exiler)),
+            _ => false,
+        }
     })
+}
+
+/// CR 406.6 + CR 109.5: the subject of an each-player look permission over a
+/// source's exiles — "cards they exiled with ~", where "they" is each player in
+/// turn: the source's linked pool (`ExiledBySource`) narrowed to the cards
+/// the scoped player exiled (`ExiledBy { ScopedPlayer }`).
+fn names_each_players_own_exiles(filter: &crate::types::ability::TargetFilter) -> bool {
+    use crate::types::ability::{ControllerRef, FilterProp, TargetFilter};
+    let TargetFilter::And { filters } = filter else {
+        return false;
+    };
+    filters.len() == 2
+        && filters
+            .iter()
+            .any(|leg| matches!(leg, TargetFilter::ExiledBySource))
+        && filters.iter().any(|leg| {
+            matches!(
+                leg,
+                TargetFilter::Typed(typed) if typed.properties.iter().any(|prop| matches!(
+                    prop,
+                    FilterProp::ExiledBy { controller: ControllerRef::ScopedPlayer }
+                ))
+            )
+        })
 }
 
 /// CR 406.3 + CR 702.75a: a look link lets the viewer look at face-down exiled
@@ -5055,26 +5111,9 @@ fn look_link_lets_view(
     object_id: ObjectId,
     can_view_private_for_player: &impl Fn(PlayerId) -> bool,
 ) -> bool {
-    state.exile_links.iter().any(|link| {
-        let crate::types::game_state::ExileLinkKind::HideawayLookable {
-            grant,
-            lookers,
-            source_incarnation,
-        } = &link.kind
-        else {
-            return false;
-        };
-        link.exiled_id == object_id
-            && (lookers
-                .iter()
-                .any(|player| can_view_private_for_player(*player))
-                || crate::game::exile_links::look_grant_admits(
-                    state,
-                    link.source_id,
-                    *grant,
-                    *source_incarnation,
-                )
-                .is_some_and(can_view_private_for_player))
+    state.players.iter().any(|player| {
+        can_view_private_for_player(player.id)
+            && crate::game::exile_links::look_link_admits(state, object_id, player.id)
     })
 }
 
@@ -5791,6 +5830,7 @@ fn redact_mana_ability_resume_payment(
         | ManaAbilityResume::PlanarDieRoll { .. }
         | ManaAbilityResume::TurnFaceUp { .. }
         | ManaAbilityResume::EndContinuousEffect { .. }
+        | ManaAbilityResume::IgnoreStaticEffect { .. }
         | ManaAbilityResume::RoomUnlock { .. }
         | ManaAbilityResume::Foretell { .. }
         | ManaAbilityResume::ManaPayment { .. }
@@ -5947,6 +5987,12 @@ fn redact_waiting_for_payment(
             } => redact_pending_mana_ability_payment(pending_mana_ability, hidden_ids, face_down_ids),
             // The casting resume is the `pending_cast_mut()` call above.
             CollectEvidenceResume::Casting { .. } => {}
+            // CR 118.12: the guarded instruction, redacted as on the other
+            // unless-payment prompts.
+            CollectEvidenceResume::UnlessPayment { pending_effect, .. } => {
+                pending_effect.terminal_report = None;
+                redact_ability_payment(pending_effect, hidden_ids);
+            }
         },
         // Deliberate wildcard (see the doc comment): every other variant leaves nothing for
         // this match to redact. A casting prompt's `PendingCast` is the `pending_cast_mut()`
@@ -6317,7 +6363,11 @@ fn redact_hidden_identity_side_tables(state: &mut GameState, hidden_ids: &HashSe
         }
     }
 
-    for record in state.battlefield_entries_this_turn.iter_mut() {
+    for record in state
+        .battlefield_entries_this_turn
+        .iter_mut()
+        .chain(state.battlefield_entries_last_turn.iter_mut())
+    {
         if hidden_ids.contains(&record.object_id) {
             redact_battlefield_entry_record(record);
         }
@@ -6419,6 +6469,8 @@ fn redact_spell_cast_record(record: &mut crate::types::game_state::SpellCastReco
         from_outside_game: _,
         cast_variant: _,
         was_kicked: _,
+        // The sources of spent mana were public when they were tapped.
+        mana_source_subtypes: _,
         spell_object_id,
         // An id-only link kept as-is; stable-id tracking is out of scope.
         prepared_copy_source: _,
@@ -8447,6 +8499,8 @@ mod tests {
                     min: 0,
                     max: None,
                     trigger_event: Some(event.clone()),
+                    constraint: None,
+                    eligibility: None,
                 },
             ),
             (
@@ -8460,6 +8514,7 @@ mod tests {
                     copy_modifications: Vec::new(),
                     scale: None,
                     choose_scope: Default::default(),
+                    outcome: Default::default(),
                     source_id: paid,
                     source_controller: owner,
                     remaining_players: Vec::new(),
@@ -9241,6 +9296,7 @@ mod tests {
                     available: Vec::new(),
                     destinations: Vec::new(),
                     pending_effect: effect(),
+                    gather: None,
                 }),
             ),
             (
@@ -9253,7 +9309,9 @@ mod tests {
                     counter_type: None,
                     available: Vec::new(),
                     max_total: None,
+                    min_total: 0,
                     pending_effect: effect(),
+                    among: None,
                 }),
             ),
             (
@@ -14835,6 +14893,7 @@ mod tests {
                     duration: None,
                 },
                 member_pool: vec![hand_candidate],
+                per_owner: None,
             },
         };
 
@@ -16539,6 +16598,7 @@ mod tests {
         crate::game::effects::change_zone::shuffle_library(
             &mut state,
             PlayerId(1),
+            None,
             &mut shuffle_events,
         );
         assert_eq!(
@@ -16549,6 +16609,7 @@ mod tests {
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             }]
         );
         assert_ne!(
@@ -17474,6 +17535,8 @@ mod tests {
             frequency: CastFrequency::Unlimited,
             alt_cost: None,
             enters_modifications: Default::default(),
+            enters_with_counter: None,
+            when_used: None,
         });
         def.affected = Some(TargetFilter::Any);
         def
@@ -17802,7 +17865,9 @@ mod tests {
         {
             let obj = state.objects.get_mut(&card).expect("just created");
             obj.face_down = true;
-            obj.keywords = vec![Keyword::Madness(crate::types::mana::ManaCost::zero())];
+            obj.keywords = vec![Keyword::Madness(crate::types::ability::AbilityCost::Mana {
+                cost: crate::types::mana::ManaCost::zero(),
+            })];
         }
 
         let live = state.objects.get(&card).expect("live");
@@ -18372,6 +18437,7 @@ mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result: Some(4),
+            natural: Some(4),
             pre_entry_source: Some(permanent),
         };
         let mut parked = crate::types::game_state::ParkedEntry::occurred(roll);
@@ -18794,6 +18860,7 @@ mod tests {
                 enters_with_modifications: Default::default(),
                 cast_transformed: false,
                 additional_cost: None,
+                cast_cost_modifier: None,
                 cleanup: offer_cleanup,
                 alternative_cost: None,
             },
@@ -19369,6 +19436,7 @@ mod tests {
             decline_runs_continuation: false,
             cardinality: ObjectSelectionCardinality::AnyNumber,
             pending_mana_ability: None,
+            role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
         };
 
         // Zero revealed so far: the chooser sees every option, nobody else sees any.

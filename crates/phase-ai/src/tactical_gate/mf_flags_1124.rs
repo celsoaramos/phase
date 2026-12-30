@@ -18,12 +18,17 @@
 //! trigger (prowess, "whenever you cast") on the AI's battlefield. A pure pump
 //! (Coordinated Assault) stays with `EffectTiming`'s soft trick score, as upstream
 //! pins it. Anything else keeps the action (fail open).
+//!
+//! 22/12/2026 (flag e812b199): Take Heart ("Target creature gets +2/+2 until end of
+//! turn. You gain 1 life for each attacking creature you control.") in the same step.
+//! A line that counts attacking creatures reads zero before attackers are declared
+//! (CR 508.1k), so it is as good a proof as a protective piece.
 
 use engine::game::functioning_abilities::battlefield_active_triggers;
 use engine::game::max_x_value;
 use engine::types::ability::{
-    Comparator, ContinuousModification, Duration, Effect, FilterProp, PtValue, TargetFilter,
-    TypeFilter,
+    Comparator, ContinuousModification, Duration, Effect, FilterProp, PtValue, QuantityExpr,
+    QuantityRef, TargetFilter, TypeFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -65,8 +70,13 @@ pub(super) fn assess_precombat_trick(ctx: &PolicyContext<'_>) -> Option<GateDeci
     }
     let effects = ctx.effects();
     if effects.is_empty()
-        || !effects.iter().all(|effect| is_combat_trick_effect(effect))
-        || !effects.iter().any(|effect| is_protective_effect(effect))
+        || !effects
+            .iter()
+            .all(|effect| is_combat_trick_effect(effect) || is_life_per_attacker(effect))
+        || !effects.iter().any(|effect| is_combat_trick_effect(effect))
+        || !effects
+            .iter()
+            .any(|effect| is_protective_effect(effect) || is_life_per_attacker(effect))
     {
         return None;
     }
@@ -113,10 +123,28 @@ pub fn is_combat_trick_effect(effect: &Effect) -> bool {
     }
 }
 
+/// "You gain N life for each attacking creature …": zero before attackers are declared.
+fn is_life_per_attacker(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::GainLife {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(typed),
+                },
+            },
+            ..
+        } if typed
+            .properties
+            .iter()
+            .any(|property| matches!(property, FilterProp::Attacking { .. }))
+    )
+}
+
 /// A grant that answers removal: a granted trigger (Supernatural Stamina's return on
 /// death) or hexproof/shroud/indestructible. Holding it is what makes the precombat
 /// cast a loss, not just a tell.
-fn is_protective_effect(effect: &Effect) -> bool {
+pub(super) fn is_protective_effect(effect: &Effect) -> bool {
     let Effect::GenericEffect {
         static_abilities, ..
     } = effect

@@ -2085,6 +2085,7 @@ fn announcement_window_display_uses_the_stack_entry_controller() {
                     frequency: engine::types::statics::CastFrequency::Unlimited,
                     source_id: None,
                     invalidation: None,
+                    starts: engine::types::ability::PlayPermissionStart::Immediately,
                     source_name: None,
                     exiled_by_ability_controller: None,
                     mana_spend_permission: None,
@@ -2610,10 +2611,13 @@ mod paused_permanent_spell_keeps_the_cast_time_controller_for_keep_riders {
             obj.toughness = Some(2);
             obj.base_power = Some(2);
             obj.base_toughness = Some(2);
-            obj.keywords.push(Keyword::Warp(ManaCost::Cost {
-                shards: vec![ManaCostShard::Red],
-                generic: 0,
-            }));
+            obj.keywords
+                .push(Keyword::Warp(engine::types::ability::AbilityCost::Mana {
+                    cost: ManaCost::Cost {
+                        shards: vec![ManaCostShard::Red],
+                        generic: 0,
+                    },
+                }));
             obj.base_keywords = obj.keywords.clone();
             let repl = ReplacementDefinition::new(ReplacementEvent::ChangeZone)
                 .mode(ReplacementMode::Optional { decline: None })

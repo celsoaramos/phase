@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use super::ability::{Comparator, ObjectProperty, QuantityExpr, SharedQualityRelation, TargetRef};
+use super::ability::{
+    Comparator, IterationCategory, ObjectProperty, QuantityExpr, SharedQuality,
+    SharedQualityRelation, TargetRef,
+};
 use super::identifiers::ObjectId;
 use super::keywords::{Keyword, KeywordKind};
 use super::player::PlayerId;
@@ -24,6 +27,26 @@ impl DayNight {
     }
 }
 
+/// CR 601.2f + CR 611.2a: How long an unused "next spell" effect waits for
+/// its spell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum NextSpellWindow {
+    /// "the next spell you cast this turn": a "this turn" effect, which ends
+    /// in the cleanup step (CR 514.2) if no qualifying spell was cast.
+    #[default]
+    ThisTurn,
+    /// "the next spell you cast" with no stated duration (Draconic Debut,
+    /// Xho Cai): CR 611.2a — it waits until a qualifying spell is cast.
+    UntilUsed,
+}
+
+impl NextSpellWindow {
+    /// Serde skip helper: the "this turn" window is the default.
+    pub fn is_this_turn(&self) -> bool {
+        matches!(self, NextSpellWindow::ThisTurn)
+    }
+}
+
 /// CR 601.2f: The kind of modification to apply to the next qualifying spell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -37,6 +60,18 @@ pub enum NextSpellModifier {
     /// CR 118.9a: "The next [filter] spell you cast this turn can be cast without
     /// paying its mana cost." Additional costs still apply (CR 118.8).
     WithoutPayingManaCost,
+    /// CR 614.1c + CR 122.6: "That creature enters with an additional <counter>
+    /// counter on it" (Savage Summoning) — the permanent the next qualifying
+    /// spell becomes enters with one more counter of this kind.
+    EntersWithCounter {
+        counter_type: crate::types::counter::CounterType,
+    },
+    /// CR 118.9 + CR 601.2b: "Rather than pay the mana cost of the next spell
+    /// you cast this turn, you may pay <cost>" (Marshland Bloodcaster: life
+    /// equal to that spell's mana value). An optional alternative cost offered
+    /// for the next qualifying spell; the modifier is used up by that cast
+    /// whether or not the alternative is chosen.
+    AlternativeCost { cost: super::ability::AbilityCost },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,11 +100,22 @@ pub enum TargetSelectionConstraint {
         comparator: Comparator,
         value: QuantityExpr,
     },
-    /// CR 115.1 + CR 205.2a + CR 601.2c: "up to one target … of each card type"
-    /// (Uldaros Theorix) — the chosen object targets must admit an injective
-    /// assignment to distinct card types (a multi-type card may stand for any one
-    /// of its types).
-    DistinctCardTypes,
+    /// CR 115.1 + CR 601.2c: one target per member of a category — "up to one
+    /// target … of each card type" (Uldaros Theorix, CR 205.2a) or "for each
+    /// color, up to one target … of that color" (Rogues' Gallery, CR 105.1).
+    /// The chosen object targets must admit an injective assignment to distinct
+    /// members (a multi-type or multicolored card may stand for any one of its
+    /// types or colors; a card with none stands for no member).
+    DistinctCategoryMembers { category: IterationCategory },
+    /// CR 115.1 + CR 601.2c: how the chosen object targets' characteristics
+    /// relate, for every listed quality. `Shares`: they all have one value in
+    /// common ("target creatures with equal toughness", CR 208.1; "two target
+    /// permanents that share a card type"). `DoesNotShare`: no two of them have
+    /// a value in common.
+    SharesQualities {
+        qualities: Vec<SharedQuality>,
+        relation: SharedQualityRelation,
+    },
 }
 
 #[derive(Deserialize)]
@@ -96,8 +142,15 @@ enum TargetSelectionConstraintWire {
     /// CR 115.1 + CR 205.2a + CR 601.2c: "up to one target … of each card type"
     /// (Uldaros Theorix) — the chosen object targets must admit an injective
     /// assignment to distinct card types (a multi-type card may stand for any one
-    /// of its types).
+    /// of its types). Legacy tag of `DistinctCategoryMembers { CardType }`.
     DistinctCardTypes,
+    DistinctCategoryMembers {
+        category: IterationCategory,
+    },
+    SharesQualities {
+        qualities: Vec<SharedQuality>,
+        relation: SharedQualityRelation,
+    },
 }
 
 impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
@@ -108,7 +161,12 @@ impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
                 Self::ObjectControllers { relation }
             }
             TargetSelectionConstraintWire::SameZoneOwner { zone } => Self::SameZoneOwner { zone },
-            TargetSelectionConstraintWire::DistinctCardTypes => Self::DistinctCardTypes,
+            TargetSelectionConstraintWire::DistinctCardTypes => Self::DistinctCategoryMembers {
+                category: IterationCategory::CardType,
+            },
+            TargetSelectionConstraintWire::DistinctCategoryMembers { category } => {
+                Self::DistinctCategoryMembers { category }
+            }
             TargetSelectionConstraintWire::Total {
                 property,
                 comparator,
@@ -122,6 +180,13 @@ impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
                 property: ObjectProperty::ManaValue,
                 comparator,
                 value,
+            },
+            TargetSelectionConstraintWire::SharesQualities {
+                qualities,
+                relation,
+            } => Self::SharesQualities {
+                qualities,
+                relation,
             },
         }
     }

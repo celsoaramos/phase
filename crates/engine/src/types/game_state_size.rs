@@ -274,6 +274,38 @@
 //! inline form came back), so `FormatConfig.house_emblems` is now the boxed
 //! field (`Box<Vec<String>>`, 8 B inline), measured 16,928 B there.
 //!
+//! MagicFinder fork (2026-12-19): the per-resolution die-result list
+//! (`die_results_this_resolution`, `Option<Box<Vec<i32>>>`, 8 B inline) came
+//! with boxing `pending_draw_step_teams` (24 B → 8 B, filled only while a
+//! shared-team draw step orders its seats): 16,912 B on x86_64 Linux.
+//! The "skips each instance of [a step or phase] this turn" record
+//! (`turn_unit_skips`, `Option<Box<Vec<TurnUnitSkip>>>`, 8 B inline) brings it
+//! to 16,920 B there.
+//! The previous turn's battlefield entry ledger
+//! (`battlefield_entries_last_turn`, `Box<im::Vector<_>>`, 8 B inline, read by
+//! "entered ... last turn" conditions) came with boxing `pending_untap_declines`
+//! (24 B → 8 B, filled only during one untap step's prompts). The tree before
+//! both measured 16,928 B on x86_64 Linux; `GameState` is 16-byte aligned, so
+//! the net 8 B saving keeps it at 16,928 B there.
+//!
+//! The previous turn's attacking-creature snapshot
+//! (`creatures_attacked_last_turn`, `Box<HashMap<_, _>>`, 8 B inline, read by
+//! "attacked during your last turn" gates) came with boxing
+//! `pending_begin_game_abilities` (24 B → 8 B, filled only between the end of
+//! mulligans and the first turn).
+//!
+//! The per-roller die results of a resolution (`die_rolls_this_way`,
+//! `Option<Box<Vec<PlayerDieResult>>>`, 8 B inline, read by "had the highest
+//! result") came with boxing `pending_miracle_offers` (24 B → 8 B, filled only
+//! between a first draw and its miracle offer).
+//!
+//! Two lanes merged (2026-12-30): the player damage ledger
+//! (`player_damage_this_game`, `Box<im::Vector<_>>`, 8 B inline) on one side,
+//! the repeated-process passes (`Option<Box<_>>`, 8 B) and the damage-this-way
+//! start (`usize`, 8 B) on the other, measured 16,944 B on x86_64 Linux.
+//! Boxing `pending_pregame_color_choices` (24 B → 8 B, filled only before the
+//! game begins) brings it back to 16,928 B.
+//!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.
 //!

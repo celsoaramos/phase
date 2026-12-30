@@ -779,7 +779,7 @@ fn supports_off_zone_keyword_query(modification: &ContinuousModification) -> boo
             // non-battlefield zone), so they must be retained by the off-zone
             // collector.
             | ContinuousModification::AddKeywordWithDerivedCost { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             // CR 608.2d + CR 613.1f: `RemoveChosenKeyword` strips the exact
             // keyword stored in the source's `chosen_attributes`
             // (Urborg / Walking Sponge). Same off-zone
@@ -872,7 +872,7 @@ fn modification_can_add_keyword_kind(
         // create a keyword — see the exactness argument on this function's doc.
         ContinuousModification::RemoveKeyword { .. }
         | ContinuousModification::RemoveChosenKeyword
-        | ContinuousModification::RemoveAllAbilities => false,
+        | ContinuousModification::RemoveAllAbilities { .. } => false,
         // Non-keyword arms: rejected by `supports_off_zone_keyword_query`, so
         // unreachable under that conjunct in `effect_can_add_off_zone_keyword_kind`.
         // Listed exhaustively (no wildcard) so a new `ContinuousModification`
@@ -890,6 +890,7 @@ fn modification_can_add_keyword_kind(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
         | ContinuousModification::AddType { .. }
@@ -908,6 +909,7 @@ fn modification_can_add_keyword_kind(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::SetColor { .. }
         | ContinuousModification::AddColor { .. }
@@ -915,7 +917,7 @@ fn modification_can_add_keyword_kind(
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // Designation-anchored control adds no keywords.
@@ -1022,7 +1024,7 @@ fn apply_keyword_modification(
                 OffZoneKeywordContribution::granted(keyword, effect, 0),
             );
         }
-        ContinuousModification::RemoveAllAbilities => keywords.clear(),
+        ContinuousModification::RemoveAllAbilities { .. } => keywords.clear(),
         // CR 608.2d + CR 613.1f + CR 702.14: Strip the *exact* keyword
         // chosen at resolution time — mirrors the battlefield
         // `RemoveChosenKeyword` arm in `layers.rs`. Uses `PartialEq` rather
@@ -1367,7 +1369,7 @@ mod tests {
                 ContinuousModification::RemoveKeyword {
                     keyword: Keyword::Dredge(2),
                 },
-                ContinuousModification::RemoveAllAbilities,
+                ContinuousModification::RemoveAllAbilities { except: None },
             ],
             None,
         );
@@ -1514,7 +1516,7 @@ mod tests {
             ),
             (
                 "RemoveAllAbilities",
-                ContinuousModification::RemoveAllAbilities,
+                ContinuousModification::RemoveAllAbilities { except: None },
             ),
         ] {
             let (mut state, source_id, target_id) = board(vec![modification]);
@@ -1611,6 +1613,7 @@ mod tests {
             count: 3,
             zone: Some(Zone::Graveyard),
             filter: None,
+            constraint: None,
         };
 
         state.add_transient_continuous_effect(
@@ -2047,7 +2050,9 @@ mod tests {
             .push(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::SpecificObject { id: target_id })
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
 
         assert!(effective_off_zone_keywords(&state, target_id).is_empty());
@@ -2247,7 +2252,9 @@ mod tests {
             stripper,
             StaticDefinition::continuous()
                 .affected(TargetFilter::SpecificObject { id: consider })
-                .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                    except: None,
+                }]),
         );
         push_static(
             &mut state,
@@ -2696,7 +2703,9 @@ mod tests {
         let combat_assignment = || {
             vec![
                 ContinuousModification::AssignDamageFromToughness,
-                ContinuousModification::AssignDamageAsThoughUnblocked,
+                ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                },
                 ContinuousModification::AssignNoCombatDamage,
             ]
         };
@@ -2749,6 +2758,7 @@ mod tests {
                 StaticMode::CastFromHandFree {
                     frequency: CastFrequency::Unlimited,
                     origin: CastFreeOrigin::Hand,
+                    grantee: crate::types::statics::ProhibitionScope::Controller,
                 },
             ]
             .into_iter()

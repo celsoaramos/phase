@@ -3004,6 +3004,7 @@ pub(crate) mod tests {
         let mut left = make_state();
         left.waiting_for = WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![ObjectId(30)],
             valid_block_targets: left_targets,
             block_requirements: left_requirements,
@@ -3015,6 +3016,7 @@ pub(crate) mod tests {
         let mut right = make_state();
         right.waiting_for = WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![ObjectId(30)],
             valid_block_targets: right_targets,
             block_requirements: right_requirements,
@@ -3743,7 +3745,7 @@ pub(crate) mod tests {
 
     const DISTANT_MELODY_ORACLE: &str =
         "Choose a creature type. Draw a card for each permanent you control of that type.";
-    const BRAVE_THE_ELEMENTS_ORACLE: &str = "Choose a color. White creatures you control gain protection from the chosen color until end of turn.";
+    const EXTINCTION_EVENT_ORACLE: &str = "Choose odd or even. Exile each creature with mana value of the chosen quality. (Zero is even.)";
     const THRIVING_GROVE_ORACLE: &str = "This land enters tapped. As it enters, choose a color other than green.\n{T}: Add {G} or one mana of the chosen color.";
     const DEMONIC_TUTOR_ORACLE: &str =
         "Search your library for a card, put that card into your hand, then shuffle.";
@@ -3808,38 +3810,38 @@ pub(crate) mod tests {
         state
     }
 
-    /// Brave the Elements cast and resolved up to its CR 608.2d color prompt.
-    /// Its choice does not persist, so the prompt carries no source.
-    fn brave_the_elements_prompt() -> GameState {
+    /// Extinction Event cast and resolved up to its CR 608.2d odd-or-even
+    /// prompt. Its choice does not persist, so the prompt carries no source.
+    fn extinction_event_prompt() -> GameState {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         let mut builder = scenario.add_spell_to_hand_from_oracle(
             P0,
-            "Brave the Elements",
-            true,
-            BRAVE_THE_ELEMENTS_ORACLE,
+            "Extinction Event",
+            false,
+            EXTINCTION_EVENT_ORACLE,
         );
         builder.with_mana_cost(ManaCost::Cost {
             generic: 0,
-            shards: vec![ManaCostShard::White],
+            shards: vec![ManaCostShard::Black],
         });
-        let brave = builder.id();
+        let event = builder.id();
         scenario.with_mana_pool(
             P0,
-            vec![ManaUnit::new(ManaType::White, brave, false, vec![])],
+            vec![ManaUnit::new(ManaType::Black, event, false, vec![])],
         );
-        let state = resolve_to_prompt(&mut scenario.build(), brave);
+        let state = resolve_to_prompt(&mut scenario.build(), event);
         assert!(
             matches!(
                 &state.waiting_for,
                 WaitingFor::NamedChoice {
                     player,
-                    choice_type: ChoiceType::Color { .. },
+                    choice_type: ChoiceType::OddOrEven,
                     source: None,
                     ..
                 } if *player == P0
             ),
-            "Brave the Elements must halt on its source-less color prompt, got {:?}",
+            "Extinction Event must halt on its source-less odd-or-even prompt, got {:?}",
             state.waiting_for
         );
         assert!(!state.withholds_priority());
@@ -4501,11 +4503,11 @@ pub(crate) mod tests {
             ));
         }
 
-        let brave = brave_the_elements_prompt();
-        for option in named_options(&brave) {
+        let event = extinction_event_prompt();
+        for option in named_options(&event) {
             rows.push(gate_row(
-                format!("brave/each {option}"),
-                &brave,
+                format!("extinction/each {option}"),
+                &event,
                 choose(&option),
                 Structural,
                 true,
@@ -6544,6 +6546,7 @@ pub(crate) mod tests {
         );
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![ObjectId(30)],
             valid_block_targets: targets,
             block_requirements: requirements,
@@ -7003,6 +7006,7 @@ pub(crate) mod tests {
         }
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![ObjectId(30)],
             valid_block_targets: targets,
             block_requirements: requirements,

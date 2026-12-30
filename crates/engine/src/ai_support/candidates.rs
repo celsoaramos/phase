@@ -336,29 +336,35 @@ fn counter_removal_candidates(
     player: PlayerId,
     available: &[(crate::types::counter::CounterType, u32)],
     max_total: Option<u32>,
+    min_total: u32,
 ) -> Vec<CandidateAction> {
+    // CR 608.2d + CR 609.3: the fewest and the most this prompt allows.
+    let take_up_to = |budget: u32| -> Vec<CounterRemoveChoice> {
+        let mut budget = budget;
+        available
+            .iter()
+            .filter_map(|(counter_type, count)| {
+                let take = (*count).min(budget);
+                budget -= take;
+                (take > 0).then(|| CounterRemoveChoice {
+                    counter_type: counter_type.clone(),
+                    count: take,
+                })
+            })
+            .collect()
+    };
+    let fewest = take_up_to(min_total);
+    let most = take_up_to(max_total.unwrap_or(u32::MAX));
     let mut actions = vec![candidate(
-        GameAction::ChooseCountersToRemove { selections: vec![] },
+        GameAction::ChooseCountersToRemove {
+            selections: fewest.clone(),
+        },
         TacticalClass::Selection,
         Some(player),
     )];
-    let mut budget = max_total.unwrap_or(u32::MAX);
-    let remove_all: Vec<CounterRemoveChoice> = available
-        .iter()
-        .filter_map(|(counter_type, count)| {
-            let take = (*count).min(budget);
-            budget -= take;
-            (take > 0).then(|| CounterRemoveChoice {
-                counter_type: counter_type.clone(),
-                count: take,
-            })
-        })
-        .collect();
-    if !remove_all.is_empty() {
+    if !most.is_empty() && most != fewest {
         actions.push(candidate(
-            GameAction::ChooseCountersToRemove {
-                selections: remove_all,
-            },
+            GameAction::ChooseCountersToRemove { selections: most },
             TacticalClass::Selection,
             Some(player),
         ));
@@ -523,8 +529,9 @@ pub fn candidate_actions_exact(state: &GameState) -> Vec<CandidateAction> {
             player,
             available,
             max_total,
+            min_total,
             ..
-        } => counter_removal_candidates(*player, available, *max_total),
+        } => counter_removal_candidates(*player, available, *max_total, *min_total),
         // CR 603.3b: Trigger ordering enumeration. Full n! permutations explode
         // (8! = 40320) so cap at n <= 4 (24 perms); larger groups generate only
         // identity + reverse, which is enough variety for search lookahead to
@@ -683,7 +690,10 @@ pub fn candidate_actions_exact(state: &GameState) -> Vec<CandidateAction> {
         // CR 107.1c: "you may repeat this process any number of times" — both
         // repeating and stopping are legitimate plays, so emit both for the
         // search to explore.
-        WaitingFor::RepeatDecision { player, .. } => vec![
+        // CR 705.2: "flip a coin until you lose a flip or choose to stop
+        // flipping" — flipping again and stopping are both legitimate plays.
+        WaitingFor::RepeatDecision { player, .. }
+        | WaitingFor::CoinFlipContinueChoice { player, .. } => vec![
             candidate(
                 GameAction::DecideOptionalEffect { accept: true },
                 TacticalClass::Selection,
@@ -1164,15 +1174,22 @@ pub fn candidate_actions_broad_with_probe(
             valid_attack_targets,
             valid_attack_targets_by_attacker,
             ..
-        } => attacker_actions(
-            state,
-            *player,
-            valid_attacker_ids,
-            valid_attack_targets,
-            valid_attack_targets_by_attacker.as_ref(),
-        ),
+        } => {
+            // CR 101.1 + CR 508.1a: legality comes from the attacking player's
+            // creatures (the engine's attack model reads the active player);
+            // the declaration is submitted by the prompted player, who may
+            // declare for another (`declaring_for`).
+            attacker_actions(
+                state,
+                *player,
+                valid_attacker_ids,
+                valid_attack_targets,
+                valid_attack_targets_by_attacker.as_ref(),
+            )
+        }
         WaitingFor::DeclareBlockers {
             player,
+            declaring_for,
             valid_blocker_ids,
             valid_block_targets,
             block_requirements,
@@ -1180,6 +1197,7 @@ pub fn candidate_actions_broad_with_probe(
         } => blocker_actions(
             state,
             *player,
+            declaring_for.unwrap_or(*player),
             valid_blocker_ids,
             valid_block_targets,
             block_requirements,
@@ -1548,17 +1566,30 @@ pub fn candidate_actions_broad_with_probe(
             // "any number" (Metalworker) admits every subset, which the shared
             // any-size enumerator covers with none, all, and each single card.
             let mut variants = match cardinality {
-                ObjectSelectionCardinality::Exactly { count } => {
+                // A random pick is never prompted; read as its exact count.
+                ObjectSelectionCardinality::Exactly { count }
+                | ObjectSelectionCardinality::AtRandom { count } => {
                     select_cards_variants(*player, cards, Some(*count as usize))
                 }
-                ObjectSelectionCardinality::AnyNumber => {
+                ObjectSelectionCardinality::AnyNumber
+                | ObjectSelectionCardinality::OnePerDistinct { .. } => {
                     select_cards_variants(*player, cards, None)
+                }
+                // CR 608.2d: "up to N" admits only the subsets no larger than N.
+                ObjectSelectionCardinality::UpTo { count } => {
+                    select_cards_variants(*player, cards, None)
+                        .into_iter()
+                        .filter(|variant| {
+                            matches!(&variant.action, GameAction::SelectCards { cards }
+                                if cards.len() <= *count as usize)
+                        })
+                        .collect()
                 }
             };
             // CR 701.20a: an optional reveal (e.g., reveal-lands) additionally
             // permits an empty selection to signal "I decline to reveal" — the
             // source's decline branch fires.
-            if *optional && !matches!(cardinality, ObjectSelectionCardinality::AnyNumber) {
+            if *optional && !cardinality.is_open_ended() {
                 variants.push(candidate(
                     GameAction::SelectCards { cards: vec![] },
                     TacticalClass::Selection,
@@ -1951,13 +1982,19 @@ pub fn candidate_actions_broad_with_probe(
             player,
             eligible,
             required_count,
+            keeper_slots,
             ..
         } => {
             // CR 101.4 + CR 701.21a: the first required_count eligible
             // permanents are within min..=max for exact and up-to prompts alike.
             // Enumerate a compact deterministic baseline and leave richer board
             // evaluation to the tactical policy layer.
-            let kept = eligible.iter().copied().take(*required_count).collect();
+            let kept = crate::game::effects::choose_and_sacrifice_rest::keeper_choice_baseline(
+                state,
+                eligible,
+                *required_count,
+                keeper_slots.as_deref(),
+            );
             vec![candidate(
                 GameAction::ChooseKeptPermanents { kept },
                 TacticalClass::Selection,
@@ -2115,10 +2152,21 @@ pub fn candidate_actions_broad_with_probe(
             actor,
             player,
             candidate_objects,
+            remaining_votes,
+            optional_votes,
             ..
         } => {
             let actor = actor.resolve(*player);
-            if candidate_objects.is_empty() {
+            // CR 701.38d: once only optional votes remain, declining them is
+            // legal too.
+            let decline = (*optional_votes >= *remaining_votes).then(|| {
+                candidate(
+                    GameAction::DecideOptionalEffect { accept: false },
+                    TacticalClass::Selection,
+                    Some(actor),
+                )
+            });
+            let ballots: Vec<_> = if candidate_objects.is_empty() {
                 // CR 701.38: named vote — each option is a legal ballot.
                 options
                     .iter()
@@ -2147,7 +2195,8 @@ pub fn candidate_actions_broad_with_probe(
                         )
                     })
                     .collect()
-            }
+            };
+            ballots.into_iter().chain(decline).collect()
         }
         WaitingFor::ModeChoice {
             player,
@@ -2528,14 +2577,60 @@ pub fn candidate_actions_broad_with_probe(
             resume: CostResume::ManaAbility { .. },
             ..
         } => bounded_select_card_candidates(*player, choices, [*count]),
+        // CR 601.2h + CR 602.2b: a sacrifice cost with a whole-set constraint
+        // ("three artifact tokens with different names") offers only the
+        // selections that satisfy it, through the handler's own check.
         WaitingFor::PayCost {
             player,
-            kind: PayCostKind::Sacrifice | PayCostKind::ExileFromZone { .. },
+            kind: PayCostKind::Sacrifice,
+            choices,
+            count,
+            min_count,
+            resume,
+        } => constrained_select_card_candidates(
+            state,
+            *player,
+            choices,
+            *min_count..=*count,
+            sacrifice_payment_constraint(resume),
+        ),
+        // CR 118.3 + CR 601.2h: an exile cost with a whole-set relation ("two
+        // creature cards from a single graveyard") offers only the selections
+        // that satisfy it, through the handler's own check.
+        WaitingFor::PayCost {
+            player,
+            kind: PayCostKind::ExileFromZone { .. },
+            choices,
+            count,
+            min_count,
+            resume,
+        } => constrained_select_card_candidates(
+            state,
+            *player,
+            choices,
+            *min_count..=*count,
+            exile_payment_constraint(resume),
+        ),
+        // CR 702.167b + CR 601.2h: craft materials with a whole-set constraint
+        // offer only the selections that satisfy it.
+        WaitingFor::PayCost {
+            player,
+            kind:
+                PayCostKind::ExileMaterials {
+                    constraint: Some(constraint),
+                    ..
+                },
             choices,
             count,
             min_count,
             ..
-        } => bounded_select_card_candidates(*player, choices, *min_count..=*count),
+        } => constrained_select_card_candidates(
+            state,
+            *player,
+            choices,
+            *min_count..=*count,
+            Some(constraint.as_ref()),
+        ),
         // CR 601.2f + CR 208.1: The aggregate Crew/Saddle/Teamwork tap cost is
         // paid by ANY creature subset whose summed current power satisfies the
         // advertised comparator — not a fixed cardinality. Enumerate minimal-cover
@@ -3114,7 +3209,10 @@ pub fn candidate_actions_broad_with_probe(
         }
         WaitingFor::OptionalEffectChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
-        | WaitingFor::TributeChoice { .. } => {
+        | WaitingFor::TributeChoice { .. }
+        // CR 701.20a: a first-draw reveal offer — reveal (listed first) or keep
+        // the card hidden.
+        | WaitingFor::FirstDrawRevealChoice { .. } => {
             vec![
                 candidate(
                     GameAction::DecideOptionalEffect { accept: true },
@@ -3404,7 +3502,7 @@ pub fn candidate_actions_broad_with_probe(
             player, name_count, ..
         } => {
             let mut seen = HashSet::new();
-            let names: Vec<String> = card_name_choice_candidates(state, *player, None)
+            let names: Vec<String> = card_name_choice_candidates(state, *player, None, None)
                 .into_iter()
                 .chain(state.all_card_names.iter().cloned())
                 .filter(|name| seen.insert(name.to_lowercase()))
@@ -3570,6 +3668,7 @@ pub fn candidate_actions_broad_with_probe(
             eligible,
             min,
             max,
+            constraint,
             ..
         } => {
             let mut unique = Vec::with_capacity(eligible.len());
@@ -3594,6 +3693,22 @@ pub fn candidate_actions_broad_with_probe(
                 SELECTION_CANDIDATE_CAP,
             )
             .into_iter()
+            // CR 608.2d + CR 201.2b: offer only sets that meet the printed
+            // relation among the chosen objects ("with different powers").
+            .filter(|targets| {
+                let ids: Vec<ObjectId> = targets
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                crate::game::effects::choose_from_zone::selection_satisfies_constraint(
+                    state,
+                    &ids,
+                    constraint.as_ref(),
+                )
+            })
             .map(|targets| {
                 candidate(
                     GameAction::SelectTargets { targets },
@@ -3886,6 +4001,7 @@ pub fn candidate_actions_broad_with_probe(
             slot_pools,
             keep_is_distinct: _,
             legal_new_targets,
+            new_target: _,
         } => retarget_actions(
             state,
             *stack_entry_index,
@@ -3965,7 +4081,11 @@ pub fn candidate_actions_broad_with_probe(
         // CR 107.1c + CR 107.14: Enumerate every legal amount in [min, max].
         // AI search layer picks among these; for a damage-scaling effect like
         // Galvanic Discharge the evaluator prefers the maximum (most damage).
+        // CR 615.7: every share of the shield in [min, max] is a legal answer.
         WaitingFor::PayAmountChoice {
+            player, min, max, ..
+        }
+        | WaitingFor::ShieldPreventionSplit {
             player, min, max, ..
         } => (*min..=*max)
             .map(|amount| {
@@ -4005,6 +4125,7 @@ pub fn candidate_actions_broad_with_probe(
         }
         | WaitingFor::RevealUntilKeptChoice { .. }
         | WaitingFor::RepeatDecision { .. }
+        | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::LearnChoice { .. }
         | WaitingFor::TopOrBottomChoice { .. }
         | WaitingFor::ClashChooseOpponent { .. }
@@ -4097,8 +4218,26 @@ pub fn candidate_actions_broad_with_probe(
                 .get(object_id)
                 .map(|o| o.card_id)
                 .unwrap_or(crate::types::identifiers::CardId(0));
-            let can_pay =
-                crate::game::casting::can_pay_cost_after_auto_tap(state, *player, *object_id, cost);
+            // CR 702.35a + CR 601.2h: a compound madness cost's non-mana part
+            // ("Pay 8 life") must be payable too.
+            let residual_payable = crate::game::casting_costs::alternative_cost_residual(
+                state,
+                *player,
+                *object_id,
+                CastingVariant::Madness,
+                None,
+            )
+            .is_ok_and(|residual| {
+                residual.is_none_or(|cost| {
+                    crate::game::cost_payability::AbilityCostPayability::is_payable_for_spell(
+                        &cost, state, *player, *object_id,
+                    )
+                })
+            });
+            let can_pay = residual_payable
+                && crate::game::casting::can_pay_cost_after_auto_tap(
+                    state, *player, *object_id, cost,
+                );
             let mut v: Vec<CandidateAction> = Vec::new();
             if can_pay {
                 v.push(candidate(
@@ -5534,6 +5673,21 @@ pub(crate) fn priority_actions_with_probe(
         ));
     }
 
+    // CR 116.2d: pay a static ability's printed cost to ignore its effect until
+    // end of turn (Leonin Arbiter). No timing gate — the rule grants the action
+    // "any time they have priority". This enumeration is the ONLY offering path.
+    for offer in crate::game::ignore_static_effect::ignore_static_effect_candidates(state, player) {
+        actions.push(candidate(
+            GameAction::IgnoreStaticEffect {
+                source: offer.source,
+                source_name: offer.source_name,
+                cost: offer.cost,
+            },
+            TacticalClass::Ability,
+            Some(player),
+        ));
+    }
+
     // CR 702.49: Offer Ninjutsu-family activations during combat
     // CR 702.61a: Ninjutsu is an activated ability — blocked by split second.
     // CR 805.5a: any living teammate may act when the team has priority.
@@ -5577,8 +5731,10 @@ pub(crate) fn priority_actions_with_probe(
         }
     }
 
-    // CR 702.190a: Offer Sneak-casts from HAND during declare blockers. For
-    // each hand object the player owns with an effective Sneak cost
+    // CR 702.190a: Offer Sneak-casts from HAND (and, CR 118.9b, from the
+    // graveyard under a permission admitting the sneak method, which the
+    // prepared-cost probe below enforces: Ninja Teen) during declare blockers.
+    // For each hand object the player owns with an effective Sneak cost
     // (intrinsic or granted via an off-zone keyword rider), pair it with each
     // of the player's unblocked attackers as the cost-payment creature.
     // Applies to any card type — CR 702.190a does not restrict the printed
@@ -5604,7 +5760,13 @@ pub(crate) fn priority_actions_with_probe(
                 .players
                 .iter()
                 .find(|p| p.id == player)
-                .map(|p| p.hand.iter().copied().collect::<Vec<_>>())
+                .map(|p| {
+                    p.hand
+                        .iter()
+                        .chain(p.graveyard.iter())
+                        .copied()
+                        .collect::<Vec<_>>()
+                })
                 .unwrap_or_default();
             for hand_id in hand_ids {
                 if keywords::effective_sneak_cost(state, hand_id).is_none() {
@@ -5834,8 +5996,12 @@ fn attacker_actions(
     actions
 }
 
+/// CR 101.1 + CR 509.1a: `submitter` answers the prompt; `player` is the
+/// defending player whose creatures block (they differ when an effect gives
+/// another player the declaration).
 fn blocker_actions(
     state: &GameState,
+    submitter: PlayerId,
     player: PlayerId,
     valid_blocker_ids: &[crate::types::identifiers::ObjectId],
     valid_block_targets: &std::collections::HashMap<
@@ -5912,7 +6078,7 @@ fn blocker_actions(
         let mut key = assignments.clone();
         key.sort_unstable();
         seen.insert(key)
-            .then(|| candidate(action, TacticalClass::Block, Some(player)))
+            .then(|| candidate(action, TacticalClass::Block, Some(submitter)))
     })
     .collect()
 }
@@ -6001,6 +6167,31 @@ pub(super) fn suspend_payment_candidates_are_exhaustive(
         } => true,
         _ => false,
     }
+}
+
+/// CR 601.2h + CR 602.2b: the whole-set constraint of the sacrifice cost a
+/// `PayCost` prompt is paying, read from the same cost the payment handler
+/// validates against (the selected cost, else the activation's cost).
+fn sacrifice_payment_constraint(resume: &CostResume) -> Option<&ChooseFromZoneConstraint> {
+    let cost = match resume {
+        CostResume::SpellCost { cost, .. } => Some(cost.as_ref()),
+        CostResume::Spell { spell } => spell.activation_cost.as_ref(),
+        _ => None,
+    }?;
+    casting::find_non_self_sacrifice_cost(cost)?
+        .constraint
+        .as_deref()
+}
+
+/// The whole-set relation of the exile cost a `PayCost` prompt pays: the
+/// attached cost of a spell's leg, or the pending activation's cost.
+fn exile_payment_constraint(resume: &CostResume) -> Option<&ChooseFromZoneConstraint> {
+    let cost = match resume {
+        CostResume::SpellCost { cost, .. } => Some(cost.as_ref()),
+        CostResume::Spell { spell } => spell.activation_cost.as_ref(),
+        _ => None,
+    }?;
+    casting::find_non_self_exile_constraint(cost)
 }
 
 fn bounded_select_card_candidates(
@@ -6452,17 +6643,24 @@ fn named_choice_actions(
         }
     }
 
-    if options.is_empty() && matches!(choice_type, ChoiceType::CardName { .. }) {
-        return card_name_choice_candidates(state, player, source_display_name)
-            .into_iter()
-            .map(|choice| {
-                candidate(
-                    GameAction::ChooseOption { choice },
-                    TacticalClass::Selection,
-                    Some(player),
-                )
-            })
-            .collect();
+    if let (true, ChoiceType::CardName { characteristic, .. }) = (options.is_empty(), choice_type) {
+        // CR 201.4a: only names of cards with the printed characteristic are
+        // legal answers; the same authority the answer seam checks.
+        return card_name_choice_candidates(
+            state,
+            player,
+            source_display_name,
+            characteristic.as_ref(),
+        )
+        .into_iter()
+        .map(|choice| {
+            candidate(
+                GameAction::ChooseOption { choice },
+                TacticalClass::Selection,
+                Some(player),
+            )
+        })
+        .collect();
     }
 
     options
@@ -6482,6 +6680,7 @@ fn card_name_choice_candidates(
     state: &GameState,
     player: PlayerId,
     source_display_name: Option<&str>,
+    characteristic: Option<&crate::types::ability::TypeFilter>,
 ) -> Vec<String> {
     const MAX_CARD_NAME_CANDIDATES: usize = 24;
 
@@ -6494,24 +6693,33 @@ fn card_name_choice_candidates(
         .iter()
         .map(|name| name.to_ascii_lowercase())
         .collect();
+    // CR 201.4 + CR 201.4a: a legal answer names a card in the Oracle reference
+    // and, for "choose a nonland card name", one with that characteristic.
+    let is_legal = |name: &str| {
+        legal_names.contains(&name.to_ascii_lowercase())
+            && crate::game::effects::choose::card_name_has_characteristic(
+                state,
+                name,
+                characteristic,
+            )
+    };
     let mut seen = HashSet::new();
     let mut choices = Vec::new();
 
     fn push_name(
         name: &str,
-        legal_names: &HashSet<String>,
+        is_legal: &dyn Fn(&str) -> bool,
         seen: &mut HashSet<String>,
         choices: &mut Vec<String>,
     ) {
-        let key = name.to_ascii_lowercase();
-        if !legal_names.contains(&key) || !seen.insert(key) {
+        if !is_legal(name) || !seen.insert(name.to_ascii_lowercase()) {
             return;
         }
         choices.push(name.to_string());
     }
 
     if let Some(source_display_name) = source_display_name {
-        push_name(source_display_name, &legal_names, &mut seen, &mut choices);
+        push_name(source_display_name, &is_legal, &mut seen, &mut choices);
     }
 
     // CR 708.2 + CR 406.3: a face-down card's name is hidden from everyone but
@@ -6530,7 +6738,7 @@ fn card_name_choice_candidates(
 
     let mut push_candidate = |name: &str| {
         if choices.len() < MAX_CARD_NAME_CANDIDATES {
-            push_name(name, &legal_names, &mut seen, &mut choices);
+            push_name(name, &is_legal, &mut seen, &mut choices);
         }
     };
 
@@ -6580,7 +6788,7 @@ fn card_name_choice_candidates(
         let fallback = state
             .all_card_names
             .iter()
-            .find(|name| seen.insert(name.to_ascii_lowercase()))
+            .find(|name| is_legal(name) && seen.insert(name.to_ascii_lowercase()))
             .cloned();
         if let Some(name) = fallback {
             choices.push(name);
@@ -6693,6 +6901,10 @@ fn mana_payment_actions(
             ConvokeMode::Waterbend => crate::game::casting::waterbend_taps_remaining(state, player),
             ConvokeMode::Convoke | ConvokeMode::Improvise | ConvokeMode::Delve => 0,
         };
+        // CR 702.51a + CR 702.126a: no tap past the mana the cost asks for.
+        let pays =
+            |mana_type| crate::game::casting::convoke_tap_has_mana_to_pay(state, player, mana_type);
+        let generic_left = pays(crate::types::mana::ManaType::Colorless);
         for &obj_id in &state.battlefield {
             let Some(obj) = state.objects.get(&obj_id) else {
                 continue;
@@ -6729,7 +6941,7 @@ fn mana_payment_actions(
                         obj,
                         player,
                         ConvokeMode::Improvise,
-                    ) =>
+                    ) && generic_left =>
                 {
                     // CR 702.126a: Improvise pays generic mana — always colorless.
                     actions.push(candidate(
@@ -6750,20 +6962,25 @@ fn mana_payment_actions(
                     ) =>
                 {
                     // CR 702.51a: Colorless (for generic) always available
-                    actions.push(candidate(
-                        GameAction::TapForConvoke {
-                            object_id: obj_id,
-                            mana_type: crate::types::mana::ManaType::Colorless,
-                        },
-                        TacticalClass::Mana,
-                        Some(player),
-                    ));
+                    if generic_left {
+                        actions.push(candidate(
+                            GameAction::TapForConvoke {
+                                object_id: obj_id,
+                                mana_type: crate::types::mana::ManaType::Colorless,
+                            },
+                            TacticalClass::Mana,
+                            Some(player),
+                        ));
+                    }
                     // CR 702.51a: one colored tap per color the creature has — but only
                     // colors the cost can actually use. A colored convoke marker pays only a
                     // matching colored pip, so a color absent from the cost is a wasted tap.
                     // `contributes_to` covers hybrid/Phyrexian/two-brid pips. When the cost is
                     // unavailable, offer every color rather than risk pruning a useful option.
                     for color in &obj.color {
+                        if !pays(mana_sources::mana_color_to_type(color)) {
+                            continue;
+                        }
                         if let Some(shards) = convoke_cost_shards {
                             if !shards.iter().any(|shard| shard.contributes_to(*color)) {
                                 continue;
@@ -7867,6 +8084,7 @@ mod tests {
             unchosen_pile_effect: None,
             source_id: ObjectId(1),
             pile_source: crate::types::ability::PileSource::Battlefield,
+            chooser_rule: crate::types::game_state::PileChooser::Fixed,
         };
         candidate_actions(state)
             .into_iter()
@@ -8418,6 +8636,8 @@ mod tests {
             min: 0,
             max: Some(2),
             trigger_event: None,
+            constraint: None,
+            eligibility: None,
         };
 
         let actions = candidate_actions(&state);
@@ -8455,6 +8675,8 @@ mod tests {
             min: 2,
             max: Some(2),
             trigger_event: None,
+            constraint: None,
+            eligibility: None,
         };
         let required_actions = candidate_actions(&state);
         assert!(required_actions.iter().all(|candidate| matches!(
@@ -9348,6 +9570,7 @@ mod tests {
         let a2 = make_attacker(&mut state, 2);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![a1, a2],
             valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
             valid_attack_targets_by_attacker: None,
@@ -9400,6 +9623,7 @@ mod tests {
         let other_b = AttackTarget::Player(PlayerId(3));
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             // First target deliberately first, to catch a first-target-only generator.
             valid_attack_targets: vec![first, other_a, other_b],
@@ -9462,6 +9686,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![a, b],
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(1)),
@@ -9539,6 +9764,7 @@ mod tests {
         // Required/goading player P1 deliberately ordered LAST.
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![directed, goaded],
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(2)),

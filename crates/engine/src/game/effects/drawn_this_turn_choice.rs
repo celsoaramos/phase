@@ -59,6 +59,11 @@ pub fn resolve(
 }
 
 pub fn record_drawn_card(state: &mut GameState, player: PlayerId, object_id: ObjectId) {
+    // CR 121.1: stamp the drawn card for "cards you drew this turn" filters.
+    let turn = state.turn_number;
+    if let Some(object) = state.objects.get_mut(&object_id) {
+        object.drawn_turn = Some(turn);
+    }
     state
         .cards_drawn_this_turn
         .entry(player)

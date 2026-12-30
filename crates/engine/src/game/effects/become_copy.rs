@@ -1,5 +1,7 @@
 use crate::database::synthesis::install_changeling_cda_for_keywords;
-use crate::game::effects::token_copy::{copies_own_source, copy_source, CopySourceReferent};
+use crate::game::effects::token_copy::{
+    copies_own_source, copies_source_attachment_host, copy_source, CopySourceReferent,
+};
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::game_object::DisplayIdentity;
 use crate::game::game_object::ObjectIncarnationRefExt;
@@ -54,11 +56,22 @@ pub fn resolve(
     // The Flood of Mars) copies the ability's own source, with its last-known
     // copiable values once it has left; any other copy source is the declared
     // object target.
-    let source = if copies_own_source(&ability.effect) {
+    let source = if copies_source_attachment_host(&ability.effect) {
+        // CR 303.4 + CR 609.3: with no host to read, the copy does nothing.
+        let Some(source) = copy_source(state, ability, CopySourceReferent::AttachmentHost) else {
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::from(&ability.effect),
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(());
+        };
+        source
+    } else if copies_own_source(&ability.effect) {
         copy_source(state, ability, CopySourceReferent::OwnSource)
             .ok_or(EffectError::ObjectNotFound(ability.source_id))?
     } else {
-        let target_id = ability
+        let declared = ability
             .targets
             .iter()
             .filter_map(|t| match t {
@@ -72,8 +85,22 @@ pub fn resolve(
             // derived from the same authority the slot builder uses, so this index
             // cannot drift from the surfaced slot order. Mirrors
             // `fight::resolve_fight_fighters`.
-            .nth(crate::game::ability_utils::become_copy_copy_source_target_index(&ability.effect))
-            .ok_or_else(|| EffectError::MissingParam("BecomeCopy requires a target".to_string()))?;
+            .nth(crate::game::ability_utils::become_copy_copy_source_target_index(&ability.effect));
+        let Some(target_id) = declared else {
+            // CR 115.6 + CR 608.2c: "a copy of up to one other target creature" (Fleeting
+            // Reflection) with no copy source chosen changes nothing.
+            if ability.targeting_is_optional() {
+                events.push(GameEvent::EffectResolved {
+                    kind: EffectKind::from(&ability.effect),
+                    source_id: ability.source_id,
+                    subject: None,
+                });
+                return Ok(());
+            }
+            return Err(EffectError::MissingParam(
+                "BecomeCopy requires a target".to_string(),
+            ));
+        };
         copy_source(state, ability, CopySourceReferent::Object(target_id))
             .ok_or(EffectError::ObjectNotFound(target_id))?
     };
@@ -100,6 +127,47 @@ pub fn resolve(
     };
 
     apply_copy_values_to_recipients(state, ability, &recipient, copy, events)
+}
+
+/// CR 707.9b: settles a P/T copy exception that names the copying object's own
+/// power or toughness into its fixed value, read before the copy effect exists.
+fn settle_own_pt_copy_exception(
+    state: &GameState,
+    recipient_id: ObjectId,
+    modification: ContinuousModification,
+) -> ContinuousModification {
+    use crate::types::ability::{ObjectScope, QuantityExpr, QuantityRef};
+    let Some(recipient) = state.objects.get(&recipient_id) else {
+        return modification;
+    };
+    match &modification {
+        ContinuousModification::SetPowerDynamic {
+            value:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::Power {
+                            scope: ObjectScope::Source,
+                            ..
+                        },
+                },
+        } => recipient
+            .power
+            .map(|value| ContinuousModification::SetPower { value })
+            .unwrap_or(modification),
+        ContinuousModification::SetToughnessDynamic {
+            value:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::Toughness {
+                            scope: ObjectScope::Source,
+                        },
+                },
+        } => recipient
+            .toughness
+            .map(|value| ContinuousModification::SetToughness { value })
+            .unwrap_or(modification),
+        _ => modification,
+    }
 }
 
 #[derive(Clone)]
@@ -138,6 +206,15 @@ pub(crate) fn apply_precomputed_copy_values(
         additional_modifications,
         effect_kind,
     } = copy;
+
+    // CR 707.9b + CR 718.3b: "its power and toughness are equal to this
+    // creature's power and toughness" (Hulking Metamorph) reads the copying
+    // object's own P/T once, before the copy applies — its prototype values
+    // when it was cast prototyped — and that final value is copiable.
+    let additional_modifications: Vec<_> = additional_modifications
+        .into_iter()
+        .map(|modification| settle_own_pt_copy_exception(state, recipient_id, modification))
+        .collect();
 
     let classified_modifications: Vec<_> = additional_modifications
         .iter()
@@ -447,8 +524,9 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::RemoveKeyword { .. }
             | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+            | ContinuousModification::GrantKeywordsOfKind { .. }
             | ContinuousModification::GrantReplacement { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::RemoveType { .. }
             | ContinuousModification::RemoveSubtype { .. }
             | ContinuousModification::SetDynamicPower { .. }
@@ -463,13 +541,14 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::AddAllBasicLandTypes
             | ContinuousModification::AddAllLandTypes
             | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddSubtypesOf { .. }
             | ContinuousModification::AddChosenColor { .. }
             | ContinuousModification::RemoveChosenKeyword
             | ContinuousModification::AddChosenKeyword
             | ContinuousModification::AddStaticMode { .. }
             | ContinuousModification::SwitchPowerToughness
             | ContinuousModification::AssignDamageFromToughness
-            | ContinuousModification::AssignDamageAsThoughUnblocked
+            | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
             | ContinuousModification::AssignNoCombatDamage
             | ContinuousModification::ChangeController
             // CR 613.1b: designation-anchored control is layered (layer 2)
@@ -804,6 +883,24 @@ impl FoldableCopyException<'_> {
     }
 }
 
+/// The targets a `ParentTarget` recipient reads: the chain root's when this instruction
+/// announced a target of its own, else the inherited ones.
+fn parent_recipient_targets(ability: &ResolvedAbility) -> &[TargetRef] {
+    let root = &ability.context.chain_root_targets;
+    let declares_source = matches!(
+        &ability.effect,
+        Effect::BecomeCopy { target, .. } if !target.is_context_ref()
+    );
+    let root_names_an_object = root
+        .iter()
+        .any(|target| matches!(target, TargetRef::Object(_)));
+    if declares_source && root_names_an_object {
+        root
+    } else {
+        &ability.targets
+    }
+}
+
 fn apply_copy_values_to_recipients(
     state: &mut GameState,
     ability: &ResolvedAbility,
@@ -836,14 +933,18 @@ fn apply_copy_values_to_recipients(
         // inherited object target(s); any other filter resolves against the
         // battlefield at resolution and is then locked (Mirrorweave,
         // Mirrorform, Niko's "Shards you control", Assimilation Aegis' host).
-        crate::types::ability::CopyRecipient::Untargeted(TargetFilter::ParentTarget) => ability
-            .targets
-            .iter()
-            .filter_map(|t| match t {
-                TargetRef::Object(id) => Some(*id),
-                TargetRef::Player(_) => None,
-            })
-            .collect(),
+        // CR 608.2c: an instruction that announced its own copy source ("it becomes a copy
+        // of up to one other target creature", Fleeting Reflection) holds that source in
+        // `targets`; "it" is the object the chain's first instruction targeted.
+        crate::types::ability::CopyRecipient::Untargeted(TargetFilter::ParentTarget) => {
+            parent_recipient_targets(ability)
+                .iter()
+                .filter_map(|t| match t {
+                    TargetRef::Object(id) => Some(*id),
+                    TargetRef::Player(_) => None,
+                })
+                .collect()
+        }
         crate::types::ability::CopyRecipient::Untargeted(filter) => {
             let ctx = FilterContext::from_ability(ability);
             state
@@ -1725,6 +1826,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(clone)],
             clone,

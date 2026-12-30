@@ -734,8 +734,8 @@ pub enum ResolvedControllerOverrideReplayInvariantError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedEntryProvenanceCommand {
     pub object: ObjectIncarnationRef,
-    pub expected_old_source: Option<ObjectId>,
-    pub resulting_source: ObjectId,
+    pub expected_old_source: Option<ObjectIncarnationRef>,
+    pub resulting_source: ObjectIncarnationRef,
     pub cause: RulesExecutionNodeRef,
 }
 
@@ -751,8 +751,8 @@ pub enum ResolvedEntryProvenanceReplayInvariantError {
     },
     #[error("entry-provenance precondition mismatch: expected {expected:?}, found {found:?}")]
     SourcePreconditionMismatch {
-        expected: Option<ObjectId>,
-        found: Option<ObjectId>,
+        expected: Option<ObjectIncarnationRef>,
+        found: Option<ObjectIncarnationRef>,
     },
 }
 
@@ -917,6 +917,12 @@ pub struct ResolvedTokenCreationCommand {
     /// `skip_serializing_if` keeps the ordinary case byte-identical on the wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_zone: Option<Zone>,
+    /// CR 609.1: the spell or ability whose instruction created the token, as
+    /// its entry record names it; replay stamps it onto the rebuilt record.
+    /// `default` keeps pre-change journals parsing; `skip_serializing_if`
+    /// keeps a causeless birth byte-identical on the wire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone_change_cause: Option<crate::types::game_state::ZoneChangeCause>,
     pub cause: RulesExecutionNodeRef,
 }
 
@@ -1144,6 +1150,10 @@ pub struct ResolvedLibraryShuffleCommand {
     pub pre_word_pos: u128,
     pub post_word_pos: u128,
     pub cause: RulesExecutionNodeRef,
+    /// CR 603.2 + CR 109.5: the spell or ability whose instruction shuffled
+    /// the library, carried into the replayed `ShuffledLibrary` event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<ObjectId>,
 }
 
 /// CR 613.7k: one retained sticker's renewal, in prior relative timestamp order.
@@ -4722,6 +4732,7 @@ mod tests {
             pre_word_pos: 7,
             post_word_pos: 7,
             cause,
+            source_id: None,
         };
         assert_eq!(validate_library_shuffle_receipt(&receipt), Ok(()));
         journal.record_library_shuffle(receipt.clone()).unwrap();
@@ -4782,6 +4793,7 @@ mod tests {
                 pre_word_pos: 7,
                 post_word_pos: 11,
                 cause,
+                source_id: None,
             })
             .unwrap();
         assert_eq!(

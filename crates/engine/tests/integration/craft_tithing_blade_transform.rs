@@ -101,10 +101,12 @@ fn craft_ability(cost: ManaCost) -> AbilityDefinition {
                 count: 1,
                 zone: Some(Zone::Battlefield),
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             },
             AbilityCost::ExileMaterials {
                 materials: craft_with_creature_materials(),
                 count: CostObjectCount::exactly(1),
+                constraint: None,
             },
         ],
     })
@@ -143,6 +145,7 @@ fn craft_activation_offers_materials_detour_and_exiles_source_plus_material() {
             },
             materials: craft_with_creature_materials(),
             count: CostObjectCount::exactly(1),
+            constraint: None,
         })
         .with_ability_definition(craft_ability(ManaCost::Cost {
             shards: vec![],
@@ -457,6 +460,7 @@ fn craft_returns_blade_transformed_and_front_etb_does_not_refire() {
             },
             materials: craft_with_creature_materials(),
             count: CostObjectCount::exactly(1),
+            constraint: None,
         })
         .with_ability_definition(craft_ability(ManaCost::Cost {
             shards: vec![],

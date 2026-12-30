@@ -15,7 +15,7 @@ use engine::game::restrictions::{
 };
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
-use engine::types::ability::{ChosenAttribute, Effect, TargetFilter};
+use engine::types::ability::{ChosenAttribute, Effect, QuantityExpr, QuantityRef, TargetFilter};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
@@ -627,8 +627,10 @@ fn d1_block_reasons() {
     }
 }
 
+/// CR 702.62a + CR 107.3d: "Suspend X—[cost]. X can't be 0." gives the card
+/// its hand action, putting the announced X (at least 1) time counters on it.
 #[test]
-fn x1_suspend_x_has_no_hand_ability() {
+fn x1_suspend_x_has_an_announced_x_hand_ability() {
     for (name, cost, text) in [
         ("Aeon Chronicler", "{3}{U}{U}", AEON_CHRONICLER),
         ("Benalish Commander", "{3}{W}", BENALISH_COMMANDER),
@@ -641,13 +643,22 @@ fn x1_suspend_x_has_no_hand_ability() {
         assert!(
             obj.keywords
                 .iter()
-                .any(|k| matches!(k, Keyword::Suspend { .. })),
+                .any(|k| matches!(k, Keyword::Suspend { count: 0, cost } if cost.has_x())),
             "{name}"
         );
-        assert_eq!(suspend_index(&r, card), None, "{name}");
+        let index = suspend_index(&r, card).expect("Suspend X's hand action");
+        let action = &obj.abilities[index];
+        assert_eq!(action.min_x_value, 1, "{name}: X can't be 0");
         assert!(
-            !legal_actions(r.state()).iter().any(
-                |a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == card)
+            matches!(
+                action.effect.as_ref(),
+                Effect::PutCounter {
+                    counter_type: CounterType::Time,
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::Variable { name },
+                    },
+                    target: TargetFilter::SelfRef,
+                } if name == "X"
             ),
             "{name}"
         );

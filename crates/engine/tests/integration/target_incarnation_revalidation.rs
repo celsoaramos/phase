@@ -183,6 +183,7 @@ fn interactive_same_object_id_retarget_refreshes_selected_target_pin() {
         }],
         slot_pools: vec![vec![TargetRef::Object(target)]],
         legal_new_targets: vec![TargetRef::Object(target)],
+        new_target: None,
     };
 
     runner
@@ -226,6 +227,7 @@ fn forced_same_object_id_retarget_refreshes_selected_target_pin() {
             target: TargetFilter::StackSpell,
             scope: RetargetScope::Single,
             forced_to: Some(creature_target_filter.clone()),
+            new_target: None,
         },
         vec![TargetRef::Object(stack_entry_id)],
         retarget_id,

@@ -891,7 +891,7 @@ pub(crate) fn parse_enchanted_becomes_type_with_ability(
         return None;
     }
 
-    modifications.push(ContinuousModification::RemoveAllAbilities);
+    modifications.push(ContinuousModification::RemoveAllAbilities { except: None });
     // GrantAbility AFTER RemoveAllAbilities so the granted ability survives.
     modifications.extend(grant_modifications);
 
@@ -1177,7 +1177,7 @@ pub(crate) fn parse_enchanted_is_type(
     ))
     .parse(after_type_lower)
     {
-        modifications.push(ContinuousModification::RemoveAllAbilities);
+        modifications.push(ContinuousModification::RemoveAllAbilities { except: None });
         r
     } else if let Ok((r, _)) =
         alt((tag::<_, _, VE>("is a "), tag::<_, _, VE>("is an "))).parse(after_type_lower)
@@ -1924,7 +1924,15 @@ pub(crate) fn parse_pronoun_becomes_type_static(
         body_text,
         &mut ParseContext::default(),
     ) {
-        super::oracle_effect::animation::animation_modifications(&spec)
+        // CR 205.1a + CR 205.1b: a granted subtype replaces the object's subtypes
+        // of that set ("~ is a Bear …", Circle of the Moon Druid) unless the text
+        // retains them ("in addition to its other types", "still a …").
+        let retains_prior_types = nom_primitives::scan_contains(body.lower, "in addition to")
+            || nom_primitives::scan_contains(body.lower, "still a");
+        super::oracle_effect::animation::animation_modifications_with_replacement(
+            &spec,
+            retains_prior_types,
+        )
     } else if conjunct_modifications.is_some() {
         // A conjunct WAS peeled but the spec parser cannot claim the animation
         // half. The legacy fallback below is not an alternative here: it reads
@@ -2662,14 +2670,6 @@ pub(crate) fn parse_subject_is_color(
         _ => parse_continuous_subject_filter(subject)?,
     };
 
-    // CR 604.3: a self-referential color line ("~ is colorless") is a
-    // characteristic-defining ability owned by `parse_self_subject_is_color_cda`
-    // (it sets `characteristic_defining` and functions in all zones). Decline so
-    // it is never emitted as a plain Layer-5 static.
-    if matches!(affected, TargetFilter::SelfRef) {
-        return None;
-    }
-
     // CR 105.3: "the chosen color" [+ optional additive retain-suffix] reads the
     // source's chosen color attribute. Bare form → set/replace
     // ([`ColorChangeMode::Set`], Shimmerwilds Growth / Shifting Sky). Additive
@@ -2696,6 +2696,10 @@ pub(crate) fn parse_subject_is_color(
     .ok()
     .map(|(_, mode)| mode);
 
+    // CR 613.1e + CR 604.3a: "~ is the chosen color" (Alloy Golem) reads a
+    // choice made as the permanent entered, so it is a Layer-5 effect of the
+    // permanent itself, not a characteristic-defining ability — the chosen color
+    // does not exist outside the battlefield.
     if let Some(mode) = chosen_color_mode {
         return Some(
             StaticDefinition::continuous()
@@ -2703,6 +2707,14 @@ pub(crate) fn parse_subject_is_color(
                 .modifications(vec![ContinuousModification::AddChosenColor { mode }])
                 .description(description.to_string()),
         );
+    }
+
+    // CR 604.3: a self-referential color line ("~ is colorless") is a
+    // characteristic-defining ability owned by `parse_self_subject_is_color_cda`
+    // (it sets `characteristic_defining` and functions in all zones). Decline so
+    // it is never emitted as a plain Layer-5 static.
+    if matches!(affected, TargetFilter::SelfRef) {
+        return None;
     }
 
     // Fixed colors / "all colors" / "colorless" (CR 105.1 / CR 105.2 / CR 105.2c),
@@ -2742,17 +2754,25 @@ pub(crate) fn parse_subject_is_supertype(
     tp: &TextPair<'_>,
     description: &str,
 ) -> Option<StaticDefinition> {
-    let (subject_tp, predicate_tp) = tp
-        .split_around(" is ")
-        .or_else(|| tp.split_around(" are "))?;
+    // CR 205.4b: a contracted negative copula ("isn't" / "aren't") states the
+    // same supertype loss as "is not" / "are not".
+    let (subject_tp, predicate_tp, contracted_negation) = tp
+        .split_around(" isn't ")
+        .or_else(|| tp.split_around(" aren't "))
+        .map(|(subject, predicate)| (subject, predicate, true))
+        .or_else(|| {
+            tp.split_around(" is ")
+                .or_else(|| tp.split_around(" are "))
+                .map(|(subject, predicate)| (subject, predicate, false))
+        })?;
     let subject = subject_tp.original.trim();
     let predicate = predicate_tp.original.trim().trim_end_matches('.').trim();
 
+    // CR 604.3a(1): a characteristic-defining ability defines only colors,
+    // subtypes, power, or toughness, so a line about the object's own SUPERTYPE
+    // ("Aeve isn't legendary if it's a token") is a plain Layer-4 static that
+    // affects its source, not a CDA.
     let affected = parse_continuous_subject_filter(subject)?;
-    // CR 604.3: a self-referential line would be a CDA, not a Layer-4 static.
-    if matches!(affected, TargetFilter::SelfRef) {
-        return None;
-    }
     // CR 613 dispatch ownership: the attached "Enchanted/Equipped [type] is
     // [supertype]" Aura/Equipment form is owned by the predicate seam
     // (`parse_supertype_grant` via `parse_continuous_gets_has` — Glittering Frost,
@@ -2779,24 +2799,46 @@ pub(crate) fn parse_subject_is_supertype(
     )))
     .parse(predicate_lower.as_str())
     {
-        Ok((rest, negation)) => (rest, negation.is_some()),
-        Err(_) => (predicate_lower.as_str(), false),
+        Ok((rest, negation)) => (rest, contracted_negation || negation.is_some()),
+        Err(_) => (predicate_lower.as_str(), contracted_negation),
     };
-    let (_, supertype) = all_consuming(nom_target::parse_supertype_word)
-        .parse(supertype_input)
-        .ok()?;
+    // CR 604.1 + CR 611.3a: an optional trailing "if <condition>" scopes when the
+    // static's statement is true (Aeve, Progenitor Ooze: "… if it's a token");
+    // the condition reads the affected object through the shared condition
+    // authority.
+    let (_, (supertype, condition)) = all_consuming((
+        nom_target::parse_supertype_word,
+        opt(preceded(tag(" if "), nom_condition::parse_inner_condition)),
+    ))
+    .parse(supertype_input)
+    .ok()?;
 
     let modification = if is_remove {
         ContinuousModification::RemoveSupertype { supertype }
     } else {
         ContinuousModification::AddSupertype { supertype }
     };
-    Some(
-        StaticDefinition::continuous()
-            .affected(affected)
-            .modifications(vec![modification])
-            .description(description.to_string()),
+    let mut def = StaticDefinition::continuous()
+        .affected(affected)
+        .modifications(vec![modification])
+        .description(description.to_string());
+    def.condition = condition;
+    Some(def)
+}
+
+/// CR 205.4b + CR 613.1d: routing gate for a source's own supertype loss
+/// ("~ isn't legendary if it's a token" — Aeve, Progenitor Ooze). The line has no
+/// verb the static classifier keys on, so without this it reaches the effect
+/// parser and stays unimplemented. Routes only; `parse_subject_is_supertype`
+/// decides whether the whole line parses.
+pub(crate) fn is_self_supertype_loss_static(lower: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>("~ "),
+        alt((tag("isn't "), tag("is not "), tag("is no longer "))),
+        nom_target::parse_supertype_word,
     )
+        .parse(lower)
+        .is_ok()
 }
 
 /// CR 305.7: Decompose the predicate of a land type-changing static into layer-4
@@ -3054,7 +3096,7 @@ pub(crate) fn parse_compound_all_subjects_type_replacement(
 
     let predicate = predicate_tp.original.trim().trim_end_matches('.').trim();
     // CR 205.1b: additive predicates are owned by the additive compound handler.
-    if super::oracle_effect::animation::has_in_addition_to_other_types(predicate) {
+    if super::oracle_effect::animation::retains_prior_card_types(predicate) {
         return None;
     }
 
@@ -3064,14 +3106,14 @@ pub(crate) fn parse_compound_all_subjects_type_replacement(
     )?;
     let modifications =
         super::oracle_effect::animation::animation_modifications_with_replacement(&spec, false);
+    // The predicate must make the objects creatures, added or set (CR 205.1a).
     if modifications.is_empty()
-        || !modifications.iter().any(|modification| {
-            matches!(
-                modification,
-                ContinuousModification::AddType {
-                    core_type: CoreType::Creature
-                }
-            )
+        || !modifications.iter().any(|modification| match modification {
+            ContinuousModification::AddType { core_type } => *core_type == CoreType::Creature,
+            ContinuousModification::SetCardTypes { core_types } => {
+                core_types.contains(&CoreType::Creature)
+            }
+            _ => false,
         })
     {
         return None;
@@ -3270,6 +3312,41 @@ pub(crate) fn parse_all_creature_types_grant(
         StaticDefinition::continuous()
             .affected(affected)
             .modifications(vec![ContinuousModification::AddAllCreatureTypes])
+            .description(text.to_string()),
+    )
+}
+
+/// Fork (MagicFinder) — CR 205.3i + CR 604.3: "~ is every nonbasic land type"
+/// (Planar Nexus). A characteristic-defining self grant of each nonbasic land
+/// subtype; only the self subject, and the predicate must end the line.
+pub(crate) fn parse_every_nonbasic_land_type_grant(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<StaticDefinition> {
+    let (subject_tp, rest_tp) = tp.split_around(" is every nonbasic land type")?;
+    let tail = rest_tp.lower.trim().trim_end_matches('.').trim();
+    if !tail.is_empty() || subject_tp.lower.trim() != "~" {
+        return None;
+    }
+    Some(
+        StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(
+                crate::types::card_type::LAND_SUBTYPES
+                    .iter()
+                    // CR 305.6: the basic land types are not nonbasic land types.
+                    .filter(|subtype| {
+                        !matches!(
+                            **subtype,
+                            "Plains" | "Island" | "Swamp" | "Mountain" | "Forest"
+                        )
+                    })
+                    .map(|subtype| ContinuousModification::AddSubtype {
+                        subtype: (*subtype).to_string(),
+                    })
+                    .collect(),
+            )
+            .cda()
             .description(text.to_string()),
     )
 }

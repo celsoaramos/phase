@@ -25,28 +25,31 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let (chooser_filter, filter, min, max, cardinality, eligibility) = match &ability.effect {
-        Effect::ChooseObjectsIntoTrackedSet {
-            chooser,
-            filter,
-            min,
-            max,
-            cardinality,
-            eligibility,
-        } => (
-            chooser.clone(),
-            filter.clone(),
-            *min,
-            *max,
-            *cardinality,
-            eligibility.clone(),
-        ),
-        _ => {
-            return Err(EffectError::MissingParam(
-                "ChooseObjectsIntoTrackedSet".to_string(),
-            ))
-        }
-    };
+    let (chooser_filter, filter, min, max, cardinality, eligibility, constraint) =
+        match &ability.effect {
+            Effect::ChooseObjectsIntoTrackedSet {
+                chooser,
+                filter,
+                min,
+                max,
+                cardinality,
+                eligibility,
+                constraint,
+            } => (
+                chooser.clone(),
+                filter.clone(),
+                *min,
+                *max,
+                *cardinality,
+                eligibility.clone(),
+                constraint.clone(),
+            ),
+            _ => {
+                return Err(EffectError::MissingParam(
+                    "ChooseObjectsIntoTrackedSet".to_string(),
+                ))
+            }
+        };
 
     // CR 608.2c: Resolve the chooser to the affected player — the same
     // single-authority player-ref resolver used by `PayCost.payer`. For an
@@ -66,7 +69,41 @@ pub fn resolve(
     // ability controller, so bind the filter context controller to the
     // chooser (mirrors `pay.rs`'s payer-rebinding pattern).
     let ctx = FilterContext::from_ability_with_controller(ability, chooser);
+    // CR 608.2c + CR 608.2d: "any number of them" chooses among the objects an
+    // earlier instruction targeted; the parent-target leg names those objects.
+    let filter =
+        crate::game::filter::concretize_mass_population_parent_legs(state, ability, &filter);
     let eligible = eligible_targets(state, &filter, &ctx, eligibility.as_ref());
+
+    // "<count> of them chosen at random" (Chaos Defiler; analogous to CR 701.9b's
+    // random discard): the game picks, so there is no prompt. The pick becomes
+    // the chain's fresh tracked set, exactly as a submitted selection does.
+    if let Some(ObjectSelectionCardinality::AtRandom { count }) = cardinality {
+        use rand::seq::IndexedRandom; // rand 0.9: `choose_multiple` on `[T]`.
+        let ids: Vec<crate::types::identifiers::ObjectId> = eligible
+            .iter()
+            .filter_map(|target| match target {
+                TargetRef::Object(id) => Some(*id),
+                TargetRef::Player(_) => None,
+            })
+            .collect();
+        let picked: Vec<_> = ids
+            .choose_multiple(
+                state
+                    .rng
+                    .draw(crate::types::game_state::RandomDraw::Outcome),
+                count as usize,
+            )
+            .copied()
+            .collect();
+        super::publish_fresh_tracked_set(state, picked);
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::from(&ability.effect),
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    }
 
     // CR 609.3: If a resolving effect asks for more objects than are
     // available, the player chooses all that are available. Publish an
@@ -89,6 +126,23 @@ pub fn resolve(
         Some(ObjectSelectionCardinality::AnyNumber) => {
             (0, Some(u32::try_from(eligible.len()).unwrap_or(u32::MAX)))
         }
+        // CR 608.2d: "up to N" — zero through N of the eligible objects.
+        Some(ObjectSelectionCardinality::UpTo { count }) => (
+            0,
+            Some(count.min(u32::try_from(eligible.len()).unwrap_or(u32::MAX))),
+        ),
+        // Handled above, before any prompt.
+        Some(ObjectSelectionCardinality::AtRandom { .. }) => {
+            unreachable!("a random pick never prompts")
+        }
+        // CR 608.2c + CR 608.2d: one object for each distinct value of the
+        // quality among the eligible objects, counted as the instruction
+        // resolves; the chosen objects pairwise differ in it (the constraint
+        // below).
+        Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => {
+            let count = distinct_quality_value_count(state, &eligible, quality);
+            (count, Some(count))
+        }
         None => {
             let available = u32::try_from(eligible.len()).unwrap_or(u32::MAX);
             let max = max.map(|maximum| maximum.min(available));
@@ -106,26 +160,74 @@ pub fn resolve(
     // pause so the stashed `PayCost { payer: TriggeringPlayer }` continuation
     // resolves the payer correctly. PART 1 has already restored
     // `current_trigger_event`, so this clone captures the real event.
+    // CR 608.2d: "one per distinct value" is satisfied only by objects that
+    // pairwise differ in the quality, so the prompt carries that relation.
+    let constraint = match cardinality {
+        Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => constraint.or(Some(
+            crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
+                qualities: vec![quality],
+                relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+            },
+        )),
+        Some(
+            ObjectSelectionCardinality::Exactly { .. }
+            | ObjectSelectionCardinality::AnyNumber
+            | ObjectSelectionCardinality::UpTo { .. }
+            | ObjectSelectionCardinality::AtRandom { .. },
+        )
+        | None => constraint,
+    };
     state.waiting_for = WaitingFor::ChooseObjectsSelection {
         player: chooser,
         eligible,
         min,
         max,
         trigger_event: state.current_trigger_event.clone(),
+        constraint,
+        eligibility,
     };
 
     Ok(())
 }
 
+/// CR 608.2d: how many distinct values of `quality` the eligible objects hold —
+/// the size of a "one per distinct value" choice.
+fn distinct_quality_value_count(
+    state: &GameState,
+    eligible: &[TargetRef],
+    quality: crate::types::ability::SharedQuality,
+) -> u32 {
+    let mut values = std::collections::HashSet::new();
+    for target in eligible {
+        let TargetRef::Object(id) = target else {
+            continue;
+        };
+        if let Some(object) = state.objects.get(id) {
+            values.extend(crate::game::filter::object_shared_quality_values_public(
+                object,
+                &quality,
+                &state.all_creature_types,
+            ));
+        }
+    }
+    u32::try_from(values.len()).unwrap_or(u32::MAX)
+}
+
 /// CR 122.1 + CR 101.2: A counter-removal selection may include only objects
-/// that hold a removable matching counter. This is shared by the prompt and the
-/// optional-effect feasibility gate so they cannot disagree about availability.
+/// that hold a removable matching counter. CR 101.4b + CR 608.2c: a "not
+/// chosen this way" selection excludes the objects already chosen earlier in
+/// this resolution. This is shared by the prompt and the optional-effect
+/// feasibility gate so they cannot disagree about availability.
 fn eligible_targets(
     state: &GameState,
     filter: &crate::types::ability::TargetFilter,
     ctx: &FilterContext,
     eligibility: Option<&ObjectSelectionEligibility>,
 ) -> Vec<TargetRef> {
+    let chosen_this_way: &[crate::types::identifiers::ObjectId] = state
+        .chain_tracked_set_id
+        .and_then(|set_id| state.tracked_object_sets.get(&set_id))
+        .map_or(&[], Vec::as_slice);
     state
         .battlefield
         .iter()
@@ -142,6 +244,9 @@ fn eligible_targets(
                             && !counter_removal_blocked(state, obj_id, kind)
                     })
                 })
+            }
+            Some(ObjectSelectionEligibility::NotChosenThisWay) => {
+                !chosen_this_way.contains(&obj_id)
             }
         })
         .map(|&obj_id| TargetRef::Object(obj_id))
@@ -206,6 +311,7 @@ mod tests {
                 max: Some(2),
                 cardinality: Some(ObjectSelectionCardinality::Exactly { count: 2 }),
                 eligibility: None,
+                constraint: None,
             },
         );
         let host = {
@@ -265,6 +371,7 @@ mod tests {
             eligibility: Some(ObjectSelectionEligibility::RemovableCounter {
                 counter_type: Some(CounterType::Plus1Plus1),
             }),
+            constraint: None,
         };
         let ability = ResolvedAbility::new(effect, Vec::new(), host, P0);
 
@@ -309,6 +416,7 @@ mod tests {
                 eligibility: Some(ObjectSelectionEligibility::RemovableCounter {
                     counter_type: Some(CounterType::Plus1Plus1),
                 }),
+                constraint: None,
             },
             Vec::new(),
             host,
@@ -352,6 +460,7 @@ mod tests {
                 eligibility: Some(ObjectSelectionEligibility::RemovableCounter {
                     counter_type: Some(CounterType::Plus1Plus1),
                 }),
+                constraint: None,
             },
         )
         .sub_ability(removal);

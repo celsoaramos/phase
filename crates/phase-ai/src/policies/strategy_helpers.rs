@@ -763,6 +763,13 @@ fn total_poison_from_ward_cost(ctx: &PolicyContext<'_>, ward: &WardCost) -> Opti
         WardCost::Compound(costs) => costs.iter().try_fold(0u32, |total, cost| {
             Some(total.saturating_add(total_poison_from_ward_cost(ctx, cost)?))
         }),
+        // CR 702.21a + CR 118.12a: the payer chooses one leg, so the least
+        // poison any projectable leg gives is what the cost forces. Each leg's
+        // own payability (and lethality) is checked by `can_pay_ward_cost`.
+        WardCost::OneOf(costs) => costs
+            .iter()
+            .filter_map(|cost| total_poison_from_ward_cost(ctx, cost))
+            .min(),
         _ => Some(0),
     }
 }
@@ -804,6 +811,11 @@ pub(crate) fn can_pay_ward_cost(
         WardCost::Mana(cost) | WardCost::Waterbend(cost) => {
             available_mana_after_spell(ctx) >= cost.mana_value()
         }
+        // CR 702.21b: X is read as the ward ability resolves; the current value
+        // is the AI's best estimate.
+        WardCost::ManaDynamic { quantity } => {
+            available_mana_after_spell(ctx) >= ward_dynamic_mana_value(ctx, quantity, warded)
+        }
         // CR 119.4: life may be paid only if the life total is at least the
         // amount. CR 704.5a: a player at 0 life loses, so the AI treats a payment
         // that would drop it to 0 as unaffordable — it leaves at least 1 life.
@@ -835,6 +847,16 @@ pub(crate) fn can_pay_ward_cost(
                 })
                 .count();
             eligible as u32 >= *count
+        }
+        // CR 701.59b: collect evidence N needs total mana value N or more in
+        // the AI's own graveyard.
+        WardCost::CollectEvidence(amount) => {
+            engine::game::effects::collect_evidence::can_collect_evidence(
+                ctx.state,
+                ctx.ai_player,
+                None,
+                *amount,
+            )
         }
         WardCost::Blight(count) => !engine::game::effects::blight::eligible_blight_creatures(
             ctx.state,
@@ -891,11 +913,33 @@ pub(crate) fn can_pay_ward_cost(
         WardCost::Compound(costs) => costs
             .iter()
             .all(|cost| can_pay_ward_cost(ctx, cost, warded)),
+        // CR 702.21a + CR 118.12a: an alternative cost is payable when any one
+        // leg is.
+        WardCost::OneOf(costs) => costs
+            .iter()
+            .any(|cost| can_pay_ward_cost(ctx, cost, warded)),
     }
 }
 
 /// CR 702.21a + CR 102.3: The ward cost the AI's spell or ability faces when it
 /// targets `warded` — none unless an opponent controls it.
+/// CR 702.21b: the current value of a "ward {X}" amount, read from the warded
+/// permanent's controller and the permanent itself, as the ward trigger reads
+/// it when it resolves.
+pub(crate) fn ward_dynamic_mana_value(
+    ctx: &PolicyContext<'_>,
+    quantity: &engine::types::ability::QuantityExpr,
+    warded: &GameObject,
+) -> u32 {
+    u32::try_from(engine::game::quantity::resolve_quantity(
+        ctx.state,
+        quantity,
+        warded.controller,
+        warded.id,
+    ))
+    .unwrap_or(0)
+}
+
 pub(crate) fn ward_cost_against_ai<'a>(
     ctx: &PolicyContext<'_>,
     warded: &'a GameObject,

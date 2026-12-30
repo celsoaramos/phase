@@ -226,9 +226,15 @@ fn is_exact_combat_withdrawal_path(ability: &ResolvedAbility) -> bool {
     }
 
     match &ability.effect {
-        Effect::RemoveFromCombat { target } => {
-            !target.is_context_ref() && ability.sub_ability.is_none()
-        }
+        Effect::RemoveFromCombat {
+            target,
+            scope: crate::types::ability::EffectScope::Single,
+        } => !target.is_context_ref() && ability.sub_ability.is_none(),
+        // CR 506.4: a mass removal targets nothing.
+        Effect::RemoveFromCombat {
+            scope: crate::types::ability::EffectScope::All,
+            ..
+        } => false,
         _ => {
             let Some(parent_target) = ability.effect.target_filter() else {
                 return false;
@@ -246,7 +252,8 @@ fn is_exact_combat_withdrawal_path(ability: &ResolvedAbility) -> bool {
                 && matches!(
                     removal.effect,
                     Effect::RemoveFromCombat {
-                        target: crate::types::ability::TargetFilter::ParentTarget
+                        target: crate::types::ability::TargetFilter::ParentTarget,
+                        scope: crate::types::ability::EffectScope::Single,
                     }
                 )
         }
@@ -323,6 +330,7 @@ mod tests {
                 attack_target: AttackTarget::Player(ACTOR),
                 blocked: true,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             blocker_assignments: HashMap::from([(attacker, vec![blocker])]),
             blocker_to_attacker: HashMap::from([(blocker, vec![attacker])]),
@@ -363,6 +371,7 @@ mod tests {
         ResolvedAbility::new(
             Effect::RemoveFromCombat {
                 target: TargetFilter::Typed(TypedFilter::creature()),
+                scope: crate::types::ability::EffectScope::Single,
             },
             Vec::new(),
             source,
@@ -430,6 +439,7 @@ mod tests {
         ability.sub_ability = Some(Box::new(ResolvedAbility::new(
             Effect::RemoveFromCombat {
                 target: TargetFilter::ParentTarget,
+                scope: crate::types::ability::EffectScope::Single,
             },
             Vec::new(),
             source,
@@ -606,6 +616,7 @@ mod tests {
             AbilityKind::Activated,
             Effect::RemoveFromCombat {
                 target: TargetFilter::Typed(TypedFilter::creature()),
+                scope: crate::types::ability::EffectScope::Single,
             },
         ));
         state.waiting_for = WaitingFor::Priority { player: ACTOR };
@@ -653,6 +664,7 @@ mod tests {
     fn removal_effect() -> Effect {
         Effect::RemoveFromCombat {
             target: TargetFilter::Typed(TypedFilter::creature()),
+            scope: crate::types::ability::EffectScope::Single,
         }
     }
 
@@ -715,6 +727,7 @@ mod tests {
                 AbilityKind::Activated,
                 Effect::RemoveFromCombat {
                     target: TargetFilter::ParentTarget,
+                    scope: crate::types::ability::EffectScope::Single,
                 },
             ),
         );

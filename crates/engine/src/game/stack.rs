@@ -1373,7 +1373,8 @@ fn finish_spell_stack_exit(
             .filter(|obj| obj.zone == Zone::Library)
             .map(|obj| obj.owner)
         {
-            effects::change_zone::shuffle_library(state, owner, events);
+            // CR 720.3d: the resolving Omen spell is what shuffles it in.
+            effects::change_zone::shuffle_library(state, owner, Some(spell_id), events);
         }
     }
 }
@@ -2042,7 +2043,11 @@ pub(crate) fn bind_resolving_ability_referents(
                     ..
                 }
             );
-            if attack || damage_to_player {
+            // CR 104.3 + CR 608.2c: a loses-the-game trigger's "that player"
+            // (Sengir, the Dark Baron: "that player's life total as the turn
+            // began") is the player who lost.
+            let player_lost = matches!(event, GameEvent::PlayerLost { .. });
+            if attack || damage_to_player || player_lost {
                 if let Some(pid) = targeting::extract_player_from_event(event, state) {
                     if attack {
                         // CR 506.2 + CR 101.4: the attacking player is the trigger's own
@@ -2979,6 +2984,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
         state.current_trigger_match_count = None;
         state.current_trigger_damage_total = None;
         state.die_result_this_resolution = None;
+        state.clear_die_results();
         finish_resolving_stack_entry(
             state,
             super::lifecycle::DelayedTerminalDisposition::NoLegalChoice,
@@ -3094,6 +3100,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                 state.current_trigger_match_count = None;
                 state.current_trigger_damage_total = None;
                 state.die_result_this_resolution = None;
+                state.clear_die_results();
                 return 1;
             }
             None => {
@@ -3218,6 +3225,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                 // CR 706.2 + CR 706.4: clear the carried die-roll result at the
                 // same cross-resolution boundary as the batched subject count.
                 state.die_result_this_resolution = None;
+                state.clear_die_results();
                 if move_pending {
                     let dest = if casting_variant.replaces_stack_to_graveyard_with_exile() {
                         Zone::Exile
@@ -3263,6 +3271,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
         state.current_trigger_match_count = None;
         state.current_trigger_damage_total = None;
         state.die_result_this_resolution = None;
+        state.clear_die_results();
         return 1;
     }
 
@@ -3306,6 +3315,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
         state.current_trigger_match_count = None;
         state.current_trigger_damage_total = None;
         state.die_result_this_resolution = None;
+        state.clear_die_results();
         return 1;
     }
 
@@ -3374,6 +3384,25 @@ pub(super) fn finish_reverted_mutate_spell(
     );
 }
 
+/// CR 614.1c + CR 122.6: the entry counters an elective additional cost's
+/// payments promised, one counter of the instance's type per payment, grouped
+/// by counter type in first-payment order.
+fn paid_entry_counters(
+    payments: &[crate::types::ability::AdditionalCostInstancePayment],
+) -> Vec<(CounterType, u32)> {
+    let mut counters: Vec<(CounterType, u32)> = Vec::new();
+    for payment in payments {
+        let Some(counter_type) = payment.entry_counter_per_payment.as_deref() else {
+            continue;
+        };
+        match counters.iter_mut().find(|(kind, _)| kind == counter_type) {
+            Some((_, count)) => *count = count.saturating_add(payment.count),
+            None => counters.push((counter_type.clone(), payment.count)),
+        }
+    }
+    counters
+}
+
 fn finish_stack_resolution(
     state: &mut GameState,
     final_part: StackResolutionFinalPart,
@@ -3408,6 +3437,7 @@ fn finish_stack_resolution(
                 state.current_trigger_match_count = None;
                 state.current_trigger_damage_total = None;
                 state.die_result_this_resolution = None;
+                state.clear_die_results();
                 return;
             }
         }
@@ -3652,6 +3682,27 @@ fn finish_stack_resolution(
                         ability.context.cast_controller.or(Some(entry.controller));
                 }
             }
+            // CR 614.1c + CR 122.6: an elective additional cost granted to this
+            // spell may promise counters for each payment ("If you do, that
+            // creature enters with that many additional +1/+1 counters on it" —
+            // Chorus of the Conclave). The promise was fixed by the payment
+            // record normalized onto the stack object above; seed it into the
+            // ZoneChange before the replacement pipeline so counter-modifying
+            // replacements (CR 614.1a) see it.
+            let paid_entry_counters = state
+                .objects
+                .get(&entry.id)
+                .map(|obj| paid_entry_counters(&obj.additional_cost_payments))
+                .unwrap_or_default();
+            if !paid_entry_counters.is_empty() {
+                if let crate::types::proposed_event::ProposedEvent::ZoneChange {
+                    enter_with_counters,
+                    ..
+                } = &mut proposed
+                {
+                    enter_with_counters.extend(paid_entry_counters);
+                }
+            }
             match super::replacement::replace_event(state, proposed, events) {
                 super::replacement::ReplacementResult::Execute(event) => {
                     if let crate::types::proposed_event::ProposedEvent::ZoneChange {
@@ -3770,6 +3821,7 @@ fn finish_stack_resolution(
                                     state.current_trigger_match_count = None;
                                     state.current_trigger_damage_total = None;
                                     state.die_result_this_resolution = None;
+                                    state.clear_die_results();
                                     return;
                                 }
                             }
@@ -3904,6 +3956,7 @@ fn finish_stack_resolution(
                             state.current_trigger_match_count = None;
                             state.current_trigger_damage_total = None;
                             state.die_result_this_resolution = None;
+                            state.clear_die_results();
                             return;
                         }
                     }
@@ -3952,6 +4005,7 @@ fn finish_stack_resolution(
                     // the same cross-resolution boundary as the batched subject
                     // count.
                     state.die_result_this_resolution = None;
+                    state.clear_die_results();
                     return;
                 }
             }
@@ -3996,6 +4050,7 @@ fn finish_stack_resolution(
                         state.current_trigger_match_count = None;
                         state.current_trigger_damage_total = None;
                         state.die_result_this_resolution = None;
+                        state.clear_die_results();
                         return;
                     }
                 }
@@ -4236,6 +4291,18 @@ fn finish_stack_resolution(
                 }
             }
 
+            // CR 702.35a + CR 603.4: a permanent cast for its madness cost is
+            // tagged so "if its madness cost was paid" ETB triggers (Grave
+            // Scrabbler) can tell a madness cast from a hard-cast.
+            if casting_variant == CastingVariant::Madness {
+                if let Some(obj) = state.objects.get_mut(&entry.id) {
+                    obj.cast_variant_paid = Some((
+                        crate::types::ability::CastVariantPaid::Madness,
+                        state.turn_number,
+                    ));
+                }
+            }
+
             // CR 702.117a: Surge-cast permanent is tagged so "if its surge cost
             // was paid" ETB triggers (Reckless Bushwhacker, Tyrant of Valakut)
             // can distinguish a surge cast from a hard-cast. The intervening-if
@@ -4400,6 +4467,7 @@ fn finish_stack_resolution(
     // CR 706.2 + CR 706.4: clear the carried die-roll result at the same
     // cross-resolution boundary as the batched subject count.
     state.die_result_this_resolution = None;
+    state.clear_die_results();
 
     if state.resolving_stack_outcome.is_some() {
         return;
@@ -5478,6 +5546,7 @@ pub(crate) fn priority_checkpoint_is_settled(state: &GameState) -> bool {
         && state.resolving_trigger_firing.is_none()
         && state.pending_resolution_completion.is_none()
         && state.pending_miracle_offers.is_empty()
+        && state.pending_first_draw_reveal_offers.is_none()
         && state.pending_paradigm_remaining_offers.is_none()
         && state.pending_damage_replacements.is_empty()
         && state.pending_step_end_mana_handlers.is_empty()
@@ -7213,12 +7282,13 @@ mod tests {
     use crate::game::game_object::BackFaceData;
     use crate::game::triggers::{check_delayed_triggers, PendingTrigger};
     use crate::game::zones::{self, create_object, move_to_zone};
-    use crate::types::ability::{AttachSelection, AttachmentReferent, FilterProp};
     use crate::types::ability::{
-        CastingPermission, ControllerRef, CopyRetargetPermission, CostPaidObjectSnapshot, Effect,
-        ModalChoice, QuantityExpr, ResolvedAbility, TargetFilter, TargetRef,
-        TriggerBaseSetInstanceRef, TriggerDefinitionOccurrenceRef, TypeFilter, TypedFilter,
+        AbilityCost, CastingPermission, ControllerRef, CopyRetargetPermission,
+        CostPaidObjectSnapshot, Effect, ModalChoice, QuantityExpr, ResolvedAbility, TargetFilter,
+        TargetRef, TriggerBaseSetInstanceRef, TriggerDefinitionOccurrenceRef, TypeFilter,
+        TypedFilter,
     };
+    use crate::types::ability::{AttachSelection, AttachmentReferent, FilterProp};
     use crate::types::card_type::CoreType;
     use crate::types::game_state::{
         AutoMayChoice, MayTriggerAutoChoiceKey, MayTriggerOrigin, ParkedEntry, ParkedEntryState,
@@ -9774,7 +9844,8 @@ mod tests {
         };
         {
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(warp_cost));
+            obj.keywords
+                .push(Keyword::Warp(AbilityCost::Mana { cost: warp_cost }));
             obj.mana_cost = normal_cost;
             obj.card_types.core_types.push(CoreType::Creature);
         }
@@ -9932,7 +10003,9 @@ mod tests {
         );
         {
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(ManaCost::generic(3)));
+            obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+                cost: ManaCost::generic(3),
+            }));
             obj.mana_cost = ManaCost::generic(4);
             obj.card_types.core_types.push(CoreType::Creature);
         }
@@ -10005,7 +10078,9 @@ mod tests {
         );
         {
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(ManaCost::generic(3)));
+            obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+                cost: ManaCost::generic(3),
+            }));
             obj.mana_cost = ManaCost::generic(4);
             obj.card_types.core_types.push(CoreType::Creature);
         }
@@ -10070,7 +10145,9 @@ mod tests {
         );
         {
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(ManaCost::generic(3)));
+            obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+                cost: ManaCost::generic(3),
+            }));
             obj.mana_cost = ManaCost::generic(4);
             obj.card_types.core_types.push(CoreType::Creature);
         }
@@ -10120,7 +10197,9 @@ mod tests {
                 Zone::Battlefield,
             );
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(ManaCost::generic(3)));
+            obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+                cost: ManaCost::generic(3),
+            }));
             obj.mana_cost = ManaCost::generic(4);
             obj.card_types.core_types.push(CoreType::Creature);
             obj.base_card_types = obj.card_types.clone();
@@ -10218,7 +10297,9 @@ mod tests {
         );
         {
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(ManaCost::generic(3)));
+            obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+                cost: ManaCost::generic(3),
+            }));
             obj.mana_cost = ManaCost::generic(4);
             obj.card_types.core_types.push(CoreType::Creature);
         }
@@ -11800,6 +11881,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {
@@ -13856,6 +13938,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {
@@ -14124,6 +14207,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {

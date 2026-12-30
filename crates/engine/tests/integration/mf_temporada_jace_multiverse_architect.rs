@@ -47,11 +47,16 @@ fn the_decline_branch_parses_as_a_jace_scoped_attack_restriction() {
     );
 }
 
-/// "Goblins you control" is not a planeswalker scope the restriction claims for a
-/// broadcast subject unless it names a type: the honest gap for the plain
-/// broadcast forms stays (Chronomantic Escape shape).
+/// CR 508.1c + CR 611.2c: the plain broadcast form (Chronomantic Escape shape)
+/// is a live attack prohibition over every player's creatures, read when
+/// attacks are declared — never a grant frozen at resolution — and it defends
+/// the controller and their planeswalkers until their next turn (CR 611.2a).
 #[test]
-fn broadcast_can_t_attack_you_keeps_its_gap() {
+fn broadcast_can_t_attack_you_is_a_live_attack_prohibition() {
+    use engine::types::ability::{
+        Duration, GameRestriction, PlayerScope, ProhibitedActivity, RestrictionPlayerScope,
+    };
+    use engine::types::triggers::AttackTargetFilter;
     let parsed = parse_oracle_text(
         "Until your next turn, creatures can't attack you or planeswalkers you control.",
         "Probe",
@@ -60,7 +65,33 @@ fn broadcast_can_t_attack_you_keeps_its_gap() {
         &[],
     );
     let text = format!("{:?}", parsed.abilities);
-    assert!(text.contains("Unimplemented"), "{text}");
+    assert!(!text.contains("Unimplemented"), "{text}");
+    let head = &parsed.abilities[0];
+    assert!(
+        matches!(
+            &*head.effect,
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    affected_players: RestrictionPlayerScope::AllPlayers,
+                    activity: ProhibitedActivity::Attack {
+                        defended: AttackTargetFilter::PlayerOrPlaneswalker,
+                        ..
+                    },
+                    ..
+                },
+            }
+        ),
+        "{text}"
+    );
+    assert!(
+        matches!(
+            &head.duration,
+            Some(Duration::UntilNextTurnOf {
+                player: PlayerScope::Controller
+            })
+        ),
+        "{text}"
+    );
 }
 
 struct Board {

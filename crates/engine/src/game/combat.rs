@@ -66,6 +66,10 @@ struct CombatStaticGates {
     has_cant_attack: bool,
     has_cant_attack_or_block: bool,
     has_must_attack: bool,
+    /// CR 508.1d: any functioning `StaticMode::MustAttackIfControllerAttacks`.
+    has_must_attack_if_controller_attacks: bool,
+    /// CR 508.1d: any functioning `StaticMode::MustAttackWithAtLeastOneCreature`.
+    has_must_attack_with_at_least_one: bool,
     has_goad: bool,
     /// CR 508.1c: any functioning `StaticMode::AttackOnlyNeighbor` present.
     has_attack_only_neighbor: bool,
@@ -117,6 +121,14 @@ impl CombatStaticGates {
             has_cant_attack: static_kind_present(state, StaticModeKind::CantAttack),
             has_cant_attack_or_block: static_kind_present(state, StaticModeKind::CantAttackOrBlock),
             has_must_attack: static_kind_present(state, StaticModeKind::MustAttack),
+            has_must_attack_if_controller_attacks: static_kind_present(
+                state,
+                StaticModeKind::MustAttackIfControllerAttacks,
+            ),
+            has_must_attack_with_at_least_one: static_kind_present(
+                state,
+                StaticModeKind::MustAttackWithAtLeastOneCreature,
+            ),
             has_goad: static_kind_present(state, StaticModeKind::Goaded),
             has_attack_only_neighbor: static_kind_present(
                 state,
@@ -328,6 +340,32 @@ pub struct BlockHistoryPair {
 pub struct RemovedAttackerDefender {
     pub attacker: ObjectIncarnationRef,
     pub defending_player: PlayerId,
+    /// CR 508.1d: whether an attack requirement applied to this creature when it
+    /// was declared, kept for last-known-information reads (CR 608.2h).
+    #[serde(default, skip_serializing_if = "AttackDeclarationBasis::is_voluntary")]
+    pub declaration_basis: AttackDeclarationBasis,
+}
+
+/// CR 508.1d: whether any requirement to attack applied to this particular
+/// creature at the time it was declared as an attacker ("if that creature had to
+/// attack this combat" — Firkraag, Cunning Instigator). A requirement on its
+/// controller rather than on the creature (Trove of Temptation's "attacks with at
+/// least one creature") does not make the creature one that had to attack.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttackDeclarationBasis {
+    /// No requirement applied to the creature itself.
+    #[default]
+    Voluntary,
+    /// At least one requirement applied to the creature itself (goad, "attacks
+    /// each combat if able", "must attack <defender>", …).
+    Required,
+}
+
+impl AttackDeclarationBasis {
+    /// Serde skip-helper: `Voluntary` is the default and is omitted from JSON.
+    pub fn is_voluntary(&self) -> bool {
+        matches!(self, AttackDeclarationBasis::Voluntary)
+    }
 }
 
 /// Tracks the state of the current combat phase.
@@ -401,6 +439,14 @@ pub struct CombatState {
         serialize_with = "crate::types::deterministic_serde::hash_set"
     )]
     pub attacking_incarnations_this_combat: HashSet<ObjectIncarnationRef>,
+    /// CR 702.154c + CR 400.7: Every attacker that enlisted a creature this
+    /// combat (paid its enlist cost by tapping that creature), pinned to the
+    /// attacker's exact incarnation, in enlist order without repeats. Read by
+    /// `FilterProp::EnlistedThisCombat`. Boxed (8 B inline): it is filled only
+    /// in a combat where an enlist cost was paid, and `GameState` is at its
+    /// stack budget (`types/game_state_size.rs`).
+    #[serde(default)]
+    pub enlisted_attackers_this_combat: Option<Box<Vec<ObjectIncarnationRef>>>,
     /// CR 509.1g + CR 400.7: Every blocker/attacker pair created by declaring
     /// blockers this combat, including band members (CR 702.22h), each side
     /// pinned to its exact incarnation. Historical record, not live blocker
@@ -460,6 +506,7 @@ impl PartialEq for CombatState {
             && self.creature_attacked_defenders_this_combat
                 == other.creature_attacked_defenders_this_combat
             && self.attacking_incarnations_this_combat == other.attacking_incarnations_this_combat
+            && self.enlisted_attackers_this_combat == other.enlisted_attackers_this_combat
             && self.creature_blocked_attackers_this_combat
                 == other.creature_blocked_attackers_this_combat
             && self.removed_attackers_this_combat == other.removed_attackers_this_combat
@@ -471,6 +518,25 @@ impl PartialEq for CombatState {
 }
 
 impl Eq for CombatState {}
+
+impl CombatState {
+    /// CR 702.154c: record that `attacker` enlisted a creature this combat.
+    pub fn record_enlisted_attacker(&mut self, attacker: ObjectIncarnationRef) {
+        let enlisted = self
+            .enlisted_attackers_this_combat
+            .get_or_insert_with(Box::default);
+        if !enlisted.contains(&attacker) {
+            enlisted.push(attacker);
+        }
+    }
+
+    /// CR 702.154c: whether this exact incarnation enlisted a creature this combat.
+    pub fn enlisted_this_combat(&self, attacker: &ObjectIncarnationRef) -> bool {
+        self.enlisted_attackers_this_combat
+            .as_deref()
+            .is_some_and(|enlisted| enlisted.contains(attacker))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttackerInfo {
@@ -488,6 +554,10 @@ pub struct AttackerInfo {
     /// `None` = not in a band (attacks and assigns damage individually).
     #[serde(default)]
     pub band_id: Option<u32>,
+    /// CR 508.1d: whether an attack requirement applied to this creature when it
+    /// was declared as an attacker.
+    #[serde(default, skip_serializing_if = "AttackDeclarationBasis::is_voluntary")]
+    pub declaration_basis: AttackDeclarationBasis,
 }
 
 impl AttackerInfo {
@@ -502,6 +572,7 @@ impl AttackerInfo {
             attack_target,
             blocked: false,
             band_id: None,
+            declaration_basis: AttackDeclarationBasis::Voluntary,
         }
     }
 
@@ -845,7 +916,7 @@ pub(crate) fn prune_object_from_combat(state: &mut GameState, oid: ObjectId) -> 
         .attackers
         .iter()
         .find(|a| a.object_id == oid)
-        .map(|a| a.defending_player);
+        .map(|a| (a.defending_player, a.declaration_basis));
     let attackers_before = combat.attackers.len();
     combat.attackers.retain(|a| a.object_id != oid);
     let mut changed = combat.attackers.len() != attackers_before;
@@ -853,7 +924,8 @@ pub(crate) fn prune_object_from_combat(state: &mut GameState, oid: ObjectId) -> 
         combat.removed_attackers_this_combat.insert(oid);
         // CR 508.5 (last clause) + CR 506.4: a creature removed from combat keeps,
         // as its defending player, the one it had before it was removed.
-        if let (Some(attacker), Some(defending_player)) = (removed_incarnation, departing_defender)
+        if let (Some(attacker), Some((defending_player, declaration_basis))) =
+            (removed_incarnation, departing_defender)
         {
             combat
                 .removed_attacker_defenders
@@ -863,6 +935,7 @@ pub(crate) fn prune_object_from_combat(state: &mut GameState, oid: ObjectId) -> 
                 .push(RemovedAttackerDefender {
                     attacker,
                     defending_player,
+                    declaration_basis,
                 });
         }
     }
@@ -1319,6 +1392,33 @@ pub fn enter_attacking_at_destination(
             // CR 508.4: no single destination named; `enter_attacking` derives one.
             enter_attacking(state, object_id, source_id, controller);
         }
+        EntryAttackDestination::PlayerOnly => {
+            // CR 508.4 + CR 506.3: attacking a player — the defending player the
+            // derivation settles on, never their planeswalker or battle.
+            let (defending_player, _) =
+                defending_player_for_enters_attacking(state, source_id, controller);
+            let target = AttackTarget::Player(defending_player);
+            if let Some(defending_player) =
+                entry_attack_target_defender(state, entrant.controller, target)
+            {
+                enter_attacking_at_target(state, object_id, defending_player, target);
+            }
+        }
+        EntryAttackDestination::Player { player } => {
+            // CR 508.4 + CR 506.3: the named player, when it is a legal defender.
+            let named = state.players.iter().map(|p| p.id).find(|&candidate| {
+                crate::game::effects::matches_player_scope(
+                    state, candidate, player, controller, source_id,
+                )
+            });
+            if let Some(target) = named.map(AttackTarget::Player) {
+                if let Some(defending_player) =
+                    entry_attack_target_defender(state, entrant.controller, target)
+                {
+                    enter_attacking_at_target(state, object_id, defending_player, target);
+                }
+            }
+        }
         EntryAttackDestination::Exact { target } => {
             // CR 508.4a + CR 506.3b + CR 506.3c: a named destination that is not a
             // legal one for the token's controller leaves the token on the
@@ -1550,7 +1650,14 @@ pub fn choose_entry_attack_target_or_enter(
 ///
 /// CR 506.4: only a listed attacker that is still an attacking creature has an
 /// attacked relation to reselect, so any other object has no destinations.
-pub fn valid_reselect_attack_targets(state: &GameState, attacker: ObjectId) -> Vec<AttackTarget> {
+///
+/// `domain` narrows the destination kinds the instruction names ("which player"
+/// is `PlayerOnly`, "which player or permanent" is `AnyDefender`).
+pub fn valid_reselect_attack_targets(
+    state: &GameState,
+    attacker: ObjectId,
+    domain: &crate::types::ability::EntryAttackDestination,
+) -> Vec<AttackTarget> {
     let is_listed = state.combat.as_ref().is_some_and(|combat| {
         combat
             .attackers
@@ -1563,11 +1670,7 @@ pub fn valid_reselect_attack_targets(state: &GameState, attacker: ObjectId) -> V
     let Some(controller) = state.objects.get(&attacker).map(|object| object.controller) else {
         return Vec::new();
     };
-    valid_entry_attack_targets(
-        state,
-        controller,
-        &crate::types::ability::EntryAttackDestination::AnyDefender,
-    )
+    valid_entry_attack_targets(state, controller, domain)
 }
 
 /// The result of [`reselect_attack_target`].
@@ -1683,8 +1786,21 @@ pub fn choose_reselected_attack_target_or_apply(
     state: &mut GameState,
     attacker: ObjectId,
     chooser: PlayerId,
+    domain: &crate::types::ability::EntryAttackDestination,
 ) -> Option<PlayerId> {
-    let valid_targets = valid_reselect_attack_targets(state, attacker);
+    let valid_targets = valid_reselect_attack_targets(state, attacker, domain);
+    offer_reselected_attack_target_or_apply(state, attacker, chooser, valid_targets)
+}
+
+/// CR 508.7 + CR 608.2d: offer `valid_targets` (the legal reselections of
+/// `attacker`) to `chooser`: none leaves the creature as it is, a single one is
+/// applied directly, several park `WaitingFor::EntryAttackTargetChoice`.
+pub(crate) fn offer_reselected_attack_target_or_apply(
+    state: &mut GameState,
+    attacker: ObjectId,
+    chooser: PlayerId,
+    valid_targets: Vec<AttackTarget>,
+) -> Option<PlayerId> {
     match valid_targets.as_slice() {
         [] => None,
         [target] => {
@@ -2307,6 +2423,23 @@ fn validate_attackers_with_cap(
         }
     }
 
+    // CR 508.1c: CombatAlone(Attack, NeedsCompanions) — "can't attack unless
+    // <companions> also attack": enough matching OTHER attackers must be declared.
+    for &id in attacker_ids {
+        let Some(obj) = state.objects.get(&id) else {
+            continue;
+        };
+        for (min_others, filter) in companion_requirements(state, obj, CombatAloneAction::Attack) {
+            if companions_declared_with(state, id, &filter, attacker_ids.iter().copied())
+                < min_others
+            {
+                return Err(format!(
+                    "{id:?} can't attack unless {min_others} matching other creature(s) also attack (CR 508.1c)"
+                ));
+            }
+        }
+    }
+
     // CR 506.5 + CR 508.1c: CombatAlone(Attack, MustBeSole) — creature must BE
     // the sole attacker ("can only attack alone"). Reject any multi-attacker
     // declaration that includes such a creature.
@@ -2803,6 +2936,10 @@ fn matches_relative_blocker(
                 Some(ControllerRef::Opponent) => {
                     players::is_opponent(state, creator, blocker.controller)
                 }
+                // CR 102.4: you or a teammate.
+                Some(ControllerRef::YourTeam) => {
+                    players::is_on_team_of(state, creator, blocker.controller)
+                }
                 Some(
                     ControllerRef::You
                     | ControllerRef::ScopedPlayer
@@ -3057,18 +3194,21 @@ fn cant_block_sources(
 /// source id (re-resolves the controller for `FilterContext`). The bare and
 /// filtered forms are the same CR 509.1c blocking requirement parameterized on
 /// the blocker-set axis; `MustBeBlockedByAll` is a distinct requirement handled
-/// by its own loop.
+/// by its own loop. The fourth element is the requirement's blocker minimum
+/// ("must be blocked by two or more creatures if able" → 2).
 fn must_be_blocked_requirements_for_attacker<'a>(
     state: &'a GameState,
     attacker_id: ObjectId,
     precomputed: &'a [(ObjectId, StaticDefinition)],
-) -> impl Iterator<Item = (Option<&'a TargetFilter>, ObjectId, Option<PlayerId>)> + 'a {
+) -> impl Iterator<Item = (Option<&'a TargetFilter>, ObjectId, Option<PlayerId>, u32)> + 'a {
     // CR 611.2c + CR 109.5: the third element is the installing-player anchor
     // snapshotted at graft time (`StaticDefinition::source_controller`). `None`
     // = resolve the controller from the carrier (permanent-static lures).
     must_be_blocked_statics_for_attacker_from_precomputed(state, attacker_id, precomputed)
         .filter_map(|(def, src_id)| match &def.mode {
-            StaticMode::MustBeBlocked { by } => Some((by.as_ref(), src_id, def.source_controller)),
+            StaticMode::MustBeBlocked { by, min_blockers } => {
+                Some((by.as_ref(), src_id, def.source_controller, *min_blockers))
+            }
             _ => None, // MustBeBlockedByAll handled by its own loop
         })
 }
@@ -3121,6 +3261,41 @@ fn blocker_filter_context(
     )
 }
 
+/// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: whether a functioning
+/// `CanBlockAsThoughReach` static lets `blocker` block the flying `attacker`
+/// ("can block Dragons as though it had reach" — Dragon Hunter). Only this
+/// "as though" permission applies (CR 609.4): the blocker gains no reach.
+/// The attacker filter is read from the carrier's point of view. Gated on the
+/// static's presence so boards without one never sweep.
+fn blocker_can_block_as_though_reach(
+    state: &GameState,
+    blocker: &GameObject,
+    attacker: &GameObject,
+) -> bool {
+    if !static_kind_present(state, StaticModeKind::CanBlockAsThoughReach) {
+        return false;
+    }
+    let context = crate::game::static_abilities::StaticCheckContext {
+        target_id: Some(blocker.id),
+        ..Default::default()
+    };
+    super::functioning_abilities::game_functioning_statics(state).any(|(carrier, def)| {
+        let StaticMode::CanBlockAsThoughReach { attackers } = &def.mode else {
+            return false;
+        };
+        crate::game::static_abilities::static_ability_match_applies(
+            state, &def.mode, &context, carrier, def,
+        ) && attackers.as_ref().is_none_or(|filter| {
+            matches_target_filter(
+                state,
+                attacker.id,
+                filter,
+                &FilterContext::from_source(state, carrier.id),
+            )
+        })
+    })
+}
+
 /// CR 509.1b + CR 609.4 + CR 702.28b: A creature without shadow normally can't
 /// block a creature with shadow. This returns `true` when the blocker has a
 /// functioning `CanBlockShadow` static — "~ can block creatures with shadow as
@@ -3142,6 +3317,30 @@ fn blocker_can_block_shadow(state: &GameState, blocker: &GameObject) -> bool {
                 ..Default::default()
             },
         )
+}
+
+/// CR 509.1a + CR 609.4: a tapped creature can't block unless a functioning
+/// `CanBlockWhileTapped` static covers it ("Tapped creatures you control can
+/// block as though they were untapped" — Masako the Humorless). The single
+/// authority every blocker seam asks; an untapped creature is never barred.
+pub(crate) fn blocker_barred_by_tapped(state: &GameState, blocker: &GameObject) -> bool {
+    if !blocker.tapped {
+        return false;
+    }
+    if !static_kind_present(state, StaticModeKind::CanBlockWhileTapped) {
+        return true;
+    }
+    let allowed = super::functioning_abilities::active_static_definitions(state, blocker)
+        .any(|sd| sd.mode == StaticMode::CanBlockWhileTapped)
+        || crate::game::static_abilities::check_static_ability(
+            state,
+            StaticMode::CanBlockWhileTapped,
+            &crate::game::static_abilities::StaticCheckContext {
+                target_id: Some(blocker.id),
+                ..Default::default()
+            },
+        );
+    !allowed
 }
 
 // CR 604.1: static abilities are continuously "on"; if NO functioning
@@ -3323,8 +3522,8 @@ fn creature_has_must_block_requirement(
     if !has_must_block {
         return false;
     }
-    // Tapped creatures can't block (CR 509.1a).
-    if obj.tapped {
+    // Tapped creatures can't block (CR 509.1a), unless a static lets them.
+    if blocker_barred_by_tapped(state, obj) {
         return false;
     }
     // CR 702.147a: Decayed creatures can't block.
@@ -3381,6 +3580,9 @@ enum BlockDeclarationRequirement {
         by: Option<TargetFilter>,
         source: ObjectId,
         anchor: Option<PlayerId>,
+        /// CR 509.1c: the requirement is obeyed only once this many distinct
+        /// matching blockers block the attacker.
+        min_blockers: u32,
     },
     Every {
         blocker: ObjectId,
@@ -3454,26 +3656,20 @@ fn must_be_blocked_requirements(
             .filter(|info| info.defending_player == player)
         {
             let attacker = info.object_id;
-            for (by, source, anchor) in
+            for (by, source, anchor, min_blockers) in
                 must_be_blocked_requirements_for_attacker(state, attacker, &must_be_blocked)
             {
-                if pairs.iter().any(|(blocker, aid)| {
-                    *aid == attacker
-                        && by.is_none_or(|filter| {
-                            matches_target_filter(
-                                state,
-                                *blocker,
-                                filter,
-                                &blocker_filter_context(state, source, anchor),
-                            )
-                        })
-                }) {
-                    requirements.push(BlockDeclarationRequirement::Attacker {
-                        attacker,
-                        by: by.cloned(),
-                        source,
-                        anchor,
-                    });
+                let requirement = BlockDeclarationRequirement::Attacker {
+                    attacker,
+                    by: by.cloned(),
+                    source,
+                    anchor,
+                    min_blockers,
+                };
+                // CR 509.1c: a requirement no legal declaration can obey (too
+                // few matching blockers) places no demand on the declaration.
+                if requirement_is_satisfied(state, &requirement, pairs) {
+                    requirements.push(requirement);
                 }
             }
             for (filter, source, anchor) in
@@ -3513,9 +3709,9 @@ pub fn must_be_blocked_targets_for_player(
     let requirements = must_be_blocked_requirements(state, player, &pairs);
     let mut result: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
     for &(blocker, attacker) in &pairs {
-        let obeys = requirements.iter().any(|requirement| {
-            requirement_is_satisfied(state, requirement, &[(blocker, attacker)])
-        });
+        let obeys = requirements
+            .iter()
+            .any(|requirement| requirement_counts_pair(state, requirement, (blocker, attacker)));
         if obeys {
             result.entry(blocker).or_default().push(attacker);
         }
@@ -3628,7 +3824,7 @@ impl BlockDeclarationConstraints {
                 remaining[requirement_index] |= choices[choice_index]
                     .iter()
                     .flatten()
-                    .any(|pair| requirement_is_satisfied(state, requirement, &[*pair]));
+                    .any(|pair| requirement_counts_pair(state, requirement, *pair));
             }
             future_requirement_satisfaction[choice_index] = remaining;
         }
@@ -3894,20 +4090,62 @@ fn requirement_is_satisfied(
         }
         BlockDeclarationRequirement::Attacker {
             attacker,
+            min_blockers,
+            ..
+        } => {
+            let mut blockers: Vec<ObjectId> = assignments
+                .iter()
+                .filter(|(blocker, aid)| {
+                    *aid == *attacker
+                        && requirement_counts_pair(state, requirement, (*blocker, *aid))
+                })
+                .map(|(blocker, _)| *blocker)
+                .collect();
+            blockers.sort_unstable();
+            blockers.dedup();
+            blockers.len() >= *min_blockers as usize
+        }
+    }
+}
+
+/// CR 509.1c: whether one blocker/attacker pair counts toward obeying
+/// `requirement`. For a single-pair requirement this is the same as obeying it;
+/// for a blocker-minimum requirement ("blocked by two or more creatures") a
+/// pair can count without obeying it alone, so the solver's optimistic bound
+/// and the display hints read this rather than `requirement_is_satisfied`.
+fn requirement_counts_pair(
+    state: &GameState,
+    requirement: &BlockDeclarationRequirement,
+    pair: (ObjectId, ObjectId),
+) -> bool {
+    let (blocker, attacker_id) = pair;
+    match requirement {
+        BlockDeclarationRequirement::Generic { blocker: b } => *b == blocker,
+        BlockDeclarationRequirement::Exact {
+            blocker: b,
+            attacker,
+        }
+        | BlockDeclarationRequirement::Every {
+            blocker: b,
+            attacker,
+        } => *b == blocker && *attacker == attacker_id,
+        BlockDeclarationRequirement::Attacker {
+            attacker,
             by,
             source,
             anchor,
-        } => assignments.iter().any(|(blocker, aid)| {
-            *aid == *attacker
+            ..
+        } => {
+            *attacker == attacker_id
                 && by.as_ref().is_none_or(|filter| {
                     matches_target_filter(
                         state,
-                        *blocker,
+                        blocker,
                         filter,
                         &blocker_filter_context(state, *source, *anchor),
                     )
                 })
-        }),
+        }
     }
 }
 
@@ -4198,8 +4436,8 @@ fn validate_blockers_core(
             }
         }
 
-        // Must not be tapped
-        if blocker.tapped {
+        // CR 509.1a: must not be tapped, unless a static lets it block anyway.
+        if blocker_barred_by_tapped(state, blocker) {
             return Err(format!("{:?} is tapped", blocker_id));
         }
         // CR 702.147a: Decayed means "This creature can't block."
@@ -4254,6 +4492,7 @@ fn validate_blockers_core(
         if attacker.has_keyword(&Keyword::Flying)
             && !blocker.has_keyword(&Keyword::Flying)
             && !blocker.has_keyword(&Keyword::Reach)
+            && !blocker_can_block_as_though_reach(state, blocker, attacker)
         {
             return Err(format!(
                 "{:?} cannot block {:?} (flying, no flying/reach)",
@@ -4392,6 +4631,27 @@ fn validate_blockers_core(
                     })
             }) {
                 return Err(format!("{blocker_id:?} can't block alone (CR 506.5)"));
+            }
+        }
+    }
+
+    // CR 509.1b: CombatAlone(Block, NeedsCompanions) — "can't block unless
+    // <companions> also block": enough matching OTHER blockers must be declared.
+    for &blocker_id in attackers_per_blocker.keys() {
+        let Some(obj) = state.objects.get(&blocker_id) else {
+            continue;
+        };
+        for (min_others, filter) in companion_requirements(state, obj, CombatAloneAction::Block) {
+            if companions_declared_with(
+                state,
+                blocker_id,
+                &filter,
+                attackers_per_blocker.keys().copied(),
+            ) < min_others
+            {
+                return Err(format!(
+                    "{blocker_id:?} can't block unless {min_others} matching other creature(s) also block (CR 509.1b)"
+                ));
             }
         }
     }
@@ -6010,6 +6270,36 @@ enum AttackRequirement {
         creature: ObjectId,
         avoided: PlayerId,
     },
+    /// CR 508.1d ("…or that it attacks if some condition is met"): `creature`
+    /// attacks if able when any creature its controller controls attacks
+    /// (War's Toll). `cohort` is every candidate that controller controls,
+    /// `creature` included, sorted ascending. Obeyed iff `creature` attacks or no
+    /// member of `cohort` attacks — the condition is about the declaration
+    /// itself, so declaring no attacker from that controller obeys it.
+    ///
+    /// This is the one requirement whose score is not separable per creature:
+    /// it is obeyed by the empty cohort. For a declaration with at least one
+    /// cohort attacker it reduces to "`creature` attacks", so the exact solver
+    /// enumerates which cohorts abstain (see [`conditional_cohorts`]) and stays
+    /// separable inside each variant.
+    MustAttackIfCohortAttacks {
+        creature: ObjectId,
+        cohort: Vec<ObjectId>,
+    },
+    /// CR 508.1d: a PLAYER-level requirement — the attacking player attacks
+    /// with at least one creature if able (Seeker of Slaanesh), optionally only
+    /// against `defenders` (Trove of Temptation: the carrier's controller or a
+    /// planeswalker they control; `None` = any defender). `cohort` is every
+    /// candidate that player controls, sorted ascending. Obeyed iff some
+    /// `cohort` member attacks a qualifying defender. One per carrier.
+    ///
+    /// Not separable per creature (any ONE member obeys it), so it couples the
+    /// solver: the scenario-3 DP tracks which of these requirements its prefix
+    /// already obeys ([`at_least_one_bits`]).
+    AtLeastOneAttacks {
+        cohort: Vec<ObjectId>,
+        defenders: Option<Vec<AttackTarget>>,
+    },
 }
 
 /// CR 508.1a–d: the single live engine model of attacker-declaration legality,
@@ -6044,6 +6334,71 @@ struct AttackDeclarationConstraints {
     needs_companion: HashSet<ObjectId>,
     /// CR 506.5: creatures that can only attack alone (`MustBeSole`).
     must_be_sole: HashSet<ObjectId>,
+    /// CR 508.1c: creatures that can't attack unless enough matching OTHER
+    /// creatures also attack (`NeedsCompanions`), ascending by creature.
+    needs_companions: Vec<CompanionNeed>,
+}
+
+/// CR 508.1c: one "can't attack unless <companions> also attack" restriction,
+/// resolved against the declaration-time candidates: `creature` may attack only
+/// if at least `min_others` of the candidates in `matching` attack with it.
+/// `matching` never contains `creature` itself. The companion filter is read
+/// with the restricted creature as its source ("a creature with greater power").
+#[derive(Debug, Clone)]
+struct CompanionNeed {
+    creature: ObjectId,
+    min_others: u32,
+    matching: HashSet<ObjectId>,
+}
+
+impl CompanionNeed {
+    /// Whether `attacks` obeys this restriction: the creature does not attack,
+    /// or at least `min_others` matching creatures attack too.
+    #[cfg(test)]
+    fn obeyed_by(&self, attacks: &[(ObjectId, AttackTarget)]) -> bool {
+        !attacks.iter().any(|(c, _)| *c == self.creature)
+            || attacks
+                .iter()
+                .filter(|(c, _)| self.matching.contains(c))
+                .count() as u32
+                >= self.min_others
+    }
+}
+
+/// CR 508.1c + CR 509.1b: the number of OTHER declared creatures in `declared`
+/// matching a `NeedsCompanions` filter read from `creature`'s point of view.
+fn companions_declared_with(
+    state: &GameState,
+    creature: ObjectId,
+    filter: &TargetFilter,
+    declared: impl Iterator<Item = ObjectId>,
+) -> u32 {
+    let controller = state
+        .objects
+        .get(&creature)
+        .map_or(state.active_player, |obj| obj.controller);
+    let ctx = FilterContext::from_source_with_controller(creature, controller);
+    declared
+        .filter(|other| *other != creature && matches_target_filter(state, *other, filter, &ctx))
+        .count() as u32
+}
+
+/// CR 508.1c + CR 509.1b: the `NeedsCompanions` requirement of `obj` for
+/// `action`, if a functioning static imposes one.
+fn companion_requirements(
+    state: &GameState,
+    obj: &crate::game::game_object::GameObject,
+    action: CombatAloneAction,
+) -> Vec<(u32, TargetFilter)> {
+    super::functioning_abilities::active_static_definitions(state, obj)
+        .filter_map(|sd| match &sd.mode {
+            StaticMode::CombatAlone {
+                action: a,
+                requirement: CombatAloneRequirement::NeedsCompanions { min_others, filter },
+            } if *a == action => Some((*min_others, filter.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// CR 506.3 + CR 508.1b/c: Resolve permanent destination restrictions once
@@ -6322,6 +6677,7 @@ fn attack_passes_temporary_prohibition(
                     defended,
                     protected_player,
                     protected_scope,
+                    attackers,
                 },
         } = restriction
         else {
@@ -6386,6 +6742,20 @@ fn attack_passes_temporary_prohibition(
         };
         if !attacker_is_affected {
             continue;
+        }
+        // CR 508.1c + CR 611.2c: a restriction naming its attackers ("you can't
+        // be attacked except by creatures with flying") binds only creatures
+        // that match when attackers are declared — a rules modification, so a
+        // creature that gained or lost the quality since it began is read now.
+        if let Some(filter) = attackers {
+            if !matches_target_filter(
+                state,
+                attacker_id,
+                filter,
+                &FilterContext::from_source_with_controller(*source, protected),
+            ) {
+                continue;
+            }
         }
         if crate::game::restrictions::attack_target_matches_defended_scope(
             state,
@@ -6589,6 +6959,7 @@ impl AttackDeclarationConstraints {
         let mut requirements = Vec::new();
         let mut needs_companion = HashSet::new();
         let mut must_be_sole = HashSet::new();
+        let mut companion_specs: Vec<(ObjectId, u32, TargetFilter)> = Vec::new();
         for &cid in &candidates {
             let Some(obj) = state.objects.get(&cid) else {
                 continue;
@@ -6665,6 +7036,32 @@ impl AttackDeclarationConstraints {
                     });
                 }
             }
+            // CR 508.1d ("…or that it attacks if some condition is met"): War's
+            // Toll — this creature attacks if able when any creature its
+            // controller controls attacks. The cohort is every candidate that
+            // controller controls (`candidates` ascends, so it is sorted).
+            if gates.has_must_attack_if_controller_attacks
+                && crate::game::static_abilities::check_static_ability(
+                    state,
+                    StaticMode::MustAttackIfControllerAttacks,
+                    &static_target_ctx(cid),
+                )
+            {
+                let cohort = candidates
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        state
+                            .objects
+                            .get(id)
+                            .is_some_and(|other| other.controller == obj.controller)
+                    })
+                    .collect();
+                requirements.push(AttackRequirement::MustAttackIfCohortAttacks {
+                    creature: cid,
+                    cohort,
+                });
+            }
             let mut avoided_list: Vec<PlayerId> = avoided.into_iter().collect();
             avoided_list.sort_unstable_by_key(|p| p.0);
             for avoided_player in avoided_list {
@@ -6678,7 +7075,7 @@ impl AttackDeclarationConstraints {
                 if let StaticMode::CombatAlone {
                     action: CombatAloneAction::Attack,
                     requirement,
-                } = sd.mode
+                } = &sd.mode
                 {
                     match requirement {
                         CombatAloneRequirement::NeedsCompanion => {
@@ -6687,10 +7084,35 @@ impl AttackDeclarationConstraints {
                         CombatAloneRequirement::MustBeSole => {
                             must_be_sole.insert(cid);
                         }
+                        // CR 508.1c: resolved against the candidates below.
+                        CombatAloneRequirement::NeedsCompanions { min_others, filter } => {
+                            companion_specs.push((cid, *min_others, filter.clone()));
+                        }
                     }
                 }
             }
         }
+        // CR 508.1d: player-level "attack with at least one creature" requirements.
+        if gates.has_must_attack_with_at_least_one {
+            push_player_attack_requirements(state, &candidates, &all_targets, &mut requirements);
+        }
+
+        // CR 508.1c: a companion can only be a creature that could attack too.
+        let needs_companions = companion_specs
+            .into_iter()
+            .map(|(creature, min_others, filter)| CompanionNeed {
+                creature,
+                min_others,
+                matching: candidates
+                    .iter()
+                    .copied()
+                    .filter(|other| {
+                        companions_declared_with(state, creature, &filter, std::iter::once(*other))
+                            > 0
+                    })
+                    .collect(),
+            })
+            .collect();
 
         AttackDeclarationConstraints {
             candidates,
@@ -6701,6 +7123,7 @@ impl AttackDeclarationConstraints {
             per_permanent_defender_caps: per_permanent_defender_caps(state),
             needs_companion,
             must_be_sole,
+            needs_companions,
         }
     }
 
@@ -6866,6 +7289,15 @@ impl AttackDeclarationConstraints {
             || !self.per_permanent_defender_caps.is_empty()
             || !self.needs_companion.is_empty()
             || !self.must_be_sole.is_empty()
+            // CR 508.1c: "can't attack unless <companions> also attack".
+            || !self.needs_companions.is_empty()
+            // CR 508.1d: a conditional requirement couples its whole cohort.
+            || !conditional_cohorts(self).is_empty()
+            // CR 508.1d: a player-level requirement couples the whole declaration.
+            || self
+                .requirements
+                .iter()
+                .any(|req| matches!(req, AttackRequirement::AtLeastOneAttacks { .. }))
     }
 
     fn separable_precondition(&self, state: &GameState) -> bool {
@@ -7104,6 +7536,57 @@ fn score_declaration(
         .count() as u32
 }
 
+/// CR 508.1d: the declared attackers that at least one attack requirement
+/// applied to. Only requirements on a particular creature count; a requirement
+/// that its controller attack with some creature (`AtLeastOneAttacks`) does not,
+/// and a conditional requirement counts only when its condition held in this
+/// declaration (CR 508.1d: a requirement whose condition is false imposes nothing).
+fn attackers_bound_by_requirements(
+    state: &GameState,
+    attacks: &[(ObjectId, AttackTarget)],
+) -> HashSet<ObjectId> {
+    let constraints = AttackDeclarationConstraints::build(state);
+    let declared = |creature: &ObjectId| attacks.iter().any(|(c, _)| c == creature);
+    constraints
+        .requirements
+        .iter()
+        .filter_map(|req| match req {
+            AttackRequirement::MustAttackGeneric { creature }
+            | AttackRequirement::MustAttackDefender { creature, .. }
+            | AttackRequirement::MustAttackAnyOf { creature, .. }
+            | AttackRequirement::AttackAwayFrom { creature, .. } => Some(*creature),
+            AttackRequirement::MustAttackIfCohortAttacks { creature, cohort } => attacks
+                .iter()
+                .any(|(c, _)| cohort.contains(c))
+                .then_some(*creature),
+            AttackRequirement::AtLeastOneAttacks { .. } => None,
+        })
+        .filter(declared)
+        .collect()
+}
+
+/// CR 508.1d + CR 400.7 + CR 608.2h: whether this exact incarnation was declared
+/// as an attacker this combat under a requirement — while it is still attacking
+/// from its `AttackerInfo`, after it was removed from combat (in place or by
+/// leaving the battlefield) from its removal record.
+pub fn had_to_attack_this_combat(state: &GameState, attacker: &ObjectIncarnationRef) -> bool {
+    let Some(combat) = state.combat.as_ref() else {
+        return false;
+    };
+    let live = state
+        .objects
+        .get(&attacker.object_id)
+        .is_some_and(|obj| ObjectIncarnationRef::from_object(obj) == *attacker)
+        && combat.attackers.iter().any(|a| {
+            a.object_id == attacker.object_id
+                && a.declaration_basis == AttackDeclarationBasis::Required
+        });
+    live || combat
+        .removed_attacker_defenders
+        .iter()
+        .any(|r| r.attacker == *attacker && r.declaration_basis == AttackDeclarationBasis::Required)
+}
+
 /// CR 508.1d / CR 701.15b: whether one requirement is obeyed by `attacks`.
 fn requirement_obeyed(req: &AttackRequirement, attacks: &[(ObjectId, AttackTarget)]) -> bool {
     match req {
@@ -7129,6 +7612,100 @@ fn requirement_obeyed(req: &AttackRequirement, attacks: &[(ObjectId, AttackTarge
         AttackRequirement::AttackAwayFrom { creature, avoided } => attacks
             .iter()
             .any(|(c, t)| c == creature && matches!(t, AttackTarget::Player(p) if p != avoided)),
+        // CR 508.1d: a conditional requirement whose condition ("a creature
+        // that player controls attacks") is false in this declaration is obeyed.
+        AttackRequirement::MustAttackIfCohortAttacks { creature, cohort } => {
+            !attacks.iter().any(|(c, _)| cohort.contains(c))
+                || attacks.iter().any(|(c, _)| c == creature)
+        }
+        // CR 508.1d: any one qualifying attacker from the player's creatures.
+        AttackRequirement::AtLeastOneAttacks { cohort, defenders } => attacks
+            .iter()
+            .any(|(c, t)| cohort.contains(c) && defenders.as_ref().is_none_or(|d| d.contains(t))),
+    }
+}
+
+/// CR 508.1d: the set of [`AttackRequirement::AtLeastOneAttacks`] requirements
+/// (bit `i` = the `i`-th such requirement in `constraints.requirements`) that
+/// `attacks` obeys. The scenario-3 DP carries this set in its state, because
+/// one of these requirements is obeyed by the whole declaration, not by any
+/// single attacker.
+fn at_least_one_bits(
+    constraints: &AttackDeclarationConstraints,
+    attacks: &[(ObjectId, AttackTarget)],
+) -> u64 {
+    constraints
+        .requirements
+        .iter()
+        .filter(|req| matches!(req, AttackRequirement::AtLeastOneAttacks { .. }))
+        .enumerate()
+        .filter(|(_, req)| requirement_obeyed(req, attacks))
+        .fold(0, |bits, (i, _)| bits | (1 << i))
+}
+
+/// CR 508.1d: emits one [`AttackRequirement::AtLeastOneAttacks`] per functioning
+/// `MustAttackWithAtLeastOneCreature` static that applies to a player whose
+/// creatures are candidates (CR 109.5: the static's `affected` names the
+/// players, e.g. "each opponent"). `defended` is read relative to the carrier's
+/// controller (CR 508.5: attacking a planeswalker that player controls counts
+/// for "you or a planeswalker you control").
+fn push_player_attack_requirements(
+    state: &GameState,
+    candidates: &[ObjectId],
+    all_targets: &[AttackTarget],
+    requirements: &mut Vec<AttackRequirement>,
+) {
+    let mut players: Vec<PlayerId> = candidates
+        .iter()
+        .filter_map(|id| state.objects.get(id).map(|obj| obj.controller))
+        .collect();
+    players.sort_unstable_by_key(|player| player.0);
+    players.dedup();
+    for player in players {
+        let cohort: Vec<ObjectId> = candidates
+            .iter()
+            .copied()
+            .filter(|id| {
+                state
+                    .objects
+                    .get(id)
+                    .is_some_and(|obj| obj.controller == player)
+            })
+            .collect();
+        let context = crate::game::static_abilities::StaticCheckContext {
+            player_id: Some(player),
+            ..Default::default()
+        };
+        for (carrier, def) in super::functioning_abilities::game_functioning_statics(state) {
+            let StaticMode::MustAttackWithAtLeastOneCreature { defended } = &def.mode else {
+                continue;
+            };
+            if !crate::game::static_abilities::static_ability_match_applies(
+                state, &def.mode, &context, carrier, def,
+            ) {
+                continue;
+            }
+            let defenders = defended.as_ref().map(|filter| {
+                all_targets
+                    .iter()
+                    .copied()
+                    .filter(|target| {
+                        crate::game::restrictions::attack_target_matches_defended_scope(
+                            state,
+                            carrier.id,
+                            Some(target),
+                            filter,
+                            carrier.controller,
+                            carrier.owner,
+                        )
+                    })
+                    .collect()
+            });
+            requirements.push(AttackRequirement::AtLeastOneAttacks {
+                cohort: cohort.clone(),
+                defenders,
+            });
+        }
     }
 }
 
@@ -7138,7 +7715,51 @@ fn score_single(
     creature: ObjectId,
     target: AttackTarget,
 ) -> u32 {
-    score_declaration(constraints, &[(creature, target)])
+    separable_score(constraints, &[(creature, target)])
+}
+
+/// CR 508.1d: the per-creature separable part of a declaration's score — every
+/// requirement as [`requirement_obeyed`] reads it, except that a conditional
+/// [`AttackRequirement::MustAttackIfCohortAttacks`] counts only when its own
+/// creature attacks. That is its exact value whenever its cohort has an attacker,
+/// and an underestimate otherwise; [`best_declaration_with_table`] enumerates the
+/// abstaining cohorts so the exact optimum is always among its variants. Equal to
+/// [`score_declaration`] on every board without a conditional requirement.
+fn separable_score(
+    constraints: &AttackDeclarationConstraints,
+    attacks: &[(ObjectId, AttackTarget)],
+) -> u32 {
+    constraints
+        .requirements
+        .iter()
+        .filter(|req| match req {
+            AttackRequirement::MustAttackIfCohortAttacks { creature, .. } => {
+                attacks.iter().any(|(c, _)| c == creature)
+            }
+            // Scored by the DP through `at_least_one_bits`, never per creature.
+            AttackRequirement::AtLeastOneAttacks { .. } => false,
+            AttackRequirement::MustAttackGeneric { .. }
+            | AttackRequirement::MustAttackDefender { .. }
+            | AttackRequirement::MustAttackAnyOf { .. }
+            | AttackRequirement::AttackAwayFrom { .. } => requirement_obeyed(req, attacks),
+        })
+        .count() as u32
+}
+
+/// CR 508.1d: the distinct cohorts of the board's conditional requirements
+/// (one per controller whose creatures attack if any of them attacks), sorted.
+fn conditional_cohorts(constraints: &AttackDeclarationConstraints) -> Vec<&[ObjectId]> {
+    let mut cohorts: Vec<&[ObjectId]> = constraints
+        .requirements
+        .iter()
+        .filter_map(|req| match req {
+            AttackRequirement::MustAttackIfCohortAttacks { cohort, .. } => Some(cohort.as_slice()),
+            _ => None,
+        })
+        .collect();
+    cohorts.sort_unstable();
+    cohorts.dedup();
+    cohorts
 }
 
 /// CR 508.1d: the maximum number of requirements obeyable by any declaration that
@@ -7225,7 +7846,40 @@ enum AttackTargetUniverse {
 /// `(candidate index, attackers-used clamped, per-capped-defender counts,
 /// per-capped-permanent counts)`, storing the best target-universe suffix
 /// (`None` when no valid ≥2-attacker terminal is reachable from that state).
-type DpSuffixMemo = HashMap<(usize, u32, Vec<u32>, Vec<u32>), Option<AttackAssignment>>;
+/// The last key member is the [`at_least_one_bits`] set the prefix already
+/// obeys (CR 508.1d player-level requirements).
+type DpSuffixMemo =
+    HashMap<(usize, u32, Vec<u32>, Vec<u32>, u64, Vec<u32>), Option<AttackAssignment>>;
+
+/// CR 508.1c: the scenario-3 DP's `NeedsCompanions` resource, two slots per
+/// [`CompanionNeed`]: whether its creature attacks, and how many of its matching
+/// companions attack (clamped at `min_others`, so equal states share a memo
+/// entry). `cid` attacking advances every need it is the creature or a companion of.
+fn advance_companions(
+    constraints: &AttackDeclarationConstraints,
+    companions: &[u32],
+    cid: ObjectId,
+) -> Vec<u32> {
+    let mut next = companions.to_vec();
+    for (i, need) in constraints.needs_companions.iter().enumerate() {
+        if need.creature == cid {
+            next[2 * i] = 1;
+        }
+        if need.matching.contains(&cid) {
+            next[2 * i + 1] = (next[2 * i + 1] + 1).min(need.min_others);
+        }
+    }
+    next
+}
+
+/// CR 508.1c: every attacking `NeedsCompanions` creature has its companions.
+fn companions_obeyed(constraints: &AttackDeclarationConstraints, companions: &[u32]) -> bool {
+    constraints
+        .needs_companions
+        .iter()
+        .enumerate()
+        .all(|(i, need)| companions[2 * i] == 0 || companions[2 * i + 1] >= need.min_others)
+}
 
 fn best_free_declaration(
     constraints: &AttackDeclarationConstraints,
@@ -7274,6 +7928,18 @@ impl SolverTargetTable {
         SolverTargetTable { all, dp }
     }
 
+    /// The same table without the candidates `drop` selects (a CR 508.1d cohort
+    /// variant in which those candidates do not attack).
+    fn without(&self, drop: impl Fn(&ObjectId) -> bool) -> Self {
+        let keep = |rows: &[(ObjectId, Vec<AttackTarget>)]| {
+            rows.iter().filter(|(cid, _)| !drop(cid)).cloned().collect()
+        };
+        SolverTargetTable {
+            all: keep(&self.all),
+            dp: keep(&self.dp),
+        }
+    }
+
     /// This candidate's universe row, or `None` when `cid` is not a candidate.
     fn targets_for(&self, cid: ObjectId) -> Option<&[AttackTarget]> {
         self.all
@@ -7304,6 +7970,47 @@ fn best_declaration_with_table(
     table: &SolverTargetTable,
     forced_pair: Option<(ObjectId, AttackTarget)>,
 ) -> Option<(AttackAssignment, u32)> {
+    let cohorts = conditional_cohorts(constraints);
+    if cohorts.is_empty() {
+        return best_declaration_in_variant(constraints, table, forced_pair);
+    }
+    // CR 508.1d: a conditional requirement is obeyed by a declaration in which
+    // its cohort does not attack at all. Partition declarations by the set of
+    // cohorts that abstain: inside one part every non-abstaining cohort's
+    // conditional requirements are separable, and every abstaining cohort's are
+    // obeyed. Solving each part with those cohorts' candidates removed and
+    // keeping the best exact score is therefore exact. A cohort is one
+    // controller in the attacking team, so there are at most a handful.
+    assert!(
+        cohorts.len() < u32::BITS as usize,
+        "one cohort per attacking-team player"
+    );
+    let mut best: Option<(AttackAssignment, u32)> = None;
+    for mask in 0u32..(1 << cohorts.len()) {
+        let abstains = |cid: &ObjectId| {
+            cohorts
+                .iter()
+                .enumerate()
+                .any(|(i, cohort)| mask & (1 << i) != 0 && cohort.contains(cid))
+        };
+        if forced_pair.is_some_and(|(forced_attacker, _)| abstains(&forced_attacker)) {
+            continue;
+        }
+        let variant = table.without(abstains);
+        if let Some((decl, _)) = best_declaration_in_variant(constraints, &variant, forced_pair) {
+            consider_declaration(constraints, &mut best, decl);
+        }
+    }
+    best
+}
+
+/// [`best_declaration_with_table`] for one cohort variant: the empty / single /
+/// ≥2-attacker partition over `table`'s candidates.
+fn best_declaration_in_variant(
+    constraints: &AttackDeclarationConstraints,
+    table: &SolverTargetTable,
+    forced_pair: Option<(ObjectId, AttackTarget)>,
+) -> Option<(AttackAssignment, u32)> {
     if let Some((forced_attacker, forced_target)) = forced_pair {
         if !table
             .targets_for(forced_attacker)
@@ -7313,9 +8020,11 @@ fn best_declaration_with_table(
         }
     }
 
-    // Scenario 1: the empty declaration (score 0) is the baseline.
-    let mut best: Option<(Vec<(ObjectId, AttackTarget)>, u32)> =
-        forced_pair.is_none().then_some((Vec::new(), 0));
+    // Scenario 1: the empty declaration is the baseline. It obeys every
+    // conditional requirement (CR 508.1d) and nothing else.
+    let mut best: Option<(Vec<(ObjectId, AttackTarget)>, u32)> = forced_pair
+        .is_none()
+        .then(|| (Vec::new(), score_declaration(constraints, &[])));
 
     // Scenario 2: exactly one attacker. `MustBeSole` allowed; `NeedsCompanion`
     // excluded (cannot attack alone). Caps are trivial for a single attacker but
@@ -7325,6 +8034,14 @@ fn best_declaration_with_table(
             continue;
         }
         if constraints.needs_companion.contains(cid) {
+            continue;
+        }
+        // CR 508.1c: a lone attacker has no companions.
+        if constraints
+            .needs_companions
+            .iter()
+            .any(|need| need.creature == *cid)
+        {
             continue;
         }
         if constraints.global_cap == Some(0) {
@@ -7390,6 +8107,8 @@ fn best_declaration_with_table(
                 0,
                 vec![0; capped.len()],
                 vec![0; capped_permanents.len()],
+                0,
+                vec![0; 2 * constraints.needs_companions.len()],
                 forced_pair,
                 &mut memo,
             ) {
@@ -7452,14 +8171,24 @@ fn dp_best_suffix(
     used: u32,
     defender_counts: Vec<u32>,
     permanent_counts: Vec<u32>,
+    satisfied: u64,
+    companions: Vec<u32>,
     forced_pair: Option<(ObjectId, AttackTarget)>,
     memo: &mut DpSuffixMemo,
 ) -> Option<AttackAssignment> {
     if idx == dp_targets.len() {
-        // Valid terminal iff the whole declaration has ≥2 attackers.
-        return (used >= 2).then(Vec::new);
+        // Valid terminal iff the whole declaration has ≥2 attackers and every
+        // attacking `NeedsCompanions` creature has its companions (CR 508.1c).
+        return (used >= 2 && companions_obeyed(constraints, &companions)).then(Vec::new);
     }
-    let key = (idx, used, defender_counts.clone(), permanent_counts.clone());
+    let key = (
+        idx,
+        used,
+        defender_counts.clone(),
+        permanent_counts.clone(),
+        satisfied,
+        companions.clone(),
+    );
     if let Some(cached) = memo.get(&key) {
         return cached.clone();
     }
@@ -7481,10 +8210,12 @@ fn dp_best_suffix(
             used,
             defender_counts.clone(),
             permanent_counts.clone(),
+            satisfied,
+            companions.clone(),
             forced_pair,
             memo,
         ) {
-            consider_suffix(constraints, &mut best_suffix, sub);
+            consider_suffix(constraints, &mut best_suffix, sub, satisfied);
         }
     }
 
@@ -7523,6 +8254,7 @@ fn dp_best_suffix(
             }
         }
         let new_used = (used + 1).min(clamp);
+        let new_satisfied = satisfied | at_least_one_bits(constraints, &[(*cid, t)]);
         if let Some(mut sub) = dp_best_suffix(
             constraints,
             dp_targets,
@@ -7534,13 +8266,15 @@ fn dp_best_suffix(
             new_used,
             new_counts,
             new_permanent_counts,
+            new_satisfied,
+            advance_companions(constraints, &companions, *cid),
             forced_pair,
             memo,
         ) {
             let mut cand = Vec::with_capacity(sub.len() + 1);
             cand.push((*cid, t));
             cand.append(&mut sub);
-            consider_suffix(constraints, &mut best_suffix, cand);
+            consider_suffix(constraints, &mut best_suffix, cand, satisfied);
         }
     }
 
@@ -7551,17 +8285,26 @@ fn dp_best_suffix(
 /// Keep the better of `*best` and `cand` for the scenario-3 DP suffix comparison:
 /// higher score, then fewer attackers, then the lexicographically smaller
 /// `(ObjectId, AttackTarget)` sequence. Suffix scores are comparable directly
-/// because scoring is separable (the shared prefix contributes equally).
+/// because [`separable_score`] is separable (the shared prefix contributes
+/// equally); [`best_declaration_with_table`]'s cohort variants recover the exact
+/// score of conditional requirements. A CR 508.1d player-level requirement
+/// scores for a suffix only when the suffix obeys it and the prefix (whose set
+/// is `satisfied`) did not, so suffixes from one DP state stay comparable.
 fn consider_suffix(
     constraints: &AttackDeclarationConstraints,
     best: &mut Option<AttackAssignment>,
     cand: AttackAssignment,
+    satisfied: u64,
 ) {
+    let suffix_score = |decl: &AttackAssignment| {
+        separable_score(constraints, decl)
+            + (at_least_one_bits(constraints, decl) & !satisfied).count_ones()
+    };
     let replace = match best {
         None => true,
         Some(b) => {
-            let sc = score_declaration(constraints, &cand);
-            let sb = score_declaration(constraints, b);
+            let sc = suffix_score(&cand);
+            let sb = suffix_score(b);
             sc > sb || (sc == sb && (cand.len() < b.len() || (cand.len() == b.len() && cand < *b)))
         }
     };
@@ -7660,25 +8403,74 @@ fn complete_one(
     let proposal_score = score_declaration(constraints, proposed_attacks);
     // CR 508.1d: the per-pair probe is the cheap gate — only a proposal that is
     // actually taxed pays for the full quote + auto-tap affordability probe.
-    let proposal_taxed = proposed_attacks
-        .iter()
-        .any(|(c, t)| attack_incurs_tax(state, *c, *t));
-    let tax_rejected = proposal_taxed
-        && match posture {
-            CombatTaxPosture::Refuse => true,
-            CombatTaxPosture::Accept => !attack_tax_is_affordable(state, proposed_attacks),
-        };
-    if proposal_legal && proposal_score >= required && !tax_rejected {
+    let tax_rejected = |attacks: &[(ObjectId, AttackTarget)]| {
+        attacks
+            .iter()
+            .any(|(c, t)| attack_incurs_tax(state, *c, *t))
+            && match posture {
+                CombatTaxPosture::Refuse => true,
+                CombatTaxPosture::Accept => !attack_tax_is_affordable(state, attacks),
+            }
+    };
+    if proposal_legal && proposal_score >= required && !tax_rejected(proposed_attacks) {
         return crate::types::actions::GameAction::DeclareAttackers {
             attacks: proposed_attacks.to_vec(),
             bands: proposed_bands.to_vec(),
         };
+    }
+    // CR 508.1d: a proposal that sends part of a conditional cohort (War's
+    // Toll) keeps its intent when the rest of that cohort joins it; only if that
+    // still falls short does the AI fall back to the maximum witness.
+    if let Some(extended) = extend_conditional_cohorts(state, constraints, proposed_attacks) {
+        if validate_declaration_core(state, &extended, proposed_bands, constraints, required)
+            .is_ok()
+            && !tax_rejected(&extended)
+        {
+            return crate::types::actions::GameAction::DeclareAttackers {
+                attacks: extended,
+                bands: proposed_bands.to_vec(),
+            };
+        }
     }
     let witness = witness_cache.get_or_insert_with(|| best_free_declaration(constraints, state).0);
     crate::types::actions::GameAction::DeclareAttackers {
         attacks: witness.clone(),
         bands: vec![],
     }
+}
+
+/// CR 508.1d: `attacks` plus every creature a conditional requirement obliges to
+/// join it — each `MustAttackIfCohortAttacks` creature whose cohort already has
+/// an attacker in `attacks`, sent at its cohort's first chosen target when that
+/// is a free target for it, else at its first free target. `None` when nothing
+/// is added.
+fn extend_conditional_cohorts(
+    state: &GameState,
+    constraints: &AttackDeclarationConstraints,
+    attacks: &[(ObjectId, AttackTarget)],
+) -> Option<AttackAssignment> {
+    let mut extended = attacks.to_vec();
+    for req in &constraints.requirements {
+        let AttackRequirement::MustAttackIfCohortAttacks { creature, cohort } = req else {
+            continue;
+        };
+        if extended.iter().any(|(c, _)| c == creature) {
+            continue;
+        }
+        let Some(&(_, cohort_target)) = attacks.iter().find(|(c, _)| cohort.contains(c)) else {
+            continue;
+        };
+        let free = constraints.free_targets(state, *creature);
+        let target = if free.contains(&cohort_target) {
+            Some(cohort_target)
+        } else {
+            free.first().copied()
+        };
+        if let Some(target) = target {
+            extended.push((*creature, target));
+        }
+    }
+    (extended.len() > attacks.len()).then_some(extended)
 }
 
 /// CR 508.1a–e: strict human-legality authority for a declaration. Pure (reads
@@ -7797,6 +8589,9 @@ pub(super) fn commit_attack_declaration(
     events: &mut Vec<GameEvent>,
 ) {
     let attacker_ids: Vec<ObjectId> = attacks.iter().map(|(id, _)| *id).collect();
+    // CR 508.1d: which declared attackers had a requirement on them, read from the
+    // requirement multiset of this declaration before any attacker is tapped.
+    let required_attackers = attackers_bound_by_requirements(state, attacks);
     // CR 508.1f: Tap attackers. CR 508.1k: Creatures become attacking creatures.
     for &id in &attacker_ids {
         if let Some(obj) = state.objects.get_mut(&id) {
@@ -7807,6 +8602,7 @@ pub(super) fn commit_attack_declaration(
                     object_id: id,
                     caused_by: None,
                     incarnation: Some(obj.incarnation),
+                    occasion: crate::types::events::TapOccasion::AttackDeclaration,
                 });
             }
         }
@@ -7819,7 +8615,11 @@ pub(super) fn commit_attack_declaration(
             // CR 508.5 + CR 310.9d: Defending player for a battle = its protector,
             // not its controller. For planeswalkers, defending player = controller.
             let defending_player = defending_player_for_target_or(state, *target, PlayerId(0));
-            AttackerInfo::new(*object_id, *target, defending_player)
+            let mut info = AttackerInfo::new(*object_id, *target, defending_player);
+            if required_attackers.contains(object_id) {
+                info.declaration_basis = AttackDeclarationBasis::Required;
+            }
+            info
         })
         .collect();
     apply_attack_band_ids(&mut attackers, bands);
@@ -8586,12 +9386,36 @@ pub fn attacker_constraints_for_active_player(
         // downstream; emitting a badge for that case is a known follow-up, not
         // done by this comment.
         if valid.contains(&obj_id) {
-            if creature_must_attack_with_attackable_targets_gated(
+            // CR 508.1d: attacking a defender that charges a cost to attack is never
+            // required, so the badge is answered over the free defenders only. The
+            // validator already scores the declaration that way
+            // (`max_no_payment`); without this, a client that trusts the badge
+            // refuses the legal empty declaration and the turn cannot continue
+            // (The Void facing Ghostly Prison with no mana to pay).
+            let must_attack = creature_must_attack_with_attackable_targets_gated(
                 state,
                 obj_id,
                 &attackable,
                 &gates,
-            ) {
+            );
+            let free_attackable: Vec<AttackTarget> = if must_attack {
+                attackable
+                    .iter()
+                    .copied()
+                    .filter(|&target| !attack_incurs_tax(state, obj_id, target))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if must_attack
+                && (free_attackable.len() == attackable.len()
+                    || creature_must_attack_with_attackable_targets_gated(
+                        state,
+                        obj_id,
+                        &free_attackable,
+                        &gates,
+                    ))
+            {
                 // CR 508.1d: specific-defender requirements intersected with the
                 // currently attackable defenders. n6: this single directives scan
                 // feeds BOTH the defenders list (CombatRequirement.defenders) and
@@ -8605,7 +9429,7 @@ pub fn attacker_constraints_for_active_player(
                 let mut defenders: Vec<AttackTarget> = directives
                     .iter()
                     .flat_map(|(defender, _)| defender.members())
-                    .filter(|d| attackable.contains(d))
+                    .filter(|d| free_attackable.contains(d))
                     .collect();
                 defenders.sort_unstable();
                 defenders.dedup();
@@ -8616,7 +9440,9 @@ pub fn attacker_constraints_for_active_player(
                 // ObjectId.
                 let attackable_carriers: Vec<ObjectId> = directives
                     .iter()
-                    .filter(|(defender, _)| defender.members().any(|d| attackable.contains(&d)))
+                    .filter(|(defender, _)| {
+                        defender.members().any(|d| free_attackable.contains(&d))
+                    })
                     .map(|(_, src)| src.unwrap_or(obj_id))
                     .collect();
                 let sources =
@@ -8696,6 +9522,10 @@ pub fn blocker_constraints_for_player(
             continue;
         }
         if valid_block_targets.contains_key(&obj_id) {
+            // CR 509.1c: blocking an attacker that charges a cost to block is never
+            // required, the block-side twin of the attacker badge above.
+            let block_is_free =
+                |attacker: ObjectId| compute_block_tax(state, &[(obj_id, attacker)]).is_none();
             let generic = creature_has_must_block_requirement(
                 state,
                 obj_id,
@@ -8705,7 +9535,9 @@ pub fn blocker_constraints_for_player(
                 &block_restriction,
                 &blocker_allowed,
                 can_block_shadow_exists,
-            );
+            ) && valid_block_targets
+                .get(&obj_id)
+                .is_some_and(|targets| targets.iter().copied().any(block_is_free));
             let mut attackers: Vec<ObjectId> =
                 super::functioning_abilities::active_static_definitions(state, obj)
                     .filter_map(|definition| match definition.mode {
@@ -8731,6 +9563,7 @@ pub fn blocker_constraints_for_player(
                         _ => None,
                     })
                     .collect();
+            attackers.retain(|&attacker| block_is_free(attacker));
             attackers.sort_unstable();
             attackers.dedup();
             if generic || !attackers.is_empty() {
@@ -8801,8 +9634,14 @@ pub fn build_declare_attackers_waiting_for(
         .into_iter()
         .collect();
     valid_attack_targets.sort_unstable();
+    let (player, declaring_for) = combat_declaration_seat(
+        state,
+        crate::types::statics::CombatDeclaration::Attackers,
+        state.active_player,
+    );
     crate::types::game_state::WaitingFor::DeclareAttackers {
-        player: state.active_player,
+        player,
+        declaring_for,
         valid_attacker_ids,
         valid_attack_targets,
         valid_attack_targets_by_attacker: Some(valid_attack_targets_by_attacker),
@@ -8824,8 +9663,14 @@ pub fn build_declare_blockers_waiting_for(
     let must_be_blocked_targets =
         must_be_blocked_targets_for_player(state, player, &valid_block_targets);
     let block_capacities = block_capacities(state, &valid_block_targets);
-    crate::types::game_state::WaitingFor::DeclareBlockers {
+    let (chooser, declaring_for) = combat_declaration_seat(
+        state,
+        crate::types::statics::CombatDeclaration::Blockers,
         player,
+    );
+    crate::types::game_state::WaitingFor::DeclareBlockers {
+        player: chooser,
+        declaring_for,
         valid_blocker_ids,
         valid_block_targets,
         block_requirements,
@@ -8835,7 +9680,31 @@ pub fn build_declare_blockers_waiting_for(
     }
 }
 
+/// CR 101.1 + CR 508.1a / CR 509.1a: who submits `declaration` for
+/// `declarer` — `(chooser, Some(declarer))` when an effect gives another
+/// player the choice, `(declarer, None)` otherwise.
+pub fn combat_declaration_seat(
+    state: &GameState,
+    declaration: crate::types::statics::CombatDeclaration,
+    declarer: PlayerId,
+) -> (PlayerId, Option<PlayerId>) {
+    match crate::game::static_abilities::combat_declaration_chooser(state, declaration) {
+        Some(chooser) if chooser != declarer => (chooser, Some(declarer)),
+        _ => (declarer, None),
+    }
+}
+
 pub fn refresh_combat_declaration_waiting_for(state: &mut GameState) {
+    // CR 613.1f: a restore hands this board over with only the printed abilities
+    // reapplied. Haste granted by an effect (CR 702.10b) decides who may attack, so
+    // the pending layers are applied before the eligible creatures are read.
+    if matches!(
+        state.waiting_for,
+        crate::types::game_state::WaitingFor::DeclareAttackers { .. }
+            | crate::types::game_state::WaitingFor::DeclareBlockers { .. }
+    ) {
+        crate::game::layers::flush_layers(state);
+    }
     match &state.waiting_for {
         crate::types::game_state::WaitingFor::DeclareAttackers { .. } => {
             // CR 508.1a: rebuild the entire payload — including the per-attacker
@@ -8846,9 +9715,15 @@ pub fn refresh_combat_declaration_waiting_for(state: &mut GameState) {
             let rebuilt = build_declare_attackers_waiting_for(state);
             state.waiting_for = rebuilt;
         }
-        crate::types::game_state::WaitingFor::DeclareBlockers { player, .. } => {
-            // Copy `player` out before the immutable-borrowing queries below.
-            let player = *player;
+        crate::types::game_state::WaitingFor::DeclareBlockers {
+            player,
+            declaring_for,
+            ..
+        } => {
+            // Copy the defending player out before the immutable-borrowing
+            // queries below (CR 509.1a: the declaration is theirs even when
+            // another player makes its choices).
+            let player = declaring_for.unwrap_or(*player);
             // CR 509.1a-c: rebuild the entire payload from the single
             // builder so this in-place writer (the one `E0063` cannot flag)
             // cannot silently leave a field unpopulated.
@@ -8900,6 +9775,11 @@ pub fn is_landwalk_unblockable(
     // this runs once per attacker × blocker pair, and the full statics sweep
     // per pair was ~6% of an AI decision on a ~465-permanent board
     // (MagicFinder 2026-11-04, Goblin King's mountainwalk against Mountains).
+    //
+    // A `None` qualifier ("creatures with landwalk abilities can be blocked as
+    // though they didn't have those abilities" — Staff of the Ages) cancels
+    // every landwalk (CR 702.14a).
+    let mut cancels_all = false;
     let cancelled: HashSet<&str> = if super::functioning_abilities::static_kind_present(
         state,
         StaticModeKind::IgnoreLandwalkForBlocking,
@@ -8907,12 +9787,19 @@ pub fn is_landwalk_unblockable(
         super::functioning_abilities::game_active_statics(state)
             .filter_map(|(_src, sd)| match &sd.mode {
                 StaticMode::IgnoreLandwalkForBlocking { qualifier: Some(q) } => Some(q.as_str()),
+                StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => {
+                    cancels_all = true;
+                    None
+                }
                 _ => None,
             })
             .collect()
     } else {
         HashSet::new()
     };
+    if cancels_all {
+        return false;
+    }
 
     #[cfg(debug_assertions)]
     for q in &cancelled {
@@ -8957,7 +9844,17 @@ pub fn is_landwalk_unblockable(
 /// CR 702.14a: Match a land against a landwalk qualifier.
 /// Basic/non-basic land subtypes match via `subtypes`; "Legendary"/"Snow" match via
 /// supertypes; "Nonbasic" matches any land lacking the Basic supertype.
+/// A compound qualifier ("Snow Swamp", from "snow swampwalk") is the
+/// combination CR 702.14a allows: the land must have every listed
+/// characteristic (CR 702.14c).
 fn land_matches_landwalk_qualifier(land: &GameObject, qualifier: &str) -> bool {
+    qualifier
+        .split(' ')
+        .all(|characteristic| land_matches_landwalk_characteristic(land, characteristic))
+}
+
+/// CR 702.14a: one characteristic of a landwalk qualifier.
+fn land_matches_landwalk_characteristic(land: &GameObject, qualifier: &str) -> bool {
     match qualifier {
         "Legendary" => land.card_types.supertypes.contains(&Supertype::Legendary),
         "Snow" => land.card_types.supertypes.contains(&Supertype::Snow),
@@ -9036,6 +9933,7 @@ pub fn can_block_pair_with_precomputed(
     if attacker.has_keyword(&Keyword::Flying)
         && !blocker.has_keyword(&Keyword::Flying)
         && !blocker.has_keyword(&Keyword::Reach)
+        && !blocker_can_block_as_though_reach(state, blocker, attacker)
     {
         return false;
     }
@@ -9473,6 +10371,22 @@ pub(crate) fn player_is_attacking_player(
     })
 }
 
+/// CR 508.6: `creature` is attacking `defender` right now — live combat
+/// membership; a planeswalker or battle attack attacks no player.
+pub(crate) fn creature_is_attacking_player(
+    state: &GameState,
+    creature: ObjectId,
+    defender: PlayerId,
+) -> bool {
+    state.combat.as_ref().is_some_and(|combat| {
+        combat.attackers.iter().any(|info| {
+            info.object_id == creature
+                && attacked_player_for_target(info.attack_target) == Some(defender)
+                && is_attacker_in_play(state, info.object_id)
+        })
+    })
+}
+
 /// CR 508.5 + CR 508.5a: Single authority for resolving the defending player a
 /// `ControllerRef::DefendingPlayer` reference points at, given the ability's source
 /// object. Per CR 508.5, when an ability refers to both an attacking creature and a
@@ -9487,11 +10401,25 @@ pub(crate) fn player_is_attacking_player(
 /// source is not the attacker; fall back to the attacker carried by the current
 /// triggering event and resolve *its* defending player individually (CR 508.5a — the
 /// defending player is determined per attacking creature, not as a single batch value).
+///
+/// CR 509.3c + CR 508.5: a "becomes blocked" firing names its attacker through
+/// the block pair rather than as the event's source (the bare firing keeps the
+/// `(blocker, attacker)` pair, whose source reads the blocker), so the blocked
+/// attacker answers last ("Whenever equipped creature becomes blocked, it deals 1
+/// damage to defending player" — Tormentor's Helm).
 pub fn resolve_defending_player(state: &GameState, source_id: ObjectId) -> Option<PlayerId> {
-    defending_player_for_attacker(state, source_id).or_else(|| {
-        crate::game::quantity::triggering_event_source_object(state)
-            .and_then(|attacker| defending_player_for_attacker(state, attacker))
-    })
+    defending_player_for_attacker(state, source_id)
+        .or_else(|| {
+            crate::game::quantity::triggering_event_source_object(state)
+                .and_then(|attacker| defending_player_for_attacker(state, attacker))
+        })
+        .or_else(|| {
+            state
+                .current_trigger_event
+                .as_ref()
+                .and_then(crate::game::targeting::blocked_attacker_of_event)
+                .and_then(|(attacker, _)| defending_player_for_attacker(state, attacker))
+        })
 }
 
 /// Run `f` with the attack event, if any, that an attack anaphor is BOUND to.
@@ -10197,7 +11125,7 @@ pub fn get_valid_blocker_ids(state: &GameState) -> Vec<ObjectId> {
             let obj = state.objects.get(id)?;
             if defending_players.contains(&obj.controller)
                 && obj.card_types.core_types.contains(&CoreType::Creature)
-                && !obj.tapped
+                && !blocker_barred_by_tapped(state, obj)
                 && !obj.has_keyword(&Keyword::Decayed)
             {
                 Some(*id)
@@ -10364,6 +11292,14 @@ pub fn valid_entry_attack_targets(
         crate::types::ability::EntryAttackDestination::PlayerOrPlaneswalker => targets
             .into_iter()
             .filter(|candidate| !matches!(candidate, AttackTarget::Battle(_)))
+            .collect(),
+        // CR 506.3: a player, never a permanent.
+        // CR 506.3: a player, never a permanent. A named player is narrowed by the
+        // resolving instruction, which knows whom "that player" names.
+        crate::types::ability::EntryAttackDestination::PlayerOnly
+        | crate::types::ability::EntryAttackDestination::Player { .. } => targets
+            .into_iter()
+            .filter(|candidate| matches!(candidate, AttackTarget::Player(_)))
             .collect(),
         crate::types::ability::EntryAttackDestination::Exact { target } => targets
             .into_iter()
@@ -11899,6 +12835,7 @@ mod tests {
             vec![RemovedAttackerDefender {
                 attacker: ObjectIncarnationRef::from_object(&state.objects[&source]),
                 defending_player: PlayerId(2),
+                declaration_basis: AttackDeclarationBasis::Voluntary,
             }]
         );
         assert_eq!(
@@ -11932,6 +12869,7 @@ mod tests {
             vec![RemovedAttackerDefender {
                 attacker: ctx.identity.reference,
                 defending_player: PlayerId(2),
+                declaration_basis: AttackDeclarationBasis::Voluntary,
             }]
         );
         assert_eq!(
@@ -12054,6 +12992,7 @@ mod tests {
             vec![RemovedAttackerDefender {
                 attacker: ctx.identity.reference,
                 defending_player: PlayerId(2),
+                declaration_basis: AttackDeclarationBasis::Voluntary,
             }]
         );
     }
@@ -12205,6 +13144,7 @@ mod tests {
         let valid_attack_targets = get_valid_attack_targets(&state);
         state.waiting_for = crate::types::game_state::WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids,
             valid_attack_targets,
             valid_attack_targets_by_attacker: None,
@@ -13080,6 +14020,7 @@ mod tests {
                             possession: crate::types::ability::PossessionAxis::Owner,
                         },
                     ),
+                    attackers: None,
                 },
             });
         let gates = CombatStaticGates::compute(&state);
@@ -13124,6 +14065,7 @@ mod tests {
                     defended: crate::types::triggers::AttackTargetFilter::Player,
                     protected_player: Some(PlayerId(0)),
                     protected_scope: None,
+                    attackers: None,
                 },
             });
         let gates = CombatStaticGates::compute(&state);
@@ -15645,6 +16587,7 @@ mod tests {
             per_permanent_defender_caps: Vec::new(),
             needs_companion: needs_companion.into_iter().map(ObjectId).collect(),
             must_be_sole: must_be_sole.into_iter().map(ObjectId).collect(),
+            needs_companions: Vec::new(),
         }
     }
 
@@ -15907,6 +16850,12 @@ mod tests {
             if c.needs_companion.contains(cid) && n < 2 {
                 return false;
             }
+            if c.needs_companions
+                .iter()
+                .any(|need| need.creature == *cid && !need.obeyed_by(attacks))
+            {
+                return false;
+            }
             if !c.legal_targets.get(cid).is_some_and(|ts| ts.contains(t)) {
                 return false;
             }
@@ -15954,6 +16903,7 @@ mod tests {
     fn best_free_declaration_matches_brute_force_oracle() {
         use AttackRequirement::{
             AttackAwayFrom, MustAttackAnyOf, MustAttackDefender, MustAttackGeneric,
+            MustAttackIfCohortAttacks,
         };
         let state = GameState::new_two_player(42);
         let p = |n: u8| AttackTarget::Player(PlayerId(n));
@@ -16183,6 +17133,81 @@ mod tests {
                 );
                 c.per_permanent_defender_caps = vec![(ObjectId(50), 1)];
                 (c, "permanent-scoped cap couples two forced attackers")
+            },
+            // CR 508.1d (War's Toll): a three-creature cohort under a
+            // conditional requirement, a generic must on one member, and a
+            // global cap of 2. Empty obeys the three conditionals (3); the
+            // required creature plus one cohort mate obeys 2 + 1 (3); the
+            // required creature alone obeys only 1 + 1.
+            {
+                let cohort = vec![ObjectId(10), ObjectId(11), ObjectId(12)];
+                let cond = |id: u64| MustAttackIfCohortAttacks {
+                    creature: ObjectId(id),
+                    cohort: cohort.clone(),
+                };
+                (
+                    mk_constraints(
+                        vec![(10, vec![p(1)]), (11, vec![p(1)]), (12, vec![p(1)])],
+                        vec![
+                            cond(10),
+                            cond(11),
+                            cond(12),
+                            MustAttackGeneric {
+                                creature: ObjectId(10),
+                            },
+                        ],
+                        Some(2),
+                        vec![],
+                        vec![],
+                        vec![],
+                    ),
+                    "conditional cohort under a global cap",
+                )
+            },
+            // CR 508.1d: two cohorts (two players on the attacking team), each
+            // conditional, and a generic must in the second. The optimum has
+            // the first cohort abstain and the second attack whole: 2 + 2 + 1.
+            // A per-creature-separable solver without the abstaining variant
+            // cannot see the first cohort's free 2.
+            {
+                let first = vec![ObjectId(10), ObjectId(11)];
+                let second = vec![ObjectId(20), ObjectId(21)];
+                (
+                    mk_constraints(
+                        vec![
+                            (10, vec![p(1)]),
+                            (11, vec![p(1)]),
+                            (20, vec![p(1)]),
+                            (21, vec![p(1)]),
+                        ],
+                        vec![
+                            MustAttackIfCohortAttacks {
+                                creature: ObjectId(10),
+                                cohort: first.clone(),
+                            },
+                            MustAttackIfCohortAttacks {
+                                creature: ObjectId(11),
+                                cohort: first.clone(),
+                            },
+                            MustAttackIfCohortAttacks {
+                                creature: ObjectId(20),
+                                cohort: second.clone(),
+                            },
+                            MustAttackIfCohortAttacks {
+                                creature: ObjectId(21),
+                                cohort: second.clone(),
+                            },
+                            MustAttackGeneric {
+                                creature: ObjectId(20),
+                            },
+                        ],
+                        None,
+                        vec![],
+                        vec![],
+                        vec![],
+                    ),
+                    "two conditional cohorts, one abstains",
+                )
             },
         ];
 
@@ -17835,6 +18860,7 @@ mod tests {
         // (turns.rs:1369-1370): the creature is sick, so the snapshot is empty.
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: get_valid_attacker_ids(&state),
             valid_attack_targets: get_valid_attack_targets(&state),
             valid_attack_targets_by_attacker: None,
@@ -17913,6 +18939,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: get_valid_attacker_ids(&state),
             valid_attack_targets: get_valid_attack_targets(&state),
             valid_attack_targets_by_attacker: None,
@@ -21166,11 +22193,13 @@ mod tests {
         aura_obj.card_types.core_types.push(CoreType::Enchantment);
         aura_obj.attached_to = Some(attacker.into());
         aura_obj.static_definitions.push(
-            StaticDefinition::new(StaticMode::MustBeBlocked { by: None }).affected(
-                TargetFilter::Typed(
-                    TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
-                ),
-            ),
+            StaticDefinition::new(StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            })
+            .affected(TargetFilter::Typed(
+                TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
+            )),
         );
 
         state.combat = Some(CombatState {
@@ -22013,6 +23042,7 @@ mod tests {
             .static_definitions
             .push(StaticDefinition::new(StaticMode::MustBeBlocked {
                 by: None,
+                min_blockers: 1,
             }));
     }
 
@@ -22251,6 +23281,7 @@ mod tests {
             .static_definitions
             .push(StaticDefinition::new(StaticMode::MustBeBlocked {
                 by: Some(dalek),
+                min_blockers: 1,
             }));
     }
 
@@ -23267,11 +24298,17 @@ mod tests {
         let attacker = create_creature(&mut state, PlayerId(0), "Lure Beast", 3, 3);
         let blocker = create_creature(&mut state, PlayerId(1), "Bear", 2, 2);
 
-        let static_def = StaticDefinition::new(StaticMode::MustBeBlocked { by: None })
-            .affected(TargetFilter::SpecificObject { id: attacker })
-            .modifications(vec![ContinuousModification::AddStaticMode {
-                mode: StaticMode::MustBeBlocked { by: None },
-            }]);
+        let static_def = StaticDefinition::new(StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 1,
+        })
+        .affected(TargetFilter::SpecificObject { id: attacker })
+        .modifications(vec![ContinuousModification::AddStaticMode {
+            mode: StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            },
+        }]);
         let ability = ResolvedAbility::new(
             Effect::GenericEffect {
                 static_abilities: vec![static_def],

@@ -9,11 +9,11 @@ use nom::Parser;
 use std::ops::Range;
 
 use crate::types::ability::{
-    AbilityCondition, AbilityDefinition, AbilityKind, AdditionalCostOrigin,
-    AdditionalCostPaymentSource, ChoiceType, ControllerRef, Effect, ModalChoice,
-    ModalSelectionCondition, ModalSelectionConstraint, PlayerFilter, QuantityExpr, QuantityRef,
-    ReplacementDefinition, StackAbilityKind, StaticCondition, TargetFilter, TargetSelectionMode,
-    TriggerCondition, TypedFilter,
+    AbilityCondition, AbilityDefinition, AbilityKind, ActivationManaPaymentRestriction,
+    AdditionalCostOrigin, AdditionalCostPaymentSource, ChoiceType, ControllerRef, Effect,
+    ModalChoice, ModalSelectionCondition, ModalSelectionConstraint, PlayerFilter, QuantityExpr,
+    QuantityRef, ReplacementDefinition, StackAbilityKind, StaticCondition, TargetFilter,
+    TargetSelectionMode, TriggerCondition, TypedFilter,
 };
 use crate::types::replacements::ReplacementEvent;
 use crate::types::triggers::TriggerMode;
@@ -144,6 +144,7 @@ pub(crate) fn parse_oracle_block(lines: &[&str], start: usize) -> Option<(Oracle
                 // into every mode body so each chosen mode resolves its own
                 // effect on its own target (Call Damage Control class).
                 let modes = distribute_shared_mode_effect(&candidate, modes);
+                let modes = distribute_shared_characteristics_template(&candidate, modes);
                 return Some((OracleBlockAst::Modal { header, modes }, next));
             }
         }
@@ -433,6 +434,145 @@ fn distribute_shared_mode_effect(header_full_text: &str, modes: Vec<ModeAst>) ->
         .collect()
 }
 
+/// CR 700.2 + CR 613.4b + CR 205.3m: a header whose shared effect names the
+/// chosen mode's characteristics by anaphor — Wild Shape: "Choose one. Until end
+/// of turn, target creature you control has that base power and toughness,
+/// becomes that creature type, and gains that ability. • 1/3 Turtle with
+/// hexproof. • …". Each bullet is a descriptor "<P/T> <creature type> [with
+/// <ability>]"; the rules-correct lowering substitutes that mode's values into
+/// the shared sentence ("… has base power and toughness 1/3, becomes a Turtle,
+/// and gains hexproof."), so each mode resolves as a full effect. Declines,
+/// leaving the modes unchanged, unless every mode is such a descriptor and every
+/// anaphor in the sentence has a value in it.
+fn distribute_shared_characteristics_template(
+    header_full_text: &str,
+    modes: Vec<ModeAst>,
+) -> Vec<ModeAst> {
+    if modes.len() < 2 {
+        return modes;
+    }
+    let Some(effect_sentence) = header_full_text
+        // allow-noncombinator: structural sentence segmentation on the sentence
+        // terminator, mirroring `parse_shared_those_template`; not parsing dispatch.
+        .split('.')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .nth(1)
+    else {
+        return modes;
+    };
+    let lower = effect_sentence.to_lowercase();
+    let has_anaphor = scan_at_word_boundaries(&lower, |i| {
+        alt((
+            tag::<_, _, OracleError<'_>>("that base power and toughness"),
+            tag("that creature type"),
+            tag("that ability"),
+        ))
+        .parse(i)
+    })
+    .is_some();
+    if !has_anaphor {
+        return modes;
+    }
+    // The distributed effect is the header's printed sentence; the bullet only
+    // supplies its values. Attribute each rewritten mode to the header line (the
+    // collector reads bullets from the line right after it) so the swallow audit
+    // pools the modes' evidence with the header text that raised the expectation;
+    // the bullet lines join that unit, so every line stays audited.
+    let header_line = modes
+        .first()
+        .and_then(|mode| mode.source_line)
+        .and_then(|line| line.checked_sub(1));
+    let distributed: Option<Vec<ModeAst>> = modes
+        .iter()
+        .map(|mode| {
+            let descriptor =
+                parse_characteristics_descriptor(mode.body.trim().trim_end_matches('.'))?;
+            let body = substitute_characteristics(effect_sentence, &descriptor)?;
+            Some(ModeAst {
+                body: format!("{body}."),
+                source_line: mode.source_line.and(header_line),
+                ..mode.clone()
+            })
+        })
+        .collect();
+    distributed.unwrap_or(modes)
+}
+
+/// A mode descriptor of the characteristics template: "1/3 Turtle with hexproof".
+struct CharacteristicsDescriptor<'a> {
+    power: i32,
+    toughness: i32,
+    creature_type: &'a str,
+    ability: Option<&'a str>,
+}
+
+fn parse_characteristics_descriptor(body: &str) -> Option<CharacteristicsDescriptor<'_>> {
+    // CR 208.1: an unsigned printed-style "P/T" pair ("1/3"), not a "+N/+M" modifier.
+    let (_, (power, _, toughness, _, creature_type, ability)) = (
+        nom::character::complete::i32::<_, OracleError<'_>>,
+        tag("/"),
+        nom::character::complete::i32,
+        tag::<_, _, OracleError<'_>>(" "),
+        nom::combinator::recognize(many_till(
+            nom::character::complete::anychar,
+            peek(alt((
+                tag::<_, _, OracleError<'_>>(" with "),
+                nom::combinator::eof,
+            ))),
+        )),
+        opt(preceded(tag::<_, _, OracleError<'_>>(" with "), rest)),
+    )
+        .parse(body)
+        .ok()?;
+    (!creature_type.is_empty()).then_some(CharacteristicsDescriptor {
+        power,
+        toughness,
+        creature_type,
+        ability,
+    })
+}
+
+/// Replace each characteristics anaphor present in `sentence` with the mode's
+/// value. `None` when an anaphor has no value in the descriptor.
+fn substitute_characteristics(
+    sentence: &str,
+    descriptor: &CharacteristicsDescriptor<'_>,
+) -> Option<String> {
+    let article = if descriptor
+        .creature_type
+        .starts_with(['A', 'E', 'I', 'O', 'U'])
+    {
+        "an"
+    } else {
+        "a"
+    };
+    let replacements = [
+        (
+            "that base power and toughness",
+            Some(format!(
+                "base power and toughness {}/{}",
+                descriptor.power, descriptor.toughness
+            )),
+        ),
+        (
+            "that creature type",
+            Some(format!("{article} {}", descriptor.creature_type)),
+        ),
+        ("that ability", descriptor.ability.map(str::to_string)),
+    ];
+    let mut text = sentence.to_string();
+    for (anaphor, value) in replacements {
+        let lower = text.to_lowercase();
+        let pair = TextPair::new(&text, &lower);
+        if let Some((before, after)) = pair.split_around(anaphor) {
+            let value = value?;
+            text = format!("{}{value}{}", before.original, after.original);
+        }
+    }
+    Some(text)
+}
+
 /// True when a modal mode body is a bare target phrase using the "target"
 /// keyword and nothing else — i.e. the body parses fully (modulo a trailing
 /// period) as a single `target …` phrase with no leading or trailing verb. The
@@ -684,7 +824,7 @@ fn parse_modal_count_remainder(remainder: &str) -> Option<ModalCountSpec> {
         })
 }
 
-fn is_modal_header_text(lower: &str) -> bool {
+pub(super) fn is_modal_header_text(lower: &str) -> bool {
     let lower = lower.trim();
     // Chooser-prefixed header (CR 700.2e): `you choose …` / `an opponent
     // chooses …`. Accept only when the post-prefix remainder is a genuine
@@ -1496,6 +1636,39 @@ fn report_unsupported_pawprint_budget(header: &ModalHeaderAst, ctx: &mut ParseCo
     }
 }
 
+/// CR 107.3 + CR 601.2b + CR 601.2h: a modal activated ability whose every
+/// mode ends in the same "Spend only <color> mana on X." rider (Atalya, Samite
+/// Master). X is announced for the ability, not for a mode, so a rider shared
+/// by all modes is one activation-wide gate on the X payment: strip it from
+/// each mode body and lift it onto the ability. The per-line authority
+/// (`strip_activated_x_color_restriction`) still requires a pure-`{X}` mana
+/// cost; a rider carried by only some modes stays in their text as an
+/// explicit gap.
+fn lift_shared_x_color_restriction(
+    modes: &mut [ModeAst],
+    cost_text: &str,
+) -> Option<ActivationManaPaymentRestriction> {
+    let stripped: Vec<(String, Option<ActivationManaPaymentRestriction>)> = modes
+        .iter()
+        .map(|mode| {
+            let (body, restriction) =
+                super::oracle::strip_activated_x_color_restriction(&mode.body, cost_text);
+            (body.to_string(), restriction)
+        })
+        .collect();
+    let shared = stripped.first()?.1?;
+    if !stripped
+        .iter()
+        .all(|(_, restriction)| *restriction == Some(shared))
+    {
+        return None;
+    }
+    for (mode, (body, _)) in modes.iter_mut().zip(stripped) {
+        mode.body = body;
+    }
+    Some(shared)
+}
+
 pub(crate) fn lower_oracle_block_ir(
     block: OracleBlockAst,
     card_name: &str,
@@ -1516,9 +1689,11 @@ pub(crate) fn lower_oracle_block_ir(
         OracleBlockAst::ActivatedModal {
             cost_text,
             header,
-            modes,
+            mut modes,
             constraints,
         } => {
+            let activation_mana_payment_restriction =
+                lift_shared_x_color_restriction(&mut modes, &cost_text);
             let payload = ModalPayloadIr {
                 choice: build_modal_choice(&header, &modes),
                 modes: parse_modal_mode_irs(None, &modes, AbilityKind::Activated, ctx),
@@ -1526,6 +1701,7 @@ pub(crate) fn lower_oracle_block_ir(
             let mut ability = modal_marker_ir(&header, AbilityKind::Activated, payload, ctx);
             ability.shell.cost = Some(parse_activation_cost(&cost_text));
             ability.shell.activation_restrictions = constraints.restrictions;
+            ability.shell.activation_mana_payment_restriction = activation_mana_payment_restriction;
             OracleBlockIr::Activated(ability)
         }
         OracleBlockAst::Modal { header, modes } => OracleBlockIr::Modal {
@@ -2258,6 +2434,7 @@ fn lower_as_enters_anchor_word_modal(
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -2760,7 +2937,7 @@ pub(crate) fn try_parse_inline_modal_ir(effect_body: &str, ctx: &ParseContext) -
 /// - "choose two —" → (2, 2)
 /// - "choose one or both —" → (1, 2)
 /// - "choose one or more —" → (1, usize::MAX) (capped to mode_count at construction)
-/// - "choose any number of —" → (1, usize::MAX)
+/// - "choose any number —" → (0, usize::MAX)
 // `ModalCountSpec` is module-private; this helper is only ever called from
 // within `oracle_modal.rs` (header parsing + its own tests), so it is module-
 // private to keep the return type's visibility consistent (CR-neutral — no
@@ -3432,7 +3609,17 @@ fn scan_modal_count_override(text: &str) -> Option<ModalCountSpec> {
                     min: 1,
                     max: usize::MAX,
                 },
-                alt((tag("one or more"), tag("any number"))),
+                tag("one or more"),
+            ),
+            // CR 700.2b: "choose any number —" admits choosing no mode, in which
+            // case the triggered ability is removed from the stack (Rankle,
+            // Master of Pranks ruling 2019-10-04: "you can choose zero modes").
+            value(
+                ModalCountSpec::Fixed {
+                    min: 0,
+                    max: usize::MAX,
+                },
+                tag("any number"),
             ),
             // CR 700.2 + CR 700.2d + CR 601.2b: "choose up to X, where X is <expr>"
             // REDEFINES the modal maximum to a dynamic quantity other than the cast
@@ -3732,6 +3919,47 @@ mod tests {
     }
 
     #[test]
+    fn shared_characteristics_template_fills_each_mode_and_moves_it_to_the_header() {
+        // CR 700.2 + CR 613.4b + CR 205.3m: each descriptor bullet supplies the
+        // header's "that base power and toughness / creature type / ability".
+        const HEADER: &str = "Choose one. Until end of turn, target creature you control has that base power and toughness, becomes that creature type, and gains that ability.";
+        let modes: Vec<ModeAst> = [
+            (1, "1/3 Turtle with hexproof"),
+            (2, "3/3 Elephant with trample"),
+        ]
+        .into_iter()
+        .map(|(line, body)| ModeAst {
+            source_line: Some(line),
+            ..bare_target_mode(body)
+        })
+        .collect();
+        let out = distribute_shared_characteristics_template(HEADER, modes);
+        assert_eq!(
+            out.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(),
+            [
+                "Until end of turn, target creature you control has base power and toughness 1/3, becomes a Turtle, and gains hexproof.",
+                "Until end of turn, target creature you control has base power and toughness 3/3, becomes an Elephant, and gains trample.",
+            ]
+        );
+        assert!(out.iter().all(|m| m.source_line == Some(0)));
+    }
+
+    #[test]
+    fn shared_characteristics_template_declines_when_an_anaphor_has_no_value() {
+        // "that ability" has no value in a descriptor without "with …", and a
+        // mode that is not a descriptor at all declines the whole block.
+        const HEADER: &str = "Choose one. Until end of turn, target creature you control has that base power and toughness, becomes that creature type, and gains that ability.";
+        for bodies in [
+            ["1/3 Turtle with hexproof", "1/5 Spider"],
+            ["1/3 Turtle with hexproof", "Draw a card"],
+        ] {
+            let modes: Vec<ModeAst> = bodies.into_iter().map(bare_target_mode).collect();
+            let out = distribute_shared_characteristics_template(HEADER, modes.clone());
+            assert_eq!(out, modes);
+        }
+    }
+
+    #[test]
     fn parse_shared_those_template_splits_around_anaphor() {
         let (prefix, suffix) = parse_shared_those_template(
             "Choose up to two. Return those cards from your graveyard to your hand.",
@@ -3914,7 +4142,7 @@ mod tests {
         );
         assert_eq!(
             parse_modal_choose_count("choose any number of —"),
-            fixed(1, usize::MAX)
+            fixed(0, usize::MAX)
         );
     }
 
@@ -4994,7 +5222,7 @@ mod tests {
             *constraint,
             Some(ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::LE,
-                value: 4,
+                value: Box::new(QuantityExpr::Fixed { value: 4 }),
             })
         );
         assert!(dig_mode.target_constraints.is_empty());
@@ -6363,7 +6591,7 @@ When The Ruinous Wrecking Crew enters, choose up to X —\n\
 
     /// SHAPE (R8b, #7031 second discriminating card): Disciple of Perdition's
     /// mode-2 "That player loses 1 life" binds to the TARGETED OPPONENT
-    /// (`ParentTargetController` — the CR 608.2c anaphor to the player target
+    /// (`DeclaredPlayer` — the CR 608.2c anaphor to the player target
     /// chosen earlier in the same mode), restoring the verified v0.35.2
     /// binding. Revert-fail: with the filter reverted the leaked trigger
     /// subject flips the "that player" arm to `TriggeringPlayer` — the silent
@@ -6402,11 +6630,12 @@ When The Ruinous Wrecking Crew enters, choose up to X —\n\
             .expect("mode 2 second sentence present");
         match sub.effect.as_ref() {
             Effect::LoseLife { target, .. } => {
-                assert_eq!(
-                    target,
-                    &Some(TargetFilter::ParentTargetController),
+                // The exile declares the opponent as the mode's player
+                // target, so "that player" names that declared player.
+                assert!(
+                    matches!(target, Some(TargetFilter::DeclaredPlayer { .. })),
                     "'That player' must bind to the targeted opponent \
-                     (ParentTargetController), not TriggeringPlayer"
+                     (DeclaredPlayer), not TriggeringPlayer: {target:?}"
                 );
             }
             other => panic!("mode 2 second sentence must be LoseLife, got {other:?}"),

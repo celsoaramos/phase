@@ -749,15 +749,14 @@ fn trigger_die_table_scanner_preserves_non_table_and_unsupported_rows() {
     let OracleNodeIr::Trigger(TriggerNodeIr::Parsed(mastiff)) = &mastiff_ir.items[0].node else {
         panic!("expected a native parsed Iron Mastiff trigger");
     };
+    // CR 706.6: one d20 per attacked player keeping only the highest is a
+    // supported roll, so it consumes its result table.
     assert!(
-        !mastiff.has_terminal_roll_die(),
-        "unsupported multi-player roll must not consume a result table"
+        mastiff.has_terminal_roll_die(),
+        "the per-player roll keeping the highest consumes its result table"
     );
-    assert_eq!(mastiff_ir.items.len(), 4);
-    assert!(mastiff_ir.items[1..]
-        .iter()
-        .all(|item| matches!(item.node, OracleNodeIr::Unsupported { .. })));
-    assert_eq!(mastiff_lowered.abilities.len(), 3);
+    assert_eq!(mastiff_ir.items.len(), 1);
+    assert!(mastiff_lowered.abilities.is_empty());
 }
 
 /// ISSUES #17: the swallow audit's findings must live in the doc IR's diagnostics
@@ -1859,8 +1858,9 @@ fn touch_of_the_void() {
 // CR 109.2 + CR 608.2c: the conditional two-rider form ("If it's a creature, it
 // can't be regenerated this turn, and if it would die this turn, exile it
 // instead.") emits BOTH Absorb kinds from the conditional-regen block —
-// CantBeRegenerated then DieExile, each stamped with the creature-gate
-// condition. Verified verbatim against Scryfall.
+// DieExile then CantBeRegenerated (the replacement next to the damage target it
+// reads), each stamped with the creature-gate condition. Verified verbatim
+// against Scryfall.
 #[test]
 fn carbonize() {
     let (ir, lowered) = parse_two_layer(
@@ -2182,25 +2182,60 @@ fn caravan_vigil_unbindable_override_retains_optional() {
 /// CR 614.6 + CR 614.15: partial cross-line replacements preserve a parsed
 /// optional root even when the replacement cannot bind safely.
 #[test]
-fn talent_of_the_telepath_unbindable_override_retains_optional() {
+fn talent_of_the_telepath_spell_mastery_raises_the_cast_window() {
     let (_, lowered) = parse_two_layer(
         "Target opponent reveals the top seven cards of their library. You may cast an instant or sorcery spell from among them without paying its mana cost. Then that player puts the rest into their graveyard.\nSpell mastery — If there are two or more instant and/or sorcery cards in your graveyard, you may cast up to two instant and/or sorcery spells from among the revealed cards instead of one.",
         "Talent of the Telepath",
         &["Sorcery"],
         &[],
     );
-    let override_def = &lowered.abilities[1];
-    assert_unbindable_override(override_def);
-    assert!(override_def.optional);
+    // CR 614.15: the spell mastery line folds into the base as an "instead"
+    // swap that changes only the window's cast cap.
+    assert_eq!(lowered.abilities.len(), 1, "{lowered:#?}");
+    let base = &lowered.abilities[0];
+    assert!(matches!(
+        base.effect.as_ref(),
+        Effect::RevealTop { count: 7, .. }
+    ));
+    let swap = base.sub_ability.as_deref().expect("spell mastery swap");
+    assert!(matches!(
+        swap.condition,
+        Some(crate::types::ability::AbilityCondition::ConditionInstead { .. })
+    ));
+    let window_cap = |def: &crate::types::ability::AbilityDefinition| match def.effect.as_ref() {
+        Effect::CastFromZone { driver, .. } => driver.window_bounds().and_then(|b| b.max_casts),
+        other => panic!("expected the cast window, got {other:?}"),
+    };
+    let raised = swap.sub_ability.as_deref().expect("raised window");
+    let printed = swap.else_ability.as_deref().expect("printed window");
+    assert_eq!(window_cap(raised), Some(2));
+    assert_eq!(window_cap(printed), Some(1));
+    // CR 701.20a: revealing leaves the cards in the library, so "the rest" is
+    // the revealed cards still there, in both branches.
+    for window in [raised, printed] {
+        let rest = window.sub_ability.as_deref().expect("rest move");
+        assert!(
+            matches!(
+                rest.effect.as_ref(),
+                Effect::ChangeZoneAll {
+                    origin: Some(crate::types::zones::Zone::Library),
+                    destination: crate::types::zones::Zone::Graveyard,
+                    target: TargetFilter::LastRevealed,
+                    ..
+                }
+            ),
+            "{rest:#?}"
+        );
+    }
 }
 
 /// CR 614.6 + CR 614.15: an unbindable partial replacement keeps the original
 /// root's resolution-time selection stamp instead of inferring it from the floor.
 #[test]
-fn see_the_unwritten_unbindable_override_retains_target_choice_timing() {
+fn unbindable_dig_override_retains_target_choice_timing() {
     let (_, lowered) = parse_two_layer(
-        "Reveal the top eight cards of your library. You may put a creature card from among them onto the battlefield. Put the rest into your graveyard.\nFerocious — If you control a creature with power 4 or greater, you may put two creature cards onto the battlefield instead of one.",
-        "See the Unwritten",
+        "Reveal the top eight cards of your library. You may put a creature card from among them onto the battlefield. Put the rest into your graveyard.\nFerocious — If you control a creature with power 4 or greater, you may exile two creature cards instead of one.",
+        "Unbindable Override Fixture",
         &["Sorcery"],
         &[],
     );
@@ -3560,6 +3595,7 @@ fn header_with_unrecognized_tail_refuses_instead_of_dropping_it() {
         sides,
         modifier,
         results,
+        ignore: _,
     } = lowered.abilities[0].effect.as_ref()
     else {
         panic!(
@@ -3680,9 +3716,10 @@ fn word_form_header_does_not_swallow_its_trailing_instruction() {
             "Time Out",
             "Roll a six-sided die. Put target nonland permanent into its owner's library just beneath the top X cards of that library, where X is the result.",
             &["Instant"],
-            // Rebase taxonomy note: same `unparsed_verb_arguments`
-            // vocabulary as the rows above.
-            "unparsed_verb_arguments",
+            // Fork (MagicFinder): the die-result depth is read now
+            // (`PutAtLibraryPosition { BeneathTop }`), so the trailing
+            // instruction survives as its real effect.
+            "beneath_top",
             &[],
         ),
     ];
@@ -3693,6 +3730,7 @@ fn word_form_header_does_not_swallow_its_trailing_instruction() {
             sides,
             modifier,
             results,
+            ignore: _,
         } = lowered.abilities[0].effect.as_ref()
         else {
             panic!(
@@ -3745,6 +3783,17 @@ fn word_form_header_does_not_swallow_its_trailing_instruction() {
             "assemble" => assert!(
                 matches!(sub.effect.as_ref(), Effect::AssembleContraptions { .. }),
                 "{card}: must keep its assembly, got {:?}",
+                sub.effect
+            ),
+            "beneath_top" => assert!(
+                matches!(
+                    sub.effect.as_ref(),
+                    Effect::PutAtLibraryPosition {
+                        position: crate::types::ability::LibraryPosition::BeneathTop { .. },
+                        ..
+                    }
+                ),
+                "{card}: must keep its library placement, got {:?}",
                 sub.effect
             ),
             expected_name => match sub.effect.as_ref() {

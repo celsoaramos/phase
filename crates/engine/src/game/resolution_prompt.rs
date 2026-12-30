@@ -195,7 +195,7 @@ fn quantity_offers_up_to_choice(q: &QuantityExpr) -> bool {
         QuantityExpr::Difference { left, right } => {
             quantity_offers_up_to_choice(left) || quantity_offers_up_to_choice(right)
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_offers_up_to_choice)
         }
     }
@@ -321,6 +321,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -337,7 +338,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         // CR 701.4a + CR 608.2d: behold may prompt (`WaitingFor::BeholdChoice`
         // when 2+ candidates) — fail-closed MayPrompt.
@@ -404,6 +405,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -415,6 +417,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::CreateDelayedTrigger { .. }
         // Digital-only Alchemy (no CR entry): installing the boon opens no
@@ -437,6 +440,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::CreateDamageReplacement { .. }
         | Effect::CreateDrawReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -526,6 +530,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -855,9 +860,12 @@ pub(crate) fn node_modifiers_offer_choice(a: &ResolvedAbility) -> bool {
     if modal.is_some() || !mode_abilities.is_empty() {
         return true;
     }
-    // CR 608.2c + CR 107.1c: only the controller-prompted repeat variant is a
+    // CR 608.2c + CR 107.1c: only the controller-prompted repeat variants are a
     // player choice; while / until-stop predicates are pure re-evaluation.
-    if matches!(repeat_until, Some(RepeatContinuation::ControllerChoice)) {
+    if matches!(
+        repeat_until,
+        Some(RepeatContinuation::PlayerChoice { .. } | RepeatContinuation::AsManyTimesAsChosen)
+    ) {
         return true;
     }
     // CR 608.2d + CR 107.1c: an "up to N" REPEAT COUNT is a resolution-time choice
@@ -1894,7 +1902,9 @@ mod tests {
         let state = probe_board();
         let rejects = [
             Effect::Proliferate,
-            Effect::Populate,
+            Effect::Populate {
+                entry: Default::default(),
+            },
             Effect::Clash,
             Effect::Explore,
             Effect::Scry {
@@ -1963,7 +1973,7 @@ mod tests {
             a.mode_abilities = vec![AbilityDefinition::new(AbilityKind::Spell, Effect::NoOp)]
         });
         push("repeat_until", &|a| {
-            a.repeat_until = Some(RepeatContinuation::ControllerChoice)
+            a.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None })
         });
         push("modal", &|a| a.modal = Some(ModalChoice::default()));
         // The gate at the top of the classifier is

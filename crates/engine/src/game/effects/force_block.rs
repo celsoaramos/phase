@@ -146,6 +146,7 @@ mod tests {
                 target: TargetFilter::Any,
                 attacker: None,
                 duration: crate::types::ability::Duration::UntilEndOfTurn,
+                scope: crate::types::ability::EffectScope::Single,
             },
             vec![TargetRef::Object(target)],
             source,
@@ -226,6 +227,7 @@ mod tests {
             target: TargetFilter::Any,
             attacker: Some(ForceBlockAttackerRef::Source),
             duration: crate::types::ability::Duration::UntilEndOfTurn,
+            scope: crate::types::ability::EffectScope::Single,
         };
         ability.force_block_attacker =
             Some(ObjectIncarnationRef::from_object(&state.objects[&source]));
@@ -275,6 +277,7 @@ mod tests {
             target: TargetFilter::Any,
             attacker: Some(ForceBlockAttackerRef::Source),
             duration: crate::types::ability::Duration::UntilEndOfTurn,
+            scope: crate::types::ability::EffectScope::Single,
         };
         let pin = ObjectIncarnationRef::from_object(&state.objects[&source]);
         ability.force_block_attacker = Some(pin);
@@ -328,6 +331,7 @@ mod tests {
             target: TargetFilter::Any,
             attacker: Some(ForceBlockAttackerRef::Source),
             duration: crate::types::ability::Duration::UntilEndOfTurn,
+            scope: crate::types::ability::EffectScope::Single,
         };
         let pin = ObjectIncarnationRef::from_object(&state.objects[&source]);
         ability.force_block_attacker = Some(pin);
@@ -396,6 +400,7 @@ mod tests {
                 target: TargetFilter::Any,
                 attacker: Some(ForceBlockAttackerRef::EventSource),
                 duration: crate::types::ability::Duration::UntilEndOfTurn,
+                scope: crate::types::ability::EffectScope::Single,
             },
             vec![TargetRef::Object(target)],
             source,
@@ -487,6 +492,7 @@ mod tests {
                 target: TargetFilter::Any,
                 attacker: Some(ForceBlockAttackerRef::EventSource),
                 duration: crate::types::ability::Duration::UntilEndOfCombat,
+                scope: crate::types::ability::EffectScope::Single,
             },
             vec![TargetRef::Object(blocker)],
             tolsimir,
@@ -555,6 +561,7 @@ mod tests {
                 target: TargetFilter::Any,
                 attacker: None,
                 duration: crate::types::ability::Duration::UntilEndOfTurn,
+                scope: crate::types::ability::EffectScope::Single,
             },
             vec![TargetRef::Object(target1), TargetRef::Object(target2)],
             source,
@@ -629,6 +636,7 @@ mod tests {
                 ),
                 attacker: None,
                 duration: crate::types::ability::Duration::UntilEndOfTurn,
+                scope: crate::types::ability::EffectScope::Single,
             },
             vec![],
             source,

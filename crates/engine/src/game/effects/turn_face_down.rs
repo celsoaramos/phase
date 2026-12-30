@@ -1,5 +1,5 @@
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, FaceDownCause, FaceDownProfile, ResolvedAbility,
+    Effect, EffectError, EffectKind, EffectScope, FaceDownCause, FaceDownProfile, ResolvedAbility,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -23,8 +23,12 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let (target, profile) = match &ability.effect {
-        Effect::TurnFaceDown { target, profile } => (
+    let (target, profile, scope) = match &ability.effect {
+        Effect::TurnFaceDown {
+            target,
+            profile,
+            scope,
+        } => (
             target.clone(),
             // CR 708.2: whatever characteristics the effect specifies, the
             // ACTION here is a plain turn-face-down (Ixidron, Cyber Conversion)
@@ -36,11 +40,31 @@ pub fn resolve(
                 .clone()
                 .unwrap_or_else(FaceDownProfile::vanilla_2_2)
                 .caused_by(FaceDownCause::TurnedFaceDown),
+            *scope,
         ),
         _ => return Ok(()),
     };
 
-    for id in crate::game::effects::resolved_battlefield_object_ids(state, ability, &target) {
+    let ids = match scope {
+        EffectScope::Single => {
+            crate::game::effects::resolved_battlefield_object_ids(state, ability, &target)
+        }
+        // CR 115.10a: a population names no target — it never reads
+        // `ability.targets` (an as-enters replacement injects its entrant there).
+        // CR 614.12 + CR 614.1c: during a simultaneous entry, a permanent entering
+        // with the source is not yet on the battlefield as the source's
+        // replacement applies — "If Ixidron and another creature are entering at
+        // the same time, the other creature enters face up" (Ixidron ruling).
+        EffectScope::All => {
+            let mut ids =
+                crate::game::effects::resolved_battlefield_population_ids(state, ability, &target);
+            if let Some(snapshot) = state.active_pre_entry_battlefield_snapshot() {
+                ids.retain(|id| snapshot.contains(id));
+            }
+            ids
+        }
+    };
+    for id in ids {
         turn_permanent_face_down(state, id, &profile, events);
     }
 
@@ -118,7 +142,11 @@ pub(crate) fn turn_permanent_face_down(
     // permanent already on the battlefield, so it stamps its own.
     obj.face_down_cause = Some(profile.cause);
     obj.back_face = Some(snapshot);
-    events.push(GameEvent::TurnedFaceDown { object_id });
+    let turned = GameEvent::TurnedFaceDown { object_id };
+    // CR 611.2a: an effect that lasts "until this creature is turned face
+    // down" (Vesuvan Shapeshifter's copy) ends now.
+    crate::game::casting_costs::end_until_event_durations(state, &turned);
+    events.push(turned);
     // CR 613: the new face-down copiable characteristics (Layer 1) require a
     // full layer re-derive (mirrors the turn-face-up path).
     crate::game::layers::mark_layers_full(state);
@@ -169,6 +197,7 @@ mod tests {
             Effect::TurnFaceDown {
                 target: TargetFilter::SpecificObject { id: target_id },
                 profile,
+                scope: EffectScope::Single,
             },
             vec![],
             ObjectId(999),
@@ -435,6 +464,7 @@ mod tests {
             Effect::TurnFaceDown {
                 target: filter,
                 profile: None,
+                scope: EffectScope::Single,
             },
             vec![],
             ObjectId(999),

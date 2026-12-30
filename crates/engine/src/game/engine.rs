@@ -65,6 +65,7 @@ use super::engine_replacement;
 use super::engine_resolution_choices;
 use super::engine_resolution_choices::ResolutionChoiceOutcome;
 use super::engine_stack;
+use super::ignore_static_effect;
 use super::interaction;
 use super::keywords;
 use super::mana_abilities;
@@ -256,11 +257,12 @@ pub(in crate::game) enum PriorityReducerFamily {
     TurnFaceUp,
     CompanionToHand,
     EndContinuousEffect,
+    IgnoreStaticEffect,
     CastPreparedCopy,
 }
 
 impl PriorityReducerFamily {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 24] = [
         Self::PlayLand,
         Self::TapLandForMana,
         Self::ActivateManaSource,
@@ -283,6 +285,7 @@ impl PriorityReducerFamily {
         Self::TurnFaceUp,
         Self::CompanionToHand,
         Self::EndContinuousEffect,
+        Self::IgnoreStaticEffect,
         Self::CastPreparedCopy,
     ];
 }
@@ -353,6 +356,7 @@ enum PriorityAnnouncement {
     TurnFaceUp(morph::PriorityTurnFaceUpAnnouncement),
     CompanionToHand(companion::PriorityCompanionAnnouncement),
     EndContinuousEffect(end_continuous_effect::PriorityEndContinuousEffectAnnouncement),
+    IgnoreStaticEffect(ignore_static_effect::PriorityIgnoreStaticEffectAnnouncement),
     CastPreparedCopy(effects::prepare::PriorityPreparedCopyAnnouncement),
 }
 
@@ -381,6 +385,7 @@ impl PriorityAnnouncement {
             Self::TurnFaceUp(_) => PriorityReducerFamily::TurnFaceUp,
             Self::CompanionToHand(_) => PriorityReducerFamily::CompanionToHand,
             Self::EndContinuousEffect(_) => PriorityReducerFamily::EndContinuousEffect,
+            Self::IgnoreStaticEffect(_) => PriorityReducerFamily::IgnoreStaticEffect,
             Self::CastPreparedCopy(_) => PriorityReducerFamily::CastPreparedCopy,
         }
     }
@@ -488,6 +493,11 @@ fn priority_announcement_to_action(announcement: PriorityAnnouncement) -> GameAc
                 cost: announcement.cost(&_access).clone(),
             }
         }
+        PriorityAnnouncement::IgnoreStaticEffect(announcement) => GameAction::IgnoreStaticEffect {
+            source: announcement.source(&_access),
+            source_name: announcement.source_name(&_access).to_string(),
+            cost: announcement.cost(&_access).clone(),
+        },
         PriorityAnnouncement::CastPreparedCopy(announcement) => GameAction::CastPreparedCopy {
             source: announcement.source_id(&_access),
         },
@@ -702,6 +712,12 @@ fn priority_preflight_candidates(
             .map(PriorityAnnouncement::EndContinuousEffect)
             .map(PriorityPreflightCandidate::Announcement),
     );
+    candidates.extend(
+        ignore_static_effect::priority_ignore_static_effect_announcements(state, principal)
+            .into_iter()
+            .map(PriorityAnnouncement::IgnoreStaticEffect)
+            .map(PriorityPreflightCandidate::Announcement),
+    );
     if let Some(announcement) = planechase::priority_planar_die_announcement(state, principal) {
         candidates.push(PriorityPreflightCandidate::Announcement(
             PriorityAnnouncement::RollPlanarDie(announcement),
@@ -714,7 +730,7 @@ fn priority_preflight_candidates(
 /// boundary on an isolated clone. A reducer rejection is not interpreted as a
 /// pass: it remains an indeterminate mandatory-transition block.
 pub(in crate::game) fn preflight_priority_window(state: &GameState) -> PriorityPreflight {
-    debug_assert_eq!(PriorityReducerFamily::ALL.len(), 23);
+    debug_assert_eq!(PriorityReducerFamily::ALL.len(), 24);
     let principal = match priority_principal_for_preflight(state) {
         Ok(principal) => principal,
         Err(PriorityPreflightIndeterminate::NotPriority) => {
@@ -1873,6 +1889,9 @@ fn apply_action_boundary_core(
         let reversal = result.waiting_for.clone();
         *state = boundary_snapshot.as_ref().clone();
         state.waiting_for = reversal;
+        // CR 602.2b + CR 733.1: the reversed activation's in-flight life tally,
+        // armed at its announcement, is reversed with it.
+        state.activation_life_paid = None;
         super::visibility::finish_foreign_library_look_boundary(state, &result);
         return Ok(RawActionApplication {
             result,
@@ -2701,6 +2720,17 @@ pub(crate) fn recover_terminal_resolution_rest_on_restore(
         }
     }
 
+    // CR 608.2n + CR 603.3d: a published window may still hold the carrier of a
+    // resolution that finished before it opened — a venture whose room ability
+    // went on the stack, a "when you do" trigger whose target was just chosen.
+    // The next action retires it before doing anything else, so a game saved in
+    // that window is sound; retire it here the same way. One that is not
+    // finished, that still owes its spell's final part, or that no stack pop
+    // installed (`resolving_stack_metadata` records the pop) is refused below.
+    if state.stack_resolution_session.is_none() && state.resolving_stack_metadata.is_some() {
+        retire_resolution_finished_before_action(state);
+    }
+
     if matches!(state.waiting_for, WaitingFor::Priority { .. })
         && state.stack_resolution_session.is_none()
         && (state.resolving_stack_entry.is_some() || state.pending_resolution_completion.is_some())
@@ -2897,6 +2927,7 @@ fn restore_engine_derived_retarget_prompts(
         stack_entry_index,
         stack_entry_id,
         scope,
+        new_target,
         ..
     } = state.waiting_for.clone()
     {
@@ -2910,9 +2941,13 @@ fn restore_engine_derived_retarget_prompts(
                 "retarget prompt stack entry identity no longer matches".into(),
             ));
         }
-        if let Some(prompt) =
-            effects::change_targets::retarget_prompt(state, stack_entry_index, &scope, player)
-        {
+        if let Some(prompt) = effects::change_targets::retarget_prompt(
+            state,
+            stack_entry_index,
+            &scope,
+            player,
+            new_target.as_ref(),
+        ) {
             state.waiting_for = prompt;
         } else {
             let mut events = Vec::new();
@@ -3780,8 +3815,33 @@ impl Drop for SimulationProbeGuard {
 
 fn reconcile_terminal_result(state: &mut GameState, result: &mut ActionResult) {
     reconcile_terminal_sba(state, result);
+    reconcile_spent_saga(state, result);
     reconcile_loop_shortcut(state, result);
     settle_finished_game(state, result);
+}
+
+/// CR 704.3 + CR 714.4: a final chapter ability with no legal target is removed as it is put on
+/// the stack (CR 603.3d), after that boundary's state-based actions were checked. The check is
+/// repeated before a player receives priority, so the Saga does not outlive it.
+fn reconcile_spent_saga(state: &mut GameState, result: &mut ActionResult) {
+    if !matches!(state.waiting_for, WaitingFor::Priority { .. })
+        || state.resolving_stack_entry.is_some()
+        || state.pending_replacement.is_some()
+        || state.withholds_priority()
+        || !sba::has_spent_saga(state)
+    {
+        return;
+    }
+    let mut events = Vec::new();
+    let recipient = state.waiting_for.clone();
+    match engine_priority::run_post_action_pipeline(state, &mut events, &recipient, false, false) {
+        Ok(waiting_for) => {
+            sync_waiting_for(state, &waiting_for);
+            result.waiting_for = waiting_for;
+        }
+        Err(error) => tracing::error!(%error, "the repeated check for a spent Saga failed"),
+    }
+    result.events.append(&mut events);
 }
 
 /// CR 104.1 + CR 100.4: a finished game first retires the resolution it was in the middle of,
@@ -8473,6 +8533,7 @@ fn seed_representative_fodder(
             // that is double-faced by `transform::stored_double_face`, so no minted member
             // has an other face for CR 707.8a to carry.
             double_faced: None,
+            attach_to: None,
         }),
     };
     crate::game::effects::token_copy::drive_copy_token_batches(
@@ -10379,6 +10440,15 @@ pub(crate) fn resolution_instructions_are_done(state: &GameState) -> bool {
             | WaitingFor::UnlessBlightChoice { pending_effect, .. }
             if pending_effect.source_id == entry.source_id
                 && matches!(pending_effect.effect, Effect::Counter { .. } | Effect::CounterAll { .. })
+    ) || matches!(
+        &state.waiting_for,
+        WaitingFor::CollectEvidenceChoice { resume, .. }
+            if matches!(
+                resume.as_ref(),
+                crate::types::game_state::CollectEvidenceResume::UnlessPayment { pending_effect, .. }
+                    if pending_effect.source_id == entry.source_id
+                        && matches!(pending_effect.effect, Effect::Counter { .. } | Effect::CounterAll { .. })
+            )
     );
     !owns_pending_counter
         && state.active_ability_continuation().is_none()
@@ -12695,6 +12765,7 @@ fn run_auto_pass_loop_with_event_limit(
             // honor it.
             WaitingFor::DeclareBlockers {
                 player,
+                declaring_for,
                 valid_blocker_ids,
                 ..
             } if !state.phase_stop_hit(*player)
@@ -12702,7 +12773,8 @@ fn run_auto_pass_loop_with_event_limit(
                     || !super::combat::has_attackers_in_play(state)) =>
             {
                 let mut events = Vec::new();
-                match engine_combat::handle_empty_blockers(state, *player, &mut events) {
+                let defender = declaring_for.unwrap_or(*player);
+                match engine_combat::handle_empty_blockers(state, defender, &mut events) {
                     Ok(wf) => {
                         advanced = true;
                         sync_waiting_for(state, &wf);
@@ -13788,23 +13860,31 @@ pub(super) fn ripple_resolution_cast_in_flight(state: &GameState) -> bool {
 /// not keep the window open. A new top-level resolution also ends it
 /// (`effects::reset_top_level_resolution_state`).
 fn private_look_outlives_action_boundary(state: &GameState) -> bool {
-    matches!(
-        state.waiting_for,
-        WaitingFor::OptionalEffectChoice { .. } | WaitingFor::RevealChoice { .. }
-    ) || state
-        .resolution_stack
-        .ability_continuations()
-        .any(|parked| {
-            triggers::any_reachable_link(&parked.chain, &|link| {
-                matches!(
-                    link.effect,
-                    Effect::Dig {
-                        source: DigSource::PriorLook,
-                        ..
-                    }
-                )
-            })
-        })
+    let reads_prior_look = |link: &ResolvedAbility| {
+        matches!(
+            link.effect,
+            Effect::Dig {
+                source: DigSource::PriorLook,
+                ..
+            }
+        )
+    };
+    let prompt_owns_look = match &state.waiting_for {
+        WaitingFor::OptionalEffectChoice { .. } | WaitingFor::RevealChoice { .. } => true,
+        // CR 107.1c + CR 701.20e: a repeated process that places the cards
+        // looked at ("As many times as you choose, … put those cards on the
+        // bottom …" — Lim-Dûl's Vault) still owns the look while its controller
+        // decides whether to run it again.
+        WaitingFor::RepeatDecision { ability, .. } => {
+            triggers::any_reachable_link(ability, &reads_prior_look)
+        }
+        _ => false,
+    };
+    prompt_owns_look
+        || state
+            .resolution_stack
+            .ability_continuations()
+            .any(|parked| triggers::any_reachable_link(&parked.chain, &reads_prior_look))
 }
 
 fn filter_operates_on_revealed_cards(state: &GameState, filter: &TargetFilter) -> bool {
@@ -14984,6 +15064,7 @@ fn ordinary_priority_actor(
             | GameAction::UnlockRoomDoor { .. }
             | GameAction::CompanionToHand
             | GameAction::EndContinuousEffect { .. }
+            | GameAction::IgnoreStaticEffect { .. }
             | GameAction::RollPlanarDie
     )
     .then_some(actor)
@@ -16298,18 +16379,20 @@ fn apply_non_priority_pass_action(
                     }
                     // CR 702.167a/b: Craft materials exile across the
                     // battlefield/graveyard union.
-                    PayCostKind::ExileMaterials { materials } => {
-                        engine_casting::handle_exile_materials_for_cost(
-                            state,
-                            *player,
-                            materials.clone(),
-                            *pending_cast.clone(),
-                            (*min_count, *count),
-                            choices,
-                            &chosen,
-                            &mut events,
-                        )?
-                    }
+                    PayCostKind::ExileMaterials {
+                        materials,
+                        constraint,
+                    } => engine_casting::handle_exile_materials_for_cost(
+                        state,
+                        *player,
+                        materials.clone(),
+                        constraint.as_deref(),
+                        *pending_cast.clone(),
+                        (*min_count, *count),
+                        choices,
+                        &chosen,
+                        &mut events,
+                    )?,
                     // CR 117.1 + CR 601.2b + CR 608.2c: Aggregate-threshold "exile
                     // any number" cost (Baron Helmut Zemo's Boast); the handler
                     // validates the threshold, exiles, publishes the tracked set, and
@@ -16381,6 +16464,13 @@ fn apply_non_priority_pass_action(
                             "ExileFromManaZone cost cannot resume a spell cast".into(),
                         ));
                     }
+                    // CR 118.12: a chosen-object effect cost is asked only by an
+                    // unless payment.
+                    PayCostKind::EffectOnChosen { .. } => {
+                        return Err(EngineError::InvalidAction(
+                            "EffectOnChosen cost cannot resume a spell cast".into(),
+                        ));
+                    }
                 }
             }
             CostResume::ManaAbility {
@@ -16442,7 +16532,8 @@ fn apply_non_priority_pass_action(
                 // `CostResume::Spell` (targeted activation), never as a mana
                 // ability — unreachable here.
                 | PayCostKind::UnattachFrom { .. }
-                | PayCostKind::Behold { .. } => {
+                | PayCostKind::Behold { .. }
+                | PayCostKind::EffectOnChosen { .. } => {
                     debug_assert!(
                         !matches!(kind, PayCostKind::UnattachFrom { .. }),
                         "UnattachFrom cost cannot resume a mana ability",
@@ -16505,7 +16596,8 @@ fn apply_non_priority_pass_action(
                 | PayCostKind::ExileAggregate { .. }
                 | PayCostKind::RemoveCounter { .. }
                 | PayCostKind::Behold { .. }
-                | PayCostKind::ExileFromManaZone { .. } => {
+                | PayCostKind::ExileFromManaZone { .. }
+                | PayCostKind::EffectOnChosen { .. } => {
                     return Err(EngineError::InvalidAction(
                         "Cost kind cannot resume a resolution PayCost".into(),
                     ));
@@ -16528,6 +16620,23 @@ fn apply_non_priority_pass_action(
                         &mut events,
                     )?
                 }
+                // CR 702.24a + CR 118.3: one leg's object of a chosen-object
+                // effect cost; the whole set is paid once every leg has one.
+                PayCostKind::EffectOnChosen {
+                    effect,
+                    chosen: earlier,
+                    legs,
+                } => engine_payment_choices::continue_unless_effect_on_chosen(
+                    state,
+                    *player,
+                    effect,
+                    earlier,
+                    *legs,
+                    choices,
+                    &chosen,
+                    unless,
+                    &mut events,
+                )?,
                 _ => {
                     return Err(EngineError::InvalidAction(
                         "Cost kind cannot resume an unless payment".into(),
@@ -18270,11 +18379,18 @@ fn apply_non_priority_pass_action(
                 .map_err(EngineError::InvalidAction)?
         }
         (
-            WaitingFor::DeclareAttackers { player, .. },
+            WaitingFor::DeclareAttackers {
+                player,
+                declaring_for,
+                ..
+            },
             GameAction::DeclareAttackers { attacks, bands },
         ) => {
             triggers_processed_inline = true;
-            engine_combat::handle_declare_attackers(state, *player, &attacks, &bands, &mut events)?
+            // CR 508.1a: the declaration is the active player's, even when
+            // another player makes its choices.
+            let attacker = declaring_for.unwrap_or(*player);
+            engine_combat::handle_declare_attackers(state, attacker, &attacks, &bands, &mut events)?
         }
         (
             WaitingFor::DeclareAttackers { player, .. },
@@ -18295,11 +18411,18 @@ fn apply_non_priority_pass_action(
             ));
         }
         (
-            WaitingFor::DeclareBlockers { player, .. },
+            WaitingFor::DeclareBlockers {
+                player,
+                declaring_for,
+                ..
+            },
             GameAction::DeclareBlockers { assignments },
         ) => {
             triggers_processed_inline = true;
-            engine_combat::handle_declare_blockers(state, *player, &assignments, &mut events)?
+            // CR 509.1a: the declaration is the defending player's, even when
+            // another player makes its choices.
+            let defender = declaring_for.unwrap_or(*player);
+            engine_combat::handle_declare_blockers(state, defender, &assignments, &mut events)?
         }
         (
             WaitingFor::DeclareBlockers { player, .. },
@@ -18431,7 +18554,7 @@ fn apply_non_priority_pass_action(
                 // preceding optional-decline prompt.
                 UntapStepProgress::AfterTurnBasedActions => {
                     let mut skipped: std::collections::HashSet<ObjectId> =
-                        std::mem::take(&mut state.pending_untap_declines)
+                        std::mem::take(&mut *state.pending_untap_declines)
                             .into_iter()
                             .collect();
                     for id in group {
@@ -19217,6 +19340,48 @@ fn apply_non_priority_pass_action(
                 false,
             )?
         }
+        // CR 701.20a + CR 121.1: "You may reveal the first card you draw each
+        // turn as you draw it" — the controller's answer for one source. An
+        // accepted reveal discloses the card and keys that source's "Whenever
+        // you reveal … this way" triggers (CR 603.2); either answer returns
+        // to the intercepted priority grant, where the next queued offer (if
+        // any) is flushed. The reducer scans this action's events for
+        // triggers itself, so the pipeline below must not scan them again —
+        // a second scan put each "this way" trigger on the stack twice.
+        (
+            WaitingFor::FirstDrawRevealChoice {
+                player,
+                object_id,
+                source_id,
+                priority_player,
+            },
+            GameAction::DecideOptionalEffect { accept },
+        ) => {
+            let (p, card, source, holder) = (*player, *object_id, *source_id, *priority_player);
+            if accept {
+                if let Some(name) = state.objects.get(&card).map(|obj| obj.name.clone()) {
+                    events.push(crate::types::events::GameEvent::CardsRevealed {
+                        player: p,
+                        occurrences: state.disclosed_occurrences(&[card]),
+                        card_ids: vec![card],
+                        card_names: vec![name],
+                    });
+                    events.push(crate::types::events::GameEvent::FirstDrawRevealed {
+                        player: p,
+                        object_id: card,
+                        source_id: source,
+                    });
+                }
+            }
+            state.waiting_for = WaitingFor::Priority { player: holder };
+            super::engine_priority::run_post_action_pipeline(
+                state,
+                &mut events,
+                &WaitingFor::Priority { player: holder },
+                true,
+                false,
+            )?
+        }
         // CR 702.94a + CR 608.2g: Miracle cast offer — the miracle triggered
         // ability has resolved. The player may now cast for the miracle cost.
         // This cast happens during trigger resolution, so timing restrictions
@@ -19346,6 +19511,13 @@ fn apply_non_priority_pass_action(
                     state.waiting_for.clone()
                 }
             }
+        }
+        // CR 903.4b + CR 103.2c: a commander's open pre-game color choice. Its prompt is
+        // the shared color `NamedChoice`, answered outside any resolution.
+        (WaitingFor::NamedChoice { player, .. }, GameAction::ChooseOption { choice })
+            if !state.pending_pregame_color_choices.is_empty() =>
+        {
+            super::commander::handle_pregame_color_choice(state, *player, &choice, &mut events)?
         }
         (waiting_for, action) if engine_resolution_choices::handles(waiting_for) => {
             let carrier = state.resolving_stack_entry.as_ref().map(|entry| entry.id);
@@ -19558,6 +19730,23 @@ fn apply_non_priority_pass_action(
                 &mut events,
             )?
         }
+        // CR 116.2d: Special action — pay a static ability's printed cost to
+        // ignore its effect until end of turn (Leonin Arbiter). CR 116.1: it
+        // doesn't use the stack. NO timing gate: CR 116.2d grants the action
+        // "any time they have priority".
+        (WaitingFor::Priority { player }, GameAction::IgnoreStaticEffect { source, .. }) => {
+            if state.priority_player
+                != turn_control::authorized_submitter_for_player(state, *player)
+            {
+                return Err(EngineError::NotYourPriority);
+            }
+            super::ignore_static_effect::handle_ignore_static_effect(
+                state,
+                team_priority_acting,
+                source,
+                &mut events,
+            )?
+        }
         // CR 722.3c / CR 601.2: Prepare (Strixhaven) — cast a copy of the
         // prepared face through the normal spell-casting pipeline (costs,
         // targeting, and mode choices all run through casting.rs single
@@ -19677,8 +19866,17 @@ fn apply_non_priority_pass_action(
                     pending: pending.clone(),
                 }],
             );
-            if !effects::proliferate::apply_proliferate(state, p, &targets, completion, &mut events)
-            {
+            let applied = effects::proliferate::apply_proliferate(
+                state,
+                p,
+                &targets,
+                completion,
+                &mut events,
+            );
+            // CR 701.34a + CR 608.2c: the counters this answer put down — all of
+            // them, or those before a replacement choice paused the rest.
+            effects::proliferate::publish_counter_recipients(state, &events);
+            if !applied {
                 return Ok(ActionResult::applied(events, state.waiting_for.clone()));
             }
             if !effects::proliferate::continue_proliferate_actions(state, pending, &mut events) {
@@ -19759,6 +19957,8 @@ fn apply_non_priority_pass_action(
                 min,
                 max,
                 trigger_event,
+                constraint,
+                eligibility,
             },
             GameAction::SelectTargets { targets },
         ) => apply_choose_objects_selection(
@@ -19770,6 +19970,8 @@ fn apply_non_priority_pass_action(
                 min: *min,
                 max: *max,
                 trigger_event: trigger_event.clone(),
+                constraint: constraint.as_ref(),
+                eligibility: eligibility.as_ref(),
                 targets,
             },
         )?,
@@ -19785,6 +19987,8 @@ fn apply_non_priority_pass_action(
                 min,
                 max: max @ Some(1),
                 trigger_event,
+                constraint,
+                eligibility,
             },
             GameAction::ChooseTarget { target },
         ) => apply_choose_objects_selection(
@@ -19796,6 +20000,8 @@ fn apply_non_priority_pass_action(
                 min: *min,
                 max: *max,
                 trigger_event: trigger_event.clone(),
+                constraint: constraint.as_ref(),
+                eligibility: eligibility.as_ref(),
                 targets: target.into_iter().collect(),
             },
         )?,
@@ -20172,24 +20378,44 @@ fn apply_non_priority_pass_action(
                 available,
                 destinations,
                 pending_effect,
+                gather,
                 ..
             },
             GameAction::ChooseCounterMoveDistribution { selections },
         ) => {
             let p = *player;
-            effects::counters::validate_and_queue_counter_move_distribution(
-                state,
-                &selections,
-                *source_id,
-                available,
-                destinations,
-                pending_effect,
-            )
-            .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
-            state.waiting_for = WaitingFor::Priority { player: p };
-            state.priority_player = p;
-            effects::counters::drain_pending_counter_moves(state, &mut events);
-            resume_pending_continuation_if_priority(state, &mut events)?;
+            let finished = if let Some(gather) = gather {
+                // CR 122.5 + CR 608.2d: one member of a gather "from among" a
+                // population; the next member is offered before anything moves.
+                let step = effects::counters::continue_counter_gather(
+                    state,
+                    &selections,
+                    *source_id,
+                    available,
+                    destinations,
+                    gather.clone(),
+                    pending_effect.clone(),
+                )
+                .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                matches!(step, effects::counters::CounterChoiceStep::Finished)
+            } else {
+                effects::counters::validate_and_queue_counter_move_distribution(
+                    state,
+                    &selections,
+                    *source_id,
+                    available,
+                    destinations,
+                    pending_effect,
+                )
+                .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                true
+            };
+            if finished {
+                state.waiting_for = WaitingFor::Priority { player: p };
+                state.priority_player = p;
+                effects::counters::drain_pending_counter_moves(state, &mut events);
+                resume_pending_continuation_if_priority(state, &mut events)?;
+            }
             state.waiting_for.clone()
         }
         // CR 107.1c + CR 608.2d: Submit the "remove any number of counters"
@@ -20202,25 +20428,48 @@ fn apply_non_priority_pass_action(
                 source_id,
                 available,
                 max_total,
+                min_total,
                 pending_effect,
+                among,
                 ..
             },
             GameAction::ChooseCountersToRemove { selections },
         ) => {
             let p = *player;
-            effects::counters::validate_and_queue_counter_removal(
-                state,
-                &selections,
-                *source_id,
-                available,
-                *max_total,
-                pending_effect,
-            )
-            .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
-            state.waiting_for = WaitingFor::Priority { player: p };
-            state.priority_player = p;
-            effects::counters::drain_pending_counter_removals(state, &mut events);
-            resume_pending_continuation_if_priority(state, &mut events)?;
+            let finished = if let Some(among) = among {
+                // CR 608.2d: one member of a removal chosen "from among" a
+                // population; the next member is offered before anything is
+                // removed.
+                let step = effects::counters::continue_counter_removal_among(
+                    state,
+                    &selections,
+                    *source_id,
+                    available,
+                    *max_total,
+                    *min_total,
+                    among.clone(),
+                    pending_effect.clone(),
+                )
+                .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                matches!(step, effects::counters::CounterChoiceStep::Finished)
+            } else {
+                effects::counters::validate_and_queue_counter_removal(
+                    state,
+                    &selections,
+                    *source_id,
+                    available,
+                    *max_total,
+                    pending_effect,
+                )
+                .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                true
+            };
+            if finished {
+                state.waiting_for = WaitingFor::Priority { player: p };
+                state.priority_player = p;
+                effects::counters::drain_pending_counter_removals(state, &mut events);
+                resume_pending_continuation_if_priority(state, &mut events)?;
+            }
             state.waiting_for.clone()
         }
         // CR 115.7: Retarget a spell or ability on the stack via the dialog
@@ -20237,6 +20486,7 @@ fn apply_non_priority_pass_action(
                 slot_pools,
                 keep_is_distinct: _,
                 legal_new_targets,
+                new_target: _,
             },
             GameAction::RetargetSpell { new_targets },
         ) => apply_retarget(
@@ -20270,6 +20520,7 @@ fn apply_non_priority_pass_action(
                 slot_pools,
                 keep_is_distinct: _,
                 legal_new_targets,
+                new_target: _,
             },
             GameAction::ChooseTarget { target: Some(t) },
         ) => apply_retarget(
@@ -20806,6 +21057,8 @@ struct ChooseObjectsSubmission<'a> {
     min: u32,
     max: Option<u32>,
     trigger_event: Option<GameEvent>,
+    constraint: Option<&'a crate::types::ability::ChooseFromZoneConstraint>,
+    eligibility: Option<&'a crate::types::ability::ObjectSelectionEligibility>,
     targets: Vec<TargetRef>,
 }
 
@@ -20837,6 +21090,8 @@ fn apply_choose_objects_selection(
         min,
         max,
         trigger_event: pending_event,
+        constraint,
+        eligibility,
         targets,
     } = submission;
     let selected_count = targets.len();
@@ -20892,10 +21147,32 @@ fn apply_choose_objects_selection(
                 TargetRef::Player(_) => unreachable!("validated as objects above"),
             })
             .collect();
-        // CR 608.2c: Always allocate a fresh tracked set — a player-chosen
-        // "those creatures" set is a new resolution scope. An empty
-        // selection yields an empty fresh set (size 0).
-        effects::publish_fresh_tracked_set(state, ids);
+        // CR 608.2d + CR 201.2b: a printed relation among the chosen objects
+        // ("with different powers") is checked on the whole set before it is
+        // published.
+        if !effects::choose_from_zone::selection_satisfies_constraint(state, &ids, constraint) {
+            return Err(EngineError::InvalidAction(
+                "Object selection does not meet the printed relation among the chosen objects"
+                    .to_string(),
+            ));
+        }
+        match eligibility {
+            // CR 101.4 + CR 101.4b + CR 608.2c: a "not chosen this way" pick
+            // joins the population chosen earlier in this resolution, so a
+            // later "all other ..." reads every player's choice.
+            Some(crate::types::ability::ObjectSelectionEligibility::NotChosenThisWay) => {
+                effects::publish_tracked_set(state, ids);
+            }
+            // CR 608.2c: Always allocate a fresh tracked set — a player-chosen
+            // "those creatures" set is a new resolution scope. An empty
+            // selection yields an empty fresh set (size 0).
+            Some(crate::types::ability::ObjectSelectionEligibility::RemovableCounter {
+                ..
+            })
+            | None => {
+                effects::publish_fresh_tracked_set(state, ids);
+            }
+        }
         events.push(GameEvent::EffectResolved {
             kind: crate::types::ability::EffectKind::ChooseObjectsIntoTrackedSet,
             source_id: ObjectId(0), // Source not tracked through choice state
@@ -21863,10 +22140,15 @@ pub(super) fn complete_departed_trigger_target_step(
 /// another graveyard grant on the same source.
 fn record_graveyard_play_permission(
     state: &mut GameState,
-    grant: Option<(ObjectId, Option<CastFrequency>)>,
+    grant: Option<&casting::GraveyardLandPlayGrant>,
     played_object: ObjectId,
 ) {
-    let Some((source_id, frequency)) = grant else {
+    let Some(&casting::GraveyardLandPlayGrant {
+        source: source_id,
+        frequency,
+        ..
+    }) = grant
+    else {
         return;
     };
     match frequency {
@@ -21900,6 +22182,19 @@ fn record_graveyard_play_permission(
                 )
                 .expect("graveyard permanent-type play slot must be unused");
             }
+        }
+        // CR 305.1: a land played through a land-and-spell permission (Coram,
+        // the Undertaker) spends the source's land slot only; its spell slot
+        // stays open for a cast this turn.
+        Some(crate::types::statics::CastFrequency::OncePerTurnLandAndSpell) => {
+            crate::game::ledger::consume_once_per_turn_permission(
+                state,
+                source_id,
+                crate::types::resolved_commands::ResolvedOncePerTurnPermission::GraveyardCastPermanentType {
+                    permanent_type: crate::types::card_type::CoreType::Land,
+                },
+            )
+            .expect("graveyard land-and-spell land slot must be unused");
         }
         Some(crate::types::statics::CastFrequency::Unlimited) | None => {
             // Unlimited (Crucible of Worlds) or no permission: no tracking.
@@ -21939,7 +22234,10 @@ fn record_exile_play_permission(
         .expect("object-attached exile play permission must have an unused ledger slot"),
         Some(casting::ExileLandPlayAuthorization::Static {
             source,
-            frequency: CastFrequency::OncePerTurn | CastFrequency::OncePerTurnPerPermanentType,
+            frequency:
+                CastFrequency::OncePerTurn
+                | CastFrequency::OncePerTurnPerPermanentType
+                | CastFrequency::OncePerTurnLandAndSpell,
         }) => crate::game::ledger::consume_once_per_turn_permission(
             state,
             source,
@@ -21947,7 +22245,10 @@ fn record_exile_play_permission(
         )
         .expect("static exile play permission must have an unused ledger slot"),
         Some(casting::ExileLandPlayAuthorization::ObjectAttached {
-            frequency: CastFrequency::Unlimited | CastFrequency::OncePerTurnPerPermanentType,
+            frequency:
+                CastFrequency::Unlimited
+                | CastFrequency::OncePerTurnPerPermanentType
+                | CastFrequency::OncePerTurnLandAndSpell,
             ..
         })
         | Some(casting::ExileLandPlayAuthorization::Static {
@@ -21983,6 +22284,15 @@ fn record_top_of_library_land_permission(
     }
 }
 
+/// CR 305.1 + CR 401.5: the top-of-library permission a land play was elected
+/// under, captured before the land leaves the library.
+struct LibraryLandPlayAuthority {
+    source: ObjectId,
+    frequency: CastFrequency,
+    /// CR 607.2h: the permission's linked "When you do" ability.
+    when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
+}
+
 /// CR 305.1 + CR 116.2a: Finalize a land play once its zone change has
 /// committed. A paused delivery tail may still require a choice, but the land
 /// is already on the battlefield and no continuation retains the selected play
@@ -21993,16 +22303,53 @@ fn finalize_committed_land_play(
     player: PlayerId,
     object_id: ObjectId,
     origin_zone: Zone,
-    graveyard_permission_grant: Option<(ObjectId, Option<CastFrequency>)>,
+    graveyard_permission_grant: Option<casting::GraveyardLandPlayGrant>,
     exile_play_authorization: Option<casting::ExileLandPlayAuthorization>,
-    library_permission_source: Option<(ObjectId, CastFrequency)>,
+    library_permission_source: Option<LibraryLandPlayAuthority>,
 ) {
     state.lands_played_this_turn += 1;
     record_land_played_from_zone(state, player, object_id, origin_zone);
-    record_graveyard_play_permission(state, graveyard_permission_grant, object_id);
+    record_graveyard_play_permission(state, graveyard_permission_grant.as_ref(), object_id);
+    // CR 611.3d: a land played through a graveyard grant whose rider grants it
+    // abilities ("If you do, it gains …", Serra Paragon) has them from now on,
+    // for as long as the rider states (until the end of the game when it
+    // states nothing). The cast route installs the same rider at cast
+    // finalization; a land is played, never cast (CR 305.1).
+    if let Some(rider) = graveyard_permission_grant.map(|grant| grant.enters_modifications) {
+        if casting_costs::enters_rider_applies(state, object_id, &rider) {
+            state.add_transient_continuous_effect(
+                object_id,
+                player,
+                rider
+                    .duration
+                    .as_deref()
+                    .cloned()
+                    .unwrap_or(crate::types::ability::Duration::Permanent),
+                crate::types::ability::TargetFilter::SpecificObject { id: object_id },
+                rider.modifications,
+                None,
+            );
+            super::layers::flush_layers(state);
+        }
+    }
     record_exile_play_permission(state, exile_play_authorization);
-    if let Some((source_id, frequency)) = library_permission_source {
-        record_top_of_library_land_permission(state, source_id, frequency);
+    if let Some(authority) = library_permission_source {
+        record_top_of_library_land_permission(state, authority.source, authority.frequency);
+        // CR 607.2h + CR 305.1: the land was played through the permission, so
+        // its linked "When you do" ability triggers (The Fourth Doctor).
+        if let Some(when_used) = authority.when_used {
+            casting::queue_permission_use_trigger(
+                state,
+                authority.source,
+                &when_used,
+                GameEvent::LandPlayed {
+                    object_id,
+                    player_id: player,
+                    from_zone: origin_zone,
+                    linked_exile: Vec::new(),
+                },
+            );
+        }
     }
     let player_data = state
         .players
@@ -22376,12 +22723,8 @@ fn handle_play_land(
     // CR 601.2a + CR 110.4: the frequency of the grant that admitted the land,
     // captured before the land leaves the graveyard; it decides the slot prompt
     // and the ledger the play spends.
-    let gy_permission_grant = gy_permission_source.map(|source| {
-        (
-            source,
-            super::casting::graveyard_land_play_frequency(state, player, object_id, source),
-        )
-    });
+    let gy_permission_grant = gy_permission_source
+        .map(|source| super::casting::graveyard_land_play_grant(state, player, object_id, source));
 
     // CR 401.5 + CR 305.1: Check top of library for
     // `TopOfLibraryCastPermission { play_mode: Play }` (Future Sight,
@@ -22400,7 +22743,11 @@ fn handle_play_land(
         object_id,
         crate::types::ability::CardPlayMode::Play,
     )
-    .map(|grant| (grant.source, grant.frequency));
+    .map(|grant| LibraryLandPlayAuthority {
+        source: grant.source,
+        frequency: grant.frequency,
+        when_used: grant.when_used.cloned().map(Box::new),
+    });
     let in_library_with_permission = library_permission_src.is_some();
     // CR 116.2a: a land is put onto the battlefield "from the zone it was in", so
     // the play authority is elected by ZONE ELIGIBILITY, not by the exile zone
@@ -22443,7 +22790,10 @@ fn handle_play_land(
     // prompt the player to choose which permanent type slot to consume. Skip
     // if a slot was already chosen (pending_permanent_type_slot is set).
     if in_graveyard_with_permission && state.pending_permanent_type_slot.is_none() {
-        if let Some((source, frequency)) = gy_permission_grant {
+        if let Some(casting::GraveyardLandPlayGrant {
+            source, frequency, ..
+        }) = gy_permission_grant.as_ref().cloned()
+        {
             {
                 let is_per_type = frequency
                     == Some(crate::types::statics::CastFrequency::OncePerTurnPerPermanentType);
@@ -22567,9 +22917,9 @@ fn commit_land_play(
     player: PlayerId,
     object_id: ObjectId,
     origin_zone: Zone,
-    gy_permission_grant: Option<(ObjectId, Option<CastFrequency>)>,
+    gy_permission_grant: Option<casting::GraveyardLandPlayGrant>,
     exile_play_authorization: Option<casting::ExileLandPlayAuthorization>,
-    library_permission_src: Option<(ObjectId, CastFrequency)>,
+    library_permission_src: Option<LibraryLandPlayAuthority>,
     events: &mut Vec<GameEvent>,
 ) -> LandPlayCommit {
     let land_played = GameEvent::LandPlayed {
@@ -24274,6 +24624,9 @@ pub fn start_game_with_starting_player(
     // CR 103.8 + CR 500.1: the first turn begins in its untap step, which game
     // setup places directly rather than through the turn machine's step entry.
     turns::record_step_begin(state, Phase::Untap);
+    // CR 500.1 + CR 502.3: turn 1 bypasses `turns::start_next_turn`, so its
+    // turn-start snapshot is latched here (and again once mulligans finish).
+    turns::latch_turn_start_snapshot(state);
 
     events.push(GameEvent::TurnStarted {
         player_id: starting_player,
@@ -24324,6 +24677,9 @@ pub fn start_game_skip_mulligan(state: &mut GameState) -> ActionResult {
     // CR 103.8 + CR 500.1: the first turn begins in its untap step, which game
     // setup places directly rather than through the turn machine's step entry.
     turns::record_step_begin(state, Phase::Untap);
+    // CR 500.1 + CR 502.3: turn 1 bypasses `turns::start_next_turn`, so its
+    // turn-start snapshot is latched here (and again once mulligans finish).
+    turns::latch_turn_start_snapshot(state);
 
     events.push(GameEvent::TurnStarted {
         player_id: starting_player,
@@ -24911,6 +25267,7 @@ mod priority_reducer_census_tests {
             "EndContinuousEffect",
             "Equip",
             "Foretell",
+            "IgnoreStaticEffect",
             "PassPriority",
             "PlayFaceDown",
             "PlayLand",

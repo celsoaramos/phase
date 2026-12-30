@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "WaitingFor::VoteChoice gains optional_votes and remaining_voters carries a VoteAllotment; StaticMode::GrantsExtraVote gains an obligation (CR 701.38d optional additional vote)"
+}

@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
+use super::engine::EngineError;
+use crate::types::ability::{ChoiceType, ChoiceValue};
 use crate::types::card::CardFace;
-use crate::types::game_state::GameState;
+use crate::types::game_state::{GameState, WaitingFor};
 use crate::types::identifiers::ObjectId;
 use crate::types::mana::{ManaColor, ManaCost};
 use crate::types::player::PlayerId;
@@ -54,6 +56,120 @@ fn cast_owner_for_command_zone_count(
         .get(&commander_id)
         .filter(|obj| obj.uses_command_zone_rules())
         .map(|obj| obj.owner)
+}
+
+/// CR 903.4b + CR 103.2c: the prompt for the first queued pre-game color choice whose
+/// commander and owner are still in the game, or `None` once every choice is made.
+///
+/// The choice belongs to deck construction; when the deck leaves it open, the owner makes
+/// it now, before the game begins, one color per prompt among the colors that commander
+/// has not chosen yet (a "choose two colors" choice names two different colors).
+pub(crate) fn next_pregame_color_choice(state: &mut GameState) -> Option<WaitingFor> {
+    loop {
+        let pending = *state.pending_pregame_color_choices.first()?;
+        let owner = state
+            .objects
+            .get(&pending.commander)
+            .filter(|commander| pending.remaining > 0 && commander.zone == Zone::Command)
+            .map(|commander| commander.owner)
+            .filter(|owner| super::players::is_alive(state, *owner));
+        let Some(owner) = owner else {
+            // CR 800.4a: a player who left makes no choice.
+            state.pending_pregame_color_choices.remove(0);
+            continue;
+        };
+        let choice_type = ChoiceType::Color {
+            excluded: state.objects[&pending.commander]
+                .pregame_chosen_colors
+                .clone(),
+        };
+        let options = super::effects::choose::compute_options(
+            state,
+            &choice_type,
+            owner,
+            pending.commander,
+            None,
+            None,
+            &[],
+        );
+        return Some(WaitingFor::NamedChoice {
+            player: owner,
+            free_entry: choice_type.free_entry(),
+            choice_type,
+            options,
+            source: None,
+            persist_player: None,
+            decision_subject_id: Some(pending.commander),
+        });
+    }
+}
+
+/// CR 903.4b + CR 607.2p: records `player`'s answer to the open pre-game color prompt on
+/// its commander (which carries the choice through every zone) and returns the next
+/// pre-game step.
+pub(crate) fn handle_pregame_color_choice(
+    state: &mut GameState,
+    player: PlayerId,
+    choice: &str,
+    events: &mut Vec<crate::types::events::GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let Some(pending) = state.pending_pregame_color_choices.first().copied() else {
+        return Err(EngineError::InvalidAction(
+            "No pre-game color choice is pending".to_string(),
+        ));
+    };
+    let WaitingFor::NamedChoice {
+        player: chooser,
+        choice_type,
+        options,
+        ..
+    } = &state.waiting_for
+    else {
+        return Err(EngineError::InvalidAction(
+            "No pre-game color prompt is open".to_string(),
+        ));
+    };
+    if *chooser != player {
+        return Err(EngineError::NotYourPriority);
+    }
+    let Some(ChoiceValue::Color(color)) = options
+        .iter()
+        .any(|option| option == choice)
+        .then(|| ChoiceValue::from_choice(choice_type, choice))
+        .flatten()
+    else {
+        return Err(EngineError::InvalidAction(format!(
+            "'{choice}' is not one of the offered colors {options:?}"
+        )));
+    };
+    let commander = state.objects.get_mut(&pending.commander).ok_or_else(|| {
+        EngineError::InvalidAction("The choosing commander no longer exists".to_string())
+    })?;
+    let mut colors = commander.pregame_chosen_colors.clone();
+    colors.push(color);
+    commander.set_pregame_chosen_colors(colors);
+    // CR 903.4b: the choice is part of the commander's color identity throughout the game;
+    // the seat's latch keeps every chosen color in WUBRG order without duplicates.
+    if let Some(pool) = state
+        .deck_pools
+        .iter_mut()
+        .find(|pool| pool.player == player)
+    {
+        if !pool.commander_chosen_colors.contains(&color) {
+            pool.commander_chosen_colors.push(color);
+            pool.commander_chosen_colors
+                .sort_by_key(|chosen| ManaColor::ALL.iter().position(|c| c == chosen));
+        }
+    }
+    state.layers_dirty.mark_full();
+    match state.pending_pregame_color_choices.first_mut() {
+        Some(next) if next.remaining > 1 => next.remaining -= 1,
+        _ => {
+            state.pending_pregame_color_choices.remove(0);
+        }
+    }
+    Ok(next_pregame_color_choice(state)
+        .unwrap_or_else(|| super::companion::after_pregame_color_choices(state, events)))
 }
 
 /// CR 903.3d: "you control a commander" (generic) — true when any commander on
@@ -1881,6 +1997,7 @@ mod tests {
             deck_copy_limit: None,
             deck_size_override: None,
             pregame_color_choice: None,
+            color_identity_exemption: None,
             metadata: Default::default(),
             rarities: Default::default(),
             attraction_lights: vec![],

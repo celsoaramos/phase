@@ -192,7 +192,9 @@ pub(crate) fn object_has_devour_replacement(state: &GameState, id: ObjectId) -> 
 /// "enters with N counters" whose count is a dynamic quantity ("for each
 /// +1/+1 counter among other creatures you control"). Such an entrant must not
 /// count permanents entering in the same simultaneous event, so the mass-entry
-/// loops snapshot the pre-entry battlefield for it, exactly as for Devour.
+/// loops snapshot the pre-entry battlefield for it, exactly as for Devour. An
+/// as-enters action over a population ("turn all other nontoken creatures face
+/// down" — Ixidron) reads the same pre-entry battlefield.
 pub(crate) fn object_has_pre_entry_population_replacement(state: &GameState, id: ObjectId) -> bool {
     state.objects.get(&id).is_some_and(|obj| {
         obj.replacement_definitions.iter_all().any(|def| {
@@ -204,6 +206,12 @@ pub(crate) fn object_has_pre_entry_population_replacement(state: &GameState, id:
                         &*exec.effect,
                         Effect::PutCounter { count, .. }
                             if !matches!(count, crate::types::ability::QuantityExpr::Fixed { .. })
+                    ) || matches!(
+                        &*exec.effect,
+                        Effect::TurnFaceDown {
+                            scope: crate::types::ability::EffectScope::All,
+                            ..
+                        }
                     );
                     current = exec.sub_ability.as_deref();
                 }
@@ -3276,6 +3284,13 @@ fn handle_replacement_choice_inner(
                         "handle_replacement_choice: Planeswalk is a mandatory full-replacement and should never surface as a choice"
                     );
                 }
+                // CR 104.3 + CR 616.1: the player chose which "if you would lose
+                // the game" replacement applies. Every one replaces the loss in
+                // full (its applier returns `Prevented`), so a surviving loss
+                // only means the chosen source left first; the next state-based
+                // action check finds the loss condition again and proposes a
+                // fresh loss.
+                ProposedEvent::GameLoss { .. } => {}
                 // CR 701.8a + CR 614: Destroy accepted after replacement choice —
                 // delegate to the shared helper so the inner ZoneChange (battlefield
                 // → graveyard) re-enters the replacement pipeline. Leaves-the-
@@ -4395,6 +4410,14 @@ pub(super) fn handle_entry_named_choice(
             "as-enters choice has no pending battlefield entry".to_string(),
         ));
     }
+    let WaitingFor::NamedChoice {
+        player: chooser, ..
+    } = &state.waiting_for
+    else {
+        unreachable!("a live pre-entry choice owns a NamedChoice prompt");
+    };
+    let answer =
+        super::replacement::as_enters_answer_attributes(state, *chooser, choice_type, choice);
     let pending = state
         .pending_replacement
         .as_mut()
@@ -4406,10 +4429,16 @@ pub(super) fn handle_entry_named_choice(
     enter_with_choices
         .get_or_insert_with(Default::default)
         .0
-        .extend(effects::choose::chosen_attributes_for_choice(
-            choice_type,
-            choice,
-        ));
+        .extend(answer);
+    // CR 614.12a + CR 101.4: a per-player choice is asked of each player in
+    // turn before the permanent enters.
+    if let Some(next) = super::replacement::raise_next_per_player_as_enters_choice(state, events) {
+        return Ok(next);
+    }
+    let pending = state
+        .pending_replacement
+        .as_mut()
+        .expect("a live pre-entry choice owns the pending replacement");
     // Mark before re-entering the ordinary handler so the choice is not raised
     // again while that handler applies this same replacement.
     pending.proposed.mark_applied(rid);
@@ -5550,6 +5579,7 @@ fn apply_copy_target_choice(
                 controller: player,
                 donor: Some(ObjectIncarnationRef::from_object(target)),
                 double_faced: None,
+                attach_to: None,
             };
             let Some(crate::types::game_state::PendingLiminalEntryResume::OutsideGameCard {
                 mut event,
@@ -6659,6 +6689,8 @@ pub(crate) fn is_entry_event_of(event: &GameEvent, source_id: ObjectId) -> bool 
         GameEvent::Attached { attachment_id, .. } => *attachment_id == source_id,
         GameEvent::Explored { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
@@ -6744,6 +6776,7 @@ pub(crate) fn is_entry_event_of(event: &GameEvent, source_id: ObjectId) -> bool 
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::PlayerEliminated { .. }
@@ -6779,6 +6812,8 @@ pub(crate) fn is_entry_event_of(event: &GameEvent, source_id: ObjectId) -> bool 
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -6830,6 +6865,8 @@ fn parked_event_holds(parked: &GameEvent, event: &GameEvent) -> bool {
         ),
         GameEvent::Explored { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
@@ -6917,6 +6954,7 @@ fn parked_event_holds(parked: &GameEvent, event: &GameEvent) -> bool {
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::PlayerEliminated { .. }
@@ -6952,6 +6990,8 @@ fn parked_event_holds(parked: &GameEvent, event: &GameEvent) -> bool {
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -7280,6 +7320,8 @@ fn parked_entry_is_of_incarnation(event: &GameEvent, entrant: ObjectIncarnationR
             }
             GameEvent::Explored { .. }
             | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::CumulativeUpkeepUnpaid { .. }
+            | GameEvent::UpkeepCostPaid { .. }
             | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }
@@ -7366,6 +7408,7 @@ fn parked_entry_is_of_incarnation(event: &GameEvent, entrant: ObjectIncarnationR
             | GameEvent::TurnedFaceUp { .. }
             | GameEvent::TurnedFaceDown { .. }
             | GameEvent::CardsRevealed { .. }
+            | GameEvent::FirstDrawRevealed { .. }
             | GameEvent::ChosenNumbersRevealed { .. }
             | GameEvent::CombatDamageDealtToPlayer { .. }
             | GameEvent::PlayerEliminated { .. }
@@ -7401,6 +7444,8 @@ fn parked_entry_is_of_incarnation(event: &GameEvent, entrant: ObjectIncarnationR
             | GameEvent::SchemeSetInMotion { .. }
             | GameEvent::SchemeAbandoned { .. }
             | GameEvent::InitiativeTaken { .. }
+            | GameEvent::GiftGiven { .. }
+            | GameEvent::LifePaid { .. }
             | GameEvent::AttractionOpened { .. }
             | GameEvent::ContraptionAssembled { .. }
             | GameEvent::StickerPlaced { .. }
@@ -7766,6 +7811,8 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
             } if *parked_id == object_id => Some((record.owner, record.arrival.controller)),
             GameEvent::Explored { .. }
             | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::CumulativeUpkeepUnpaid { .. }
+            | GameEvent::UpkeepCostPaid { .. }
             | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }
@@ -7853,6 +7900,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
             | GameEvent::TurnedFaceUp { .. }
             | GameEvent::TurnedFaceDown { .. }
             | GameEvent::CardsRevealed { .. }
+            | GameEvent::FirstDrawRevealed { .. }
             | GameEvent::ChosenNumbersRevealed { .. }
             | GameEvent::CombatDamageDealtToPlayer { .. }
             | GameEvent::PlayerEliminated { .. }
@@ -7888,6 +7936,8 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
             | GameEvent::SchemeSetInMotion { .. }
             | GameEvent::SchemeAbandoned { .. }
             | GameEvent::InitiativeTaken { .. }
+            | GameEvent::GiftGiven { .. }
+            | GameEvent::LifePaid { .. }
             | GameEvent::AttractionOpened { .. }
             | GameEvent::ContraptionAssembled { .. }
             | GameEvent::StickerPlaced { .. }
@@ -7937,6 +7987,8 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
         }),
         GameEvent::Explored { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
@@ -8020,6 +8072,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::PlayerEliminated { .. }
@@ -8055,6 +8108,8 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -8299,6 +8354,21 @@ pub(super) fn apply_post_replacement_effect(
     // enchantment enters, choose Temur or Sultai" is exactly that shape, and it
     // reaches this function as a self-scoped replacement continuation.
     let distinct_scoped_player = (affected_controller != controller).then_some(affected_controller);
+    // CR 121.6 + CR 614.6 + CR 109.5: an event that affects a player rather
+    // than an object (a replaced draw) anchors its continuation on the replacing
+    // object itself, so the object-derived subject above is the replacement's
+    // own controller. The player the event affected is the replaced event's
+    // player ("that player exiles the top card of one of their opponents'
+    // libraries", Shared Fate), and is the subject distinct from "you"
+    // whenever someone other than the controller is affected.
+    let distinct_scoped_player = match state.post_replacement_event_target() {
+        Some(TargetRef::Player(affected_player))
+            if object_id.is_some() && object_id == state.post_replacement_source() =>
+        {
+            (*affected_player != controller).then_some(*affected_player)
+        }
+        _ => distinct_scoped_player,
+    };
 
     // CR 614.1c: Walk past modifier-only effects (Tap/Untap/PutCounter/ChangeZone)
     // in the sub_ability chain to find the real work. Composable replacements like
@@ -8411,6 +8481,41 @@ pub(super) fn apply_post_replacement_effect(
     // ETB-style replacements (the Devour shape). Damage riders with the same shape
     // take `rider_population` below.
     let sacrifice_typed_scope = is_as_enters_sacrifice_scope_replacement(event, &real_work.effect);
+    // CR 614.12a + CR 608.2c: an as-enters move over a population ("you may put
+    // two cards your opponents own from exile into their owners' graveyards",
+    // the processor class; "you may return a nonland permanent you control to
+    // its owner's hand", Rescuer Sphinx) picks its objects at resolution; the
+    // entering object is not among them, so it must not be injected as a
+    // pre-selected subject.
+    //
+    // CR 122.1 + CR 614.12: "As ~ enters, put a phylactery counter on an
+    // artifact you control" (Phylactery Lich) likewise chooses its permanent as
+    // the replacement applies; the entering object is not the recipient.
+    //
+    // CR 614.1c + CR 607.2b: a disjunctive population names no entering object
+    // either ("exile an instant or sorcery card from your graveyard", Living
+    // Lore): the move is a population move exactly when it is not the event
+    // object's own redirect (`change_zone_moves_event_object`).
+    let as_enters_population_move = matches!(event, Some(ReplacementEvent::Moved))
+        && ((matches!(&*real_work.effect, Effect::ChangeZone { .. })
+            && !super::replacement::change_zone_moves_event_object(&real_work.effect))
+            || matches!(
+                &*real_work.effect,
+                Effect::Bounce {
+                    target: TargetFilter::Typed(_),
+                    selection: crate::types::ability::BounceSelection::AtResolution,
+                    ..
+                }
+            )
+            || (matches!(
+                &*real_work.effect,
+                Effect::PutCounter {
+                    target: TargetFilter::Typed(_),
+                    ..
+                }
+            ) && !crate::types::ability::TargetChoiceTiming::is_stack(
+                &real_work.target_choice_timing,
+            )));
     // CR 614.6 + CR 615.5 + CR 608.2d: a damage rider that picks from a population ("sacrifice that
     // many permanents", "exile that many cards from your graveyard", "sacrifice an
     // Equipment attached to Outfitted Jouster") names no pre-selected object; the injected
@@ -8435,7 +8540,7 @@ pub(super) fn apply_post_replacement_effect(
                 ..
             }
         );
-    let targets = if sacrifice_typed_scope || rider_population {
+    let targets = if sacrifice_typed_scope || as_enters_population_move || rider_population {
         Vec::new()
     } else {
         object_id
@@ -8463,6 +8568,21 @@ pub(super) fn apply_post_replacement_effect(
             if resolved.references_cost_paid_object() {
                 resolved.set_cost_paid_object_recursive(snapshot);
             }
+        }
+    }
+    // CR 107.3m: an enters replacement printed on the entering permanent that
+    // refers to X uses the X chosen for the spell that became it ("As ~ enters,
+    // exile up to X creature cards from your graveyard", Mimeoplasm, Revered
+    // One). The spell's X rides on the permanent as `cost_x_paid`; stamp it
+    // across this continuation for a battlefield-entry `Moved` event, never over
+    // an X the chain already carries.
+    if matches!(event, Some(ReplacementEvent::Moved)) && resolved.chosen_x.is_none() {
+        let spell_x = object_id
+            .and_then(|id| state.entering_or_live_object(id))
+            .filter(|obj| obj.zone == Zone::Battlefield)
+            .and_then(|obj| obj.cost_x_paid);
+        if let Some(x) = spell_x {
+            resolved.set_chosen_x_recursive(x);
         }
     }
     // CR 121.6b + CR 616.1g: a nested replacement may temporarily become the
@@ -13953,6 +14073,7 @@ mod tests {
                 donor: None,
                 // Single-faced fixture values: no other face to carry.
                 double_faced: None,
+                attach_to: None,
             }),
             enter_tapped: EtbTapState::Unspecified,
             enter_with_counters: Vec::new(),
@@ -15434,6 +15555,7 @@ mod entry_continuation_release_tests {
             object_id,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
         for parked in [land_played(id), attached(id), tapped(id), departure] {
             state.deferred_entry_events = vec![seeded(parked.clone(), PENDING)];
@@ -15591,6 +15713,7 @@ mod entry_continuation_release_tests {
                 sides: 6,
                 results: Vec::new(),
                 modifier: None,
+                ignore: None,
             },
         )
         .sub_ability(rolled_placement())
@@ -16422,6 +16545,7 @@ mod entry_continuation_release_tests {
             player_id: P0,
             sides: 6,
             result: Some(4),
+            natural: Some(4),
             pre_entry_source: Some(entrant),
         };
         let (roll_a, roll_b) = (roll(a), roll(b));
@@ -16562,6 +16686,7 @@ mod entry_continuation_release_tests {
                 sides: 6,
                 results: Vec::new(),
                 modifier: None,
+                ignore: None,
             },
         );
         state.install_post_replacement_drain(
@@ -16666,6 +16791,7 @@ mod entry_continuation_release_tests {
             player_id: P1,
             sides: 6,
             result: Some(4),
+            natural: Some(4),
             pre_entry_source: Some(ObjectId(900)),
         };
         let mut state = board();

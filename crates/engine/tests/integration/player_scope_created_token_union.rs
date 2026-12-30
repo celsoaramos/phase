@@ -812,6 +812,7 @@ fn roll_then_gain_per_created() -> Effect {
             )),
         }],
         modifier: None,
+        ignore: None,
     }
 }
 
@@ -823,6 +824,8 @@ fn emblem_pumping_created() -> Effect {
             .affected(TargetFilter::LastCreated)
             .modifications(vec![ContinuousModification::AddPower { value: 1 }])],
         triggers: vec![],
+        abilities: Vec::new(),
+        replacements: Vec::new(),
     }
 }
 
@@ -906,6 +909,7 @@ fn paused_fan_out_inline_branch_own_token_is_its_placements_referent() {
             effect: Box::new(branch),
         }],
         modifier: None,
+        ignore: None,
     };
     let (runner, _) = paused_constructed_fan_out(tail, None);
     let state = runner.state();

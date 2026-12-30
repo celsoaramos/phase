@@ -261,6 +261,20 @@ pub fn resolve(
     //   chain (if any) reads from `TargetFilter::ExiledBySource` to address
     //   the whole exiled set (Improvisation Capstone, Dream Harvest). Run it
     //   with the original target list intact.
+    // CR 608.2c: the cards this instruction exiled are its "this way" ledger.
+    // The continuation it resolves below is made of later instructions, each of
+    // which records its own moves, so the ledger is set here, before them, and
+    // not from this whole invocation's events afterwards ("exile cards … until
+    // you exile a nonland card, then put that card into your hand. If the
+    // card's mana value is 4 or greater, repeat this process." reads the card
+    // put into hand, not the first land exiled).
+    state.last_zone_changed_ids = events[events_before..]
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
+            _ => None,
+        })
+        .collect();
     if let Some(ref sub) = ability.sub_ability {
         match until {
             UntilCondition::NextMatches { .. } => {
@@ -442,8 +456,10 @@ pub(super) fn bind_random_bottom_cleanup(
     }
     let mut bound = false;
     if ability.effect.is_random_bottom_from_exile() {
+        // CR 608.2c: "the rest" of the batch (`TrackedSetFiltered`, Guff
+        // Rewrites History) binds to the same concrete batch as the whole one.
         if let Effect::ChangeZoneAll {
-            target: TargetFilter::TrackedSet { id },
+            target: TargetFilter::TrackedSet { id } | TargetFilter::TrackedSetFiltered { id, .. },
             ..
         } = &mut ability.effect
         {

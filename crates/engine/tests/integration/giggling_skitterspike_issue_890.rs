@@ -33,6 +33,7 @@ fn issue_890_attack_trigger_deals_damage() {
         let state = runner.state_mut();
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![skitterspike],
             valid_attack_targets: vec![AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: None,
@@ -69,6 +70,7 @@ fn issue_890_block_trigger_deals_damage() {
         state.turn_number = 2;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P1,
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![AttackTarget::Player(P0)],
             valid_attack_targets_by_attacker: None,

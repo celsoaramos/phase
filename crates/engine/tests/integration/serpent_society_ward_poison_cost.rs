@@ -20,7 +20,7 @@ use engine::game::scenario::{GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::zones::create_object;
 use engine::types::ability::{
-    AbilityCost, Effect, EffectKind, QuantityModification, ReplacementDefinition, ReplacementMode,
+    AbilityCost, EffectKind, QuantityModification, ReplacementDefinition, ReplacementMode,
     ReplacementPlayerScope,
 };
 use engine::types::actions::GameAction;
@@ -1116,10 +1116,11 @@ Whenever one or more -1/-1 counters are put on a creature, draw a card if you co
 const OWLIN_SHIELDMAGE: &str = "Flying\n\
 Ward—Pay 3 life. (Whenever this creature becomes the target of a spell or ability an opponent controls, counter it unless that player pays 3 life.)";
 
-/// CR 702.21a: a ward cost the parser cannot model is a coverage gap, never a
-/// ward whose cost pays nothing.
+/// CR 702.21a: each printed non-mana ward cost becomes its typed `WardCost`
+/// (pay life, blight, collect evidence — CR 701.59a), never a ward whose cost
+/// pays nothing nor a coverage gap.
 #[test]
-fn unmodeled_ward_cost_is_a_parse_gap_not_a_free_ward() {
+fn non_mana_ward_costs_parse_to_their_typed_cost() {
     let mut scenario = GameScenario::new();
     let axebane = scenario
         .add_creature(P0, "Axebane Ferox", 4, 4)
@@ -1151,25 +1152,15 @@ fn unmodeled_ward_cost_is_a_parse_gap_not_a_free_ward() {
         .contains(&Keyword::Ward(WardCost::Blight(2))));
 
     let obj = &objects[&axebane];
-    let ward_line = "Ward—Collect evidence 4.";
     assert!(
-        !obj.keywords.iter().any(|kw| matches!(kw, Keyword::Ward(_))),
-        "{ward_line}: {:?}",
+        obj.keywords
+            .contains(&Keyword::Ward(WardCost::CollectEvidence(4))),
+        "{:?}",
         obj.keywords
     );
     assert!(
-        obj.abilities.iter().any(|def| matches!(
-            &*def.effect,
-            Effect::Unimplemented { description: Some(d), .. } if d == ward_line
-        )),
-        "{ward_line}: {:?}",
-        obj.abilities
-    );
-    assert!(
-        unimplemented_mechanics(obj)
-            .iter()
-            .any(|i| i == "Effect: unknown"),
-        "{ward_line}: {:?}",
+        unimplemented_mechanics(obj).is_empty(),
+        "{:?}",
         unimplemented_mechanics(obj)
     );
 }

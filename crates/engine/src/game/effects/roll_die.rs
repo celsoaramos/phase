@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
-    AbilityDefinition, DieRollIgnoreRule, DieRollModifier, Effect, EffectError, EffectKind,
-    ResolvedAbility, TargetFilter, TargetRef,
+    AbilityDefinition, DieRollIgnore, DieRollIgnoreRule, DieRollModifier, Effect, EffectError,
+    EffectKind, ResolvedAbility, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, ResolvingTriggerContext, WaitingFor};
@@ -34,6 +34,47 @@ fn move_reads_incoming_set(effect: &Effect) -> bool {
         effect => effect,
     };
     operand.zone_move_tracked_set_id() == Some(TrackedSetId(0))
+        || picks_one_from_incoming_set(operand)
+}
+
+/// CR 706.3b + CR 608.2c + CR 608.2d: a row's single pick from the incoming
+/// set, narrowed by its own filter ("You may put a land card from among those
+/// cards onto the battlefield", Journey to the Lost City), reads that set too.
+/// Only the one-object move qualifies: a filtered mass move over the rows'
+/// population is not a printed row shape.
+fn picks_one_from_incoming_set(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::ChangeZone {
+            target: TargetFilter::TrackedSetFiltered {
+                id: TrackedSetId(0),
+                ..
+            },
+            ..
+        }
+    )
+}
+
+/// CR 608.2c: whether any instruction of a die row reads its parent's target.
+fn row_reads_parent_target(row: &ResolvedAbility) -> bool {
+    std::iter::successors(Some(row), |node| node.sub_ability.as_deref())
+        .any(|node| crate::types::ability::effect_refs_parent_target(&node.effect))
+}
+
+/// CR 608.2c: whether every inherited target is a member of the set the roll
+/// received, i.e. a forwarded producer result rather than a chosen target.
+fn forwarded_members_only(
+    state: &GameState,
+    targets: &[TargetRef],
+    entry_tracked_set: Option<TrackedSetId>,
+) -> bool {
+    let Some(members) = entry_tracked_set.and_then(|id| state.tracked_object_sets.get(&id)) else {
+        return false;
+    };
+    !targets.is_empty()
+        && targets
+            .iter()
+            .all(|target| matches!(target, TargetRef::Object(id) if members.contains(id)))
 }
 
 pub(super) fn table_reads_incoming_set(effect: &Effect) -> bool {
@@ -85,7 +126,22 @@ fn bind_row_input(def: &mut AbilityDefinition, input: Option<TrackedSetId>) {
         // A legacy frame with no captured input must never acquire a later
         // resolution's population while it waits for the player.
         if let Effect::ChangeZone { target, .. } | Effect::ChangeZoneAll { target, .. } = operand {
-            *target = input.map_or(TargetFilter::None, |id| TargetFilter::TrackedSet { id });
+            // A filtered pick keeps its own filter and reads the bound set.
+            *target = match (std::mem::replace(target, TargetFilter::None), input) {
+                (
+                    TargetFilter::TrackedSetFiltered {
+                        filter, caused_by, ..
+                    },
+                    Some(id),
+                ) => TargetFilter::TrackedSetFiltered {
+                    id,
+                    filter,
+                    caused_by,
+                },
+                (_, input) => {
+                    input.map_or(TargetFilter::None, |id| TargetFilter::TrackedSet { id })
+                }
+            };
         }
     }
     if let Effect::RollDie { results, .. } = def.effect.as_mut() {
@@ -201,13 +257,21 @@ pub(crate) fn propose_roll(
     player_id: PlayerId,
     count: u32,
     sides: u8,
+    printed_ignore: Option<DieRollIgnore>,
     events: &mut Vec<GameEvent>,
 ) -> RollProposal {
+    // CR 706.6: an instruction that itself says to ignore rolls ("roll a d20
+    // for each opponent you attacked and ignore all but the highest roll")
+    // seeds the event with that many lowest-roll ignores, so a replacement that
+    // adds a die plus its own ignore (CR 614.1a) composes with the printed one.
+    let ignore_rules = printed_ignore.map_or_else(Vec::new, |ignore| {
+        vec![DieRollIgnoreRule::Lowest; ignore.ignored_count(count) as usize]
+    });
     let proposed = ProposedEvent::RollDice {
         player_id,
         count,
         sides,
-        ignore_rules: Vec::new(),
+        ignore_rules,
         applied: HashSet::new(),
     };
 
@@ -302,13 +366,14 @@ pub(crate) fn resolve_step(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<ResolutionProgress, EffectError> {
-    let (count_expr, sides, results, modifier) = match &ability.effect {
+    let (count_expr, sides, results, modifier, printed_ignore) = match &ability.effect {
         Effect::RollDie {
             count,
             sides,
             results,
             modifier,
-        } => (count, *sides, results, modifier.as_ref()),
+            ignore,
+        } => (count, *sides, results, modifier.as_ref(), *ignore),
         _ => return Err(EffectError::MissingParam("RollDie".to_string())),
     };
 
@@ -329,6 +394,8 @@ pub(crate) fn resolve_step(
     // continuation drain keeps it.
     if count == 0 {
         publish_die_result(state, Some(0));
+        // CR 706.4: no dice, so no results for a "for each … result" reader.
+        state.clear_die_results();
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::RollDie,
             source_id: ability.source_id,
@@ -419,7 +486,14 @@ pub(crate) fn resolve_step(
     // frame is the only thing that carries the results table, the modifier, and
     // the targets to the resume path.
     state.pending_die_roll_instruction = Some(Box::new(instruction));
-    let proposal = propose_roll(state, ability.controller, count, sides, events);
+    let proposal = propose_roll(
+        state,
+        ability.controller,
+        count,
+        sides,
+        printed_ignore,
+        events,
+    );
     if matches!(proposal, RollProposal::Suspended) {
         return Ok(ResolutionProgress::Waiting);
     }
@@ -479,6 +553,7 @@ fn execute_roll(
             // CR 614.6: the roll never happened — no dice, no branches. Clear
             // any stale die result so "equal to the result" reads nothing.
             publish_die_result(state, None);
+            state.clear_die_results();
             events.push(GameEvent::EffectResolved {
                 kind: EffectKind::RollDie,
                 source_id: instruction.source_id,
@@ -848,6 +923,11 @@ pub(crate) fn resume_after_ignore(
 
     let mut total_actual = running_total;
     let mut rolled_any = already_rolled_any;
+    // CR 706.4: a fresh instruction starts a fresh result list; a resume after a
+    // paused branch keeps appending to the list the earlier dice built.
+    if next_index == 0 {
+        state.clear_die_results();
+    }
 
     // CR 614.1c + CR 614.12 + CR 113.6: this is the one seam that knows both which
     // roll this is and that its source has not entered: a card whose parked entry
@@ -916,6 +996,7 @@ pub(crate) fn resume_after_ignore(
             player_id: roller,
             sides,
             result: Some(actual),
+            natural: Some(natural),
             pre_entry_source,
         };
         // CR 603.2 + CR 113.6 + CR 614.1c: an entrant's own as-enters roll is part
@@ -925,10 +1006,22 @@ pub(crate) fn resume_after_ignore(
             as_enters_rolls.push(rolled.clone());
         }
         events.push(rolled);
+        // CR 706.6: only a surviving die was rolled, so only it joins the
+        // player's action history ("you've rolled three or more dice").
+        super::record_player_action_this_turn(
+            state,
+            roller,
+            crate::types::events::PlayerActionKind::RollDie,
+        );
 
         let actual_amount = i32::from(actual);
         total_actual = total_actual.saturating_add(actual_amount);
         rolled_any = true;
+        // CR 706.4 + CR 706.6: only a surviving roll joins the result list.
+        state.record_die_result(actual_amount);
+        // CR 706.2 + CR 608.2c: the per-roller record of the whole resolution
+        // ("each player rolls … the highest result") spans player iterations.
+        state.record_die_roll_this_way(roller, actual_amount);
 
         // CR 706.2 + CR 706.3a: The stored value is this die's actual result
         // while its results-table branch resolves.
@@ -951,6 +1044,18 @@ pub(crate) fn resume_after_ignore(
                 targets.clone(),
                 chain_root_targets.clone(),
             );
+            // CR 706.3b + CR 608.2c: the members a producer forwarded into the
+            // roll are the entering set, which a row reads through its tracked
+            // set ("You may put a land card from among those cards onto the
+            // battlefield", "then sacrifice it" — Journey to the Lost City). A row
+            // that names no parent target must not take them as its objects:
+            // the single pick would move every exiled card, and a sacrifice of
+            // the source would sacrifice them instead.
+            if !row_reads_parent_target(&sub)
+                && forwarded_members_only(state, &sub.targets, entry_tracked_set)
+            {
+                sub.targets.clear();
+            }
             // CR 706.3b + CR 400.7: the row is part of the ability that rolled, so
             // it acts for the object that ability captured.
             inherit_result_branch_source_identity(state, &mut sub);
@@ -1119,6 +1224,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             source,
@@ -1282,7 +1388,7 @@ mod tests {
         let mut state = pre_entry_roll_board(false);
         let before = state.clone();
         let mut events = Vec::new();
-        let proposal = propose_roll(&mut state, P0, 1, 6, &mut events);
+        let proposal = propose_roll(&mut state, P0, 1, 6, None, &mut events);
         assert!(
             matches!(
                 proposal,
@@ -1297,7 +1403,7 @@ mod tests {
         // is not among them.
         let mut state = pre_entry_roll_board(true);
         let before = state.clone();
-        let proposal = propose_roll(&mut state, P0, 1, 6, &mut events);
+        let proposal = propose_roll(&mut state, P0, 1, 6, None, &mut events);
         assert!(matches!(proposal, RollProposal::Suspended));
         let WaitingFor::ReplacementChoice { candidates, .. } = &state.waiting_for else {
             panic!("expected the ordering prompt, got {:?}", state.waiting_for);
@@ -1330,6 +1436,7 @@ mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result: Some(3),
+            natural: Some(3),
             pre_entry_source,
         };
         let stamped = roll(Some(ObjectId(7)));
@@ -1368,6 +1475,7 @@ mod tests {
                 sides: 20,
                 results: vec![branch],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1415,6 +1523,7 @@ mod tests {
                 sides: 20,
                 results: vec![branch],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1438,6 +1547,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1496,6 +1606,7 @@ mod tests {
                         },
                     },
                 }),
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1542,6 +1653,7 @@ mod tests {
                         },
                     },
                 }),
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1573,6 +1685,7 @@ mod tests {
                     sides: 20,
                     results: vec![],
                     modifier: None,
+                    ignore: None,
                 },
                 vec![],
                 ObjectId(1),
@@ -1614,6 +1727,7 @@ mod tests {
                     sides,
                     results: vec![],
                     modifier: None,
+                    ignore: None,
                 },
                 vec![],
                 ObjectId(1),
@@ -1651,6 +1765,7 @@ mod tests {
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1747,6 +1862,7 @@ mod tests {
                         },
                     },
                 }),
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1822,6 +1938,7 @@ mod tests {
                         },
                     },
                 }),
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1859,6 +1976,7 @@ mod tests {
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1928,6 +2046,7 @@ mod tests {
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1996,6 +2115,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2064,6 +2184,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2113,6 +2234,7 @@ mod tests {
                 sides: 20,
                 results: vec![branch],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2144,6 +2266,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2279,6 +2402,7 @@ mod tests {
                 sides: 6,
                 results: vec![branch],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2315,6 +2439,7 @@ mod tests {
                 sides: 20,
                 results: vec![row],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             source,
@@ -2572,6 +2697,7 @@ mod preroll_tests {
                     max: sides,
                     effect: Box::new(branch),
                 }],
+                ignore: None,
             },
             vec![],
             source,
@@ -2828,6 +2954,7 @@ mod preroll_tests {
                 sides: 3,
                 modifier: None,
                 results: instruction.results_table,
+                ignore: None,
             },
             vec![],
             source,

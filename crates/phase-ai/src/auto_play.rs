@@ -1389,6 +1389,7 @@ mod tests {
                 "DeclareAttackers",
                 WaitingFor::DeclareAttackers {
                     player: ally,
+                    declaring_for: None,
                     valid_attacker_ids: Vec::new(),
                     valid_attack_targets: Vec::new(),
                     valid_attack_targets_by_attacker: None,
@@ -1501,6 +1502,7 @@ mod tests {
         state.priority_passes.clear();
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: p0,
+            declaring_for: None,
             valid_attacker_ids: Vec::new(),
             valid_attack_targets: Vec::new(),
             valid_attack_targets_by_attacker: None,

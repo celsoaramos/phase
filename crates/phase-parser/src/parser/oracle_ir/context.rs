@@ -98,12 +98,18 @@ impl HeadWindowProbe {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelativeOpponent {
     TriggeringPlayer,
+    /// CR 608.2c + CR 115.1: inside "for each opponent, <instruction> up to one
+    /// target <object> that opponent controls", the opponent of the current
+    /// iteration — the player seat the per-player target fan-out pairs with
+    /// each target.
+    FanoutOpponent,
 }
 
 impl RelativeOpponent {
-    fn controller(self) -> ControllerRef {
+    pub(crate) fn controller(self) -> ControllerRef {
         match self {
             Self::TriggeringPlayer => ControllerRef::TriggeringPlayer,
+            Self::FanoutOpponent => ControllerRef::TargetPlayer,
         }
     }
 }
@@ -126,6 +132,10 @@ pub(crate) struct PlayerAntecedents {
     pub third_person: Option<ControllerRef>,
     /// Event referent specific to the “that opponent” spelling.
     pub relative_opponent: Option<RelativeOpponent>,
+    /// CR 608.2c + CR 115.1: the group of players the chain declared as several
+    /// targets ("Choose any number of target players"), the antecedent of the
+    /// plural "those players" / "those opponents".
+    pub declared_players: Option<ChosenGroupId>,
     /// The referent of "its controller" / "their controller".
     pub object_controller: Option<ControllerRef>,
     /// CR 608.2k + CR 608.2c: the object a possessive-pronoun characteristic
@@ -175,6 +185,19 @@ impl PlayerAntecedents {
     pub(crate) fn basic_land_type_count() -> Self {
         PlayerAntecedents {
             third_person: Some(ControllerRef::TargetPlayer),
+            ..Default::default()
+        }
+    }
+
+    /// CR 603.2b + CR 603.4 + CR 102.1: inside a phase trigger's intervening-if
+    /// ("At the beginning of each player's upkeep, if there are four or more
+    /// basic land types among lands that player controls" — Mask of
+    /// Intolerance), "that player" is the player whose phase fired the trigger:
+    /// the `ScopedPlayer` bound to the active player at trigger time, the same
+    /// binding `parse_that_player_has_conditions` gives "that player has".
+    pub(crate) fn phase_trigger_condition() -> Self {
+        PlayerAntecedents {
+            declared_that_player: Some(ControllerRef::ScopedPlayer),
             ..Default::default()
         }
     }
@@ -507,7 +530,7 @@ pub enum BareCardAggregateBinding {
 /// CR 608.2c + CR 608.2k: what a bare "that spell" anaphor names in the body
 /// being parsed, for a body NOT itself flagged `in_trigger`. Read only through
 /// [`ParseContext::effective_spell_anaphor_binding`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub enum SpellAnaphorBinding {
     /// CR 608.2c: a resolving spell/ability instruction — the spell its earlier
     /// text announced (lowers to `TargetFilter::ParentTarget`).
@@ -615,6 +638,11 @@ pub enum TrackedSetProducer {
     /// by "those cards" / "the cards revealed this way", never by a bare
     /// pronoun.
     Revealed,
+    /// An instruction that put permanents into graveyards (sacrifice CR
+    /// 701.21a, destroy CR 701.8a): its cards are named only by "put into a
+    /// graveyard this way", never by a bare pronoun. Seeds only a die-result
+    /// table read after the roll that follows it (CR 706.3b).
+    PutIntoGraveyard,
 }
 
 impl ParseContext {
@@ -739,8 +767,7 @@ pub struct ParseContext {
     /// rejects the "that creature" anaphor inside a trigger body: there "that
     /// creature" is an event-context anaphor resolved by the trigger machinery,
     /// not a target-source capture (Impulsive Maneuvers keeps its fall-through).
-    /// A declared "target creature" subject inside a trigger body fails closed
-    /// to `Unimplemented` (Ria Ivor's shield is not yet supported).
+    /// A declared "target creature" subject is admitted in either body.
     pub in_trigger: bool,
     /// What a bare "that spell" anaphor in this effect body names when the body
     /// is not itself an `in_trigger` body (CR 608.2c + CR 608.2k).
@@ -765,6 +792,14 @@ pub struct ParseContext {
     /// under-expresses the referent axis): a chain-set cause or the ability's
     /// own targets (CR 608.2c + CR 115.1).
     pub bare_card_aggregate_source: Option<BareCardAggregateBinding>,
+    /// Fork (MagicFinder) — CR 603.2c + CR 608.2c: the trigger-level fallback
+    /// for `bare_card_aggregate_source`. Set only for the body of a BATCHED
+    /// card-move trigger ("whenever one or more cards are put into your
+    /// graveyard from your library, … among those cards"), where "those cards"
+    /// names the triggering batch. A chunk uses it only when no earlier clause
+    /// of its chain publishes a bare-card set or a barrier (see
+    /// `BareCardAggregatePublisher`); copied field-by-field to every chunk.
+    pub trigger_batch_card_aggregate: Option<BareCardAggregateBinding>,
     /// CR 608.2c: the type of the chain-published chosen set that a
     /// demonstrative population ("the total power of those creatures") in this
     /// body restates. Set only by a pass that has proven the antecedent — the
@@ -910,6 +945,21 @@ pub struct ParseContext {
     /// "choose one of them at random. You may cast IT" — "it" is the chosen card,
     /// not the pool).
     pub plural_object_pronoun_ref: Option<TargetFilter>,
+    /// CR 603.4 + CR 608.2c: the objects a trigger's intervening-if says exist
+    /// ("if that player controls one or more lands with contested counters on
+    /// them") — the antecedent of a later plural demonstrative naming the same
+    /// noun ("one of those lands"). The filter reads the effect's players: the
+    /// condition's event player is `TriggeringPlayer` here. `None` outside a
+    /// trigger body and when the condition asserts no such population.
+    pub intervening_population: Option<TargetFilter>,
+    /// CR 608.2c (rules of English) + CR 113.7: the referent of a bare SINGULAR
+    /// object pronoun whose chain offers no singular antecedent — the nearest
+    /// earlier instruction moved or destroyed a plural, untargeted population
+    /// ("Put all permanent cards exiled with this enchantment onto the
+    /// battlefield, then sacrifice it" — Journey to the Lost City), so "it" can
+    /// only name the ability's source. `None` everywhere else; consulted only
+    /// after every other antecedent rung declined.
+    pub unanchored_singular_pronoun_ref: Option<TargetFilter>,
     /// CR 608.2k: Antecedent for a singular DEMONSTRATIVE ("that creature" /
     /// "that permanent" / "that card" / "that token") in the current trigger
     /// body. Deliberately separate from — and narrower than —
@@ -937,6 +987,12 @@ pub struct ParseContext {
     pub relative_player_scope: Option<ControllerRef>,
     /// Trigger-established scope for “that opponent” controller phrases.
     pub relative_opponent_scope: Option<RelativeOpponent>,
+    /// CR 603.2 + CR 608.2c: the player the trigger EVENT names as its actor
+    /// ("Whenever a player casts …" names the caster). Unlike
+    /// `relative_player_scope` it does not rebind "that player"/"they"
+    /// anaphors; it only anchors "another target player" (The Lord of Pain), so
+    /// that exclusion reads the event player at resolution.
+    pub trigger_event_player: Option<ControllerRef>,
     /// CR 608.2c + CR 109.4: Transient per-chunk `player_scope` lifted from a
     /// subject the clause cannot carry. Two writers:
     /// - `lower_subject_predicate_ast`, for a subject-predicate whose EFFECT
@@ -1285,6 +1341,18 @@ pub struct ParseContext {
     /// `chain_prior_targeted_player(builder.clauses())`; `false` on every
     /// standalone parse and on the first chunk of every chain.
     pub chain_prior_targeted_player: bool,
+    /// CR 115.1 + CR 608.2c: the targeted player an earlier same-chain mass
+    /// clause names through its filter's controller ("all creatures target
+    /// opponent controls" → `TargetOpponent`). A later coordinated "that
+    /// opponent" subject names that announced target. Seeded per chunk via
+    /// `chain_prior_controller_target(builder.clauses())`; `None` on every
+    /// standalone parse.
+    pub chain_prior_controller_target: Option<ControllerRef>,
+    /// CR 608.2c + CR 400.7: the nearest earlier clause of this chain
+    /// publishes the set of objects it affected (`GainControlAll`, a mass
+    /// move, …), so a plural attachment anaphor ("then attach them to another
+    /// creature", Fumble) names that set. `false` on every standalone parse.
+    pub prior_clause_publishes_tracked_set: bool,
     /// CR 601.2c + CR 608.2c: the object-target FILTER declared by the nearest
     /// EARLIER clause of this same effect chain — the antecedent a later
     /// clause's demonstrative anaphor ("that token", "that artifact") can name.
@@ -1326,11 +1394,21 @@ pub struct ParseContext {
     pub prior_player_declaration: bool,
     /// The sentence's where-X definition, when it reads an anaphoric player population.
     pub where_x_player_population: Option<String>,
+    /// CR 608.2c + CR 115.1: the player group the chain's nearest earlier clause
+    /// declared as several player targets ("Choose any number of target players"),
+    /// which "those players" names. Seeded per chunk from the chain; `None` on
+    /// every standalone parse.
+    pub chain_plural_player_group: Option<ChosenGroupId>,
     /// CR 608.2c + CR 115.1a: the controller scope "that player controls" and "they
     /// control" take after a player the chain already declared. Seeded per chunk from
     /// the chain; `None` on every standalone parse, which keeps `relative_player_scope`
     /// (then `You`) as the reading.
     pub declared_player_scope: Option<ControllerRef>,
+    /// CR 110.2a: the player a subject-led predicate instructs to put objects onto
+    /// the battlefield ("that player puts this card … onto the battlefield under
+    /// their control"), the nearest antecedent of the control clause's "their".
+    /// Set only while that predicate is lowered; `None` everywhere else.
+    pub entry_instructing_subject: Option<ControllerRef>,
     /// The group a damage clause minted for the player it announces itself, so its own
     /// continuations ("... and 1 damage to each creature that player controls") can name it.
     /// The chunk loop takes it onto the clause.
@@ -1343,6 +1421,13 @@ pub struct ParseContext {
     /// function of the pushed clauses, restored after. Empty on every standalone
     /// parse. Never serialized.
     pub chain_declared_slots: DeclaredSlotRegistry,
+    /// CR 601.2c + CR 608.2c: the declared slots of the card's EARLIER spell
+    /// instructions, set by the pipeline immediately before a later spell
+    /// line's chain parse and taken by that chain on entry (so a nested chain
+    /// sees `None`). The chain numbers its own slots after these, as the cast
+    /// pipeline appends the later instruction below the earlier ones. Never
+    /// serialized.
+    pub spell_line_slot_seed: Option<DeclaredSlotRegistry>,
     /// CR 700.2: whether the text being parsed is one mode of a modal spell or
     /// ability. Declared-slot numbering is mode-local at runtime
     /// (`targeting::parent_slot_base`), so declared-slot referents are not
@@ -1425,6 +1510,11 @@ pub struct ParseContext {
     /// scan, but for the hand-reveal producer shape. `None` when no such
     /// producer exists in this chain, or during standalone clause parsing.
     pub chain_prior_hand_reveal_target: Option<TargetFilter>,
+    /// CR 701.20a + CR 608.2c: the count of that hand reveal when it showed
+    /// only some cards ("chooses X cards from their hand. Look at those
+    /// cards."), so "from among them" names the shown cards rather than the
+    /// whole hand. `None` for a whole-hand reveal or no reveal.
+    pub chain_prior_hand_reveal_count: Option<crate::types::ability::QuantityExpr>,
     /// CR 608.2c: The object POPULATION established by a mass ("each …") effect in
     /// an earlier clause of this same chain — Ardbert, Warrior of Darkness:
     /// "put a +1/+1 counter on each legendary creature you control. They gain
@@ -1479,6 +1569,12 @@ pub struct ParseContext {
     /// ones it found, and "the other cards exiled this way" are the rest
     /// (Invasion of Alara). `None` when the chain has no such loop.
     pub chain_prior_exile_until_match: Option<TargetFilter>,
+    /// CR 608.2c: the same stop filter, only when that loop is the clause
+    /// IMMEDIATELY before this one ("exiles cards … until they exile a nonland
+    /// card, then puts the rest on the bottom …" — Guff Rewrites History). No
+    /// instruction has moved the found card yet, so "the rest" is the loop's
+    /// batch minus its match. `None` when another clause intervenes.
+    pub chain_adjacent_exile_until_match: Option<TargetFilter>,
     /// CR 608.2c: the candidate source for cards the `NextMatches` loop found.
     /// `Some(ParentTargets)` only when every
     /// clause after the loop is the one-cast window over its batch (Invasion
@@ -1533,6 +1629,11 @@ pub struct ParseContext {
     /// [`TriggerConditionObjects`].
     pub trigger_condition_objects: TriggerConditionObjects,
 
+    /// CR 509.1g: whose block partners "those creatures" names in the body of a
+    /// "blocks or becomes blocked by one or more creatures" trigger (Godsend).
+    /// Set and reset together with [`Self::trigger_condition_objects`].
+    pub trigger_block_subject: Option<crate::types::ability::CombatRelationSubject>,
+
     /// The singular noun named by a proven battlefield-departure trigger.
     pub departure_subject_noun: Option<DepartureSubjectNoun>,
     /// Whether earlier instructions in this trigger body declared an object target.
@@ -1586,6 +1687,7 @@ impl ParseContext {
                 .clone()
                 .filter(|_| self.prior_player_declaration),
             third_person: self.relative_player_scope.clone(),
+            declared_players: self.chain_plural_player_group,
             relative_opponent: self.relative_opponent_scope,
             // CR 508.1 + CR 608.2c: "its controller" is the controller of the
             // anaphoric object ("it"). In a trigger subject context the anaphor
@@ -1650,6 +1752,7 @@ impl ParseContext {
             relative_opponent_scope: self.relative_opponent_scope,
             declared_player_scope: self.declared_player_scope.clone(),
             prior_player_declaration: self.prior_player_declaration,
+            chain_plural_player_group: self.chain_plural_player_group,
             trigger_condition_scope: self.trigger_condition_scope,
             departure_subject_noun: self.departure_subject_noun(),
             demonstrative_object_ref: self.event_mana_value_pin().map(|pin| Box::new(pin.clone())),
@@ -1708,6 +1811,9 @@ impl ParseContext {
     pub fn clone_for_independent_body(&self) -> Self {
         Self {
             trigger_zone_change: TriggerZoneChangeProvenance::none(),
+            // CR 603.2: an independent body's event is not the enclosing
+            // condition's, so it does not inherit that event's actor.
+            trigger_event_player: None,
             // CR 614.1a: an independent body is a NEW event, never the body of
             // the enclosing "instead" override, so it inherits no parent
             // recipient to fall back on.
@@ -1716,6 +1822,7 @@ impl ParseContext {
             // enclosing condition, so that condition's object classification
             // does not describe it.
             trigger_condition_objects: TriggerConditionObjects::Unestablished,
+            trigger_block_subject: None,
             relative_opponent_scope: None,
             departure_subject_noun: None,
             demonstrative_object_ref: self
@@ -1742,6 +1849,7 @@ impl ParseContext {
     /// the chunk's own context, whose other state that chunk keeps.
     pub fn enter_delayed_trigger_body(&mut self) {
         self.trigger_condition_objects = TriggerConditionObjects::Unestablished;
+        self.trigger_block_subject = None;
         self.relative_opponent_scope = None;
         self.departure_subject_noun = None;
         if matches!(

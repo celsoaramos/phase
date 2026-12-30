@@ -284,6 +284,8 @@
     "pendingCheaper": "下一个咒语减少{{amount}}来施放",
     "pendingFlash": "下一个咒语可以像具有闪现一样来施放",
     "pendingFree": "下一个咒语无需支付其法术力费用",
+    "pendingAlternativeCost": "下一个咒语可以通过支付替代费用来施放",
+    "pendingEntersWithCounter": "下一个咒语进场时额外带有一个{{counter}}指示物",
     "pendingHasKeyword": "下一个咒语具有{{keyword}}",
     "pendingSpell": "下一个咒语",
     "poisonAriaLabel_one": "{{count}}个中毒指示物",
@@ -582,6 +584,13 @@
       "subtitle": "选择来源",
       "title": "伤害来源"
     },
+    "shieldSplit": {
+      "title": "分配防护",
+      "subtitle": "{{shield}}（剩余{{remaining}}）中有多少用于防止{{source}}造成的伤害？其余分配给其他来源。",
+      "inputAria": "要防止的伤害",
+      "confirm": "确认",
+      "prevent": "防止{{source}}的{{value}}点伤害"
+    },
     "dig": {
       "badgeBottom": "牌库底",
       "badgeTop": "牌库顶{{order}}",
@@ -637,6 +646,8 @@
     "eachPlayerCopyChosen": {
       "singleTitle": "选择一个要复制的生物",
       "singlePrompt": "复制你选择的生物。",
+      "gainControlTitle": "选择一个你将获得其操控权的生物",
+      "gainControlPrompt": "你获得你所选生物的操控权。",
       "confirm": "确认",
       "copied": "已复制",
       "prompt": "你最先选择的生物会被复制；若你还选择了第二个，则将等同于其力量的+1/+1指示物放置在复制品上。",
@@ -844,6 +855,11 @@
       "label": "移除",
       "subtitle": "选择一个要移除其指示物的永久物",
       "title": "移除指示物"
+    },
+    "effectOnChosen": {
+      "title": "支付费用",
+      "subtitle": "为费用选择（{{current}}/{{total}}）",
+      "label": "选择"
     },
     "reorderHint": "拖动以重新排序 · 最上面的牌最先被抓取",
     "moveCardEarlier": "将{{card}}前移",
@@ -1159,13 +1175,19 @@
   },
   "coinFlip": {
     "buttons": {
-      "keep": "保留这个"
+      "keep": "保留这个",
+      "flipAgain": "再抛一次",
+      "stop": "停止"
     },
     "keep": {
       "heads": "正面",
       "subtitle": "抛两枚硬币并忽略其中一枚 —— 选择要保留哪个结果。",
       "tails": "反面",
       "title": "Krark's Thumb"
+    },
+    "continue": {
+      "title": "继续抛吗？",
+      "subtitle": "目前已赢得的次数：{{count}}。再抛一次，还是停下并保留结果？"
     }
   },
   "combat": {
@@ -1313,7 +1335,8 @@
   "counterRemoval": {
     "removeLabel": "移除",
     "subtitle": "{{source}}有{{count}}个可用。剩余：{{remaining}}",
-    "title": "移除{{counter}}指示物"
+    "title": "移除{{counter}}指示物",
+    "minimum": "至少移除{{min}}个。"
   },
   "counterTooltip": {
     "descriptions": {
@@ -1650,6 +1673,7 @@
       "cannotCastSpellFromZone": "不能用于从{{zone}}施放咒语。",
       "cannotCastSpellsOutsideType": "不能用于施放类别不属于{{spellType}}的咒语。",
       "convokePayment": "仅可用于本次召集支付。",
+      "notForGenericMana": "不能用来支付通用法术力费用。",
       "hasXInCostCriterion": "费用中包含 X",
       "impossible": "此法术力无法被使用。",
       "manaValueCriterion": "总法术力费用{{comparator}} {{value}}",
@@ -2094,6 +2118,7 @@
   "manaPool": {
     "cannotCastSpellFromZone": "不能用于从指定区域施放咒语",
     "convokePayment": "召集支付",
+    "notForGenericMana": "不能支付通用法术力费用",
     "grantCantBeCountered": "用于施放此咒语以使其不可被反击",
     "grantsProperty": "赋予该咒语一项属性",
     "impossible": "此法术力无法支付",
@@ -2264,6 +2289,7 @@
         "extraTurn": "一个额外回合",
         "food": "一个食品",
         "tappedFish": "一条已横置的鱼",
+        "octopus": "一只章鱼",
         "treasure": "一个珍宝"
       },
       "pay": "承诺{{gift}}",
@@ -2491,6 +2517,7 @@
         "twoColors": "两种颜色"
       },
       "playerValue": "牌手{{id}}",
+      "playerLabelValue": "牌手{{id}}：{{label}}",
       "title": "已选择",
       "twoColorsValue": "{{first}}、{{second}}",
       "unknown": "未知"
@@ -2647,6 +2674,13 @@
     "subtitle_one": "你可以展示牌库顶的{{count}}张牌。同名的牌可以免费施放；其余的置于牌库底。",
     "subtitle_other": "你可以展示牌库顶的{{count}}张牌。同名的牌可以免费施放；其余的置于牌库底。",
     "title": "展示你牌库顶的牌？"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
+    "decline": "Don't reveal"
   },
   "roomDoor": {
     "confirm": "确认",
@@ -2913,6 +2947,7 @@
     "subjectName": "牌手 {{number}}",
     "subtitleLabel": "为{{name}}选择一个标签",
     "subtitleVote": "投出你的一票",
+    "skipVote": "放弃投票",
     "subtitleVoteRemaining": "投票（剩余{{count}}票）",
     "titleLabel": "标注牌手",
     "titleVote": "投票"

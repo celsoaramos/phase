@@ -433,6 +433,10 @@ pub enum SpecialAction {
     Foretell,
     /// CR 116.2f: Pay the printed Suspend cost to exile the card from hand.
     Suspend,
+    /// CR 116.2d: Pay a static ability's printed cost to ignore its effect until
+    /// end of turn (Leonin Arbiter). Neither a cast nor an activation, so mana
+    /// restricted to spells or to activated abilities is rejected here.
+    IgnoreStaticEffect,
 }
 
 /// CR 106.6: Non-spell payment eligibility for mana whose spell spending is
@@ -713,6 +717,12 @@ pub enum ManaRestriction {
     /// Parameterized over the action class so one variant covers every
     /// restrictable special action (door unlock today; extensible).
     OnlyForSpecialAction(SpecialAction),
+    /// CR 106.6 + CR 107.4b: "This mana can't be spent to pay generic mana
+    /// costs" (Jegantha, the Wellspring). Unlike the other restrictions this
+    /// one doesn't depend on what is being paid for: the mana pays only
+    /// colored, colorless and other non-generic symbols of any cost, never a
+    /// generic symbol (numerical, {X}, or the generic half of a hybrid symbol).
+    NotForGenericMana,
     /// A source-dependent template could not resolve a required choice. This
     /// remains attached to the produced mana rather than being dropped so the
     /// resulting unit is unspendable instead of accidentally unrestricted.
@@ -840,12 +850,25 @@ impl ManaRestriction {
                 qualities
                     .iter()
                     .any(|quality| quality.eq_ignore_ascii_case(alternative))
-                    || alternative.split_whitespace().all(|part| {
-                        qualities
-                            .iter()
-                            .any(|quality| quality.eq_ignore_ascii_case(part))
-                    })
+                    || alternative
+                        .split_whitespace()
+                        .all(|part| Self::has_quality_word(part, &qualities))
             })
+    }
+
+    /// One word of a restricted-spend phrase. CR 106.6: a negated word ("noncreature",
+    /// The Emperor of Palamecia) names every object WITHOUT that quality.
+    fn has_quality_word(word: &str, qualities: &[&String]) -> bool {
+        let has = |word: &str| {
+            qualities
+                .iter()
+                .any(|quality| quality.eq_ignore_ascii_case(word))
+        };
+        has(word)
+            || word
+                .strip_prefix("non")
+                .map(|rest| rest.trim_start_matches('-'))
+                .is_some_and(|rest| !rest.is_empty() && !has(rest))
     }
 
     /// Returns `true` if this restriction permits spending mana on the given spell.
@@ -976,6 +999,8 @@ impl ManaRestriction {
             ManaRestriction::OnlyForSpecialAction(_) => false,
             ManaRestriction::Impossible => false,
             ManaRestriction::ConvokePayment => true,
+            // CR 107.4b: restricts which symbols the mana pays, not the spell.
+            ManaRestriction::NotForGenericMana => true,
         }
     }
 
@@ -1025,6 +1050,8 @@ impl ManaRestriction {
             },
             // Activation-only mana always allows ability activation.
             ManaRestriction::OnlyForActivation => true,
+            // CR 107.4b: restricts which symbols the mana pays, not the payment.
+            ManaRestriction::NotForGenericMana => true,
             // CR 106.6: Tag-scoped mana — payable only for an activation whose
             // ability carries the matching keyword tag (Quinjet → power-up).
             ManaRestriction::OnlyForTaggedActivation(required_tag) => {
@@ -1078,7 +1105,9 @@ impl ManaRestriction {
     pub fn allows_special_action(&self, action: SpecialAction) -> bool {
         match self {
             ManaRestriction::OnlyForSpecialAction(allowed) => *allowed == action,
-            ManaRestriction::CannotCastSpellFromZone(_) => true,
+            ManaRestriction::CannotCastSpellFromZone(_) | ManaRestriction::NotForGenericMana => {
+                true
+            }
             ManaRestriction::OnlyForTypeSpellsOrAbilities { ability, .. } => match ability {
                 AbilityActivationScope::AnyNonSpellPayment => true,
                 AbilityActivationScope::OfSpellType | AbilityActivationScope::Any => false,
@@ -1159,9 +1188,17 @@ pub enum ManaSpellGrant {
     ///
     /// Genuine CR 106.6 spend restrictions are unaffected — they live on the
     /// separate [`ManaUnit::restrictions`] field. `TargetFilter::Any` = any spell.
+    ///
+    /// `activation` is the second trigger event of "When you spend this mana to
+    /// cast a spell or activate an ability" (Sunken Palace): CR 602.2b + CR 603.3,
+    /// spending the mana on an activated ability's cost fires the trigger too
+    /// when the activated ability, once on the stack, matches the filter. `None`
+    /// = only casting a spell fires it.
     TriggerOnSpend {
         filter: TargetFilter,
         ability: Box<crate::types::ability::AbilityDefinition>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activation: Option<TargetFilter>,
     },
 }
 
@@ -1190,6 +1227,8 @@ enum ManaSpellGrantRepr {
     TriggerOnSpend {
         filter: TargetFilter,
         ability: Box<crate::types::ability::AbilityDefinition>,
+        #[serde(default)]
+        activation: Option<TargetFilter>,
     },
 }
 
@@ -1250,6 +1289,7 @@ impl TryFrom<LegacyManaSpellGrantRepr> for ManaSpellGrant {
                 filter: restriction
                     .map_or(Ok(TargetFilter::Any), |value| value.try_into_event_filter())?,
                 ability,
+                activation: None,
             }),
         }
     }
@@ -1277,9 +1317,15 @@ impl From<ManaSpellGrantRepr> for ManaSpellGrant {
                 restriction,
                 duration,
             },
-            ManaSpellGrantRepr::TriggerOnSpend { filter, ability } => {
-                Self::TriggerOnSpend { filter, ability }
-            }
+            ManaSpellGrantRepr::TriggerOnSpend {
+                filter,
+                ability,
+                activation,
+            } => Self::TriggerOnSpend {
+                filter,
+                ability,
+                activation,
+            },
         }
     }
 }
@@ -1452,6 +1498,13 @@ pub struct ManaShape {
 }
 
 impl ManaShape {
+    /// CR 107.4b + CR 106.6: Whether this mana is barred from paying generic
+    /// symbols ("This mana can't be spent to pay generic mana costs").
+    pub fn cannot_pay_generic(&self) -> bool {
+        self.restrictions
+            .contains(&ManaRestriction::NotForGenericMana)
+    }
+
     pub fn with_pip(self, pip_id: ManaPipId) -> ManaUnit {
         let ManaShape {
             color,
@@ -2026,6 +2079,18 @@ impl ManaCost {
         }
     }
 
+    /// Whether this is a pre-resolution placeholder read off the card it is
+    /// attached to (`SelfManaCost`, `SelfManaValue`, `SelfManaCostReduced`),
+    /// which `resolve_keyword_mana_cost` concretizes into a `Cost`.
+    pub fn is_self_referential(&self) -> bool {
+        match self {
+            ManaCost::SelfManaCost
+            | ManaCost::SelfManaValue
+            | ManaCost::SelfManaCostReduced { .. } => true,
+            ManaCost::NoCost | ManaCost::Cost { .. } => false,
+        }
+    }
+
     /// CR 118.9a: Whether this mana cost represents casting without paying mana
     /// (`NoCost`, or a zero `{0}` cost from `ExileWithAltCost` grants).
     pub fn is_without_paying_mana(&self) -> bool {
@@ -2517,6 +2582,7 @@ mod tests {
                 ManaSpellGrant::TriggerOnSpend {
                     filter,
                     ability: Box::new(ability.clone()),
+                    activation: None,
                 }
             );
         }
@@ -2533,6 +2599,7 @@ mod tests {
             ManaSpellGrant::TriggerOnSpend {
                 filter: TargetFilter::Any,
                 ability: Box::new(ability.clone()),
+                activation: None,
             }
         );
 

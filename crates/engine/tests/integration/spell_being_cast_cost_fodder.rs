@@ -57,6 +57,7 @@ fn exile_from_hand_mana() -> AbilityDefinition {
                 .controller(ControllerRef::You)
                 .properties(vec![FilterProp::InZone { zone: Zone::Hand }]),
         )),
+        constraint: None,
     })
 }
 
@@ -349,6 +350,7 @@ fn exile_from_graveyard_mana() -> AbilityDefinition {
                     zone: Zone::Graveyard,
                 }]),
         )),
+        constraint: None,
     })
 }
 

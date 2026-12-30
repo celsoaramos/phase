@@ -34,6 +34,14 @@ pub fn resolve(
         TargetRef::Object(id) => Some(*id),
         _ => None,
     }) else {
+        // CR 709.5f + CR 608.2d: "unlock a locked door of a Room you control"
+        // (Ghostly Dancers) names no target — the Room is chosen as the effect
+        // resolves, among the controller's Rooms with a door it can unlock. A
+        // targeted form with no target chosen ("up to one target Room") carries
+        // a `multi_target` spec and stays the legal no-op above.
+        if ability.multi_target.is_none() && op == DoorLockOp::Unlock {
+            return resolve_untargeted_unlock(state, ability, op, events);
+        }
         return Ok(());
     };
 
@@ -65,6 +73,113 @@ pub fn resolve(
     };
     emit_resolved(events, ability.source_id);
     Ok(())
+}
+
+/// CR 709.5f + CR 608.2d: the untargeted "unlock a locked door of a Room you
+/// control". One Room with a lockable door goes straight to the door step; two
+/// or more ask the controller which Room (`EffectZoneChoice`, answered in
+/// `apply_to_chosen_room`).
+fn resolve_untargeted_unlock(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    op: DoorLockOp,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let rooms: Vec<ObjectId> = state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            state
+                .objects
+                .get(id)
+                .is_some_and(|o| o.controller == ability.controller)
+        })
+        .filter(|id| !room::eligible_doors(state, *id, op).is_empty())
+        .collect();
+    match rooms.as_slice() {
+        [] => {
+            emit_resolved(events, ability.source_id);
+            Ok(())
+        }
+        [room_id] => {
+            apply_to_chosen_room(
+                state,
+                *room_id,
+                ability.controller,
+                ability.source_id,
+                events,
+            );
+            Ok(())
+        }
+        _ => {
+            state.waiting_for = WaitingFor::EffectZoneChoice {
+                performed_by: None,
+                player: ability.controller,
+                cards: rooms,
+                count: 1,
+                min_count: 1,
+                up_to: false,
+                source_id: ability.source_id,
+                effect_kind: EffectKind::SetRoomDoorLock,
+                zone: crate::types::zones::Zone::Battlefield,
+                destination: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+                enter_transformed: false,
+                enters_under_player: None,
+                enters_attacking: false,
+                owner_library: false,
+                track_exiled_by_source: false,
+                face_down_in_exile: crate::types::ability::ExileConcealment::Public,
+                face_down_profile: None,
+                with_entry_effect: None,
+                enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
+                count_param: 0,
+                library_position: None,
+                library_shuffle: crate::types::ability::LibraryShuffleMode::PerObject,
+                mass_library_order: None,
+                is_cost_payment: false,
+                enters_modified_if: None,
+                duration: None,
+                privacy_zones: None,
+            };
+            Ok(())
+        }
+    }
+}
+
+/// CR 709.5f: unlock a door of the Room chosen at resolution. One lockable door
+/// is unlocked directly; two ask which door (`ChooseRoomDoor`). Returns `true`
+/// when the door prompt was opened.
+pub(crate) fn apply_to_chosen_room(
+    state: &mut GameState,
+    room_id: ObjectId,
+    player: PlayerId,
+    source_id: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    let eligible = room::eligible_doors(state, room_id, DoorLockOp::Unlock);
+    match eligible.as_slice() {
+        [] => {
+            emit_resolved(events, source_id);
+            false
+        }
+        [(chosen_op, door)] => {
+            apply_door_op(state, room_id, player, *chosen_op, *door, events);
+            emit_resolved(events, source_id);
+            false
+        }
+        _ => {
+            state.waiting_for = WaitingFor::ChooseRoomDoor {
+                player,
+                object_id: room_id,
+                options: eligible,
+            };
+            emit_resolved(events, source_id);
+            true
+        }
+    }
 }
 
 /// CR 709.5f-g: Apply a chosen door operation through the room primitives.

@@ -21,8 +21,8 @@ use engine::game::casting::can_pay_ability_mana_cost_after_auto_tap_excluding;
 use engine::game::engine::apply_as_current_for_simulation;
 use engine::game::layers::flush_layers;
 use engine::types::ability::{
-    AbilityCost, AbilityDefinition, ContinuousModification, CostCategory, Effect, PtValue,
-    StaticDefinition, TargetFilter,
+    AbilityCost, AbilityDefinition, ContinuousModification, CostCategory, Duration, Effect,
+    PtValue, StaticDefinition, TargetFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -87,6 +87,25 @@ fn effect_animates_self(effect: &Effect) -> bool {
         }
         _ => false,
     }
+}
+
+/// CR 514.2 + CR 611.2a: true when the self-animation lasts only "until end of
+/// turn" (Mutavault, Lumbering Falls). Activated on its controller's own turn,
+/// such an animation ends in that turn's cleanup, before any opponent's combat
+/// in which the creature could block.
+pub(crate) fn animation_ends_this_turn(ability: &AbilityDefinition) -> bool {
+    matches!(ability.duration, Some(Duration::UntilEndOfTurn))
+        || crate::cast_facts::collect_definition_effects(ability)
+            .into_iter()
+            .any(|effect| {
+                matches!(
+                    effect,
+                    Effect::GenericEffect {
+                        duration: Some(Duration::UntilEndOfTurn),
+                        ..
+                    }
+                ) && effect_animates_self(effect)
+            })
 }
 
 fn adds_creature_type(modification: &ContinuousModification) -> bool {
@@ -445,8 +464,16 @@ fn left_only_its_effects(
     // Reset before every top-level resolution, so on `activated` they may
     // still hold an earlier resolution's values.
     activated.player_actions_this_way = without.player_actions_this_way.clone();
+    // Same reset group (`effects::mod`, top-level resolution entry): between
+    // resolutions it still points at the previous resolution's tracked set
+    // ("those lands" of Tatyova's trigger), and `normalize_for_loop` drops it
+    // as non-positional for the same reason.
+    activated.chain_tracked_set_id = without.chain_tracked_set_id;
     activated.last_effect_amount = without.last_effect_amount;
     activated.last_zone_changed_ids = without.last_zone_changed_ids.clone();
+    // CR 608.2c: the modal latch is cleared in the same reset group, so on
+    // `activated` it may still hold an earlier resolution's instruction.
+    activated.resolving_modal_instruction = without.resolving_modal_instruction;
     // CR 608.2c: advanced by the instruction boundaries of the repeat's own
     // resolution.
     activated.instruction_boundary_marks = without.instruction_boundary_marks.clone();

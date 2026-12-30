@@ -83,6 +83,7 @@ fn ninja_pump_static() -> StaticDefinition {
         source_object: None,
         bypass_beneficiary: None,
         protection_does_not_remove: None,
+        ignore_permission: None,
         room_door: None,
         granting_object: None,
         bound_actor: None,
@@ -159,6 +160,8 @@ fn setup_kaito_on_battlefield(phase: Phase) -> (GameRunner, ObjectId) {
             Effect::CreateEmblem {
                 statics: vec![ninja_pump_static()],
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
         )
         .cost(AbilityCost::Loyalty { amount: 1 });

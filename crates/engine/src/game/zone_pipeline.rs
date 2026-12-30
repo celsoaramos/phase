@@ -268,7 +268,11 @@ pub(crate) fn deliver_outside_game_card_entry(
         card.reset_for_battlefield_entry(state.turn_number, state.next_timestamp());
         card.controller = controller;
         card.tapped = enter_tapped.resolve(false);
-        card.entered_via_ability_source = Some(source_id);
+        // CR 603.6a + CR 400.7: the source's current incarnation.
+        card.entered_via_ability_source = Some(state.objects.get(&source_id).map_or(
+            ObjectIncarnationRef::of(source_id, crate::types::identifiers::LEGACY_INCARNATION),
+            ObjectIncarnationRef::from_object,
+        ));
     }
     let owner = card.owner;
     zones::place_new_object(state, card);
@@ -1190,6 +1194,9 @@ struct CastLinkSnapshot {
     gift_recipient: Option<PlayerId>,
     additional_cost_payment_count: u32,
     additional_cost_payments: Vec<AdditionalCostInstancePayment>,
+    // CR 601.2 + CR 400.7d: the cast-time presence snapshot read by the
+    // permanent's own "as you cast this spell" trigger conditions.
+    controlled_as_cast: Vec<crate::types::ability::TargetFilter>,
     convoked_creatures: Vec<ObjectId>,
     // CR 400.7d: the object paid as a cost to cast the spell (e.g. the
     // emerge-sacrificed creature) is part of the cast-link family cleared on
@@ -2580,6 +2587,7 @@ fn standalone_batch_record(state: &mut GameState, destination: Zone) -> PendingB
             | ProposedEvent::ProduceMana { .. }
             | ProposedEvent::EmptyManaPool { .. }
             | ProposedEvent::Planeswalk { .. }
+            | ProposedEvent::GameLoss { .. }
             | ProposedEvent::Attach { .. } => None,
         })
         .collect::<Vec<_>>();
@@ -5107,6 +5115,17 @@ fn consult_staged_destroy_outer(
             }
         }
         ReplacementResult::Prevented => {
+            // CR 701.19a + CR 614.1a: a regeneration shield's "if|when it
+            // regenerates this way" rider (Matopi Golem's -1/-1 counter, Debt
+            // of Loyalty's control change) was stashed as the shield applied.
+            // A prevented member is never delivered, so nothing later drains
+            // it: run it now, as part of this regeneration. A prompt it raises
+            // is a live child and parks the member below.
+            if state.resolution_stack.consult_drain_point() != drain_point {
+                let _ = crate::game::engine_replacement::apply_pending_post_replacement_effect(
+                    state, None, None, None, events,
+                );
+            }
             // CR 616.1 + CR 702.89a: a preventer (Umbra armor) can destroy a
             // dependent permanent as part of its replacing action; that nested
             // move may itself be waiting on a replacement choice. Keep the
@@ -8813,7 +8832,9 @@ pub(crate) fn apply_zone_delivery_tail(
     if to == Zone::Library && library_placement.is_none() {
         let owner = state.objects.get(&object_id).map(|o| o.owner);
         if let Some(owner) = owner {
-            shuffle_library(state, owner, events);
+            // CR 603.2 + CR 109.5: the move's causing spell or ability
+            // shuffles.
+            shuffle_library(state, owner, cause, events);
         }
     }
     // Track cards exiled by the source. Some linked exiles return when the
@@ -8823,7 +8844,19 @@ pub(crate) fn apply_zone_delivery_tail(
     // this_turn` rolling list stays in lockstep — matching the behavior of callers
     // that previously pushed via `push_tracked_by_source` (e.g. `ExileTop`).
     if to == Zone::Exile {
-        if let Some(source_id) = cause.or(source_id) {
+        // CR 610.3: "until <object> leaves the battlefield" — the object the
+        // duration is bound to hosts the return, not the moving ability's source.
+        if let Some(Duration::UntilObjectLeavesPlay {
+            host: Some(host), ..
+        }) = duration
+        {
+            crate::game::exile_links::push_with_kind(
+                state,
+                object_id,
+                *host,
+                ExileLinkKind::UntilSourceLeaves { return_zone: from },
+            );
+        } else if let Some(source_id) = cause.or(source_id) {
             let kind = match duration {
                 Some(d) if d.ends_when_host_leaves_play() => {
                     Some(ExileLinkKind::UntilSourceLeaves { return_zone: from })
@@ -11674,6 +11707,8 @@ pub(crate) fn install_battlefield_entry_characteristics(
     if let Some(choices) = enter_with_choices {
         if let Some(object) = state.objects.get_mut(&object_id) {
             object.chosen_attributes.extend(choices.0.iter().cloned());
+            // CR 207.5: the circled colors complete the entrant's own mana ability.
+            object.apply_circled_colors();
         }
         crate::game::layers::mark_layers_full(state);
     }
@@ -12097,6 +12132,7 @@ fn deliver_replaced_batch_member(
                     gift_recipient: obj.gift_recipient,
                     additional_cost_payment_count: obj.additional_cost_payment_count,
                     additional_cost_payments: obj.additional_cost_payments.clone(),
+                    controlled_as_cast: obj.controlled_as_cast.clone(),
                     convoked_creatures: obj.convoked_creatures.clone(),
                     cast_cost_paid_object: obj.cast_cost_paid_object.clone(),
                 })
@@ -12318,6 +12354,7 @@ fn deliver_replaced_batch_member(
                 obj.gift_recipient = link.gift_recipient;
                 obj.additional_cost_payment_count = link.additional_cost_payment_count;
                 obj.additional_cost_payments = link.additional_cost_payments;
+                obj.controlled_as_cast = link.controlled_as_cast;
                 obj.convoked_creatures = link.convoked_creatures;
                 obj.cast_cost_paid_object = link.cast_cost_paid_object;
             }

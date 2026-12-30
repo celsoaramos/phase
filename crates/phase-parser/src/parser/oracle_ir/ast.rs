@@ -2,6 +2,7 @@ use serde::Serialize;
 
 use crate::parser::oracle_nom::enters_under::ControlClausePossessor;
 use crate::parser::oracle_nom::target::PlayerAnaphor;
+use crate::types::ability::EntryAttackDestination;
 use crate::types::ability::MultiTargetSpec;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, ActivationRestriction, AttachSelection,
@@ -174,8 +175,25 @@ pub(crate) struct AnimationSpec {
     /// once where the list is split (`classify_animation_grant`).
     pub(crate) grants: Vec<AnimationGrant>,
     pub(crate) types: Vec<String>,
+    /// CR 205.1a: whether `types` names a card type the text wrote ("becomes
+    /// a 4/4 Serpent creature") or only one inferred from creature subtypes
+    /// ("becomes a Kithkin Spirit with base power and toughness 2/2"). Only a
+    /// written card type replaces the object's card types.
+    #[serde(skip)]
+    pub(crate) card_types: AnimationCardTypes,
     pub(crate) supertypes: Vec<crate::types::card_type::Supertype>,
     pub(crate) remove_all_abilities: bool,
+}
+
+/// CR 205.1a: how an animation's card type is given. See
+/// [`AnimationSpec::card_types`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum AnimationCardTypes {
+    /// No card type is written; any creature type implies creature.
+    #[default]
+    Unstated,
+    /// The text names one or more card types.
+    Stated,
 }
 
 /// One member of an animation's grant list ("with vigilance and all creature
@@ -460,10 +478,22 @@ pub(crate) enum RevealChoiceBinding {
     RevealedThisWay,
 }
 
+/// CR 608.2d: the pick a three-way choice partition makes among the chosen
+/// cards — `count` of them, chosen by the controller, go to `destination`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct ChosenPrimary {
+    pub(crate) count: u32,
+    pub(crate) destination: Zone,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) enum ContinuationAst {
     SearchDestination {
         destination: Zone,
+        /// CR 608.2d: the second zone of a printed choice of delivery ("put it
+        /// into your hand or graveyard"), decided as the found card is put.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        or_destination: Option<Zone>,
         /// CR 701.23a: When true, the searched card enters the battlefield tapped.
         enter_tapped: bool,
         /// CR 110.2a: the battlefield-entry controller for the searched
@@ -488,6 +518,9 @@ pub(crate) enum ContinuationAst {
         /// CR 608.2c: how the consuming clause refers to the card chosen from
         /// the revealed hand.
         binding: RevealChoiceBinding,
+        /// CR 608.2d: how many cards are chosen from the revealed hand —
+        /// `Exactly { count: N }` for "you choose two cards from it".
+        cardinality: crate::types::ability::ObjectSelectionCardinality,
     },
     ManaRestriction {
         restrictions: Vec<ManaSpendRestriction>,
@@ -503,9 +536,14 @@ pub(crate) enum ContinuationAst {
     /// `source_rider = Some(CounterSourceRider::LosesAbilities { .. })` on the
     /// preceding `Effect::Counter` (Tishana's Tidebinder). `source_filter` is
     /// the parsed type list (`None` for the untyped "a permanent's ability").
+    ///
+    /// `duration` is `None` for the presence-bound Tidebinder reading; Trickbind's
+    /// "activated abilities of that permanent can't be activated this turn"
+    /// carries `UntilEndOfTurn`.
     CounterSourceStatic {
         source_static: Box<StaticDefinition>,
         source_filter: Option<Box<TargetFilter>>,
+        duration: Option<crate::types::ability::Duration>,
     },
     /// CR 608.2c: the Tidebinder-shaped rider clause whose type list cannot be
     /// read. Lowers the preceding `Effect::Counter` to a strict-failure marker
@@ -529,6 +567,10 @@ pub(crate) enum ContinuationAst {
     /// source ability makes (Increasing Vengeance's primary + conditional
     /// second copy), where the singular "the copy" form binds only the nearest.
     CopyMayRetarget { all_copies: bool },
+    /// CR 707.10e: "The copy targets <object>." after a CopySpell (Ivy, Gleeful
+    /// Spellthief: "~"; Frontline Heroism: "that token") — patches
+    /// `retarget = RetargetTo { target }` on the nearest copy.
+    CopyTargets { target: TargetFilter },
     /// "create a ... token and suspect it" → chain Suspect { target: LastCreated }
     SuspectLastCreated,
     /// CR 701.15a + CR 701.15b: "The token(s) (is|are) goaded [duration]" after token
@@ -575,10 +617,43 @@ pub(crate) enum ContinuationAst {
         count: u32,
         chooser: crate::types::ability::Chooser,
     },
+    /// "You choose a card revealed this way" after "<player> reveals their hand
+    /// and the top card of their library" (Psychotic Episode) → one choice by the
+    /// controller among exactly the revealed cards: the cards in `owner`'s hand
+    /// and the top card of `owner`'s library, which stay where they are
+    /// (CR 701.20a, CR 608.2d).
+    ChooseFromRevealedHandAndLibraryTop {
+        owner: crate::types::ability::ZoneOwner,
+    },
+    /// "You choose from it a nonland card with mana value 3 or less and a card
+    /// with mana value 4 or greater" after a whole-hand `RevealHand` → one choice
+    /// among the revealed cards, each chosen card standing for a different
+    /// description (`ChooseFromZoneConstraint::MatchEachFilter`).
+    ///
+    /// The same shape follows a whole-library `RevealTop` with the chooser
+    /// printed as the subject ("An opponent chooses from among them a creature
+    /// card, a land card, and a noncreature, nonland card" — Guided Passage).
+    ChooseEachDescriptionFromReveal {
+        filters: Vec<TargetFilter>,
+        chooser: crate::types::ability::Chooser,
+        /// The zone the revealed cards are read from: `Exile` (the legacy
+        /// revealed-card pool) after a hand reveal, `Library` after a library
+        /// reveal, whose cards stay in the library (CR 701.20a).
+        zone: Zone,
+    },
     /// Clauses like "reveal that card" / "put it into your hand" immediately after a
     /// library-to-hand search continuation are already represented by the intrinsic
     /// SearchDestination + reveal flag and should be absorbed.
     SearchResultClauseHandled,
+    /// CR 701.20e: "Look at those cards." after a hand-owner choice the
+    /// controller already looks at ("Target opponent chooses X cards from their
+    /// hand.") restates that look and is absorbed.
+    LookAtShownHandCardsRestated,
+    /// CR 608.2d: "If two or more <cards> are tied for <greatest|least>
+    /// <property>, you choose one of them" after an instruction whose object is
+    /// singled out by that rank and picked as it resolves: the tie-break restates
+    /// the controller's own pick among the tied objects and adds no instruction.
+    TieBreakChoiceRestated,
     /// "Exile it face down" after a SearchLibrary. The preceding search
     /// definition carries a typed delivery intent rather than a battlefield
     /// face-down profile marker.
@@ -590,13 +665,39 @@ pub(crate) enum ContinuationAst {
     /// "Put the rest on the bottom of your library ..." after a tracked-set choice that
     /// already moved chosen cards out of the library. Appends a library-bottom placement
     /// step onto the preceding ChangeZone so the unchosen cards are handled by that chain.
-    PutChoiceRemainderOnBottom,
+    /// `chosen_destination` is `Some` when the same sentence first moves the chosen
+    /// cards ("Put the chosen cards into your hand and the rest on the bottom of your
+    /// library" — Niv-Mizzet Reborn): that move is added before the placement.
+    PutChoiceRemainderOnBottom { chosen_destination: Option<Zone> },
+    /// CR 401.4 + CR 701.20e: "Put all but N of them on the bottom of your
+    /// library [in a random order]" after a look at the top cards (Aladdin's
+    /// Lamp): the looker keeps N of the looked-at cards on top and puts the
+    /// rest on the bottom. Patches the preceding `Dig` into its library
+    /// reorder form (kept on top, remainder on the bottom).
+    DigAllButOnBottom {
+        kept_on_top: u32,
+        rest_order: DigRestOrder,
+    },
+    /// "[You] put the chosen cards into your hand" after a choice among library
+    /// cards, with no instruction for the rest (Guided Passage): the chosen
+    /// cards leave the library and the unchosen cards stay where they are.
+    PutChosenLibraryCardsIntoHand,
     /// "Put/shuffle the chosen cards into <zone> and put the rest into <zone>"
     /// after a tracked-set choice. The choice resolver injects chosen cards into
     /// the first continuation and unchosen cards into its immediate sub-ability.
+    /// `chosen_destination` is `None` when the chosen cards are left where they
+    /// are ("Leave the chosen cards in your graveyard and put the rest into your
+    /// hand").
     ChoicePartitionDestinations {
-        chosen_destination: Zone,
+        chosen_destination: Option<Zone>,
+        /// CR 608.2d: "put one of the chosen cards onto the battlefield, the
+        /// other chosen cards into your hand, …" (Selective Adaptation) — a
+        /// pick among the chosen cards sends that many to their own
+        /// destination; the other chosen cards take `chosen_destination`.
+        chosen_primary: Option<ChosenPrimary>,
         rest_destination: Zone,
+        /// "the rest onto the battlefield tapped" (Elemental Teachings).
+        rest_enter_tapped: bool,
     },
     /// "Put those cards/the chosen cards on top ..." after a search/dig/choice
     /// producer.
@@ -609,7 +710,11 @@ pub(crate) enum ContinuationAst {
     /// CR 702.170c-d: "It/that card/they become plotted" after an exile effect.
     BecomesPlotted,
     /// CR 702.143d: "It/that card/they become foretold" after an exile effect.
-    BecomesForetold,
+    /// `cost` is the foretell cost the effect gives the card ("Its foretell
+    /// cost is its mana cost reduced by {2}." — Ethereal Valkyrie), a
+    /// self-referential placeholder concretized against the exiled card when
+    /// the grant resolves; `None` leaves the card's own Foretell cost.
+    BecomesForetold { cost: Option<ManaCost> },
     /// CR 701.20a + CR 701.20e + CR 608.2c: "Put all other cards revealed this
     /// way into exile" (or hand / randomized library) — the complement of a
     /// REVEAL instruction's selection, named separately from that instruction
@@ -767,6 +872,13 @@ pub(crate) enum ContinuationAst {
         /// mana value 4 or less"), bound to the first-keep Dig by the patch arm.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         constraint: Option<crate::types::ability::ChooseFromZoneConstraint>,
+        /// CR 608.2d + CR 701.20e: "a random <filter> from among them" — the game
+        /// picks the kept cards; `Chosen` everywhere else.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::ability::CardSelectionMode::is_chosen"
+        )]
+        selection: crate::types::ability::CardSelectionMode,
     },
     /// A bounded selection filter could not be read completely.
     DigFromAmongFilterUnreadable { fragment: String },
@@ -778,6 +890,10 @@ pub(crate) enum ContinuationAst {
     /// that move puts onto the battlefield may be attached to. Patched onto the
     /// preceding `ChangeZoneAll.host_restriction`.
     ChangeZoneHostRestriction { filter: TargetFilter },
+    /// CR 115.7a: "The new target must be a player." after a change-the-target
+    /// effect (Rebound, Silver Wyvern) — narrows what the new target may be.
+    /// Patched onto the preceding `ChangeTargets.new_target`.
+    RetargetNewTargetRestriction { filter: TargetFilter },
     /// CR 508.4 / CR 614.1: "It/The token enters tapped and attacking [that player]"
     /// Absorbs into preceding CopyTokenOf, Token, or ChangeZone by setting
     /// enters_attacking and tapped/enter_tapped flags.
@@ -832,6 +948,13 @@ pub(crate) enum ContinuationAst {
     TokenSourcePowerToughness { power: PtValue, toughness: PtValue },
     /// "After that turn, that player takes an extra turn." after a controlled-turn effect.
     GrantExtraTurnAfterControlledTurn,
+    /// CR 601.2f + CR 608.2c: "That spell can't be countered." / "That creature
+    /// enters with an additional +1/+1 counter on it." after a "the next … spell"
+    /// grant (Savage Summoning) — one more modification of the same next spell,
+    /// for the same player and spell filter.
+    NextSpellRider {
+        modifier: crate::types::game_state_kinds::NextSpellModifier,
+    },
     /// CR 701.20a: "Put that card [onto the battlefield / into your hand]" after RevealUntil —
     /// overrides kept_destination on the preceding RevealUntil effect.
     /// When the compound sentence also includes "and the rest [into zone]",
@@ -932,6 +1055,15 @@ pub(crate) enum ContinuationAst {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         enter_with_counters: Vec<(CounterType, QuantityExpr)>,
     },
+    /// CR 406.3: "You may look at it/them/that card/those cards [for as long as
+    /// it remains exiled / they remain exiled]" after a face-down `ExileTop`
+    /// (Rogue Class, Intet, the Dreamer, Arvinox, the Mind Flail). The
+    /// instruction lets the controller look at the face-down cards that exile
+    /// just published, and CR 406.3 keeps that look until each card leaves
+    /// exile, so the stated exile lifetime adds nothing. Lowered as a
+    /// `HideawayConceal` sub-ability on that exile binding the look to the
+    /// ability's controller; it emits no sibling def.
+    LookAtFaceDownExiled,
     /// CR 608.2c + CR 701.21a: absorbs the explicit/bare sacrifice-rest clause
     /// following a choose-and-sacrifice-rest effect, optionally narrowing the
     /// final sacrifice sweep ("all other nonland permanents they control").
@@ -954,6 +1086,15 @@ pub(crate) enum PutCount {
     Up(QuantityExpr),
     /// "exactly N" — dynamic form ("put X cards from among them", Stargaze).
     Exactly(QuantityExpr),
+    /// "a/an <filter> card" with no "you may" — one card. CR 701.20a: from a
+    /// REVEALED pool every player sees whether a qualifying card is there, so
+    /// the instruction must take one when one is present (Cavalier of Thorns:
+    /// "Put a land card from among them onto the battlefield"). From a pool
+    /// only looked at it keeps the existing may-pick lowering. CR 400.2: the
+    /// same holds for the cards a mill just put into a graveyard, a public
+    /// zone (Free the Fae, Patient Naturalist: "Put a land card from among the
+    /// milled cards into your hand").
+    One,
 }
 
 impl PutCount {
@@ -981,6 +1122,7 @@ impl PutCount {
             PutCount::Up(e) => (None, Some(e.clone()), true),
             PutCount::Exactly(QuantityExpr::Fixed { value }) => (Some(*value as u32), None, false),
             PutCount::Exactly(e) => (None, Some(e.clone()), false),
+            PutCount::One => (Some(1), None, true),
         }
     }
 }
@@ -1096,6 +1238,14 @@ pub(crate) enum ImperativeFamilyAst {
         player: TargetFilter,
         stat: PtStat,
     },
+    /// CR 701.12g: two creatures exchange a power or toughness value
+    /// (Serene Master). `target` is the declared target, `other` the creature
+    /// named by context.
+    ExchangeStat {
+        target: TargetFilter,
+        other: TargetFilter,
+        stat: PtStat,
+    },
     /// CR 701.12a: Two players exchange life totals (Soul Conduit, Axis of
     /// Mortality, Magus of the Mirror, Mirror Universe). `player_a`/`player_b`
     /// select each player (`Controller` for "you", an opponent filter for "target
@@ -1201,6 +1351,8 @@ pub(crate) enum ImperativeFamilyAst {
         target: TargetFilter,
         profile: Option<FaceDownProfile>,
         multi_target: Option<MultiTargetSpec>,
+        /// CR 115.10a: `All` for an "all"/"each" population subject.
+        scope: EffectScope,
     },
     BecomeMonarch,
     /// CR 701.49: "venture into the dungeon"
@@ -1268,6 +1420,9 @@ pub(crate) enum ImperativeFamilyAst {
         count: crate::types::ability::QuantityExpr,
         sides: u8,
         modifier: Option<crate::types::ability::DieRollModifier>,
+        /// CR 706.6: "and ignore the lower roll" / "and ignore all but the
+        /// highest roll" printed in the instruction.
+        ignore: Option<crate::types::ability::DieRollIgnore>,
     },
     /// CR 705.1 + CR 705.2: Flip coins. `flips` carries the run: "flip a coin" is
     /// `Exactly { Fixed 1 }`, "flip N coins" / "flip X coins" (N > 1) is `Exactly { count }`,
@@ -1277,14 +1432,25 @@ pub(crate) enum ImperativeFamilyAst {
     FlipCoins {
         flips: crate::types::ability::CoinFlipRun,
     },
-    /// CR 506.4: Remove a creature from combat.
-    RemoveFromCombat(TargetFilter),
-    /// CR 508.7: reselect what an attacking creature is attacking.
-    ReselectAttackTarget(TargetFilter),
+    /// CR 506.4: Remove a creature from combat, or every creature matching a
+    /// population filter (`EffectScope::All`).
+    RemoveFromCombat(TargetFilter, EffectScope),
+    /// CR 508.7: reselect what an attacking creature is attacking, within the
+    /// named destination kinds.
+    ReselectAttackTarget(TargetFilter, EntryAttackDestination),
+    /// CR 508.4: a creature an effect states is attacking.
+    BecomeAttacking {
+        target: TargetFilter,
+        destination: EntryAttackDestination,
+        attacked_by: Option<PlayerFilter>,
+    },
     Shuffle(ShuffleImperativeAst),
     Put(PutImperativeAst),
     YouMay {
         text: String,
+        /// CR 608.2k: what a bare "that spell" in the body names, taken from
+        /// the enclosing body when the clause was recognized.
+        spell_anaphor_binding: super::context::SpellAnaphorBinding,
     },
     /// CR 122.1: Give a player counters of a named type (poison, experience, rad, ticket, etc.).
     GivePlayerCounter {
@@ -1341,6 +1507,7 @@ impl ImperativeFamilyAst {
             | Self::Goad
             | Self::ExchangeControl { .. }
             | Self::ExchangeLifeWithStat { .. }
+            | Self::ExchangeStat { .. }
             | Self::ExchangeLifeTotals { .. }
             | Self::RedistributeLifeTotals
             | Self::MustBeBlocked
@@ -1379,6 +1546,7 @@ impl ImperativeFamilyAst {
             | Self::FlipCoins { .. }
             | Self::RemoveFromCombat(..)
             | Self::ReselectAttackTarget(..)
+            | Self::BecomeAttacking { .. }
             | Self::Shuffle(..)
             | Self::Put(..)
             | Self::YouMay { .. }
@@ -1797,6 +1965,11 @@ pub(crate) enum TargetedImperativeAst {
         /// it the count collapsed to one and only a single creature could be
         /// chosen (issue #6205). Mirrors the same field on `Tap`/`Untap`.
         multi_target: Option<MultiTargetSpec>,
+        /// CR 608.2c + CR 608.2d: an untargeted object chosen as the effect
+        /// resolves ("gains control of one of those lands of their choice") —
+        /// the controller picks `selection` objects of `target`, then gains
+        /// control of them. `None` for the targeted and mass forms.
+        selection: Option<crate::types::ability::ObjectSelectionCardinality>,
     },
     ControlNextTurn {
         target: TargetFilter,
@@ -2055,6 +2228,12 @@ pub(crate) enum HandRevealImperativeAst {
         target: TargetFilter,
         count: Option<crate::types::ability::QuantityExpr>,
         random: bool,
+        /// CR 608.2d: the cards the looking player chooses from the hand
+        /// ("look at target player's hand and choose a card from it");
+        /// `TargetFilter::None` when the look makes no choice.
+        card_filter: TargetFilter,
+        /// CR 608.2d: how many `card_filter` cards are chosen.
+        cardinality: crate::types::ability::ObjectSelectionCardinality,
     },
     RevealAll {
         target: TargetFilter,
@@ -2069,6 +2248,11 @@ pub(crate) enum HandRevealImperativeAst {
     /// Without a filter the selection could reveal nothing, so it lowers to an
     /// explicit unimplemented gap rather than a silently empty reveal.
     UnreadableAnyNumberFilter { fragment: String },
+    /// CR 608.2d: "look at <hand> and choose <selection> from it" whose
+    /// selection the parser cannot represent ("up to two cards", "X cards").
+    /// Dropping it would let the hand's owner choose instead of the looking
+    /// player, so it lowers to an explicit unimplemented gap.
+    UnreadableHandChoice { fragment: String },
     /// CR 701.20a: a counted reveal from a hand — "reveals X cards from their
     /// hand, where X is …", "reveals a card at random from their hand". `target`
     /// is the hand's owner; `selection` is `Random` exactly when the text says
@@ -2085,10 +2269,15 @@ pub(crate) enum HandRevealImperativeAst {
     RevealBackRef,
     /// CR 701.20: Reveal a specific object selected by a target phrase —
     /// "Reveal target face-down permanent" (Hauntwoods Shrieker). Lowers to
-    /// `Effect::Reveal { target }`. Distinct from `RevealBackRef` (anaphoric
-    /// "it"/"that card") and `RevealAll`/`RevealPartial` (hand reveals): this
-    /// reveals a battlefield/zone object chosen via the targeting pipeline.
-    RevealObject { target: TargetFilter },
+    /// `Effect::Reveal { target, disclosure }`. Distinct from `RevealBackRef`
+    /// (anaphoric "it"/"that card") and `RevealAll`/`RevealPartial` (hand
+    /// reveals): this reveals a battlefield/zone object chosen via the targeting
+    /// pipeline. CR 701.20e: `disclosure: Look` is "Look at target face-down
+    /// creature" (Aven Soulgazer) — shown only to the controller.
+    RevealObject {
+        target: TargetFilter,
+        disclosure: crate::types::ability::CardDisclosure,
+    },
 }
 
 /// What an `assimilate` instruction acts on. The two printed reminder texts
@@ -2140,6 +2329,8 @@ pub(crate) enum ChooseImperativeAst {
     RevealHandFilter {
         card_filter: TargetFilter,
         choice_optional: bool,
+        /// CR 608.2d: the chosen-card count ("you choose two cards from it").
+        cardinality: crate::types::ability::ObjectSelectionCardinality,
     },
     /// "choose N of them/those [cards]" — anaphoric reference to a previously
     /// revealed/exiled set of cards. Lowered to `Effect::ChooseFromZone`.
@@ -2234,10 +2425,15 @@ pub(crate) enum ChooseImperativeAst {
     /// `min`/`max` carry the printed quantifier ("a"/"an"/"another" → `(1, Some(1))`,
     /// "up to N" → `(0, Some(N))` with a dynamic N collapsing to `None`,
     /// "any number of" → `(0, None)`).
+    ///
+    /// `selection` is `Random` when the noun carries "at random" (Metzali,
+    /// Tower of Triumph's "a creature at random that attacked this turn"):
+    /// CR 608.2d's announced choice is replaced by the game's random pick.
     BattlefieldObject {
         filter: TargetFilter,
         min: u32,
         max: Option<u32>,
+        selection: crate::types::ability::CardSelectionMode,
     },
     /// CR 115.10a + CR 608.2d: "choose an object and a player" makes two
     /// untargeted choices during resolution, in the printed order.
@@ -2296,6 +2492,12 @@ pub(crate) enum PutImperativeAst {
         /// choices made during resolution, e.g. "put any number of creature
         /// cards from your hand onto the battlefield."
         choice_count: Option<Box<MultiTargetSpec>>,
+        /// CR 608.2c + CR 608.2d: the grammatical number of a pick from a
+        /// tracked set. `Singular` is "a land card from among them" — one
+        /// chosen member; `Plural` is the whole matching set ("the cards
+        /// revealed this way"). Consulted only when `target` names a tracked
+        /// set.
+        tracked_pick: AnaphorNumber,
         /// CR 122.1 + CR 614.1c: Counters granted as the moved object enters
         /// (e.g., "with two additional +1/+1 counters on it"). Each entry is
         /// `(counter_type, count)`.
@@ -2589,11 +2791,13 @@ pub(crate) enum ZoneCounterImperativeAst {
         /// CR 122.1 + CR 115.10a: `All` for a mass removal ("from all
         /// permanents", "from each creature you control"); see
         /// `Effect::RemoveCounter::scope`. Always `Single` when
-        /// `exact_selection` or `multi_target` is set.
+        /// `selection` or `multi_target` is set.
         scope: EffectScope,
-        /// CR 115.1d + CR 122.1: A fixed `each of N <permanents>` phrase is
-        /// an untargeted resolution-time selection, not N target slots.
-        exact_selection: Option<u32>,
+        /// CR 115.1d + CR 122.1 + CR 608.2d: An untargeted resolution-time
+        /// selection of the objects to remove from — a fixed "each of N
+        /// <permanents>" (`Exactly`) or "any number of <permanents>"
+        /// (`AnyNumber`, CR 107.1c), not target slots.
+        selection: Option<crate::types::ability::ObjectSelectionCardinality>,
         /// CR 601.2c: A fixed "each of N target <objects>" phrase keeps its
         /// announced target cardinality instead of becoming an untargeted
         /// resolution-time selection.
@@ -3214,7 +3418,7 @@ pub(crate) fn with_clause_duration(
 /// is a non-`Option` `Duration` and therefore has no unset sentinel to test. A new
 /// duration-bearing variant whose field DOES have a distinguishable sentinel must be
 /// guarded the same way. (`duration_arms_match_governed_set` pins the 9/5 split.)
-fn apply_duration_to_effect(effect: &mut Effect, duration: &Duration) {
+pub(crate) fn apply_duration_to_effect(effect: &mut Effect, duration: &Duration) {
     // Both gap outcomes are recorded here and applied AFTER the match, so the
     // borrow of `*effect` taken by the arms has ended before it is replaced.
     // CR 608.2c (#8174): the printed cast bound the selected driver cannot carry.
@@ -3481,6 +3685,7 @@ fn apply_duration_to_effect(effect: &mut Effect, duration: &Duration) {
         let mode = crate::types::statics::StaticMode::CastFromHandFree {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             origin: crate::types::statics::CastFreeOrigin::Hand,
+            grantee: crate::types::statics::ProhibitionScope::Controller,
         };
         *effect = Effect::GenericEffect {
             static_abilities: vec![crate::types::ability::StaticDefinition::new(mode.clone())
@@ -3624,6 +3829,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -3640,7 +3846,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -3700,6 +3906,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -3723,6 +3930,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -3812,12 +4020,14 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -4157,6 +4367,7 @@ mod duration_distribution_tests_7923 {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -4277,6 +4488,7 @@ mod duration_distribution_tests_7923 {
             target: TargetFilter::Any,
             attacker: None,
             duration,
+            scope: crate::types::ability::EffectScope::Single,
         }
     }
 
@@ -4358,6 +4570,7 @@ mod duration_distribution_tests_7923 {
                 pool: ResolutionCastPool::CurrentResolution,
                 max_casts: Some(1),
                 max_total_mv: None,
+                max_per_owner: None,
             },
         };
         let unevaluable = Some(Duration::ForAsLongAs {

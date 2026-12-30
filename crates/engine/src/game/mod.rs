@@ -76,6 +76,7 @@ pub mod engine_resolve_batch;
 pub(crate) mod engine_stack;
 // CR 116.2c: the "pay a cost to end a continuous effect" special action.
 pub mod end_continuous_effect;
+pub mod ignore_static_effect;
 pub(crate) mod exert;
 pub(crate) mod exile_links;
 pub mod filter;
@@ -105,6 +106,7 @@ pub mod log;
 pub mod mana_abilities;
 pub(crate) mod mana_burn;
 pub mod mana_payment;
+mod mana_reach;
 pub mod mana_sources;
 pub mod match_flow;
 pub mod meld;

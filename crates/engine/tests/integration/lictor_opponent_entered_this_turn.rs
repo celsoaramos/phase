@@ -17,6 +17,7 @@
 use engine::game::restrictions::record_battlefield_entry;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::parser::parse_oracle_text;
+use engine::types::ability::TurnWindow;
 use engine::types::ability::{
     AggregateFunction, Comparator, PlayerScope, QuantityExpr, QuantityRef, TargetFilter,
     TriggerCondition, TypeFilter,
@@ -88,6 +89,7 @@ fn lictor_condition_is_opponent_scoped_entry_tally() {
                                     aggregate: AggregateFunction::Max,
                                 },
                             filter: TargetFilter::Typed(f),
+                            window: TurnWindow::ThisTurn,
                         },
                 },
             comparator: Comparator::GE,

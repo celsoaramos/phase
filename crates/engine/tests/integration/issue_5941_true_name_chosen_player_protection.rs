@@ -79,6 +79,7 @@ fn true_name_protection_uses_the_protected_objects_chosen_player() {
         vec![],
         vec![],
         vec![],
+        Vec::new(),
     );
     runner
         .state_mut()

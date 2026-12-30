@@ -602,6 +602,21 @@ impl FilterPipeline {
     where
         I: IntoIterator<Item = CandidateAction>,
     {
+        self.apply_unless(state, candidates, probe, |_| false)
+    }
+
+    /// [`Self::apply_with_probe`] that takes a candidate `proven` legal without running any
+    /// filter on it. Every other candidate gets the same memoized verdict.
+    pub fn apply_unless<I>(
+        &self,
+        state: &GameState,
+        candidates: I,
+        probe: Option<&casting::PriorityCastProbe>,
+        proven: impl Fn(&CandidateAction) -> bool,
+    ) -> Vec<CandidateAction>
+    where
+        I: IntoIterator<Item = CandidateAction>,
+    {
         let poison = LegalityPoisonGates::compute(state);
         let mut memo: HashMap<LegalityKey, bool> = HashMap::new();
         let mut interner = FingerprintInterner::default();
@@ -609,6 +624,9 @@ impl FilterPipeline {
         candidates
             .into_iter()
             .filter(|c| {
+                if proven(c) {
+                    return true;
+                }
                 if !self.cheap_filters_accept_with_probe(state, c, probe) {
                     return false;
                 }
@@ -1044,7 +1062,7 @@ fn quantity_reads_only_memo_safe_state(q: &QuantityExpr) -> bool {
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => quantity_reads_only_memo_safe_state(inner),
         QuantityExpr::UpTo { max } => quantity_reads_only_memo_safe_state(max),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().all(quantity_reads_only_memo_safe_state)
         }
         // CR 107.3: base is an `i32` literal; only the exponent can be dynamic.
@@ -1077,6 +1095,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::InZone { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasColor { .. }
         | FilterProp::NotColor { .. }
@@ -1090,6 +1109,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::PowerExceedsBase
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Modified
         | FilterProp::Historic
         | FilterProp::NotHistoric
@@ -1097,6 +1117,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::HasXInManaCost
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         // CR 700.2: modality reads `obj.modal`, an apply()-constant printed-card
@@ -1110,7 +1131,9 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         FilterProp::PtComparison { value, .. } => quantity_reads_only_memo_safe_state(value),
 
         // SAFE only for a fixed parity; `LastNamedChoice` reads a resolution choice.
-        FilterProp::ManaValueParity { parity } => matches!(parity, ParitySource::Fixed(_)),
+        FilterProp::ManaValueParity { parity } | FilterProp::PtParity { parity, .. } => {
+            matches!(parity, ParitySource::Fixed(_))
+        }
 
         // Combinators: SAFE iff ALL children SAFE.
         FilterProp::AnyOf { props } => props.iter().all(filterprop_reads_only_candidate_fp),
@@ -1134,20 +1157,30 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::BlockStatus { .. }
         | FilterProp::AttackingAlone
         | FilterProp::BlockingAlone
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         // CR 302.6: per-turn control-continuity marker — a turn/history-relative
         // predicate like the siblings here (POISON for memoization).
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
+        | FilterProp::ActivatedThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::Another
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
+        | FilterProp::TriggerBatchMember
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
         | FilterProp::ConvokedSource
@@ -1177,10 +1210,12 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::HasKeywordKind { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::Targets { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::HasSingleTarget
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         // CR 722.3d: the prepare-spell marker (`prepared_copy_source`) is not part
         // of the candidate fingerprint, so two objects differing only by it would
         // share a memo key; memoizing it is unsound.
@@ -1188,17 +1223,23 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         // CR 715.2: Adventure identity reads the stored alternate face, which
         // is not part of the candidate fingerprint; memoizing it is unsound.
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::CanEnchant { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
@@ -1219,6 +1260,13 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         // own fingerprint — POISON for memoization.
         | FilterProp::InTrackedSet { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
+        // CR 106.7: what a permanent could produce can depend on other
+        // permanents (Reflecting Pool). CR 401.2: library order is not part of
+        // the candidate's fingerprint.
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
+        | FilterProp::CardsAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::Other { .. } => false,
     }
 }
@@ -1451,6 +1499,8 @@ impl LegalityPoisonGates {
                     | StaticMode::MustAttack
                     | StaticMode::MustAttackDefender { .. }
                     | StaticMode::MustAttackAwayFromSource
+                    | StaticMode::MustAttackIfControllerAttacks
+                    | StaticMode::MustAttackWithAtLeastOneCreature { .. }
                     | StaticMode::CanAttackWithDefender
                     | StaticMode::MaxAttackersEachCombat { .. }
                     | StaticMode::CombatAlone { .. }
@@ -1475,6 +1525,8 @@ impl LegalityPoisonGates {
                     | StaticMode::MaxBlockersEachCombat { .. }
                     | StaticMode::ExtraBlockers { .. }
                     | StaticMode::CanBlockShadow
+                    | StaticMode::CanBlockWhileTapped
+                    | StaticMode::CanBlockAsThoughReach { .. }
                     | StaticMode::IgnoreLandwalkForBlocking { .. }
                     | StaticMode::Menace
             ) {
@@ -3222,39 +3274,39 @@ mod tests {
         state
     }
 
-    /// Brave the Elements ("Choose a color. White creatures you control gain
-    /// protection from the chosen color until end of turn."), cast and resolved
-    /// up to its CR 608.2d color prompt. Its `Choose` does not persist, so the
-    /// prompt carries no source.
-    fn brave_the_elements_named_choice_state() -> GameState {
+    /// Extinction Event ("Choose odd or even. Exile each creature with mana
+    /// value of the chosen quality."), cast and resolved up to its CR 608.2d
+    /// odd-or-even prompt. Its `Choose` does not persist, so the prompt carries
+    /// no source.
+    fn source_less_named_choice_state() -> GameState {
         let mut scenario = GameScenario::new();
         scenario.at_phase(crate::types::phase::Phase::PreCombatMain);
         let mut builder = scenario.add_spell_to_hand_from_oracle(
             PlayerId(0),
-            "Brave the Elements",
-            true,
-            "Choose a color. White creatures you control gain protection from the chosen color until end of turn.",
+            "Extinction Event",
+            false,
+            "Choose odd or even. Exile each creature with mana value of the chosen quality. (Zero is even.)",
         );
         builder.with_mana_cost(ManaCost::Cost {
             generic: 0,
-            shards: vec![ManaCostShard::White],
+            shards: vec![ManaCostShard::Black],
         });
-        let brave = builder.id();
+        let event = builder.id();
         scenario.with_mana_pool(
             PlayerId(0),
-            vec![ManaUnit::new(ManaType::White, brave, false, vec![])],
+            vec![ManaUnit::new(ManaType::Black, event, false, vec![])],
         );
         let mut runner = scenario.build();
         runner.state_mut().active_player = PlayerId(0);
         runner.state_mut().priority_player = PlayerId(0);
-        let outcome = runner.cast(brave).resolve();
+        let outcome = runner.cast(event).resolve();
         let state = outcome.state().clone();
         assert!(
             matches!(
                 &state.waiting_for,
                 WaitingFor::NamedChoice { source: None, .. }
             ),
-            "Brave the Elements must halt on its source-less color prompt"
+            "Extinction Event must halt on its source-less odd-or-even prompt"
         );
         state
     }
@@ -3360,14 +3412,14 @@ mod tests {
     }
 
     /// U1. Every enumerated answer the hatch admits is one the real reducer
-    /// admits — for a source-less prompt (Brave the Elements), a `PendingEntry`
+    /// admits — for a source-less prompt (Extinction Event), a `PendingEntry`
     /// prompt (Thriving Grove) and `ExactObjectAndResolution` prompts (Distant
     /// Melody, Stave Off). The `true` assertion is the positive reach guard;
     /// `pass_oracle_accepts` is the soundness check.
     #[test]
     fn named_choice_hatch_is_sound_against_the_reducer() {
         for state in [
-            brave_the_elements_named_choice_state(),
+            source_less_named_choice_state(),
             distant_melody_named_choice_state(),
             thriving_grove_named_choice_state(),
             stave_off_named_choice_state(),
@@ -3531,7 +3583,7 @@ mod tests {
     #[test]
     fn named_choice_hatch_is_wired_into_both_accept_methods() {
         for state in [
-            brave_the_elements_named_choice_state(),
+            source_less_named_choice_state(),
             distant_melody_named_choice_state(),
         ] {
             let candidate = named_choice_candidates(&state)
@@ -3645,7 +3697,7 @@ mod tests {
     #[test]
     fn prompt_answer_authority_is_sound_against_both_simulation_entries() {
         for state in [
-            brave_the_elements_named_choice_state(),
+            source_less_named_choice_state(),
             distant_melody_named_choice_state(),
             thriving_grove_named_choice_state(),
             stave_off_named_choice_state(),

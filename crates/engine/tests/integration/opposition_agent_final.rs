@@ -318,6 +318,7 @@ fn future_scheduled_control_cannot_replace_active_control_provenance() {
             target: TargetFilter::Player,
             grant_extra_turn_after: false,
             window: ControlWindow::NextTurn,
+            controller: TargetFilter::Controller,
         },
         vec![TargetRef::Player(P1)],
         ObjectId(9_999),

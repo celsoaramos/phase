@@ -173,7 +173,7 @@ mod belbe_thornbow_life_loss;
 mod belladonna_took;
 mod benthic_anomaly_summed_copy;
 mod best_of_three_ceiling;
-mod bidirectional_declared_target_prevent_fails_closed;
+mod bidirectional_declared_target_prevent_binds;
 mod bilbo_fellow_conspirator_token_replacement;
 mod birgi;
 mod bitter_work_attack_trigger;

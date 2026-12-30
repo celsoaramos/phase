@@ -894,8 +894,16 @@ fn specific_discard_cards(state: &GameState, ability: &ResolvedAbility) -> Optio
     // Any OTHER empty-`specific_targets`, declared/object-bound discard falls
     // through to the generic hand-choice/random path (`None`), exactly as
     // before #4950's broken fix.
-    let parent_reveal_choice_found_nothing =
-        ability.parent_target_missing_reason == Some(ParentTargetMissingReason::RevealHandChoice);
+    // CR 701.20a + CR 609.3: the same holds when the reveal's choice is the
+    // chain's own `ChooseFromZone` step ("reveals each <filter> card … You choose
+    // one of those cards. That player discards that card." — Mind Spike) and
+    // that step had no revealed card to choose.
+    let parent_reveal_choice_found_nothing = matches!(
+        ability.parent_target_missing_reason,
+        Some(
+            ParentTargetMissingReason::RevealHandChoice | ParentTargetMissingReason::ChooseFromZone
+        )
+    );
     ((!specific_targets.is_empty() && (declared_target_discard || object_bound_discard))
         || (object_bound_discard && parent_reveal_choice_found_nothing))
         .then_some(specific_targets)

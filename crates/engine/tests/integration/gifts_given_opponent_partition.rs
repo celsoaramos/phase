@@ -345,3 +345,150 @@ fn threats_undetected_chosen_cards_stay_in_the_library_through_one_shuffle() {
     assert_eq!(zone_changes_of(&events, &chosen).count(), 0, "{events:?}");
     assert_eq!(shuffled_players(&events), vec![P0]);
 }
+
+/// Verbatim Scryfall Oracle text.
+const INTUITION: &str = "Search your library for three cards and reveal them. Target opponent \
+chooses one. Put that card into your hand and the rest into your graveyard. Then shuffle.";
+
+/// Casts Intuition from P0, finds three cards, answers the "which opponent"
+/// prompt with `chooser` when the table has several, and has `chooser` pick
+/// the second found card.
+fn resolve_intuition(scenario: GameScenario, chooser: PlayerId) {
+    let mut scenario = scenario;
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &LIBRARY);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Intuition", false, INTUITION)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).target_player(chooser).resolve();
+
+    let WaitingFor::SearchChoice {
+        player,
+        cards,
+        count,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected SearchChoice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!((player, count), (P0, 3));
+    let hands_at_search = hand_sizes(&runner);
+    let found: Vec<_> = cards.into_iter().take(3).collect();
+    let mut events = runner
+        .act(GameAction::SelectCards {
+            cards: found.clone(),
+        })
+        .expect("search selection resumes the spell")
+        .events;
+    // CR 608.2c: nothing reaches the hand before the opponent has chosen.
+    assert_eq!(hand_sizes(&runner), hands_at_search);
+
+    if let WaitingFor::ChooseFromZoneOpponentChooser {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    {
+        assert_eq!(player, P0);
+        assert!(candidates.contains(&chooser));
+        runner
+            .act(GameAction::ChooseZoneOpponentChooser { opponent: chooser })
+            .expect("naming the choosing opponent resumes the spell");
+    }
+
+    let WaitingFor::ChooseFromZoneChoice {
+        player,
+        cards: offered,
+        count,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected ChooseFromZoneChoice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!((player, count), (chooser, 1));
+    assert_eq!(offered.len(), 3);
+    assert!(found.iter().all(|id| offered.contains(id)));
+
+    events.extend(
+        runner
+            .act(GameAction::SelectCards {
+                cards: vec![found[1]],
+            })
+            .expect("the choice resumes the spell")
+            .events,
+    );
+    assert_in_zone(&runner, &[found[1]], P0, Zone::Hand);
+    assert_in_zone(&runner, &[found[0], found[2]], P0, Zone::Graveyard);
+    assert_eq!(hand_sizes(&runner)[0], hands_at_search[0] + 1);
+    assert_eq!(shuffled_players(&events), vec![P0]);
+    assert!(runner.state().stack.is_empty());
+}
+
+#[test]
+fn intuition_puts_one_card_in_hand_and_two_in_the_graveyard() {
+    resolve_intuition(GameScenario::new(), P1);
+}
+
+#[test]
+fn intuition_lets_any_one_opponent_choose_in_multiplayer() {
+    resolve_intuition(GameScenario::new_n_player(3, 42), PlayerId(2));
+}
+
+/// Verbatim Scryfall Oracle text.
+const MURMURS_FROM_BEYOND: &str = "Reveal the top three cards of your library. An opponent \
+chooses one of them. Put that card into your graveyard and the rest into your hand.";
+
+#[test]
+fn murmurs_from_beyond_puts_the_chosen_card_in_the_graveyard_and_the_rest_in_hand() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &LIBRARY);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Murmurs from Beyond", false, MURMURS_FROM_BEYOND)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    let top: Vec<ObjectId> = runner
+        .state()
+        .library_of(P0)
+        .iter()
+        .take(3)
+        .copied()
+        .collect();
+    runner.cast(spell).resolve();
+
+    let WaitingFor::ChooseFromZoneChoice {
+        player,
+        cards: offered,
+        count,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected ChooseFromZoneChoice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!((player, count), (P1, 1));
+    assert_eq!(offered.len(), 3);
+    assert!(top.iter().all(|id| offered.contains(id)));
+
+    let hand_before = runner.state().players[0].hand.len();
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![top[1]],
+        })
+        .expect("the choice resumes the spell");
+    assert_in_zone(&runner, &[top[1]], P0, Zone::Graveyard);
+    assert_in_zone(&runner, &[top[0], top[2]], P0, Zone::Hand);
+    let p0 = &runner.state().players[0];
+    assert_eq!(p0.hand.len(), hand_before + 2);
+    assert_eq!(p0.library.len(), LIBRARY.len() - 3);
+    assert!(runner.state().stack.is_empty());
+}

@@ -235,7 +235,7 @@ fn quantity_reads_event_context(expr: &QuantityExpr) -> bool {
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. }
         | QuantityExpr::DivideRounded { inner, .. } => quantity_reads_event_context(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_reads_event_context)
         }
         QuantityExpr::Difference { left, right } => {
@@ -258,7 +258,7 @@ fn freeze_event_context_amount(expr: &mut QuantityExpr, value: i32) {
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. }
         | QuantityExpr::DivideRounded { inner, .. } => freeze_event_context_amount(inner, value),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for e in exprs.iter_mut() {
                 freeze_event_context_amount(e, value);
             }
@@ -830,6 +830,26 @@ pub(crate) fn resolve_restrictions(
                 .get(&source_id)
                 .and_then(|obj| obj.chosen_creature_type())
                 .map(|ct| ManaRestriction::OnlyForCreatureType(ct.to_string())),
+            // CR 106.6: the spell half and the activation half of one printed permission.
+            ManaSpendRestriction::ChosenTypeSpellOrAbility { creatures_only } => state
+                .objects
+                .get(&source_id)
+                .and_then(|obj| obj.chosen_creature_type())
+                .map(|ct| {
+                    let of_type =
+                        |spell_type: String| ManaRestriction::OnlyForTypeSpellsOrAbilities {
+                            spell_type,
+                            ability: crate::types::mana::AbilityActivationScope::OfSpellType,
+                        };
+                    if *creatures_only {
+                        ManaRestriction::OnlyForAny(vec![
+                            ManaRestriction::OnlyForCreatureType(ct.to_string()),
+                            of_type(format!("Creature {ct}")),
+                        ])
+                    } else {
+                        of_type(ct.to_string())
+                    }
+                }),
             // CR 105.2 + CR 106.6: The spell's color must equal the mana
             // source's live chosen color. A missing source/choice is not an
             // omitted restriction; it makes this produced mana unspendable.
@@ -854,6 +874,7 @@ pub(crate) fn resolve_restrictions(
                 Some(ManaRestriction::OnlyForTaggedActivation(*tag))
             }
             ManaSpendRestriction::XCostOnly => Some(ManaRestriction::OnlyForXCosts),
+            ManaSpendRestriction::NotForGenericMana => Some(ManaRestriction::NotForGenericMana),
             ManaSpendRestriction::SpellWithKeywordKind(kind) => {
                 Some(ManaRestriction::OnlyForSpellWithKeywordKind(*kind))
             }
@@ -901,6 +922,10 @@ pub(crate) fn resolve_restrictions(
             // Room's unlock cost is paid through `PaymentContext::SpecialAction`.
             ManaSpendRestriction::UnlockDoor => Some(ManaRestriction::OnlyForSpecialAction(
                 crate::types::mana::SpecialAction::UnlockDoor,
+            )),
+            // CR 116.2h + CR 702.143a: the foretell special action's payment.
+            ManaSpendRestriction::ForetellCard => Some(ManaRestriction::OnlyForSpecialAction(
+                crate::types::mana::SpecialAction::Foretell,
             )),
             // CR 106.6 + CR 708.4: Lower the face-down-cast leaf into the runtime
             // gate checked against `SpellMeta.is_face_down` by `allows_spell`. The

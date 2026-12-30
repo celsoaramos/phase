@@ -1,8 +1,12 @@
 use crate::game::costs::{self, PaymentFailure, PaymentOutcome};
+use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::targeting::resolve_effect_player_ref;
 use crate::game::{casting, casting_costs};
-use crate::types::ability::{is_pay_any_amount, AbilityCost, Effect};
+use crate::types::ability::{
+    is_pay_any_amount, pay_any_amount_floor, AbilityCost, CounterCostSelection, Effect,
+    QuantityExpr,
+};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     GameState, ManaAmountComposition, PayableResource, ResolutionPaymentOrigin, WaitingFor,
@@ -10,6 +14,7 @@ use crate::types::game_state::{
 use crate::types::identifiers::ObjectId;
 use crate::types::mana::{ManaCost, ManaCostShard};
 use crate::types::player::PlayerId;
+use crate::types::zones::Zone;
 
 use super::{EffectError, ResolvedAbility};
 
@@ -150,8 +155,22 @@ pub fn resolve(
         // base.scaled(n) on submit (engine_resolution_choices). A scale without X
         // (TrackedSetSize: Thelon's Curse, Magnetic Mountain, Mudslide, Dream Tides)
         // was already chosen by an earlier instruction and stays on the direct path below.
-        if times.contains_x() {
-            let max = resolution_mana_per_unit_max(state, payer, ability.source_id, base);
+        //
+        // CR 107.3f + CR 107.1c + CR 608.2d: an `UpTo { max }` scale is the same
+        // player-chosen multiplier with an upper bound ("you may pay {X} … X can't
+        // be greater than the amount of life you gained this turn": Shanna,
+        // Purifying Blade) — the offered range stops at that bound.
+        let chosen_times_cap = match times {
+            QuantityExpr::UpTo { max } => Some(Some(max.as_ref())),
+            _ if times.contains_x() => Some(None),
+            _ => None,
+        };
+        if let Some(cap) = chosen_times_cap {
+            let mut max = resolution_mana_per_unit_max(state, payer, ability.source_id, base);
+            if let Some(cap) = cap {
+                let cap = resolve_quantity_with_targets(state, cap, &payment_ability).max(0);
+                max = max.min(u32::try_from(cap).unwrap_or(0));
+            }
             state.waiting_for = WaitingFor::PayAmountChoice {
                 player: payer,
                 resource: PayableResource::Mana {
@@ -228,7 +247,7 @@ pub fn resolve(
         // continuation so the subsequent "that much damage" effect reads the
         // player's chosen value. This X-prompt stays adapter-side; the authority
         // pays a concrete `PayEnergy` amount only.
-        AbilityCost::PayEnergy { amount } if is_pay_any_amount(amount) => {
+        AbilityCost::PayEnergy { amount } if pay_any_amount_floor(amount).is_some() => {
             // CR 107.14: the maximum is what one CHECKED payment can remove — the reserve AND
             // the per-turn paid-or-lost tally's remaining room — not the bare reserve, so the
             // prompt never offers an amount its own settlement would refuse.
@@ -238,15 +257,55 @@ pub fn resolve(
                 .find(|p| p.id == payer)
                 .map(crate::game::effects::life::max_representable_energy_spend)
                 .unwrap_or(0);
+            // CR 107.1c + CR 118.3: "pay one or more {E}" offers only amounts from
+            // its floor up; a player who can't reach the floor can't pay at all.
+            let min = pay_any_amount_floor(amount).unwrap_or(0);
+            if max < min {
+                state.cost_payment_failed_flag = true;
+                return Ok(());
+            }
             state.waiting_for = WaitingFor::PayAmountChoice {
                 player: payer,
                 resource: PayableResource::Energy,
-                min: 0,
+                min,
                 max,
                 accumulated: 0,
                 source_id: ability.source_id,
                 pending_mana_ability: None,
             };
+        }
+        // CR 608.2d + CR 609.3: an exact "remove N counters from among <objects>"
+        // paid while resolving (Overseer of Vault 76). The members are the
+        // payer's view of the population; with fewer than N such counters among
+        // them nothing is removed and the payment fails, so a "When you do"
+        // rider doesn't follow. Otherwise the payer distributes exactly N.
+        AbilityCost::RemoveCounter {
+            count,
+            target: Some(population),
+            selection: CounterCostSelection::AmongObjects,
+            ..
+        } => {
+            let filter_ctx = FilterContext::from_ability(&payment_ability);
+            let sources: Vec<ObjectId> =
+                crate::game::targeting::zone_object_ids(state, Zone::Battlefield)
+                    .into_iter()
+                    .filter(|id| {
+                        state
+                            .objects
+                            .get(id)
+                            .is_some_and(|obj| !obj.is_phased_out_permanent())
+                            && matches_target_filter(state, *id, population, &filter_ctx)
+                    })
+                    .collect();
+            if !super::counters::begin_exact_counter_removal_among(
+                state,
+                Box::new(payment_ability),
+                sources,
+                *count,
+                events,
+            ) {
+                state.cost_payment_failed_flag = true;
+            }
         }
         // CR 119.4 + CR 118.3 + CR 119.8: "pay any amount of life" — suspend the
         // chain and surface a `PayAmountChoice` prompt (mirrors the energy "any

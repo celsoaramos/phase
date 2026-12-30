@@ -107,6 +107,30 @@ pub(super) fn tap_untap_target_ids(
         filter if ability.targets.is_empty() && super::EVENT_SUBJECT_ANAPHORS.contains(filter) => {
             crate::game::targeting::resolve_event_referent_permanents_for(state, ability, filter)
         }
+        // CR 301.5a + CR 303.4b + CR 115.10a: "tap or untap equipped creature"
+        // (Sword of the Paruns) names the source's attachment host, which the
+        // game determines as the instruction resolves: no object target was
+        // declared (a `ChooseOneOf` branch carries only its chooser as a
+        // player ref), so read the host from the source's attachment.
+        filter
+            if ability.target_choice_timing == TargetChoiceTiming::Resolution
+                && filter.contains_source_attachment_host()
+                && !ability
+                    .targets
+                    .iter()
+                    .any(|target| matches!(target, TargetRef::Object(_))) =>
+        {
+            crate::game::targeting::resolved_object_ids_for_filter(state, ability, filter)
+        }
+        // CR 608.2c: "untap them" after a mass instruction with no declared
+        // target ("Remove all attacking creatures from combat and untap them"
+        // — Illusionist's Gambit) names the population that instruction
+        // published, exactly as a `ParentTarget` grant with no targets does
+        // (`effect::bind_transient_effect`).
+        TargetFilter::ParentTarget if ability.targets.is_empty() => state
+            .chain_tracked_set_id
+            .map(|id| crate::game::merge::tracked_set_found_objects(state, id, Some(ability), None))
+            .unwrap_or_default(),
         // CR 608.2c + CR 115.10a: a chosen-group reader can narrow the
         // previously announced group ("the chosen permanents you control").
         // Resolve the filter against the full bound occurrence list so its
@@ -404,11 +428,11 @@ pub(super) fn prompt_resolution_battlefield_choice(
         // failure is preserved. A non-empty-but-under-filled pool likewise falls
         // through so partial selections keep their existing behavior.
         Err(_) => {
-            if eligible.is_empty()
-                && !crate::game::ability_utils::multi_target_needs_quantity_choice(
-                    state, ability, spec,
-                )
+            if crate::game::ability_utils::multi_target_needs_quantity_choice(state, ability, spec)
             {
+                return false;
+            }
+            if eligible.is_empty() {
                 events.push(GameEvent::EffectResolved {
                     kind: effect_kind,
                     source_id: ability.source_id,
@@ -416,7 +440,18 @@ pub(super) fn prompt_resolution_battlefield_choice(
                 });
                 return true;
             }
-            return false;
+            // CR 609.3: an exact count larger than the eligible pool ("taps an
+            // untapped artifact, creature, or land they control for each fade
+            // counter", Tangle Wire, with too few untapped permanents) does as
+            // much as possible — every eligible permanent.
+            if matches!(effect_kind, EffectKind::Tap | EffectKind::Untap) {
+                crate::game::ability_utils::MultiTargetBounds {
+                    min: eligible.len(),
+                    max: eligible.len(),
+                }
+            } else {
+                return false;
+            }
         }
     };
 
@@ -431,7 +466,7 @@ pub(super) fn prompt_resolution_battlefield_choice(
 
     state.waiting_for = WaitingFor::EffectZoneChoice {
         performed_by: None,
-        player: ability.controller,
+        player: instructed_chooser(state, ability, target),
         cards: eligible,
         count: bounds.max,
         min_count: bounds.min,
@@ -466,10 +501,54 @@ pub(super) fn prompt_resolution_battlefield_choice(
     true
 }
 
+/// CR 608.2d: the player who makes an untargeted tap/untap choice while the
+/// effect resolves is the player the instruction names — "that player taps an
+/// untapped … they control" (Tangle Wire) is chosen by the upkeep's player, not
+/// by the ability's controller. Phrases scoped to "you" keep the controller.
+fn instructed_chooser(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> crate::types::player::PlayerId {
+    use crate::types::ability::ControllerRef;
+    // A type union ("an artifact, creature, or land they control") names the
+    // same controller on every leg.
+    let controller = match target {
+        TargetFilter::Typed(typed) => typed.controller.clone(),
+        TargetFilter::Or { filters } => {
+            let mut legs = filters.iter().map(|leg| match leg {
+                TargetFilter::Typed(typed) => typed.controller.clone(),
+                _ => None,
+            });
+            let first = legs.next().flatten();
+            legs.all(|leg| leg == first).then_some(first).flatten()
+        }
+        _ => None,
+    };
+    match controller {
+        Some(ControllerRef::ScopedPlayer) => ability.scoped_player,
+        Some(ControllerRef::TriggeringPlayer) => {
+            crate::game::quantity::triggering_event_player(state)
+        }
+        _ => None,
+    }
+    .unwrap_or(ability.controller)
+}
+
 /// CR 608.2c: the permanents a mass "tap/untap all ..." instruction selects:
 /// every battlefield permanent its filter matches, whether or not its status
 /// changes. The resolver walks this set, and a following "they" names it.
 fn mass_tap_state_selection(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Vec<ObjectId> {
+    mass_population(state, ability, target)
+}
+
+/// CR 115.1 + CR 608.2c: the permanents a non-targeting mass instruction's
+/// population filter selects, read with the ability's context.
+pub(crate) fn mass_population(
     state: &GameState,
     ability: &ResolvedAbility,
     target: &TargetFilter,
@@ -502,6 +581,13 @@ pub(crate) fn selection_before_resolution(
             scope: EffectScope::All,
             ..
         } => mass_tap_state_selection(state, ability, target),
+        // CR 506.4 + CR 608.2c: "remove all attacking creatures from combat
+        // and untap them" — once removed, the creatures no longer match
+        // "attacking", so "them" binds the population read before acting.
+        Effect::RemoveFromCombat {
+            target,
+            scope: EffectScope::All,
+        } => mass_population(state, ability, target),
         _ => Vec::new(),
     }
 }
@@ -1043,6 +1129,7 @@ mod tests {
             object_id: tapped,
             caused_by: None,
             incarnation: Some(state.objects[&tapped].incarnation),
+            occasion: Default::default(),
         });
         let ability = ResolvedAbility::new(
             Effect::SetTapState {

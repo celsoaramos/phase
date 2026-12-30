@@ -100,6 +100,32 @@ mod mf_flags_1203;
 mod mf_flags_1205;
 mod mf_flags_1209;
 mod mf_flags_1209b;
+mod mf_flags_1222;
+mod mf_flags_1222b;
+mod mf_flags_1223;
+mod mf_flags_1223b;
+mod mf_flags_1223c;
+mod mf_flags_1223d;
+mod mf_flags_1224;
+mod mf_flags_1224c;
+mod mf_flags_1224d;
+mod mf_flags_1225;
+mod mf_flags_1225b;
+mod mf_flags_1225c;
+mod mf_flags_1225d;
+mod mf_flags_1226;
+pub(crate) mod mf_flags_1226b;
+mod mf_flags_1226d;
+mod mf_flags_1226e;
+mod mf_flags_1227;
+mod mf_flags_1227c;
+mod mf_flags_1227d;
+mod mf_flags_1228c;
+mod mf_flags_1229;
+mod mf_flags_1229b;
+mod mf_flags_1229d;
+mod mf_flags_1230;
+mod mf_flags_1230b;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -287,7 +313,11 @@ pub(crate) fn gate_prepared_candidates(
                     cast_facts: None,
                     search_depth: crate::policies::context::SearchDepth::Root,
                 };
-                if declining_strands_linked_exile_mana(&policy_ctx) {
+                // 30/12/2026 (flag 9d79208d): Mana Vault left tapped into Sanguine Bond +
+                // Exquisite Blood.
+                if declining_strands_linked_exile_mana(&policy_ctx)
+                    || mf_flags_1230b::declining_leaves_lethal_tapped_damage(&policy_ctx)
+                {
                     GateDecision::Reject
                 } else {
                     assess_candidate(&policy_ctx)
@@ -320,11 +350,20 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         }
         GameAction::CastSpell { .. } | GameAction::ActivateAbility { .. } => assess_pre_cast(ctx),
         GameAction::ChooseX { .. } | GameAction::SelectModes { .. } => {
-            assess_counter_announcement(ctx).unwrap_or(GateDecision::Allow)
+            // 25/12/2026 (flag 01ceb3ea): Curse of the Swine with X past the opposing
+            // creatures exiled the robot's own commander.
+            mf_flags_1225::assess_x_past_the_opposing_targets(ctx)
+                .or_else(|| assess_counter_announcement(ctx))
+                .unwrap_or(GateDecision::Allow)
         }
         GameAction::ChooseTarget {
             target: Some(target),
         } => {
+            // 28/12/2026 ("jogada ruim do robô" 62112580): an optional fight that only
+            // loses the robot's creature. Proof-backed; fails open.
+            if mf_flags_1228c::throws_the_fighter_away(ctx, target) {
+                return GateDecision::Reject;
+            }
             if let Some(rejection) = reject_futile_target(ctx, target) {
                 return rejection;
             }
@@ -387,6 +426,11 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         // `search::fallback_action`, which emits CancelCast when the scored
         // pool is empty.
         GameAction::CancelCast => GateDecision::Reject,
+        // 23/12/2026 ("jogada ruim do robô" 806d90ce): Serra's Emissary naming Artifact
+        // while facing a creature. Proof-backed; fails open.
+        GameAction::ChooseOption { .. } => {
+            mf_flags_1223::assess_protection_from_card_type(ctx).unwrap_or(GateDecision::Allow)
+        }
         // 15/11/2026 ("jogada ruim do robô" 798f877a, 5ea1eee8): saddling a Mount
         // that has no attack left this turn taps the saddlers through the
         // opponent's turn for nothing. Proof-backed; fails open.
@@ -397,6 +441,16 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         // already met every STATION threshold taps a creature for nothing.
         GameAction::ActivateStation { .. } => {
             mf_flags_1126c::assess_station(ctx).unwrap_or(GateDecision::Allow)
+        }
+        // 23/12/2026 ("jogada ruim do robô" 3ec9b8c0): a sacrifice paid with a lasting
+        // creature while a token doomed at the end step could pay it. Fails open.
+        GameAction::SelectCards { cards } if mf_flags_1223d::reject_payment(ctx, cards) => {
+            GateDecision::Reject
+        }
+        // 25/12/2026 ("jogada ruim do robô" d1582d0b): Wirewood Symbiote returned the
+        // very Elf it was untapping. Proof-backed; fails open.
+        GameAction::SelectCards { cards } if mf_flags_1225b::reject_payment(ctx, cards) => {
+            GateDecision::Reject
         }
         GameAction::PassPriority => {
             if pass_strands_engine_permanent(ctx) {
@@ -559,6 +613,36 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         return decision;
     }
 
+    // 22/12/2026 ("jogada ruim do robô" 3eb59981, 230a6cb7): Turn Inside Out in the
+    // robot's own draw step, with the whole turn still ahead. And cf46fb35: Savage
+    // Beating with no creature of its own. Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1222::assess_early_step_trick(ctx)
+        .or_else(|| mf_flags_1222::assess_own_creatures_spell_without_creatures(ctx))
+    {
+        return decision;
+    }
+
+    // 22/12/2026 ("jogada ruim do robô" a4671171): Path to Exile on a 1/1 Goblin token
+    // with no text gives the opponent a land for it. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1222b::assess_compensated_removal_on_tokens(ctx)
+        // Flag 1650d63d: Thrashing Brontodon sacrificed with only an indestructible
+        // permanent and the robot's own as targets.
+        .or_else(|| mf_flags_1222b::assess_sacrifice_to_destroy_nothing(ctx))
+        // Flag 12835245: Monstrous Rage on an attacker Path to Exile is exiling.
+        .or_else(|| mf_flags_1222b::assess_pump_on_a_doomed_combatant(ctx))
+    {
+        return decision;
+    }
+
+    // 24/12/2026 ("jogada ruim do robô" 17c4189b): Fling with a 2-power creature that
+    // kills nothing. Flag 51ba56e5: a second Monstrous Rage before the first resolves.
+    // Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1224::assess_fling_for_nothing(ctx)
+        .or_else(|| mf_flags_1224::assess_pump_over_own_pump(ctx))
+    {
+        return decision;
+    }
+
     // 24/11/2026 ("jogada ruim do robô" f909ba45): Chord of Calling with X stuck at 0
     // and no mana-value-0 creature in the library searches for nothing.
     if let Some(decision) = mf_flags_1124::assess_zero_x_creature_search(ctx) {
@@ -570,6 +654,57 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // of the robot's own power than the opponents' is a net loss. Proof-backed;
     // fails open.
     if let Some(decision) = mf_flags_1124b::assess_self_sweeper(ctx) {
+        return decision;
+    }
+
+    // 24/12/2026 ("jogada ruim do robô" c1b7648a): Vanquish the Horde on a board that
+    // had lethal on the attack. Fails open.
+    if let Some(decision) = mf_flags_1224c::assess_sweep_before_lethal_attack(ctx) {
+        return decision;
+    }
+
+    // 24/12/2026 ("jogada ruim do robô" 5377375d, 3aaea67a): Deadly Dispute sacrificing
+    // the only creature, Academic Dispute in the end step. Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1224d::assess_cantrip_for_the_only_body(ctx)
+        .or_else(|| mf_flags_1224d::assess_combat_requirement_after_combat(ctx))
+        // 28/12/2026 (flag f56b7c0c): Academic Dispute on the opponent's creature in its
+        // own turn. Flag 3d154ab2: Blessed Respite (a Fog) with no attacker declared.
+        .or_else(|| mf_flags_1229::assess_block_requirement_on_the_attacker(ctx))
+        .or_else(|| mf_flags_1229::assess_fog_without_attackers(ctx))
+        // 29/12/2026 (flag a6503fed): Dispatch without metalcraft on a creature that had
+        // just come in. Flag e7c81014: Drown in the Loch on a tapped token in its own turn.
+        .or_else(|| mf_flags_1229b::assess_tap_on_an_idle_creature(ctx))
+        .or_else(|| mf_flags_1229b::assess_flexible_answer_in_own_turn(ctx))
+        // 29/12/2026 (flag 53bbe788): Cleansing Nova into Blood Artist at 8 life. Flag
+        // 41d56898: outlast on the best blocker under lethal power.
+        .or_else(|| mf_flags_1229d::assess_sweep_the_drain_makes_lethal(ctx))
+        .or_else(|| mf_flags_1229d::assess_self_counter_with_a_needed_blocker(ctx))
+        // 29/12/2026 (flag ce484387): Hex Parasite with X = 0, turn after turn. Flag
+        // 66fdb20f: Goblin Bombardment fed the only creature for 1 damage.
+        .or_else(|| mf_flags_1230::assess_counter_removal_for_nothing(ctx))
+        .or_else(|| mf_flags_1230::assess_last_body_for_a_ping(ctx))
+        // 30/12/2026 (flag 1fe895a9): Spinerock Knoll with no damage dealt.
+        .or_else(|| mf_flags_1230b::assess_payoff_condition_unmet(ctx))
+    {
+        return decision;
+    }
+
+    // 25/12/2026 ("jogada ruim do robô" 86613c0d, 7d09a1da): goad in a duel on a creature
+    // the robot cannot block, and a blocker tapped to give haste under a lethal crackback.
+    // Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1225::assess_goad_in_a_duel(ctx)
+        .or_else(|| mf_flags_1225::assess_haste_grant_for_a_blocker(ctx))
+        // Flags fd7e9778, 01ceb3ea: Chaos Warp with only its own permanents to aim at.
+        .or_else(|| mf_flags_1225::assess_removal_without_an_opposing_target(ctx))
+    {
+        return decision;
+    }
+
+    // 25/12/2026 (flags d9e2c5a6, 1e9bd33a, e74c7277): Spawning Pit fed for a counter
+    // nothing needed yet, and Mind Stone cast with a four-drop's mana. Both fail open.
+    if let Some(decision) = mf_flags_1225c::assess_sacrifice_for_currency(ctx)
+        .or_else(|| mf_flags_1225c::assess_rock_before_the_big_creature(ctx))
+    {
         return decision;
     }
 
@@ -604,11 +739,54 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         return decision;
     }
 
+    // 23/12/2026 ("jogada ruim do robô" 3ae630d7): Wizard's Staff activated over and over
+    // while already on the only Wizard. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1223::assess_equip_without_a_better_host(ctx) {
+        return decision;
+    }
+
+    // 27/12/2026 ("jogada ruim do robô" 3d54d9de): Skullclamp walked from one Goblin to
+    // the next for {1} each time. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1227c::assess_futile_reequip(ctx) {
+        return decision;
+    }
+
+    // 23/12/2026 ("jogada ruim do robô" b8bac02f): Solitude evoked in the opponent's
+    // first upkeep, exiling a second card from hand with no creature on the
+    // battlefield. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1223b::assess_evoke_without_a_target(ctx) {
+        return decision;
+    }
+
     // 25/11/2026 ("jogada ruim do robô" 7dee6cac): Aether Meltdown (-4/-0) cast on
     // the robot's own creature, with no creature on the opponent's side, only for
     // its enters energy. A harmful Aura with no opponent permanent to enchant hurts
     // the robot. Proof-backed; fails open.
     if let Some(decision) = mf_flags_1125b::assess_self_harmful_aura(ctx) {
+        return decision;
+    }
+
+    // 25/12/2026 ("jogada ruim do robô" 5120b91b): Angelic Destiny cast with only the
+    // opponent's Zombie tokens to enchant. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1225d::assess_aura_gift_to_an_opponent(ctx) {
+        return decision;
+    }
+
+    // 26/12/2026 ("jogada ruim do robô" 2b328b94): Aether Meltdown (-4/-0) spent on a lone
+    // 1/1. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1226::assess_power_aura_on_harmless_creatures(ctx) {
+        return decision;
+    }
+
+    // 26/12/2026 ("jogada ruim do robô" bd71d78f): Collective Resistance on the opponent's
+    // only creature. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1226b::assess_modal_gift_to_an_opponent(ctx) {
+        return decision;
+    }
+
+    // 27/12/2026 ("jogada ruim do robô" f2e26a6d): Moment of Craving (-2/-2) on a 2/3 before
+    // attackers. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1227::assess_shrink_that_kills_nothing(ctx) {
         return decision;
     }
 
@@ -648,6 +826,12 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         return decision;
     }
 
+    // 25/12/2026 ("jogada ruim do robô" 322d6975): Earth Kingdom Protectors sacrificed
+    // for indestructible with no combat and no threat on the stack.
+    if let Some(decision) = mf_flags_1126b::assess_idle_protection_sacrifice(ctx) {
+        return decision;
+    }
+
     // 26/11/2026 ("jogada ruim do robô" dcaaede3): Seam Rip cast against an
     // opponent with no nonland permanent. Its only ability is an enters trigger
     // with no legal target (CR 603.3d), so the card does nothing.
@@ -659,6 +843,18 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // cast with X = 0 the only affordable value — it entered as a 0/0 and died
     // (CR 704.5f). Proof-backed; fails open.
     if let Some(decision) = mf_flags_1129::assess_zero_toughness_x_creature(ctx) {
+        return decision;
+    }
+
+    // 26/12/2026 (report 534c555f): Giada, Font of Hope cast into the opponent's Elesh Norn,
+    // Grand Cenobite entered as a 0/0 and died. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1226d::assess_creature_dead_on_arrival(ctx) {
+        return decision;
+    }
+
+    // 26/12/2026 ("jogada ruim do robô" 712d596d): Night Nurse flashed in during the
+    // opponent's main phase with the counterspell mana. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1226e::assess_flash_creature_before_combat(ctx) {
         return decision;
     }
 
@@ -1632,9 +1828,38 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     if mf_flags_1205::reject_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
+    // 27/12/2026 (flag 3d54d9de): the same for Skullclamp, while another host gains.
+    if mf_flags_1227c::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 27/12/2026 (flag bbde4f0d): the weakest creature named as the source of a one-sided
+    // fight while another legal source kills something worth more.
+    if mf_flags_1227d::reject_source(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
     // 09/12/2026 (flag 2e46b33e): a copied pure creature boon retargeted onto
     // the opponent's creature while the robot's own stays a legal target.
     if mf_flags_1209::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 22/12/2026 (flag a4671171): removal that hands back a land aimed at a small
+    // textless token while an opposing creature worth the card is a legal target.
+    if mf_flags_1222b::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 23/12/2026 (flags 6d73a1eb, 738d5744): destroy/exile aimed at a textless
+    // creature while a legal target of the same player is better in every way.
+    if mf_flags_1223c::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 25/12/2026 (flag fd7e9778): Chaos Warp on the robot's own commander while an
+    // opposing permanent was a legal target.
+    if mf_flags_1225::reject_own_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 25/12/2026 (flag 7871705e): Lava Dart on a one-mana Elf while Priest of Titania,
+    // making five, was a legal target.
+    if mf_flags_1225c::reject_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     None
@@ -3026,17 +3251,29 @@ fn conditional_destroy_kills(
 /// attack trigger), which would keep almost every real board from proving a
 /// whiff. An opponent's cast hook is a reason NOT to cast, never a payoff.
 fn caster_has_cast_payoff(state: &GameState, spell_id: ObjectId) -> bool {
+    caster_has_cast_payoff_besides(state, spell_id, None)
+}
+
+/// [`caster_has_cast_payoff`] leaving out `gone`: a permanent sacrificed to pay for the
+/// spell has left before the spell becomes cast (CR 601.2h-i) and sees nothing.
+fn caster_has_cast_payoff_besides(
+    state: &GameState,
+    spell_id: ObjectId,
+    gone: Option<ObjectId>,
+) -> bool {
     let Some(spell) = state.objects.get(&spell_id) else {
         return true;
     };
     let caster = spell.controller;
     if state.battlefield.iter().copied().any(|source_id| {
-        synthetic_keyword_spell_cast_trigger_applies(state, source_id, caster, spell_id)
+        Some(source_id) != gone
+            && synthetic_keyword_spell_cast_trigger_applies(state, source_id, caster, spell_id)
     }) {
         return true;
     }
     battlefield_active_triggers(state).any(|(source, active)| {
         source.controller == caster
+            && Some(source.id) != gone
             && matches!(
                 active.definition.mode,
                 TriggerMode::SpellCast
@@ -4054,6 +4291,7 @@ mod tests {
             unreachable!("fixture mana source has a mana effect");
         };
         grants.push(ManaSpellGrant::TriggerOnSpend {
+            activation: None,
             filter: TargetFilter::Any,
             ability: Box::new(zero_gain_definition()),
         });
@@ -4095,6 +4333,7 @@ mod tests {
                     },
                     restrictions: vec![],
                     grants: vec![ManaSpellGrant::TriggerOnSpend {
+                        activation: None,
                         filter: TargetFilter::Any,
                         ability: Box::new(zero_gain_definition()),
                     }],
@@ -4891,6 +5130,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             vec![cast_history_activation(Zone::Command)],
+            Vec::new(),
         );
 
         assert!(
@@ -5596,6 +5836,7 @@ mod tests {
                     frequency: engine::types::statics::CastFrequency::Unlimited,
                     source_id: None,
                     invalidation: None,
+                    starts: engine::types::ability::PlayPermissionStart::Immediately,
                     source_name: None,
                     exiled_by_ability_controller: None,
                     mana_spend_permission: None,
@@ -6177,6 +6418,7 @@ mod tests {
                 count: 1,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             }))
             .id();
         scenario.with_mana_pool(P0, pooled_mana(ManaType::Colorless, 4));
@@ -7110,6 +7352,7 @@ mod tests {
                 window: TurnWindow::ThisTurn,
             }),
             reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef);
         modifier.active_zones = engine::types::zones::self_spell_cost_mod_active_zones();
@@ -7677,6 +7920,7 @@ mod tests {
                         },
                         restrictions: vec![],
                         grants: vec![engine::types::mana::ManaSpellGrant::TriggerOnSpend {
+                            activation: None,
                             filter: TargetFilter::Any,
                             ability: Box::new(zero_gain_definition()),
                         }],
@@ -7706,6 +7950,7 @@ mod tests {
                         count: 1,
                         zone: Some(Zone::Graveyard),
                         filter: None,
+                        constraint: None,
                     });
                 }
                 MetadataCase::OptionalPlayerFilter => {
@@ -8535,6 +8780,7 @@ mod tests {
         edit_first_unit(&mut pool_state, &|unit| {
             unit.source_id = pool_grant_source;
             unit.grants.push(ManaSpellGrant::TriggerOnSpend {
+                activation: None,
                 filter: TargetFilter::Any,
                 ability: Box::new(zero_gain_definition()),
             });

@@ -309,7 +309,20 @@ fn run_state_based_action_iterations(
         }
         // CR 704.5a-c + CR 704.6c: collect every player-loss SBA from this
         // check before applying any of them.
-        let losses = player_losses(state);
+        let mut losses = player_losses(state);
+        // CR 104.3 + CR 614.1a: "If you would lose the game, instead …"
+        // replaces a loss before it happens; the replacement's effect is
+        // itself an action this check performed.
+        if !losses.is_empty() {
+            let proposed = losses.len();
+            let proposal = super::elimination::replace_game_losses(state, &mut losses, events);
+            if losses.len() != proposed {
+                any_performed = true;
+            }
+            if proposal == super::elimination::GameLossProposal::AwaitingChoice {
+                return (DepartureResume::Settled, true);
+            }
+        }
         if !losses.is_empty() {
             any_performed = true;
             let outcome = super::elimination::eliminate_players(state, &losses, departures, events);
@@ -815,6 +828,9 @@ fn static_affects_player(
         Some(TargetFilter::Typed(TypedFilter { controller, .. })) => match controller {
             Some(ControllerRef::You) => source_controller == player_id,
             Some(ControllerRef::Opponent) => source_controller != player_id,
+            // CR 102.4: team membership needs game state this check is not
+            // given; fail closed.
+            Some(ControllerRef::YourTeam) => false,
             // CR 109.4: TargetPlayer has no meaning for static-ability scoping
             // against a player. Fail closed.
             Some(ControllerRef::ScopedPlayer) => false,
@@ -2151,6 +2167,26 @@ fn check_world_rule(
     stamp_sba_departures(state, events, &performed_ids);
 }
 
+/// CR 101.1 + CR 704.5: is `permanent_id` exempt from `action` — does an active
+/// `StateBasedActionDoesntApply { action }` static name it among its affected
+/// permanents (Sanctum Lurker: "Planeswalkers you control aren't put into their
+/// owners' graveyards for having 0 loyalty")? The static-presence index gates
+/// the scan, so a game without such a static pays one lookup.
+fn state_based_action_exempt(
+    state: &GameState,
+    permanent_id: crate::types::identifiers::ObjectId,
+    action: crate::types::statics::StateBasedAction,
+) -> bool {
+    super::static_abilities::check_static_ability(
+        state,
+        StaticMode::StateBasedActionDoesntApply { action },
+        &super::static_abilities::StaticCheckContext {
+            target_id: Some(permanent_id),
+            ..Default::default()
+        },
+    )
+}
+
 /// CR 704.5i + CR 306.9: A planeswalker with loyalty 0 is put into its owner's graveyard.
 fn check_zero_loyalty(
     state: &mut GameState,
@@ -2165,7 +2201,11 @@ fn check_zero_loyalty(
             live_battlefield_object(state, id).is_some_and(|obj| {
                 obj.card_types.core_types.contains(&CoreType::Planeswalker)
                     && obj.loyalty.is_some_and(|l| l == 0)
-            })
+            }) && !state_based_action_exempt(
+                state,
+                *id,
+                crate::types::statics::StateBasedAction::ZeroLoyalty,
+            )
         })
         .collect();
 
@@ -2540,6 +2580,29 @@ fn check_battle_protector(
     }
 }
 
+/// CR 714.4: whether `id` is a Saga at or past its final chapter with no ability of its own
+/// that has triggered but not yet left the stack.
+fn is_spent_saga(
+    state: &GameState,
+    waiting: &[crate::game::triggers::PendingTriggerContext],
+    id: ObjectId,
+) -> bool {
+    live_battlefield_object(state, &id).is_some_and(|saga| {
+        let lore = saga.counters.get(&CounterType::Lore).copied().unwrap_or(0);
+        lore > 0 && saga.final_chapter_number().is_some_and(|last| lore >= last)
+    }) && !is_source_of_ability_not_yet_left_stack(state, waiting, id)
+}
+
+/// CR 704.3 + CR 714.4: a Saga still on the battlefield whose sacrifice waited for a chapter
+/// ability that then left the stack without resolving, removed for having no legal target
+/// (CR 603.3d). Placement runs after the state-based check, so the boundary owes one more.
+pub(crate) fn has_spent_saga(state: &GameState) -> bool {
+    state
+        .battlefield
+        .iter()
+        .any(|id| is_spent_saga(state, &[], *id))
+}
+
 /// CR 704.5s + CR 714.4: Sacrifice Sagas that have reached their final chapter,
 /// unless an ability of this Saga has triggered but not yet left the stack, or a
 /// lore counter was just added (its chapter trigger is not collected yet).
@@ -2554,22 +2617,7 @@ fn check_saga_sacrifice(
         .iter()
         .copied()
         .filter(|id| {
-            let obj = match live_battlefield_object(state, id) {
-                Some(o) => o,
-                None => return false,
-            };
-            let final_ch = match obj.final_chapter_number() {
-                Some(n) => n,
-                None => return false,
-            };
-            let lore_count = obj.counters.get(&CounterType::Lore).copied().unwrap_or(0);
-            if lore_count < final_ch {
-                return false;
-            }
-
-            // CR 714.4: not while an ability of this Saga has triggered but not
-            // yet left the stack.
-            if is_source_of_ability_not_yet_left_stack(state, waiting, *id) {
+            if !is_spent_saga(state, waiting, *id) {
                 return false;
             }
 
@@ -3829,6 +3877,7 @@ mod tests {
                     kind: AttachmentKind::Aura,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Exclude,
+                    supertype: None,
                 }]),
             )));
             aura.attached_to = Some(host.into());

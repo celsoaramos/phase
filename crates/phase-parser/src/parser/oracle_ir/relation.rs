@@ -38,9 +38,10 @@ pub(crate) enum DocumentRelationIr {
     /// `outcome` records how the pair is applied. An unmodified LTB return is
     /// `ReturnsExiledBySource`: applying it rewrites the LTB into a return of
     /// the cards exiled by this source (CR 607.2a, CR 607.3) and leaves the ETB
-    /// unchanged. A return carrying an entry rider (Realm Razer's "return the
-    /// exiled cards to the battlefield TAPPED") is `ModifierUnsupported`: the
-    /// emitted return carries no entry rider, so the LTB return is marked
+    /// unchanged; a "tapped" entry status (Realm Razer) rides on that return. A
+    /// return carrying any other entry rider (counters, a new controller, face
+    /// down) is `ModifierUnsupported`: the emitted return carries no such
+    /// rider, so the LTB return is marked
     /// unsupported through `Effect::unimplemented` and coverage reports the gap.
     /// See `trigger_is_ltb_return_shape` and
     /// `change_zone_return_has_no_entry_modifiers` in `parser/oracle.rs`.
@@ -89,6 +90,16 @@ pub(crate) enum DocumentRelationIr {
         producer: OracleItemId,
         consumer: OracleItemId,
     },
+    /// CR 614.1c + CR 614.12 + CR 608.2c: A separate conditional paragraph
+    /// whose singular anaphor ("that creature enters with two additional
+    /// +1/+1 counters on it", Necromantic Summons' spell mastery line) modifies
+    /// how the object moved by the preceding paragraph's battlefield mover
+    /// enters. Applying the relation folds the rider in as the mover's gated
+    /// entry-counter sub-ability, the same shape the same-line form lowers to.
+    CrossItemEntryCounterRider {
+        mover: OracleItemId,
+        rider: OracleItemId,
+    },
     /// CR 607.2d: A "choose a [value]" producer linked to an ability that reads
     /// "the chosen [value]" back. One parameterized relation; `LinkedChoiceKind`
     /// distinguishes the value kind and the consumer surface that reads it.
@@ -119,9 +130,9 @@ pub(crate) enum LinkedExileOutcome {
     /// CR 607.2a + CR 607.3: The LTB return is unmodified. Applying the relation
     /// rewrites the LTB into a return of every card exiled by this source.
     ReturnsExiledBySource,
-    /// The LTB return carries an entry modifier (Realm Razer's "return the
-    /// exiled cards to the battlefield tapped") the emitted return carries no
-    /// rider for. Applying the relation attaches an `Effect::unimplemented`
+    /// The LTB return carries an entry modifier (counters, a new controller,
+    /// face down — anything but a tapped/untapped status) the emitted return
+    /// carries no rider for. Applying the relation attaches an `Effect::unimplemented`
     /// marker to the LTB return trigger so coverage reports the gap.
     /// `fragment` is the verbatim LTB return text, captured at detection time
     /// because the relation applier no longer has access to the item list.
@@ -210,14 +221,20 @@ pub(crate) enum LinkedChoiceKind {
     /// with a relation-synthesis payload that injects
     /// `ChooseObjectsIntoTrackedSet` → `RememberCard`, so the choice is recorded
     /// on the entering permanent as `ChosenAttribute::Card` — the durable form
-    /// the reader resolves against. Emitted only when such a reader exists, so a
-    /// chooser whose consumer reads the pick some other way (Dauntless
-    /// Bodyguard's activated ability) keeps its honest unsupported shape.
+    /// the reader resolves against. Emitted only when such a reader exists: a
+    /// static reading `ChosenCard`, or an ability listed in `linked_abilities`.
     RememberChosenObjectHost {
         chooser: OracleItemId,
         reader: OracleItemId,
         filter: TargetFilter,
         description: String,
+        /// CR 607.2d: activated and triggered abilities whose first instruction
+        /// names "the chosen <object>" with no antecedent in their own chain
+        /// (Dauntless Bodyguard's "Sacrifice ~: The chosen creature gains
+        /// indestructible"; Tyrannical Pitlord's leaves-the-battlefield
+        /// "sacrifice the chosen creature"). Their chain-local `ParentTarget`
+        /// reading is rebound to the remembered object (`ChosenCard`).
+        linked_abilities: Vec<OracleItemId>,
     },
     /// CR 607.2d: A colour choice made on ONE ability of an object, read back by
     /// a `Protection(ChosenColor)` / `HexproofFrom(ChosenColor)` grant on ANOTHER

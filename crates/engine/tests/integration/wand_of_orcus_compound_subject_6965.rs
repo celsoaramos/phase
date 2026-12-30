@@ -8,8 +8,10 @@
 //! `TargetFilter::Any` when the subject grammar returned `None`, and
 //! `TargetFilter::Any` matches unconditionally (`game/filter.rs`). So the parse
 //! FAILURE produced a BOARD-WIDE grant: every permanent the controller had —
-//! lands and artifacts included — gained deathtouch. It now produces an honest
-//! `Effect::Unimplemented` gap, and the runtime grants nothing.
+//! lands and artifacts included — gained deathtouch. The anaphor conjunct can
+//! never join a filter union, so the grant is now split: "it" takes the grant
+//! and "Zombies you control" rides as a chained sub-ability. The bearer and the
+//! Zombies gain deathtouch; lands and other creatures still do not.
 //!
 //! **2. Bind the compound subject.** Lazotep Plating — *"You and permanents you
 //! control gain hexproof until end of turn."* This construction used to be
@@ -49,7 +51,7 @@ fn keywords(runner: &GameRunner, id: ObjectId) -> Vec<Keyword> {
 }
 
 #[test]
-fn wand_of_orcus_unbindable_subject_grants_nothing_board_wide() {
+fn wand_of_orcus_grants_deathtouch_to_the_bearer_and_zombies_only() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
 
@@ -108,35 +110,18 @@ fn wand_of_orcus_unbindable_subject_grants_nothing_board_wide() {
         "the attack trigger must be on the stack, or nothing below is exercised"
     );
 
-    // ...and the trigger must carry the SPECIFIC gap this test is about. Stack
-    // presence alone proves only that a trigger was created: a regression that
-    // dropped the execute effect entirely would also grant no deathtouch and
-    // leave every assertion below green. Pin the reason, not just the silence.
+    // The compound subject now binds: the anaphor takes the grant and the
+    // population rides as a chained sub-ability (`try_parse_anaphor_and_population_keyword_grant`).
     {
         let wand_obj = runner.state().objects.get(&wand).unwrap();
         let gap = wand_obj
             .trigger_definitions
             .iter_unchecked()
             .filter_map(|entry| entry.definition.execute.as_ref())
-            .find_map(|exec| match exec.effect.as_ref() {
-                Effect::Unimplemented { name, description } => Some((name, description)),
-                _ => None,
-            })
-            .expect(
-                "the attack trigger's execute chain must be an Unimplemented gap — if it \
-                 parsed, or vanished, the deathtouch assertions below prove nothing",
-            );
-        assert_eq!(
-            gap.0, "unbound_subject",
-            "the gap must name the SUBJECT as the unbound part; another name means the \
-             clause failed elsewhere and this test stopped covering the fail-closed path"
-        );
+            .any(|exec| matches!(exec.effect.as_ref(), Effect::Unimplemented { .. }));
         assert!(
-            gap.1
-                .as_deref()
-                .is_some_and(|text| text.contains("Zombies you control")),
-            "reach-guard: the gap must quote the unbindable conjunct, got {:?}",
-            gap.1
+            !gap,
+            "the attack trigger no longer carries the unbound-subject gap"
         );
     }
 
@@ -144,20 +129,18 @@ fn wand_of_orcus_unbindable_subject_grants_nothing_board_wide() {
     runner.state_mut().layers_dirty.mark_full();
     evaluate_layers(runner.state_mut());
 
-    // The printed subject ("it and Zombies you control") carries an anaphor
-    // conjunct the union cannot bind, so the whole clause fails closed. Nothing
-    // is granted — most importantly, NOT everything.
-    for (id, label) in [
-        (host, "the equipped creature"),
-        (zombie, "a Zombie you control"),
-        (bear, "an unrelated creature you control"),
-        (land, "a LAND you control"),
+    // CR 611.2c: the equipped creature and the Zombie gain deathtouch; nothing
+    // else does — most importantly, NOT everything (issue #6965).
+    for (id, label, expected) in [
+        (host, "the equipped creature", true),
+        (zombie, "a Zombie you control", true),
+        (bear, "an unrelated creature you control", false),
+        (land, "a LAND you control", false),
     ] {
-        assert!(
-            !keywords(&runner, id).contains(&Keyword::Deathtouch),
-            "{label} must not gain deathtouch: the printed subject could not be \
-             bound, so the clause is an honest gap (issue #6965 — it used to \
-             become TargetFilter::Any and grant to every permanent)"
+        assert_eq!(
+            keywords(&runner, id).contains(&Keyword::Deathtouch),
+            expected,
+            "{label}: deathtouch must be {expected}"
         );
     }
 }

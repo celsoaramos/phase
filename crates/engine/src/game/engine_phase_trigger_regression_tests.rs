@@ -231,6 +231,7 @@ fn combat_phase_stops_pause_damage_and_end_combat_windows() {
     state.current_combat_attacker_restriction_source = Some(attacker);
     state.waiting_for = WaitingFor::DeclareBlockers {
         player: PlayerId(1),
+        declaring_for: None,
         valid_blocker_ids: Vec::new(),
         valid_block_targets: Default::default(),
         block_requirements: Default::default(),
@@ -1344,6 +1345,7 @@ fn setup_esper_sentinel_unless_payment(pay_mana: bool) -> GameState {
                     TypedFilter::default()
                         .with_type(TypeFilter::Non(Box::new(TypeFilter::Creature))),
                 )),
+                window: Default::default(),
             });
         trigger.unless_pay = Some(UnlessPayModifier {
             cost: AbilityCost::ManaDynamic {
@@ -1767,6 +1769,7 @@ fn attack_trigger_resolves_before_combat_damage_and_only_once() {
 
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![ajani, linden],
         valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
         valid_attack_targets_by_attacker: None,
@@ -1965,6 +1968,7 @@ fn lifelink_replacement_does_not_double_fire_life_gain_triggers() {
     // Declare bat as attacker
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![bat],
         valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
         valid_attack_targets_by_attacker: None,
@@ -5021,6 +5025,7 @@ fn declare_blockers_grants_ap_priority_when_no_legal_blockers() {
 
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
         valid_attack_targets_by_attacker: None,
@@ -5086,6 +5091,7 @@ fn cumulative_upkeep_exile_top_trigger() -> TriggerDefinition {
         count: 1,
         zone: Some(Zone::Library),
         filter: None,
+        constraint: None,
     })
 }
 
@@ -5166,6 +5172,7 @@ fn top_library_exile_cumulative_upkeep_exiles_top_cards_and_keeps_permanent() {
                         count: 2,
                         zone: Some(Zone::Library),
                         filter: None,
+                        constraint: None,
                     },
                     "one preloaded age counter plus the upkeep tick should require exiling two top cards"
                 );
@@ -5200,6 +5207,7 @@ fn top_library_exile_cumulative_upkeep_sacrifices_when_library_payment_unpayable
                 count: 2,
                 zone: Some(Zone::Library),
                 filter: None,
+                constraint: None,
             }
         ),
         other => panic!("expected UnlessPayment for top-library exile, got {other:?}"),

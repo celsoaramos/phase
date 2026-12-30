@@ -1,7 +1,8 @@
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{
     ChoiceAssignmentSide, ContinuousModification, Duration, Effect, EffectError, EffectKind,
-    ObjectPlayerAssignment, ResolvedAbility, TargetFilter, TargetRef,
+    NeighborAnchor, ObjectPlayerAssignment, ResolvedAbility, SeatDirection, TargetFilter,
+    TargetRef,
 };
 use crate::types::events::{
     ControlChangeEvidence, ControlChangeInstructionCapture, ControlChangeObservation, GameEvent,
@@ -345,14 +346,19 @@ pub fn resolve_all(
 ) -> Result<(), EffectError> {
     let duration = ability.duration.clone().unwrap_or(Duration::Permanent);
 
-    let Effect::GainControlAll { target } = &ability.effect else {
+    let Effect::GainControlAll { target, recipient } = &ability.effect else {
         return Err(EffectError::InvalidParam(
             "expected GainControlAll effect".to_string(),
         ));
     };
 
-    // "you gain control" — the ability's controller takes control.
-    let new_controller = ability.controller;
+    // CR 110.2: "you gain control" — the ability's controller takes control;
+    // any other recipient is read through the handoff's recipient authority.
+    let recipient = if *recipient == TargetFilter::Controller {
+        ControlRecipient::Single(ability.controller)
+    } else {
+        give_control_recipient(state, ability, recipient)?
+    };
 
     // CR 608.2e + CR 603.10d: the instruction's boundary. Settle once at its
     // entrance so matching and the captured prior controllers read post-layer
@@ -362,19 +368,18 @@ pub fn resolve_all(
     // `resolved_object_filter` binds anaphoric scopes (e.g. `controller:
     // TargetPlayer`) from the ability before matching.
     let (boundary, matching) = instruction_boundary(state, ability, |state| {
-        let effective_filter = crate::game::effects::resolved_object_filter(state, ability, target);
-        let ctx = crate::game::filter::FilterContext::from_ability(ability);
-        state
-            .battlefield
-            .iter()
-            .filter(|id| {
-                crate::game::filter::matches_target_filter(state, **id, &effective_filter, &ctx)
-            })
-            .copied()
-            .collect()
+        gain_control_all_population(state, ability, target)
     });
+    // CR 613.1b + CR 608.2e: every matching permanent changes hands at once, so
+    // a recipient read from a permanent's controller is read before any change.
+    let recipient = recipient.fixed_for(state, &matching);
 
     for obj_id in matching {
+        // CR 609.3 + CR 800.4b: no recipient for this permanent (no direction
+        // was chosen, or that player left the game) — it stays where it is.
+        let Some(new_controller) = recipient.for_object(state, obj_id) else {
+            continue;
+        };
         let member = instruction_member(state, &boundary, obj_id);
         // CR 613.1b: register a Layer 2 (Control) transient continuous effect.
         // CR 611.2b: one whose duration never starts (The Wretched after its
@@ -392,6 +397,121 @@ pub fn resolve_all(
         }
         mark_echo_due_for_new_controller(state, obj_id);
         if let Some(member) = member {
+            publish_controller_changed(state, events, member, new_controller);
+        }
+    }
+
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::from(&ability.effect),
+        source_id: ability.source_id,
+        subject: None,
+    });
+
+    Ok(())
+}
+
+/// CR 613.1b + CR 611.2c: the permanents a "gain control of all <filter>"
+/// instruction applies to — the single authority shared by the resolver and
+/// the tracked-set publisher. The published set is this population, not only
+/// the `ControllerChanged` events: a member the controller already controlled
+/// is still affected by the control effect and emits no event, yet it is one
+/// of the objects a following "them" names (Fumble: "Gain control of all Auras
+/// and Equipment that were attached to it, then attach them to another
+/// creature").
+pub(crate) fn gain_control_all_population(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Vec<ObjectId> {
+    let effective_filter = crate::game::effects::resolved_object_filter(state, ability, target);
+    let mut ctx = crate::game::filter::FilterContext::from_ability(ability);
+    // CR 109.5: "you" in the printed filter is the ability's controller even
+    // while a `player_scope` fan-out rebinds `controller` to each seat — Herald
+    // of Leshrac's "each player gains control of each land they own that you
+    // control". The seat is the one who gains control, not the "you".
+    ctx.source_controller = Some(ability.original_controller.unwrap_or(ability.controller));
+    state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            crate::game::filter::matches_target_filter(state, **id, &effective_filter, &ctx)
+        })
+        .copied()
+        .collect()
+}
+
+/// CR 613.1b + CR 608.2e: "You and <other> each gain control of all <filter>
+/// the other controls" (Reins of Power). Both populations are fixed at the
+/// instruction's single boundary, before either change installs, so each
+/// permanent moves to the player who did not control it then — a permanent
+/// the first half hands over is never handed back by the second half.
+pub fn resolve_mutual_all(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let duration = ability.duration.clone().unwrap_or(Duration::Permanent);
+    let Effect::MutualGainControlAll { target, other } = &ability.effect else {
+        return Err(EffectError::InvalidParam(
+            "expected MutualGainControlAll effect".to_string(),
+        ));
+    };
+    let you = ability.controller;
+    let other = crate::game::filter::controller_ref_player(
+        state,
+        ability.source_id,
+        Some(you),
+        Some(ability),
+        other,
+    );
+    // CR 608.2b: with the other player gone (an illegal target) or naming the
+    // controller itself, no permanent changes hands.
+    if let Some(other) = other.filter(|other| *other != you) {
+        let (boundary, matching) = instruction_boundary(state, ability, |state| {
+            let effective_filter =
+                crate::game::effects::resolved_object_filter(state, ability, target);
+            let ctx = crate::game::filter::FilterContext::from_ability(ability);
+            state
+                .battlefield
+                .iter()
+                .copied()
+                .filter(|id| {
+                    state
+                        .objects
+                        .get(id)
+                        .is_some_and(|obj| obj.controller == you || obj.controller == other)
+                        && crate::game::filter::matches_target_filter(
+                            state,
+                            *id,
+                            &effective_filter,
+                            &ctx,
+                        )
+                })
+                .collect()
+        });
+        for obj_id in matching {
+            let Some(member) = instruction_member(state, &boundary, obj_id) else {
+                continue;
+            };
+            let new_controller = if member.old_controller == you {
+                other
+            } else {
+                you
+            };
+            // CR 613.1b: one Layer 2 control effect per permanent. CR 611.2b:
+            // one whose duration never starts installs nothing.
+            let installed = state.add_transient_continuous_effect(
+                ability.source_id,
+                new_controller,
+                duration.clone(),
+                TargetFilter::SpecificObject { id: obj_id },
+                vec![ContinuousModification::ChangeController],
+                None,
+            );
+            if installed.is_none() {
+                continue;
+            }
+            mark_echo_due_for_new_controller(state, obj_id);
             publish_controller_changed(state, events, member, new_controller);
         }
     }
@@ -472,7 +592,13 @@ fn gain_control_object_targets(
     let live_targets = ability.live_object_targets(state);
     let chosen_objects = super::effect_object_targets(filter, &live_targets);
 
-    if !chosen_objects.is_empty() {
+    // CR 115.10a + CR 608.2d: a described object ("a creature that player
+    // controls") is the one the controller chose while this instruction
+    // resolved; when there was nothing to choose, it changes control of
+    // nothing rather than of every object the description matches.
+    if !chosen_objects.is_empty()
+        || ability.target_choice_timing == crate::types::ability::TargetChoiceTiming::Resolution
+    {
         return chosen_objects;
     }
 
@@ -493,6 +619,12 @@ enum ControlRecipient<'a> {
     /// CR 608.2c + CR 608.2d: each object goes to the player this ability chose
     /// for it ("… gains control of the permanent for which they were chosen").
     PerObject(&'a [ObjectPlayerAssignment]),
+    /// CR 102.1 + CR 613.1b: each object goes to the player seated in
+    /// `direction` from its controller. Fixed into [`Self::Assigned`] over the
+    /// handed objects before any of them changes hands.
+    NeighborOfController(SeatDirection),
+    /// Each object's recipient, fixed before the first change.
+    Assigned(Vec<ObjectPlayerAssignment>),
 }
 
 impl ControlRecipient<'_> {
@@ -501,15 +633,49 @@ impl ControlRecipient<'_> {
     /// that object doesn't change control and no effect is installed for it,
     /// while the other entries still apply.
     fn for_object(&self, state: &GameState, object: ObjectId) -> Option<PlayerId> {
-        match self {
-            Self::Single(player) => Some(*player),
-            Self::PerObject(entries) => entries
+        let assigned = |entries: &[ObjectPlayerAssignment]| {
+            entries
                 .iter()
                 .find(|entry| entry.object == object)
                 .map(|entry| entry.player)
-                .filter(|player| crate::game::players::is_alive(state, *player)),
+                .filter(|player| crate::game::players::is_alive(state, *player))
+        };
+        match self {
+            Self::Single(player) => Some(*player),
+            Self::PerObject(entries) => assigned(entries),
+            Self::Assigned(entries) => assigned(entries),
+            Self::NeighborOfController(direction) => state
+                .objects
+                .get(&object)
+                .map(|obj| crate::game::players::neighbor(state, obj.controller, *direction)),
         }
     }
+
+    /// CR 613.1b + CR 608.2e: the instruction hands every object at once, so a
+    /// recipient read from an object's controller is read before any change.
+    fn fixed_for(self, state: &GameState, objects: &[ObjectId]) -> Self {
+        match self {
+            Self::NeighborOfController(_) => Self::Assigned(
+                objects
+                    .iter()
+                    .filter_map(|&object| {
+                        self.for_object(state, object)
+                            .map(|player| ObjectPlayerAssignment { object, player })
+                    })
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+}
+
+/// CR 101.4 + CR 103.1: the direction this ability's source recorded with
+/// "Choose left or right", if any.
+fn source_chosen_direction(state: &GameState, ability: &ResolvedAbility) -> Option<SeatDirection> {
+    state
+        .objects
+        .get(&ability.source_id)
+        .and_then(|source| source.chosen_direction())
 }
 
 /// CR 110.2 + CR 608.2c: the recipient authority of `GiveControl`.
@@ -531,6 +697,37 @@ fn give_control_recipient<'a>(
         return Ok(ControlRecipient::PerObject(
             &ability.context.object_player_assignment,
         ));
+    }
+    // CR 102.1 + CR 110.2: "… controlled by the player to their right" — each
+    // handed object goes to the neighbor of its own controller.
+    if let TargetFilter::Neighbor {
+        direction,
+        anchor: NeighborAnchor::HandedObjectController,
+    } = recipient
+    {
+        // CR 101.4 + CR 103.1: a walk in the chosen direction reads the
+        // direction the source recorded; with none recorded nobody receives.
+        return Ok(
+            match direction.resolve(source_chosen_direction(state, ability)) {
+                Some(direction) => ControlRecipient::NeighborOfController(direction),
+                None => ControlRecipient::Assigned(Vec::new()),
+            },
+        );
+    }
+
+    // CR 608.2c: an event anaphor ("that creature's controller",
+    // "that player" of the triggering event) names its player from the event,
+    // never from a player the ability targets — a damage trigger binds the
+    // damaged player, who is not the dealer's controller (Turf War).
+    if matches!(
+        recipient,
+        TargetFilter::TriggeringSourceController
+            | TargetFilter::TriggeringPlayer
+            | TargetFilter::EventTargetController
+    ) {
+        return crate::game::targeting::resolve_effect_player_ref(state, ability, recipient)
+            .map(ControlRecipient::Single)
+            .ok_or_else(|| EffectError::MissingParam("GiveControl recipient".to_string()));
     }
 
     // CR 110.2 + CR 613.3: The recipient is the player target when one is
@@ -575,6 +772,7 @@ pub fn resolve_give(
     let (boundary, object_ids) = instruction_boundary(state, ability, |state| {
         give_control_object_targets(state, ability, target)
     });
+    let recipient = recipient.fixed_for(state, &object_ids);
 
     // CR 608.2e + CR 608.2f: one application processes every handed object;
     // each change applies in layer 2 (CR 613.1b) and lasts as stated, else
@@ -655,6 +853,31 @@ pub(crate) fn give_control_object_targets(
         return ability.self_ref_binding(state).into_iter().collect();
     }
 
+    // CR 608.2c + CR 608.2d: "gains control of one of those lands of their
+    // choice" (Turf War) — the objects the chain's resolution-time choice
+    // published. CR 400.7: one that has left the battlefield is a new object
+    // and is not handed.
+    if let TargetFilter::TrackedSet { .. } = filter {
+        let TargetFilter::TrackedSet { id } =
+            crate::game::targeting::resolve_tracked_set_sentinel(state, filter.clone())
+        else {
+            return Vec::new();
+        };
+        return state
+            .tracked_object_sets
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|member| {
+                state
+                    .objects
+                    .get(member)
+                    .is_some_and(|obj| obj.zone == Zone::Battlefield)
+            })
+            .collect();
+    }
+
     // CR 608.2c + CR 608.2d: "the permanent for which they were chosen" — the
     // objects this ability's own object→player assignment pairs with a player, in
     // assignment order. CR 400.7: an object no longer on the battlefield is a new
@@ -690,6 +913,15 @@ pub(crate) fn give_control_object_targets(
 
     if !chosen_objects.is_empty() {
         return chosen_objects;
+    }
+
+    // CR 608.2c: "the chosen permanents" names the objects this resolution's
+    // earlier choices published as its tracked set (Inniaz, the Gale Force).
+    if matches!(
+        filter,
+        TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+    ) {
+        return crate::game::targeting::resolved_object_ids_for_filter(state, ability, filter);
     }
 
     crate::game::targeting::resolved_targets(ability, filter, state)
@@ -754,12 +986,22 @@ fn unique_recipient_from_filter(
     // living seating-neighbor (CR 101.4 / CR 103.1). `game::players::neighbor`
     // already skips eliminated players, so this returns one player and bypasses
     // the generic ambiguity loop below.
-    if let TargetFilter::Neighbor { direction } = filter {
-        return Ok(crate::game::players::neighbor(
-            state,
-            source_controller,
-            *direction,
-        ));
+    if let TargetFilter::Neighbor { direction, anchor } = filter {
+        return match anchor {
+            NeighborAnchor::Controller => direction
+                .resolve(source_chosen_direction(state, ability))
+                .map(|direction| {
+                    crate::game::players::neighbor(state, source_controller, direction)
+                })
+                .ok_or_else(|| {
+                    EffectError::MissingParam("GiveControl chosen direction".to_string())
+                }),
+            // A per-object recipient is answered by `give_control_recipient`;
+            // there is no single player to name here.
+            NeighborAnchor::HandedObjectController => Err(EffectError::MissingParam(
+                "GiveControl per-object neighbor recipient".to_string(),
+            )),
+        };
     }
 
     // CR 603.7c + CR 608.2c: Event-context player anaphors on triggered
@@ -1071,6 +1313,7 @@ mod tests {
                     controller: Some(ControllerRef::TargetPlayer),
                     properties: vec![],
                 }),
+                recipient: TargetFilter::Controller,
             },
             vec![TargetRef::Player(PlayerId(1))],
             hellkite,
@@ -1450,9 +1693,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::GiveControl {
                 target: TargetFilter::SelfRef,
-                recipient: TargetFilter::Neighbor {
-                    direction: SeatDirection::Right,
-                },
+                recipient: TargetFilter::neighbor(SeatDirection::Right),
             },
             vec![TargetRef::Object(artifact)],
             artifact,
@@ -1674,9 +1915,7 @@ mod tests {
         let give_control = ResolvedAbility::new(
             Effect::GiveControl {
                 target: TargetFilter::SelfRef,
-                recipient: TargetFilter::Neighbor {
-                    direction: SeatDirection::Right,
-                },
+                recipient: TargetFilter::neighbor(SeatDirection::Right),
             },
             vec![TargetRef::Object(purse)],
             purse,
@@ -1719,6 +1958,7 @@ mod tests {
                 sides: 4,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             purse,
@@ -1828,9 +2068,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::GiveControl {
                 target: TargetFilter::SelfRef,
-                recipient: TargetFilter::Neighbor {
-                    direction: SeatDirection::Right,
-                },
+                recipient: TargetFilter::neighbor(SeatDirection::Right),
             },
             vec![TargetRef::Object(artifact)],
             artifact,
@@ -2116,9 +2354,7 @@ then lose that much life.";
         let ability = ResolvedAbility::new(
             Effect::GiveControl {
                 target: TargetFilter::SelfRef,
-                recipient: TargetFilter::Neighbor {
-                    direction: SeatDirection::Right,
-                },
+                recipient: TargetFilter::neighbor(SeatDirection::Right),
             },
             vec![],
             artifact,
@@ -2180,12 +2416,7 @@ then lose that much life.";
             );
         };
         assert_eq!(target, &TargetFilter::SelfRef);
-        assert_eq!(
-            recipient,
-            &TargetFilter::Neighbor {
-                direction: SeatDirection::Right
-            }
-        );
+        assert_eq!(recipient, &TargetFilter::neighbor(SeatDirection::Right));
     }
 
     // ── The per-object handoff: `GiveControl` over this ability's own

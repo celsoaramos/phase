@@ -9,7 +9,8 @@ use crate::types::game_state::{
     battlefield_departure_source_context_from_record, BattlefieldDepartureSourceContext,
     ClosedInstruction, DepartureCombatSnapshot, DepartureCopyObservation, GameState,
     InstructionLead, InstructionWatch, LinkedExileLki, LinkedExileSnapshot, OpenInstruction,
-    ResolutionSourceRelatch, StackEntry, StackEntryKind, ZoneChangeCombatStatus, ZoneChangeRecord,
+    ResolutionSourceRelatch, StackEntry, StackEntryKind, ZoneChangeCause, ZoneChangeCombatStatus,
+    ZoneChangeRecord,
 };
 use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
@@ -357,6 +358,16 @@ pub(crate) fn apply_zone_exit_cleanup(
     // discard pipeline re-stamps it after the move-to-graveyard completes.
     if let Some(obj) = state.objects.get_mut(&object_id) {
         obj.discarded_turn = None;
+        // CR 400.7 + CR 701.17a: the same for the "milled this turn" mark.
+        obj.milled_turn = None;
+        // CR 400.7 + CR 701.25a: the same for the "surveilled this turn" mark.
+        obj.surveilled_turn = None;
+        // CR 121.1 + CR 601.2a: the "drawn this turn" mark follows a card from
+        // the hand it was drawn into onto the stack as the spell cast from it,
+        // and nowhere else.
+        if !(from == Zone::Hand && to == Zone::Stack) {
+            obj.drawn_turn = None;
+        }
         // CR 400.7 + CR 601.2i: A cast occurrence belongs to the spell object
         // represented on the stack, never to the new object after it leaves.
         if from == Zone::Stack && to != Zone::Stack {
@@ -802,6 +813,9 @@ pub(crate) fn apply_zone_exit_cleanup(
         // continuous effect permanently — drop the gated def from base+live so
         // it cannot revive on a same-ObjectId re-entry.
         super::layers::prune_controller_controls_source_on_leave(state, object_id);
+        // CR 611.2b + CR 400.7: the same exit ends every "for as long as
+        // [this source] remains on the battlefield" replacement it captured.
+        super::layers::prune_lapsed_source_on_battlefield(state, Some(object_id));
         // CR 613.1 + CR 400.7: Copy effects are pruned above, but layer-derived
         // characteristics (name, types, abilities) persist on the object until
         // explicitly reset. Revert to printed baseline so graveyard/exile objects
@@ -1276,6 +1290,8 @@ pub fn resolve_and_apply_zone_change(
     let destination_position =
         destination_position_after_removal(state, object_id, from, to, installed_owner);
     let turn_zone_change_index = state.zone_changes_this_turn.len();
+    // CR 609.1: the journaled move names the same cause as the raw route.
+    stamp_zone_change_cause(state, &mut zone_change_record);
     zone_change_record.entered_incarnation =
         (to == Zone::Battlefield).then_some(resulting_incarnation);
     zone_change_record.turn_zone_change_index = turn_zone_change_index;
@@ -1583,6 +1599,7 @@ pub fn apply_resolved_zone_change(
         // restored from base, or legacy base-resident turn-bound riders can
         // return with the new battlefield occurrence.
         super::layers::prune_controller_controls_source_on_leave(state, command.object.object_id);
+        super::layers::prune_lapsed_source_on_battlefield(state, Some(command.object.object_id));
         // CR 400.7 + CR 613.1: the live move restores the printed baseline after
         // pruning battlefield-bound effects. This also ends resolution-installed
         // riders from the departing object before a later re-entry.
@@ -2531,6 +2548,15 @@ pub(crate) fn within_instruction<R>(
     body: impl FnOnce(&mut GameState, &mut Vec<GameEvent>) -> R,
 ) -> R {
     let depth = state.instruction_scopes.len();
+    // CR 609.1: an effect node's scope is carried out by its spell or ability;
+    // a scope naming no node (a sub-step of the node's own work) inherits the
+    // enclosing scope's cause.
+    let cause = node.and_then(|node| node.cause).or_else(|| {
+        state
+            .instruction_scopes
+            .last()
+            .and_then(|scope| scope.cause)
+    });
     // CR 608.2c: a `ListSlot` continues its sibling's start and watch; one that
     // cannot find the slot just before it opens an `Unwatched` scope (fail
     // closed) rather than a fresh instruction: a fresh start would be later
@@ -2540,15 +2566,18 @@ pub(crate) fn within_instruction<R>(
             list_slot_start(state, depth, node, events.len()).unwrap_or(OpenInstruction {
                 start: events.len(),
                 watch: InstructionWatch::Unwatched,
+                cause,
             })
         }
         Some(InstructionNode { join: None, .. }) => OpenInstruction {
             start: events.len(),
             watch: InstructionWatch::WatchedWithoutPlacementLead,
+            cause,
         },
         _ => OpenInstruction {
             start: events.len(),
             watch: InstructionWatch::Watched,
+            cause,
         },
     };
     state.instruction_scopes.push(open);
@@ -2570,6 +2599,8 @@ pub(crate) fn within_instruction<R>(
 pub(crate) struct InstructionNode {
     pub(crate) kind: EffectKind,
     pub(crate) join: Option<InstructionJoin>,
+    /// CR 609.1 + CR 113.8: the spell or ability whose instruction this is.
+    pub(crate) cause: Option<ZoneChangeCause>,
 }
 
 impl InstructionNode {
@@ -2577,8 +2608,37 @@ impl InstructionNode {
         Self {
             kind: EffectKind::from(&ability.effect),
             join: ability.instruction_join,
+            // CR 109.5 + CR 608.2c: an "each opponent exiles ..." instruction
+            // rebinds its acting player, but the spell or ability carrying it
+            // out is still its controller's (`context.resolving_controller`).
+            cause: Some(ZoneChangeCause {
+                source: ability.source_id,
+                controller: ability
+                    .context
+                    .resolving_controller
+                    .unwrap_or(ability.controller),
+            }),
         }
     }
+}
+
+/// CR 609.1 + CR 608.2c: stamp the resolving spell or ability whose open
+/// instruction is carrying out this zone change on its record. Idempotent: a
+/// record that already names its cause keeps it.
+pub(crate) fn stamp_zone_change_cause(state: &GameState, record: &mut ZoneChangeRecord) {
+    if record.cause.is_none() {
+        record.cause = current_zone_change_cause(state);
+    }
+}
+
+/// CR 609.1 + CR 608.2c: the spell or ability whose innermost open instruction
+/// is executing now, if any — the cause a zone change made at this point
+/// records. Journaled births capture it so a replay reproduces the record.
+pub(crate) fn current_zone_change_cause(state: &GameState) -> Option<ZoneChangeCause> {
+    state
+        .instruction_scopes
+        .last()
+        .and_then(|scope| scope.cause)
 }
 
 /// CR 608.2c: the verb a `ListSlot` node continues. One verb's slots may be
@@ -2637,6 +2697,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Dig
         | EffectKind::GainControl
         | EffectKind::GainControlAll
+        | EffectKind::MutualGainControlAll
         | EffectKind::ControlNextTurn
         | EffectKind::Attach
         | EffectKind::AttachAll
@@ -2703,6 +2764,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::ChooseDamageSource
         | EffectKind::Suspect
         | EffectKind::Unsuspect
+        | EffectKind::Ungoad
         | EffectKind::Connive
         | EffectKind::PhaseOut
         | EffectKind::PhaseIn
@@ -2734,6 +2796,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::RemoveAllDamage
         | EffectKind::LoseTheGame
         | EffectKind::WinTheGame
+        | EffectKind::GameIsDraw
         | EffectKind::RollDie
         | EffectKind::FlipCoins
         | EffectKind::RingTemptsYou
@@ -2824,12 +2887,14 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Seek
         | EffectKind::SetLifeTotal
         | EffectKind::ExchangeLifeWithStat
+        | EffectKind::ExchangeStat
         | EffectKind::ExchangeLifeTotals
         | EffectKind::SetDayNight
         | EffectKind::GiveControl
         | EffectKind::RemoveFromCombat
         | EffectKind::BecomeBlocked
         | EffectKind::ReselectAttackTarget
+        | EffectKind::BecomeAttacking
         | EffectKind::Conjure
         | EffectKind::CreateCardCopyByName
         | EffectKind::Intensify
@@ -2867,7 +2932,8 @@ fn list_slot_start(
     events_len: usize,
 ) -> Option<OpenInstruction> {
     match node.join {
-        None | Some(InstructionJoin::Own) => None,
+        // A repeat for another subject is an instruction of its own (CR 608.2c).
+        None | Some(InstructionJoin::Own | InstructionJoin::Repeat) => None,
         Some(InstructionJoin::ListSlot) => state
             .last_closed_instruction
             .filter(|closed| {
@@ -2879,6 +2945,7 @@ fn list_slot_start(
             .map(|closed| OpenInstruction {
                 start: closed.start,
                 watch: closed.watch,
+                cause: node.cause,
             }),
     }
 }
@@ -4465,10 +4532,13 @@ pub fn apply_resolved_controller_override(
     Ok(())
 }
 
-/// CR 603.6a: Stamps the entering permanent with the ability that put it onto
-/// the battlefield, so anti-recursion intervening-ifs ("if it wasn't put onto
-/// the battlefield with this ability") can exclude the permanents that very
-/// ability placed.
+/// CR 603.6a + CR 607.2c: Stamps the entering permanent with the source of the
+/// effect that put it onto the battlefield, so anti-recursion intervening-ifs
+/// ("if it wasn't put onto the battlefield with this ability") can exclude the
+/// permanents that very ability placed, and "created with" / "put onto the
+/// battlefield with [this object]" can name them. The source is recorded as
+/// its current incarnation (CR 400.7); a source no longer present is recorded
+/// with the legacy sentinel, which names no current object.
 ///
 /// This is the single authority for the stamp: the delivery tail wrote the field
 /// raw, leaving a CR 733 replay with no record that the permanent's entry was
@@ -4483,6 +4553,10 @@ pub(crate) fn stamp_battlefield_entry_provenance(
     };
     let reference = ObjectIncarnationRef::from_object(object);
     let expected_old_source = object.entered_via_ability_source;
+    let source_id = state.objects.get(&source_id).map_or(
+        ObjectIncarnationRef::of(source_id, crate::types::identifiers::LEGACY_INCARNATION),
+        ObjectIncarnationRef::from_object,
+    );
     // CR 603.6a: re-stamping the source already recorded changes nothing.
     if expected_old_source == Some(source_id) {
         return;
@@ -6005,6 +6079,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: true,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -9422,8 +9497,9 @@ mod tests {
             record
                 .trigger_source_context()
                 .expect("the departure record carries its source context")
-                .cards_exiled_this_turn,
-            vec![exiled]
+                .cards_exiled_this_turn
+                .as_slice(),
+            [exiled]
         );
     }
 }
@@ -9968,6 +10044,7 @@ mod instruction_scope_tests {
         state.instruction_scopes.push(OpenInstruction {
             start: 5,
             watch: InstructionWatch::Watched,
+            cause: None,
         });
         assert_eq!(open_instruction_lead(&state, 0), None);
         let id = battlefield_creature(&mut state, "Probe");
@@ -9984,6 +10061,7 @@ mod instruction_scope_tests {
         state.instruction_scopes.push(OpenInstruction {
             start: 0,
             watch: InstructionWatch::Watched,
+            cause: None,
         });
         let base = state.clone();
         let mut events = Vec::new();
@@ -9994,7 +10072,8 @@ mod instruction_scope_tests {
             state.instruction_scopes,
             vec![OpenInstruction {
                 start: 0,
-                watch: InstructionWatch::Watched
+                watch: InstructionWatch::Watched,
+                cause: None,
             }]
         );
     }
@@ -10010,6 +10089,7 @@ mod instruction_scope_tests {
         Some(InstructionNode {
             kind,
             join: Some(join),
+            cause: None,
         })
     }
 
@@ -10082,6 +10162,7 @@ mod instruction_scope_tests {
         let slot = InstructionNode {
             kind: EffectKind::Destroy,
             join: Some(InstructionJoin::ListSlot),
+            cause: None,
         };
         // Different verb.
         state.last_closed_instruction = Some(ClosedInstruction {
@@ -10132,6 +10213,7 @@ mod instruction_scope_tests {
             Some(OpenInstruction {
                 start: 0,
                 watch: InstructionWatch::Watched,
+                cause: None,
             })
         );
         // A non-node scope breaks the run.
@@ -10161,12 +10243,14 @@ mod instruction_scope_tests {
             let slot = InstructionNode {
                 kind: slot_kind,
                 join: Some(InstructionJoin::ListSlot),
+                cause: None,
             };
             list_slot_start(state, 0, slot, 1)
         };
         let continued = Some(OpenInstruction {
             start: 0,
             watch: InstructionWatch::Watched,
+            cause: None,
         });
         // (a) single form closed, mass form slot.
         assert_eq!(
@@ -10302,12 +10386,14 @@ mod instruction_scope_tests {
         let slot = InstructionNode {
             kind: destroy,
             join: Some(InstructionJoin::ListSlot),
+            cause: None,
         };
         assert_eq!(
             list_slot_start(&state, 0, slot, 5),
             Some(OpenInstruction {
                 start: 2,
                 watch: InstructionWatch::Unwatched,
+                cause: None,
             })
         );
 

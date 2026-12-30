@@ -202,6 +202,7 @@ fn sunbird_effigy_pt_is_distinct_colors_of_craft_materials() {
                 qty:
                     QuantityRef::DistinctColorsAmong {
                         source: CardTypeSetSource::Objects { filter },
+                        ..
                     },
             } => assert!(
                 filter_reads_exiled_by_source(filter),

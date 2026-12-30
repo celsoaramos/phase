@@ -938,6 +938,7 @@ export type AttackTarget =
 export type EntryAttackDestination =
   | { type: "AnyDefender" }
   | { type: "PlayerOrPlaneswalker" }
+  | { type: "PlayerOnly" }
   | { type: "Exact"; data: { target: AttackTarget } };
 
 export type PermanentEntryMode =
@@ -1123,7 +1124,11 @@ export type PayCostKind =
   // payment carries (mirrors `crate::types::game_state::PayCostKind::TapCreatures`'s
   // doc comment). See `TapCreaturesSelectionMode` above.
   | { type: "TapCreatures"; mode: TapCreaturesSelectionMode }
-  | { type: "Behold"; action: "ChooseOrReveal" | "ExileChosen" };
+  | { type: "Behold"; action: "ChooseOrReveal" | "ExileChosen" }
+  // CR 118.3 + CR 702.24a: choose the object an effect-as-cost acts on, one
+  // choice per repetition. `chosen` holds the earlier choices and `legs` how
+  // many the whole payment takes; `effect` is opaque pass-through.
+  | { type: "EffectOnChosen"; effect: unknown; chosen?: ObjectId[]; legs: number };
 
 // CR 701.59a: resumption context after a `CollectEvidenceChoice`. The frontend
 // reads only the tag; the inner payload is opaque pass-through.
@@ -1144,6 +1149,7 @@ type AdditionalCostOrigin =
   | "Teamwork"
   | "Gift"
   | "Printed"
+  | "Granted"
   | "Other";
 
 // CR 118.12 + CR 601.2b + CR 605.3b + CR 702.37e: resumption context after a `PayCost`
@@ -1268,7 +1274,9 @@ export type AbilityTag = {
     | "Backup"
     | "PowerUp"
     | "Equip"
-    | "Augment";
+    | "Augment"
+    | "ClassLevel"
+    | "CumulativeUpkeep";
 };
 
 export type ZoneSpendPolarity = "From" | "NotFrom";
@@ -1286,12 +1294,15 @@ export type SpecialAction =
   | "UnlockDoor"
   | "Plot"
   | "TurnFaceUp"
+  | "Foretell"
   | "RollPlanarDie"
   // CR 116.2c: pay a continuous effect's printed termination cost to end it.
   | "EndContinuousEffect"
   // CR 116.2h: pay {2} to exile a card with foretell from hand face down.
   | "Foretell"
-  | "Suspend";
+  | "Suspend"
+  // CR 116.2d: pay a static ability's printed cost to ignore its effect.
+  | "IgnoreStaticEffect";
 
 // Mirrors `crate::types::mana::SpellProperty` (CR 106.6): a static property of
 // the spell a restricted mana may be spent on. Plain externally-tagged payload.
@@ -1365,7 +1376,9 @@ export type ManaRestriction =
   // A source-dependent restriction could not resolve its required choice.
   | "Impossible"
   // Internal convoke-tap marker — never surfaced to the player.
-  | "ConvokePayment";
+  | "ConvokePayment"
+  // "This mana can't be spent to pay generic mana costs." (CR 107.4b)
+  | "NotForGenericMana";
 
 // Mirrors `crate::types::mana::ManaSpellGrant` (CR 106.6) — properties this
 // mana grants to the spell it is spent on. Externally-tagged serde.
@@ -1654,7 +1667,8 @@ export type ChosenAttribute =
   | { type: "TwoColors"; value: [ManaColor, ManaColor] }
   | { type: "TributeOutcome"; value: "Paid" | "Declined" }
   | { type: "Keyword"; value: Keyword }
-  | { type: "Label"; value: string };
+  | { type: "Label"; value: string }
+  | { type: "PlayerLabel"; value: { player: PlayerId; label: string } };
 
 export type CounterMoveChoice = {
   destination_id: ObjectId;
@@ -1967,15 +1981,24 @@ export interface SerializedAbility {
 
 export type ChooseFromZoneConstraint =
   | { type: "DistinctCardTypes"; categories: string[] }
+  // Mirrors Rust `MatchEachFilter`: the descriptions are engine filters, so
+  // the engine validates the selected set on submission.
+  | { type: "MatchEachFilter"; filters: TargetFilter[] }
   | { type: "SharesQualities"; qualities: string[]; relation: SharedQualityRelation }
-  | { type: "TotalManaValue"; comparator: string; value: number };
+  | { type: "TotalManaValue"; comparator: string; value: number }
+  // Mirrors Rust `SameOwner` (cards from a single graveyard); the engine
+  // validates the selected set on submission.
+  | { type: "SameOwner" };
 
 // Mirrors Rust `SharedQualityRelation` (relation among the chosen cards).
 export type SharedQualityRelation = "Shares" | "DoesNotShare";
 
 // Mirrors Rust `ObjectSelectionCardinality` (CR 608.2d resolution-time choice
 // cardinality). Omitted on the wire when it is the single-card default.
-export type ObjectSelectionCardinality = "AnyNumber" | { Exactly: { count: number } };
+export type ObjectSelectionCardinality =
+  | "AnyNumber"
+  | { Exactly: { count: number } }
+  | { UpTo: { count: number } };
 
 export type SearchSelectionConstraint =
   | { type: "None" }
@@ -2419,6 +2442,20 @@ export type CompanionChoiceSource =
   | { type: "Sideboard"; data: { index: number } }
   | { type: "Dedicated" };
 
+/** CR 701.20a + CR 608.2d: whether a RevealChoice picks among cards already
+ * shown, or is the hand owner's pick of which cards are shown (to all players,
+ * or only to `viewer`). Omitted for the former. */
+/** CR 701.38d: one queued voter's votes — `votes` in all, of which the last
+ * `optional` may be declined. */
+export interface VoteAllotment {
+  votes: number;
+  optional?: number;
+}
+
+export type RevealChoiceRole =
+  | "ChooseAmongShown"
+  | { ShowSelection: { disclosure: "Reveal" | "Look"; viewer: PlayerId } };
+
 export interface CompanionRevealChoice {
   name: string;
   source: CompanionChoiceSource;
@@ -2855,6 +2892,13 @@ export type TargetSelectionConstraint =
   // CR 115.1 + CR 601.2c + CR 400.1: object targets must come from the same
   // player-owned zone of the given kind.
   | { type: "SameZoneOwner"; zone: Zone }
+  // CR 115.1 + CR 601.2c: one target per member of a category (card type,
+  // CR 205.2a; color, CR 105.1). Legality comes in `current_legal_targets`.
+  | { type: "DistinctCategoryMembers"; category: "Color" | "CardType" }
+  // CR 115.1 + CR 601.2c: the chosen object targets must share (or must not
+  // share) a value of every listed quality. Legality comes in
+  // `current_legal_targets`.
+  | { type: "SharesQualities"; qualities: string[]; relation: SharedQualityRelation }
   // CR 601.2c: the engine checks the chosen targets' property total against
   // `value` with `comparator`. Mana value follows CR 202.3; power follows
   // CR 208.1, with negative values summed as CR 107.1b allows. `value` is an
@@ -3071,6 +3115,9 @@ export type CastOfferKind =
       // (Amped Raptor's energy, The Infamous Cruelclaw's discard, Bismuth
       // Mindrender's life). Absent when the offer pays the printed cost.
       alternative_cost?: SerializedAbilityCost;
+      // CR 601.2f: the grant's own cost change ("That copy costs {2} less to
+      // cast", God-Eternal Kefnet). Absent when the grant states none.
+      cast_cost_modifier?: CastCostModifier;
       // CR 614.1a + CR 608.2n: optional cast-this-way redirect.
       graveyard_replacement?: SpellStackToGraveyardReplacement;
       // CR 608.2c + CR 611.2a: optional cast-this-way gains-modifications
@@ -3102,7 +3149,18 @@ export type CastOfferKind =
       // Nassari); omitted when empty (no batch restriction). Display-only
       // pass-through — the modal renders `candidates`.
       member_pool?: ObjectId[];
+      // CR 608.2c + CR 108.3: per-owner share ("for each player, you may cast
+      // a card that player milled this way"); omitted when the window bounds no
+      // owner. Display-only pass-through.
+      per_owner?: PerOwnerCastBudget;
     };
+
+// CR 608.2c + CR 108.3: at most `max` casts of cards each player owns;
+// `spent` lists the owner of each card cast so far (omitted when empty).
+export interface PerOwnerCastBudget {
+  max: number;
+  spent?: PlayerId[];
+}
 
 // CR 103.5b: Which declare-point action a pending BottomCards obligation
 // completes once resolved. Field-flattened under `type` (no `data:` wrapper) to
@@ -3296,6 +3354,7 @@ export type WaitingFor =
   | { type: "ArrangePlanarDeckTopChoice"; data: { player: PlayerId; cards: ObjectId[]; keep_on_top: number } }
   | { type: "RedistributeLifeTotals"; data: { player: PlayerId; options: { assignment: [PlayerId, number][] }[] } }
   | { type: "CoinFlipKeepChoice"; data: { player: PlayerId; results: boolean[]; keep_count: number } }
+  | { type: "CoinFlipContinueChoice"; data: { player: PlayerId; source_id: ObjectId; wins_so_far: number } }
   | {
       type: "DieKeepChoice";
       data: {
@@ -3314,7 +3373,7 @@ export type WaitingFor =
   | { type: "DigChoice"; data: { player: PlayerId; cards: ObjectId[]; keep_count: number; up_to?: boolean; selectable_cards?: ObjectId[]; kept_destination?: Zone | null; rest_destination?: Zone | null; constraint?: ChooseFromZoneConstraint | null } }
   | { type: "DigRestSplitChoice"; data: { player: PlayerId; library_owner: PlayerId; cards: ObjectId[]; top_count: number; bottom_count: number; scope: DigRestSplitScope; source_id?: ObjectId | null } }
   | { type: "SurveilChoice"; data: { player: PlayerId; cards: ObjectId[] } }
-  | { type: "RevealChoice"; data: { player: PlayerId; cards: ObjectId[]; filter: unknown; optional?: boolean; decline_runs_continuation?: boolean; cardinality?: ObjectSelectionCardinality; pending_mana_ability?: unknown } }
+  | { type: "RevealChoice"; data: { player: PlayerId; cards: ObjectId[]; filter: unknown; optional?: boolean; decline_runs_continuation?: boolean; cardinality?: ObjectSelectionCardinality; pending_mana_ability?: unknown; role?: RevealChoiceRole } }
   | { type: "SearchChoice"; data: { player: PlayerId; cards: ObjectId[]; count: number; reveal?: boolean; up_to?: boolean; allows_partial_find?: boolean; constraint?: SearchSelectionConstraint; ordering_hint?: SearchOrderingHint; split?: SearchDestinationSplit | null } }
   | { type: "SearchPartitionChoice"; data: { player: PlayerId; cards: ObjectId[]; primary_destination: Zone; primary_count: number; primary_enter_tapped: boolean; rest_destination: Zone; source_id: ObjectId } }
   | { type: "OutsideGameChoice"; data: { player: PlayerId; source_id: ObjectId; choices: OutsideGameChoiceEntry[]; count: number; reveal?: boolean; up_to?: boolean; destination: Zone } }
@@ -3328,6 +3387,19 @@ export type WaitingFor =
   | { type: "OpponentGuess"; data: { player: PlayerId; options: string[]; choice_type: string | Record<string, unknown>; source: { prompt: { identity: unknown; controller: PlayerId; display_name: string } }; proposition_truth?: boolean } }
   | { type: "SpellbookDraft"; data: { player: PlayerId; source_id: ObjectId; options: string[]; destination: Zone; tapped?: boolean } }
   | { type: "DamageSourceChoice"; data: { player: PlayerId; source_filter: TargetFilter; options: ObjectId[] } }
+  | {
+      type: "ShieldPreventionSplit";
+      data: {
+        player: PlayerId;
+        shield: { source: ObjectId; index: number };
+        description: string;
+        damage_source: ObjectId;
+        recipient: TargetRef;
+        remaining: number;
+        min: number;
+        max: number;
+      };
+    }
   | { type: "ModeChoice"; data: { player: PlayerId; modal: ModalChoice; pending_cast: PendingCast; unavailable_modes?: number[] } }
   | { type: "AbilityModeChoice"; data: { player: PlayerId; modal: ModalChoice; source_id: ObjectId; mode_abilities: unknown[]; is_activated: boolean; ability_index?: number; ability_cost?: unknown; activation_cost_snapshot?: ActivationCostSnapshot; activation_payment_mode?: CastPaymentMode; unavailable_modes?: number[] } }
   | { type: "DiscardToHandSize"; data: { player: PlayerId; count: number; cards: ObjectId[] } }
@@ -3357,6 +3429,8 @@ export type WaitingFor =
   | { type: "ChoosePermanentTypeSlot"; data: { player: PlayerId; object_id: ObjectId; card_id: CardId; source: ObjectId; payment_mode?: CastPaymentMode; available_slots: CoreType[]; permission?: AnnouncedGraveyardPermission | null } }
   | { type: "MultiTargetSelection"; data: { player: PlayerId; legal_targets: ObjectId[]; min_targets: number; max_targets: number; pending_ability: unknown } }
   | { type: "MiracleReveal"; data: { player: PlayerId; object_id: ObjectId; cost: ManaCost } }
+  // CR 701.20a + CR 121.1: optional first-draw reveal for one source.
+  | { type: "FirstDrawRevealChoice"; data: { player: PlayerId; object_id: ObjectId; source_id: ObjectId; priority_player: PlayerId } }
   // CR 118.3 + CR 601.2b + CR 605.3b: unified cost-payment selection. Replaces
   // DiscardForCost, SacrificeForCost, ReturnToHandForCost, ExileForCost,
   // RemoveCounterForCost, TapCreaturesForSpellCost, BeholdForCost, and the four
@@ -3411,7 +3485,7 @@ export type WaitingFor =
   | { type: "RevealUntilKeptChoice"; data: { player: PlayerId; hit_card: ObjectId; source_id: ObjectId; accept_zone: string; decline_zone: string; enter_tapped: boolean; enters_attacking: boolean; revealed_misses: ObjectId[]; rest_destination: string } }
   | { type: "RepeatDecision"; data: { player: PlayerId; ability: unknown } }
   | { type: "TopOrBottomChoice"; data: { player: PlayerId; object_id: ObjectId; top_position?: LibraryPosition } }
-  | { type: "PopulateChoice"; data: { player: PlayerId; source_id: ObjectId; valid_tokens: ObjectId[] } }
+  | { type: "PopulateChoice"; data: { player: PlayerId; source_id: ObjectId; valid_tokens: ObjectId[]; entry?: PermanentEntryMode } }
   | { type: "SecretAgendaChoice"; data: { player: PlayerId; object_id: ObjectId; name_count: number } }
   | { type: "CompanionReveal"; data: { player: PlayerId; eligible_companions: CompanionRevealChoice[] } }
   | { type: "ChooseLegend"; data: { player: PlayerId; legend_name: string; candidates: ObjectId[] } }
@@ -3430,8 +3504,8 @@ export type WaitingFor =
   // it's blocking (free division, no lethal ordering).
   | { type: "AssignBlockerDamage"; data: { player: PlayerId; blocker_id: ObjectId; total_damage: number; attackers: ObjectId[] } }
   | { type: "DistributeAmong"; data: { player: PlayerId; total: number; targets: TargetRef[]; unit: DistributionUnit; scope?: DistributionScope } }
-  | { type: "MoveCountersDistribution"; data: { player: PlayerId; source_id: ObjectId; counter_type?: CounterType | null; available: [CounterType, number][]; destinations: ObjectId[]; pending_effect: unknown } }
-  | { type: "RemoveCountersChoice"; data: { player: PlayerId; source_id: ObjectId; counter_type?: CounterType | null; available: [CounterType, number][]; max_total?: number | null; pending_effect: unknown } }
+  | { type: "MoveCountersDistribution"; data: { player: PlayerId; source_id: ObjectId; counter_type?: CounterType | null; available: [CounterType, number][]; destinations: ObjectId[]; pending_effect: unknown; gather?: unknown | null } }
+  | { type: "RemoveCountersChoice"; data: { player: PlayerId; source_id: ObjectId; counter_type?: CounterType | null; available: [CounterType, number][]; max_total?: number | null; min_total?: number; pending_effect: unknown; among?: unknown | null } }
   | { type: "ChooseFromZoneChoice"; data: { player: PlayerId; prior_choices?: PublicZoneChoice[]; cards: ObjectId[]; count: number; up_to?: boolean; constraint?: ChooseFromZoneConstraint | null; source_id: ObjectId; reciprocal_role?: "Produce" | "Consume" | null } }
   | { type: "BeholdChoice"; data: { player: PlayerId; choices: ObjectId[] } }
   | { type: "EmpowerJaceChoice"; data: { player: PlayerId; source_id: ObjectId; choices: ObjectId[]; count: number } }
@@ -3461,12 +3535,12 @@ export type WaitingFor =
       performed_by?: PlayerId | null;
     } }
   | { type: "DrawnThisTurnTopdeckChoice"; data: { player: PlayerId; cards: ObjectId[]; count: number; min_count: number; life_payment: number; source_id: ObjectId } }
-  | { type: "RetargetChoice"; data: { player: PlayerId; stack_entry_index: number; scope: RetargetScope; current_targets: TargetRef[]; slots: RetargetSlotAddress[]; slot_pools: TargetRef[][]; legal_new_targets: TargetRef[]; keep_is_distinct?: boolean[] } }
+  | { type: "RetargetChoice"; data: { player: PlayerId; stack_entry_index: number; scope: RetargetScope; current_targets: TargetRef[]; slots: RetargetSlotAddress[]; slot_pools: TargetRef[][]; legal_new_targets: TargetRef[]; keep_is_distinct?: boolean[]; new_target?: TargetFilter } }
   | { type: "ProliferateChoice"; data: { player: PlayerId; eligible: TargetRef[] } }
   | { type: "TimeTravelChoice"; data: { player: PlayerId; eligible: TargetRef[]; phase: "Remove" | "Add" } }
   | { type: "AssistChoosePlayer"; data: { player: PlayerId; candidates: PlayerId[]; max_generic: number; convoke_mode?: ConvokeMode } }
   | { type: "AssistPayment"; data: { caster: PlayerId; chosen: PlayerId; max_generic: number; convoke_mode?: ConvokeMode } }
-  | { type: "ChooseObjectsSelection"; data: { player: PlayerId; eligible: TargetRef[]; min: number; max?: number; trigger_event?: GameEvent } }
+  | { type: "ChooseObjectsSelection"; data: { player: PlayerId; eligible: TargetRef[]; min: number; max?: number; trigger_event?: GameEvent; constraint?: unknown; eligibility?: unknown } }
   | { type: "ConniveDiscard"; data: { player: PlayerId; conniver_id: ObjectId; source_id: ObjectId; cards: ObjectId[]; count: number } }
   | { type: "DiscardChoice"; data: { player: PlayerId; count: number; cards: ObjectId[]; source_id: ObjectId; effect_kind: string; up_to?: boolean; unless_filter?: TargetFilter } }
   | { type: "HeroEventChoice"; data: { player: PlayerId; event: HeroEventKind; event_id: ObjectId; cards: ObjectId[]; count: number; up_to?: boolean; min?: number; remaining_heroes?: PlayerId[]; answers?: HeroEventAnswer[]; copies_pending: number; fired_baxters?: ObjectId[] } }
@@ -3486,9 +3560,12 @@ export type WaitingFor =
   | { type: "VoteChoice"; data: {
       player: PlayerId;
       remaining_votes: number;
+      // CR 701.38d: how many of `remaining_votes` may be declined ("you may
+      // vote an additional time").
+      optional_votes?: number;
       options: string[];
       option_labels: string[];
-      remaining_voters: [PlayerId, number][];
+      remaining_voters: [PlayerId, VoteAllotment][];
       tallies: number[];
       controller: PlayerId;
       source_id: ObjectId;
@@ -3550,7 +3627,11 @@ export type WaitingFor =
       choose_scope?:
         | { type: "Chooser" }
         | { type: "Neighbor"; direction: { type: "Left" | "Right" } }
-        | { type: "Any" };
+        | { type: "Any" }
+        | { type: "NeighborInChosenDirection" };
+      // CR 608.2c: what the completed choice set does — a copy (absent) or
+      // each chooser gaining control of their pick. Words the prompt.
+      outcome?: { type: "Copy" } | { type: "GainControl" };
       source_id: ObjectId;
       source_controller: PlayerId;
       remaining_players: PlayerId[];
@@ -3583,6 +3664,8 @@ export type WaitingFor =
       minimum_count?: number | null;
       // CR 608.2c + CR 122.1: the printed keeper mark, already resolved (CR 608.2h).
       keeper_counter?: [CounterType, number] | null;
+      // CR 700.8d: each kept permanent fills a different one of these filters (the engine validates).
+      keeper_slots?: TargetFilter[] | null;
       choose_filter?: TargetFilter;
       sacrifice_filter?: TargetFilter;
       chooser_scope?: "EachPlayerSelf" | "ControllerForAll";
@@ -3999,6 +4082,13 @@ export type GameAction =
       type: "EndContinuousEffect";
       data: { group: number; source_name: string; cost: ManaCost };
     }
+  // CR 116.2d: special action — pay a static ability's printed cost to ignore
+  // its effect until end of turn (Leonin Arbiter). `source` is the permanent
+  // whose static grants the permission.
+  | {
+      type: "IgnoreStaticEffect";
+      data: { source: ObjectId; source_name: string; cost: ManaCost };
+    }
   | { type: "DiscoverChoice"; data: { choice: CastChoice } }
   | { type: "GraveyardPaidCastChoice"; data: { choice: CastChoice } }
   | { type: "CascadeChoice"; data: { choice: CastChoice } }
@@ -4136,7 +4226,10 @@ export type PlayerActionKind =
   | "Investigate"
   | "Draw"
   | "Forage"
-  | "FaceDilemma";
+  | "FaceDilemma"
+  | "TurnFaceUp"
+  | "Foretell"
+  | { FlippedCoin: { result: "Won" | "Lost" } };
 
 /** CR 602.2 + CR 605.1a + CR 606.1: which kind of activated ability was activated. */
 export type ActivatedAbilityKind = "Normal" | "Loyalty" | "Mana";
@@ -4250,6 +4343,10 @@ export type GameEvent =
         look_count?: number;
         scry_bottom_count?: number;
         scry_top_count?: number;
+        // CR 603.2 + CR 109.5: the spell or ability whose instruction the
+        // player carried out (recorded for library shuffles); omitted when
+        // none is known.
+        source_id?: ObjectId;
       };
     }
   | { type: "AttackersDeclared"; data: { attacker_ids: ObjectId[]; defending_player: PlayerId; attacks?: [ObjectId, AttackTarget][] } }
@@ -4288,6 +4385,8 @@ export type GameEvent =
   | { type: "BecomesPlotted"; data: { object_id: ObjectId; player_id: PlayerId } }
   | { type: "DungeonCompleted"; data: { player_id: PlayerId; dungeon: DungeonId } }
   | { type: "InitiativeTaken"; data: { player_id: PlayerId } }
+  | { type: "GiftGiven"; data: { player_id: PlayerId } }
+  | { type: "LifePaid"; data: { player_id: PlayerId; amount: number } }
   | { type: "CardPredicateGuessMade"; data: { player_id: PlayerId; source_id: ObjectId | null; choice: string } }
   | { type: "FaceDilemmaPlaced"; data: { player_id: PlayerId } }
   | { type: "CardNamed"; data: { player_id: PlayerId; source_id: ObjectId | null; name: string } }
@@ -4301,7 +4400,7 @@ export type GameEvent =
   // the engine's authoritative roll (1..=sides after modifiers). `result` is
   // `null` for the symbolic planar die (CR 901.9d / CR 706.7), which has no
   // numeric face value to animate.
-  | { type: "DieRolled"; data: { player_id: PlayerId; sides: number; result: number | null; pre_entry_source?: ObjectId } }
+  | { type: "DieRolled"; data: { player_id: PlayerId; sides: number; result: number | null; natural?: number; pre_entry_source?: ObjectId } }
   // CR 706.6: a die roll ignored by a replacement, shown so players see what
   // the lowest roll was. Display mirror only — never a rules roll: triggers,
   // results tables, aggregates, and AI must not read it. `result` is always
@@ -5308,7 +5407,9 @@ export type NextSpellModifier =
   | { type: "CantBeCountered" }
   | { type: "HasKeyword"; keyword: Keyword }
   | { type: "CastAsThoughFlash" }
-  | { type: "WithoutPayingManaCost" };
+  | { type: "WithoutPayingManaCost" }
+  | { type: "EntersWithCounter"; counter_type: CounterType }
+  | { type: "AlternativeCost"; cost: SerializedAbilityCost };
 
 /** CR 601.2f: a one-shot modifier applied to a player's next qualifying spell.
  *  Mirrors `engine::types::game_state::PendingNextSpellModifier`. */

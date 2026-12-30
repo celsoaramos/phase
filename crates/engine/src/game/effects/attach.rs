@@ -855,6 +855,22 @@ pub fn resolve_unattach_all(
     // of a following "that creature" (Akiri: "If you do, tap that creature and
     // it gains indestructible"). Published below as the chain's fresh tracked
     // set, which a target-less `ParentTarget` continuation reads.
+    // CR 701.3d: an attachment named without a host ("unattach enchanted
+    // Equipment" — Carry Away) is unattached from whatever it is attached to:
+    // the attachments are the battlefield objects the filter names.
+    let explicit_attachment_ids = explicit_attachment_ids.or_else(|| {
+        (matches!(target_filter, TargetFilter::Any)
+            && !matches!(attachment_filter, TargetFilter::Any))
+        .then(|| {
+            state
+                .battlefield
+                .iter()
+                .copied()
+                .filter(|&id| attachment_current_host(state, id).is_some())
+                .filter(|&id| matches_target_filter(state, id, attachment_filter, &ctx))
+                .collect()
+        })
+    });
     let mut old_hosts: Vec<ObjectId> = Vec::new();
     let target_ids = match (&explicit_attachment_ids, target_filter) {
         // CR 701.3d: "unattach it" names the attachment and no host, so it is
@@ -1278,7 +1294,11 @@ fn prompt_described_host_choice(
     match hosts.len() {
         0 => Ok(AttachPromptOutcome::Completed),
         1 => {
-            let mut bound = ability.clone();
+            // CR 107.1c + CR 608.2d: a determined attachment set ("attach them",
+            // Fumble) binds its live battlefield members exactly as the
+            // `Execute` path does, so a set member that has left the
+            // battlefield is never attached.
+            let mut bound = bind_determined_attachment_set(state, ability, attachment_filter);
             let host = state
                 .objects
                 .get(&hosts[0])
@@ -2904,7 +2924,7 @@ pub(crate) fn attachment_illegality_projected(
     });
     // CR 303.4c: Other applicable effects can make an Aura's host illegal.
     if attacher_is_aura
-        && crate::game::static_abilities::object_has_static_other(state, host_id, "CantBeEnchanted")
+        && crate::game::static_abilities::aura_cant_enchant(state, host_id, attachment_id)
     {
         return Some(AttachIllegality::Prohibited);
     }
@@ -3673,6 +3693,7 @@ mod tests {
         ResolvedAbility::new(
             Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             },
             object_ids.iter().copied().map(TargetRef::Object).collect(),
             object_ids[0],

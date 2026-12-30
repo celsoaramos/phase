@@ -1,7 +1,7 @@
 use crate::parser::oracle_effect::lower::WhereXBinding;
 use crate::parser::oracle_nom::error::{oracle_err, OracleError};
 use nom::branch::alt;
-use nom::bytes::complete::{tag, take_until};
+use nom::bytes::complete::{tag, take_till, take_until};
 use nom::character::complete::{anychar, char};
 use nom::combinator::{all_consuming, map, map_opt, not, opt, recognize, rest as nom_rest, value};
 use nom::multi::{many1, separated_list1};
@@ -14,7 +14,7 @@ use crate::parser::oracle_nom::target::parse_type_phrase;
 use crate::types::ability::{
     AbilityKind, AbilityTag, Comparator, Duration, Effect, FilterProp, LinkedExileScope,
     ManaContribution, ManaProduction, ManaSpendRestriction, ManaTargetRole, ObjectScope,
-    QuantityExpr, QuantityRef, TypeFilter, TypedFilter,
+    PlayerScope, QuantityExpr, QuantityRef, TypeFilter, TypedFilter,
 };
 use crate::types::keywords::KeywordKind;
 use crate::types::mana::{
@@ -1550,6 +1550,29 @@ fn scan_mana_production_type(
                     tag("mana of any color among the exiled cards"),
                 )),
             ),
+            // CR 106.1 + CR 105.2 + CR 109.1: "one mana of any of this
+            // creature's colors" / "~'s colors" (Katilda, Dawnhart Prime;
+            // Tazri, Stalwart Survivor) — the colors among the one permanent
+            // the self-reference names, read when the mana is produced. A
+            // colorless source offers no color (CR 106.5).
+            map_opt(
+                preceded(
+                    tag::<_, _, OracleError<'_>>("mana of any of "),
+                    terminated(
+                        crate::parser::oracle_nom::target::parse_self_reference,
+                        alt((tag("'s colors"), tag("’s colors"))),
+                    ),
+                ),
+                |filter| {
+                    matches!(filter, TargetFilter::SelfRef).then(|| {
+                        ManaProduction::AnyOneColorAmongPermanents {
+                            count: count.clone(),
+                            filter,
+                            contribution,
+                        }
+                    })
+                },
+            ),
             // CR 106.1 + CR 109.1: Parse "mana of any [one] color among [permanents]"
             map_opt(
                 preceded(
@@ -1570,6 +1593,18 @@ fn scan_mana_production_type(
                         contribution,
                     })
                 },
+            ),
+            // CR 207.5: "one mana of either of the circled colors" (Cryptic
+            // Spires). The circled symbols are written into `color_options` when
+            // the two colors are recorded; until then no type is defined and the
+            // ability produces no mana (CR 106.5).
+            value(
+                ManaProduction::AnyOneColor {
+                    count: count.clone(),
+                    color_options: Vec::new(),
+                    contribution,
+                },
+                tag("mana of either of the circled colors"),
             ),
             value(
                 ManaProduction::AnyOneColor {
@@ -1712,8 +1747,21 @@ fn parse_negative_mana_spend_restriction(lower: &str) -> Option<ManaSpendRestric
         // ASCII (') and curly (U+2019) apostrophe forms of "can't".
         let (i, _) = tag("this mana ca").parse(i)?;
         let (i, _) = alt((tag("n't"), tag("n\u{2019}t"))).parse(i)?;
-        value((), tag(" be spent to cast ")).parse(i)
+        value((), tag(" be spent to ")).parse(i)
     })?;
+    // CR 107.4b: "... to pay generic mana costs" (Jegantha, the Wellspring)
+    // limits the symbols the mana pays rather than what it pays for.
+    let rest_lower = rest.to_lowercase();
+    if nom_on_lower(rest, &rest_lower, |i| {
+        let (i, _) = tag("pay generic mana costs").parse(i)?;
+        value((), opt(alt((tag("."), tag("\""))))).parse(i)
+    })
+    .is_some_and(|(_, tail)| tail.trim().is_empty())
+    {
+        return Some(ManaSpendRestriction::NotForGenericMana);
+    }
+    let rest_lower = rest.to_lowercase();
+    let (_, rest) = nom_on_lower(rest, &rest_lower, |i| value((), tag("cast ")).parse(i))?;
     let rest = rest.trim().trim_end_matches(['.', '"']).trim();
 
     if let Some((zone, polarity)) = parse_spell_from_zone(rest) {
@@ -1812,6 +1860,35 @@ enum ActivationTail {
     /// CR 702.6a: Lowered to `ActivateTagged(AbilityTag::Equip)` so the
     /// restriction is keyword-precise rather than source-type-permissive.
     Tagged(AbilityTag),
+}
+
+/// CR 106.6: "a [creature] spell of the chosen type or activate an ability of a
+/// [creature] source of the chosen type" (Secluded Courtyard, Eclipsed Realms).
+/// Both halves name the same objects, so a mixed pair declines.
+fn parse_chosen_type_spell_or_ability(
+    rest: &str,
+    rest_lower: &str,
+) -> Option<ManaSpendRestriction> {
+    fn creature(input: &str) -> OracleResult<'_, bool> {
+        map(opt(tag("creature ")), |found: Option<&str>| found.is_some()).parse(input)
+    }
+    let ((spell, source), _) = nom_on_lower(rest, rest_lower, |i| {
+        all_consuming(terminated(
+            (
+                delimited(tag("a "), creature, tag("spell of the chosen type or ")),
+                delimited(
+                    (opt(tag("to ")), tag("activate an ability of a ")),
+                    creature,
+                    tag("source of the chosen type"),
+                ),
+            ),
+            opt(tag(".")),
+        ))
+        .parse(i)
+    })?;
+    (spell == source).then_some(ManaSpendRestriction::ChosenTypeSpellOrAbility {
+        creatures_only: spell,
+    })
 }
 
 fn split_restricted_spell_and_activation(rest: &str) -> (&str, ActivationTail) {
@@ -1939,10 +2016,51 @@ pub fn parse_mana_spend_restriction(
     // "to unlock doors"). The "to cast " strip below would reject these, so try
     // the standalone special-action clauses first (Overgrown Zealot's second
     // ability is turn-face-up-only). The clause parsers tolerate the leading "to ".
+    // CR 106.6 + CR 116.2h: "<non-cast way to spend> or cast <spell>" — a
+    // special action or an alternative cost on one side of the disjunction
+    // (Karfell Harbinger: "foretell a card from your hand or cast an instant or
+    // sorcery spell"). The cast side is the same single-clause grammar.
+    if let Some((leaf, cast_rest)) = nom_on_lower(base, &base_lower, |i| {
+        let (i, _) = tag("to ").parse(i)?;
+        let (i, leaf) = alt((
+            // CR 702.143a: foretelling is only ever done from hand, so the plural
+            // "foretell cards" (Niko Defies Destiny) names the same special action.
+            value(
+                ManaSpendRestriction::ForetellCard,
+                alt((tag("foretell a card from your hand"), tag("foretell cards"))),
+            ),
+            // CR 702.146a: disturb is cast from the graveyard; "pay a disturb
+            // cost" is that cast (Unblinking Observer).
+            value(
+                ManaSpendRestriction::SpellWithKeywordKindFromZone {
+                    kind: KeywordKind::Disturb,
+                    zone: Zone::Graveyard,
+                },
+                tag("pay a disturb cost"),
+            ),
+        ))
+        .parse(i)?;
+        let (i, _) = tag(" or cast ").parse(i)?;
+        Ok((i, leaf))
+    }) {
+        if let Some(mut cast) = parse_single_cast_clause(cast_rest.trim()) {
+            if cast.len() == 1 {
+                return Some((
+                    vec![ManaSpendRestriction::Any(vec![leaf, cast.remove(0)])],
+                    vec![],
+                ));
+            }
+        }
+    }
+
     if let Some(restriction) = parse_turn_face_up_clause(base, &base_lower) {
         return Some((vec![restriction], vec![]));
     }
     if let Some(restriction) = parse_unlock_door_clause(base, &base_lower) {
+        return Some((vec![restriction], vec![]));
+    }
+
+    if let Some(restriction) = parse_cast_clause_or_to_use(base, &base_lower) {
         return Some((vec![restriction], vec![]));
     }
 
@@ -1986,6 +2104,36 @@ pub fn parse_mana_spend_restriction(
     }
 
     None
+}
+
+/// CR 106.6 + CR 716.2c: "to cast ⟨spell⟩ or to ⟨non-cast use⟩" — a cast
+/// clause and a second, non-cast way to spend the mana, each with its own "to"
+/// (Sorcerer Class: "to cast an instant or sorcery spell or to gain a Class
+/// level"). The cast clause keeps its own type union, so it is read whole by the
+/// single-clause grammar before the disjunction is built; the generic splitter
+/// would cut it at "instant or sorcery".
+#[inline(never)]
+fn parse_cast_clause_or_to_use(base: &str, base_lower: &str) -> Option<ManaSpendRestriction> {
+    let (_, after_cast) = nom_on_lower(base, base_lower, |i| value((), tag("to cast ")).parse(i))?;
+    let after_cast_lower = after_cast.to_lowercase();
+    const OR_TO: &str = " or to ";
+    let (_, use_text) = nom_on_lower(after_cast, &after_cast_lower, |i| {
+        value((), (take_until(OR_TO), tag(OR_TO))).parse(i)
+    })?;
+    let cast_text = &after_cast[..after_cast.len() - use_text.len() - OR_TO.len()];
+    // CR 716.2c: "to gain a Class level" is activating a class level bar.
+    let use_lower = use_text.to_lowercase();
+    let (_, use_leaf) = all_consuming(value(
+        ManaSpendRestriction::ActivateTagged(AbilityTag::ClassLevel),
+        tag::<_, _, OracleError<'_>>("gain a class level"),
+    ))
+    .parse(use_lower.as_str())
+    .ok()?;
+    let mut cast = parse_single_cast_clause(cast_text.trim())?;
+    if cast.len() != 1 {
+        return None;
+    }
+    Some(ManaSpendRestriction::Any(vec![cast.remove(0), use_leaf]))
 }
 
 /// CR 105.2a + CR 106.6: Pure, terminal grammar for "monocolored spell(s) of
@@ -2216,6 +2364,10 @@ fn parse_single_cast_clause(rest: &str) -> Option<Vec<ManaSpendRestriction>> {
     // present, emit a combined SpellTypeOrAbilityActivation restriction whose
     // `ability` scope is `OfSpellType` (typed suffix) or `Any` (generic suffix).
     let (spell_part, activation_tail) = split_restricted_spell_and_activation(rest);
+
+    if let Some(restriction) = parse_chosen_type_spell_or_ability(rest, &rest_lower) {
+        return Some(vec![restriction]);
+    }
 
     if spell_part.contains("of the chosen type") {
         return Some(vec![ManaSpendRestriction::ChosenCreatureType]);
@@ -2504,6 +2656,8 @@ fn parse_spell_with_keyword(rest: &str) -> Option<(KeywordKind, Option<Zone>)> {
             value(KeywordKind::Freerunning, tag("freerunning")),
             // CR 702.114a: "a spell with devoid" (Corrupted Crossroads).
             value(KeywordKind::Devoid, tag("devoid")),
+            // CR 702.143a: "spells that have foretell" (Niko Defies Destiny).
+            value(KeywordKind::Foretell, tag("foretell")),
         ))
         .parse(i)
     })?;
@@ -2913,7 +3067,10 @@ pub(crate) fn parse_conditional_enters_with_counters_grant(lower: &str) -> Optio
                     (
                         counter_type,
                         QuantityExpr::Ref {
-                            qty: QuantityRef::CommanderCastFromCommandZoneCount { commander: None },
+                            qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                                commander: None,
+                                player: PlayerScope::Controller,
+                            },
                         },
                     )
                 },
@@ -3016,7 +3173,7 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
     )
     .parse(rest)
     .ok()?;
-    let filter = parse_spend_trigger_filter(filter_part.trim())?;
+    let (filter, activation) = parse_spend_trigger_events(filter_part.trim())?;
     let effect_text = after.trim().trim_end_matches('.').trim();
     if effect_text.is_empty() {
         return None;
@@ -3037,9 +3194,16 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
     // additional +1/+1 counter on it AND GAINS HEXPROOF until your next turn" parses
     // the counter clause and drops the rest. Admitting an effect like that would flip
     // the card to "supported" while a printed clause quietly vanished, so the gate
-    // keeps the WHOLE clause an honest gap instead. Only effects whose parse provably
+    // keeps the WHOLE clause an honest gap here (Jade Orb itself is read whole by
+    // `parse_mana_spend_entry_grants`, tried first). Only effects whose parse provably
     // consumes the clause are admitted — extend it only when that holds for the new
     // effect, and say why.
+    //
+    // `ExileResolvingSpellInsteadOfGraveyard` qualifies (Forger's Foundry):
+    // its recognizer is `all_consuming` over the whole "[you may] exile that
+    // spell instead of putting it into its owner's graveyard as it resolves"
+    // rider, so nothing is left behind; a consequence rider (`on_exile`) is
+    // not admitted here.
     //
     // `CopySpell` qualifies (Primal Wellspring, Pyromancer's Goggles): the
     // copy-retarget continuation — "…and you may choose new targets for the copy" —
@@ -3054,6 +3218,7 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
             | Effect::GainLife { .. }
             | Effect::Draw { .. }
             | Effect::CopySpell { .. }
+            | Effect::ExileResolvingSpellInsteadOfGraveyard { on_exile: None }
     ) {
         return None;
     }
@@ -3063,7 +3228,100 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
     Some(ManaSpellGrant::TriggerOnSpend {
         filter,
         ability: Box::new(ability),
+        activation,
     })
+}
+
+/// CR 602.2b + CR 603.3: The trigger events of a mana-spend trigger — the spell
+/// filter, and, when the clause goes on "or activate an ability" (Sunken
+/// Palace), the activated-ability event: spending the mana on an activated
+/// ability's cost fires the trigger as well. Mana abilities never reach the
+/// stack (CR 605.3b), so the activation event names the non-mana activated
+/// abilities a `StackAbility { kind: Activated }` filter matches.
+fn parse_spend_trigger_events(text: &str) -> Option<(TargetFilter, Option<TargetFilter>)> {
+    let activation_leg = || all_consuming(tag::<_, _, OracleError<'_>>(" or activate an ability"));
+    if let Ok((_, spell_part)) = terminated(
+        take_until::<_, _, OracleError<'_>>(" or activate an ability"),
+        activation_leg(),
+    )
+    .parse(text)
+    {
+        let activation = TargetFilter::StackAbility {
+            controller: None,
+            tag: None,
+            kind: Some(crate::types::ability::StackAbilityKind::Activated),
+        };
+        return Some((parse_spend_trigger_filter(spell_part)?, Some(activation)));
+    }
+    Some((parse_spend_trigger_filter(text)?, None))
+}
+
+/// CR 106.6a + CR 614.1c + CR 702.11: "When you spend this mana to cast a
+/// [subtype] creature spell, it enters with an additional [counter] counter on
+/// it and gains [keyword] [until …]" (Jade Orb of Dragonkind). Both halves act
+/// on the permanent the spell becomes, so they are the two spend grants the
+/// engine already applies to the spell a unit is spent on: the entry counter
+/// (`EntersWithCounters`, gated by the spell filter) and the keyword
+/// (`AddKeywordUntilEndOfTurn`, gated by the same creature-type restriction).
+/// `duration` is the duration the clause splitter peeled off the sentence
+/// ("until your next turn"); with none the keyword is kept indefinitely.
+pub(crate) fn parse_mana_spend_entry_grants(
+    lower: &str,
+    duration: Option<&Duration>,
+) -> Option<Vec<ManaSpellGrant>> {
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("when you spend this mana to cast "),
+        tag("when that mana is spent to cast "),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let (after, filter_part) = terminated(
+        take_until::<_, _, OracleError<'_>>(", "),
+        tag::<_, _, OracleError<'_>>(", "),
+    )
+    .parse(rest)
+    .ok()?;
+    let filter = parse_spend_trigger_filter(filter_part.trim())?;
+    // CR 205.3m: the keyword half's restriction names the same creature type.
+    let (_, subtype) = all_consuming(delimited(
+        opt(alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))),
+        take_until(" creature spell"),
+        tag(" creature spell"),
+    ))
+    .parse(filter_part.trim())
+    .ok()?;
+    let (_, (counter_type, keyword_text)) = all_consuming(terminated(
+        (
+            delimited(
+                tag::<_, _, OracleError<'_>>("it enters with an additional "),
+                nom_primitives::parse_counter_type_typed,
+                tag(" counter on it and gains "),
+            ),
+            take_till(|c| c == '.'),
+        ),
+        opt(char('.')),
+    ))
+    .parse(after.trim())
+    .ok()?;
+    // CR 611.2a: the duration may still be on the text ("… until your next
+    // turn") when the clause splitter did not peel it.
+    let (keyword_text, stated) = super::lower::strip_trailing_duration(keyword_text.trim());
+    let keyword = parse_granted_keyword_fragment(keyword_text.trim())?;
+    let duration = stated.or_else(|| duration.cloned());
+    Some(vec![
+        ManaSpellGrant::EntersWithCounters {
+            filter,
+            counter_type,
+            count: QuantityExpr::Fixed { value: 1 },
+        },
+        ManaSpellGrant::AddKeywordUntilEndOfTurn {
+            keyword,
+            restriction: Some(ManaRestriction::OnlyForCreatureType(super::capitalize(
+                subtype.trim(),
+            ))),
+            duration: Box::new(duration.unwrap_or(Duration::Permanent)),
+        },
+    ])
 }
 
 /// CR 603.3: Parse the spell-filter portion of a "when you spend this mana to
@@ -3085,6 +3343,16 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
 ///
 /// Returns `None` for an unrecognized filter, so the clause stays a loud gap.
 fn parse_spend_trigger_filter(filter: &str) -> Option<TargetFilter> {
+    // CR 601.2: "a spell" names every spell — the unqualified event filter.
+    if all_consuming((
+        opt(tag::<_, _, OracleError<'_>>("a ")),
+        tag::<_, _, OracleError<'_>>("spell"),
+    ))
+    .parse(filter)
+    .is_ok()
+    {
+        return Some(TargetFilter::Any);
+    }
     // CR 903.3d: "your commander" is a commander spell. The live object
     // retains this designation while on the stack, so the standard object
     // filter authority can evaluate it when mana is paid.
@@ -3150,14 +3418,67 @@ fn parse_spend_trigger_filter(filter: &str) -> Option<TargetFilter> {
         Ok((_, (pre, post))) => (pre.trim(), post.trim()),
         Err(_) => return None,
     };
-    if !post.is_empty() || pre.is_empty() {
+    if pre.is_empty() {
         return None;
     }
+    // CR 202.3: a trailing "with mana value N or less/greater" qualifies the
+    // typed spell (Forger's Foundry: "an instant or sorcery spell with mana
+    // value 3 or less"); any other trailing text keeps the clause a gap.
+    let mana_value = if post.is_empty() {
+        None
+    } else {
+        Some(parse_spell_mana_value_suffix(post)?)
+    };
     let (parsed, remainder) = parse_type_phrase_folding(pre);
     if !remainder.trim().is_empty() || matches!(parsed, TargetFilter::Any) {
         return None;
     }
-    Some(parsed)
+    let Some((comparator, value)) = mana_value else {
+        return Some(parsed);
+    };
+    let cmc = FilterProp::Cmc {
+        comparator,
+        value: QuantityExpr::Fixed {
+            value: value as i32,
+        },
+    };
+    with_spell_mana_value(parsed, &cmc)
+}
+
+/// CR 202.3: the "with mana value N or less/greater" (or "with a mana value of
+/// N or …") suffix that follows a typed spell noun in a spend-trigger filter.
+fn parse_spell_mana_value_suffix(text: &str) -> Option<(Comparator, u32)> {
+    all_consuming((
+        alt((
+            tag::<_, _, OracleError<'_>>("with mana value "),
+            tag("with a mana value of "),
+        )),
+        nom_primitives::parse_number,
+        tag(" "),
+        parse_mana_value_comparator,
+    ))
+    .parse(text)
+    .ok()
+    .map(|(_, (_, value, _, comparator))| (comparator, value))
+}
+
+/// CR 202.3: attach a mana-value predicate to every typed leg of a spell
+/// filter ("instant or sorcery" folds to an `Or` of typed legs). A leg that is
+/// not typed has no place for it, so the filter is refused.
+fn with_spell_mana_value(filter: TargetFilter, cmc: &FilterProp) -> Option<TargetFilter> {
+    match filter {
+        TargetFilter::Typed(mut typed) => {
+            typed.properties.push(cmc.clone());
+            Some(TargetFilter::Typed(typed))
+        }
+        TargetFilter::Or { filters } => Some(TargetFilter::Or {
+            filters: filters
+                .into_iter()
+                .map(|leg| with_spell_mana_value(leg, cmc))
+                .collect::<Option<Vec<_>>>()?,
+        }),
+        _ => None,
+    }
 }
 
 /// CR 106.6: Extract trailing spell grants from a mana restriction clause.
@@ -3272,6 +3593,23 @@ fn parse_pure_color_symbol(
     .parse(i)
 }
 
+/// CR 107.3a: "X" / "X plus N" — the X chosen for the ability's
+/// cost ("{T}, Remove X charge counters from this artifact: Add an amount of
+/// {C} equal to X plus one" — Kyren Toy). Only a whole phrase that names X.
+fn parse_amount_variable_x(text: &str) -> Option<QuantityExpr> {
+    match crate::parser::oracle_util::parse_count_expr(text) {
+        Ok(Some((count, rest)))
+            if rest.trim().is_empty()
+                && count.any_ref(
+                    &mut |qty| matches!(qty, QuantityRef::Variable { name } if name == "X"),
+                ) =>
+        {
+            Some(count)
+        }
+        _ => None,
+    }
+}
+
 /// CR 106.1 / CR 106.3: Parse "an amount of {color} equal to [quantity]"
 /// e.g. "an amount of {G} equal to ~'s power" -> AnyOneColor { count: SelfPower, [Green] }
 fn try_parse_amount_equal_to_with_context(
@@ -3327,7 +3665,8 @@ fn try_parse_amount_equal_to_with_context(
         // triggering-spell spent-mana ref; fall back to `parse_cda_quantity` for
         // non-event quantities (e.g. "~'s power").
         let count = parse_event_context_quantity(quantity_text)
-            .or_else(|| parse_cda_quantity_with_context(quantity_text, ctx))?;
+            .or_else(|| parse_cda_quantity_with_context(quantity_text, ctx))
+            .or_else(|| parse_amount_variable_x(quantity_text))?;
         return Some(Effect::Mana {
             produced: ManaProduction::Colorless { count },
             restrictions: vec![],
@@ -4639,7 +4978,10 @@ mod tests {
                 filter: TargetFilter::Typed(TypedFilter { properties, .. }),
                 counter_type: CounterType::Plus1Plus1,
                 count: QuantityExpr::Ref {
-                    qty: QuantityRef::CommanderCastFromCommandZoneCount { commander: None },
+                    qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                commander: None,
+                player: PlayerScope::Controller,
+            },
                 },
             }] if properties == &[FilterProp::IsCommander]
         ));
@@ -4803,7 +5145,9 @@ mod tests {
         )
         .expect("Path of Ancestry spend trigger must parse");
         match grant {
-            ManaSpellGrant::TriggerOnSpend { filter, ability } => {
+            ManaSpellGrant::TriggerOnSpend {
+                filter, ability, ..
+            } => {
                 // CR 205.3m + CR 903.3: the commander-relational predicate is an OBJECT
                 // filter (which spell fires the trigger), not a CR 106.6 spend
                 // restriction — Path of Ancestry's mana may be spent on anything.
@@ -4837,6 +5181,63 @@ mod tests {
         assert!(typed
             .properties
             .contains(&FilterProp::SharesCreatureTypeWithCommander));
+    }
+
+    /// CR 202.3: a "with mana value N or less/greater" suffix lands on every
+    /// typed leg of the spell filter, and the resolving-spell exile rider is an
+    /// admitted spend-trigger body (Forger's Foundry).
+    #[test]
+    fn spend_trigger_filter_carries_a_mana_value_suffix() {
+        let grant = parse_mana_spend_trigger(
+            "when you spend this mana to cast an instant or sorcery spell with mana value 3 or less, you may exile that spell instead of putting it into its owner's graveyard as it resolves",
+        )
+        .expect("mana-value-qualified spend trigger must parse");
+        let ManaSpellGrant::TriggerOnSpend {
+            filter, ability, ..
+        } = grant
+        else {
+            panic!("expected TriggerOnSpend");
+        };
+        let TargetFilter::Or { filters } = &filter else {
+            panic!("expected an instant-or-sorcery Or filter, got {filter:?}");
+        };
+        let cmc = FilterProp::Cmc {
+            comparator: Comparator::LE,
+            value: QuantityExpr::Fixed { value: 3 },
+        };
+        assert_eq!(filters.len(), 2);
+        for leg in filters {
+            let TargetFilter::Typed(typed) = leg else {
+                panic!("expected typed legs, got {leg:?}");
+            };
+            assert!(typed.properties.contains(&cmc), "{leg:?}");
+        }
+        assert!(matches!(
+            *ability.effect,
+            Effect::ExileResolvingSpellInsteadOfGraveyard { on_exile: None }
+        ));
+        assert!(ability.optional, "\"you may\" keeps the rider optional");
+
+        let greater = parse_mana_spend_trigger(
+            "when you spend this mana to cast a creature spell with a mana value of 5 or greater, draw a card",
+        )
+        .expect("greater-than form must parse");
+        let ManaSpellGrant::TriggerOnSpend { filter, .. } = greater else {
+            panic!("expected TriggerOnSpend");
+        };
+        let TargetFilter::Typed(typed) = &filter else {
+            panic!("expected a Typed filter, got {filter:?}");
+        };
+        assert!(typed.properties.contains(&FilterProp::Cmc {
+            comparator: Comparator::GE,
+            value: QuantityExpr::Fixed { value: 5 },
+        }));
+
+        // Anything else after the spell noun keeps the clause a gap.
+        assert!(parse_mana_spend_trigger(
+            "when you spend this mana to cast an instant spell with flashback, draw a card",
+        )
+        .is_none());
     }
 
     /// A malformed relational filter must decline so the clause stays a loud gap
@@ -5103,6 +5504,24 @@ mod tests {
         );
     }
 
+    /// CR 106.6 + CR 702.143a: "foretell cards" (plural) is the foretell special
+    /// action, on one side of a disjunction with the spells that have foretell.
+    #[test]
+    fn plural_foretell_cards_or_foretell_spells_spend() {
+        let (restriction, grants) = parse_mana_spend_restriction(
+            "spend this mana only to foretell cards or cast spells that have foretell.",
+        )
+        .expect("foretell disjunction must parse");
+        assert_eq!(
+            restriction,
+            vec![ManaSpendRestriction::Any(vec![
+                ManaSpendRestriction::ForetellCard,
+                ManaSpendRestriction::SpellWithKeywordKind(KeywordKind::Foretell),
+            ])]
+        );
+        assert!(grants.is_empty());
+    }
+
     #[test]
     fn negated_nonartifact_spend_maps_to_artifact_spell_or_ability() {
         // CR 106.6: Hydraulic Helper — "This mana can't be spent to cast a
@@ -5119,6 +5538,28 @@ mod tests {
             }]
         );
         assert!(grants.is_empty());
+    }
+
+    #[test]
+    fn negated_generic_cost_spend_is_a_symbol_restriction() {
+        // CR 106.6 + CR 107.4b: Jegantha — the mana may pay any symbol but a
+        // generic one; both apostrophe forms, with or without the period.
+        for text in [
+            "this mana can't be spent to pay generic mana costs.",
+            "this mana can\u{2019}t be spent to pay generic mana costs",
+        ] {
+            let (restriction, grants) = parse_mana_spend_restriction(text)
+                .expect("the generic-cost restriction must parse");
+            assert_eq!(restriction, vec![ManaSpendRestriction::NotForGenericMana]);
+            assert!(grants.is_empty());
+        }
+        assert!(
+            parse_mana_spend_restriction(
+                "this mana can't be spent to pay generic mana costs of spells"
+            )
+            .is_none(),
+            "a trailing qualifier is not swallowed"
+        );
     }
 
     #[test]

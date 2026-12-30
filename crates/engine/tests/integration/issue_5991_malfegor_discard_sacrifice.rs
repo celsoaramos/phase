@@ -541,6 +541,7 @@ fn tracked_die_roll_modifier_adds_discarded_count_to_result() {
                     qty: QuantityRef::TrackedSetSize,
                 },
             }),
+            ignore: None,
         },
     );
 

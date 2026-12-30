@@ -20,5 +20,6 @@ pub mod player_counter_difference;
 pub mod prevention;
 pub mod primitives;
 pub mod quantity;
+pub mod regeneration;
 pub mod return_as_aura;
 pub mod target;

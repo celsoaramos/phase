@@ -115,10 +115,11 @@ fn patriarchs_bidding_has_no_gap() {
     assert!(text.contains("IsAnyChosenCreatureType"), "{text}");
 }
 
-/// Control (Harsh Mercy shape): the negated "aren't of a type chosen this
-/// way" is still refused — the new suffix only binds the positive form.
+/// Harsh Mercy: the negated "aren't of a type chosen this way" is read as
+/// `Not(IsAnyChosenCreatureType)` since 18/12/2026 (engine tests in
+/// `mf_cobertura_20261218_15`); the line carries no gap.
 #[test]
-fn negated_chosen_this_way_stays_refused() {
+fn negated_chosen_this_way_reads_the_negation() {
     let parsed = engine::parser::parse_oracle_text(
         "Each player chooses a creature type. Destroy all creatures that aren't of a type chosen this way. They can't be regenerated.",
         "Harsh Mercy",
@@ -127,5 +128,6 @@ fn negated_chosen_this_way_stays_refused() {
         &[],
     );
     let text = format!("{:?}", parsed.abilities);
-    assert!(text.contains("Unimplemented"), "{text}");
+    assert!(!text.contains("Unimplemented"), "{text}");
+    assert!(text.contains("IsAnyChosenCreatureType"), "{text}");
 }

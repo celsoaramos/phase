@@ -23,6 +23,8 @@ pub(crate) fn players_for_filter(
             .filter(|player| !player.is_eliminated && player.id != controller)
             .map(|player| player.id)
             .collect(),
+        // CR 102.1: the player whose turn it is.
+        PlayerFilter::ActivePlayer => vec![state.active_player],
         PlayerFilter::DefendingPlayer => {
             crate::game::targeting::resolve_event_context_target_for_event_or_state(
                 state,
@@ -134,6 +136,42 @@ pub(crate) fn players_for_filter(
                 .map(|player| player.id)
                 .collect()
         }
+        // CR 120.1 + CR 608.2c: dealt damage during this resolution.
+        PlayerFilter::DealtDamageThisWay { relation } => state
+            .players
+            .iter()
+            .filter(|player| !player.is_eliminated)
+            .filter(|player| {
+                crate::game::players::was_dealt_damage_this_way(
+                    state, player.id, controller, *relation,
+                )
+            })
+            .map(|player| player.id)
+            .collect(),
+        // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+        PlayerFilter::DieRollRankThisWay { relation, function } => state
+            .players
+            .iter()
+            .filter(|player| !player.is_eliminated)
+            .filter(|player| {
+                crate::game::players::has_die_roll_rank_this_way(
+                    state, player.id, controller, *relation, *function,
+                )
+            })
+            .map(|player| player.id)
+            .collect(),
+        // CR 725.1 + CR 726.1: the designation's holder; none while vacant
+        // (CR 725.5).
+        PlayerFilter::DesignationHolder { designation } => state
+            .designation_holder(*designation)
+            .into_iter()
+            .filter(|id| {
+                state
+                    .players
+                    .iter()
+                    .any(|p| p.id == *id && !p.is_eliminated)
+            })
+            .collect(),
         PlayerFilter::HighestSpeed => {
             let highest_speed = state
                 .players
@@ -176,6 +214,31 @@ pub(crate) fn players_for_filter(
             })
             .map(|player| player.id)
             .collect(),
+        // CR 607.2d + CR 608.2h: the players the source's linked choice named,
+        // less those `except` names. A chosen player who has left the game is
+        // no longer a player to act (CR 800.4a).
+        PlayerFilter::SourceChosenPlayers { except } => {
+            let excluded = except
+                .as_deref()
+                .map(|except| players_for_filter(state, except, ability))
+                .unwrap_or_default();
+            crate::game::game_object::source_chosen_players(state, source_id)
+                .into_iter()
+                .filter(|chosen| {
+                    !excluded.contains(chosen) && crate::game::players::is_alive(state, *chosen)
+                })
+                .collect()
+        }
+        // CR 108.3: the owner of the ability's source.
+        PlayerFilter::SourceOwner => super::object_owner_with_lki(state, source_id)
+            .into_iter()
+            .filter(|owner| {
+                state
+                    .players
+                    .iter()
+                    .any(|player| player.id == *owner && !player.is_eliminated)
+            })
+            .collect(),
         PlayerFilter::OwnersOfCardsExiledBySource => state
             .players
             .iter()
@@ -193,7 +256,8 @@ pub(crate) fn players_for_filter(
             .collect(),
         // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's controller.
         // Delegates to the single scope authority (`matches_player_scope`).
-        PlayerFilter::TriggeringSourceController => state
+        PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController => state
             .players
             .iter()
             .filter(|player| !player.is_eliminated)
@@ -242,6 +306,23 @@ pub(crate) fn players_for_filter(
                 .map(|player| player.id)
                 .collect()
         }
+        // CR 701.38 + CR 603.2: each player in `relation` whose ballots in the
+        // vote that triggered this ability share (or don't share) a choice with
+        // the controller's ballots.
+        PlayerFilter::VotedRelativeToController {
+            relation,
+            agreement,
+        } => state
+            .players
+            .iter()
+            .filter(|player| !player.is_eliminated)
+            .filter(|player| {
+                crate::game::quantity::voted_relative_to_controller(
+                    state, player.id, controller, *relation, *agreement,
+                )
+            })
+            .map(|player| player.id)
+            .collect(),
         // CR 608.2c + CR 701.38: Players who cast a vote for the recorded
         // choice index in the most recent vote within the current top-level
         // resolution. Read directly off the transient ballot ledger.
@@ -277,7 +358,9 @@ pub(crate) fn players_for_filter(
             .into_iter()
             .collect(),
         // CR 201.5a: an unlatched caster names nobody.
-        PlayerFilter::GrantingObjectCaster => Vec::new(),
+        PlayerFilter::GrantingObjectCaster | PlayerFilter::GrantingEffectController { .. } => {
+            Vec::new()
+        }
         // CR 102.1 + CR 608.2c: the union of the members, each resolved by its
         // own ability-aware verdict here. The union never adds a player no
         // member names; first-seen order is kept and duplicates are dropped.
@@ -298,6 +381,13 @@ pub(crate) fn players_for_filter(
         PlayerFilter::TargetPlayer => {
             crate::game::filter::target_player_from_ability_or_root(state, Some(ability))
                 .and_then(|player| live_player(state, player))
+                .into_iter()
+                .collect()
+        }
+        // CR 115.10 + CR 608.2c: the player whose `player_scope` copy is
+        // resolving; outside iteration, the ability's controller.
+        PlayerFilter::ScopedPlayer => {
+            live_player(state, ability.scoped_player.unwrap_or(controller))
                 .into_iter()
                 .collect()
         }

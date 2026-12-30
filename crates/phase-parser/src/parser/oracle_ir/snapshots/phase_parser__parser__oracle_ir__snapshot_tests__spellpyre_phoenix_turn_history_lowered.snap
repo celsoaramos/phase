@@ -21,15 +21,11 @@ expression: "&lowered"
                 "type_filters": [
                   "Instant"
                 ],
-                "controller": null,
+                "controller": "You",
                 "properties": [
                   {
                     "type": "InZone",
                     "zone": "Graveyard"
-                  },
-                  {
-                    "type": "Owned",
-                    "controller": "You"
                   }
                 ]
               },
@@ -38,15 +34,15 @@ expression: "&lowered"
                 "type_filters": [
                   "Sorcery"
                 ],
-                "controller": null,
+                "controller": "You",
                 "properties": [
+                  {
+                    "type": "HasKeywordKind",
+                    "value": "Cycling"
+                  },
                   {
                     "type": "InZone",
                     "zone": "Graveyard"
-                  },
-                  {
-                    "type": "Owned",
-                    "controller": "You"
                   }
                 ]
               }

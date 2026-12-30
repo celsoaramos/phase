@@ -21,7 +21,11 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let Effect::ReselectAttackTarget { target } = &ability.effect else {
+    let Effect::ReselectAttackTarget {
+        target,
+        destination,
+    } = &ability.effect
+    else {
         return Err(EffectError::MissingParam(
             "ReselectAttackTarget target".to_string(),
         ));
@@ -34,7 +38,12 @@ pub fn resolve(
         // destinations (`combat::valid_reselect_attack_targets`), so nothing is
         // offered or changed.
         [attacker] => {
-            combat::choose_reselected_attack_target_or_apply(state, *attacker, ability.controller);
+            combat::choose_reselected_attack_target_or_apply(
+                state,
+                *attacker,
+                ability.controller,
+                destination,
+            );
         }
         _ => {
             return Err(EffectError::InvalidParam(

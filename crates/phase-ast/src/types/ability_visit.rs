@@ -558,6 +558,7 @@ where
         // not nested here.
         ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         // CR 707.2c (Metamorphic Alteration): inert parse-time copy marker — no
         // nested ability/effect carrier to walk (the copy grant is the runtime TCE).
         | ContinuousModification::CopyChosen
@@ -570,7 +571,7 @@ where
         | ContinuousModification::AddKeyword { .. }
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::RemoveKeyword { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -588,6 +589,7 @@ where
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -596,7 +598,7 @@ where
         | ContinuousModification::AddStaticMode { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // Scalar designation payload: no nested effects to visit.
@@ -761,7 +763,7 @@ where
         // effect of a resolving spell or ability replacing "that spell or
         // ability's own effect(s)"), so CR 605.1a's closing carve-out does not
         // reach it and the substitute effect is not part of THIS resolution.
-        Effect::CreateDrawReplacement { replacement_effect } => {
+        Effect::CreateDrawReplacement { replacement_effect, .. } => {
             if scope.resolution == ResolutionScope::IncludeRegisteredLater {
                 walk_ability_def(replacement_effect, scope, visit)?
             }
@@ -953,13 +955,24 @@ where
         }
         // BOUNDARY CARRIER (CR 114.1): an emblem is a distinct object in the
         // command zone; its abilities are the emblem's, not this ability's.
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             if scope.resolution == ResolutionScope::IncludeRegisteredLater {
                 for static_def in statics {
                     visit_static_scoped(static_def, scope, visit)?;
                 }
                 for trigger in triggers {
                     visit_trigger_scoped(trigger, scope, visit)?;
+                }
+                for ability in abilities {
+                    walk_ability_def(ability, scope, visit)?;
+                }
+                for replacement in replacements {
+                    visit_replacement_scoped(replacement, scope, visit)?;
                 }
             }
         }
@@ -983,6 +996,7 @@ where
         | Effect::GainLife { .. }
         | Effect::LoseLife { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         // CR 701.26a/b: all tap/untap scopes are leaf effects here.
         | Effect::SetTapState { .. }
@@ -1000,6 +1014,7 @@ where
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -1018,7 +1033,7 @@ where
         | Effect::ProliferateTarget { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::PhysicalContest { .. }
         | Effect::Behold { .. }
@@ -1094,6 +1109,7 @@ where
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -1105,6 +1121,7 @@ where
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::AddRestriction { .. }
         | Effect::ReduceNextSpellCost { .. }
@@ -1117,6 +1134,7 @@ where
         | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
         | Effect::PreventDamage { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RingTemptsYou
         | Effect::VentureIntoDungeon
@@ -1446,7 +1464,7 @@ fn effect(e: &$($mut_)? Effect, v: &mut impl FnMut(Symbol<'_>)) {
             filter(target, v);
         }
         Effect::GainLife { amount, .. } => quantity(amount, v),
-        Effect::ReduceNextSpellCost { amount, spell_filter } => {
+        Effect::ReduceNextSpellCost { amount, spell_filter, .. } => {
             quantity(amount, v);
             if let Some(spell_filter) = spell_filter {
                 filter(spell_filter, v);
@@ -1491,7 +1509,8 @@ fn ability_cost(cost: &$($mut_)? AbilityCost, v: &mut impl FnMut(Symbol<'_>)) {
         | AbilityCost::RemoveCounter { target: Some(f), .. }
         | AbilityCost::ReturnToHand { filter: Some(f), .. }
         | AbilityCost::Reveal { filter: Some(f), .. }
-        | AbilityCost::TapCreatures { filter: f, .. } => filter(f, v),
+        | AbilityCost::TapCreatures { filter: f, .. }
+        | AbilityCost::UnattachFrom { filter: f, .. } => filter(f, v),
         AbilityCost::Blight {
             count: BlightCount::AnnouncedX { maximum },
         } => quantity(maximum, v),
@@ -1602,6 +1621,7 @@ pub(crate) fn static_condition(condition: &$($mut_)? StaticCondition, v: &mut im
         | StaticCondition::SourceIsBlocked
         | StaticCondition::IsMonarch { .. }
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceCaseSolved
         | StaticCondition::IsDefendingPlayer { .. }
         | StaticCondition::HasBoon { .. }
@@ -1715,7 +1735,8 @@ pub(crate) fn filter(f: &$($mut_)? TargetFilter, v: &mut impl FnMut(Symbol<'_>))
         TargetFilter::Typed(typed) => {
             for prop in &$($mut_)? typed.properties {
                 match prop {
-                    FilterProp::DistinctFrom { reference } => filter(reference, v),
+                    FilterProp::DistinctFrom { reference }
+                    | FilterProp::PairedWith { reference } => filter(reference, v),
                     FilterProp::Cmc { value, .. } | FilterProp::PtComparison { value, .. } => {
                         quantity(value, v)
                     }
@@ -1748,7 +1769,7 @@ fn quantity(q: &$($mut_)? QuantityExpr, v: &mut impl FnMut(Symbol<'_>)) {
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::UpTo { max: inner }
         | QuantityExpr::Power { exponent: inner, .. } => quantity(inner, v),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 quantity(inner, v);
             }
@@ -1785,7 +1806,7 @@ fn quantity_ref(r: &$($mut_)? QuantityRef, v: &mut impl FnMut(Symbol<'_>)) {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             define_granter_walk!(@members_of source $($mut_)?, &mut |leaf| {
                 match leaf {
                     CardTypeSetSource::Objects { filter: f } => filter(f, v),
@@ -2159,7 +2180,10 @@ mod tests {
                     exclude: SubtypeExclusion::None,
                     restrict: None,
                 },
-                QuantityRef::DistinctColorsAmong { source },
+                QuantityRef::DistinctColorsAmong {
+                    source,
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
+                },
             ]
         };
         let define = |qty: QuantityRef| {
@@ -2239,7 +2263,10 @@ mod tests {
                     exclude: SubtypeExclusion::None,
                     restrict: None,
                 },
-                QuantityRef::DistinctColorsAmong { source },
+                QuantityRef::DistinctColorsAmong {
+                    source,
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
+                },
             ]
         };
         let bound_of = |def: &AbilityDefinition| {
@@ -2254,7 +2281,7 @@ mod tests {
                 QuantityRef::DistinctCardTypes { source }
                 | QuantityRef::SharedCardTypes { source }
                 | QuantityRef::DistinctSubtypes { source, .. }
-                | QuantityRef::DistinctColorsAmong { source } => source,
+                | QuantityRef::DistinctColorsAmong { source, .. } => source,
                 other => panic!("direct head required, found {other:?}"),
             };
             let CardTypeSetSource::TrackedSet {

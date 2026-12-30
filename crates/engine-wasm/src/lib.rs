@@ -4549,8 +4549,26 @@ struct ViewerTransitionSnapshot<'a> {
 }
 
 fn legal_actions_result_for_viewer(state: &GameState, viewer: PlayerId) -> LegalActionsResult {
+    legal_actions_result_over(state, state, viewer)
+}
+
+/// [`legal_actions_result_for_viewer`] with its interaction projected over
+/// `filtered`. One call serves a snapshot: the interaction reads the action list
+/// built here, instead of enumerating it again (and again for its pass
+/// recommendation).
+fn legal_actions_result_over(
+    state: &GameState,
+    filtered: &GameState,
+    viewer: PlayerId,
+) -> LegalActionsResult {
     let (actions, spell_costs, legal_actions_by_object) = legal_actions_for_viewer(state, viewer);
     let auto_pass_recommended = auto_pass_recommended_for_viewer(state, viewer, &actions);
+    let viewer_interaction = engine::game::interaction::derive_viewer_interaction_with_actions(
+        state,
+        filtered,
+        viewer,
+        Some(&actions),
+    );
     let end_continuous_effect_offers = end_continuous_effect_offers(&actions);
     let mana_payment_shortcut_actions =
         engine::ai_support::mana_payment_shortcut_actions(state, &legal_actions_by_object);
@@ -4569,9 +4587,7 @@ fn legal_actions_result_for_viewer(state: &GameState, viewer: PlayerId) -> Legal
             engine::ai_support::activation_block_reasons_for_viewer(state, viewer),
         ),
         stuck_diagnostic: engine::ai_support::stuck_decision_diagnostic(state),
-        viewer_interaction: engine::game::interaction::derive_viewer_interaction(
-            state, state, viewer,
-        ),
+        viewer_interaction,
     }
 }
 
@@ -4580,9 +4596,7 @@ fn viewer_snapshot<'a>(
     filtered: &'a GameState,
     viewer: PlayerId,
 ) -> ViewerSnapshot<'a> {
-    let legal = legal_actions_result_for_viewer(state, viewer);
-    let viewer_interaction =
-        engine::game::interaction::derive_viewer_interaction(state, filtered, viewer);
+    let legal = legal_actions_result_over(state, filtered, viewer);
     ViewerSnapshot {
         state: engine::game::derived_views::ClientGameStateRef::wrap_filtered(
             state,
@@ -4597,7 +4611,7 @@ fn viewer_snapshot<'a>(
         legal_actions_by_object: legal.legal_actions_by_object,
         activation_block_reasons: legal.activation_block_reasons,
         stuck_diagnostic: legal.stuck_diagnostic,
-        viewer_interaction,
+        viewer_interaction: legal.viewer_interaction,
     }
 }
 
@@ -12696,6 +12710,7 @@ mod tests {
         combat.active_player = player;
         combat.waiting_for = WaitingFor::DeclareAttackers {
             player,
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![engine::game::combat::AttackTarget::Player(PlayerId(1))],
             valid_attack_targets_by_attacker: None,
@@ -14261,6 +14276,7 @@ mod ai_scoring_rng_bridge_tests {
             engine::game::library::resolve_and_apply_library_shuffle(
                 state,
                 PlayerId(0),
+                None,
                 &mut Vec::new(),
             )
             .expect("a scored worker must be able to shuffle");
@@ -14372,6 +14388,7 @@ mod ai_scoring_rng_bridge_tests {
             engine::game::library::resolve_and_apply_library_shuffle(
                 state,
                 PlayerId(0),
+                None,
                 &mut Vec::new(),
             )
             .expect("unreachable: the incoherent triple must panic before this");

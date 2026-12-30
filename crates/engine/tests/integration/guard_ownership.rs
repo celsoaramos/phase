@@ -771,8 +771,10 @@ fn v12_unowned_rider_with_no_parent_gaps_and_keeps_the_following_clause() {
 // ---------------------------------------------------------------------------
 
 /// V13p — a **control**, not a discriminator. Phyrexian Vindicator's first line is
-/// claimed by the replacement-line dispatcher before the clause seam ever sees it, so
-/// its honest gap is named `replacement_structure` and no guard gap is minted at all.
+/// claimed by the replacement-line dispatcher before the clause seam ever sees it. Its
+/// "prevented this way" rider with a target is read there as a reflexive trigger
+/// (CR 615.5 + CR 603.12), so the card has no gap at all and, above all, no guard gap
+/// is minted.
 ///
 /// This row exists so a later round cannot re-derive this card as a guard gap: an
 /// earlier draft asserted exactly that here and was red against a correct
@@ -788,8 +790,8 @@ fn v13p_dispatcher_named_gap_is_not_re_derived_as_a_guard_gap() {
 
     let names = gap_names(&parsed);
     assert!(
-        names.iter().any(|i| i == "replacement_structure"),
-        "V13p: the dispatcher must name this gap, got {:?}",
+        names.is_empty(),
+        "V13p: the replacement dispatcher reads the whole line, got {:?}",
         gaps(&parsed)
     );
     assert!(

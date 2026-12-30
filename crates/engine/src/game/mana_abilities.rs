@@ -46,6 +46,7 @@ use super::mana_payment;
 use super::mana_sources;
 use super::mana_sources::{mana_color_to_type, mana_type_to_color};
 use super::sacrifice;
+use super::static_abilities::LifeCostPurpose;
 use super::zone_pipeline::{self, ZoneMoveRequest, ZoneMoveResult};
 
 /// CR 605.3a + CR 601.2h: Distinguishes whether the cost-payability check
@@ -1258,6 +1259,7 @@ fn produce_mana_from_bound_ability(
     // exactly once (the per-unit `ManaAdded` events above remain pool
     // accounting only).
     if tapped && !produced_for_tap_event.is_empty() {
+        record_tapped_for_mana(state, player, source_id);
         events.push(GameEvent::TappedForMana {
             player_id: player,
             source_id,
@@ -1437,6 +1439,27 @@ fn mana_ability_activation_begun(
 
 /// CR 605.3b: Mana abilities resolve immediately unless paying the cost requires a choice.
 #[allow(clippy::too_many_arguments)]
+/// CR 106.12: `player` tapped `source` for mana. Records the turn's
+/// "tapped a land for mana" history when `source` is a land, so "each player
+/// who tapped a land for mana this turn" (Desolation) reads it. Called beside
+/// every `GameEvent::TappedForMana` emission, the one event a `{T}` mana
+/// ability's resolution produces.
+pub(crate) fn record_tapped_for_mana(state: &mut GameState, player: PlayerId, source: ObjectId) {
+    let is_land = state.objects.get(&source).is_some_and(|object| {
+        object
+            .card_types
+            .core_types
+            .contains(&crate::types::card_type::CoreType::Land)
+    });
+    if is_land {
+        crate::game::effects::record_player_action_this_turn(
+            state,
+            player,
+            crate::types::events::PlayerActionKind::TappedLandForMana,
+        );
+    }
+}
+
 pub fn activate_mana_ability(
     state: &mut GameState,
     source_id: ObjectId,
@@ -1549,7 +1572,15 @@ fn begin_mana_ability_activation(
     // its owner. `controller_or_owner` is the single authority for that selection
     // and keeps the CR 109.4c command-zone emblem on its controller. This runs
     // ahead of the `activation_zone` check below, so it sees every zone.
-    if source.controller_or_owner() != player {
+    // CR 602.2 + CR 605.1a: an "Any player may activate this ability" mana
+    // ability (Mana Cache) admits any player through the shared gate.
+    if !super::casting::player_may_begin_activating(
+        state,
+        player,
+        source.controller_or_owner(),
+        Some(source.id),
+        ability_def.activator_filter.as_ref(),
+    ) {
         return Err(EngineError::NotYourPriority);
     }
     let required_zone = ability_def.activation_zone.unwrap_or(Zone::Battlefield);
@@ -2608,7 +2639,15 @@ pub(crate) fn mana_ability_ready_without_simulation_gated(
     // Routing through it rather than swapping in `.owner` is what keeps the command
     // zone correct: CR 109.4c makes an emblem an object that DOES have a controller
     // while sitting in the command zone, and the helper carries that exception.
-    if obj.controller_or_owner() != player {
+    // CR 602.2 + CR 605.1a: "Any player may activate this ability" (Mana Cache)
+    // is the object saying otherwise; the shared permission gate reads it.
+    if !super::casting::player_may_begin_activating(
+        state,
+        player,
+        obj.controller_or_owner(),
+        Some(obj.id),
+        ability_def.activator_filter.as_ref(),
+    ) {
         return false;
     }
     // CR 113.6 + CR 113.6b: A permanent's abilities function only on the battlefield by
@@ -3854,6 +3893,7 @@ fn pay_selected_mana_ability_exile_cost(
     count: u32,
     zone: Option<Zone>,
     filter: Option<&TargetFilter>,
+    constraint: Option<&crate::types::ability::ChooseFromZoneConstraint>,
     events: &mut Vec<GameEvent>,
     cost_event_start: usize,
 ) -> Result<ManaAbilityPaymentProgress, EngineError> {
@@ -3886,6 +3926,7 @@ fn pay_selected_mana_ability_exile_cost(
             effective_zone,
             filter,
             count,
+            constraint,
         );
         if effective_zone == Zone::Library {
             if selected != legal {
@@ -3898,6 +3939,15 @@ fn pay_selected_mana_ability_exile_cost(
         }) {
             return Err(EngineError::ActionNotAllowed(
                 "Selected card does not match the exile cost".to_string(),
+            ));
+        }
+        // CR 118.3 + CR 601.2h: the exiled cards must relate to one another
+        // as the cost says ("from a single graveyard").
+        if !super::effects::choose_from_zone::selection_satisfies_constraint(
+            state, selected, constraint,
+        ) {
+            return Err(EngineError::ActionNotAllowed(
+                "Selected cards don't satisfy the exile cost's selection constraint".to_string(),
             ));
         }
         cursor.next_exiled = end;
@@ -4038,6 +4088,7 @@ fn pay_mana_ability_cost_component(
             filter: Some(TargetFilter::SelfRef),
             zone,
             count: 1,
+            ..
         } => {
             let required_zone = zone.unwrap_or(Zone::Battlefield);
             let source = state.objects.get(&pending.source_id).ok_or_else(|| {
@@ -4075,6 +4126,7 @@ fn pay_mana_ability_cost_component(
             count,
             zone,
             filter,
+            constraint,
         } if !matches!(filter, Some(TargetFilter::SelfRef)) => {
             pay_selected_mana_ability_exile_cost(
                 state,
@@ -4083,6 +4135,7 @@ fn pay_mana_ability_cost_component(
                 *count,
                 *zone,
                 filter.as_ref(),
+                constraint.as_deref(),
                 events,
                 cost_event_start,
             )
@@ -4668,6 +4721,7 @@ fn finish_mana_ability_cost_payment(
                 decline_runs_continuation: false,
                 cardinality: *cardinality,
                 pending_mana_ability: Some(Box::new(pending.clone())),
+                role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
             };
             if settles_completed_frame {
                 debug_assert!(cursor.parent.is_none());
@@ -5181,6 +5235,22 @@ fn resume_mana_ability_root_payment(
         } => super::end_continuous_effect::resume_end_continuous_effect_payment(
             state, player, group, cost, events,
         ),
+        // CR 116.2d + CR 605.3b: NOT compiler-forced — the `resume =>` catch-all
+        // below would silently route a paused pay-to-ignore payment into
+        // `resume_waiting_for`, which `unreachable!()`s for this family.
+        ManaAbilityResume::IgnoreStaticEffect {
+            player,
+            source,
+            incarnation,
+            cost,
+        } => super::ignore_static_effect::resume_ignore_static_effect_payment(
+            state,
+            player,
+            source,
+            incarnation,
+            cost,
+            events,
+        ),
         // CR 116.2m + CR 605.3b: NOT compiler-forced either — the `resume =>`
         // catch-all below would silently route a paused unlock payment into
         // `resume_waiting_for`, which `unreachable!()`s for this family.
@@ -5375,6 +5445,20 @@ pub(crate) fn finish_mana_root_after_deferred_life_payment(
                 state, player, group, events,
             ),
         ),
+        ManaAbilityResume::IgnoreStaticEffect {
+            player,
+            source,
+            incarnation,
+            ..
+        } => Ok(
+            super::ignore_static_effect::finish_paid_ignore_static_effect(
+                state,
+                player,
+                source,
+                incarnation,
+                events,
+            ),
+        ),
         // CR 116.2m + CR 709.5c: the deferred life component finished, so the
         // paid unlock commits its designation once.
         ManaAbilityResume::RoomUnlock {
@@ -5487,8 +5571,15 @@ fn continue_mana_ability_cost_payment_in_node(
         // CR 118.3b + CR 119.4 + CR 616.1: Paying life is a life-loss event,
         // so competing replacements may pause this activation before the
         // payment is applied. Preserve its exact suffix and ordering player.
-        match life_costs::pay_life_as_cast_or_activation_cost(state, pending.player, amount, events)
-        {
+        // CR 605.1a: a mana ability's life cost, so a "can't pay life" static
+        // exempting mana abilities (Karn's Sylex) lets it through.
+        match life_costs::pay_life_as_cast_or_activation_cost_for(
+            state,
+            pending.player,
+            amount,
+            LifeCostPurpose::ManaAbility,
+            events,
+        ) {
             PayLifeCostResult::Paid { .. } => {}
             PayLifeCostResult::PaidWithDeferredSubstitution { .. } => {
                 pause_mana_ability_cost_payment(
@@ -6158,7 +6249,14 @@ fn pay_life_cost(
     // CR 118.3 + CR 119.4 + CR 119.8: Delegate to the single-authority helper
     // so mana-ability life costs honor the replacement pipeline and the
     // CantLoseLife lock identically to every other pay-life path.
-    match life_costs::pay_life_as_cast_or_activation_cost(state, player, amount, events) {
+    // CR 605.1a: a mana ability's life cost (Karn's Sylex exempts it).
+    match life_costs::pay_life_as_cast_or_activation_cost_for(
+        state,
+        player,
+        amount,
+        LifeCostPurpose::ManaAbility,
+        events,
+    ) {
         PayLifeCostResult::Paid { .. } => Ok(ManaAbilityCostComponentProgress::Complete),
         // CR 118.3b + CR 616.1: in both deferred outcomes the life-loss event
         // belongs to the replacement pipeline, which delivers it, exactly as
@@ -6915,16 +7013,25 @@ fn discard_cost_choice(
 
 /// CR 117.1 + CR 118.3: Match non-self `AbilityCost::Exile` shapes. Returns
 /// `(count, effective_zone, filter)` if found, else `None`.
-fn find_exile_cost(cost: &AbilityCost) -> Option<(u32, Zone, Option<&TargetFilter>)> {
+type ExileCostParts<'a> = (
+    u32,
+    Zone,
+    Option<&'a TargetFilter>,
+    Option<&'a crate::types::ability::ChooseFromZoneConstraint>,
+);
+
+fn find_exile_cost(cost: &AbilityCost) -> Option<ExileCostParts<'_>> {
     match cost {
         AbilityCost::Exile {
             count,
             zone,
             filter,
+            constraint,
         } if !matches!(filter, Some(TargetFilter::SelfRef)) => Some((
             *count,
             exile_cost_effective_zone(*zone, filter.as_ref()),
             filter.as_ref(),
+            constraint.as_deref(),
         )),
         AbilityCost::Composite { costs } => costs.iter().find_map(find_exile_cost),
         _ => None,
@@ -6940,15 +7047,17 @@ fn exile_cost_choice(
     source_id: ObjectId,
     ability: &AbilityDefinition,
 ) -> Option<(usize, Zone, Vec<ObjectId>)> {
-    let (count, zone, filter) = find_exile_cost(ability.cost.as_ref()?)?;
+    let (count, zone, filter, constraint) = find_exile_cost(ability.cost.as_ref()?)?;
     let granter = ability.granting_object;
     if zone == Zone::Library {
         return None;
     }
-    let cards = eligible_exile_cost_objects(state, player, source_id, granter, zone, filter, count)
-        .into_iter()
-        .filter(|id| !deferred_spell_sacrifice_reserved(state, *id))
-        .collect();
+    let cards = eligible_exile_cost_objects(
+        state, player, source_id, granter, zone, filter, count, constraint,
+    )
+    .into_iter()
+    .filter(|id| !deferred_spell_sacrifice_reserved(state, *id))
+    .collect();
     Some((count as usize, zone, cards))
 }
 
@@ -6957,7 +7066,7 @@ fn prepare_deterministic_exile_cost_selection(
     pending: &PendingManaAbility,
     cost: &Option<AbilityCost>,
 ) -> Result<Option<PendingManaAbility>, EngineError> {
-    let Some((count, Zone::Library, filter)) = cost.as_ref().and_then(find_exile_cost) else {
+    let Some((count, Zone::Library, filter, _)) = cost.as_ref().and_then(find_exile_cost) else {
         return Ok(None);
     };
     if count == 0 {
@@ -6976,6 +7085,7 @@ fn prepare_deterministic_exile_cost_selection(
         Zone::Library,
         None,
         count,
+        None,
     );
     if chosen.len() < count as usize {
         return Err(EngineError::ActionNotAllowed(
@@ -7294,6 +7404,7 @@ pub(crate) fn resume_waiting_for(
         // Room-unlock, and foretell special actions are resumed by
         // `resume_mana_ability_root`'s named arms, never here.
         | ManaAbilityResume::EndContinuousEffect { .. }
+        | ManaAbilityResume::IgnoreStaticEffect { .. }
         | ManaAbilityResume::RoomUnlock { .. }
         | ManaAbilityResume::Foretell { .. }
         | ManaAbilityResume::PlanarDieRoll { .. }
@@ -8200,6 +8311,7 @@ mod tests {
             count: 1,
             zone,
             filter: None,
+            constraint: None,
         }
     }
 
@@ -8563,6 +8675,7 @@ mod tests {
                 count: 1,
                 zone,
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             })
         };
         assert!(
@@ -8708,6 +8821,7 @@ mod tests {
                         effect: Box::new(link(wrapped.clone())),
                     }],
                     modifier: None,
+                    ignore: None,
                 },
             ),
             (
@@ -8765,6 +8879,7 @@ mod tests {
                         effect: Box::new(link(draw_one())),
                     }],
                     modifier: None,
+                    ignore: None,
                 },
             ),
             (
@@ -8809,6 +8924,7 @@ mod tests {
             (
                 "CreateDrawReplacement",
                 Effect::CreateDrawReplacement {
+                    drawer: None,
                     replacement_effect: Box::new(link(draw_one())),
                 },
             ),
@@ -8817,6 +8933,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![granting_static(draw_one())],
                     triggers: vec![],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
             (
@@ -9051,6 +9169,7 @@ mod tests {
             });
             if let Effect::Mana { grants, .. } = &mut *def.effect {
                 grants.push(crate::types::mana::ManaSpellGrant::TriggerOnSpend {
+                    activation: None,
                     filter: TargetFilter::Any,
                     ability: Box::new(link(draw_one())),
                 });
@@ -9099,6 +9218,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             }
         }
         fn change_zone(origin: Option<Zone>, destination: Zone, target: TargetFilter) -> Effect {
@@ -9832,6 +9953,7 @@ mod tests {
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
         )));
         assert!(is_mana_ability(&def));
@@ -9859,6 +9981,7 @@ mod tests {
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
         )));
         let mut events = Vec::new();
@@ -10673,6 +10796,7 @@ mod tests {
             filter: Some(TargetFilter::SelfRef),
             zone: Some(Zone::Hand),
             count: 1,
+            constraint: None,
         });
         ability.activation_zone = Some(Zone::Hand);
         Arc::make_mut(&mut state.objects.get_mut(&source).unwrap().abilities).push(ability);
@@ -11704,6 +11828,7 @@ mod tests {
                 cost: CostPaymentProhibition::Sacrifice {
                     filter: TargetFilter::Typed(TypedFilter::creature()),
                 },
+                exemption: crate::types::statics::ActivationExemption::None,
             }));
     }
 
@@ -13604,6 +13729,8 @@ mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
+            life_paid: None,
         };
         assert!(!is_triggered_mana_ability(&ability, Some(&ev)));
     }
@@ -17658,6 +17785,7 @@ mod tests {
             filter: Some(TF::Typed(
                 TypedFilter::creature().controller(crate::types::ability::ControllerRef::You),
             )),
+            constraint: None,
         })
     }
 
@@ -17711,6 +17839,7 @@ mod tests {
                         zone: Zone::Graveyard,
                     }]),
             )),
+            constraint: None,
         })
     }
 
@@ -18026,6 +18155,7 @@ mod tests {
                 cost: CostPaymentProhibition::Sacrifice {
                     filter: TargetFilter::Typed(TypedFilter::creature()),
                 },
+                exemption: crate::types::statics::ActivationExemption::None,
             }));
 
         let pending = PendingManaAbility {

@@ -17,9 +17,9 @@ use crate::types::identifiers::ObjectId;
 use crate::types::keywords::Keyword;
 use crate::types::player::PlayerId;
 use crate::types::statics::{
-    CombatAloneAction, CombatAloneRequirement, CostPaymentProhibition, CrewAction,
-    CrewContributionKind, DefendingPlayerAnchorPolarity, ProhibitionScope, StaticMode,
-    StaticModeKind,
+    ActivationExemption, CombatAloneAction, CombatAloneRequirement, CostPaymentProhibition,
+    CrewAction, CrewContributionKind, DefendingPlayerAnchorPolarity, ExtraVoteObligation,
+    ProhibitionScope, StaticMode, StaticModeKind,
 };
 use crate::types::zones::Zone;
 
@@ -115,6 +115,8 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // Note: ReduceAbilityCost runtime checks are in game/keywords.rs::apply_ability_cost_reduction().
     registry.insert(StaticMode::CantGainLife, handle_rule_mod);
     registry.insert(StaticMode::CantLoseLife, handle_rule_mod);
+    // CR 725.1 + CR 101.2: read by `player_has_cant_become_monarch`.
+    registry.insert(StaticMode::CantBecomeMonarch, handle_rule_mod);
     registry.insert(StaticMode::UnspentManaLossCausesLifeLoss, handle_rule_mod);
     registry.insert(StaticMode::WinFirstCoinFlipSetEachTurn, handle_rule_mod);
     // CR 120.6 + CR 704.5g + CR 613.11: rule modification read at query time by
@@ -199,6 +201,9 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // overrides the phase-in turn-based action. Runtime enforcement lives in
     // phasing.rs (untap-step TBA) and effects/phase_out.rs (explicit PhaseIn).
     registry.insert(StaticMode::CantPhaseIn, handle_rule_mod);
+    // CR 702.26a + CR 101.2: CantPhaseOut — the mirror lock; enforced by the
+    // single phase-out authority `phasing::phase_out_object`.
+    registry.insert(StaticMode::CantPhaseOut, handle_rule_mod);
     // CR 509.1c: MustBeBlocked is now a parameterized, data-carrying variant
     // (`by: Option<TargetFilter>`) — it cannot be an exact HashMap key, so it is
     // NOT registry-keyed (mirrors CantBeBlockedBy). Coverage support is via
@@ -221,6 +226,9 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // creature this grafts onto — it is load-bearing for the client, not
     // decoration.
     registry.insert(StaticMode::MustAttackAwayFromSource, handle_rule_mod);
+    // CR 508.1d: MustAttackIfControllerAttacks — the conditional requirement
+    // (War's Toll). Nullary; enforced by the declaration solver in combat.rs.
+    registry.insert(StaticMode::MustAttackIfControllerAttacks, handle_rule_mod);
     // CR 506.5 + CR 508.1c + CR 509.1b: CombatAlone — parameterized "alone"
     // restriction. Runtime enforcement lives in combat.rs.
     registry.insert(
@@ -255,6 +263,18 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // CR 104.3b: CantLoseTheGame — player can't lose the game (Platinum Angel).
     // Runtime enforcement is in sba.rs::player_has_cant_lose().
     registry.insert(StaticMode::CantLoseTheGame, handle_rule_mod);
+    // CR 101.1 + CR 508.1a / CR 509.1a: another player makes a combat
+    // declaration (Odric, Master Tactician; Master Warcraft). Read by
+    // `combat_declaration_chooser` when the declaration prompt is built.
+    for declaration in [
+        crate::types::statics::CombatDeclaration::Attackers,
+        crate::types::statics::CombatDeclaration::Blockers,
+    ] {
+        registry.insert(
+            StaticMode::ChoosesCombatDeclaration { declaration },
+            handle_rule_mod,
+        );
+    }
     // CR 104.2b: CantWinTheGame — a player can't win the game from effects
     // (Platinum Angel). Runtime enforcement is in effects/win_lose.rs::resolve_win
     // via player_has_cant_win(). Per CR 104.2a, the last-player-standing case
@@ -263,6 +283,15 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // CR 704.5j: LegendRuleDoesntApply — affected permanents are excluded from
     // the legend-rule SBA. Runtime enforcement is in sba.rs::legend_rule_exempt().
     registry.insert(StaticMode::LegendRuleDoesntApply, handle_rule_mod);
+    // CR 101.1 + CR 704.5: StateBasedActionDoesntApply — affected permanents are
+    // exempt from that state-based action. Runtime enforcement is in
+    // sba.rs::state_based_action_exempt().
+    for action in [crate::types::statics::StateBasedAction::ZeroLoyalty] {
+        registry.insert(
+            StaticMode::StateBasedActionDoesntApply { action },
+            handle_rule_mod,
+        );
+    }
     // CR 702.179e: Card-specific rule modification allowing speed to exceed 4.
     registry.insert(StaticMode::SpeedCanIncreaseBeyondFour, handle_rule_mod);
     // CR 609.4b: "You may spend mana as though it were mana of any color."
@@ -327,6 +356,10 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // Diffusion). Runtime enforcement is in combat.rs via `can_block_shadow_attacker`,
     // consulted by both validate_blockers_for_player and can_block_pair.
     registry.insert(StaticMode::CanBlockShadow, handle_rule_mod);
+    // CR 509.1a + CR 609.4: CanBlockWhileTapped — tapped creatures it covers may
+    // block (Masako the Humorless). Enforced in combat.rs via
+    // `blocker_barred_by_tapped`.
+    registry.insert(StaticMode::CanBlockWhileTapped, handle_rule_mod);
     // CR 510.1a: AssignNoCombatDamage — creature assigns no combat damage.
     // Runtime enforcement is in combat_damage.rs::combat_damage_amount().
     registry.insert(StaticMode::AssignNoCombatDamage, handle_rule_mod);
@@ -379,11 +412,14 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // additional_land_drops(). Coverage support is via is_data_carrying_static().
     // CR 114.3: EmblemStatic — fallback for unparseable emblem static text.
     registry.insert(StaticMode::EmblemStatic, handle_rule_mod);
-    // CR 701.38d: GrantsExtraVote — "While voting, you may vote an additional time."
-    // Runtime enforcement is in game/effects/vote.rs::votes_per_session_for(), which
+    // CR 701.38d: GrantsExtraVote — "While voting, you may vote an additional time"
+    // / "you get an additional vote". Runtime enforcement is in
+    // game/effects/vote.rs::votes_per_session_for(), which
     // scans active_static_definitions at vote-session start. No continuous-effect
     // plumbing needed; registered here so coverage marks the card as supported.
-    registry.insert(StaticMode::GrantsExtraVote, handle_rule_mod);
+    for obligation in [ExtraVoteObligation::May, ExtraVoteObligation::Must] {
+        registry.insert(StaticMode::GrantsExtraVote { obligation }, handle_rule_mod);
+    }
     // CR 701.55c: GrantsExtraVillainousChoice — "If an opponent would face a
     // villainous choice, they face that choice an additional time." (The
     // Valeyard). Runtime enforcement is in
@@ -1144,6 +1180,36 @@ pub(crate) fn player_transient_static_modes(
     })
 }
 
+/// CR 101.1 + CR 508.1a / CR 509.1a: the player an effect lets make
+/// `declaration` in place of the player the rules name ("you choose which
+/// creatures block this combat" — Odric, Master Tactician), if any. When
+/// several such effects are active, the one created last decides.
+pub(crate) fn combat_declaration_chooser(
+    state: &GameState,
+    declaration: crate::types::statics::CombatDeclaration,
+) -> Option<PlayerId> {
+    let mode = StaticMode::ChoosesCombatDeclaration { declaration };
+    state
+        .players
+        .iter()
+        .filter_map(|player| {
+            active_player_transient_effects(state, player.id)
+                .filter(|tce| {
+                    tce.modifications.iter().any(|modification| {
+                        matches!(
+                            modification,
+                            ContinuousModification::AddStaticMode { mode: granted }
+                                if *granted == mode
+                        )
+                    })
+                })
+                .map(|tce| (tce.timestamp, player.id))
+                .max()
+        })
+        .max()
+        .map(|(_, chooser)| chooser)
+}
+
 pub(crate) fn transient_grants_static_mode_to_player(
     state: &GameState,
     player_id: PlayerId,
@@ -1171,6 +1237,7 @@ pub(crate) fn concrete_library_owner(
         ControllerRef::You => controller,
         ControllerRef::SpecificPlayer { id } => Some(*id),
         ControllerRef::Opponent
+        | ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer
         | ControllerRef::TargetOpponent
@@ -1392,6 +1459,25 @@ pub(crate) fn transient_cant_be_targeted_prohibits(
 /// deliberately skips); (2) any filter-scoped transient grant; and (3) a printed
 /// static (parity with the `CantUntap` intrinsic path, future-proofing).
 pub(crate) fn object_has_active_cant_phase_in(state: &GameState, object_id: ObjectId) -> bool {
+    object_has_active_phasing_lock(state, object_id, StaticMode::CantPhaseIn)
+}
+
+/// CR 702.26a + CR 101.2: True iff `object_id` currently has an *active*
+/// `CantPhaseOut` restriction — Spatial Binding's "Until your next upkeep,
+/// target permanent can't phase out" (a `SpecificObject` transient grant) and
+/// Ertai's Familiar's self-lock. Same three classes as
+/// [`object_has_active_cant_phase_in`].
+pub(crate) fn object_has_active_cant_phase_out(state: &GameState, object_id: ObjectId) -> bool {
+    object_has_active_phasing_lock(state, object_id, StaticMode::CantPhaseOut)
+}
+
+/// CR 702.26a + CR 101.2 + CR 611.2b: the shared body of the two phasing locks.
+/// `mode` is `CantPhaseIn` or `CantPhaseOut`.
+fn object_has_active_phasing_lock(
+    state: &GameState,
+    object_id: ObjectId,
+    mode: StaticMode,
+) -> bool {
     // CR 611.2b + CR 611.3a: every gate of a resolution-created effect must
     // hold for it to apply; `transient_gate_conditions` is the authority over
     // which those are.
@@ -1406,9 +1492,7 @@ pub(crate) fn object_has_active_cant_phase_in(state: &GameState, object_id: Obje
             && tce.modifications.iter().any(|m| {
                 matches!(
                     m,
-                    ContinuousModification::AddStaticMode {
-                        mode: StaticMode::CantPhaseIn,
-                    }
+                    ContinuousModification::AddStaticMode { mode: granted } if *granted == mode
                 )
             })
             && condition_holds(tce)
@@ -1418,19 +1502,37 @@ pub(crate) fn object_has_active_cant_phase_in(state: &GameState, object_id: Obje
     }
 
     // (2) Filter-scoped transient grant (already condition-gated internally).
-    if transient_grants_static_mode_to_object(state, object_id, &StaticMode::CantPhaseIn) {
+    if transient_grants_static_mode_to_object(state, object_id, &mode) {
         return true;
     }
 
-    // (3) Printed static (parity with the CantUntap intrinsic path).
-    check_static_ability(
-        state,
-        StaticMode::CantPhaseIn,
-        &StaticCheckContext {
-            target_id: Some(object_id),
-            ..Default::default()
-        },
-    )
+    // (3) Printed static ("Permanents can't phase in." — Disciple of Caelus
+    // Nin). CR 702.26b: a phased-out permanent is treated as though it doesn't
+    // exist "except for rules and effects that specifically mention phased-out
+    // permanents" — and "can't phase in" names exactly those. So the affected
+    // filter is evaluated without the phased-out exclusion that
+    // `check_static_ability`'s `matches_target_filter` choke point applies,
+    // which would otherwise make this static unable to match its only subjects.
+    // A phase-out lock reads phased-in permanents, which the same filter matches.
+    if !static_kind_present(state, mode.kind()) {
+        return false;
+    }
+    let context = StaticCheckContext {
+        target_id: Some(object_id),
+        ..Default::default()
+    };
+    game_functioning_statics(state).any(|(obj, def)| {
+        def.mode == mode
+            && def.affected.as_ref().is_none_or(|affected| {
+                crate::game::filter::matches_target_filter_including_phased_out(
+                    state,
+                    object_id,
+                    affected,
+                    &FilterContext::from_source(state, obj.id),
+                )
+            })
+            && static_condition_matches_context(state, obj.id, obj.controller, def, &context)
+    })
 }
 
 /// CR 609.4b + CR 118.14: The unfiltered ("any spell/cost") "spend mana as any
@@ -1669,9 +1771,10 @@ fn cant_win_active_for(state: &GameState, player_id: PlayerId) -> bool {
     ) || transient_grants_static_mode_to_player(state, player_id, &StaticMode::CantWinTheGame)
 }
 
-/// Single-player check shared by `player_has_cant_gain_life` and
-/// `player_has_cant_lose_life`: does `player_id` itself (battlefield permanent
-/// or spell-applied transient effect) have an active static of `mode`?
+/// Single-player check shared by `player_has_cant_gain_life`,
+/// `player_has_cant_lose_life` and `player_has_cant_become_monarch`: does
+/// `player_id` itself (battlefield permanent or spell-applied transient effect)
+/// have an active static of `mode`?
 fn life_lock_active_for(state: &GameState, player_id: PlayerId, mode: StaticMode) -> bool {
     check_static_ability(
         state,
@@ -1701,6 +1804,13 @@ pub fn player_has_cant_gain_life(state: &GameState, player_id: PlayerId) -> bool
             && super::players::teammates(state, player_id)
                 .into_iter()
                 .any(|teammate| life_lock_active_for(state, teammate, StaticMode::CantGainLife)))
+}
+
+/// CR 725.1 + CR 101.2: whether `player_id` can't become the monarch (Jared
+/// Carthalion, True Heir). An instruction to become the monarch does nothing
+/// for such a player, and the CR 725.4 succession skips them.
+pub fn player_has_cant_become_monarch(state: &GameState, player_id: PlayerId) -> bool {
+    life_lock_active_for(state, player_id, StaticMode::CantBecomeMonarch)
 }
 
 /// CR 119.8 + CR 810.9h: Check if a player has active `CantLoseLife`
@@ -1825,6 +1935,21 @@ pub fn target_ignores_hexproof(
     // static on the board, no object-scoped hexproof-bypass grant is possible — skip the O(battlefield)
     // scan. Precise post-flush; conservatively all-present before the first flush, where it
     // falls through to the exact scan below. Verdict-identical to the un-gated `.any()`.
+    // CR 611.2a + CR 611.2c: a resolving ability's "until end of turn, …
+    // can be the targets of spells and abilities you control as though they
+    // didn't have hexproof" (Detection Tower) is a grant to its controller.
+    if transient_hexproof_bypass_grants(state, source_controller).any(
+        |(source_id, controller, filter)| {
+            matches_target_filter(
+                state,
+                target_id,
+                filter,
+                &FilterContext::from_source_with_controller(source_id, controller),
+            )
+        },
+    ) {
+        return true;
+    }
     if !static_kind_present(state, StaticModeKind::IgnoreHexproof) {
         return false;
     }
@@ -1859,6 +1984,100 @@ pub fn target_ignores_hexproof(
     })
 }
 
+/// CR 702.11c + CR 609.4: Whether a FUNCTIONING `IgnoreHexproof` static whose
+/// `affected` filter names players (Kaya, Bane of the Dead: "Your opponents …
+/// can be the targets of spells and abilities you control as though they didn't
+/// have hexproof") lets a spell or ability `source_controller` controls target
+/// `target_player` as though that player had no hexproof.
+///
+/// The player-side mirror of [`target_ignores_hexproof`]: the `affected` filter
+/// is matched against the player (an object filter such as Glaring Spotlight's
+/// never matches one), relative to the static's controller, and the same
+/// `bypass_beneficiary` rule applies.
+pub fn player_target_ignores_hexproof(
+    state: &GameState,
+    target_player: PlayerId,
+    source_controller: PlayerId,
+) -> bool {
+    // CR 611.2a + CR 611.2c: the resolution-installed grant, as in
+    // `target_ignores_hexproof` ("your opponents … can be the targets …").
+    if transient_hexproof_bypass_grants(state, source_controller).any(
+        |(source_id, controller, filter)| {
+            crate::game::filter::player_matches_target_filter_in_state(
+                state,
+                filter,
+                target_player,
+                Some(controller),
+                Some(source_id),
+            )
+        },
+    ) {
+        return true;
+    }
+    // CR 604.1: O(1) presence gate, as in `target_ignores_hexproof`.
+    if !static_kind_present(state, StaticModeKind::IgnoreHexproof) {
+        return false;
+    }
+    crate::game::perf_counters::record_static_full_scan();
+    game_functioning_statics(state).any(|(source_obj, def)| {
+        matches!(def.mode, StaticMode::IgnoreHexproof)
+            && def.affected.as_ref().is_some_and(|filter| {
+                crate::game::filter::player_matches_target_filter_in_state(
+                    state,
+                    filter,
+                    target_player,
+                    Some(source_obj.controller),
+                    Some(source_obj.id),
+                )
+            })
+            && ignore_hexproof_beneficiary_allows(
+                state,
+                def.bypass_beneficiary.as_ref(),
+                source_obj.controller,
+                source_controller,
+            )
+            && static_condition_matches_context(
+                state,
+                source_obj.id,
+                source_obj.controller,
+                def,
+                &StaticCheckContext {
+                    player_id: Some(target_player),
+                    ..Default::default()
+                },
+            )
+    })
+}
+
+/// CR 702.11e + CR 611.2a + CR 611.2c: the subject filters of the live
+/// `IgnoreHexproof` grants a resolving ability installed for
+/// `source_controller` (Detection Tower: "Until end of turn, your opponents and
+/// creatures your opponents control with hexproof can be the targets of spells
+/// and abilities you control as though they didn't have hexproof"), each with
+/// the grant's source and controller, against which its "your opponents" is
+/// read (CR 109.5). The grant is bound to the player whose spells and
+/// abilities it serves, and lasts its stated duration whether or not the
+/// source stays on the battlefield; its `bypass_beneficiary` is honored as for
+/// a printed static.
+fn transient_hexproof_bypass_grants(
+    state: &GameState,
+    source_controller: PlayerId,
+) -> impl Iterator<Item = (ObjectId, PlayerId, &TargetFilter)> {
+    player_scoped_transient_grant_definitions(state, Some(source_controller)).filter_map(
+        move |(source_id, controller, definition)| {
+            let filter = definition.affected.as_ref()?;
+            (matches!(definition.mode, StaticMode::IgnoreHexproof)
+                && ignore_hexproof_beneficiary_allows(
+                    state,
+                    definition.bypass_beneficiary.as_ref(),
+                    controller,
+                    source_controller,
+                ))
+            .then_some((source_id, controller, filter))
+        },
+    )
+}
+
 /// CR 609.4 + CR 109.5: Whether an object-scoped `IgnoreHexproof` static with the
 /// given `bypass_beneficiary` grants its bypass to a spell or ability controlled
 /// by `source_controller`, given the static's controller is `static_controller`.
@@ -1885,13 +2104,45 @@ fn ignore_hexproof_beneficiary_allows(
     }
 }
 
+/// CR 605.1a: What a life cost is paid for, as a "can't pay life" static's
+/// `ActivationExemption` reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LifeCostPurpose {
+    /// A spell being cast, or an activated ability that isn't a mana ability.
+    SpellOrAbility,
+    /// A mana ability's cost (CR 605.1a).
+    ManaAbility,
+}
+
+/// CR 605.1a: Whether `exemption` lets a cost paid for `purpose` through.
+fn activation_exemption_covers(exemption: ActivationExemption, purpose: LifeCostPurpose) -> bool {
+    match (exemption, purpose) {
+        (ActivationExemption::ManaAbilities, LifeCostPurpose::ManaAbility) => true,
+        (ActivationExemption::None, _)
+        | (ActivationExemption::ManaAbilities, LifeCostPurpose::SpellOrAbility) => false,
+    }
+}
+
 /// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: Check whether a static
-/// ability prohibits `player_id` from paying life as a cost.
+/// ability prohibits `player_id` from paying life as a cost of a spell or a
+/// non-mana ability (see `player_cant_pay_life_as_cost_for`).
+pub fn player_cant_pay_life_as_cost(state: &GameState, player_id: PlayerId) -> bool {
+    player_cant_pay_life_as_cost_for(state, player_id, LifeCostPurpose::SpellOrAbility)
+}
+
+/// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: Check whether a static
+/// ability prohibits `player_id` from paying life as a cost paid for
+/// `purpose`. CR 605.1a: a static exempting mana abilities (Karn's Sylex)
+/// doesn't stop a mana ability's life cost.
 ///
 /// This is cost-scoped and deliberately separate from `CantLoseLife`, which
 /// also prevents damage/life-loss events. Paying 0 life remains legal under
 /// CR 119.4b and is handled by callers before consulting this predicate.
-pub fn player_cant_pay_life_as_cost(state: &GameState, player_id: PlayerId) -> bool {
+pub fn player_cant_pay_life_as_cost_for(
+    state: &GameState,
+    player_id: PlayerId,
+    purpose: LifeCostPurpose,
+) -> bool {
     // CR 604.1: O(1) presence gate — no CantPayCost static means no prohibition.
     if !static_kind_present(state, StaticModeKind::CantPayCost) {
         return false;
@@ -1903,7 +2154,9 @@ pub fn player_cant_pay_life_as_cost(state: &GameState, player_id: PlayerId) -> b
             StaticMode::CantPayCost {
                 who,
                 cost: CostPaymentProhibition::PayLife,
-            } if prohibition_scope_matches_player(who, player_id, source_obj.id, state)
+                exemption,
+            } if !activation_exemption_covers(*exemption, purpose)
+                && prohibition_scope_matches_player(who, player_id, source_obj.id, state)
         )
     })
 }
@@ -1952,6 +2205,7 @@ pub(crate) fn player_cant_pay_sacrifice_cost(
         let StaticMode::CantPayCost {
             who,
             cost: CostPaymentProhibition::Sacrifice { filter },
+            ..
         } = &def.mode
         else {
             return false;
@@ -2202,8 +2456,10 @@ pub fn player_has_shroud(state: &GameState, player_id: PlayerId) -> bool {
 /// - Hexproof — blocks only **opponents'** sources (CR 702.11c);
 /// - Protection — quality match against the source (CR 702.16b / CR 702.16j).
 ///
-/// Detection Tower–class `IgnoreHexproof` does **not** bypass player hexproof:
-/// CR 702.11e speaks to choosing a *creature* as though it lacked hexproof.
+/// An `IgnoreHexproof` grant reaches player hexproof only when its subject
+/// filter names players ("your opponents … can be the targets …", Detection
+/// Tower, via `player_target_ignores_hexproof`); the unfiltered player-scoped
+/// form speaks to choosing objects (CR 702.11e).
 pub fn player_cannot_be_targeted_by(
     state: &GameState,
     player_id: PlayerId,
@@ -2262,8 +2518,11 @@ pub(crate) fn player_cannot_be_targeted_from(
     // (2HG teammates are not opponents), so reuse `players::is_opponent` rather
     // than a bare `ctrl != player_id` inequality that would treat teammates as
     // opponents.
+    // CR 609.4: a player-scoped "as though they didn't have hexproof" static
+    // (Kaya, Bane of the Dead) lifts that restriction for its beneficiary.
     if player_has_hexproof(state, player_id)
         && crate::game::players::is_opponent(state, player_id, source_controller)
+        && !player_target_ignores_hexproof(state, player_id, source_controller)
     {
         return true;
     }
@@ -2458,7 +2717,8 @@ fn player_protection_from_source(
                 | ProtectionTarget::Filter(_)
                 | ProtectionTarget::FromPlayer(_)
                 | ProtectionTarget::RingBearers
-                | ProtectionTarget::EachColor(_) => protection_quality_matches(
+                | ProtectionTarget::EachColor(_)
+                | ProtectionTarget::EachManaValueAmong(_) => protection_quality_matches(
                     state,
                     target,
                     ProtectionBearer::Player {
@@ -2745,7 +3005,7 @@ fn all_matching_player_protections(
                 // CR 702.16i: no card grants a color-set protection to a player;
                 // inert like the arms above (no quality to resolve). Object-level
                 // sets expand through `keywords::resolve_granted_protection`.
-                ProtectionTarget::EachColor(_) => None,
+                ProtectionTarget::EachColor(_) | ProtectionTarget::EachManaValueAmong(_) => None,
                 // CR 701.54b: the designation reads the same way for a player
                 // bearer as for an object (`keywords::matching_protection_quality`).
                 ProtectionTarget::RingBearers => {
@@ -2791,6 +3051,33 @@ fn all_matching_player_protections(
 /// constructing `StaticMode::Other(name.to_string())` on every call would
 /// allocate in potentially hot paths (damage resolution, sacrifice loops).
 fn check_static_other_by_name(state: &GameState, name: &str, context: &StaticCheckContext) -> bool {
+    check_static_other_by_name_exempting(state, name, context, None)
+}
+
+/// CR 303.4c + CR 704.5m: whether an Aura can't enchant `host_id` — a
+/// `CantBeEnchanted` static affects it. "Can't be enchanted by other Auras"
+/// (Anti-Magic Aura, Consecrate Land) never bars the Aura that carries it,
+/// which is marked `ProtectionDoesNotRemove::Source`.
+pub fn aura_cant_enchant(state: &GameState, host_id: ObjectId, aura_id: ObjectId) -> bool {
+    check_static_other_by_name_exempting(
+        state,
+        "CantBeEnchanted",
+        &StaticCheckContext {
+            target_id: Some(host_id),
+            ..Default::default()
+        },
+        Some(aura_id),
+    )
+}
+
+/// `check_static_other_by_name`, skipping a static of `exempt_source` that
+/// exempts its own source (`ProtectionDoesNotRemove::Source`).
+fn check_static_other_by_name_exempting(
+    state: &GameState,
+    name: &str,
+    context: &StaticCheckContext,
+    exempt_source: Option<ObjectId>,
+) -> bool {
     // CR 604.1: O(1) presence gate on the battlefield/command-zone `Other` static
     // authority ONLY. The `transient_grants_other_static_to_context` fall-through below
     // is a separate authority the index does not fold, so wrap the loop rather than
@@ -2803,6 +3090,12 @@ fn check_static_other_by_name(state: &GameState, name: &str, context: &StaticChe
             match &def.mode {
                 StaticMode::Other(s) if s == name => {}
                 _ => continue,
+            }
+            if exempt_source == Some(source_obj.id)
+                && def.protection_does_not_remove
+                    == Some(crate::types::ability::ProtectionDoesNotRemove::Source)
+            {
+                continue;
             }
             if let Some(ref affected) = def.affected {
                 if !static_filter_matches(state, context, affected, source_obj.id) {
@@ -3161,6 +3454,11 @@ pub(crate) fn static_filter_matches(
                         crate::types::ability::ControllerRef::Opponent => source_controller
                             .is_some_and(|sc| {
                                 crate::game::players::is_opponent(state, sc, player_id)
+                            }),
+                        // CR 102.4: you or a teammate.
+                        crate::types::ability::ControllerRef::YourTeam => source_controller
+                            .is_some_and(|sc| {
+                                crate::game::players::is_on_team_of(state, sc, player_id)
                             }),
                         // CR 109.4: Static abilities have no ability-target context
                         // in which to resolve a target player. Fail closed — the

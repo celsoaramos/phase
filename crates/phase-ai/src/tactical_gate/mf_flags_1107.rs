@@ -703,6 +703,7 @@ fn beneficial_target_on_opponent_with_own_alternative(
             effect,
             Effect::GainControl { .. }
                 | Effect::GainControlAll { .. }
+                | Effect::MutualGainControlAll { .. }
                 | Effect::ExchangeControl { .. }
         )
     }) {

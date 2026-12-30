@@ -1,8 +1,8 @@
 use crate::game::game_object::{EmblemSource, LinkedAbilitySource};
 use crate::game::zones::create_object;
 use crate::types::ability::{
-    AbilityDefinition, AbilityProvenance, Effect, EffectError, EffectKind, ResolvedAbility,
-    StaticDefinition, TriggerDefinition,
+    AbilityDefinition, AbilityProvenance, ChoiceValue, ChosenAttribute, Effect, EffectError,
+    EffectKind, ReplacementDefinition, ResolvedAbility, StaticDefinition, TriggerDefinition,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 /// CR 114.1 + CR 114.4: Single authority for emblem-object construction. Creates
 /// an emblem in `owner`'s command zone and installs the given static, triggered,
-/// and activated abilities so they function from the command zone (CR 114.4).
+/// and activated abilities and replacement effects so they function from the
+/// command zone (CR 114.4).
 ///
 /// Returns the new emblem's `ObjectId` so callers can set display-only
 /// `emblem_source` provenance. `grant_emblem` does NOT set `emblem_source`
@@ -29,6 +30,7 @@ pub fn grant_emblem(
     mut statics: Vec<StaticDefinition>,
     triggers: Vec<TriggerDefinition>,
     abilities: Vec<AbilityDefinition>,
+    replacements: Vec<ReplacementDefinition>,
 ) -> ObjectId {
     // CR 114.4 + CR 113.6b: static abilities on emblems function from the
     // command zone; stamp the zone explicitly so permission readers that gate
@@ -58,10 +60,15 @@ pub fn grant_emblem(
     // `active_trigger_definitions` yields them during command-zone scans.
     obj.install_trigger_base_definitions(Arc::new(triggers))
         .expect("trigger base-set generation must not overflow");
-    // CR 113.1b + CR 114.4: install activated abilities so they can be activated
+    // CR 113.3b + CR 114.4: install activated abilities so they can be activated
     // from the command zone (e.g. the Momir Basic emblem ability).
     obj.abilities = Arc::new(abilities.clone());
     obj.base_abilities = Arc::new(abilities);
+    // CR 614.1 + CR 615.1 + CR 114.4: replacement and prevention effects of the
+    // emblem's static abilities apply from the command zone; the replacement
+    // scan admits an emblem's own definitions there.
+    obj.replacement_definitions = replacements.clone().into();
+    obj.base_replacement_definitions = Arc::new(replacements);
 
     // CR 114.1 + CR 611.1: An emblem can source continuous effects; conservatively
     // request a full layer re-evaluation.
@@ -104,9 +111,14 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let (statics, triggers) = match &ability.effect {
-        Effect::CreateEmblem { statics, triggers } => (statics, triggers),
-        _ => return Err(EffectError::MissingParam("CreateEmblem".into())),
+    let Effect::CreateEmblem {
+        statics,
+        triggers,
+        abilities,
+        replacements,
+    } = &ability.effect
+    else {
+        return Err(EffectError::MissingParam("CreateEmblem".into()));
     };
 
     // CR 114: Capture display-only provenance from the ability's source (the
@@ -123,18 +135,31 @@ pub fn resolve(
             printing: src.printing.clone(),
         });
 
+    // CR 608.2c + CR 607.2d: "Choose a creature type. You get an emblem with
+    // "Creatures you control of the chosen type …"" (Oko, Shadowmoor Scion) — the
+    // emblem names the type chosen in this resolution, and keeps naming it after the
+    // creator leaves. This resolution's answer first: the creator may already be gone.
+    let chosen_creature_type = match &state.last_named_choice {
+        Some(ChoiceValue::CreatureType(chosen)) => Some(chosen.clone()),
+        _ => state
+            .objects
+            .get(&ability.source_id)
+            .and_then(|src| src.chosen_creature_type().map(str::to_string)),
+    };
+
     // CR 607.1d + CR 607.5 + CR 400.7: latch the creating object's exact
     // incarnation and the copiable set of the ability creating the emblem.
     let linked_ability_source = emblem_link_binding(state, ability);
 
-    // CR 114.1: Create the emblem via the single-authority helper. No activated
-    // abilities for the planeswalker/spell emblem path — only statics + triggers.
+    // CR 114.1 + CR 114.4: Create the emblem via the single-authority helper
+    // with every ability the emblem text defines.
     let emblem_id = grant_emblem(
         state,
         ability.controller,
         statics.clone(),
         triggers.clone(),
-        Vec::new(),
+        abilities.clone(),
+        replacements.clone(),
     );
     // CR 114: set display-only provenance captured above (grant_emblem leaves it
     // unset because it has no ability source of its own), and the CR 607.1d
@@ -142,6 +167,9 @@ pub fn resolve(
     let emblem = state.objects.get_mut(&emblem_id).unwrap();
     emblem.emblem_source = emblem_source;
     emblem.linked_ability_source = linked_ability_source;
+    emblem
+        .chosen_attributes
+        .extend(chosen_creature_type.map(ChosenAttribute::CreatureType));
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::from(&ability.effect),
@@ -190,6 +218,7 @@ mod tests {
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -218,6 +247,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: vec![graveyard_play],
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -241,6 +272,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: vec![ninja_pump_static()],
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -287,6 +320,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: vec![ninja_pump_static()],
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
             vec![],
             source_id,
@@ -315,6 +350,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: vec![ninja_pump_static()],
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -333,6 +370,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: vec![ninja_pump_static()],
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -455,6 +494,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: Vec::new(),
                 triggers: vec![trig.clone()],
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -496,6 +537,7 @@ mod tests {
                 StaticMode::CastFromHandFree {
                     frequency: CastFrequency::Unlimited,
                     origin: CastFreeOrigin::Hand,
+                    grantee: crate::types::statics::ProhibitionScope::Controller,
                 }
             ),
             "expected CastFromHandFree static, got {:?}",
@@ -507,6 +549,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: vec![static_def],
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -576,6 +620,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: vec![ninja_pump_static()],
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
             vec![],
             source_id,
@@ -630,6 +676,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![ninja_pump_static()],
                     triggers: Vec::new(),
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
                 vec![],
                 source_id,
@@ -745,6 +793,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: vec![ninja_pump_static()],
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
             vec![],
             source_id,

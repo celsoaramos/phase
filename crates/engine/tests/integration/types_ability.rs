@@ -231,6 +231,7 @@ fn target_filter_mut_is_target_filters_twin() {
         count: fixed_one(),
         extra_keywords: Vec::new(),
         additional_modifications: Vec::new(),
+        attach_to: None,
     };
     let token = |attach_to: Option<TargetFilter>| Effect::Token {
         enters_blocking: None,

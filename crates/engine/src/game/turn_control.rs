@@ -874,6 +874,7 @@ mod tests {
         state.priority_passes.insert(P1);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: Vec::new(),
             valid_attack_targets: Vec::new(),
             valid_attack_targets_by_attacker: None,

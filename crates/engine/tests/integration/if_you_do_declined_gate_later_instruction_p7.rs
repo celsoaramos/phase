@@ -130,8 +130,21 @@ fn drive(
             WaitingFor::DeclareBlockers { .. } => runner.act(GameAction::DeclareBlockers {
                 assignments: vec![],
             }),
-            WaitingFor::DiscardChoice { count, cards, .. } => runner.act(GameAction::SelectCards {
-                cards: cards.into_iter().take(count).collect(),
+            WaitingFor::DiscardChoice { count, cards, .. }
+            | WaitingFor::ChooseFromZoneChoice { count, cards, .. } => {
+                runner.act(GameAction::SelectCards {
+                    cards: cards.into_iter().take(count).collect(),
+                })
+            }
+            // CR 701.20a: "reveals X cards from their hand" — the revealing
+            // player chooses which X when they hold more.
+            WaitingFor::RevealChoice {
+                cards,
+                role: engine::types::game_state::RevealChoiceRole::ShowSelection { .. },
+                cardinality: engine::types::ability::ObjectSelectionCardinality::Exactly { count },
+                ..
+            } => runner.act(GameAction::SelectCards {
+                cards: cards.into_iter().take(count as usize).collect(),
             }),
             // Until the optional action is offered, an empty stack only means
             // the trigger has not happened yet (combat damage, a death).
@@ -257,7 +270,10 @@ fn neyith(accept: bool) -> CombatBoard {
 #[test]
 fn neyith_declined_keeps_must_be_blocked_on_the_declared_creature() {
     let board = neyith(false);
-    let must_be_blocked = StaticMode::MustBeBlocked { by: None };
+    let must_be_blocked = StaticMode::MustBeBlocked {
+        by: None,
+        min_blockers: 1,
+    };
     assert_eq!(
         static_mode_recipients(&board.runner, &must_be_blocked),
         vec![board.c2],
@@ -278,7 +294,10 @@ fn neyith_declined_keeps_must_be_blocked_on_the_declared_creature() {
 #[test]
 fn neyith_paid_doubles_power_and_keeps_must_be_blocked() {
     let board = neyith(true);
-    let must_be_blocked = StaticMode::MustBeBlocked { by: None };
+    let must_be_blocked = StaticMode::MustBeBlocked {
+        by: None,
+        min_blockers: 1,
+    };
     assert_eq!(
         static_mode_recipients(&board.runner, &must_be_blocked),
         vec![board.c2]
@@ -378,22 +397,14 @@ fn localized_destruction_declined_destroys_every_creature() {
     assert_eq!(runner.state().objects[&o1].zone, Zone::Graveyard);
 }
 
-/// J-2e VACUITY PIN (PR #10008 round 2, B3a): the "pay one or more {E}" clause
-/// is deliberately unimplemented — a min-1 variable payment needing prompt-min
-/// machinery (see `one_or_more_energy_range_declines_while_neighbors_parse` in
-/// `parser::oracle_effect::imperative`). Accepting the optional therefore
-/// spends no energy and applies no power filter: c1's survival rides the
-/// pre-existing unfiltered indestructible grant, a filter gap that pre-dates
-/// this PR (report for triage; out of scope here). This row pins the decline:
-/// energy kept plus the resolution assertions that still hold.
+/// J-2e: accepted, "pay one or more {E}" spends the single energy (the
+/// payment's floor is 1, CR 107.1c), and the power filter reads the amount
+/// paid: c1 (power 1) gains indestructible and survives "Destroy all
+/// creatures.", o1 does not.
 #[test]
-fn localized_destruction_accepted_pay_unimplemented_energy_kept() {
+fn localized_destruction_accepted_pays_energy_and_protects_matching_power() {
     let (runner, c1, o1) = localized_destruction(true);
-    assert_eq!(
-        runner.state().players[0].energy,
-        1,
-        "no energy spent: the pay clause is unimplemented"
-    );
+    assert_eq!(runner.state().players[0].energy, 0, "the energy is paid");
     assert_eq!(runner.state().objects[&c1].zone, Zone::Battlefield);
     assert_eq!(runner.state().objects[&o1].zone, Zone::Graveyard);
 }
@@ -754,7 +765,10 @@ fn choice_of_fortunes_accepted_seeks_twice_and_creates_the_emblem() {
 #[test]
 fn syn_j3_declined_keeps_the_declared_target_rider_and_the_life_gain() {
     let board = combat_board("SynJ3", SYN_J3, false);
-    let must_be_blocked = StaticMode::MustBeBlocked { by: None };
+    let must_be_blocked = StaticMode::MustBeBlocked {
+        by: None,
+        min_blockers: 1,
+    };
     assert_eq!(
         static_mode_recipients(&board.runner, &must_be_blocked),
         vec![board.c2]
@@ -768,7 +782,10 @@ fn syn_j3_declined_keeps_the_declared_target_rider_and_the_life_gain() {
 #[test]
 fn syn_j3_paid_resolves_every_instruction() {
     let board = combat_board("SynJ3", SYN_J3, true);
-    let must_be_blocked = StaticMode::MustBeBlocked { by: None };
+    let must_be_blocked = StaticMode::MustBeBlocked {
+        by: None,
+        min_blockers: 1,
+    };
     assert_eq!(
         static_mode_recipients(&board.runner, &must_be_blocked),
         vec![board.c2]
@@ -1017,22 +1034,20 @@ fn hollow_specter_declined_reveals_and_discards_nothing() {
     assert_eq!(runner.state().players[1].hand.len(), 2);
 }
 
-/// J-6 (b2) at X = 1, paid. CR 701.20a: "reveals X cards from their hand and
-/// you choose one of them" is a counted reveal whose chooser rider the reveal
-/// verb does not read, so the clause is an honest gap instead of a whole-hand
-/// reveal (the count-position migration; base resolved `[Reveal, DiscardCard]`
-/// with both cards revealed). The discard after the gap still resolves and
-/// discards nothing: no card was chosen.
+/// J-6 (b2) at X = 1, paid. CR 701.20a + CR 608.2c: "reveals X cards from
+/// their hand and you choose one of them" is the counted reveal followed by the
+/// controller's choice among the revealed cards, and the chosen card is
+/// discarded (CR 701.9a).
 #[test]
-fn hollow_specter_paid_x1_reaches_the_honest_reveal_gap() {
+fn hollow_specter_paid_x1_discards_the_chosen_revealed_card() {
     let (runner, events) = hollow_specter(true);
     let kinds = resolved(&events);
     // Reach guard: the declined row resolves nothing, so a non-empty list is
     // the paid branch running.
     assert!(!kinds.is_empty());
-    assert_eq!(kinds, vec![EffectKind::DiscardCard]);
-    assert_eq!(runner.state().players[1].hand.len(), 2);
-    assert!(runner.state().players[1].graveyard.is_empty());
+    assert!(kinds.contains(&EffectKind::DiscardCard), "got {kinds:?}");
+    assert_eq!(runner.state().players[1].hand.len(), 1);
+    assert_eq!(runner.state().players[1].graveyard.len(), 1);
 }
 
 /// J-6 (b3): Ardent Dustspeaker declined: nothing is exiled and no play
@@ -1278,7 +1293,7 @@ fn a_declined_gate_that_would_repeat_its_later_instructions_resolves_nothing_aft
             })
         }),
         ("controller choice", |gate| {
-            gate.repeat_until = Some(RepeatContinuation::ControllerChoice)
+            gate.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None })
         }),
         ("until stop", |gate| {
             gate.repeat_until = Some(RepeatContinuation::UntilStopConditions {

@@ -24,6 +24,9 @@ const LINKED_EXILE_CONSUMER_TAGS: &[&str] = &[
     // CR 700.3: PileSource::ExiledThisWay — the pile-separation effect
     // consumes cards exiled earlier in the same resolution chain.
     "ExiledThisWay",
+    // CR 700.3 + CR 406.3: the piles an earlier "exile ... in a face-down /
+    // face-up pile" made in the same resolution chain.
+    "ExiledThisWayByFacing",
     // CR 601.2a + CR 113.6b: A source carrying `StaticMode::ExileCastPermission`
     // (Maralen, Fae Ascendant) consumes its own linked-exile pool to grant
     // casting permission. Detection by externally-tagged serde key ensures the
@@ -133,6 +136,26 @@ pub(crate) fn look_grant_admits(
             .map(|src| src.controller),
         LookGrant::Player { .. } => None,
     }
+}
+
+/// CR 406.3: whether a look link lets `player` look at the face-down card
+/// `exiled_id` — they were admitted since the link was made, or its live rule
+/// admits them now.
+pub(crate) fn look_link_admits(state: &GameState, exiled_id: ObjectId, player: PlayerId) -> bool {
+    state.exile_links.iter().any(|link| {
+        let ExileLinkKind::HideawayLookable {
+            grant,
+            lookers,
+            source_incarnation,
+        } = &link.kind
+        else {
+            return false;
+        };
+        link.exiled_id == exiled_id
+            && (lookers.contains(&player)
+                || look_grant_admits(state, link.source_id, *grant, *source_incarnation)
+                    == Some(player))
+    })
 }
 
 /// CR 406.3: Link a card just exiled face down to `source_id` with a look
@@ -1165,6 +1188,7 @@ mod tests {
                 frequency: CastFrequency::Unlimited,
                 source_id: Some(source),
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: Some(PlayerId(0)),
                 mana_spend_permission: None,
@@ -1358,6 +1382,7 @@ mod tests {
             without_paying_mana_cost: false,
             land_enter_tapped: EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         }
     }
 
@@ -2114,6 +2139,7 @@ mod tests {
             &mut state,
             PlayerId(0),
             vec![StaticDefinition::new(mode).affected(TargetFilter::Any)],
+            Vec::new(),
             Vec::new(),
             Vec::new(),
         );
@@ -3052,6 +3078,7 @@ mod object_sweep_sharing_tests {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id: Some(source_id),
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,

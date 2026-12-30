@@ -146,6 +146,7 @@ fn chain_root_targets_survive_a_real_die_keep_choice_suspension() {
                     effect: Box::new(counter_gated_branch()),
                 }],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             source,

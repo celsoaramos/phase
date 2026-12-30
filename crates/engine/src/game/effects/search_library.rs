@@ -6,8 +6,8 @@ use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::static_abilities::prohibition_scope_matches_player;
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, LibraryPosition, ParentTargetMissingReason, QuantityExpr,
-    ResolvedAbility, SearchOrderingHint, SearchSelectionConstraint, SharedQuality,
+    ControllerRef, Effect, EffectError, EffectKind, LibraryPosition, ParentTargetMissingReason,
+    QuantityExpr, ResolvedAbility, SearchOrderingHint, SearchSelectionConstraint, SharedQuality,
     SharedQualityRelation, SubAbilityLink, TargetFilter, TargetRef,
 };
 use crate::types::card_type::is_land_subtype;
@@ -44,6 +44,13 @@ pub(super) fn resolve_library_owner(
         if let Some(player) = super::resolve_player_for_context_ref(state, ability, target_player) {
             return player;
         }
+    }
+    // CR 101.4 + CR 701.23a: "For each player, search that player's library"
+    // names the iterated player's library. A player an earlier step of the
+    // chain left among the targets (the searcher of the previous player's
+    // library) is not that player.
+    if let Some(player) = scoped_library_owner(ability, target_player) {
+        return player;
     }
     // Pre-resolved: a TargetRef::Player was picked at cast time.
     if let Some(pid) = ability.targets.iter().find_map(|t| match t {
@@ -82,6 +89,20 @@ pub(super) fn resolve_library_owner(
         }
     }
     ability.controller
+}
+
+/// CR 101.4 + CR 701.23a: the iterated player whose library a per-player
+/// "search that player's library" names (`Typed` controlled by `ScopedPlayer`).
+fn scoped_library_owner(
+    ability: &ResolvedAbility,
+    target_player: &TargetFilter,
+) -> Option<PlayerId> {
+    match target_player {
+        TargetFilter::Typed(tf) if tf.controller == Some(ControllerRef::ScopedPlayer) => {
+            ability.scoped_player
+        }
+        _ => None,
+    }
 }
 
 /// CR 701.23a + CR 117.3a: The "searcher" is the player following the "search"
@@ -136,11 +157,30 @@ fn is_library_search_prohibited(
             }
             SearchProhibitionSubject::CauseController => continue,
         };
-        if prohibition_scope_matches_player(cause, scoped_player, bf_obj.id, state) {
+        // CR 116.2d: a player who paid to ignore this static's effect this turn
+        // may search.
+        if prohibition_scope_matches_player(cause, scoped_player, bf_obj.id, state)
+            && !crate::game::ignore_static_effect::player_ignores_static_effect(
+                state,
+                scoped_player,
+                bf_obj.id,
+                def,
+            )
+        {
             return true;
         }
     }
-    false
+    // Fork (MagicFinder) — CR 611.2a: a resolved spell's "Players can't search
+    // libraries this turn" (Shadow of Doubt) is a transient grant on each
+    // player, not a battlefield static.
+    crate::game::static_abilities::transient_grants_static_mode_to_player(
+        state,
+        searcher,
+        &StaticMode::CantSearchLibrary {
+            cause: crate::types::statics::ProhibitionScope::AllPlayers,
+            subject: SearchProhibitionSubject::Searcher,
+        },
+    )
 }
 
 /// CR 701.23f + CR 614.1a: smallest active top-N library-search restriction
@@ -219,7 +259,7 @@ pub fn selection_satisfies_constraint(
     }
 }
 
-fn selection_matches_each_filter(
+pub(crate) fn selection_matches_each_filter(
     state: &GameState,
     chosen: &[crate::types::identifiers::ObjectId],
     filters: &[TargetFilter],
@@ -233,6 +273,49 @@ fn selection_matches_each_filter(
     }
     let mut used = vec![false; filters.len()];
     assign_each_chosen_to_distinct_slot(state, chosen, filters, &mut used, 0)
+}
+
+/// CR 608.2d: the most descriptions the offered cards can fill at once — the
+/// size of a maximum assignment of distinct cards to distinct descriptions
+/// (augmenting paths). A mandatory "choose a card for each description" must
+/// fill this many: a player can't leave a description unfilled while a card
+/// for it could still be chosen.
+pub(crate) fn max_each_filter_assignment(
+    state: &GameState,
+    candidates: &[crate::types::identifiers::ObjectId],
+    filters: &[TargetFilter],
+) -> usize {
+    let filter_ctx = FilterContext::neutral();
+    let fits: Vec<Vec<usize>> = candidates
+        .iter()
+        .map(|&card| {
+            (0..filters.len())
+                .filter(|&slot| matches_target_filter(state, card, &filters[slot], &filter_ctx))
+                .collect()
+        })
+        .collect();
+    fn augment(
+        card: usize,
+        fits: &[Vec<usize>],
+        slot_owner: &mut [Option<usize>],
+        visited: &mut [bool],
+    ) -> bool {
+        for &slot in &fits[card] {
+            if visited[slot] {
+                continue;
+            }
+            visited[slot] = true;
+            if slot_owner[slot].is_none_or(|owner| augment(owner, fits, slot_owner, visited)) {
+                slot_owner[slot] = Some(card);
+                return true;
+            }
+        }
+        false
+    }
+    let mut slot_owner = vec![None; filters.len()];
+    (0..candidates.len())
+        .filter(|&card| augment(card, &fits, &mut slot_owner, &mut vec![false; filters.len()]))
+        .count()
 }
 
 /// Card-anchored backtracking matcher: each chosen card must claim a distinct,
@@ -267,7 +350,7 @@ fn assign_each_chosen_to_distinct_slot(
     })
 }
 
-fn selection_has_distinct_quality(
+pub(crate) fn selection_has_distinct_quality(
     state: &GameState,
     chosen: &[crate::types::identifiers::ObjectId],
     quality: &SharedQuality,
@@ -357,6 +440,17 @@ fn selection_has_distinct_quality(
                 .filter(|subtype| is_land_subtype(subtype))
                 .cloned()
                 .collect()
+        }),
+        // CR 202.1: distinct printed mana costs, the same key the distinct count
+        // uses; a card without a mana cost contributes nothing.
+        SharedQuality::ManaCost => distinct_string_sets(state, chosen, |obj| {
+            crate::game::filter::object_shared_quality_values_public(
+                obj,
+                &SharedQuality::ManaCost,
+                &state.all_creature_types,
+            )
+            .into_iter()
+            .collect()
         }),
     }
 }
@@ -452,6 +546,15 @@ struct SearchDisposition {
 }
 
 fn known_search_library_owner(ability: &ResolvedAbility) -> Option<PlayerId> {
+    if let Effect::SearchLibrary {
+        target_player: Some(filter),
+        ..
+    } = &ability.effect
+    {
+        if let Some(player) = scoped_library_owner(ability, filter) {
+            return Some(player);
+        }
+    }
     // The first announced player need not be the declared one, and naming it needs state.
     if matches!(
         &ability.effect,
@@ -668,14 +771,20 @@ fn search_participants(
         Some(filter) => resolve_library_owner(state, ability, filter),
         None => ability.controller,
     };
-    let searcher = match target_player {
-        Some(filter) if searcher_is_library_owner(filter) => searched_zone_owner,
-        _ => ability.controller,
-    };
     let cause_controller = ability
         .context
         .resolving_controller
         .unwrap_or(ability.controller);
+    let searcher = match target_player {
+        Some(filter) if searcher_is_library_owner(filter) => searched_zone_owner,
+        // CR 701.23a + CR 109.5: "search <another player's> library" is an
+        // instruction to you, the controller of the resolving spell or ability,
+        // even where a per-player instruction made the iterated player the
+        // acting controller ("For each player, search that player's library" —
+        // Jace, Architect of Thought).
+        Some(filter) if !matches!(filter, TargetFilter::Controller) => cause_controller,
+        _ => ability.controller,
+    };
     let library_prohibited = source_zones.contains(&Zone::Library)
         && is_library_search_prohibited(state, searcher, searched_zone_owner, cause_controller);
     Some((searcher, searched_zone_owner, library_prohibited))
@@ -877,6 +986,7 @@ pub fn resolve(
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         });
         state
             .players_who_searched_library_this_turn
@@ -2580,6 +2690,22 @@ mod tests {
 
         let mut events = Vec::new();
         resolve_ability_chain(&mut state, &resolved, &mut events, 0).unwrap();
+        // CR 608.2d: "and/or" lets the searcher elect the zones; the first branch
+        // searches every listed zone, library included.
+        assert!(matches!(
+            state.waiting_for,
+            WaitingFor::ChooseOneOfBranch {
+                player: PlayerId(0),
+                ..
+            }
+        ));
+        let election = apply(
+            &mut state,
+            PlayerId(0),
+            GameAction::ChooseBranch { index: 0 },
+        )
+        .unwrap();
+        events.extend(election.events);
         assert!(matches!(
             state.waiting_for,
             WaitingFor::SearchChoice {
@@ -3370,6 +3496,51 @@ mod tests {
             &[shrine, basic],
             &constraint
         ));
+    }
+
+    /// CR 608.2d: the maximum assignment re-seats an earlier card when a later
+    /// one fits only the slot it took (offered [shrine, basic] fill both slots),
+    /// and two cards that fit only one slot fill one.
+    #[test]
+    fn max_each_filter_assignment_reseats_overlapping_slots() {
+        let mut state = GameState::new_two_player(42);
+        let basic = add_library_land(&mut state, 1, PlayerId(0), "Forest", true);
+        let other_basic = add_library_land(&mut state, 3, PlayerId(0), "Island", true);
+        let shrine = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Honden".to_string(),
+            Zone::Library,
+        );
+        {
+            let obj = state.objects.get_mut(&shrine).unwrap();
+            obj.card_types.core_types = vec![CoreType::Enchantment];
+            obj.card_types.subtypes.push("Shrine".to_string());
+        }
+        let basic_or_shrine = TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::AnyOf(vec![
+                TypeFilter::Land,
+                TypeFilter::Subtype("Shrine".to_string()),
+            ])],
+            controller: None,
+            properties: vec![],
+        });
+        let shrine_only = TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Subtype("Shrine".to_string())],
+            controller: None,
+            properties: vec![],
+        });
+        let filters = [basic_or_shrine, shrine_only];
+        assert_eq!(
+            max_each_filter_assignment(&state, &[shrine, basic], &filters),
+            2
+        );
+        assert_eq!(
+            max_each_filter_assignment(&state, &[basic, other_basic], &filters),
+            1
+        );
+        assert_eq!(max_each_filter_assignment(&state, &[], &filters), 0);
     }
 
     /// CR 701.23d: a pure-quantity (`None`) search is unaffected by the partial-

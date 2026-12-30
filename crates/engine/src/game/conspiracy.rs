@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 use nom::branch::alt;
 use nom::bytes::complete::tag;
-use nom::combinator::value;
+use nom::combinator::{all_consuming, value};
 use nom::{IResult, Parser};
 
 use crate::game::filter::card_names_match;
@@ -64,6 +64,17 @@ fn agenda_name_count_line(line: &str) -> IResult<&str, u8> {
         value(2, tag("double agenda")),
     ))
     .parse(line)
+}
+
+/// CR 702.106a / CR 702.106f: True when `line` (reminder text stripped) is the
+/// agenda keyword line itself — "Hidden agenda" / "Double agenda". The line is
+/// read from the face by [`agenda_name_count`], so it yields no parsed ability.
+pub(crate) fn is_agenda_keyword_line(line: &str) -> bool {
+    let lower = line.trim().to_lowercase();
+    let matched = all_consuming(agenda_name_count_line)
+        .parse(lower.as_str())
+        .is_ok();
+    matched
 }
 
 /// CR 702.106a / CR 702.106f: The number of card names this conspiracy's agenda

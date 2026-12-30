@@ -40,7 +40,6 @@ const PARALLAX_DEMENTIA_LEAVES: &str = "Enchant creature\nEnchanted creature get
 const NURTURING_LICID: &str = "{G}, {T}: This creature loses this ability and becomes an Aura enchantment with enchant creature. Attach it to target creature. You may pay {G} to end this effect.\n{G}: Regenerate enchanted creature.";
 const FRENZIED_FUGUE: &str = "Enchant permanent\nWhen this Aura enters and at the beginning of your upkeep, gain control of enchanted permanent until end of turn. Untap that permanent. It gains haste until end of turn.";
 const MAROONED: &str = "Enchant artifact or creature\nWhen this Aura enters, you may pay {3}. If you do, tap enchanted permanent.\nEnchanted permanent doesn't untap during its controller's untap step and can't be beamed up.";
-const SWORD_OF_THE_PARUNS: &str = "As long as equipped creature is tapped, tapped creatures you control get +2/+0.\nAs long as equipped creature is untapped, untapped creatures you control get +0/+2.\n{3}: You may tap or untap equipped creature.\nEquip {3}";
 const SUN_CLASP: &str =
     "Enchant creature\nEnchanted creature gets +1/+3.\n{W}: Return enchanted creature to its owner's hand.";
 const VANISHING: &str = "Enchant creature\n{U}{U}: Enchanted creature phases out. (While it's phased out, it's treated as though it doesn't exist. It phases in before its controller untaps during their next untap step.)";
@@ -1940,13 +1939,15 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
             SourceKind::Aura,
         ),
         ("Helm of the Host", HELM_OF_THE_HOST, SourceKind::Equipment),
-        ("Mark of Eviction", MARK_OF_EVICTION, SourceKind::Aura),
         (
             "Tamiyo's Compleation",
             TAMIYOS_COMPLEATION,
             SourceKind::Aura,
         ),
-        ("Sword of the Paruns", SWORD_OF_THE_PARUNS, SourceKind::Equipment),
+        // Sword of the Paruns' "tap or untap equipped creature" is not here:
+        // it has no "target" (CR 115.10a), so the tap/untap choice is the head
+        // and each branch reads the host at resolution
+        // (`mf_cobertura_20261229_mec53::sword_of_the_paruns_*`).
         ("Marooned", MAROONED, SourceKind::Aura),
         ("Captivating Glance", CAPTIVATING_GLANCE, SourceKind::Aura),
         (
@@ -1966,12 +1967,17 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
         SourceKind::Aura,
     )];
     let cocoon = [("Cocoon", COCOON, SourceKind::Aura)];
+    // Mark of Eviction's "return enchanted creature and all Auras attached to
+    // that creature" is one mass bounce (BounceAll) over the host and its
+    // Auras: no instruction has a target slot to keep or drop (CR 115.10a).
+    let mass = [("Mark of Eviction", MARK_OF_EVICTION, SourceKind::Aura)];
     let mut sc = GameScenario::new();
     let lone = add_sources(&mut sc, &lone);
     let followed_by_host_anaphors = add_sources(&mut sc, &followed_by_host_anaphors);
     let cocoon = add_sources(&mut sc, &cocoon);
     let kept = add_sources(&mut sc, &kept);
     let base_untargeted = add_sources(&mut sc, &base_untargeted);
+    let mass = add_sources(&mut sc, &mass);
     let runner = sc.build();
     let expect = |cards: &[(&str, ObjectId)], timing: TargetChoiceTiming| {
         for (name, id) in cards {
@@ -1987,6 +1993,10 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
     expect(&followed_by_host_anaphors, TargetChoiceTiming::Resolution);
     expect(&kept, TargetChoiceTiming::Stack);
     expect(&base_untargeted, TargetChoiceTiming::Resolution);
+    assert!(
+        host_reference_timings(&runner, mass[0].1).is_empty(),
+        "Mark of Eviction: the mass bounce has no host target slot"
+    );
     // Cocoon's upkeep rider is an honest gap in this PR, leaving only its enters target.
     assert_eq!(
         host_reference_timings(&runner, cocoon[0].1),

@@ -280,6 +280,16 @@ pub(crate) fn static_functions_in_zone(obj: &GameObject, def: &StaticDefinition)
     if def.active_zones.is_empty() && is_self_referential_prohibition(def) {
         return obj.zone == Zone::Stack;
     }
+    // CR 113.6e: an object's ability that restricts how that particular object
+    // can be cast ("you can't choose … as this spell's target as you cast it")
+    // functions in any zone it could be cast from and on the stack; it governs
+    // only its own cast, so it is harmless anywhere else.
+    if def.active_zones.is_empty()
+        && matches!(def.mode, StaticMode::CantChooseAsCastTarget { .. })
+        && matches!(def.affected.as_ref(), None | Some(TargetFilter::SelfRef))
+    {
+        return true;
+    }
     // CR 709.5 + CR 709.5c: on the battlefield a locked Room half doesn't
     // have its rules text — a door-stamped static functions only while its
     // half is unlocked (single authority: `room::door_text_functions`).
@@ -580,6 +590,25 @@ pub fn game_functioning_statics(
         .iter()
         .chain(state.command_zone.iter())
         .filter_map(move |id| state.objects.get(id))
+        .flat_map(move |obj| object_functioning_statics(obj).map(move |def| (obj, def)))
+}
+
+/// CR 113.6 + CR 113.6b: the statics of objects on the stack that function
+/// there — each stack object through the same [`object_functioning_statics`]
+/// zone gate, so only a definition that states the stack as a zone it
+/// functions in ("As long as ~ is on the stack, …" — Kaervek's Torch) or one
+/// CR 113.6 carves out for the stack is yielded. Kept apart from
+/// [`game_functioning_statics`] (battlefield ∪ command zone), whose universe
+/// the static-mode presence index mirrors: a consumer that honors stack
+/// statics chains this channel in explicitly.
+pub(crate) fn stack_functioning_statics(
+    state: &GameState,
+) -> impl Iterator<Item = (&GameObject, &StaticDefinition)> {
+    state
+        .stack
+        .iter()
+        .filter_map(move |entry| state.objects.get(&entry.id))
+        .filter(|obj| obj.zone == Zone::Stack)
         .flat_map(move |obj| object_functioning_statics(obj).map(move |def| (obj, def)))
 }
 

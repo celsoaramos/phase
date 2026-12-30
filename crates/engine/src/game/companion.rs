@@ -625,6 +625,17 @@ pub(super) fn advance_companion_reveal(
 // companion decision and before the first conspiracy decision.
 fn finish_companion_step(state: &mut GameState, events: &mut Vec<GameEvent>) -> WaitingFor {
     close_companion_reveals(state);
+    // CR 903.4b + CR 103.2c: a commander's color choice its deck left open is made as the
+    // commanders are revealed in the command zone, after the companion step.
+    super::commander::next_pregame_color_choice(state)
+        .unwrap_or_else(|| after_pregame_color_choices(state, events))
+}
+
+/// CR 103.2d + CR 103.2e: the pre-game steps after every commander color choice is made.
+pub(super) fn after_pregame_color_choices(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> WaitingFor {
     super::stickers::select_pregame_sticker_sheets(state);
     super::conspiracy::agenda_choices_or_mulligan(state, events)
 }

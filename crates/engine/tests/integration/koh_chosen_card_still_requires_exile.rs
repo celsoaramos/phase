@@ -145,6 +145,7 @@ fn resolve_remember_card(state: &mut GameState, koh: ObjectId, card: ObjectId) {
         Effect::RememberCard {
             target: TargetFilter::SpecificObject { id: card },
             retention: engine::types::ability::RememberRetention::Replace,
+            remembered_as: engine::types::ability::RememberedAs::Chosen,
         },
     );
     let ability = build_resolved_from_def(&definition, koh, P0);

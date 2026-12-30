@@ -57,6 +57,7 @@ fn elemental_spectacle_counts_distinct_controlled_permanent_colors_for_tokens() 
                 qty:
                     QuantityRef::DistinctColorsAmong {
                         source: CardTypeSetSource::Objects { filter },
+                        ..
                     },
             } => match filter {
                 TargetFilter::Typed(typed) => {

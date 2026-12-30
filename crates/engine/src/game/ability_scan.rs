@@ -579,7 +579,9 @@ fn resolved_ability_axes(a: &ResolvedAbility, mode: ScanMode) -> Axes<'_> {
 /// boolean-stop variants read no dynamic resource.
 fn scan_repeat_continuation(r: &RepeatContinuation, mode: ScanMode) -> Axes<'_> {
     match r {
-        RepeatContinuation::ControllerChoice => Axes::NONE,
+        RepeatContinuation::PlayerChoice { .. } | RepeatContinuation::AsManyTimesAsChosen => {
+            Axes::NONE
+        }
         RepeatContinuation::UntilStopConditions {
             stop_on_put_to_hand: _,
             stop_on_duplicate_exiled_names: _,
@@ -659,7 +661,8 @@ fn scan_target_selection_constraint(c: &TargetSelectionConstraint, mode: ScanMod
         TargetSelectionConstraint::DifferentTargetPlayers => Axes::NONE,
         TargetSelectionConstraint::ObjectControllers { relation: _ } => Axes::NONE,
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
-        | TargetSelectionConstraint::DistinctCardTypes => Axes::NONE,
+        | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::SharesQualities { .. } => Axes::NONE,
         TargetSelectionConstraint::Total {
             property,
             value,
@@ -750,9 +753,10 @@ fn scan_game_restriction(r: &GameRestriction, mode: ScanMode) -> Axes<'_> {
             let filter = match activity {
                 ProhibitedActivity::CastSpells { spell_filter, .. } => spell_filter.as_ref(),
                 ProhibitedActivity::PlayLands { land_filter, .. } => land_filter.as_ref(),
+                ProhibitedActivity::Attack { attackers, .. } => attackers.as_ref(),
                 ProhibitedActivity::CastOnlyFromZones { .. }
+                | ProhibitedActivity::CastOnlyMoreSpells { .. }
                 | ProhibitedActivity::ActivateAbilities { .. }
-                | ProhibitedActivity::Attack { .. }
                 | ProhibitedActivity::BlockWithMoreThan { .. }
                 | ProhibitedActivity::ProhibitPlayFromZone { .. } => None,
             };
@@ -824,7 +828,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 acc.event = true;
             }
@@ -888,6 +896,9 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                     for filter in source_filters {
                         acc = acc.or(scan_target_filter(filter, target_ctx, mode));
                     }
+                }
+                EachDamageRecipient::Players(players) => {
+                    acc = acc.or(scan_player_filter(players, mode));
                 }
                 EachDamageRecipient::EachController => {}
             }
@@ -1188,7 +1199,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 acc.event = true;
             }
@@ -1207,7 +1222,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 acc.event = true;
             }
@@ -1222,6 +1241,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             copy_modifications: _,
             scale: _,
             choose_scope: _,
+            order: _,
+            outcome: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(choose_filter, target_ctx, mode));
@@ -1335,6 +1356,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             enter_with_counters,
             second_keep,
             constraint: _,
+            selection: _,
+            conditional_enter_with_counters,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
@@ -1355,6 +1378,10 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             for (_counter_type, qty) in enter_with_counters {
                 acc = acc.or(scan_quantity_expr(qty, mode));
             }
+            for (gate, _counter_type, qty) in conditional_enter_with_counters {
+                acc = acc.or(scan_target_filter(gate, target_ctx, mode));
+                acc = acc.or(scan_quantity_expr(qty, mode));
+            }
             // A second keep reads its filter and its counter counts, as the
             // first keep does.
             if let Some(second) = second_keep {
@@ -1370,7 +1397,13 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::GainControlAll { target } => {
+        Effect::GainControlAll { target, recipient } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc = acc.or(scan_target_filter(recipient, target_ctx, mode));
+            acc
+        }
+        Effect::MutualGainControlAll { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -1379,9 +1412,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             grant_extra_turn_after: _,
             window: _,
+            controller,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc = acc.or(scan_target_filter(controller, target_ctx, mode));
             acc
         }
         Effect::Attach {
@@ -1464,7 +1499,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::Populate => Axes::NONE,
+        Effect::Populate { .. } => Axes::NONE,
         Effect::Clash => Axes::NONE,
         // CR 701.4a: behold projects no growing resource — it is a boolean
         // reveal-or-choose keyword action.
@@ -1481,10 +1516,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             visibility: _,
         } => {
             let subject = match subject {
-                VoteSubject::Named => Axes::NONE,
+                VoteSubject::Named | VoteSubject::Players { .. } => Axes::NONE,
                 VoteSubject::Objects {
                     candidate_filter,
                     outcome_template,
+                    ballot: _,
                 } => scan_target_filter(candidate_filter, target_ctx, mode)
                     .or(ability_definition_axes(outcome_template, mode)),
             };
@@ -1562,6 +1598,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             enters_attacking: _,
             attack_destination,
             tapped: _,
+            attach_to: _,
         } => match mode {
             ScanMode::Conservative => Axes::CONSERVATIVE,
             ScanMode::LoopFirewall => {
@@ -1976,7 +2013,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             }
             acc
         }
-        Effect::Reveal { target } => {
+        Effect::Reveal { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -2054,6 +2091,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             attacker: _,
             duration,
+            scope: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -2106,9 +2144,21 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::ReselectAttackTarget { target } => {
+        Effect::ReselectAttackTarget { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc
+        }
+        Effect::BecomeAttacking {
+            target,
+            attacked_by,
+            ..
+        } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            if let Some(player) = attacked_by {
+                acc = acc.or(scan_player_filter(player, mode));
+            }
             acc
         }
         Effect::SetClassLevel { level: _ } => Axes::NONE,
@@ -2177,6 +2227,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::ReduceNextSpellCost {
             spell_filter,
             amount,
+            window: _,
         } => {
             let mut acc = scan_quantity_expr(amount, mode);
             if let Some(x) = spell_filter {
@@ -2211,12 +2262,30 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::AddPendingEntersModifications { rider } => {
             Axes::CONSERVATIVE.or(scan_pending_enters(rider, mode))
         }
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             let acc = statics.iter().fold(Axes::CONSERVATIVE, |acc, sd| {
                 acc.or(scan_resolved_continuous_static(sd, mode))
             });
-            triggers.iter().fold(acc, |acc, t| {
+            let acc = triggers.iter().fold(acc, |acc, t| {
                 acc.or(scan_trigger_definition(t, mode, DefinitionPart::Whole))
+            });
+            // CR 113.3b + CR 614.1 + CR 114.4: the emblem's activated abilities
+            // and replacement effects are read like its statics and triggers.
+            let acc = abilities
+                .iter()
+                .fold(acc, |acc, def| acc.or(ability_definition_axes(def, mode)));
+            replacements.iter().fold(acc, |acc, rd| {
+                acc.or(replacement_definition_axes(
+                    rd,
+                    None,
+                    mode,
+                    DefinitionPart::Whole,
+                ))
             })
         }
         // CR 118.12: paying a resolution-time cost reads the cost's own payload, not the turn's
@@ -2319,25 +2388,33 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             modification,
             redirect_to: _,
             redirect_amount: _,
+            redirect_amount_dynamic,
             redirect_object_filter,
             recipient_object_filter,
             redirect_lifetime: _,
-        } => [
-            source_filter,
-            redirect_object_filter,
-            recipient_object_filter,
-        ]
-        .into_iter()
-        .flatten()
-        .fold(
-            modification.as_ref().map_or(Axes::CONSERVATIVE, |m| {
-                Axes::CONSERVATIVE.or(scan_damage_modification(m, mode))
-            }),
-            |acc, f| acc.or(scan_target_filter(f, target_ctx, mode)),
-        ),
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            ability_definition_axes(replacement_effect, mode)
+            mode: _,
+        } => {
+            let acc = [
+                source_filter,
+                redirect_object_filter,
+                recipient_object_filter,
+            ]
+            .into_iter()
+            .flatten()
+            .fold(
+                modification.as_ref().map_or(Axes::CONSERVATIVE, |m| {
+                    Axes::CONSERVATIVE.or(scan_damage_modification(m, mode))
+                }),
+                |acc, f| acc.or(scan_target_filter(f, target_ctx, mode)),
+            );
+            match redirect_amount_dynamic {
+                Some(x) => acc.or(scan_quantity_expr(x, mode)),
+                None => acc,
+            }
         }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => ability_definition_axes(replacement_effect, mode),
         Effect::LoseTheGame { target } => {
             let mut acc = Axes::NONE;
             if let Some(x) = target {
@@ -2345,6 +2422,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             }
             acc
         }
+        // CR 104.4c: the draw reads nothing.
+        Effect::GameIsDraw => Axes::NONE,
         Effect::WinTheGame { target } => {
             let mut acc = Axes::NONE;
             if let Some(x) = target {
@@ -2357,6 +2436,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             sides: _,
             results,
             modifier,
+            ignore: _,
         } => {
             let modifier = match modifier {
                 Some(DieRollModifier::Add { value } | DieRollModifier::Subtract { value }) => {
@@ -2379,7 +2459,9 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         } => {
             let flips = match flips {
                 CoinFlipRun::Exactly { count } => scan_quantity_expr(count, mode),
-                CoinFlipRun::UntilLoss => Axes::NONE,
+                CoinFlipRun::UntilLoss { limit, .. } => limit
+                    .as_ref()
+                    .map_or(Axes::NONE, |limit| scan_quantity_expr(limit, mode)),
             };
             [win_effect, lose_effect].into_iter().flatten().fold(
                 Axes::CONSERVATIVE
@@ -2506,6 +2588,16 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_zone_owner(*zone_owner));
             acc = acc.or(scan_zone_choice_candidate_source(*candidate_source, *zone));
             acc = acc.or(scan_reciprocal_zone_choice_role(*reciprocal_role));
+            // CR 608.2d: each description of a match-each choice is a filter
+            // read against the offered cards.
+            if let Some(crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
+                filters,
+            }) = constraint
+            {
+                for category in filters {
+                    acc = acc.or(scan_target_filter(category, target_ctx, mode));
+                }
+            }
             if matches!(constraint, Some(crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
                 qualities, relation: _,
             }) if qualities.iter().any(|quality| matches!(
@@ -2580,8 +2672,16 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             if let Some(x) = total_power_cap {
                 acc = acc.or(scan_quantity_expr(x, mode));
             }
-            if let Some(KeeperConstraint::Count { count }) = keeper_constraint {
-                acc = acc.or(scan_quantity_expr(count, mode));
+            match keeper_constraint {
+                Some(KeeperConstraint::Count { count }) => {
+                    acc = acc.or(scan_quantity_expr(count, mode));
+                }
+                Some(KeeperConstraint::OnePerFilter { filters }) => {
+                    for filter in filters {
+                        acc = acc.or(scan_target_filter(filter, target_ctx, mode));
+                    }
+                }
+                None => {}
             }
             // CR 608.2c + CR 122.1: the printed keeper mark's count.
             if let Some(mark) = keeper_counter {
@@ -2729,6 +2829,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
+        Effect::Ungoad { target, scope: _ } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc
+        }
         Effect::Detain { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -2749,10 +2854,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             forced_to,
             scope: _,
+            new_target,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
-            if let Some(x) = forced_to {
+            for x in forced_to.iter().chain(new_target) {
                 acc = acc.or(scan_target_filter(x, target_ctx, mode));
             }
             acc
@@ -2798,7 +2904,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::TurnFaceDown { target, profile: _ } => {
+        Effect::TurnFaceDown { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -2940,6 +3046,16 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
             acc
         }
+        Effect::ExchangeStat {
+            target,
+            other,
+            stat: _,
+        } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc = acc.or(scan_target_filter(other, target_ctx, mode));
+            acc
+        }
         Effect::ExchangeLifeTotals { player_a, player_b } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player_a, target_ctx, mode));
@@ -2953,7 +3069,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(recipient, target_ctx, mode));
             acc
         }
-        Effect::RemoveFromCombat { target } => {
+        Effect::RemoveFromCombat { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -3135,12 +3251,15 @@ fn casting_permission_axes(permission: &CastingPermission, mode: ScanMode) -> Ax
             without_paying_mana_cost: _,
             land_enter_tapped: _,
             invalidation: _,
+            starts: _,
             provenance: _,
         } => {
             let mut acc = scan_duration(duration, mode).or(Axes {
                 history: match frequency {
                     CastFrequency::Unlimited => HistoryReads::NONE,
-                    CastFrequency::OncePerTurn | CastFrequency::OncePerTurnPerPermanentType => {
+                    CastFrequency::OncePerTurn
+                    | CastFrequency::OncePerTurnPerPermanentType
+                    | CastFrequency::OncePerTurnLandAndSpell => {
                         HistoryReads::of(HistoryMember::ExilePlayPermissionsUsed)
                             .or(HistoryReads::of(HistoryMember::ExileCastPermissionsUsed))
                     }
@@ -3246,13 +3365,18 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::CardName {
             options: _,
             distinctness: _,
+            characteristic: _,
         }
         | ChoiceType::NumberRange { .. }
         | ChoiceType::Labeled { options: _ }
         | ChoiceType::LandType
+        | ChoiceType::PlaneswalkerType
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
-        | ChoiceType::Player { distinctness: _ }
+        | ChoiceType::Player {
+            restriction: _,
+            distinctness: _,
+        }
         | ChoiceType::TwoColors
         | ChoiceType::Word
         | ChoiceType::Artist
@@ -3339,6 +3463,22 @@ fn scan_property_aggregate_source(source: &CardTypeSetSource, mode: ScanMode) ->
                 }
                 .or(scan_target_filter(
                     &CardTypeSetSource::targeted_objects_filter(slot),
+                    FilterReadContext::LiveBoardCensus,
+                    mode,
+                )
+                .detached()),
+                // CR 601.2h + CR 608.2h: the cost-paid population — same census
+                // base, scanned through its canonical cost-paid filter.
+                CardTypeSetSource::CostPaidObjects => Axes {
+                    event: false,
+                    sibling: SiblingReads::Any,
+                    projected: false,
+                    source_counters: false,
+                    history: HistoryReads::NONE,
+                    that_player: false,
+                }
+                .or(scan_target_filter(
+                    &CardTypeSetSource::cost_paid_objects_filter(),
                     FilterReadContext::LiveBoardCensus,
                     mode,
                 )
@@ -3533,6 +3673,21 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_count_scope(scope));
             acc
         }
+        // CR 107.14: energy is a player counter kept apart; same axes.
+        QuantityRef::PlayerEnergy { scope } => {
+            let mut acc = Axes {
+                event: false,
+                sibling: SiblingReads::None,
+                projected: true,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            acc = acc.or(scan_count_scope(scope));
+            acc
+        }
+        // CR 122.1: every counter on every player and permanent — board-wide.
+        QuantityRef::CountersAmongPlayersAndPermanents => Axes::CONSERVATIVE,
         // CR 122.1f + CR 115.1: the target's controller's player-counter total.
         // Target-relative (the chosen object target) and player-counter-
         // projected; conservatively depends on all axes (over-approximation is
@@ -3671,6 +3826,19 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_object_scope(scope));
             acc
         }
+        QuantityRef::KeywordMagnitude { scope, .. }
+        | QuantityRef::ObjectKeywordKindCount { scope, .. } => {
+            let mut acc = Axes {
+                event: false,
+                sibling: SiblingReads::scoped(scope, CharacteristicKinds::ABILITIES, mode),
+                projected: false,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            acc = acc.or(scan_object_scope(scope));
+            acc
+        }
         QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             let mut acc = Axes {
                 event: false,
@@ -3683,7 +3851,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_object_scope(scope));
             acc
         }
-        QuantityRef::SelfManaValue => Axes::NONE,
+        QuantityRef::SelfManaValue | QuantityRef::NotedForSourceThisTurn { .. } => Axes::NONE,
+        QuantityRef::TimesMutated => Axes::NONE,
+        QuantityRef::CrewHistoryCount { .. } | QuantityRef::Devoured { .. } => Axes::NONE,
         QuantityRef::PropertyAggregate(aggregate) => {
             scan_property_aggregate_source(aggregate.source(), mode)
         }
@@ -3769,7 +3939,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_count_scope(scope));
             acc
         }
-        QuantityRef::BasicLandTypeCount { controller, .. } => {
+        QuantityRef::BasicLandTypeCount { controller, .. }
+        | QuantityRef::UnlockedDoorCount { controller } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_controller_ref(controller));
             acc
@@ -3817,6 +3988,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             aggregate: _,
         } => Axes::NONE,
         QuantityRef::PreviousEffectCount => Axes::NONE,
+        // CR 706.4: reads this resolution's die-result list, a transient scalar
+        // set like the previous-effect count; no resource or event axis.
+        QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. } => Axes::NONE,
         // `window` is bound and ignored on purpose: both windows read the same
         // per-player journal class (the this-turn counter or its turn-boundary
         // snapshot), so neither changes an axis. A new field forces a decision.
@@ -3850,7 +4024,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::EventContextAmount => Axes {
+        QuantityRef::EventContextAmount | QuantityRef::AntecedentExcessDamage => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -3875,7 +4049,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         },
         // CR 700.2: reads the triggering-spell object (same event axis as
         // EventContextSourceCostX and TimesCostPaidThisResolution).
-        QuantityRef::EventContextSourceModesChosen => Axes {
+        QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -3962,7 +4137,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         QuantityRef::CrimesCommittedThisTurn | QuantityRef::RingTemptCount => Axes::NONE,
         // CR 107.14 + CR 122.1: controller energy-spent journal; a projected
         // per-turn resource tracker like `LifeLost`.
-        QuantityRef::EnergyPaidOrLostThisTurn => Axes {
+        // CR 107.14 + CR 122.1: the controller's current energy — a projected
+        // player resource like `PlayerCounter`.
+        QuantityRef::EnergyPaidOrLostThisTurn | QuantityRef::ControllerEnergy => Axes {
             event: false,
             sibling: SiblingReads::None,
             projected: true,
@@ -3999,7 +4176,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::CardsDrawnLastTurn { player } => {
+        QuantityRef::CardsDrawnLastTurn { player }
+        | QuantityRef::TurnStartSnapshot { player, .. } => {
             let mut acc = Axes {
                 event: false,
                 sibling: SiblingReads::None,
@@ -4023,7 +4201,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::BattlefieldEntriesThisTurn { player, filter } => {
+        QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. } => {
             // CR 732.2a: axis-2 self-assertion. `record_battlefield_entry`
             // (game/restrictions.rs) APPENDS to `battlefield_entries_this_turn` on every
             // battlefield entry, so this tally is a board-derived AGGREGATE that a
@@ -4155,7 +4333,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc
         }
         QuantityRef::DescendedThisTurn => Axes::history_of(HistoryMember::PlayerDescendedThisTurn),
-        QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
+        QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. } => {
             let mut acc = Axes {
                 event: false,
                 sibling: SiblingReads::None,
@@ -4177,6 +4356,24 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
                 }
                 crate::types::ability::CyclingHistoryWindow::ThisGame => acc,
             }
+        }
+        QuantityRef::TargetCount { filter } => {
+            let mut acc = Axes {
+                event: false,
+                sibling: SiblingReads::None,
+                projected: false,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            if let Some(x) = filter {
+                acc = acc.or(scan_target_filter(
+                    x,
+                    FilterReadContext::SnapshotOrEvent,
+                    mode,
+                ));
+            }
+            acc
         }
         QuantityRef::SpellsCastThisGame { scope, filter } => {
             let mut acc = Axes {
@@ -4256,6 +4453,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         QuantityRef::CostXPaid => Axes::NONE,
         QuantityRef::KickerCount => Axes::NONE,
         QuantityRef::AdditionalCostPaymentCount => Axes::NONE,
+        QuantityRef::AdditionalCostCountersRemoved => Axes::NONE,
         QuantityRef::AdditionalCostPaymentCountFor {
             origin: _,
             origin_ordinal: _,
@@ -4275,6 +4473,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
                 scan_target_filter(source_filter, FilterReadContext::SnapshotOrEvent, mode),
             ),
             CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor
             | CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { color: _ } => Axes::CONSERVATIVE,
@@ -4289,7 +4488,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_controller_ref(owner));
             acc
         }
-        QuantityRef::DistinctColorsAmong { source } => match source {
+        QuantityRef::DistinctColorsAmong { source, .. } => match source {
             // CR 105.1 + CR 109.2: unchanged classification for the live board
             // census — the only population this head could name before it was
             // parameterized onto the shared axis.
@@ -4317,6 +4516,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             | crate::types::ability::CardTypeSetSource::ExiledBySource
             | crate::types::ability::CardTypeSetSource::TrackedSet { .. }
             | crate::types::ability::CardTypeSetSource::TurnJournal { .. }
+            | crate::types::ability::CardTypeSetSource::CostPaidObjects
             | crate::types::ability::CardTypeSetSource::AnyOf { .. }) => {
                 Axes::CONSERVATIVE.or(scan_property_aggregate_source(population, mode))
             }
@@ -4362,6 +4562,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc
         }
         QuantityRef::VoteCount { choice_index: _ } => Axes::NONE,
+        QuantityRef::VotesReceived { player } => scan_player_scope(player),
     }
 }
 
@@ -4420,7 +4621,7 @@ fn scan_quantity_expr(x: &QuantityExpr, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_quantity_expr(right, mode));
             acc
         }
-        QuantityExpr::Max { exprs } => {
+        QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             let mut acc = Axes::NONE;
             for x in exprs {
                 acc = acc.or(scan_quantity_expr(x, mode));
@@ -4503,6 +4704,23 @@ fn scan_ability_condition(x: &AbilityCondition, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(
                 target,
+                FilterReadContext::SnapshotOrEvent,
+                mode,
+            ));
+            acc
+        }
+        // CR 106.12a: reads the triggering "tapped for mana" event's mana.
+        AbilityCondition::SharesColorWithTriggeringMana { subject } => {
+            let mut acc = Axes {
+                event: true,
+                sibling: SiblingReads::None,
+                projected: false,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            acc = acc.or(scan_target_filter(
+                subject,
                 FilterReadContext::SnapshotOrEvent,
                 mode,
             ));
@@ -4604,6 +4822,7 @@ fn scan_ability_condition(x: &AbilityCondition, mode: ScanMode) -> Axes<'_> {
         }
         AbilityCondition::HasObjectTarget => Axes::NONE,
         AbilityCondition::NoPlayerChosen => Axes::NONE,
+        AbilityCondition::TargetPlayerIsController => Axes::NONE,
         AbilityCondition::TriggeringSpellTargetsFilter { filter } => {
             let mut acc = Axes {
                 event: true,
@@ -4808,6 +5027,7 @@ fn scan_ability_condition(x: &AbilityCondition, mode: ScanMode) -> Axes<'_> {
             that_player: false,
         },
         AbilityCondition::SourceLacksKeyword { keyword: _ } => Axes::NONE,
+        AbilityCondition::SourceStatBecameThisWay { stat: _, value: _ } => Axes::NONE,
         AbilityCondition::ScopedPlayerMatches { filter } => {
             let mut acc = Axes::THAT_PLAYER;
             acc = acc.or(scan_player_filter(filter, mode));
@@ -5147,7 +5367,7 @@ fn scan_target_filter(x: &TargetFilter, ctx: FilterReadContext, mode: ScanMode) 
         TargetFilter::StackSpell => Axes::NONE,
         TargetFilter::SpecificObject { id: _ } => Axes::NONE,
         TargetFilter::SpecificPlayer { id: _ } => Axes::NONE,
-        TargetFilter::Neighbor { direction: _ } => Axes::NONE,
+        TargetFilter::Neighbor { .. } => Axes::NONE,
         TargetFilter::ScopedPlayer => Axes::THAT_PLAYER,
         TargetFilter::AttachedTo => Axes::NONE,
         TargetFilter::LastCreated => Axes::NONE,
@@ -5382,7 +5602,7 @@ fn scan_object_scope(x: &ObjectScope) -> Axes<'_> {
         ObjectScope::AmassedArmy => Axes::NONE,
         // CR 607.2a: source-persistent exile-pile member read — no event/sibling
         // projected axis (mirrors AmassedArmy).
-        ObjectScope::OwnedLinkedExileCard => Axes::NONE,
+        ObjectScope::LinkedExileCard { .. } => Axes::NONE,
         // CR 120.1: per-iteration batch source — a resolution-filtered object
         // with no event/sibling axis (mirrors Source/Target).
         ObjectScope::BatchSource => Axes::NONE,
@@ -5600,6 +5820,7 @@ fn scan_trigger_definition(
         origin: _,                 // CR 603.6c source-zone constraint, no filter payload
         destination: _,            // Zone tag
         destination_constraint: _, // CR 700.4 "dies" predicate for LTB forms, no filter
+        caused_by: _,              // CR 609.1 cause controller, no filter payload
     } in zone_change_clauses
     {
         if let Some(f) = clause_card {
@@ -5653,6 +5874,7 @@ fn scan_trigger_constraint(x: &TriggerConstraint, mode: ScanMode) -> Axes<'_> {
             filter,
             n: _,
             comparator: _,
+            window: _,
         }
         | TriggerConstraint::NthSpellOfTurn { filter, n: _ } => {
             filter.as_ref().map_or(Axes::NONE, |f| {
@@ -5661,8 +5883,9 @@ fn scan_trigger_constraint(x: &TriggerConstraint, mode: ScanMode) -> Axes<'_> {
         }
         // CR 109.5 + CR 603.2: the gate reads the triggering event's cause
         // relative to the trigger's controller — routed through the shared
-        // controller-ref classifier rather than assumed read-free.
-        TriggerConstraint::EventSourceControlledBy { controller } => {
+        // controller-ref classifier rather than assumed read-free. The
+        // perspective only picks which event participant anchors it.
+        TriggerConstraint::EventSourceControlledBy { controller, .. } => {
             scan_controller_ref(controller)
         }
         // A fire-count gate reads the ledger of the trigger's own firings; a CR 603.2h
@@ -5758,6 +5981,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             that_player: false,
         },
         TriggerCondition::SourceAttackedThisCombat
+        | TriggerCondition::SourceBlockedThisCombat
         | TriggerCondition::AttackersDeclaredCount {
             subject: AttackersDeclaredCountSubject::CurrentCombat { exclude_source: _ },
             comparator: _,
@@ -5813,6 +6037,10 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             kicker_cost: _,
             min_count: _,
         } => Axes::NONE,
+        // CR 601.2 + CR 603.4: the cast-time snapshot is read, not the live board.
+        TriggerCondition::ControllerControlledMatchingAsCast { filter } => {
+            scan_target_filter(filter, FilterReadContext::SnapshotOrEvent, mode)
+        }
         TriggerCondition::SourceIsAttacking { player } => player
             .as_ref()
             .map_or(Axes::NONE, |player| scan_player_filter(player, mode)),
@@ -5821,7 +6049,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         }
         TriggerCondition::CastVariantPaidPersistent { variant: _ } => Axes::NONE,
         TriggerCondition::ActivatedAbilityIsNonMana => Axes::NONE,
-        TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ } => Axes {
+        TriggerCondition::PaidToActivateAtLeast { .. } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -5854,6 +6082,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             acc
         }
         TriggerCondition::FirstTimeObjectTappedThisTurn => Axes::NONE,
+        TriggerCondition::ObjectTappedByAttackDeclaration => Axes::NONE,
         TriggerCondition::WasType { card_type: _ } => Axes::NONE,
         TriggerCondition::LifeTotalGE { minimum: _ } => Axes {
             event: false,
@@ -5957,6 +6186,8 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         // mirroring `WasStartingPlayer { controller }`'s delegation to
         // `scan_controller_ref`.
         TriggerCondition::IsMonarch { player } => scan_player_scope(player),
+        // CR 500.1: the turn-start monarch latch reads no axis of its own.
+        TriggerCondition::WasMonarchAtTurnStart { player } => scan_player_scope(player),
         // CR 122.1f: the poison predicate reads the player's poison total,
         // which `project_out_resources` erases, so it is a projected read.
         TriggerCondition::IsPoisoned { player } => scan_player_scope(player).or(Axes {
@@ -5973,6 +6204,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         // subject scope classifies exactly like the monarch's.
         TriggerCondition::HasBoon { player } => scan_player_scope(player),
         TriggerCondition::IsInitiative => Axes::NONE,
+        TriggerCondition::AttackingDesignationHolder { .. } => Axes::NONE,
         TriggerCondition::NoMonarch => Axes::NONE,
         TriggerCondition::WasStartingPlayer { controller, .. } => {
             let mut acc = Axes::NONE;
@@ -6022,6 +6254,16 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             projected: true,
             source_counters: false,
             history: HistoryReads::of(HistoryMember::PlayerLifeLostLastTurn),
+            that_player: false,
+        },
+        // Fork (MagicFinder): a per-player latch zeroed by the consumables
+        // projection, like `CardsDrawnLastTurn`.
+        TriggerCondition::OpponentDealtNoncombatDamageLastTurn => Axes {
+            event: false,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
             that_player: false,
         },
         TriggerCondition::DefendingPlayerControlsNone { filter } => {
@@ -6159,6 +6401,17 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
+        // CR 508.6: the damaged player comes from the event; the attack answer
+        // is the cleanup-time last-turn snapshot (projected, as the static
+        // `AnyPlayerAttackedYouLastTurn`).
+        TriggerCondition::DamagedPlayerAttackedYouLastTurn => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: true,
             source_counters: false,
             history: HistoryReads::NONE,
             that_player: false,
@@ -6363,6 +6616,8 @@ fn scan_duration(x: &Duration, mode: ScanMode) -> Axes<'_> {
         // CR 611.2a + CR 500.7: a resolved turn identity, no filter or
         // quantity read (follows the `AtBeginningOfGrantedTurn` precedent).
         Duration::UntilEndOfGrantedTurn { turn: _ } => Axes::NONE,
+        // CR 611.2a + CR 500.8: a resolved phase identity, likewise.
+        Duration::UntilEndOfAddedPhase { entry: _ } => Axes::NONE,
         // CR 611.2b: payload-free, exactly like `UntilHostLeavesPlay` — the
         // controller it is measured against lives on the carrier.
         Duration::WhileControllingHost => Axes::NONE,
@@ -6384,6 +6639,10 @@ fn scan_duration(x: &Duration, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_static_condition(condition, mode));
             acc
+        }
+        // CR 610.3: the host is read through its target slot.
+        Duration::UntilObjectLeavesPlay { object, .. } => {
+            scan_target_filter(object, FilterReadContext::SnapshotOrEvent, mode)
         }
         Duration::Permanent => Axes::NONE,
     }
@@ -6565,7 +6824,7 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes<'_> {
         StaticCondition::Unrecognized { text: _ } => Axes::NONE,
         StaticCondition::DuringYourTurn => Axes::NONE,
         StaticCondition::DuringOpponentsTurn => Axes::NONE,
-        StaticCondition::DuringYourEndStep => Axes::NONE,
+        StaticCondition::DuringYourEndStep | StaticCondition::DuringOpponentsEndStep => Axes::NONE,
         StaticCondition::SharesColorWithMostCommonColorAmongPermanents => Axes::NONE,
         StaticCondition::SourceEnteredThisTurn => Axes {
             event: false,
@@ -6716,10 +6975,12 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -6728,6 +6989,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         // read like `SameNameAsParentTarget`, no player resource.
         | FilterProp::AttachedTo { to: AttachmentReferent::DeclaredTarget { .. } }
         | FilterProp::Another
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::HasColor { .. }
@@ -6737,8 +6999,11 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -6749,6 +7014,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         // CR 701.15b/c: goad is a candidate-local designation read; it scans no
         // board/object axis.
         | FilterProp::Goaded
@@ -6762,27 +7028,53 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::InAnyZone { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
+        | FilterProp::ActivatedThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
+        | FilterProp::CardsAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::IsCommander
         // CR 205.3m + CR 903.3: reads commander designation + the candidate's own
         // creature types — a board/object read, no player resource.
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::Other { .. } => Axes::NONE,
         FilterProp::EnteredThisTurn => Axes::history_of(HistoryMember::TurnNumber),
+        // CR 110.2: reads this turn's battlefield-entry journal (appended on
+        // every entry, like `BattlefieldEntriesThisTurn`) and resolves its
+        // `ControllerRef` against the source.
+        FilterProp::EnteredUnderControlOf { controller } => {
+            Axes::history_of(HistoryMember::TurnNumber)
+                .or(Axes {
+                    projected: true,
+                    ..Axes::NONE
+                })
+                .or(scan_controller_ref(controller))
+        }
         // CR 608.2k: each matches against the object or spell its trigger event named.
-        FilterProp::OtherThanTriggerObject | FilterProp::CouldBeTargetedByTriggeringSpell => Axes {
+        FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
+        | FilterProp::CouldBeTargetedByTriggeringSpell => Axes {
             event: true,
             ..Axes::NONE
         },
@@ -6802,7 +7094,8 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::CanEnchant { target } => scan_target_filter(target, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::DifferentNameFrom { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
-        FilterProp::DistinctFrom { reference } => scan_target_filter(reference, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => scan_target_filter(reference, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::SharesQuality { reference, .. } => {
             reference
                 .as_deref()
@@ -6810,6 +7103,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         }
         FilterProp::TargetsOnly { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::Targets { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::AbilitySourceMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
 
         // --- Box<PlayerFilter>-bearing: recurse (OpponentLostLife/… is projected).
         FilterProp::ControllerMatches { player } => scan_player_filter(player, mode),
@@ -6833,7 +7127,9 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         }
         FilterProp::ProtectorMatches { controller } => scan_controller_ref(controller),
         FilterProp::CastThisTurn { caster } => scan_controller_ref(caster),
-        FilterProp::Owned { controller } => scan_controller_ref(controller),
+        FilterProp::Owned { controller } | FilterProp::ExiledBy { controller } => {
+            scan_controller_ref(controller)
+        }
         FilterProp::AttachedTo { to: AttachmentReferent::Player { player } } => scan_controller_ref(player),
         FilterProp::HasAttachment { controller, .. } => {
             controller.as_ref().map_or(Axes::NONE, scan_controller_ref)
@@ -6864,7 +7160,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         // preserve this historical predicate; `object_resource_axes_match`
         // compares only damage/counters. Regeneration can erase marked damage
         // while the historical read still matters — PROVEN projected, fail closed.
-        FilterProp::WasDealtDamageThisTurn => Axes::CONSERVATIVE,
+        FilterProp::WasDealtDamageThisTurn { .. } => Axes::CONSERVATIVE,
         // CR 120.1: the same full per-turn damage history is not preserved by
         // projection's minimal recipient witnesses. This remains a projected
         // resource read, fail closed, like `WasDealtDamageThisTurn` above.
@@ -6879,6 +7175,9 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         // net board equal each cycle while the journal grows — PROVEN projected, fail
         // closed.
         FilterProp::ZoneChangedThisTurn { .. } => Axes::CONSERVATIVE,
+        // CR 701.17a / CR 701.9a: reads the per-object milled/discarded turn stamp;
+        // not proven outside `project_out_resources`'s cleared set, so fail closed.
+        FilterProp::CardActionThisTurn { .. } => Axes::CONSERVATIVE,
         // reads `player_last_chose_label`; the backing field is NOT proven to be
         // outside `project_out_resources`'s cleared set, so fail closed.
         FilterProp::ControllerChoseLabel { .. } => Axes::CONSERVATIVE,
@@ -6888,8 +7187,11 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
 fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
     match x {
         PlayerFilter::Controller => Axes::NONE,
+        // CR 108.3: ownership is fixed; no projected resource is read.
+        PlayerFilter::SourceOwner => Axes::NONE,
         PlayerFilter::Opponent => Axes::NONE,
         PlayerFilter::DefendingPlayer => Axes::NONE,
+        PlayerFilter::ActivePlayer => Axes::NONE,
         PlayerFilter::OpponentLostLife => Axes {
             event: false,
             sibling: SiblingReads::None,
@@ -6920,6 +7222,9 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             // like `kind` — not an event-context, sibling, or projected-growth
             // resource, so it carries no axis.
             relation: _,
+            // The look-back window (this turn / this game) narrows which
+            // recorded damage counts; like `kind` it is no scan axis.
+            window: _,
         } => {
             let mut acc = Axes {
                 event: false,
@@ -6974,13 +7279,21 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_filter(exclude, mode));
             acc
         }
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .map_or(Axes::NONE, |except| scan_player_filter(except, mode)),
         PlayerFilter::AnyOf { filters } => filters
             .iter()
             .fold(Axes::NONE, |acc, f| acc.or(scan_player_filter(f, mode))),
         // CR 115.1: a declared-target read, the same read as
         // `ControllerRef::TargetPlayer` (`scan_controller_ref`).
-        PlayerFilter::TargetPlayer | PlayerFilter::DeclaredPlayers { group: _ } => Axes::NONE,
+        PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
+        | PlayerFilter::DeclaredPlayers { group: _ } => Axes::NONE,
         PlayerFilter::HighestSpeed => Axes::NONE,
+        PlayerFilter::DesignationHolder { .. } => Axes::NONE,
+        PlayerFilter::DieRollRankThisWay { .. } => Axes::NONE,
+        PlayerFilter::DealtDamageThisWay { .. } => Axes::NONE,
         PlayerFilter::ZoneChangedThisWay => Axes::NONE,
         PlayerFilter::PerformedActionThisWay {
             relation: _,
@@ -6998,7 +7311,8 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
         // Engine classification: the twin of `TargetFilter::TriggeringSourceController`
         // (same axes). It reads the event object's controller, not the "that
         // player" of a per-player instance, so `that_player` stays false.
-        PlayerFilter::TriggeringSourceController => Axes {
+        PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -7031,6 +7345,19 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             that_player: true,
         },
         PlayerFilter::VotedFor { choice_index: _ } => Axes::NONE,
+        // CR 701.38 + CR 603.2: reads the ballots of the triggering
+        // `VoteResolved` event, relative to the controller.
+        PlayerFilter::VotedRelativeToController {
+            relation: _,
+            agreement: _,
+        } => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
         PlayerFilter::ParentObjectTargetController => Axes {
             event: true,
             sibling: SiblingReads::None,
@@ -7080,7 +7407,9 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             acc
         }
         PlayerFilter::ChosenPlayer { index: _ } => Axes::NONE,
-        PlayerFilter::ParentObjectTargetOwner | PlayerFilter::GrantingObjectCaster => Axes {
+        PlayerFilter::ParentObjectTargetOwner
+        | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -7272,10 +7601,15 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             acc
         }
         ReplacementCondition::EffectCausedDiscard => Axes::NONE,
+        // CR 702.29c: reads only the in-flight cycling-cost discard marker for
+        // the event's own object — event-scoped, no board census.
+        ReplacementCondition::UnlessCycled => Axes::NONE,
         // CR 614.16: reads only the event's own `CounterCause` (carried on the
         // placement) — event-scoped like `EffectCausedDiscard`'s flag, no board
         // census and no projected player resource.
         ReplacementCondition::EffectCausedPlacement => Axes::NONE,
+        // CR 728.1: reads only the life-loss event's own cause.
+        ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
         ReplacementCondition::OnlyExtraTurn => Axes::NONE,
         ReplacementCondition::TokenSubtypeMatches { subtypes: _ } => Axes::NONE,
         ReplacementCondition::TokenCoreTypeMatches { core_types: _ } => Axes::NONE,
@@ -7305,6 +7639,7 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             source: _,
             controller: _,
         } => Axes::NONE,
+        ReplacementCondition::SourceOnBattlefield { source: _ } => Axes::NONE,
         ReplacementCondition::Unrecognized { text: _ } => Axes::NONE,
     }
 }
@@ -7314,6 +7649,7 @@ fn scan_player_scope(x: &PlayerScope) -> Axes<'_> {
         PlayerScope::Controller => Axes::NONE,
         PlayerScope::ScopedPlayer => Axes::THAT_PLAYER,
         PlayerScope::Target => Axes::NONE,
+        PlayerScope::TargetPlayers { .. } => Axes::NONE,
         PlayerScope::Opponent { aggregate: _ } => Axes::NONE,
         PlayerScope::AllPlayers { exclude, .. } => {
             let mut acc = Axes::NONE;
@@ -7379,6 +7715,7 @@ fn scan_controller_ref(x: &ControllerRef) -> Axes<'_> {
     match x {
         ControllerRef::You => Axes::NONE,
         ControllerRef::Opponent => Axes::NONE,
+        ControllerRef::YourTeam => Axes::NONE,
         ControllerRef::ScopedPlayer => Axes::THAT_PLAYER,
         ControllerRef::TargetPlayer => Axes::NONE,
         // CR 109.4: TargetOpponent is a target-player slot with opponent-only
@@ -7437,6 +7774,7 @@ fn scan_count_scope(x: &CountScope) -> Axes<'_> {
         CountScope::ScopedPlayer => Axes::THAT_PLAYER,
         CountScope::SourceChosenPlayer => Axes::NONE,
         CountScope::RecipientController => Axes::NONE,
+        CountScope::DefendingPlayer { .. } => Axes::NONE,
         CountScope::All => Axes::NONE,
         CountScope::Opponents => Axes::NONE,
     }
@@ -7559,6 +7897,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -7575,7 +7914,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::Behold { .. }
@@ -7637,6 +7976,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -7663,6 +8003,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -7753,12 +8094,14 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -8524,7 +8867,7 @@ fn scan_pt_value(pt: &PtValue, mode: ScanMode) -> Axes<'_> {
 /// a new payload-bearing keyword fails to compile until classified.
 fn scan_protection_target(target: &ProtectionTarget, mode: ScanMode) -> Axes<'_> {
     match target {
-        ProtectionTarget::Filter(filter) => {
+        ProtectionTarget::Filter(filter) | ProtectionTarget::EachManaValueAmong(filter) => {
             scan_target_filter(filter, FilterReadContext::SnapshotOrEvent, mode)
         }
         ProtectionTarget::FromPlayer(player) => scan_controller_ref(player),
@@ -8544,7 +8887,8 @@ fn scan_protection_target(target: &ProtectionTarget, mode: ScanMode) -> Axes<'_>
         | ProtectionTarget::RingBearers
         | ProtectionTarget::EachColor(
             ProtectionColorSet::OutsideCommanderColorIdentity
-            | ProtectionColorSet::AmongPermanentsYouControl,
+            | ProtectionColorSet::AmongPermanentsYouControl
+            | ProtectionColorSet::OwnColors,
         ) => Axes::NONE,
     }
 }
@@ -8559,15 +8903,17 @@ fn scan_ward_cost(cost: &WardCost, mode: ScanMode) -> Axes<'_> {
         | WardCost::Sacrifice { count: _, filter } => {
             scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode)
         }
-        WardCost::Compound(costs) => costs
+        WardCost::Compound(costs) | WardCost::OneOf(costs) => costs
             .iter()
             .fold(Axes::NONE, |acc, cost| acc.or(scan_ward_cost(cost, mode))),
+        WardCost::ManaDynamic { quantity } => scan_quantity_expr(quantity, mode),
         WardCost::Mana(_)
         | WardCost::PayLife(_)
         | WardCost::PayLifeEqualToPower
         | WardCost::Discard { filter: None, .. }
         | WardCost::Waterbend(_)
         | WardCost::Blight(_)
+        | WardCost::CollectEvidence(_)
         | WardCost::GetPlayerCounters { .. } => Axes::NONE,
     }
 }
@@ -8622,6 +8968,7 @@ fn scan_keyword(kw: &Keyword, mode: ScanMode) -> Axes<'_> {
             cost: _,
             materials,
             count: _,
+            constraint: _,
         } => Axes::CONSERVATIVE.or(scan_target_filter(
             materials,
             FilterReadContext::LiveBoardCensus,
@@ -8994,7 +9341,8 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
             cap: None,
             kind: _,
         }
-        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => Axes::CONSERVATIVE.or(
+        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+        | ContinuousModification::GrantKeywordsOfKind { source, .. } => Axes::CONSERVATIVE.or(
             scan_target_filter(source, FilterReadContext::SnapshotOrEvent, mode),
         ),
         ContinuousModification::AddStaticMode { mode: static_mode } => {
@@ -9021,7 +9369,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::AddToughness { .. }
         | ContinuousModification::SetPower { .. }
         | ContinuousModification::SetToughness { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -9032,6 +9380,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -9039,7 +9388,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::AddColor { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // CR 613.1b + CR 725.5: designation-anchored control reads a scalar
@@ -9104,6 +9453,8 @@ fn scan_resolved_continuous_static(
         room_door: _,
         granting_object: _,
         origin: _,
+        // CR 116.2d: a fixed mana cost; the ignore records are read at enforcement.
+        ignore_permission: _,
     } = sd;
     let attack_restriction = matches!(
         static_mode,
@@ -9134,6 +9485,7 @@ fn scan_resolved_continuous_static(
             mode: _,
             amount: _,
             reach: _,
+            max_reduction: _,
         } => {
             let mut acc = Axes::NONE;
             if let Some(filter) = spell_filter {
@@ -9333,6 +9685,11 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         StaticMode::ImposeAdditionalCost {
             cost, spell_filter, ..
         } => scan_ability_cost(cost, mode).or(census_opt(spell_filter, mode)),
+        StaticMode::GrantSpellAdditionalCost { cost, .. } => {
+            cost.ability_costs().fold(Axes::NONE, |axes, cost| {
+                axes.or(scan_ability_cost(cost, mode))
+            })
+        }
         StaticMode::ReduceAbilityCost {
             dynamic_count,
             activator,
@@ -9370,6 +9727,8 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             .or(cost_opt(alt_cost.as_ref(), mode))
             .or(scan_pending_enters(enters_modifications, mode)),
         StaticMode::MayLookAtTopOfLibrary { library } => scan_controller_ref(library),
+        // CR 607.2e: the mode itself names only a zone and a property.
+        StaticMode::NoteAsPutInto { .. } => Axes::NONE,
         StaticMode::ExileCastPermission { extra_cost, .. } => {
             cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode)
         }
@@ -9388,7 +9747,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::AttachmentRestriction { filter }
         | StaticMode::BlockRestriction { filter }
         | StaticMode::MaxUntapPerType { filter, .. } => census(filter, mode),
-        StaticMode::MustBeBlocked { by: filter }
+        StaticMode::MustBeBlocked { by: filter, .. }
         | StaticMode::MustBeBlockedByAll { blockers: filter } => census_opt(filter, mode),
         StaticMode::MaximumHandSize { modification } => match modification {
             HandSizeModification::EqualTo(quantity) => scan_quantity_expr(quantity, mode),
@@ -9421,12 +9780,13 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantCauseSacrificeOrExile { .. }
         | StaticMode::CantCauseForcedAction { .. }
         | StaticMode::CastWithFlash
-        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::CantLoseLife
         | StaticMode::CantSetSchemeInMotion
         | StaticMode::MustAttack
@@ -9439,6 +9799,9 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
+        | StaticMode::RevealFirstDraw { .. }
+        | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
         | StaticMode::CastFromHandFree { .. }
@@ -9446,6 +9809,9 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::CantChooseAsCastTarget { .. }
+        | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -9472,9 +9838,12 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantUntap
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
@@ -9482,10 +9851,13 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::AdditionalLandDrop { .. }
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
+        | StaticMode::StateBasedActionDoesntApply { .. }
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
@@ -9497,6 +9869,8 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockWhileTapped
+        | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -9544,6 +9918,7 @@ fn scan_activation_restriction(
         // The turn's step tally: a bare window closes once the first combat phase has ended; a
         // card's cast prohibitions read the turn's cast journal (Rule of Law).
         ActivationRestriction::BeforeAttackersDeclared
+        | ActivationRestriction::BeforeBlockersDeclared
         | ActivationRestriction::BeforeCombatDamage
         | ActivationRestriction::MatchesCardCastTiming => Axes {
             event: false,
@@ -9573,7 +9948,7 @@ fn attack_defended_history(defended: Option<&AttackTargetFilter>) -> HistoryRead
             | AttackTargetFilter::Owner
             | AttackTargetFilter::OwnerOrPlaneswalker
             | AttackTargetFilter::PlayerOrPermanents
-            | AttackTargetFilter::Monarch,
+            | AttackTargetFilter::DesignationHolder { .. },
         ) => HistoryReads::NONE,
     }
 }
@@ -9753,7 +10128,10 @@ fn scan_damage_modification(
         | DamageModification::Triple
         | DamageModification::Minus { value: _ }
         | DamageModification::PreventionMinus {
-            value: PreventionFormula::Fixed(_) | PreventionFormula::Fraction { .. },
+            value:
+                PreventionFormula::Fixed(_)
+                | PreventionFormula::Fraction { .. }
+                | PreventionFormula::AllBut { .. },
         }
         | DamageModification::SetToSourcePower
         | DamageModification::SetTo { value: _ }
@@ -9888,6 +10266,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::DamageEachPlayer { .. }
         | Effect::DestroyAll { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::PumpAll { .. }
         | Effect::BounceAll { .. }
         | Effect::UnattachAll { .. }
@@ -9911,6 +10290,8 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Detain { scope: EffectScope::All, .. }
         | Effect::Suspect { scope: EffectScope::All, .. }
         | Effect::Unsuspect { scope: EffectScope::All, .. }
+        // CR 701.15b: "each creature you control is no longer goaded" (Serene Sleuth).
+        | Effect::Ungoad { scope: EffectScope::All, .. }
         // CR 722.3a/b + CR 115.10a: BecomePrepared/BecomeUnprepared scope:All ("each
         // creature you control becomes prepared", Codie) is a mass-population battlefield
         // read (`target_filter()`==None; `prepare.rs` enumerates the phased-in battlefield
@@ -10065,7 +10446,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::NoteManaSpent
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -10123,6 +10504,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         // announced target (a2). scope:All is a mass battlefield read, census-tagged above.
         | Effect::Suspect { scope: EffectScope::Single, .. }
         | Effect::Unsuspect { scope: EffectScope::Single, .. }
+        | Effect::Ungoad { scope: EffectScope::Single, .. }
         | Effect::Connive { .. }
         | Effect::ForceBlock { .. }
         | Effect::ForceAttack { .. }
@@ -10134,6 +10516,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::CreateDelayedTrigger { .. }
         | Effect::CreateBoon { .. }
@@ -10153,6 +10536,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::CreateDamageReplacement { .. }
         | Effect::CreateDrawReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -10234,6 +10618,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -10316,6 +10701,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::DamageEachPlayer { .. }
         | Effect::DestroyAll { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::PumpAll { .. }
         | Effect::BounceAll { .. }
         | Effect::UnattachAll { .. }
@@ -10333,6 +10719,10 @@ fn effect_census_role(e: &Effect) -> CensusRole {
             ..
         }
         | Effect::Unsuspect {
+            scope: EffectScope::All,
+            ..
+        }
+        | Effect::Ungoad {
             scope: EffectScope::All,
             ..
         }
@@ -10418,6 +10808,10 @@ fn effect_census_role(e: &Effect) -> CensusRole {
             ..
         }
         | Effect::Unsuspect {
+            scope: EffectScope::Single,
+            ..
+        }
+        | Effect::Ungoad {
             scope: EffectScope::Single,
             ..
         } => CensusRole::Relax(RelaxReason::BoundedOrNoPopulation),
@@ -10508,7 +10902,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::NoteManaSpent
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -10570,6 +10964,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::CreateDelayedTrigger { .. }
         | Effect::CreateBoon { .. }
@@ -10586,6 +10981,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::CreateDamageReplacement { .. }
         | Effect::CreateDrawReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -10650,6 +11046,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -10733,7 +11130,10 @@ mod tests {
 
     #[test]
     fn loyalty_event_count_is_event_read_not_projected_live_resource() {
-        let event_count = TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: 2 };
+        let event_count = TriggerCondition::PaidToActivateAtLeast {
+            payment: crate::types::ability::ActivationPayment::LoyaltyCountersRemoved,
+            minimum: 2,
+        };
         let event_axes = scan_trigger_condition(&event_count, ScanMode::LoopFirewall);
         assert!(event_axes.event);
         assert!(!event_axes.projected);
@@ -11880,6 +12280,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         for (label, build) in [
@@ -11942,6 +12343,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         for (label, build) in [
@@ -13273,6 +13675,10 @@ mod tests {
             "ExploreAll",
             "GainControlAll",
             "GoadAll",
+            // CR 613.1b: the mutual exchange ("you and that player each gain
+            // control of all … the other controls") enumerates both players'
+            // battlefield populations (`gain_control::resolve_mutual_all`).
+            "MutualGainControlAll",
             "PumpAll",
             "PutCounterAll",
             // CR 122.1 + CR 115.10a: mass counter removal (scope:All) enumerates the
@@ -13301,6 +13707,10 @@ mod tests {
             // the census terminator in the relax group and is NOT scanned here.
             "Transform",
             "UnattachAll",
+            // CR 701.15c: Ungoad scope:All ("each creature you control is no longer
+            // goaded", Serene Sleuth) enumerates the battlefield population like
+            // Unsuspect; the scope:Single arm sits in the relax group.
+            "Ungoad",
             "Unsuspect",
             // Dual-mode mass-battlefield resolvers (a resolver
             // mode enumerates the battlefield and applies to EVERY matching object when
@@ -13321,7 +13731,7 @@ mod tests {
             got, want,
             "census tag set drifted from the enumeration-derived mass-population set"
         );
-        assert_eq!(got.len(), 36, "exactly 36 mass-population census tags");
+        assert_eq!(got.len(), 38, "exactly 38 mass-population census tags");
     }
 
     /// With `SnapshotOrEvent` the DEFAULT, the obligation-(ii)-PROVEN census-role
@@ -13406,6 +13816,17 @@ mod tests {
                     scope: EffectScope::All,
                 },
                 Effect::Unsuspect {
+                    target: f(),
+                    scope: EffectScope::Single,
+                },
+            ),
+            // CR 701.15c: Ungoad mirrors Unsuspect's scope split.
+            (
+                Effect::Ungoad {
+                    target: f(),
+                    scope: EffectScope::All,
+                },
+                Effect::Ungoad {
                     target: f(),
                     scope: EffectScope::Single,
                 },
@@ -13517,7 +13938,7 @@ mod tests {
             etc_census, ecr_census,
             "effect_census_role Census set diverged from effect_target_ctx"
         );
-        assert_eq!(ecr_census.len(), 36, "exactly 36 census members");
+        assert_eq!(ecr_census.len(), 38, "exactly 38 census members");
 
         // -- Behavioral: the two oracles agree on the Census/Relax boundary for every
         // discriminator. `census(e, true)` requires BOTH `effect_census_role == Census`
@@ -13734,6 +14155,7 @@ mod tests {
             Effect::TurnFaceDown {
                 target: f(),
                 profile: None,
+                scope: crate::types::ability::EffectScope::Single,
             },
             Effect::MultiplyCounter {
                 counter_type: CounterType::Plus1Plus1,
@@ -13792,9 +14214,8 @@ mod tests {
     /// Raw-iter MASS reads (`GainActivatedAbilitiesOfTarget`, `BecomeCopy`) are still
     /// census in the `effect_census_role` oracle, so soundness holds. Bounded raw-iter
     /// / O(1) reads are deliberately kept OUT of `CLASSIFIED` so the set-equality stays
-    /// over the idiom-matched files: `vote.rs` (`votes_per_session_for` is snapshotted
-    /// at session start) and `switch_pt.rs` (O(1) `state.battlefield.contains()` over
-    /// the effect's own `ids`). Their variants correctly RELAX in the oracle.
+    /// over the idiom-matched files: `switch_pt.rs` (O(1) `state.battlefield.contains()`
+    /// over the effect's own `ids`). Its variant correctly RELAXes in the oracle.
     ///
     /// NON-VACUITY: (i) deleting/adding any file in `CLASSIFIED` makes
     /// `matched != curated`; (ii) reverting a census-tag drops the variant from the
@@ -13910,6 +14331,13 @@ mod tests {
                  does not scale with board growth",
             ),
             (
+                "pay.rs",
+                false,
+                "bounded selection: the exact \"remove N counters from among <objects>\" \
+                 payment (CR 608.2d, Overseer of Vault 76) enumerates the population only \
+                 as candidates for the payer's N removals, not a per-object mass resolver",
+            ),
+            (
                 "perpetual.rs",
                 false,
                 "zone-disjoint: mass ApplyPerpetual path only over non-battlefield/hand \
@@ -13927,6 +14355,13 @@ mod tests {
                 false,
                 "CopyTokenOf source_filter is scanned as a live census by its own scan_effect \
                  arm, not through the census tag",
+            ),
+            (
+                "vote.rs",
+                false,
+                "bounded candidate enumeration: one Vote's candidates are drawn from the \
+                 zone its filter names (CR 701.38b) and snapshotted for that vote; \
+                 votes_per_session_for is fixed at session start",
             ),
         ];
 
@@ -14403,6 +14838,7 @@ mod tests {
         let ledger = ability_def_with_amount(QuantityRef::BattlefieldEntriesThisTurn {
             player: PlayerScope::Controller,
             filter: creature_filter(),
+            window: TurnWindow::ThisTurn,
         });
         let live = ability_def_with_amount(QuantityRef::EnteredThisTurn {
             filter: TargetFilter::Typed(TypedFilter {
@@ -14453,6 +14889,7 @@ mod tests {
                 &ability_with_amount(QuantityRef::BattlefieldEntriesThisTurn {
                     player: PlayerScope::Controller,
                     filter: creature_filter(),
+                    window: TurnWindow::ThisTurn
                 }),
                 ScanMode::LoopFirewall,
             )
@@ -14899,6 +15336,7 @@ mod tests {
             destination: Some(Zone::Battlefield),
             destination_constraint: DestinationConstraint::Any,
             valid_card: Some(f),
+            caused_by: None,
         };
         let def = TriggerDefinition {
             zone_change_clauses: vec![clause],
@@ -15073,6 +15511,7 @@ mod tests {
                         destination: Some(Zone::Battlefield),
                         destination_constraint: DestinationConstraint::Any,
                         valid_card: Some(bare()),
+                        caused_by: None,
                     }],
                     ..bello_granted_trigger()
                 },
@@ -15660,6 +16099,7 @@ mod tests {
                 n: 1,
                 comparator: Comparator::EQ,
                 filter: Some(f),
+                window: crate::types::ability::SpellHistoryWindow::ThisTurn,
             }),
             ..bello_granted_trigger()
         };
@@ -16022,6 +16462,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         }
     }
 

@@ -18,7 +18,11 @@ pub(crate) enum RuleStaticPredicate {
     CantBeSacrificed,
     MustAttack,
     MustBlock,
-    MustBeBlocked,
+    /// CR 509.1c: "must be blocked if able" (`min_blockers` 1) or "must be
+    /// blocked by two or more creatures if able" (`min_blockers` 2).
+    MustBeBlocked {
+        min_blockers: u32,
+    },
     Goaded,
     BlockOnlyCreaturesWithFlying,
     Shroud,
@@ -257,6 +261,12 @@ fn parse_granted_self_cost_keyword(keyword_str: &str) -> Option<Keyword> {
         ),
         ("replicate", |cost| {
             Keyword::Replicate(crate::types::keywords::ReplicateCost::Mana(cost))
+        }),
+        // CR 702.35a: Falkenrath Gorger — "... has madness. The madness cost is
+        // equal to its mana cost." Read from hand and exile through the
+        // off-zone keyword view, not as a spell keyword (see Pattern 2).
+        ("madness", |cost| {
+            Keyword::Madness(crate::types::ability::AbilityCost::Mana { cost })
         }),
     ]
     .into_iter()
@@ -499,13 +509,29 @@ pub(crate) fn parse_spells_have_keyword(tp: &TextPair<'_>, text: &str) -> Option
     // This grants flash to cards in non-battlefield zones. The subject-to-filter
     // grammar is shared with the land type-change compound handler (Dune
     // Chanter) via `parse_owned_off_battlefield_subject_filter`.
-    if nom_primitives::scan_contains(subject, "cards you own that aren't on the battlefield") {
+    if nom_primitives::scan_contains(subject, "cards you own that aren't on the battlefield")
+        || nom_primitives::scan_contains(subject, "card you own that isn't on the battlefield")
+    {
         let subject_original = &tp.original[..subject.len()];
         let affected = parse_owned_off_battlefield_subject_filter(subject_original)?;
-        let mut def = StaticDefinition::new(StaticMode::CastWithKeyword { keyword })
+        // CR 702.35a + CR 113.6b: madness functions from the hand (its discard
+        // redirect) and from exile (its trigger), never as a spell on the
+        // stack, so it is granted as a keyword the off-zone view reads
+        // (`effective_off_zone_keywords`), not as a cast-time spell keyword.
+        let mode = if keyword.kind() == crate::types::keywords::KeywordKind::Madness {
+            StaticMode::Continuous
+        } else {
+            StaticMode::CastWithKeyword {
+                keyword: keyword.clone(),
+            }
+        };
+        let mut def = StaticDefinition::new(mode)
             .affected(affected)
             .description(text.to_string())
             .active_zones(vec![Zone::Battlefield]);
+        if keyword.kind() == crate::types::keywords::KeywordKind::Madness {
+            def = def.modifications(vec![ContinuousModification::AddKeyword { keyword }]);
+        }
         if let Some(condition) = condition.clone() {
             def = def.condition(condition);
         }
@@ -601,8 +627,7 @@ pub(crate) fn nth_qualified_spell_grant(
     else {
         return None;
     };
-    // CR 601.2f: trailing-residue guard (Rain of Riches' "that mana from a
-    // Treasure was spent to cast"; TARDIS Bay's post-timing MV qualifier).
+    // CR 601.2f: trailing-residue guard (TARDIS Bay's post-timing MV qualifier).
     if !nth_qualified_spell_subject_fully_consumed(subject_lower) {
         return None;
     }
@@ -919,9 +944,15 @@ fn parse_granted_ability_kinds(input: &str) -> OracleResult<'_, GrantedAbilityKi
             GrantedAbilityKinds::Triggered,
             tag("all triggered abilities of "),
         ),
+        // CR 606.2: the definite form "the loyalty abilities of" (Kasmina,
+        // Enigma Sage) names the same complete loyalty set as "all loyalty
+        // abilities of".
         value(
             GrantedAbilityKinds::Loyalty,
-            tag("all loyalty abilities of "),
+            alt((
+                tag("all loyalty abilities of "),
+                tag("the loyalty abilities of "),
+            )),
         ),
         value(
             GrantedAbilityKinds::Activated,
@@ -1164,6 +1195,12 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
                 alt((tag("it"), tag("them"))),
             ),
         ),
+        // CR 613.1f + CR 201.5: "~" (Kasmina, Enigma Sage — "each other
+        // planeswalker you control has the loyalty abilities of ~") — the
+        // object that has the static ability donates its own abilities; the
+        // expansion resolves `SelfRef` against the host and skips the host as
+        // its own recipient.
+        value(TargetFilter::SelfRef, tag("~")),
         // CR 613.1f: "all creatures your opponents control" (Drana and Linvala)
         // — battlefield permanents; scope to InZone { Battlefield } so dead
         // or exiled creatures of theirs do not donate abilities.
@@ -1180,6 +1217,10 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
         // CR 613.1f + CR 108.3: "all <type> cards in your graveyard | all
         // graveyards" (Necrotic Ooze, Thranduil, the Elvenking).
         grant_graveyard_source,
+        // CR 613.1f + CR 122.1: "all cards [you own] in exile with <kind>
+        // counters on them" (Rex, Cyber-Hound; Mairsil, the Pretender) — every
+        // exiled card carrying that counter, whatever exiled it.
+        grant_exile_counter_source,
         // CR 613.1f: "all lands on the battlefield" (Manascape Refractor)
         // — zone is explicit in the phrase; encode it so graveyard/hand land
         // cards are excluded from the runtime provider scan.
@@ -1338,6 +1379,37 @@ fn grant_graveyard_source(input: &str) -> OracleResult<'_, TargetFilter> {
         .parse(input)
 }
 
+/// CR 613.1f + CR 122.1: "all cards in exile with <kind> counters on them" —
+/// the source set of an ability-grant-by-reference static that reads exiled
+/// cards by the counter on them (Rex, Cyber-Hound's brain counters). The set
+/// is pinned to `Zone::Exile` and to at least one counter of that kind; it is
+/// not linked to the host, so a card another effect exiled with that counter
+/// counts too, as the printed text says.
+fn grant_exile_counter_source(input: &str) -> OracleResult<'_, TargetFilter> {
+    (
+        tag("all cards "),
+        // CR 108.3: "you own" (Mairsil, the Pretender) narrows the set to cards
+        // whose owner is the player who controls the host.
+        opt(value(ControllerRef::You, tag("you own "))),
+        tag("in exile with "),
+        nom_primitives::parse_counter_type_typed,
+        tag(" counters on them"),
+    )
+        .map(|(_, owner, _, counter, _)| {
+            let mut properties = vec![
+                FilterProp::InZone { zone: Zone::Exile },
+                FilterProp::Counters {
+                    counters: crate::types::counter::CounterMatch::OfType(counter),
+                    comparator: Comparator::GE,
+                    count: QuantityExpr::Fixed { value: 1 },
+                },
+            ];
+            properties.extend(owner.map(|controller| FilterProp::Owned { controller }));
+            TargetFilter::Typed(TypedFilter::default().properties(properties))
+        })
+        .parse(input)
+}
+
 /// CR 108.3 + CR 109.5: the graveyard owner axis of [`grant_graveyard_source`].
 /// "your graveyard" names the graveyard of the player who controls the object
 /// with the ability (`ControllerRef::You` resolves against the recipient's
@@ -1373,6 +1445,26 @@ fn parse_isnt_a_core_type(lower: &str) -> Option<CoreType> {
     }
     nom_primitives::scan_split_at_phrase(lower, |i| predicate(i))
         .and_then(|(_, clause)| predicate(clause).ok().map(|(_, ct)| ct))
+}
+
+/// CR 205.3g + CR 205.3h: Recognize an "isn't a/an <attachment subtype>"
+/// predicate — the artifact subtypes Equipment, Fortification and Vehicle and
+/// the enchantment subtype Aura — and return the canonical subtype name.
+fn parse_isnt_an_attachment_subtype(lower: &str) -> Option<&'static str> {
+    fn subtype_word(input: &str) -> OracleResult<'_, &'static str> {
+        alt((
+            value("Equipment", tag("equipment")),
+            value("Fortification", tag("fortification")),
+            value("Vehicle", tag("vehicle")),
+            value("Aura", tag("aura")),
+        ))
+        .parse(input)
+    }
+    fn predicate(input: &str) -> OracleResult<'_, &'static str> {
+        preceded(alt((tag("isn't an "), tag("isn't a "))), subtype_word).parse(input)
+    }
+    nom_primitives::scan_split_at_phrase(lower, |i| predicate(i))
+        .and_then(|(_, clause)| predicate(clause).ok().map(|(_, st)| st))
 }
 
 /// CR 305.6 + CR 305.7 + CR 205.3i: Recognize a "gain all basic land types" /
@@ -1482,6 +1574,103 @@ pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModifi
     parse_continuous_modifications_for(text, None)
 }
 
+/// One characteristic a "has the <characteristics> of <object>" clause copies.
+#[derive(Clone, Copy)]
+enum CopiedCharacteristic {
+    Power,
+    Toughness,
+    CreatureTypes,
+}
+
+/// CR 607.2a + CR 406.6: "the last [<type>] card exiled with <self>" — the most
+/// recently exiled card of the source's linked-exile pile (Duplicant).
+fn parse_last_linked_exile_card(input: &str) -> OracleResult<'_, ObjectScope> {
+    let (rest, _) = tag("the last ").parse(input)?;
+    let (rest, card_type) =
+        opt(terminated(nom_primitives::parse_core_type, tag(" "))).parse(rest)?;
+    let (rest, _) = tag("card exiled with ").parse(rest)?;
+    let (rest, _) = crate::parser::oracle_nom::condition::parse_exiled_with_source_self_ref(rest)?;
+    Ok((
+        rest,
+        ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::MostRecent { card_type },
+        },
+    ))
+}
+
+/// CR 208.1 + CR 205.3 + CR 613.4b + CR 613.1d: "has the power, toughness, and
+/// creature types of <object>" — the object's power and toughness set the base
+/// values (layer 7b) and its creature types replace the host's (layer 4).
+/// Returns the copied characteristics in printed order with the object scope.
+fn parse_has_characteristics_of(
+    input: &str,
+) -> OracleResult<'_, (Vec<CopiedCharacteristic>, ObjectScope)> {
+    let (rest, _) = alt((tag("has the "), tag("have the "))).parse(input)?;
+    let (rest, characteristics) = nom::multi::separated_list1(
+        alt((tag(", and "), tag(" and "), tag(", "))),
+        alt((
+            value(CopiedCharacteristic::Power, tag("power")),
+            value(CopiedCharacteristic::Toughness, tag("toughness")),
+            value(CopiedCharacteristic::CreatureTypes, tag("creature types")),
+        )),
+    )
+    .parse(rest)?;
+    let (rest, _) = tag(" of ").parse(rest)?;
+    let (rest, scope) = parse_last_linked_exile_card(rest)?;
+    Ok((rest, (characteristics, scope)))
+}
+
+/// CR 205.1b: a retained subtype after a characteristic-copy clause — "It's
+/// still a Shapeshifter."
+fn parse_retained_subtype(input: &str) -> OracleResult<'_, String> {
+    let (rest, _) = alt((tag(". it's still "), tag(". it is still "))).parse(input)?;
+    let (rest, _) = nom_primitives::parse_article(rest)?;
+    crate::parser::oracle_util::parse_singular_creature_subtype(rest)
+}
+
+/// Lowers a "has the <characteristics> of <object>" clause (plus an optional
+/// retained subtype) into its continuous modifications.
+fn characteristics_of_object_modifications(lower: &str) -> Option<Vec<ContinuousModification>> {
+    let (characteristics, scope, rest) =
+        nom_primitives::scan_at_word_boundaries_with_offset(lower, parse_has_characteristics_of)
+            .map(|(_, (characteristics, scope), rest)| (characteristics, scope, rest))?;
+    let mut modifications = Vec::new();
+    for characteristic in characteristics {
+        match characteristic {
+            CopiedCharacteristic::Power => {
+                modifications.push(ContinuousModification::SetPowerDynamic {
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::Power {
+                            scope,
+                            target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                        },
+                    },
+                })
+            }
+            CopiedCharacteristic::Toughness => {
+                modifications.push(ContinuousModification::SetToughnessDynamic {
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::Toughness { scope },
+                    },
+                })
+            }
+            CopiedCharacteristic::CreatureTypes => {
+                modifications.push(ContinuousModification::RemoveAllSubtypes {
+                    set: SubtypeSet::Creature,
+                });
+                modifications.push(ContinuousModification::AddSubtypesOf {
+                    set: SubtypeSet::Creature,
+                    scope,
+                });
+            }
+        }
+    }
+    if let Ok((_, subtype)) = parse_retained_subtype(rest) {
+        modifications.push(ContinuousModification::AddSubtype { subtype });
+    }
+    Some(modifications)
+}
+
 pub(super) fn parse_continuous_modifications_for(
     text: &str,
     affected: Option<&TargetFilter>,
@@ -1497,10 +1686,17 @@ pub(super) fn parse_continuous_modifications_for(
         super::oracle_effect::strip_trailing_where_x(text_tp)
     };
     let tp = nom_tag_tp(&stripped_tp, "also ").unwrap_or(stripped_tp);
-    let text_stripped = tp.original;
+    let family_unquoted = unquote_keyword_family_names(tp.original);
+    let text_stripped: &str = &family_unquoted;
     let unquoted_text = strip_quoted_segments(text_stripped);
     let unquoted_lower = unquoted_text.to_lowercase();
     let unquoted_tp = TextPair::new(&unquoted_text, &unquoted_lower);
+
+    // CR 208.1 + CR 205.3: "has the power, toughness, and creature types of
+    // <object>" names every characteristic the clause changes.
+    if let Some(modifications) = characteristics_of_object_modifications(&unquoted_lower) {
+        return modifications;
+    }
 
     // CR 613.1f + CR 113.3: "all [activated|triggered|activated and triggered]
     // abilities of [the exiled card | all cards exiled with it | the last chosen
@@ -1586,8 +1782,8 @@ pub(super) fn parse_continuous_modifications_for(
     // yields the same Abilities member (CR 613.1f).
     for member in scan_loss_enumeration(unquoted_tp.lower) {
         match member {
-            LossMember::Abilities => {
-                modifications.push(ContinuousModification::RemoveAllAbilities);
+            LossMember::Abilities { except } => {
+                modifications.push(ContinuousModification::RemoveAllAbilities { except });
             }
             LossMember::CreatureTypes => {
                 modifications.push(ContinuousModification::RemoveAllSubtypes {
@@ -1633,6 +1829,14 @@ pub(super) fn parse_continuous_modifications_for(
     // so the same removal works as a one-shot continuous effect on a token.
     if let Some(core_type) = parse_isnt_a_core_type(unquoted_tp.lower) {
         modifications.push(ContinuousModification::RemoveType { core_type });
+    }
+    // CR 205.3g + CR 205.3h + CR 613.1d: subtype removal — "isn't an
+    // Equipment" (Dancing Sword: "If you do, it isn't an Equipment"), the
+    // subtype twin of the core-type removal above.
+    if let Some(subtype) = parse_isnt_an_attachment_subtype(unquoted_tp.lower) {
+        modifications.push(ContinuousModification::RemoveSubtype {
+            subtype: subtype.to_string(),
+        });
     }
 
     // CR 510.1c: Aura/Equipment-style compound statics can attach the
@@ -1850,12 +2054,25 @@ pub(super) fn parse_continuous_modifications_for(
             }
         }
     } else if let Some(keyword_text) = extract_keyword_clause(&unquoted_text) {
+        let mut granted = Vec::new();
         for part in split_keyword_list(keyword_text.trim().trim_end_matches('.')) {
             push_grant_clause_modifications(
-                &mut modifications,
+                &mut granted,
                 part.as_ref(),
                 where_x_expression.as_deref(),
             );
+        }
+        // CR 702.6a: the additive-type branch above already reads a trailing
+        // "and have equip {N}" conjunct ("are Equipment in addition to their
+        // other types and have … equip {2}"); the same clause read again here
+        // must not grant a second, identical equip ability.
+        for modification in granted {
+            if matches!(modification, ContinuousModification::GrantAbility { .. })
+                && modifications.contains(&modification)
+            {
+                continue;
+            }
+            modifications.push(modification);
         }
     }
 
@@ -1899,9 +2116,25 @@ pub(super) fn parse_continuous_modifications_for(
         // "loses all creature types" maps to no keyword: its layer-4 removal
         // comes from `scan_loss_enumeration` (CR 205.1a + CR 613.1d).
         for part in split_keyword_list(keyword_text.trim().trim_end_matches('.')) {
-            if let Some(kw) = map_keyword(part.trim().trim_end_matches('.')) {
-                modifications.push(ContinuousModification::RemoveKeyword { keyword: kw });
+            let part = part.as_ref().trim().trim_end_matches('.');
+            let part_lower = part.to_lowercase();
+            // CR 702.14a: "loses all landwalk abilities" (Hammerheim) — every
+            // landwalk variant. `RemoveKeyword` removes by keyword
+            // discriminant (`keyword_matches_removal`), so one `Landwalk` entry
+            // strips Islandwalk, Swampwalk, nonbasic landwalk and the rest.
+            // CR 702.22: "loses all "bands with other" abilities" (Shelkin
+            // Brownie, Tolaria) likewise strips every bands-with-other quality.
+            if let Ok((_, keyword)) =
+                all_consuming(parse_keyword_family_removal).parse(part_lower.as_str())
+            {
+                modifications.push(ContinuousModification::RemoveKeyword { keyword });
+                continue;
             }
+            if let Some(kw) = map_keyword(part) {
+                modifications.push(ContinuousModification::RemoveKeyword { keyword: kw });
+                continue;
+            }
+            push_restriction_conjunct_modes(&mut modifications, part_lower.as_str());
         }
     }
 
@@ -2041,6 +2274,22 @@ fn rebind_source_scope_to_recipient(
     }
 }
 
+/// CR 702.21a + CR 702.21b: "ward {X}, where X is <quantity>" (Minthara,
+/// Merciless Soul) — the X rides as a quantity read when the ward ability
+/// resolves, not locked in as it triggers.
+#[inline(never)]
+fn dynamic_ward_grant(part_lower: &str, where_expr: &str) -> Option<ContinuousModification> {
+    (tag::<_, _, OracleError<'_>>("ward {x}"), eof)
+        .parse(part_lower)
+        .ok()?;
+    let (_, qty) = super::oracle_nom::quantity::parse_quantity_ref_complete(where_expr).ok()?;
+    Some(ContinuousModification::AddKeyword {
+        keyword: Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic {
+            quantity: Box::new(QuantityExpr::Ref { qty }),
+        }),
+    })
+}
+
 pub(crate) fn push_grant_clause_modifications(
     modifications: &mut Vec<ContinuousModification>,
     part: &str,
@@ -2080,6 +2329,13 @@ pub(crate) fn push_grant_clause_modifications(
         .or_else(|| nom_tag_lower(part_trimmed, &part_lower, "they "))
         .unwrap_or(part_trimmed);
     let part_lower = part_trimmed.to_lowercase();
+
+    if let Some(modification) =
+        where_x_expression.and_then(|expr| dynamic_ward_grant(&part_lower, expr))
+    {
+        modifications.push(modification);
+        return;
+    }
 
     // CR 702: Check for dynamic "keyword X" with "where X is [qty]"
     if let Some(where_expr) = where_x_expression {
@@ -2168,13 +2424,26 @@ pub(crate) fn push_grant_clause_modifications(
         return;
     }
 
-    if let Some(modes) = parse_restriction_modes(part_lower.as_str()) {
-        for mode in modes {
-            if static_mode_needs_grant_propagation(&mode) {
-                modifications.push(ContinuousModification::AddStaticMode { mode });
-            }
+    push_restriction_conjunct_modes(modifications, part_lower.as_str());
+}
+
+/// CR 508.1d + CR 509.1a + CR 611.2a: a "can't …" member of a grant or loss
+/// conjunction ("gains flying and can't block", "loses all abilities and can't
+/// attack or block" — Immovable Rod) grants its restriction modes to the same
+/// recipient. Returns whether the member was a restriction.
+fn push_restriction_conjunct_modes(
+    modifications: &mut Vec<ContinuousModification>,
+    part_lower: &str,
+) -> bool {
+    let Some(modes) = parse_restriction_modes(part_lower) else {
+        return false;
+    };
+    for mode in modes {
+        if static_mode_needs_grant_propagation(&mode) {
+            modifications.push(ContinuousModification::AddStaticMode { mode });
         }
     }
+    true
 }
 
 /// Extract quoted ability text from Oracle text and parse each into a typed AbilityDefinition.
@@ -2185,22 +2454,104 @@ pub(crate) fn push_grant_clause_modifications(
 /// Parse quoted abilities and return the appropriate ContinuousModification.
 /// CR 604.1: Trigger-prefix quoted text (when/whenever/at the beginning) becomes
 /// GrantTrigger to preserve trigger metadata; all others become GrantAbility.
+/// CR 702.14a + CR 702.22: "all <keyword family> abilities" — every keyword
+/// sharing one discriminant. `RemoveKeyword` removes by discriminant
+/// (`keyword_matches_removal`), so the payload is a placeholder.
+fn parse_keyword_family_removal(input: &str) -> OracleResult<'_, Keyword> {
+    nom::sequence::delimited(
+        tag("all "),
+        alt((
+            value(Keyword::Landwalk(String::new()), tag("landwalk")),
+            value(
+                Keyword::BandsWithOther(String::new()),
+                tag("bands with other"),
+            ),
+        )),
+        tag(" abilities"),
+    )
+    .parse(input)
+}
+
+/// CR 702.22: Oracle quotes the keyword name "bands with other" when an effect
+/// names every instance of it ("loses all "bands with other" abilities"). Those
+/// quotes delimit a keyword's name, not a granted ability, so they are dropped
+/// before quoted abilities are stripped and classified.
+fn unquote_keyword_family_names(text: &str) -> std::borrow::Cow<'_, str> {
+    fn quoted_family(input: &str) -> OracleResult<'_, &str> {
+        preceded(
+            tag_no_case("all \""),
+            terminated(tag_no_case("bands with other"), tag("\" abilities")),
+        )
+        .parse(input)
+    }
+    let Some((before, at)) = nom_primitives::scan_split_at_phrase(text, quoted_family) else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let Ok((after, family)) = quoted_family(at) else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    std::borrow::Cow::Owned(format!(
+        "{before}all {family} abilities{}",
+        unquote_keyword_family_names(after)
+    ))
+}
+
 pub fn parse_quoted_ability_modifications(text: &str) -> Vec<ContinuousModification> {
     let mut modifications = Vec::new();
     let mut start = None;
+    let mut tail = None;
 
     for (idx, ch) in text.char_indices() {
         if ch == '"' {
             if let Some(open) = start.take() {
                 let ability_text = text[open + 1..idx].trim();
                 modifications.extend(classify_quoted_inner(ability_text));
+                tail = Some(&text[idx + 1..]);
             } else {
                 start = Some(idx);
             }
         }
     }
 
+    if tail.is_some_and(names_granting_effect_controller_as_sole_activator) {
+        bind_granted_activations_to_granting_effect_controller(&mut modifications);
+    }
     modifications
+}
+
+/// CR 109.5 + CR 602.2: "Only you may activate this ability." written after the
+/// closing quote of a granted ability (Martyrdom). The sentence is the granting
+/// effect's text, so its "you" is that effect's controller — not the controller
+/// of the object that comes to have the ability, which is who CR 602.2 lets
+/// activate it by default.
+fn names_granting_effect_controller_as_sole_activator(tail: &str) -> bool {
+    let lower = tail.to_lowercase();
+    let parsed: OracleResult<'_, ()> = (
+        opt(tag(".")),
+        nom::character::complete::multispace0,
+        tag("only you may activate this ability"),
+        opt(tag(".")),
+        nom::character::complete::multispace0,
+        eof,
+    )
+        .map(|_| ())
+        .parse(lower.as_str());
+    parsed.is_ok()
+}
+
+/// CR 602.2: restrict every granted activated ability in `modifications` to the
+/// granting effect's controller, bound when the grant is installed.
+fn bind_granted_activations_to_granting_effect_controller(
+    modifications: &mut [ContinuousModification],
+) {
+    for modification in modifications {
+        if let ContinuousModification::GrantAbility { definition } = modification {
+            if definition.kind == AbilityKind::Activated {
+                definition.activator_filter =
+                    Some(PlayerFilter::GrantingEffectController { player: None });
+            }
+        }
+    }
 }
 
 /// Strip the *enclosing* sentence's comma that Oracle's punctuation convention
@@ -2341,11 +2692,129 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
         }];
     }
 
+    // CR 614.1a + CR 700.4: "If ~ would die, exile it instead." granted to
+    // another object (Can't Stay Away: the returned creature gains it). The
+    // self-replacement grammar already reads the line; grant it so the `~`
+    // binds to the object that gains it.
+    let die_exile = (
+        tag::<_, _, OracleError<'_>>("if ~ would die, exile it instead"),
+        opt(tag(".")),
+    );
+    if all_consuming(die_exile).parse(lower.trim()).is_ok() {
+        if let Some(replacement) =
+            crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
+                .filter(|def| def.valid_card == Some(TargetFilter::SelfRef))
+        {
+            return vec![ContinuousModification::GrantReplacement {
+                replacement: Box::new(replacement),
+            }];
+        }
+    }
+
+    // CR 614.1a + CR 401.4: "If ~ would be put into a graveyard, [you may] put
+    // it on top of its owner's library instead." granted to other objects
+    // (Pulmonic Sliver). The graveyard-redirect grammar reads the line; only a
+    // self-replacement is granted, so the `~` binds to the gaining object.
+    if tag::<_, _, OracleError<'_>>("if ~ would be put into a graveyard")
+        .parse(lower.trim())
+        .is_ok()
+    {
+        if let Some(replacement) =
+            crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
+                .filter(|def| def.valid_card == Some(TargetFilter::SelfRef))
+        {
+            return vec![ContinuousModification::GrantReplacement {
+                replacement: Box::new(replacement),
+            }];
+        }
+    }
+
+    // CR 614.1a + CR 502.3: "If ~ would untap during your untap step, [effect]
+    // instead." granted to another object (Bewitching Leechcraft). The untap-step
+    // replacement grammar reads the line; only a self-replacement is granted, so
+    // the `~` binds to the object that gains it.
+    if tag::<_, _, OracleError<'_>>("if ~ would untap during ")
+        .parse(lower.trim())
+        .is_ok()
+    {
+        if let Some(replacement) =
+            crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
+                .filter(|def| def.valid_card == Some(TargetFilter::SelfRef))
+        {
+            return vec![ContinuousModification::GrantReplacement {
+                replacement: Box::new(replacement),
+            }];
+        }
+    }
+
+    // CR 615.1a + CR 615.5: a self-scoped damage prevention shield granted to
+    // another object (Sokrates, Athenian Teacher: target creature gains "If
+    // this creature would deal combat damage to a player, prevent that damage.
+    // …"). The prevention grammar reads the line; only a shield whose `~` names
+    // the damage source or recipient is granted, so it binds to the gainer.
+    if let Some(replacement) = granted_self_damage_prevention(&ability_text, &lower) {
+        return vec![ContinuousModification::GrantReplacement {
+            replacement: Box::new(replacement),
+        }];
+    }
+
+    // CR 614.1a + CR 303.4m: "If enchanted player would …" granted to a
+    // permanent (Selenia's Curse token: "The token has enchant player and \"If
+    // enchanted player would lose life, …\""). The replacement grammar reads the
+    // line; only a replacement scoped to the host's enchanted player is granted.
+    if let Some(replacement) = granted_enchanted_player_replacement(&ability_text, &lower) {
+        return vec![ContinuousModification::GrantReplacement {
+            replacement: Box::new(replacement),
+        }];
+    }
+
     // Fallback: no static/trigger/keyword/replacement shape matched above —
     // parse the remaining text as an ability body and wrap it in GrantAbility.
     vec![ContinuousModification::GrantAbility {
         definition: Box::new(parse_quoted_ability(&ability_text)),
     }]
+}
+
+/// CR 615.1a + CR 615.5: a quoted "If ~ would deal / be dealt damage …,
+/// prevent that damage" shield, read by the replacement grammar and kept only
+/// when the shield's damage source or recipient is the object that gains it.
+#[inline(never)]
+fn granted_self_damage_prevention(
+    ability_text: &str,
+    lower: &str,
+) -> Option<crate::types::ability::ReplacementDefinition> {
+    alt((
+        tag::<_, _, OracleError<'_>>("if ~ would deal "),
+        tag("if ~ would be dealt "),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    crate::parser::oracle_replacement::parse_replacement_line(ability_text, "~").filter(|def| {
+        matches!(
+            def.event,
+            crate::types::replacements::ReplacementEvent::DamageDone
+        ) && matches!(
+            def.shield_kind,
+            crate::types::ability::ShieldKind::Prevention { .. }
+        ) && (def.damage_source_filter == Some(TargetFilter::SelfRef)
+            || def.valid_card == Some(TargetFilter::SelfRef))
+    })
+}
+
+/// CR 614.1a + CR 303.4m: a quoted "If enchanted player would …" replacement,
+/// read by the replacement grammar and kept only when it is scoped to the
+/// host's enchanted player.
+#[inline(never)]
+fn granted_enchanted_player_replacement(
+    ability_text: &str,
+    lower: &str,
+) -> Option<crate::types::ability::ReplacementDefinition> {
+    tag::<_, _, OracleError<'_>>("if enchanted player would ")
+        .parse(lower.trim())
+        .ok()?;
+    crate::parser::oracle_replacement::parse_replacement_line(ability_text, "~").filter(|def| {
+        def.valid_player == Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer)
+    })
 }
 
 /// CR 702: Split a keyword list like "flying and first strike" into individual keywords.
@@ -2355,6 +2824,23 @@ pub(crate) fn split_keyword_list(text: &str) -> Vec<Cow<'_, str>> {
     // like "has first strike, trample, haste, and \"Whenever...\""— the connector
     // `, and` is dropped but the comma after the last bare keyword remains.
     let text = text.trim().trim_end_matches(['.', ',']).trim();
+    // A list whose FIRST member was a quoted ability keeps that member's
+    // trailing connector once `strip_quoted_segments` blanks the quote:
+    // 'have "Equipped creature gets +2/+0" and equip {2}' leaves "and equip {2}"
+    // (Armed with Proof, Arterial Alchemy, Dan Lewis). The connector joins the
+    // removed member, not a keyword, so drop it before splitting.
+    let text = opt(terminated(
+        alt((
+            tag::<_, _, OracleError<'_>>(", and"),
+            tag(", or"),
+            tag(","),
+            tag("and"),
+            tag("or"),
+        )),
+        space1,
+    ))
+    .parse(text)
+    .map_or(text, |(rest, _)| rest);
     // Split on ", and/or ", ", and ", " and ", or ", " — longest-match-first
     // ordering prevents ", and " from consuming the prefix of ", and/or ".
     let mut parts: Vec<&str> = Vec::new();

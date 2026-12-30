@@ -72,6 +72,7 @@ pub fn resolve(
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
         let copy_ability =
             ResolvedAbility::new(copy_effect, vec![], ability.source_id, ability.controller);

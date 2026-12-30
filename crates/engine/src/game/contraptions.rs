@@ -174,6 +174,8 @@ pub fn perform_contraption_upkeep_turn_based_action(
         min: 0,
         max: None,
         trigger_event: None,
+        constraint: None,
+        eligibility: None,
     };
     let _ = events;
     Some(state.waiting_for.clone())
@@ -614,6 +616,7 @@ fn apply_assemble_replacements(state: &GameState, source_id: ObjectId, count: u3
                     Some(QuantityModification::Half) => adjusted / 2,
                     Some(QuantityModification::Plus { value }) => adjusted.saturating_add(value),
                     Some(QuantityModification::Minus { value }) => adjusted.saturating_sub(value),
+                    Some(QuantityModification::SetTo { value }) => value,
                     Some(QuantityModification::Prevent) => 0,
                     None => adjusted,
                 };

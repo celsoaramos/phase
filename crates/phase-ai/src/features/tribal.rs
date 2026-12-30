@@ -581,6 +581,7 @@ mod tests {
                 )))),
                 dynamic_count: None,
                 reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             }));
 
         let plain_elf = creature_face("Plain Elf", vec!["Elf"]);

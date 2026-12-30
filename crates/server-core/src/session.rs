@@ -3220,6 +3220,7 @@ mod tests {
                     deck_copy_limit: None,
                     deck_size_override: None,
                     pregame_color_choice: None,
+                    color_identity_exemption: None,
                     metadata: Default::default(),
                     rarities: Default::default(),
                     attraction_lights: vec![],
@@ -8141,6 +8142,7 @@ mod tests {
         engine::game::library::resolve_and_apply_library_shuffle(
             &mut restored.state,
             PlayerId(0),
+            None,
             &mut Vec::new(),
         )
         .expect("a restored session must be able to shuffle");
@@ -8164,6 +8166,7 @@ mod tests {
         engine::game::library::resolve_and_apply_library_shuffle(
             &mut restored.state,
             PlayerId(0),
+            None,
             &mut Vec::new(),
         )
         .expect("unreachable: the capture panics first");
@@ -8218,6 +8221,8 @@ mod tests {
             available: vec![(CounterType::Plus1Plus1, 3)],
             max_total: None,
             pending_effect: Box::new(pending),
+            among: None,
+            min_total: 0,
         };
         mgr.try_session(&code).unwrap().state = state;
 
@@ -8930,6 +8935,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         // Non-canonical permutation [c, a, b] — not an enumerated candidate.
@@ -9498,6 +9504,7 @@ mod tests {
             session.state.phase = Phase::DeclareAttackers;
             session.state.waiting_for = WaitingFor::DeclareAttackers {
                 player: PlayerId(0),
+                declaring_for: None,
                 valid_attacker_ids: vec![first, second],
                 valid_attack_targets: vec![
                     AttackTarget::Player(PlayerId(1)),

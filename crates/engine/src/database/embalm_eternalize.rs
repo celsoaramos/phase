@@ -160,6 +160,7 @@ fn token_copy_ability(
         count: 1,
         zone: Some(Zone::Graveyard),
         filter: Some(TargetFilter::SelfRef),
+        constraint: None,
     };
     // Flatten an already-Composite keyword cost so the self-exile joins the
     // existing sub-costs instead of nesting (mirrors `synthesize_cycling`).
@@ -189,6 +190,7 @@ fn token_copy_ability(
         count: QuantityExpr::Fixed { value: 1 },
         extra_keywords: vec![],
         additional_modifications: overrides,
+        attach_to: None,
     };
 
     let mut def = AbilityDefinition::new(AbilityKind::Activated, effect)

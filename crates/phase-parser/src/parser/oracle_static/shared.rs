@@ -7,13 +7,13 @@ use super::prelude::*;
 use super::support::*;
 use crate::parser::oracle_target::{filter_prop_names_non_battlefield_zone, is_object_host_filter};
 use crate::types::ability::AttachmentReferent;
-use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{BlockPairDirection, PlayerScope};
 use crate::types::text_grammar::starts_with_type_phrase_lead;
 use nom::bytes::complete::is_not;
 use nom::character::complete::anychar;
 use nom::combinator::{map_opt, not, peek, success, value};
 use nom::multi::many1;
+use nom::sequence::{delimited, pair};
 
 use crate::parser::oracle_nom::error::oracle_err;
 use crate::types::card_type::PLANESWALKER_SUBTYPES;
@@ -134,6 +134,11 @@ pub(crate) fn parse_ignore_hexproof_static(
         ) => return None,
     };
 
+    // CR 702.11c + CR 609.4: a leading player subject ("your opponents and
+    // permanents your opponents control with hexproof" — Kaya, Bane of the
+    // Dead) extends the bypass to those players' own hexproof.
+    let (subject, player_filter) = parse_ignore_hexproof_player_head(subject.trim());
+
     // Map the subject phrase to a typed filter; require it to fully consume so a
     // partial parse never silently scopes the bypass wider than written.
     let (filter, filter_remainder) = parse_type_phrase_folding(subject.trim());
@@ -141,10 +146,17 @@ pub(crate) fn parse_ignore_hexproof_static(
         return None;
     }
 
+    let player_def = player_filter.map(|player_filter| {
+        StaticDefinition::new(StaticMode::IgnoreHexproof)
+            .affected(player_filter)
+            .bypass_beneficiary(beneficiary.clone())
+            .description(text.to_string())
+    });
     let mut defs = vec![StaticDefinition::new(StaticMode::IgnoreHexproof)
         .affected(filter.clone())
         .bypass_beneficiary(beneficiary)
         .description(text.to_string())];
+    defs.extend(player_def);
 
     // Optional sentence 2: ward suppression for the same subject.
     let after_bypass = rest.trim_start_matches('.').trim_start();
@@ -172,6 +184,17 @@ pub(crate) fn parse_ignore_hexproof_static(
     }
 
     Some(defs)
+}
+
+/// CR 702.11c + CR 102.1: the "your opponents and " player head of a
+/// hexproof-bypass subject. Returns the remaining object subject and, when the
+/// head is present, the player filter the bypass also reaches (CR 109.5:
+/// "your opponents" are the static controller's opponents).
+fn parse_ignore_hexproof_player_head(subject: &str) -> (&str, Option<TargetFilter>) {
+    match terminated(tag::<_, _, OracleError<'_>>("your opponents"), tag(" and ")).parse(subject) {
+        Ok((rest, _)) => (rest, Some(TargetFilter::Opponent)),
+        Err(_) => (subject, None),
+    }
 }
 
 /// CR 109.5 vs CR 102.1 + structural distributive: the pronoun-binding axis
@@ -249,6 +272,56 @@ pub(crate) fn parse_alone_combat_restriction(
         opt(tag(".")),
     )
     .parse(input)
+}
+
+/// CR 508.1c + CR 509.1b: "can't attack unless <companions> also attack" /
+/// "can't block unless <companions> also block" — the creature may attack
+/// (block) only alongside at least N OTHER attacking (blocking) creatures of a
+/// kind: "a creature with greater power" (Okk), "at least two other creatures"
+/// (Orcish Conscripts), "a black or green creature" (Scarred Puma). Returns the
+/// combat action, N, and the companion filter (read with the restricted creature
+/// as its source). The verb after the companions must name the same action.
+/// Only the self-referential subject is read ("~ can't attack unless …").
+pub(crate) fn parse_companion_combat_restriction(
+    lower: &str,
+) -> Option<(CombatAloneAction, u32, TargetFilter)> {
+    // The restriction is the creature's own: the subject is the self-reference.
+    let head: OracleResult<'_, CombatAloneAction> = delimited(
+        alt((tag("~ "), tag("this creature "))),
+        alt((
+            value(CombatAloneAction::Attack, tag("can't attack")),
+            value(CombatAloneAction::Block, tag("can't block")),
+        )),
+        tag(" unless "),
+    )
+    .parse(lower);
+    let (rest, action) = head.ok()?;
+    let count: OracleResult<'_, u32> = terminated(
+        alt((
+            preceded(tag("at least "), nom_primitives::parse_number),
+            nom_primitives::parse_number,
+        )),
+        pair(tag(" "), opt(tag("other "))),
+    )
+    .parse(rest);
+    let (rest, min_others) = count.ok()?;
+    let (filter, rest) = parse_type_phrase_folding(rest);
+    if matches!(&filter, TargetFilter::Typed(typed) if typed.type_filters.is_empty()) {
+        return None;
+    }
+    let verb = match action {
+        CombatAloneAction::Attack => " attack",
+        CombatAloneAction::Block => " block",
+    };
+    let (rest, _) = (
+        opt(tag::<_, _, OracleError<'_>>(" also")),
+        tag(verb),
+        opt(tag("s")),
+        opt(tag(".")),
+    )
+        .parse(rest)
+        .ok()?;
+    (rest.trim().is_empty() && min_others > 0).then_some((action, min_others, filter))
 }
 
 /// Try matching a nom `tag()` against the lowercase text, returning the remaining original-case
@@ -640,15 +713,18 @@ pub(crate) fn try_parse_inverted_attached_combat_grant(
 
         // CR 509.1c: the FILTERED "must be blocked by <quality> if able" conjunct
         // (Ace's Baseball Bat: "must be blocked by a Dalek if able") lowers to the
-        // typed `MustBeBlocked { by: Some(filter) }` requirement, gated on the same
+        // typed `MustBeBlocked { by: Some(filter), min_blockers: 1 }` requirement, gated on the same
         // combat condition as the grant (so it inherits the "as long as ~ is
         // attacking" gate). Modeled, not an `Unimplemented` residual.
         if let Some(filter) = parse_must_be_blocked_by_filter(&residual_lower) {
             defs.push(
-                StaticDefinition::new(StaticMode::MustBeBlocked { by: Some(filter) })
-                    .affected(affected.clone())
-                    .condition(gate.clone())
-                    .description(residual_text.clone()),
+                StaticDefinition::new(StaticMode::MustBeBlocked {
+                    by: Some(filter),
+                    min_blockers: 1,
+                })
+                .affected(affected.clone())
+                .condition(gate.clone())
+                .description(residual_text.clone()),
             );
             continue;
         }
@@ -732,9 +808,12 @@ fn parse_grant_conjunct_verb(input: &str) -> OracleResult<'_, ()> {
 /// through to the generic inverted rewrite, which left `affected = SelfRef`
 /// (the Aura/Equipment itself), so the grant never reached the host (#2818).
 pub(crate) fn parse_attached_subject_qualifier(condition_lower: &str) -> Option<TargetFilter> {
-    let (rest, filter) =
-        crate::parser::oracle_nom::condition::parse_attached_subject_is_filter(condition_lower)
-            .ok()?;
+    let (rest, filter) = alt((
+        crate::parser::oracle_nom::condition::parse_attached_subject_is_filter,
+        crate::parser::oracle_nom::condition::parse_attached_subject_has_other_attachment_filter,
+    ))
+    .parse(condition_lower)
+    .ok()?;
     if !rest.trim().is_empty() {
         return None;
     }
@@ -1057,8 +1136,9 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -1069,6 +1149,7 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -1080,7 +1161,7 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::GrantReplacement { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // Scalar designation payload: no quantity to extract.
@@ -1118,9 +1199,11 @@ fn bind_anaphoric_counters(expr: &mut QuantityExpr, bound: ObjectScope) {
             bind_anaphoric_counters(left, bound);
             bind_anaphoric_counters(right, bound);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter_mut()
-            .for_each(|e| bind_anaphoric_counters(e, bound)),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter_mut()
+                .for_each(|e| bind_anaphoric_counters(e, bound))
+        }
     }
 }
 
@@ -1279,6 +1362,7 @@ impl<'a> ZoneConditionNode<'a> {
             | StaticCondition::FirstCombatPhaseOfTurn
             | StaticCondition::DuringOpponentsTurn
             | StaticCondition::DuringYourEndStep
+            | StaticCondition::DuringOpponentsEndStep
             | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
             | StaticCondition::SourceEnteredThisTurn
             | StaticCondition::SourceHasDealtDamage { .. }
@@ -1380,6 +1464,8 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
     match prop {
         FilterProp::InZone { zone: required } => decided(*required == zone),
         FilterProp::InAnyZone { zones } => decided(zones.contains(&zone)),
+        // CR 607.2a: a card in the source's linked exile pile is in exile.
+        FilterProp::ExiledWithSource => decided(zone == Zone::Exile),
         FilterProp::Not { prop } => prop_zone_truth(prop, zone).negate(),
         FilterProp::AnyOf { props } => props.iter().fold(SourceZoneTruth::False, |acc, p| {
             acc.or(prop_zone_truth(p, zone))
@@ -1417,8 +1503,10 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { .. }
@@ -1428,17 +1516,23 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -1448,6 +1542,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::NotSupertype { .. }
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Prepared
         | FilterProp::ToughnessGTPower
@@ -1459,26 +1554,42 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
+        | FilterProp::ActivatedThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
+        | FilterProp::CardsAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -1747,7 +1858,7 @@ fn rule_static_predicate_to_activation_compound_mode(
         | RuleStaticPredicate::CantBeSacrificed
         | RuleStaticPredicate::MustAttack
         | RuleStaticPredicate::MustBlock
-        | RuleStaticPredicate::MustBeBlocked
+        | RuleStaticPredicate::MustBeBlocked { .. }
         | RuleStaticPredicate::Goaded
         | RuleStaticPredicate::BlockOnlyCreaturesWithFlying
         | RuleStaticPredicate::Shroud
@@ -1992,9 +2103,7 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
         if let Some(scope) = &attached_scope {
             if segment_subject_is_pronoun_it(segment) {
                 for def in &mut segment_defs {
-                    if def.affected.as_ref() == Some(&TargetFilter::SelfRef) {
-                        def.affected = Some(scope.clone());
-                    }
+                    rebind_self_ref_to_attached_scope(def, scope);
                 }
             }
         } else {
@@ -2024,6 +2133,12 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
             if fold_grant_mana_concession_rider(segment, &mut defs) {
                 continue;
             }
+            // CR 601.2f + CR 118.7a: "This effect can't reduce the amount of
+            // mana this spell costs by more than {N}" caps the reduction the
+            // preceding sentence printed (Valiant Changeling).
+            if fold_cost_reduction_cap_rider(segment, &mut defs) {
+                continue;
+            }
             // A non-static sentence (or one the static pipeline can't classify)
             // means this isn't a pure sibling-static line — defer the whole
             // line to the single-sentence fallback rather than emitting a
@@ -2035,9 +2150,27 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
     Some(defs)
 }
 
-/// CR 608.2c: True iff the sentence's subject is the bare pronoun "It" — an
-/// Aura/Equipment continuation referring to the enchanted/equipped creature,
-/// distinct from a self-name (`~`) or a typed subject.
+/// CR 608.2c: rebind a pronoun continuation's self-reference to the attached
+/// object the first sentence named — the static's affected set and, for an
+/// activation prohibition, whose abilities it names ("Enchanted permanent
+/// can't attack, block, or crew Vehicles. Its activated abilities can't be
+/// activated unless they're mana abilities." — Intercessor's Arrest).
+fn rebind_self_ref_to_attached_scope(def: &mut StaticDefinition, scope: &TargetFilter) {
+    if def.affected.as_ref() == Some(&TargetFilter::SelfRef) {
+        def.affected = Some(scope.clone());
+    }
+    if let StaticMode::CantBeActivated { source_filter, .. } = &mut def.mode {
+        if *source_filter == TargetFilter::SelfRef {
+            *source_filter = scope.clone();
+        }
+    }
+}
+
+/// CR 608.2c: True iff the sentence's subject is the bare pronoun "It", or
+/// the possessive "Its" naming one of that object's own attributes ("Its
+/// activated abilities …") — an Aura/Equipment continuation referring to the
+/// enchanted/equipped creature, distinct from a self-name (`~`) or a typed
+/// subject. "Its controller"/"its owner" name a player and are excluded.
 fn segment_subject_is_pronoun_it(segment: &str) -> bool {
     // `trim_start` normalizes leading whitespace on the pre-split sentence chunk
     // and `to_lowercase` builds the TextPair lower half — both structural, not
@@ -2046,6 +2179,15 @@ fn segment_subject_is_pronoun_it(segment: &str) -> bool {
     let trimmed = segment.trim_start();
     let lower = trimmed.to_lowercase();
     if nom_tag_tp(&TextPair::new(trimmed, &lower), "it ").is_some() {
+        return true;
+    }
+    let possessive_attribute = preceded(
+        tag::<_, _, OracleError<'_>>("its "),
+        not(alt((tag("controller"), tag("owner")))),
+    )
+    .parse(lower.as_str())
+    .is_ok();
+    if possessive_attribute {
         return true;
     }
     // CR 611.3a: a leading "As long as <condition>," clause does not change the
@@ -2081,6 +2223,51 @@ fn segment_is_back_referential_continuation(segment: &str) -> bool {
     let result: OracleResult<'_, &str> =
         alt((tag("otherwise"), tag("instead"), tag("then "))).parse(lower.as_str());
     result.is_ok()
+}
+
+/// nom combinator: "this effect can't reduce the amount of mana this spell
+/// costs by more than {N}" → `N`, the most generic mana the preceding cost
+/// reduction may remove.
+fn parse_cost_reduction_cap(input: &str) -> OracleResult<'_, u32> {
+    delimited(
+        (
+            tag("this effect "),
+            alt((tag("can't"), tag("can’t"), tag("cannot"))),
+            tag(" reduce the amount of mana "),
+            alt((tag("this spell costs"), tag("that spell costs"))),
+            tag(" by more than "),
+        ),
+        nom_primitives::parse_mana_cost,
+        (opt(tag(".")), eof),
+    )
+    .parse(input)
+    .and_then(|(rest, cost)| match cost {
+        ManaCost::Cost { shards, generic } if shards.is_empty() => Ok((rest, generic)),
+        _ => Err(nom::Err::Error(OracleError::new(
+            input,
+            nom::error::ErrorKind::Verify,
+        ))),
+    })
+}
+
+/// CR 601.2f + CR 118.7a: fold a reduction-cap rider into the cost reduction
+/// immediately before it. Returns `false` (folding nothing) unless the segment
+/// is the cap rider and the previous static is an uncapped `Reduce`.
+fn fold_cost_reduction_cap_rider(segment: &str, defs: &mut [StaticDefinition]) -> bool {
+    let lower = segment.to_lowercase();
+    let Ok((_, cap)) = parse_cost_reduction_cap(lower.trim()) else {
+        return false;
+    };
+    let Some(StaticMode::ModifyCost {
+        mode: CostModifyMode::Reduce,
+        max_reduction: slot @ None,
+        ..
+    }) = defs.last_mut().map(|def| &mut def.mode)
+    else {
+        return false;
+    };
+    *slot = Some(cap);
+    true
 }
 
 /// CR 601.2f: a self-spell cost reduction printed as two clauses is two
@@ -2351,6 +2538,9 @@ pub(crate) fn parse_tiered_enters_with_additional_counters_pattern(
 /// further label, so `strip_ability_word_with_name` yields `None` on the retry
 /// and the recursion terminates after a single hop.
 pub(crate) fn parse_static_line_multi_inner(text: &str) -> Vec<StaticDefinition> {
+    if let Some(defs) = parse_conditional_grant_list(text) {
+        return defs;
+    }
     let defs = parse_static_line_multi_dispatch(text);
     if !defs.is_empty() {
         return defs;
@@ -2361,6 +2551,83 @@ pub(crate) fn parse_static_line_multi_inner(text: &str) -> Vec<StaticDefinition>
         }
     }
     defs
+}
+
+/// One "<verb> <grant> as long as <condition>" item of a conditional grant
+/// list; `verb` is `None` when the item reuses the previous item's verb
+/// ("has trample as long as …, haste as long as …").
+struct ConditionalGrantItem<'a> {
+    verb: Option<&'a str>,
+    grant: &'a str,
+    condition: &'a str,
+}
+
+fn parse_conditional_grant_item(input: &str) -> OracleResult<'_, ConditionalGrantItem<'_>> {
+    let (input, verb) =
+        opt(alt((tag("gets "), tag("get "), tag("has "), tag("have ")))).parse(input)?;
+    let (input, grant) = take_until(" as long as ").parse(input)?;
+    let (input, _) = tag(" as long as ").parse(input)?;
+    let (input, condition) = is_not(",.").parse(input)?;
+    Ok((
+        input,
+        ConditionalGrantItem {
+            verb,
+            grant,
+            condition,
+        },
+    ))
+}
+
+/// CR 611.3a + CR 613.1: "~ gets +0/+2 as long as you control a Plains, has
+/// flying as long as you control an Island, …, and has trample as long as you
+/// control a Forest" (Tek; Tribal Golem elides the repeated verb). Each item is
+/// an independent continuous effect with its own condition, so the line is
+/// split into one "~ <verb> <grant> as long as <condition>." static per item
+/// and each is parsed by the ordinary static grammar. Needs at least two
+/// items; a single gated grant keeps the ordinary path.
+fn parse_conditional_grant_list(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    if lower.len() != text.len() {
+        return None;
+    }
+    let parsed: OracleResult<'_, Vec<ConditionalGrantItem<'_>>> = preceded(
+        tag("~ "),
+        terminated(
+            separated_list1(
+                alt((tag(", and "), tag(", "))),
+                parse_conditional_grant_item,
+            ),
+            (opt(tag(".")), space0, eof),
+        ),
+    )
+    .parse(lower.as_str());
+    let (_, items) = parsed.ok()?;
+    if items.len() < 2 {
+        return None;
+    }
+    let original = |slice: &str| {
+        let start = slice.as_ptr() as usize - lower.as_ptr() as usize;
+        &text[start..start + slice.len()]
+    };
+    let mut verb = items[0].verb?;
+    let mut defs = Vec::new();
+    for item in &items {
+        if let Some(stated) = item.verb {
+            verb = stated;
+        }
+        // A conjunct naming its own subject ("~ can't be blocked as long as …")
+        // is not an elided-verb grant of this subject.
+        if item.grant.trim_start().starts_with('~') {
+            return None;
+        }
+        let line = format!(
+            "~ {verb}{} as long as {}.",
+            original(item.grant),
+            original(item.condition)
+        );
+        defs.extend(parse_static_line_multi_dispatch(&line));
+    }
+    Some(defs)
 }
 
 /// CR 611.3a + CR 702 (#5257 Rayami, First of the Fallen): "As long as an exiled
@@ -2451,16 +2718,85 @@ fn per_keyword_conditional_grants(
     keywords
         .into_iter()
         .map(|ki| {
+            let family = unqualified_keyword_family(&ki);
             let filter = presence_filter_for(ki.clone());
-            StaticDefinition::continuous()
+            let def = StaticDefinition::continuous()
                 .affected(subject.clone())
                 .modifications(vec![ContinuousModification::AddKeyword { keyword: ki }])
                 .condition(StaticCondition::IsPresent {
                     filter: Some(filter),
                 })
-                .description(description.to_string())
+                .description(description.to_string());
+            match family {
+                Some(kind) => keyword_family_grant(&def, kind).unwrap_or(def),
+                None => def,
+            }
         })
         .collect()
+}
+
+/// CR 702.14a + CR 702.16a: an unqualified family word in a keyword list
+/// ("landwalk", "protection") names no single keyword — a landwalk needs its land
+/// type and a protection its quality — so the list's keyword parser leaves it as
+/// `Keyword::Unknown`. Returns the family it names.
+pub(crate) fn unqualified_keyword_family(keyword: &Keyword) -> Option<KeywordKind> {
+    let Keyword::Unknown(name) = keyword else {
+        return None;
+    };
+    let lower = name.to_lowercase();
+    let (_, family) = all_consuming(alt((
+        value(
+            KeywordKind::Landwalk,
+            tag::<_, _, OracleError<'_>>("landwalk"),
+        ),
+        value(KeywordKind::Protection, tag("protection")),
+    )))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(family)
+}
+
+/// CR 611.3a + CR 613.1f: the family form of one per-keyword gated grant of a
+/// "the same is true for <list>" line. `template` grants one keyword while a
+/// matching object WITH that keyword is present; for a family word the grant is
+/// every keyword of that family the matching objects have
+/// (`GrantKeywordsOfKind`), gated on one of them having any. `None` when the
+/// template has no keyword-gated presence condition to rewrite.
+pub(crate) fn keyword_family_grant(
+    template: &StaticDefinition,
+    kind: KeywordKind,
+) -> Option<StaticDefinition> {
+    fn to_kind(filter: &mut TargetFilter, kind: KeywordKind) -> bool {
+        match filter {
+            TargetFilter::Typed(typed) => {
+                let mut rewrote = false;
+                for prop in &mut typed.properties {
+                    if let FilterProp::WithKeyword { .. } = prop {
+                        *prop = FilterProp::HasKeywordKind { value: kind };
+                        rewrote = true;
+                    }
+                }
+                rewrote
+            }
+            TargetFilter::And { filters } | TargetFilter::Or { filters } => filters
+                .iter_mut()
+                .fold(false, |rewrote, filter| to_kind(filter, kind) || rewrote),
+            _ => false,
+        }
+    }
+    let mut def = template.clone();
+    let Some(StaticCondition::IsPresent {
+        filter: Some(filter),
+    }) = def.condition.as_mut()
+    else {
+        return None;
+    };
+    if !to_kind(filter, kind) {
+        return None;
+    }
+    let source = filter.clone();
+    def.modifications = vec![ContinuousModification::GrantKeywordsOfKind { kind, source }];
+    Some(def)
 }
 
 /// CR 607.2a: linked abilities identify cards exiled with this permanent.
@@ -3407,6 +3743,302 @@ fn parse_nth_spell_cost_and_flash(text: &str) -> Option<Vec<StaticDefinition>> {
     Some(vec![cost, flash])
 }
 
+/// CR 601.2b + CR 601.3b: Split "<subject> may cast <filter> without paying
+/// their mana costs and as though they had flash" into the free-cast
+/// permission (parsed by its single authority,
+/// `try_parse_cast_free_permission`) and a `CastWithFlash` over the same
+/// spells. The flash grant follows the permission's grantee: every player's
+/// spells for "any player may cast" (Aluren), the controller's for "you may
+/// cast".
+fn parse_free_cast_with_flash_rider(tp: &TextPair<'_>) -> Option<Vec<StaticDefinition>> {
+    let (rest, head) = take_until::<_, _, OracleError<'_>>(" and as though they had flash")
+        .parse(tp.lower)
+        .ok()?;
+    (
+        tag::<_, _, OracleError<'_>>(" and as though they had flash"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    let (head_tp, _) = tp.split_at(head.len());
+    let free_text = format!("{}.", head_tp.original);
+    let free =
+        super::restriction::try_parse_cast_free_permission(&free_text, &free_text.to_lowercase())?;
+    let StaticMode::CastFromHandFree { grantee, .. } = &free.mode else {
+        return None;
+    };
+    let filter = free.affected.clone()?;
+    let flash_affected = match grantee {
+        ProhibitionScope::AllPlayers => filter,
+        ProhibitionScope::Controller => {
+            super::keyword_grant::apply_spell_keyword_subject_constraints(
+                filter,
+                None,
+                None,
+                Vec::new(),
+            )
+        }
+        ProhibitionScope::Opponents | ProhibitionScope::EnchantedCreatureController => {
+            return None;
+        }
+    };
+    let flash = StaticDefinition::new(StaticMode::CastWithFlash)
+        .affected(flash_affected)
+        .description(tp.original.to_string())
+        .active_zones(vec![Zone::Battlefield]);
+    Some(vec![free.description(tp.original.to_string()), flash])
+}
+
+/// CR 401.5 + CR 601.2a + CR 611.3a: "As long as the top card of your library
+/// is <quality>, you may look at it any time and you may cast|play it" (Oura,
+/// the Imitator; Chittering Illuminator) — two statics sharing ONE top-card
+/// gate: a look-at-top permission and a top-of-library cast permission, each
+/// carrying the `TopOfLibraryMatches` condition. "It" binds to the top card the
+/// condition names, so the gate is restricted to that condition shape; any
+/// other "as long as" subject is left to the single-static path.
+fn parse_gated_top_card_look_and_cast(tp: &TextPair<'_>) -> Option<Vec<StaticDefinition>> {
+    let (rest, cond_text) = preceded(
+        tag::<_, _, OracleError<'_>>("as long as "),
+        take_until(", you may look at it any time"),
+    )
+    .parse(tp.lower)
+    .ok()?;
+    let (_, play_mode) = terminated(
+        preceded(
+            nom::sequence::pair(
+                tag::<_, _, OracleError<'_>>(", you may look at it any time"),
+                alt((tag(", and you may "), tag(" and you may "))),
+            ),
+            alt((
+                value(CardPlayMode::Cast, tag("cast it")),
+                value(CardPlayMode::Play, tag("play it")),
+            )),
+        ),
+        nom::sequence::pair(opt(tag(".")), eof),
+    )
+    .parse(rest)
+    .ok()?;
+    let condition = parse_static_condition(cond_text)?;
+    let StaticCondition::TopOfLibraryMatches { filter } = &condition else {
+        return None;
+    };
+    let description = tp.original.to_string();
+    let look = StaticDefinition::new(StaticMode::MayLookAtTopOfLibrary {
+        library: ControllerRef::You,
+    })
+    .affected(TargetFilter::Typed(
+        TypedFilter::default().controller(ControllerRef::You),
+    ))
+    .condition(condition.clone())
+    .description(description.clone());
+    let cast = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
+        library: ControllerRef::You,
+        mana_spend_permission: None,
+        play_mode,
+        frequency: CastFrequency::Unlimited,
+        alt_cost: None,
+        enters_modifications: Default::default(),
+        enters_with_counter: None,
+        when_used: None,
+    })
+    .affected(filter.clone())
+    .condition(condition)
+    .description(description);
+    Some(vec![look, cast])
+}
+
+/// CR 303.4e + CR 611.3a: "As long as <condition about the attached object>,
+/// it <effect>. Otherwise, <effect>." (Mishra's Domination: "As long as you
+/// control enchanted creature, it gets +2/+2. Otherwise, it can't block."; Dog
+/// Umbra: "As long as another player controls enchanted creature, it can't
+/// attack or block. Otherwise, this Aura has umbra armor.").
+///
+/// The condition names the attached object, so the head's "it" is that object
+/// and the head lowers through the attached-predicate authority
+/// (`parse_enchanted_equipped_predicate`) with the subject's filter as
+/// `affected`. The Otherwise sentence holds exactly when the condition does
+/// not, so every static it yields is gated on the strict complement. Its own
+/// subject decides what it affects: "it" is again the attached object, while a
+/// self-reference ("this Aura has umbra armor") is read by the ordinary static
+/// line parser and stays on the source.
+///
+/// Fails closed: the condition must type, and every head and tail static must
+/// come back ungated — a static that already carries its own condition would
+/// lose it under the shared gate.
+fn parse_inverted_attached_gate_with_otherwise(
+    tp: &TextPair<'_>,
+    description: &str,
+) -> Option<Vec<StaticDefinition>> {
+    let (head_tp, tail_tp) = tp.split_around(". otherwise, ")?;
+    let split = try_split_inverted_as_long_as(&head_tp)?;
+    let condition_lower = split.condition_text.to_lowercase();
+    let affected = nom_primitives::scan_at_word_boundaries(
+        &condition_lower,
+        nom_condition::parse_attached_subject_target_filter,
+    )?;
+    let condition = parse_static_condition(&split.condition_text)?;
+
+    let effect_lower = split.effect_text.to_lowercase();
+    let effect_tp = TextPair::new(&split.effect_text, &effect_lower);
+    let head_predicate = nom_tag_tp(&effect_tp, "it ")?;
+    let mut defs = super::grammar::parse_enchanted_equipped_predicate(
+        head_predicate.original,
+        affected.clone(),
+        description,
+    );
+    if defs.is_empty() || defs.iter().any(|def| def.condition.is_some()) {
+        return None;
+    }
+    for def in &mut defs {
+        super::static_helpers::attach_gated_condition(
+            def,
+            condition.clone(),
+            &split.condition_text,
+        );
+    }
+
+    let tail_original = tail_tp.original.trim().trim_end_matches('.');
+    let tail_lower = tail_original.to_lowercase();
+    let tail_pair = TextPair::new(tail_original, &tail_lower);
+    let mut tail_defs = match nom_tag_tp(&tail_pair, "it ") {
+        Some(predicate) => super::grammar::parse_enchanted_equipped_predicate(
+            predicate.original,
+            affected,
+            description,
+        ),
+        None => parse_static_line_multi_dispatch(tail_original),
+    };
+    if tail_defs.is_empty() || tail_defs.iter().any(|def| def.condition.is_some()) {
+        return None;
+    }
+    // CR 611.3a: the Otherwise statics apply only while the condition is false.
+    let otherwise = StaticCondition::Not {
+        condition: Box::new(condition),
+    };
+    for def in &mut tail_defs {
+        super::static_helpers::attach_gated_condition(def, otherwise.clone(), tail_original);
+        def.description = Some(description.to_string());
+    }
+    defs.extend(tail_defs);
+    Some(defs)
+}
+
+/// CR 601.2a + CR 601.2f: "You may cast ~ from your graveyard if you pay {N}
+/// more to cast it for each <type phrase>." (Risen Executioner) is two
+/// statics: the self graveyard-cast permission and a self cost increase that
+/// applies only to a cast from the graveyard (CR 601.2f adds the increase to
+/// the total cost), counted per matching object.
+#[inline(never)]
+fn parse_graveyard_cast_with_scaling_cost(tp: &TextPair<'_>) -> Option<Vec<StaticDefinition>> {
+    type E<'a> = OracleError<'a>;
+    let lower = tp.lower.trim_end();
+    let (after_head, head_lower) = take_until::<_, _, E>(" if you pay ").parse(lower).ok()?;
+    let (count_text, (_, amount, _)) = (
+        tag::<_, _, E>(" if you pay "),
+        nom_primitives::parse_mana_cost,
+        tag(" more to cast it for each "),
+    )
+        .parse(after_head)
+        .ok()?;
+    let count_text = count_text.strip_suffix('.').unwrap_or(count_text); // allow-noncombinator: punctuation cleanup on a pre-tokenized chunk, not parsing dispatch.
+    let head_original = &tp.original[..head_lower.len()];
+    let permission =
+        super::restriction::try_parse_graveyard_cast_permission(head_original, head_lower)?;
+    // CR 601.2a: only the card's own permission is scaled by its own cost.
+    if permission.affected != Some(TargetFilter::SelfRef) {
+        return None;
+    }
+    let (count_filter, remainder) = parse_type_phrase_folding(count_text);
+    if !remainder.trim().is_empty() || count_filter == TargetFilter::Typed(TypedFilter::default()) {
+        return None;
+    }
+    let raise = StaticDefinition::new(StaticMode::ModifyCost {
+        mode: CostModifyMode::Raise,
+        amount,
+        // CR 601.2a: the increase belongs to the graveyard cast this
+        // permission grants, so it reads the cast's origin zone.
+        spell_filter: Some(TargetFilter::Typed(TypedFilter::default().properties(
+            vec![FilterProp::InZone {
+                zone: Zone::Graveyard,
+            }],
+        ))),
+        dynamic_count: Some(QuantityRef::ObjectCount {
+            filter: count_filter,
+        }),
+        reach: Default::default(),
+        max_reduction: None,
+    })
+    .affected(TargetFilter::SelfRef)
+    .active_zones(crate::types::zones::self_spell_cost_mod_active_zones())
+    .description(tp.original.to_string());
+    Some(vec![permission, raise])
+}
+
+/// CR 116.2d + CR 118.1: split "<static>. Any player may pay <mana> for that
+/// player to ignore this effect until end of turn." into the static's own text
+/// and the ignore permission it carries.
+fn split_static_ignore_permission(
+    text: &str,
+) -> Option<(&str, crate::types::ability::StaticIgnorePermission)> {
+    let lower = text.to_lowercase();
+    let (permission_lower, static_lower) =
+        take_until::<_, _, OracleError<'_>>(". any player may pay ")
+            .parse(lower.as_str())
+            .ok()?;
+    let (cost_text, _) = tag::<_, _, OracleError<'_>>(". any player may pay ")
+        .parse(permission_lower)
+        .ok()?;
+    let cost_original = &text[text.len() - cost_text.len()..];
+    let (rest, cost) = nom_primitives::parse_mana_cost(cost_original).ok()?;
+    let rest_lower = rest.to_lowercase();
+    all_consuming((
+        tag::<_, _, OracleError<'_>>(" for that player to ignore this effect until end of turn"),
+        opt(nom::character::complete::char('.')),
+        nom::character::complete::multispace0,
+    ))
+    .parse(rest_lower.as_str())
+    .ok()?;
+    Some((
+        &text[..static_lower.len() + 1],
+        crate::types::ability::StaticIgnorePermission { cost },
+    ))
+}
+
+/// CR 406.3 + CR 406.6 + CR 305.1: "Each player may look at cards they exiled
+/// with ~, and they may play lands and cast spells from among those cards."
+/// (Shared Fate) is two statics in one sentence: a look permission over the face-down
+/// cards each player exiled with the source (CR 406.3: face-down exiles can be
+/// examined only when instructions allow it), and the each-player exile-play
+/// permission over the same cards. The permission half is the shared persistent
+/// exile-play parser's; the look half reuses `MayLookAtFaceDown`, scoped to the
+/// source's pool and to the scoped player's own exiles (CR 109.5: "they" is
+/// each player in turn).
+#[inline(never)]
+fn parse_each_player_look_and_play_exiled(
+    text: &str,
+    lower: &str,
+) -> Option<Vec<StaticDefinition>> {
+    let (_, grantee) = super::restriction::strip_look_at_exiled_preamble(lower)?;
+    if grantee != crate::types::statics::ExileCastGrantee::EachPlayerOwnExiles {
+        return None;
+    }
+    let permission = super::restriction::try_parse_persistent_exile_play_permission(text, lower)?;
+    let look = StaticDefinition::new(StaticMode::MayLookAtFaceDown)
+        .affected(TargetFilter::And {
+            filters: vec![
+                TargetFilter::ExiledBySource,
+                TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    FilterProp::ExiledBy {
+                        controller: ControllerRef::ScopedPlayer,
+                    },
+                ])),
+            ],
+        })
+        .description(text.to_string());
+    Some(vec![look, permission])
+}
+
 fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
@@ -3431,6 +4063,56 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         ) {
             return vec![a, b];
         }
+    }
+
+    if let Some(defs) = parse_gated_top_card_look_and_cast(&tp) {
+        return defs;
+    }
+
+    if let Some(defs) = parse_each_player_look_and_play_exiled(&stripped, &lower) {
+        return defs;
+    }
+
+    // CR 609.4b: one any-color concession with a spell scope and an
+    // activation-source scope (Nathan Drake, Treasure Hunter).
+    if let Some(defs) =
+        super::restriction::try_parse_spend_any_color_to_cast_or_activate(&stripped, &lower)
+    {
+        return defs;
+    }
+
+    // CR 601.2a + CR 601.2f: "You may cast ~ from your graveyard if you pay
+    // {N} more to cast it for each <type phrase>." (Risen Executioner).
+    if let Some(defs) = parse_graveyard_cast_with_scaling_cost(&tp) {
+        return defs;
+    }
+
+    if let Some(defs) = parse_inverted_attached_gate_with_otherwise(&tp, &stripped) {
+        return defs;
+    }
+
+    if let Some(defs) = parse_gated_uncounterable_unpreventable(&tp) {
+        return defs;
+    }
+
+    // CR 601.2b + CR 601.3b: "<subject> may cast <filter> without paying their
+    // mana costs and as though they had flash" (Aluren) — a free-cast
+    // permission and a flash timing permission over the same spells.
+    if let Some(defs) = parse_free_cast_with_flash_rider(&tp) {
+        return defs;
+    }
+
+    // CR 613.4c: "<subject> gets +A/+B. If it's a <subtype>, it gets +C/+D
+    // instead." (Relic Axe) — two complementary statics.
+    if let Some(defs) = parse_bonus_with_subtype_instead(&stripped, &lower) {
+        return defs;
+    }
+
+    // CR 613.4c + CR 611.3a: "<subject> gets +A/+B. It gets +C/+D instead as
+    // long as <condition>." (So Tiny) — the base bonus applies only while the
+    // condition is false, the instead bonus only while it is true.
+    if let Some(defs) = parse_bonus_with_condition_instead(&stripped, &lower) {
+        return defs;
     }
 
     // CR 508.1c + CR 509.1b: "<subject> can't attack you or block creatures you
@@ -3579,10 +4261,20 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         return defs;
     }
 
-    // CR 116.2d: "ignore this effect" actions from static abilities are special
-    // actions. Until the engine models that priority-time action, the static
-    // parser must fail closed instead of exporting the lock while dropping the
-    // opt-out sentence.
+    // CR 116.2d: "<static>. Any player may pay {N} for that player to ignore
+    // this effect until end of turn." (Leonin Arbiter) — the opt-out is a
+    // special action carried on the static as its ignore permission. Every
+    // other "ignore this effect" form (a non-mana cost, or a payer other than
+    // "any player": Volrath's Curse, Lost in Thought, Damping Engine) still
+    // fails closed instead of exporting the lock while dropping the opt-out.
+    if let Some((static_text, permission)) = split_static_ignore_permission(&stripped) {
+        let mut defs = parse_static_line_multi_inner(static_text);
+        if let [def] = defs.as_mut_slice() {
+            def.ignore_permission = Some(permission);
+            return defs;
+        }
+        return Vec::new();
+    }
     if nom_primitives::scan_contains(&lower, "ignore this effect until end of turn") {
         return Vec::new();
     }
@@ -4194,6 +4886,42 @@ pub(crate) fn parse_soulbond_paired_condition_nom(input: &str) -> OracleResult<'
     .parse(input)
 }
 
+/// CR 702.95b + CR 702.95e: "it's paired with a creature with soulbond"
+/// (Flowering Lumberknot). Pairing survives the partner losing soulbond
+/// (CR 702.95e lists every way a pair ends), so the gate is the presence of
+/// another creature in the source's pair that has soulbond now, not bare
+/// pairing.
+pub(crate) fn parse_paired_with_soulbond_condition(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = (
+        alt((
+            tag("~ is"),
+            tag("this creature is"),
+            tag("it is"),
+            tag("it's"),
+        )),
+        tag(" paired with a creature with soulbond"),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        StaticCondition::IsPresent {
+            filter: Some(TargetFilter::And {
+                filters: vec![
+                    TargetFilter::SourceOrPaired,
+                    TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                        FilterProp::Another,
+                        FilterProp::WithKeyword {
+                            value: Keyword::Soulbond,
+                        },
+                    ])),
+                ],
+            }),
+        },
+    ))
+}
+
 /// Parse a condition clause (the text between "As long as" and the comma).
 ///
 /// Returns a typed `StaticCondition` for known patterns, or `None` if the
@@ -4267,6 +4995,13 @@ pub(crate) fn parse_static_condition(text: &str) -> Option<StaticCondition> {
             return Some(condition);
         }
     }
+    // CR 611.3a + CR 109.4: "its controller controls another creature" — "its"
+    // is the static's recipient here (Favorable Destiny).
+    if let Ok((_, condition)) =
+        all_consuming(nom_condition::parse_recipient_controller_count_condition).parse(tp.lower)
+    {
+        return Some(condition);
+    }
 
     // CR 601.2 + CR 400.7: "<source> was cast this turn" gates on the source
     // having been cast (WasCast) AND having entered this turn
@@ -4306,6 +5041,10 @@ pub(crate) fn parse_static_condition(text: &str) -> Option<StaticCondition> {
 
     if matches_soulbond_paired_condition(tp.lower) {
         return Some(StaticCondition::SourceIsPaired);
+    }
+    if let Ok((_, condition)) = all_consuming(parse_paired_with_soulbond_condition).parse(tp.lower)
+    {
+        return Some(condition);
     }
 
     // Note: "you have at least N life more than your starting life total"
@@ -4393,7 +5132,106 @@ pub(crate) fn parse_static_condition(text: &str) -> Option<StaticCondition> {
 }
 
 pub(crate) fn parse_attached_static_condition(text: &str) -> Option<StaticCondition> {
-    parse_static_condition(text).map(rebind_source_object_quantities_to_recipient)
+    parse_recipient_pronoun_state(text)
+        .or_else(|| parse_static_condition(text).map(rebind_source_object_quantities_to_recipient))
+}
+
+/// CR 611.3a + CR 508.1k + CR 509.1g + CR 302.6: "it's [not] tapped |
+/// untapped | attacking | blocking | attacking or blocking" in the gate of a
+/// static whose subject is a typed object or population. A static applies to
+/// whatever its text indicates, so the bound "it" is each affected object —
+/// the enchanted/equipped permanent (Spectral Cloak, Tahngarth's Rage) or each
+/// member of the affected population (Arcades Sabboth) — and the state is read
+/// on that recipient, never on the static's source. Exact tail: any other
+/// predicate declines and falls to the general condition grammar.
+pub(crate) fn parse_recipient_pronoun_state(text: &str) -> Option<StaticCondition> {
+    let lower = text.trim().trim_end_matches('.').to_lowercase();
+    if lower.len() != text.trim().trim_end_matches('.').len() {
+        return None;
+    }
+    let attacking = || FilterProp::Attacking {
+        scope: Default::default(),
+        defender: None,
+    };
+    let gate = |typed: TypedFilter, prop: FilterProp| StaticCondition::RecipientMatchesFilter {
+        filter: TargetFilter::Typed(typed.properties(vec![prop])),
+    };
+    // CR 508.1a + CR 400.7: "it attacked during its controller's last turn"
+    // (Tangle Kelp) — the recipient's attack history, not the source's.
+    let attacked_last_turn = map(
+        terminated(
+            (
+                tag("it attacked during "),
+                alt((tag("your"), tag("its controller's"))),
+                tag(" last turn"),
+            ),
+            peek(alt((value((), (space0, eof)), value((), tag(" and "))))),
+        ),
+        |_| {
+            (
+                false,
+                gate(
+                    TypedFilter::creature(),
+                    FilterProp::AttackedDuringControllersLastTurn,
+                ),
+            )
+        },
+    );
+    let state_phrase = (
+        alt((
+            value(
+                true,
+                alt((tag("it's not "), tag("it is not "), tag("it isn't "))),
+            ),
+            value(false, alt((tag("it's "), tag("it is ")))),
+        )),
+        terminated(
+            alt((
+                map(tag("attacking or blocking"), |_| StaticCondition::Or {
+                    conditions: vec![
+                        gate(TypedFilter::creature(), attacking()),
+                        gate(TypedFilter::creature(), FilterProp::Blocking),
+                    ],
+                }),
+                map(tag("attacking"), |_| {
+                    gate(TypedFilter::creature(), attacking())
+                }),
+                map(tag("blocking"), |_| {
+                    gate(TypedFilter::creature(), FilterProp::Blocking)
+                }),
+                map(tag("untapped"), |_| {
+                    gate(TypedFilter::default(), FilterProp::Untapped)
+                }),
+                map(tag("tapped"), |_| {
+                    gate(TypedFilter::default(), FilterProp::Tapped)
+                }),
+            )),
+            peek(alt((value((), (space0, eof)), value((), tag(" and "))))),
+        ),
+    );
+    let parsed: OracleResult<'_, (bool, StaticCondition)> =
+        alt((attacked_last_turn, state_phrase)).parse(lower.as_str());
+    let (rest, (negated, condition)) = parsed.ok()?;
+    let state = if negated {
+        StaticCondition::Not {
+            condition: Box::new(condition),
+        }
+    } else {
+        condition
+    };
+    // CR 611.3a: "as long as it's blocking and you control a snow land" (Snow
+    // Devil) — the recipient's state AND an ordinary game-state condition.
+    let conjunct: OracleResult<'_, &str> = tag(" and ").parse(rest);
+    match conjunct {
+        Ok((other_lower, _)) => {
+            let base = text.trim().trim_end_matches('.');
+            let other = base.get(base.len().checked_sub(other_lower.len())?..)?;
+            Some(StaticCondition::And {
+                conditions: vec![state, parse_static_condition(other)?],
+            })
+        }
+        Err(_) => Some(state),
+    }
 }
 
 /// CR 611.3a + CR 702.16: Parse a multi-clause conditional protection grant —
@@ -4583,6 +5421,12 @@ pub(crate) fn rebind_source_object_quantity_expr_to_recipient(expr: QuantityExpr
                 .map(rebind_source_object_quantity_expr_to_recipient)
                 .collect(),
         },
+        QuantityExpr::Min { exprs } => QuantityExpr::Min {
+            exprs: exprs
+                .into_iter()
+                .map(rebind_source_object_quantity_expr_to_recipient)
+                .collect(),
+        },
         other => other,
     }
 }
@@ -4692,9 +5536,65 @@ pub(crate) fn parse_affected_scoped_static_condition(
     let text = text.trim().trim_end_matches('.');
     if matches!(affected, Some(TargetFilter::SelfRef)) {
         parse_static_condition(&rewrite_self_pronoun_subject(text, subject))
+    } else if matches!(affected, Some(TargetFilter::Typed(_))) {
+        // CR 611.3a: a static "applies at any given moment to whatever its text
+        // indicates", so on a typed subject the bound "it" of a state gate is
+        // each affected object — the enchanted/equipped creature ("Enchanted
+        // creature has shroud as long as it's untapped" — Spectral Cloak;
+        // CR 303.4 + CR 301.5) or each member of a population ("Each untapped
+        // creature you control gets +0/+2 as long as it's not attacking" —
+        // Arcades Sabboth). The gate is read on the recipient, never on the
+        // static's source.
+        affected
+            .and_then(|population| parse_affected_population_shares_quality(text, population))
+            .or_else(|| parse_recipient_pronoun_state(text))
+            .or_else(|| {
+                // CR 611.3a + CR 109.4: "as long as that player controls …" —
+                // the player the population was scoped by (Sheltering Prayers).
+                let lower = text.to_lowercase();
+                let parsed =
+                    all_consuming(nom_condition::parse_population_controller_count_condition)
+                        .parse(lower.as_str())
+                        .ok()
+                        .map(|(_, condition)| condition);
+                parsed
+            })
+            .or_else(|| parse_static_condition(text))
     } else {
         parse_static_condition(text)
     }
+}
+
+/// CR 105.2 + CR 611.3a: "they all share a <quality>" (Common Cause:
+/// "Nonartifact creatures get +2/+2 as long as they all share a color") —
+/// "they" is the static's whole affected population, and it holds when the
+/// largest group of those objects sharing the quality is the whole population.
+/// A colorless object shares no color, so it alone breaks the gate.
+fn parse_affected_population_shares_quality(
+    text: &str,
+    population: &TargetFilter,
+) -> Option<StaticCondition> {
+    let lower = text.to_lowercase();
+    let (quality, _) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("they all share a ").parse(input)?;
+        let (rest, quality) = crate::parser::oracle_target::parse_shared_quality(rest)?;
+        let (rest, _) = (opt(tag(".")), space0, eof).parse(rest)?;
+        Ok((rest, quality))
+    })?;
+    let population = nom_condition::inject_battlefield_presence(population.clone());
+    Some(StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCountBySharedQuality {
+                filter: population.clone(),
+                quality,
+                aggregate: crate::types::ability::AggregateFunction::Max,
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter: population },
+        },
+    })
 }
 
 /// CR 611.3a: classify a static's host line by its printed subject — the ONE
@@ -4730,23 +5630,6 @@ pub(crate) fn printed_subject(tp: &TextPair<'_>) -> PrintedSubject {
     }
 }
 
-/// Check if a static condition is `PlayerIsPoisoned { DefendingPlayer }`.
-/// Chained Throatseeker's printed "can't attack unless defending player is
-/// poisoned" is a valid attack restriction (CR 508.1c), but the engine does
-/// not yet evaluate a poison condition against each candidate defender during
-/// attack legality, so such a rider stays `Unrecognized` as an honest gap.
-fn is_defending_player_poisoned_for_attack_restriction(cond: &StaticCondition) -> bool {
-    matches!(
-        cond,
-        StaticCondition::PlayerIsPoisoned {
-            player: PlayerScope::DefendingPlayer {
-                reading: AttackRelationReading::Current
-            }
-        }
-    ) || matches!(cond, StaticCondition::Not { condition } if is_defending_player_poisoned_for_attack_restriction(condition))
-        || matches!(cond, StaticCondition::And { conditions } | StaticCondition::Or { conditions } if conditions.iter().any(is_defending_player_poisoned_for_attack_restriction))
-}
-
 /// Parse the trailing " unless [condition]" clause of a combat-restriction
 /// static. Delegates `Not`-wrapping (with the `UnlessPay` raw-passthrough
 /// exception) to the shared `parse_unless_condition` combinator so the static
@@ -4763,17 +5646,6 @@ pub(crate) fn parse_unless_static_condition(
     let original = unless_text.original.trim().trim_end_matches('.');
     let lower = original.to_lowercase();
     if let Ok((_, condition)) = nom_condition::parse_unless_condition(&lower) {
-        // CR 508.1c + CR 122.1f: "defending player is poisoned" is a valid attack
-        // restriction, but candidate-defender attack-legality evaluation does not
-        // support a poison condition yet. Keep the rider `Unrecognized` so the
-        // restriction remains an honest gap.
-        if is_defending_player_poisoned_for_attack_restriction(&condition) {
-            return Some(StaticCondition::Not {
-                condition: Box::new(StaticCondition::Unrecognized {
-                    text: format!("unless {original}"),
-                }),
-            });
-        }
         return Some(condition);
     }
     // CR 611.3a: "gets +X/+X unless <condition>" applies the grant precisely when
@@ -5169,6 +6041,30 @@ pub(crate) fn parse_dynamic_x_clause(input: &str) -> OracleResult<'_, QuantityRe
                 counter_type: None,
             },
         ));
+    }
+
+    // Fork (MagicFinder) — CR 601.2c + CR 115.1 + CR 208.1: "the power of the
+    // creature it targets" (Belt of Giant Strength) reads the object this
+    // activation targets; the activation prices the rider after its targets
+    // are committed (target-dependent self riders).
+    if let Ok(("", qty)) = alt((
+        value(
+            QuantityRef::Power {
+                scope: ObjectScope::Target,
+                target_slot: crate::types::ability::PowerTargetSlot::Derived,
+            },
+            tag_no_case::<_, _, OracleError<'_>>("the power of the creature it targets"),
+        ),
+        value(
+            QuantityRef::Toughness {
+                scope: ObjectScope::Target,
+            },
+            tag_no_case("the toughness of the creature it targets"),
+        ),
+    ))
+    .parse(input)
+    {
+        return Ok(("", qty));
     }
 
     // Delegate to the shared quantity-ref combinator which is case-sensitive on
@@ -5785,26 +6681,39 @@ pub(crate) fn parse_hand_cards_have_derived_cost_keyword(text: &str) -> Option<S
 }
 
 /// CR 607.2d / CR 607.2m (by analogy): parse "<type> controlled by players who
-/// last chose <label>" into the base type filter carrying
-/// `FilterProp::ControllerChoseLabel`. Splits on the "controlled by player[s]
-/// who last chose " head, parses the leading type phrase (must fully consume),
-/// and canonicalizes the trailing anchor label. Returns `None` for any other
-/// shape so it never shadows the generic subject parser.
+/// [last] chose <label>" into the base type filter carrying
+/// `FilterProp::ControllerChoseLabel`. "who last chose" reads the player's
+/// durable last choice (Two Streams Facility); "who chose" reads the choice made
+/// for this object's own linked choosing ability (Archangel of Strife). Parses
+/// the leading type phrase (must fully consume) and canonicalizes the trailing
+/// anchor label. Returns `None` for any other shape so it never shadows the
+/// generic subject parser.
 fn parse_controlled_by_anchor_subject_filter(subject: &TextPair<'_>) -> Option<TargetFilter> {
-    let (type_tp, label_tp) = subject
-        .split_around(" controlled by players who last chose ")
-        .or_else(|| subject.split_around(" controlled by player who last chose "))?;
+    use crate::types::ability::LabelChoiceRecord;
+    let (type_tp, chooser_tp) = subject.split_around(" controlled by ")?;
+    let (record, label_text) = nom_on_lower(chooser_tp.original, chooser_tp.lower, |i| {
+        let (i, _) = alt((
+            tag::<_, _, OracleError<'_>>("players who "),
+            tag("player who "),
+        ))
+        .parse(i)?;
+        alt((
+            value(LabelChoiceRecord::PlayerLast, tag("last chose ")),
+            value(LabelChoiceRecord::Source, tag("chose ")),
+        ))
+        .parse(i)
+    })?;
     let (type_filter, rest) = parse_type_phrase_folding(type_tp.original.trim());
     if !rest.trim().is_empty() || matches!(type_filter, TargetFilter::Any) {
         return None;
     }
-    let label = canonicalize_anchor_label(label_tp.original.trim());
+    let label = canonicalize_anchor_label(label_text.trim());
     if label.is_empty() {
         return None;
     }
     Some(merge_filter_prop(
         type_filter,
-        FilterProp::ControllerChoseLabel { label },
+        FilterProp::ControllerChoseLabel { label, record },
     ))
 }
 
@@ -5927,6 +6836,25 @@ pub(crate) fn parse_continuous_subject_filter(subject: &str) -> Option<TargetFil
     // string and matches zero real creatures.
     if let Some(rest_tp) = nom_tag_tp(&tp, "each ").or_else(|| nom_tag_tp(&tp, "all ")) {
         return parse_continuous_subject_filter(rest_tp.original.trim());
+    }
+
+    // CR 109.4 + CR 611.3a: "<objects> each player controls" distributes the
+    // population over every player — each object is in it under its own
+    // controller, so the filter carries no controller restriction. The
+    // per-player reading only matters to a "that player" condition, which the
+    // condition reader binds to each recipient's controller (Sheltering
+    // Prayers: "Basic lands each player controls have shroud as long as that
+    // player controls three or fewer lands").
+    if let Ok((_, base_lower)) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" each player controls"),
+        tag::<_, _, OracleError<'_>>(" each player controls"),
+    ))
+    .parse(tp.lower)
+    {
+        if !base_lower.trim().is_empty() {
+            let base = lower_subslice_to_original(&tp, base_lower)?.trim();
+            return parse_continuous_subject_filter(base);
+        }
     }
 
     // CR 605.1 / CR 113.1: strip a trailing "with a mana ability" / "with no
@@ -6053,6 +6981,10 @@ pub(crate) fn parse_continuous_subject_filter(subject: &str) -> Option<TargetFil
         return Some(filter);
     }
 
+    if let Some(filter) = parse_relative_clause_subject_filter(trimmed, &lower) {
+        return Some(filter);
+    }
+
     if let Some(filter) = parse_modified_creature_subject_filter(trimmed) {
         return Some(filter);
     }
@@ -6136,15 +7068,24 @@ pub(crate) fn parse_continuous_subject_filter(subject: &str) -> Option<TargetFil
 pub(crate) fn parse_owned_off_battlefield_subject_filter(subject: &str) -> Option<TargetFilter> {
     let trimmed = subject.trim().trim_end_matches('.');
     let lower = trimmed.to_lowercase();
-    let (prefix, remainder) = nom_primitives::scan_split_at_phrase(&lower, |i| {
-        tag::<_, _, OracleError<'_>>("cards you own that aren't on the battlefield").parse(i)
-    })?;
-    all_consuming(tag::<_, _, OracleError<'_>>(
-        "cards you own that aren't on the battlefield",
-    ))
-    .parse(remainder)
-    .ok()?;
-    let type_part = &trimmed[..prefix.len()];
+    // The plural ("... cards you own that aren't on the battlefield")
+    // and the distributive singular ("each ... card you own that isn't on the
+    // battlefield" — Falkenrath Gorger) name the same set of cards.
+    fn off_battlefield_suffix(i: &str) -> OracleResult<'_, &str> {
+        alt((
+            tag("cards you own that aren't on the battlefield"),
+            tag("card you own that isn't on the battlefield"),
+        ))
+        .parse(i)
+    }
+    let (prefix, remainder) = nom_primitives::scan_split_at_phrase(&lower, off_battlefield_suffix)?;
+    all_consuming(off_battlefield_suffix)
+        .parse(remainder)
+        .ok()?;
+    let type_start = tag::<_, _, OracleError<'_>>("each ")
+        .parse(prefix)
+        .map_or(0, |(rest, _)| prefix.len() - rest.len());
+    let type_part = &trimmed[type_start..prefix.len()];
     let (base_filter, rest) = parse_type_phrase_folding(type_part);
     if !rest.trim().is_empty() {
         return None;
@@ -6300,17 +7241,51 @@ pub(crate) fn parse_thats_a_subject_filter(text: &str, lower: &str) -> Option<Ta
         return None;
     }
 
-    let subtype_filter = parse_subtype_or_list(subtype_text)?;
+    // CR 205.3m: the list must be the whole clause. A leg it cannot read ("that's
+    // a Zombie or a token") would otherwise be dropped, narrowing the subject.
+    let (subtype_filter, list_rest) = parse_subtype_or_list_prefix_with_word_parser(
+        subtype_text,
+        parse_subtype_word_capitalized,
+    )?;
+    if !list_rest.trim().trim_end_matches('.').is_empty() {
+        return None;
+    }
 
     Some(TargetFilter::And {
         filters: vec![base_filter, subtype_filter],
     })
 }
 
+/// CR 205.3m + CR 111.1: a subject whose relative clause the type-phrase grammar
+/// reads whole — "Creatures you control that are Zombies and/or tokens" (On Wings
+/// of Gold), "creatures you control that are Zombies". Any leg satisfies the
+/// clause, so the type phrase lowers it to `Or` legs over the base phrase. The
+/// whole subject must be consumed, so a clause it cannot read is left to the
+/// later arms exactly as before.
+fn parse_relative_clause_subject_filter(text: &str, lower: &str) -> Option<TargetFilter> {
+    type VE<'a> = OracleError<'a>;
+    nom_primitives::scan_preceded(lower, |i| {
+        alt((
+            tag::<_, _, VE>("that are "),
+            tag::<_, _, VE>("that's "),
+            tag::<_, _, VE>("that is "),
+        ))
+        .parse(i)
+    })?;
+    let (filter, rest) = parse_type_phrase_folding(text);
+    if !rest.trim().trim_end_matches('.').is_empty() || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    Some(filter)
+}
+
 /// CR 205.3m: Parse a comma/or/and/and-or-separated list of capitalized subtypes.
 /// Handles: "Wolf or a Werewolf", "Barbarian, a Warrior, or a Berserker",
 /// "Cleric, Rogue, Warrior, and/or Wizard", "Cat, Elemental, Nightmare, Dinosaur, or Beast".
 /// Returns `TargetFilter::Or` for multiple subtypes, single `TargetFilter::Typed` for one.
+/// The whole-input form of `parse_subtype_or_list_prefix_with_word_parser`; the
+/// parser itself reads the prefix form, so only the tests pin this one.
+#[cfg(test)]
 pub(crate) fn parse_subtype_or_list(input: &str) -> Option<TargetFilter> {
     parse_subtype_or_list_with_word_parser(input, parse_subtype_word_capitalized)
 }
@@ -6339,6 +7314,7 @@ fn parse_subtype_word_any_case(input: &str) -> nom::IResult<&str, &str, OracleEr
     take_while1(|c: char| c.is_alphabetic() || c == '-').parse(input)
 }
 
+#[cfg(test)]
 fn parse_subtype_or_list_with_word_parser(
     input: &str,
     parse_subtype_word: fn(&str) -> nom::IResult<&str, &str, OracleError<'_>>,
@@ -6565,6 +7541,7 @@ pub(crate) fn attachment_creatures_you_control_filter(kind: AttachmentKind) -> T
                 kind,
                 controller: None,
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             }]),
     )
 }
@@ -6747,6 +7724,9 @@ fn admits_static_subject_controller(
         // CR 303.4b + CR 702.5a: "enchanted player controls" — the controller
         // scope is the player the source Aura is attached to.
         ControllerRef::You | ControllerRef::EnchantedPlayer => true,
+        // CR 102.4: "Knights your team controls" names permanents controlled by
+        // you or a teammate — a plural class, like "your opponents control".
+        ControllerRef::YourTeam => true,
         // "your opponents control" / "you don't control"; "an opponent
         // controls" is not admitted.
         ControllerRef::Opponent => match form {
@@ -7215,6 +8195,16 @@ pub(crate) fn parse_rule_static_subject_filter(subject: &str) -> Option<TargetFi
         ));
     }
 
+    // CR 301.6 + CR 702.67a: "fortified land" is the land this Fortification is
+    // attached to — the same source-attached host relation as "equipped
+    // creature" (`EquippedBy` reads the source's `attached_to`), on a land
+    // (Darksteel Garrison).
+    if tp.lower == "fortified land" {
+        return Some(TargetFilter::Typed(
+            TypedFilter::land().properties(vec![FilterProp::EquippedBy]),
+        ));
+    }
+
     // Both `parse_type_phrase_folding` reads in this function (here and the
     // "all "/"each " quantifier arm above) are deliberately NOT routed through
     // the union fold (issue #10364): each is gated on an EMPTY remainder, so a
@@ -7247,6 +8237,32 @@ pub(crate) fn parse_rule_static_subject_filter(subject: &str) -> Option<TargetFi
             if let TargetFilter::Typed(mut tf) = filter {
                 if tf.controller.is_none() {
                     tf.controller = Some(ControllerRef::SourceChosenPlayer);
+                    return Some(match attachment_prop {
+                        Some(prop) => merge_filter_prop(TargetFilter::Typed(tf), prop),
+                        None => TargetFilter::Typed(tf),
+                    });
+                }
+            }
+        }
+    }
+
+    // CR 105.4 + CR 607.2d: "<type> of the chosen color [qualifiers]" (Teferi's
+    // Moat: "Creatures of the chosen color without flying can't attack you").
+    // The color was chosen as the source entered, so the subject is the typed
+    // phrase with the "of the chosen color" anaphor lifted out and
+    // `FilterProp::IsChosenColor` added. The rest of the phrase must still fold
+    // completely; anything else stays an honest gap.
+    if let Some((head, tail)) = crate::parser::oracle_nom::bridge::split_once_on_lower(
+        subject,
+        &lower,
+        " of the chosen color",
+    ) {
+        let joined = format!("{}{}", head.trim_end(), tail);
+        let (filter, rest) = parse_type_phrase_folding(&joined);
+        if rest.trim().is_empty() {
+            if let TargetFilter::Typed(mut tf) = filter {
+                if !tf.type_filters.is_empty() {
+                    tf.properties.push(FilterProp::IsChosenColor);
                     return Some(match attachment_prop {
                         Some(prop) => merge_filter_prop(TargetFilter::Typed(tf), prop),
                         None => TargetFilter::Typed(tf),
@@ -7450,16 +8466,35 @@ pub(crate) fn parse_combat_rule_static_predicate_with_defended_nom(
                 tag("must block if able"),
             )),
         ),
+        map(parse_must_be_blocked_requirement, |min_blockers| {
+            (RuleStaticPredicate::MustBeBlocked { min_blockers }, None)
+        }),
         value(
-            (RuleStaticPredicate::MustBeBlocked, None),
+            (RuleStaticPredicate::Goaded, None),
+            alt((tag("is goaded"), tag("are goaded"))),
+        ),
+    ))
+    .parse(input)
+}
+
+/// CR 509.1c: an unfiltered "must be blocked" requirement and how many
+/// blockers obey it: "must be blocked [each combat] if able" → 1, "must be
+/// blocked by two or more creatures if able" (Gorm the Great) → N. A filtered
+/// quality ("must be blocked by a Dalek if able") is not this form; it is read
+/// by `parse_must_be_blocked_by_quality`.
+pub(crate) fn parse_must_be_blocked_requirement(input: &str) -> OracleResult<'_, u32> {
+    alt((
+        value(
+            1,
             alt((
                 tag("must be blocked each combat if able"),
                 tag("must be blocked if able"),
             )),
         ),
-        value(
-            (RuleStaticPredicate::Goaded, None),
-            alt((tag("is goaded"), tag("are goaded"))),
+        nom::sequence::delimited(
+            tag("must be blocked by "),
+            nom_primitives::parse_number,
+            tag(" or more creatures if able"),
         ),
     ))
     .parse(input)
@@ -7702,4 +8737,113 @@ pub(crate) fn parse_cant_attack_rule_static_predicate_nom(
         defended
     };
     Ok((rest, defended))
+}
+
+/// CR 613.4c + CR 608.2c: "<subject> gets +A/+B. If it's a[n] <subtype>, it gets
+/// +C/+D instead." (Relic Axe) — two complementary statics over the same
+/// subject: the base bonus for the subject that is NOT that subtype, the
+/// "instead" bonus for the subject that is. Reading it as one static plus a
+/// second bonus on the source gave the Equipment itself the "instead" bonus.
+/// CR 404.1 + CR 613.4c: "its controller has N or more cards in their
+/// graveyard" — "its" is the object the static is modifying (So Tiny's
+/// enchanted creature), read through `PlayerScope::RecipientController`.
+fn parse_recipient_controller_graveyard_condition(lower: &str) -> Option<StaticCondition> {
+    let (_, count) = all_consuming(nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>("its controller has "),
+        nom_primitives::parse_number,
+        tag(" or more cards in their graveyard"),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::GraveyardSize {
+                player: PlayerScope::RecipientController,
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed {
+            value: count as i32,
+        },
+    })
+}
+
+fn parse_bonus_with_condition_instead(text: &str, lower: &str) -> Option<Vec<StaticDefinition>> {
+    let (_, (first, rest)) = nom_primitives::split_once_on(lower, ". it gets ").ok()?;
+    let (_, (bonus, cond)) = nom_primitives::split_once_on(rest, " instead as long as ").ok()?;
+    let cond = cond.trim_end_matches('.');
+    // CR 611.3a: any "as long as" condition the shared static-condition
+    // authority reads (Precipitous Drop: "as long as you've completed a
+    // dungeon"); the recipient-anchored graveyard reading goes first because
+    // its "its" names the modified object, not the source.
+    let condition = parse_recipient_controller_graveyard_condition(cond)
+        .or_else(|| parse_static_condition(cond))?;
+    let (_, (subject_lower, _)) = nom_primitives::split_once_on(first, " gets ").ok()?;
+    let subject = &text[..subject_lower.len()];
+    let base = super::parse_static_line(&format!("{}.", &text[..first.len()]))?;
+    let instead = super::parse_static_line(&format!("{subject} gets {bonus}."))?;
+    if base.affected != instead.affected
+        || !matches!(base.mode, StaticMode::Continuous)
+        || !matches!(instead.mode, StaticMode::Continuous)
+        || base.condition.is_some()
+        || instead.condition.is_some()
+    {
+        return None;
+    }
+    let with = |mut def: StaticDefinition, condition: StaticCondition| {
+        def.condition = Some(condition);
+        def.description = Some(text.to_string());
+        def
+    };
+    Some(vec![
+        with(
+            base,
+            StaticCondition::Not {
+                condition: Box::new(condition.clone()),
+            },
+        ),
+        with(instead, condition),
+    ])
+}
+
+fn parse_bonus_with_subtype_instead(text: &str, lower: &str) -> Option<Vec<StaticDefinition>> {
+    let (_, (first, rest)) = nom_primitives::split_once_on(lower, ". if it's ").ok()?;
+    let (rest, _) = alt((tag::<_, _, OracleError<'_>>("an "), tag("a ")))
+        .parse(rest)
+        .ok()?;
+    let (subtype, consumed) = crate::types::text_grammar::parse_subtype(rest)?;
+    let (_, bonus) = all_consuming(nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>(", it gets "),
+        take_until(" instead"),
+        (tag(" instead"), opt(tag("."))),
+    ))
+    .parse(&rest[consumed..])
+    .ok()?;
+    let (_, (subject_lower, _)) = nom_primitives::split_once_on(first, " gets ").ok()?;
+    let subject = &text[..subject_lower.len()];
+    let base = super::parse_static_line(&format!("{}.", &text[..first.len()]))?;
+    let instead = super::parse_static_line(&format!("{subject} gets {bonus}."))?;
+    let narrow = |mut def: StaticDefinition, type_filter: TypeFilter| {
+        let Some(TargetFilter::Typed(tf)) = def.affected.as_mut() else {
+            return None;
+        };
+        tf.type_filters.push(type_filter);
+        def.description = Some(text.to_string());
+        Some(def)
+    };
+    if base.affected != instead.affected
+        || !matches!(base.mode, StaticMode::Continuous)
+        || !matches!(instead.mode, StaticMode::Continuous)
+        || base.condition.is_some()
+        || instead.condition.is_some()
+    {
+        return None;
+    }
+    Some(vec![
+        narrow(
+            base,
+            TypeFilter::Non(Box::new(TypeFilter::Subtype(subtype.clone()))),
+        )?,
+        narrow(instead, TypeFilter::Subtype(subtype))?,
+    ])
 }

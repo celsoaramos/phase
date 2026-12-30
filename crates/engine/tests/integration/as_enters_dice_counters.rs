@@ -2952,8 +2952,8 @@ fn a_refused_drain_keeps_the_released_entry_beside_the_dies_context() {
 /// (`cant_rider_without_zone_change_antecedent`, CR 608.2c): its generic guard
 /// reads the zone-change ledger, which a counter removal never writes, so it
 /// stays a gap until the guard is repaired. Jumbo Imp's end-step line ("remove
-/// a number of +1/+1 counters … equal to the result") is a separate,
-/// pre-existing `unparsed_quantity` gap.
+/// a number of +1/+1 counters … equal to the result") now reads the roll as
+/// its count, so the card carries no gap.
 #[test]
 fn as_enters_roll_faces_carry_no_enters_with_gap() {
     for (name, oracle, keyword_names, expected_gaps) in [
@@ -2965,12 +2965,7 @@ fn as_enters_roll_faces_carry_no_enters_with_gap() {
         ),
         ("Hydradoodle", HYDRADOODLE, vec!["Reach", "Trample"], vec![]),
         ("Hammer Jammer", HAMMER_JAMMER, vec![], vec![]),
-        (
-            "Jumbo Imp",
-            JUMBO_IMP,
-            vec!["Flying"],
-            vec!["Effect:unparsed_quantity"],
-        ),
+        ("Jumbo Imp", JUMBO_IMP, vec!["Flying"], vec![]),
         (
             "Temp of the Damned",
             TEMP_OF_THE_DAMNED,
@@ -5249,7 +5244,10 @@ fn a_single_pick_replayed_entry_choice_is_collected_once() {
     settle(&mut runner, &mut events, DEFAULT_ANSWERS);
     let state = runner.state();
     assert_eq!(zone(state, denry), Zone::Battlefield);
-    assert_eq!(plus_counters(state, denry), 1);
+    // CR 603.6a: the newcomer is checked for its own "Whenever a nontoken
+    // creature you control enters" trigger, so Denry copies its chosen counter
+    // onto itself — the entry choice's one plus the trigger's one.
+    assert_eq!(plus_counters(state, denry), 2);
     assert_eq!(life(state, P0), p0_before + 1, "Warden once");
     assert_eq!(
         returns_installed_by(state, ilharg),
@@ -5363,7 +5361,10 @@ fn an_owner_held_replayed_entry_choice_is_collected_once() {
     settle(&mut runner, &mut events, DEFAULT_ANSWERS);
     let state = runner.state();
     assert_eq!(zone(state, denry), Zone::Battlefield);
-    assert_eq!(plus_counters(state, denry), 1);
+    // CR 603.6a: the newcomer is checked for its own "Whenever a nontoken
+    // creature you control enters" trigger, so Denry copies its chosen counter
+    // onto itself — the entry choice's one plus the trigger's one.
+    assert_eq!(plus_counters(state, denry), 2);
     assert_eq!(life(state, P0), p0_before + 1, "Warden once");
     assert_eq!(change_zone_resolved_for(&events, zombify), 1);
     assert!(

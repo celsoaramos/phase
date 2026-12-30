@@ -42,7 +42,8 @@ use crate::game::effects::life::{
     ReplacementDeferred,
 };
 use crate::game::static_abilities::{
-    player_cant_pay_life_as_cost, player_has_cant_gain_life, player_has_cant_lose_life,
+    player_cant_pay_life_as_cost, player_cant_pay_life_as_cost_for, player_has_cant_gain_life,
+    player_has_cant_lose_life, LifeCostPurpose,
 };
 use crate::types::ability::{CostRecipientSelection, TargetFilter};
 use crate::types::events::GameEvent;
@@ -220,7 +221,7 @@ pub(crate) fn pay_life_as_cost_with_prohibition_board(
     // but a nested player-counter or energy settlement the engine cannot record
     // leaves life and counters untouched and is reported through the existing
     // unpayable variant.
-    match try_apply_life_loss_with_prohibition_board(
+    let result = match try_apply_life_loss_with_prohibition_board(
         state,
         player,
         amount,
@@ -245,32 +246,112 @@ pub(crate) fn pay_life_as_cost_with_prohibition_board(
         Err(LifeChangeError::Deferred(ReplacementDeferred::SubstitutionContinuation {
             ..
         })) => PayLifeCostResult::PaidWithDeferredSubstitution { amount },
+    };
+    // CR 119.4 + CR 118.11: the cost is paid even while a replacement of the
+    // life loss is still resolving, so every paid outcome publishes the payment
+    // ("Whenever you pay life, … that many").
+    if matches!(
+        result,
+        PayLifeCostResult::Paid { .. }
+            | PayLifeCostResult::PaidWithDeferredSubstitution { .. }
+            | PayLifeCostResult::DeferredReplacementChoice { .. }
+    ) {
+        events.push(GameEvent::LifePaid {
+            player_id: player,
+            amount,
+        });
     }
+    result
 }
 
 /// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: Can this player pay `amount`
-/// life specifically as a spell-casting or activation cost?
+/// life specifically as a spell-casting or (non-mana) activation cost?
 pub fn can_pay_life_cast_or_activation_cost(
     state: &GameState,
     player: PlayerId,
     amount: u32,
 ) -> bool {
+    can_pay_life_cast_or_activation_cost_for(state, player, amount, LifeCostPurpose::SpellOrAbility)
+}
+
+/// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b + CR 605.1a: Can this player
+/// pay `amount` life as a cost paid for `purpose`?
+pub fn can_pay_life_cast_or_activation_cost_for(
+    state: &GameState,
+    player: PlayerId,
+    amount: u32,
+    purpose: LifeCostPurpose,
+) -> bool {
     can_pay_life_cost(state, player, amount)
-        && (amount == 0 || !player_cant_pay_life_as_cost(state, player))
+        && (amount == 0 || !player_cant_pay_life_as_cost_for(state, player, purpose))
+}
+
+/// CR 605.1a: What the life cost of `source`'s ability at `ability_index` is
+/// paid for — a spell (no index) or a non-mana ability, or a mana ability.
+pub(crate) fn life_cost_purpose_of_ability(
+    state: &GameState,
+    source: ObjectId,
+    ability_index: Option<usize>,
+) -> LifeCostPurpose {
+    let is_mana_ability = ability_index
+        .and_then(|index| state.objects.get(&source)?.abilities.get(index))
+        .is_some_and(super::mana_abilities::is_mana_ability);
+    if is_mana_ability {
+        LifeCostPurpose::ManaAbility
+    } else {
+        LifeCostPurpose::SpellOrAbility
+    }
 }
 
 /// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: Pay life specifically as a
-/// spell-casting or activation cost, applying direct "can't pay life" statics.
+/// spell-casting or (non-mana) activation cost, applying direct "can't pay
+/// life" statics.
 pub fn pay_life_as_cast_or_activation_cost(
     state: &mut GameState,
     player: PlayerId,
     amount: u32,
     events: &mut Vec<GameEvent>,
 ) -> PayLifeCostResult {
-    if amount > 0 && player_cant_pay_life_as_cost(state, player) {
+    pay_life_as_cast_or_activation_cost_for(
+        state,
+        player,
+        amount,
+        LifeCostPurpose::SpellOrAbility,
+        events,
+    )
+}
+
+/// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b + CR 605.1a: Pay life as a
+/// cost paid for `purpose`, applying direct "can't pay life" statics and their
+/// mana-ability exemption.
+pub fn pay_life_as_cast_or_activation_cost_for(
+    state: &mut GameState,
+    player: PlayerId,
+    amount: u32,
+    purpose: LifeCostPurpose,
+    events: &mut Vec<GameEvent>,
+) -> PayLifeCostResult {
+    if amount > 0 && player_cant_pay_life_as_cost_for(state, player, purpose) {
         return PayLifeCostResult::Prohibited;
     }
-    pay_life_as_cost(state, player, amount, events)
+    let result = pay_life_as_cost(state, player, amount, events);
+    // CR 602.2b + CR 119.4 + CR 118.11: life paid toward the cost of the non-mana
+    // activation in flight is credited to its tally, also while a replacement of
+    // the life loss is still resolving (the cost is paid). A mana ability's own
+    // life payment (CR 605.3b) is never this activation's.
+    if purpose == LifeCostPurpose::SpellOrAbility
+        && matches!(
+            result,
+            PayLifeCostResult::Paid { .. }
+                | PayLifeCostResult::PaidWithDeferredSubstitution { .. }
+                | PayLifeCostResult::DeferredReplacementChoice { .. }
+        )
+    {
+        if let Some(tally) = state.activation_life_paid.as_mut() {
+            *tally = tally.saturating_add(amount);
+        }
+    }
+    result
 }
 
 /// Who a life-gain cost's instruction reaches when it is paid (CR 601.2h).
@@ -428,6 +509,7 @@ mod tests {
             .push(StaticDefinition::new(StaticMode::CantPayCost {
                 who: ProhibitionScope::AllPlayers,
                 cost: CostPaymentProhibition::PayLife,
+                exemption: crate::types::statics::ActivationExemption::None,
             }));
     }
 
@@ -525,7 +607,15 @@ mod tests {
             }
         ));
         assert!(state.pending_replacement.is_some());
-        assert!(events.is_empty());
+        // CR 118.11: the cost is paid while the replacement choice is pending,
+        // so the payment itself is published; the life loss waits for the choice.
+        assert_eq!(
+            events,
+            vec![GameEvent::LifePaid {
+                player_id: PlayerId(0),
+                amount: 3,
+            }]
+        );
     }
 
     /// CR 119.4b: Paying 0 life always succeeds, even under CantLoseLife.

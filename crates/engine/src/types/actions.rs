@@ -883,7 +883,8 @@ pub enum GameAction {
     },
     /// CR 107.1c + CR 107.14: Submit the chosen amount for a
     /// `WaitingFor::PayAmountChoice` prompt ("pay any amount of {E}" and
-    /// similar resource-choice patterns).
+    /// similar resource-choice patterns), or (CR 615.7) the share of a limited
+    /// shield for a `WaitingFor::ShieldPreventionSplit` prompt.
     SubmitPayAmount {
         amount: u32,
     },
@@ -1091,6 +1092,23 @@ pub enum GameAction {
     RevokeResolveAllConsent {
         epoch: u64,
         representative: PlayerId,
+    },
+    /// CR 116.2d: Special action — pay a static ability's printed cost to ignore
+    /// its effect until end of turn ("Any player may pay {2} for that player to
+    /// ignore this effect until end of turn" — Leonin Arbiter). CR 116.1:
+    /// special actions don't use the stack and can't be responded to.
+    ///
+    /// `source` is the permanent whose static grants the permission.
+    /// `source_name` and `cost` are engine-authored presentation values that
+    /// clients display verbatim and echo back; dispatch revalidates `source`
+    /// against live state and never trusts either echoed value.
+    ///
+    /// Kept after the existing action variants so their derived
+    /// `GameActionKind` ordering remains stable for deterministic replay.
+    IgnoreStaticEffect {
+        source: ObjectId,
+        source_name: String,
+        cost: crate::types::mana::ManaCost,
     },
 }
 
@@ -2276,6 +2294,7 @@ impl GameAction {
                 push_related_object_id(&mut ids, *partner_id);
             }
             Self::ChooseEntryAttackTarget { target } => push_attack_target(&mut ids, target),
+            Self::IgnoreStaticEffect { source, .. } => push_related_object_id(&mut ids, *source),
             Self::PlayLand { object_id, .. }
             | Self::Foretell { object_id, .. }
             | Self::ChooseUntap { object_id, .. }
@@ -2534,6 +2553,9 @@ impl GameAction {
             GameAction::ChooseRoomDoor { object_id, .. } => Some(*object_id),
             GameAction::PlayFaceDown { object_id, .. } => Some(*object_id),
             GameAction::TurnFaceUp { object_id, .. } => Some(*object_id),
+            // CR 116.2d: the permanent whose static grants the permission, so
+            // the offer is read from that card ("what can I do with it?").
+            GameAction::IgnoreStaticEffect { source, .. } => Some(*source),
             GameAction::ChooseRingBearer { target } => Some(*target),
             GameAction::ChoosePair { partner } => *partner,
             GameAction::ChooseDamageSource { source } => Some(*source),

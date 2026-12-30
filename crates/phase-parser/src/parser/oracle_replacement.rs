@@ -16,6 +16,7 @@ use nom::{Offset, Parser};
 
 use super::oracle_classifier::has_enters_with_counter_tokens;
 use super::oracle_effect::become_copy_except::parse_except_clause;
+use super::oracle_effect::conditions::static_condition_to_ability_condition;
 use super::oracle_effect::lower::{
     apply_where_x_quantity_expression, parse_where_x_quantity_core, WhereXBinding,
 };
@@ -34,7 +35,8 @@ use super::oracle_ir::static_ir::StaticIr;
 use super::oracle_nom::bridge::{nom_on_lower, nom_parse_lower, split_once_on_lower};
 use super::oracle_nom::condition::{
     parse_attached_subject_target_filter, parse_inner_condition,
-    parse_opponent_who_controls_at_least_as_many, parse_you_cast_another_spell_filter_this_turn,
+    parse_opponent_who_controls_at_least_as_many, parse_paid_x_comparison,
+    parse_you_cast_another_spell_filter_this_turn,
 };
 use super::oracle_nom::duration::parse_duration;
 use super::oracle_nom::filter as nom_filter;
@@ -59,6 +61,8 @@ use super::oracle_util::{
     parse_ordinal, rewrite_quantity_expr_rounding, strip_after, strip_reminder_text, TextPair,
 };
 use crate::types::ability::filter_contains_filter_prop;
+use crate::types::ability::ObjectScope;
+use crate::types::ability::TargetChoiceTiming;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{AbilityCondition, SiblingCondition, ThisWayCause};
 use crate::types::ability::{
@@ -144,11 +148,51 @@ fn parse_replacement_line_inner(
     let normalized = replace_self_refs(&text, card_name);
     let norm_lower = normalized.to_lowercase();
 
+    // CR 113.6b: "As long as ~ is in your graveyard, <replacement>" (Dearly
+    // Departed) states the zone the replacement functions from. The body is a
+    // replacement on OTHER objects; the gate becomes `active_zones`, never a
+    // condition. A body that only names this object stays declined (it could
+    // never apply while the card sits in the graveyard).
+    if let Ok((rest, _)) = (
+        tag::<_, _, OracleError<'_>>("as long as "),
+        alt((tag("~"), tag("this creature"), tag("this card"))),
+        tag(" is in your graveyard, "),
+    )
+        .parse(norm_lower.as_str())
+    {
+        let body = &normalized[normalized.len() - rest.len()..];
+        let def = parse_replacement_line_inner(body, card_name, history)?;
+        if matches!(def.valid_card, None | Some(TargetFilter::SelfRef))
+            || !def.active_zones.is_empty()
+        {
+            return None;
+        }
+        return Some(
+            def.active_zones(vec![Zone::Graveyard])
+                .description(text.to_string()),
+        );
+    }
+
     // The printed Devour shape ("As ~ enters, you may sacrifice any number of
     // … . If you do, it enters with twice that many +1/+1 counters on it.")
     // reads both sentences into one replacement, so it dispatches above the
     // enters-with gate below.
+    if let Some(def) = parse_as_enters_mill(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_sacrifice_for_counters(&norm_lower, &text) {
+        return Some(def);
+    }
+    if let Some(def) = parse_as_enters_sacrifice_then_set_pt(&norm_lower, &text) {
+        return Some(def);
+    }
+    if let Some(def) = parse_as_enters_optional_action_for_counters(&norm_lower, &text) {
+        return Some(def);
+    }
+    if let Some(def) = parse_as_enters_action_for_each_counters(&norm_lower, &text) {
+        return Some(def);
+    }
+    if let Some(def) = parse_as_enters_exile_action(&norm_lower, &text) {
         return Some(def);
     }
 
@@ -209,6 +253,11 @@ fn parse_replacement_line_inner(
     // Must be checked BEFORE shock lands, which may contain this as a sub-pattern.
     if let Some(def) = parse_as_enters_choose(&norm_lower, &text) {
         return Some(def);
+    }
+
+    // --- "As you create your deck, circle two of the colors below." (CR 207.5) ---
+    if is_circled_colors_instruction(&norm_lower) {
+        return parse_as_enters_choose("as ~ enters, choose two colors", &text);
     }
 
     // --- "As ~ enters, pay any amount of life" → Moved replacement whose
@@ -299,6 +348,18 @@ fn parse_replacement_line_inner(
     // CR 107.3 + CR 614.1d: Slumbering Trudge-class. Must precede the unconditional
     // "enters tapped" guard below so the X comparison is not dropped.
     if let Some(def) = parse_enters_tapped_if_x_comparison(&norm_lower, &text) {
+        return Some(def);
+    }
+
+    // --- "You may have ~ enter tapped. If you do, <effect>." (Mariposa Military Base) ---
+    // CR 614.1c + CR 614.12: an optional self-entry replacement whose accepting
+    // branch also carries the "if you do" consequence.
+    if let Some(def) = parse_optional_enter_tapped_if_you_do(&norm_lower, &text) {
+        return Some(def);
+    }
+
+    // --- "<entrants> enter as a copy of <fixed source>" (Essence of the Wild) ---
+    if let Some(def) = parse_entrants_enter_as_copy(&norm_lower, &text) {
         return Some(def);
     }
 
@@ -412,6 +473,14 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "If <permanent phrase> would be destroyed, instead {effect}" ---
+    if let Some(def) =
+        parse_filtered_destroy_instead_replacement_with_provenance(&norm_lower, &normalized, &text)
+    {
+        *history = def.history;
+        return Some(def.value);
+    }
+
     // --- "If ~ would die, {effect}" ---
     let self_would_die = nom_primitives::scan_contains(&norm_lower, "~ would die")
         && !nom_primitives::scan_contains(&norm_lower, "dealt damage by ~ would die this turn");
@@ -476,6 +545,12 @@ fn parse_replacement_line_inner(
     // ("if this creature would enter ...": Primeval Spawn) stays excluded (see the
     // guards inside).
     if let Some(def) = parse_creature_enter_wasnt_cast_exile_replacement(&norm_lower, &normalized) {
+        return Some(def);
+    }
+    // CR 614.1a + CR 614.12 + CR 601.2h: the self-referential form (Primeval
+    // Spawn): "If this creature would enter and it wasn't cast [or no mana was
+    // spent to cast it], exile it instead."
+    if let Some(def) = parse_self_enter_wasnt_cast_exile_replacement(&norm_lower, &normalized) {
         return Some(def);
     }
 
@@ -732,6 +807,11 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "You gain life rather than lose life from radiation" ---
+    if let Some(def) = parse_gain_rather_than_lose_life(&text, &lower) {
+        return Some(def);
+    }
+
     // --- "Double all damage that [subject] would deal" (without "instead") ---
     // CR 614.1: Static damage modification abilities like Collective Inferno
     // are continuous replacement effects even though they do not use "instead".
@@ -877,6 +957,8 @@ fn parse_replacement_line_inner(
         || nom_primitives::scan_contains(&lower, "counter would be put on")
         || nom_primitives::scan_contains(&lower, "would put one or more counters")
         || nom_primitives::scan_contains(&lower, "would put a counter")
+        || nom_primitives::scan_at_word_boundaries(&lower, parse_actor_typed_counter_put_head)
+            .is_some()
     {
         if let Some(def) = parse_counter_replacement(&lower, &text) {
             return Some(def);
@@ -885,6 +967,12 @@ fn parse_replacement_line_inner(
 
     // --- Global counter-prohibition replacements: Solemnity class ---
     if let Some(def) = parse_global_player_counter_prohibition(&lower, &text) {
+        return Some(def);
+    }
+    if let Some(def) = parse_own_player_counter_kind_prohibition(&lower, &text) {
+        return Some(def);
+    }
+    if let Some(def) = parse_own_player_counter_cap_with_turn_lockout(&lower, &text) {
         return Some(def);
     }
     if let Some(def) = parse_global_object_counter_prohibition(&lower, &text) {
@@ -962,7 +1050,30 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- Gated life-floor: "as long as <condition>, damage that would reduce your
+    // life total to less than N reduces it to N instead" (Elderscale Wurm). CR 614.1a
+    // + CR 604.2: the replacement applies only while the condition holds. ---
+    if let Some(def) = parse_gated_life_floor_damage_replacement(&norm_lower) {
+        return Some(def);
+    }
+
     None
+}
+
+/// CR 614.1a + CR 604.2: "as long as <condition>, <unconditional life floor>"
+/// (Elderscale Wurm: "As long as you have 7 or more life, damage that would
+/// reduce your life total to less than 7 reduces it to 7 instead."). The gate
+/// becomes the replacement's `OnlyIf` condition, read while it would apply.
+fn parse_gated_life_floor_damage_replacement(norm_lower: &str) -> Option<ReplacementDefinition> {
+    let (i, _) = tag::<_, _, OracleError<'_>>("as long as ")
+        .parse(norm_lower)
+        .ok()?;
+    let (i, condition) = parse_inner_condition(i).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(", ").parse(i).ok()?;
+    let condition = replacement_condition_from_static(condition, GatePolarity::OnlyIf)?;
+    let mut def = parse_unconditional_life_floor_damage_replacement(rest)?;
+    def.condition = Some(condition);
+    Some(def)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1166,6 +1277,7 @@ fn parse_search_found_replacement(original: &str, lower: &str) -> Option<Replace
                 without_paying_mana_cost: false,
                 land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
             },
             target: parsed.play_permission.target,
             grantee: parsed.play_permission.grantee,
@@ -1211,6 +1323,11 @@ fn parse_discard_to_library_top_replacement(
     normalized: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
+    if let Some(def) =
+        parse_opponent_discard_reveal_to_library_top(norm_lower, normalized, original_text)
+    {
+        return Some(def);
+    }
     let ((), after_prefix) = nom_on_lower(normalized, norm_lower, |i| {
         value(
             (),
@@ -1251,6 +1368,65 @@ fn parse_discard_to_library_top_replacement(
                 TypedFilter::default().controller(ControllerRef::You),
             ))
             .condition(ReplacementCondition::EffectCausedDiscard)
+            .description(original_text.to_string()),
+    )
+}
+
+/// Fork (MagicFinder) — CR 614.1a + CR 614.6 + CR 701.20a: Nephalia Academy —
+/// "If a spell or ability an opponent controls causes you to discard a card,
+/// you may reveal that card and put it on top of your library instead of
+/// putting it anywhere else." The Library of Leng replacement with the
+/// opponent-source condition and the reveal.
+fn parse_opponent_discard_reveal_to_library_top(
+    norm_lower: &str,
+    normalized: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let ((), after_prefix) = nom_on_lower(normalized, norm_lower, |i| {
+        value(
+            (),
+            tag(
+                "if a spell or ability an opponent controls causes you to discard a card, you may ",
+            ),
+        )
+        .parse(i)
+    })?;
+    let after_lower = after_prefix.to_lowercase();
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("reveal that card and "),
+        tag("put it on top of your library"),
+        tag(" instead of putting it anywhere else"),
+        opt(tag(".")),
+    ))
+    .parse(after_lower.as_str())
+    .ok()?;
+    let put = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::PutAtLibraryPosition {
+            target: TargetFilter::ParentTarget,
+            count: QuantityExpr::Fixed { value: 1 },
+            position: LibraryPosition::Top,
+            arranger: None,
+        },
+    );
+    let mut execute = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Reveal {
+            target: TargetFilter::ParentTarget,
+            disclosure: Default::default(),
+        },
+    );
+    execute.sub_ability = Some(Box::new(put));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Discard)
+            .mode(ReplacementMode::Optional { decline: None })
+            .execute(execute)
+            .valid_card(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::You),
+            ))
+            .condition(ReplacementCondition::EventSourceControlledBy {
+                controller: ControllerRef::Opponent,
+            })
             .description(original_text.to_string()),
     )
 }
@@ -1462,6 +1638,7 @@ fn parse_as_enters_exile_from_graveyards(
         count,
         zone: Some(Zone::Graveyard),
         filter: Some(filter),
+        constraint: None,
     };
 
     // CR 607.2a: Manually construct the continuation for Mimeoplasm-style effects.
@@ -1504,6 +1681,51 @@ fn parse_as_enters_exile_from_graveyards(
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),
     )
+}
+
+/// CR 614.1c + CR 614.12: "As ~ enters, mill N cards [for each time it was
+/// kicked]." (Urborg Lhurgoyf) — a one-shot instruction performed as the
+/// permanent enters, before its characteristic-defining P/T is first read. It
+/// lowers to the same `Moved` self-replacement the Devour-shaped "As ~ enters,
+/// you may sacrifice …" line uses, with the mill as its execute. Only a plain
+/// mill is accepted, optionally gated on "if it was kicked" (Monstrous
+/// War-Leech); any other instruction stays a gap.
+fn parse_as_enters_mill(norm_lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    // CR 702.33d: "if it was kicked, mill N cards" (Monstrous War-Leech) gates
+    // the replacement on the entering permanent's kicker payment.
+    let (rest, kicked) = opt(tag::<_, _, OracleError<'_>>("if it was kicked, "))
+        .parse(rest)
+        .ok()?;
+    tag::<_, _, OracleError<'_>>("mill ").parse(rest).ok()?;
+    let mill = parse_effect_chain(rest.trim_end_matches('.'), AbilityKind::Spell);
+    if mill.sub_ability.is_some() || mill.condition.is_some() {
+        return None;
+    }
+    if !matches!(&*mill.effect, Effect::Mill { .. }) {
+        return None;
+    }
+    let def = ReplacementDefinition::new(ReplacementEvent::Moved)
+        .execute(mill)
+        .valid_card(TargetFilter::SelfRef)
+        .destination_zone(Zone::Battlefield)
+        .description(original_text.to_string());
+    Some(match kicked {
+        Some(_) => def.condition(ReplacementCondition::CastViaKicker {
+            variant: None,
+            kicker_cost: None,
+        }),
+        None => def,
+    })
 }
 
 /// CR 614.1c + CR 614.12a: the printed Devour shape — "As ~ enters, you may
@@ -1622,6 +1844,501 @@ fn parse_as_enters_sacrifice_for_counters(
     )
 }
 
+/// Classifier probe for [`parse_as_enters_sacrifice_then_set_pt`]: the line is
+/// that replacement exactly when the builder accepts it.
+pub(crate) fn is_as_enters_sacrifice_then_set_pt(lower: &str) -> bool {
+    parse_as_enters_sacrifice_then_set_pt(lower, lower).is_some()
+}
+
+/// CR 614.1c + CR 613.4b + CR 608.2h: "As ~ enters, sacrifice any number of
+/// [permanents]. ~'s power becomes the total power of those [permanents] and
+/// its toughness becomes their total toughness." (Dracoplasm).
+///
+/// A `Moved` replacement on `SelfRef` whose execute is the ranged "sacrifice
+/// any number" choice (an empty choice is legal) chained to a permanent
+/// layer-7b set of this object's power and toughness. Each value is the sum of
+/// the sacrificed set's property; the transient effect fixes it once, as it is
+/// applied (CR 608.2h), so a later change to those cards' last known values
+/// does not move it.
+fn parse_as_enters_sacrifice_then_set_pt(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    use crate::types::ability::{CardTypeSetSource, ObjectProperty, PropertyAggregate};
+
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (_, (sacrifice_text, continuation)) = nom_primitives::split_once_on(rest, ". ").ok()?;
+    tag::<_, _, OracleError<'_>>("sacrifice any number of ")
+        .parse(sacrifice_text)
+        .ok()?;
+
+    // "their total <property>": the same population as the clause before it.
+    fn total_property(input: &str) -> OracleResult<'_, ObjectProperty> {
+        alt((
+            value(ObjectProperty::Power, tag("power")),
+            value(ObjectProperty::Toughness, tag("toughness")),
+        ))
+        .parse(input)
+    }
+    let (_, (power_phrase, toughness_property)) = all_consuming((
+        preceded(
+            alt((
+                tag::<_, _, OracleError<'_>>("~'s power becomes "),
+                tag("its power becomes "),
+            )),
+            take_until(" and its toughness becomes their total "),
+        ),
+        delimited(
+            tag(" and its toughness becomes their total "),
+            total_property,
+            opt(tag(".")),
+        ),
+    ))
+    .parse(continuation.trim_end())
+    .ok()?;
+    // "those [permanents]" is a tracked-set anaphor, bound below.
+    let QuantityExpr::Ref {
+        qty: power @ QuantityRef::PropertyAggregate(_),
+    } = super::oracle_quantity::parse_cda_quantity(power_phrase)?
+    else {
+        return None;
+    };
+    let QuantityRef::PropertyAggregate(ref power_aggregate) = power else {
+        return None;
+    };
+    if !matches!(
+        power_aggregate.source(),
+        CardTypeSetSource::TrackedSet { .. }
+    ) || power_aggregate.property() != ObjectProperty::Power
+    {
+        return None;
+    }
+    let toughness = QuantityRef::PropertyAggregate(
+        PropertyAggregate::new(
+            power_aggregate.function(),
+            toughness_property,
+            power_aggregate.source().clone(),
+        )
+        .ok()?,
+    );
+
+    let sacrifice = parse_effect_chain(sacrifice_text, AbilityKind::Spell);
+    if sacrifice.sub_ability.is_some() || sacrifice.condition.is_some() {
+        return None;
+    }
+    let Effect::Sacrifice {
+        count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::UpTo { .. }),
+        ..
+    } = &*sacrifice.effect
+    else {
+        return None;
+    };
+
+    // CR 613.4b: setting power and toughness to a value is layer 7b; the effect
+    // lasts as long as this object stays on the battlefield (CR 611.2a).
+    // CR 608.2c: "those" names the set the sacrifice before it published.
+    let mut power = QuantityExpr::Ref { qty: power };
+    let mut toughness = QuantityExpr::Ref { qty: toughness };
+    super::oracle_effect::rebind_tracked_aggregate_expr(&mut power);
+    super::oracle_effect::rebind_tracked_aggregate_expr(&mut toughness);
+    let set_pt = Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(vec![
+                ContinuousModification::SetPowerDynamic { value: power },
+                ContinuousModification::SetToughnessDynamic { value: toughness },
+            ])
+            .description(continuation.trim_end().trim_end_matches('.').to_string())],
+        duration: Some(Duration::Permanent),
+        target: None,
+        end_cost: None,
+    };
+    let execute = sacrifice.sub_ability(
+        AbilityDefinition::new(AbilityKind::Spell, set_pt).duration(Duration::Permanent),
+    );
+
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped.
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1c + CR 614.12a + CR 608.2c: "As ~ enters, you may <action>. If you
+/// do [or if <condition>], it enters with N <kind> counters on it." — an optional one-shot action
+/// performed as the permanent enters, whose performance (not its count) adds a
+/// fixed number of counters (Ulamog's Despoiler: "put two cards your opponents
+/// own from exile into their owners' graveyards"; "discard a card",
+/// "sacrifice a creature" …).
+///
+/// Lowers to a `Moved` replacement on `SelfRef` whose execute is the action as
+/// the shared imperative parser reads it (optional, with its own resolution
+/// choice and count), chained to a `PutCounter` on `SelfRef` gated by
+/// `EffectOutcome { OptionalEffectPerformed }` — the same "if you do" gate the
+/// trigger form of the action carries. The ranged Devour form ("sacrifice any
+/// number of …", counters per sacrifice) is
+/// [`parse_as_enters_sacrifice_for_counters`], dispatched first.
+///
+/// The line has two sentences, so it is dispatched above the line-owned
+/// enters-with gate (`is_line_owned_enters_with_clause`).
+fn parse_as_enters_optional_action_for_counters(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (_, (action_text, after_if_you_do)) =
+        nom_primitives::split_once_on(rest, ". if you do").ok()?;
+    tag::<_, _, OracleError<'_>>("you may ")
+        .parse(action_text)
+        .ok()?;
+    // CR 608.2c: "If you do or if <condition>, …" (Dragon's Disciple: "If you
+    // do or if you control a Dragon") widens the performance gate to a
+    // disjunction with a game-state condition.
+    let (continuation, alternative) = alt((
+        value(None, tag::<_, _, OracleError<'_>>(", ")),
+        map(delimited(tag(" or if "), take_until(", "), tag(", ")), Some),
+    ))
+    .parse(after_if_you_do)
+    .ok()?;
+    let alternative = match alternative {
+        Some(text) => {
+            let (_, condition) = all_consuming(parse_inner_condition).parse(text).ok()?;
+            Some(static_condition_to_ability_condition(
+                &condition,
+                &mut ParseContext::default(),
+            )?)
+        }
+        None => None,
+    };
+
+    // The counter sentence: a fixed count of one counter kind on this object.
+    let (_, (count, counter_type)) = all_consuming(delimited(
+        alt((
+            tag::<_, _, OracleError<'_>>("it enters with "),
+            tag("~ enters with "),
+        )),
+        (
+            terminated(
+                alt((
+                    value(1u32, alt((tag("a"), tag("an")))),
+                    nom_primitives::parse_number,
+                )),
+                tag(" "),
+            ),
+            terminated(
+                nom_primitives::parse_counter_type_typed,
+                (alt((tag(" counters"), tag(" counter"))), tag(" on it")),
+            ),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(continuation.trim_end())
+    .ok()?;
+    if count == 0 {
+        return None;
+    }
+
+    // The optional action, read whole by the shared imperative parser. Only a
+    // single optional instruction whose performance the gate can observe.
+    let mut action = parse_effect_chain(action_text, AbilityKind::Spell);
+    if !action.optional
+        || action.sub_ability.is_some()
+        || action.condition.is_some()
+        || action.effect.unimplemented_description().is_some()
+    {
+        return None;
+    }
+    // CR 614.12a: the action happens before this object enters, so a population
+    // read from the battlefield can't include it ("return a nonland permanent you
+    // control to its owner's hand" can't return the entering creature itself).
+    // The engine performs the action once the replaced entry is applied, so the
+    // entering object is excluded explicitly.
+    if let Effect::ChangeZone {
+        origin: Some(Zone::Battlefield),
+        target: TargetFilter::Typed(filter),
+        ..
+    }
+    | Effect::Bounce {
+        target: TargetFilter::Typed(filter),
+        ..
+    } = &mut *action.effect
+    {
+        if !filter.properties.contains(&FilterProp::Another) {
+            filter.properties.push(FilterProp::Another);
+        }
+    }
+
+    let mut counters = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::PutCounter {
+            counter_type,
+            count: QuantityExpr::Fixed {
+                value: count as i32,
+            },
+            target: TargetFilter::SelfRef,
+        },
+    );
+    let performed = AbilityCondition::EffectOutcome {
+        signal: crate::types::ability::EffectOutcomeSignal::OptionalEffectPerformed,
+    };
+    counters.condition = Some(match alternative {
+        Some(condition) => AbilityCondition::Or {
+            conditions: vec![performed, condition],
+        },
+        None => performed,
+    });
+    counters.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(action.sub_ability(counters))
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1c + CR 607.2b: "As ~ enters, exile <cards> from <graveyard>." — a
+/// one-shot exile performed as the permanent enters, on its own (Sutured Ghoul:
+/// "exile any number of creature cards from your graveyard"; Living Lore: "exile
+/// an instant or sorcery card from your graveyard"). The permanent's own ability
+/// exiles the cards, so its linked abilities read them as "the exiled card(s)"
+/// (CR 607.2b). The action is read whole by the shared imperative parser and must
+/// be one exile instruction; the counted form ("It enters with N counters … for
+/// each … exiled this way") is [`parse_as_enters_action_for_each_counters`].
+fn parse_as_enters_exile_action(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (action_text, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+        peek(tag("exile ")),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let action_text = action_text.trim_end().trim_end_matches('.');
+    if nom_primitives::scan_contains(action_text, ". ") {
+        return None;
+    }
+    let action = parse_effect_chain(action_text, AbilityKind::Spell);
+    if action.sub_ability.is_some()
+        || action.condition.is_some()
+        || !matches!(
+            &*action.effect,
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(action)
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 608.2c: Chain `next` after the last instruction of `head`, whose result
+/// it reads.
+fn append_to_chain_tail(mut head: AbilityDefinition, next: AbilityDefinition) -> AbilityDefinition {
+    let mut tail = &mut head;
+    while tail.sub_ability.is_some() {
+        tail = tail
+            .sub_ability
+            .as_deref_mut()
+            .expect("checked by the loop");
+    }
+    tail.sub_ability = Some(Box::new(next));
+    head
+}
+
+/// CR 107.3a + CR 608.2c: "~ enters with X <kind> counters on it, where X is
+/// <amount>" — the counter sentence of an as-enters action whose amount is a
+/// defined quantity of what the action did ("twice the number of counters
+/// removed this way", Sin, Unending Cataclysm).
+fn parse_where_x_enters_with_counters(sentence: &str) -> Option<(CounterType, QuantityExpr)> {
+    let (amount, (_, counter_type, _)) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("it enters with x "),
+            tag("~ enters with x "),
+        )),
+        nom_primitives::parse_counter_type_typed,
+        (
+            alt((tag(" counters"), tag(" counter"))),
+            tag(" on it, where x is "),
+        ),
+    )
+        .parse(sentence)
+        .ok()?;
+    let amount = amount.strip_suffix('.').unwrap_or(amount);
+    let count = crate::parser::oracle_quantity::parse_event_context_quantity(amount)
+        .or_else(|| crate::parser::oracle_quantity::parse_cda_quantity(amount))?;
+    Some((counter_type, count))
+}
+
+/// CR 614.1c + CR 614.12a + CR 608.2c: "As ~ enters, <action>. It enters with N
+/// <kind> counters on it for each <thing> <verb> this way." — a one-shot action
+/// performed as the permanent enters, whose result count scales the counters it
+/// enters with (Thief of Blood: "remove all counters from all permanents. ~
+/// enters with a +1/+1 counter on it for each counter removed this way";
+/// Mimeoplasm, Revered One: "exile up to X creature cards from your graveyard.
+/// It enters with three +1/+1 counters on it for each creature card exiled this
+/// way").
+///
+/// Lowers to a `Moved` replacement on `SelfRef` whose execute is the action as
+/// the shared imperative parser reads it, chained (as a sequential sibling, the
+/// shape the imperative parser gives a following sentence) to a `PutCounter` on
+/// `SelfRef` whose count is N × the "for each … this way" quantity, read by the
+/// shared for-each quantity parser — the same tracked-set / previous-effect
+/// reference a spell's following sentence gets. The ranged Devour form and the
+/// optional "if you do" form are [`parse_as_enters_sacrifice_for_counters`] and
+/// [`parse_as_enters_optional_action_for_counters`], dispatched first.
+///
+/// The line has two sentences, so it is dispatched above the line-owned
+/// enters-with gate (`is_line_owned_enters_with_clause`).
+fn parse_as_enters_action_for_each_counters(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (_, (action_text, counter_sentence)) = nom_primitives::split_once_on(rest, ". ").ok()?;
+
+    // The counter sentence: N counters of one kind on this object for each
+    // thing the action produced ("… this way").
+    // CR 107.3a + CR 608.2c: or "~ enters with X <kind> counters on it, where X
+    // is <amount>" (Sin, Unending Cataclysm: "twice the number of counters
+    // removed this way").
+    let (counter_type, count) =
+        if let Some(scaled) = parse_where_x_enters_with_counters(counter_sentence.trim_end()) {
+            scaled
+        } else {
+            let (_, ((count, counter_type), clause)) = all_consuming(terminated(
+                preceded(
+                    alt((
+                        tag::<_, _, OracleError<'_>>("it enters with "),
+                        tag("~ enters with "),
+                    )),
+                    (
+                        (
+                            terminated(
+                                alt((
+                                    value(1u32, alt((tag("a"), tag("an")))),
+                                    nom_primitives::parse_number,
+                                )),
+                                tag(" "),
+                            ),
+                            terminated(
+                                nom_primitives::parse_counter_type_typed,
+                                (
+                                    alt((tag(" counters"), tag(" counter"))),
+                                    tag(" on it for each "),
+                                ),
+                            ),
+                        ),
+                        recognize(terminated(take_until(" this way"), tag(" this way"))),
+                    ),
+                ),
+                opt(tag(".")),
+            ))
+            .parse(counter_sentence.trim_end())
+            .ok()?;
+            if count == 0 {
+                return None;
+            }
+            let per_thing = crate::parser::oracle_quantity::parse_for_each_clause_expr(clause)?;
+            let count = if count == 1 {
+                per_thing
+            } else {
+                QuantityExpr::Multiply {
+                    factor: count as i32,
+                    inner: Box::new(per_thing),
+                }
+            };
+            (counter_type, count)
+        };
+
+    // The action, read whole by the shared imperative parser: an unconditional
+    // instruction the count can observe. CR 608.2d: a resolution-time selection
+    // lowers to a choice whose chained removal is that instruction ("remove all
+    // counters from any number of …" → choose, then remove from the chosen).
+    let action = parse_effect_chain(action_text, AbilityKind::Spell);
+    let mut link = Some(&action);
+    while let Some(step) = link {
+        if step.condition.is_some() || step.effect.unimplemented_description().is_some() {
+            return None;
+        }
+        link = step.sub_ability.as_deref();
+    }
+    if action.sub_ability.is_some()
+        && !matches!(
+            action.effect.as_ref(),
+            Effect::ChooseObjectsIntoTrackedSet { .. }
+        )
+    {
+        return None;
+    }
+
+    let mut counters = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::PutCounter {
+            counter_type,
+            count,
+            target: TargetFilter::SelfRef,
+        },
+    );
+    counters.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(append_to_chain_tail(action, counters))
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
 /// Case-insensitive replacement of card name and self-referencing phrases with "~".
 fn replace_self_refs(text: &str, card_name: &str) -> String {
     normalize_card_name_refs(text, card_name)
@@ -1654,6 +2371,57 @@ fn parse_enchanted_land_destroy_sacrifice_replacement_with_provenance(
         value: ReplacementDefinition::new(ReplacementEvent::Destroy)
             .valid_card(TargetFilter::AttachedTo)
             .execute(execute)
+            .description(original_text.to_string()),
+        history: lowered.history,
+    })
+}
+
+/// CR 614.1a + CR 701.8a: a destruction replacement watching a population of
+/// permanents — "If <permanent phrase> would be destroyed, instead <effect>"
+/// (Dr. McCoy, Surly Surgeon: "If another creature you control with a +1/+1
+/// counter on it would be destroyed, instead remove all +1/+1 counters from it
+/// and all damage already dealt to it is healed"). The subject is a whole type
+/// phrase; the effect chain replaces the destruction and reads "it" as the
+/// permanent that would have been destroyed (CR 608.2c). Self subjects (`~`)
+/// and the attached-object form ("enchanted land") have their own parsers.
+fn parse_filtered_destroy_instead_replacement_with_provenance(
+    norm_lower: &str,
+    normalized: &str,
+    original_text: &str,
+) -> Option<Lowered<ReplacementDefinition>> {
+    let (effect_lower, subject) = preceded(
+        tag::<_, _, OracleError<'_>>("if "),
+        terminated(
+            take_until(" would be destroyed, instead "),
+            tag(" would be destroyed, instead "),
+        ),
+    )
+    .parse(norm_lower)
+    .ok()?;
+    let subject = nom_primitives::parse_article
+        .parse(subject)
+        .map_or(subject, |(rest, _)| rest)
+        .trim();
+    if nom_primitives::scan_contains(subject, "~") {
+        return None;
+    }
+    let (filter, subject_rest) = parse_type_phrase_folding(subject);
+    if matches!(filter, TargetFilter::Any) || !subject_rest.trim().is_empty() {
+        return None;
+    }
+    let effect_text = normalized
+        .get(norm_lower.len() - effect_lower.len()..)?
+        .trim_end()
+        .trim_end_matches('.');
+    if effect_text.is_empty() {
+        return None;
+    }
+    let lowered =
+        super::oracle_effect::parse_effect_chain_with_provenance(effect_text, AbilityKind::Spell);
+    Some(Lowered {
+        value: ReplacementDefinition::new(ReplacementEvent::Destroy)
+            .valid_card(filter)
+            .execute(lowered.value)
             .description(original_text.to_string()),
         history: lowered.history,
     })
@@ -1854,6 +2622,7 @@ fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<Replacem
                 sides: 0,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
         ))
         .description(text.to_string());
@@ -1985,6 +2754,57 @@ fn parse_lose_life_replacement(text: &str, lower: &str) -> Option<ReplacementDef
     Some(def)
 }
 
+/// CR 728.1: the listed cause of a life loss — "from radiation".
+fn parse_life_loss_cause(input: &str) -> OracleResult<'_, crate::types::ability::LifeLossCause> {
+    value(
+        crate::types::ability::LifeLossCause::Radiation,
+        tag("radiation"),
+    )
+    .parse(input)
+}
+
+/// CR 614.1a + CR 728.1: "You gain life rather than lose life from <cause>"
+/// (Strong, the Brutish Thespian) — "rather than" is replacement wording, so
+/// each loss of yours with that cause becomes a gain of the same amount.
+fn gain_rather_than_lose_life(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::LifeLossCause> {
+    let (i, _) = tag("you gain life rather than lose life from ").parse(input)?;
+    let (i, cause) = parse_life_loss_cause(i)?;
+    let (i, _) = opt(char('.')).parse(i)?;
+    Ok((i, cause))
+}
+
+/// Classifier hook for `gain_rather_than_lose_life`.
+pub(crate) fn is_gain_rather_than_lose_life_pattern(lower: &str) -> bool {
+    all_consuming(gain_rather_than_lose_life)
+        .parse(lower.trim())
+        .is_ok()
+}
+
+fn parse_gain_rather_than_lose_life(text: &str, lower: &str) -> Option<ReplacementDefinition> {
+    let (_, cause) = all_consuming(gain_rather_than_lose_life)
+        .parse(lower.trim())
+        .ok()?;
+    // CR 614.1a + CR 614.6: the loss is replaced by a gain of "that much" life
+    // — the replaced event's amount — for the same player ("you").
+    let gain = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::GainLife {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            },
+            player: TargetFilter::Controller,
+        },
+    );
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::LoseLife)
+            .execute(gain)
+            .condition(ReplacementCondition::LifeLossFrom { cause })
+            .description(text.to_string()),
+    )
+}
+
 /// CR 109.5 + CR 102.1: the replacement gate for "during your turn" — applies
 /// only while the source's controller is the active player. One carrier for
 /// every replacement class (Bloodletter of Aclazotz's life loss, Gideon
@@ -2006,6 +2826,11 @@ fn parse_lose_life_subject(input: &str) -> OracleResult<'_, Option<ReplacementPl
             alt((tag("an opponent"), tag("opponent"))),
         ),
         value(None, tag("you")),
+        // CR 303.4m: "enchanted player" — the player the host is attached to.
+        value(
+            Some(ReplacementPlayerScope::EnchantedPlayer),
+            tag("enchanted player"),
+        ),
     ))
     .parse(input)
 }
@@ -2527,8 +3352,69 @@ fn front_opponent_choice_for_nontargeted_look(reveal: &Effect) -> Option<(Effect
     Some((choose_opponent, rewritten_reveal))
 }
 
+/// CR 207.5: "As you create your deck, circle two of the colors below." The
+/// circled symbols become part of the card's rules text. The engine has no
+/// deck-construction choice, so the two colors are asked for once, as the
+/// permanent enters, and kept as its circled colors.
+pub(crate) fn is_circled_colors_instruction(lower: &str) -> bool {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("as you create your deck, circle two of the colors below"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+}
+
 /// Parse "As ~ enters, choose a [type]" into a Moved replacement with persisted Choose.
 /// Skips lines that also contain shock land markers (handled by parse_shock_land).
+/// CR 608.2d + CR 102.3 + CR 614.1c: "As ~ enters, an opponent chooses
+/// <attribute>" — the controller chooses one opponent, and that opponent makes
+/// the persisted choice. Composed from the fronted `Choose(Opponent)` the
+/// opponent-hand look uses (`front_opponent_choice_for_nontargeted_look`) and a
+/// `Choose` whose chooser is that chosen player. The opponent choice persists
+/// for the same reason as there: a persisted choice defers the permanent's
+/// entry events across the prompt.
+fn opponent_entry_choice(
+    choice_type: ChoiceType,
+    selection: crate::types::ability::TargetSelectionMode,
+) -> AbilityDefinition {
+    AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Choose {
+            chooser: ControllerRef::You,
+            choice_type: ChoiceType::opponent(),
+            persist: true,
+            selection: crate::types::ability::TargetSelectionMode::Chosen,
+        },
+    )
+    .sub_ability(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Choose {
+            chooser: ControllerRef::ChosenPlayer { index: 0 },
+            choice_type,
+            persist: true,
+            selection,
+        },
+    ))
+}
+
+/// Who makes an "As ~ enters" named choice (CR 614.12a).
+#[derive(Clone, Copy)]
+enum EntryChooser {
+    You,
+    AnOpponent,
+    EachPlayer,
+}
+
+/// CR 608.2d: "<two or more> players" — the number of distinct players an
+/// as-enters choice picks.
+pub(crate) fn entry_player_choice_count(choose_object: &str) -> Option<u32> {
+    let (_, count) = all_consuming(terminated(nom_primitives::parse_number, tag(" players")))
+        .parse(first_sentence(choose_object).trim())
+        .ok()?;
+    (count >= 2).then_some(count)
+}
+
 fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     let has_phrase = |phrase: &'static str| {
         nom_primitives::scan_at_word_boundaries(norm_lower, |input| {
@@ -2550,9 +3436,22 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
     // Extract the "choose a ..." clause — `scan_preceded` yields the suffix
     // AFTER `choose ` so named-choice parsing receives the object table with
     // "choose " already stripped.
-    let (prefix_lower, _, choose_suffix) = nom_primitives::scan_preceded(norm_lower, |i| {
-        tag::<_, _, OracleError<'_>>("choose ").parse(i)
-    })?;
+    // CR 608.2d: "an opponent chooses …" is the same entry choice made by an
+    // opponent of the controller's choosing (Callous Oppressor).
+    // CR 608.2d + CR 614.12a: "each player chooses …" is the entry choice made
+    // by every player in turn (Archangel of Strife).
+    let (prefix_lower, entry_chooser, choose_suffix) =
+        nom_primitives::scan_preceded(norm_lower, |i| {
+            alt((
+                value(
+                    EntryChooser::AnOpponent,
+                    tag::<_, _, OracleError<'_>>("an opponent chooses "),
+                ),
+                value(EntryChooser::EachPlayer, tag("each player chooses ")),
+                value(EntryChooser::You, tag("choose ")),
+            ))
+            .parse(i)
+        })?;
     // Structural trailing-period cleanup before the named-choice object table
     // (not parsing dispatch). `parse_named_choice_object` expects the phrase
     // with "choose " already stripped.
@@ -2602,26 +3501,55 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
     // Purely ADDITIVE: the full phrase is still tried first and unchanged, so no
     // currently-succeeding parse takes a different path. Only a phrase that
     // would otherwise have been refused outright gets this second chance.
-    let choice_type = match parse_named_choice_object(choose_object.as_ref()) {
-        Some(choice_type) => choice_type,
-        None => {
-            // The choice's OWN SENTENCE via the shared helper — the same
-            // `first_sentence` the classifier retry uses, so both layers
-            // derive the identical object phrase.
-            let sentence = first_sentence(choose_object.as_ref()).trim();
-            parse_named_choice_object(sentence)?
+    let own_choice = |choice_type| {
+        AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::Choose {
+                chooser: crate::types::ability::ControllerRef::You,
+                choice_type,
+                persist: true,
+                selection,
+            },
+        )
+    };
+    let choose = match (
+        entry_chooser,
+        entry_player_choice_count(choose_object.as_ref()),
+    ) {
+        // CR 608.2d + CR 608.2c: "choose two players" is that many player
+        // choices, each after the first distinct from the earlier ones; every
+        // pick persists on the entering permanent in order (Bitter Feud, Sower
+        // of Discord).
+        (EntryChooser::You, Some(count)) => {
+            let mut chain = own_choice(ChoiceType::player_distinct_from_prior());
+            for _ in 2..count {
+                chain = own_choice(ChoiceType::player_distinct_from_prior()).sub_ability(chain);
+            }
+            own_choice(ChoiceType::player()).sub_ability(chain)
+        }
+        (_, Some(_)) => return None,
+        (entry_chooser, None) => {
+            let choice_type = match parse_named_choice_object(choose_object.as_ref()) {
+                Some(choice_type) => choice_type,
+                None => {
+                    // The choice's OWN SENTENCE via the shared helper — the same
+                    // `first_sentence` the classifier retry uses, so both layers
+                    // derive the identical object phrase.
+                    let sentence = first_sentence(choose_object.as_ref()).trim();
+                    parse_named_choice_object(sentence)?
+                }
+            };
+            match entry_chooser {
+                EntryChooser::AnOpponent => opponent_entry_choice(choice_type, selection),
+                EntryChooser::You => own_choice(choice_type),
+                // CR 101.4: each player chooses in turn, so the choice fans out
+                // over every player as its own chooser.
+                EntryChooser::EachPlayer => {
+                    own_choice(choice_type).player_scope(crate::types::ability::PlayerFilter::All)
+                }
+            }
         }
     };
-
-    let choose = AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::Choose {
-            chooser: crate::types::ability::ControllerRef::You,
-            choice_type,
-            persist: true,
-            selection,
-        },
-    );
 
     // CR 614.1c + CR 614.1d: Some "as ~ enters" replacements carry a leading
     // imperative before the choice (Anointed Peacekeeper: "As ~ enters the
@@ -2861,6 +3789,7 @@ fn parse_as_enters_roll_dice_counters(
         sides: _,
         results,
         modifier: None,
+        ignore: _,
     } = &mut *roll.effect
     else {
         return None;
@@ -3665,6 +4594,120 @@ pub(crate) fn lower_as_enters_or_face_up_counters(text: &str) -> Option<Vec<Repl
     Some(irs)
 }
 
+/// CR 614.1c + CR 708.11 + CR 707.2: "As ~ enters or is turned face up, you
+/// may choose <a copy source>. If you do, [<duration>, ]it becomes a copy of
+/// that creature[, except …]." (Vesuvan Shapeshifter). One sentence, two
+/// replacements, both optional ("you may"):
+///
+/// - the ETB arm is the enter-as-a-copy replacement (the Clone class), so the
+///   permanent enters as the copy (CR 614.1c + CR 707.9);
+/// - the face-up arm applies as the permanent is turned face up (CR 708.11):
+///   choose the copy source, then become a copy of it.
+///
+/// "it" is the permanent itself, so the body is read with that subject.
+pub(crate) fn lower_as_enters_or_face_up_choose_copy(text: &str) -> Option<Vec<ReplacementIr>> {
+    type VE<'a> = OracleError<'a>;
+    let lower = text.to_lowercase();
+    let (rest, (_, _, face_up, _, _)) = (
+        tag::<_, _, VE>("as ~ enters"),
+        opt(tag(" the battlefield")),
+        opt(tag(" or is turned face up")),
+        tag(", "),
+        tag("you may choose "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let (rest, source_phrase) = take_until::<_, _, VE>(". if you do, ").parse(rest).ok()?;
+    let (rest, _) = tag::<_, _, VE>(". if you do, ").parse(rest).ok()?;
+    let (copy_tail, duration) = opt(terminated(parse_duration, tag::<_, _, VE>(", ")))
+        .parse(rest)
+        .ok()?;
+    let (_, _) = tag::<_, _, VE>("it becomes a copy of that ")
+        .parse(copy_tail)
+        .ok()?;
+    // Original-case pieces, by offset, so quoted granted abilities keep their
+    // printed case.
+    let source_start = lower.len() - source_phrase.len() - rest.len() - ". if you do, ".len();
+    let source = &text[source_start..source_start + source_phrase.len()];
+    let copy_start = lower.len() - copy_tail.len() + "it ".len();
+    let duration_text = &text[lower.len() - rest.len()..lower.len() - copy_tail.len()];
+    let body = format!(
+        "You may choose {source}. If you do, {duration_text}~ {}",
+        &text[copy_start..]
+    );
+    let lowered =
+        super::oracle_effect::parse_effect_chain_with_provenance(body.as_str(), AbilityKind::Spell);
+    let mut choose = lowered.value;
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter: source_filter,
+        min: 1,
+        max: Some(1),
+        ..
+    } = choose.effect.as_ref()
+    else {
+        return None;
+    };
+    let source_filter = source_filter.clone();
+    let mut copy = choose.sub_ability.take()?;
+    if copy.sub_ability.is_some() {
+        return None;
+    }
+    let Effect::BecomeCopy {
+        target: TargetFilter::ParentTarget,
+        recipient: crate::types::ability::CopyRecipient::Source,
+        duration: copy_duration,
+        ..
+    } = copy.effect.as_ref()
+    else {
+        return None;
+    };
+    // No stated duration reads as a permanent copy effect.
+    if *copy_duration != duration.clone().or(Some(Duration::Permanent)) {
+        return None;
+    }
+    // CR 603.12: the "you may" moves onto the replacement's optional mode, and
+    // with it the "if you do" gate: an accepted replacement always chooses.
+    choose.optional = false;
+    copy.condition = None;
+    let mut etb_copy = copy.as_ref().clone();
+    if let Effect::BecomeCopy { target, .. } = etb_copy.effect.as_mut() {
+        *target = source_filter.clone();
+    }
+    // CR 608.2d + CR 707.2: the face-up arm chooses the copy source as it
+    // applies — a resolution-time choice, not a target (CR 115.1) — and "that
+    // creature" is the chosen object.
+    *choose.effect = Effect::TargetOnly {
+        target: source_filter,
+    };
+    choose.target_choice_timing = crate::types::ability::TargetChoiceTiming::Resolution;
+    choose.sub_ability = Some(copy);
+
+    let optional = ReplacementMode::Optional { decline: None };
+    let mut irs = vec![ReplacementIr::from_definition(
+        text,
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(etb_copy)
+            .mode(optional.clone())
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .description(text.to_string()),
+    )];
+    if face_up.is_some() {
+        irs.push(ReplacementIr::from_definition(
+            text,
+            ReplacementDefinition::new(ReplacementEvent::TurnFaceUp)
+                .execute(choose)
+                .mode(optional)
+                .valid_card(TargetFilter::SelfRef)
+                .description(text.to_string()),
+        ));
+    }
+    for ir in &mut irs {
+        ir.history = lowered.history.clone();
+    }
+    Some(irs)
+}
+
 /// Validate + normalize the execute chain of an as-enters / turned-face-up
 /// counter replacement. Requires every effect reachable through the
 /// `sub_ability` chain to place counters on the permanent itself, rejecting
@@ -3933,6 +4976,52 @@ fn parse_clone_replacement(
             .description(original_text.to_string()),
         history,
     }))
+}
+
+/// CR 614.1c + CR 707.2: "<entrants> enter as a copy of <fixed source>" — a
+/// static replacement that makes other permanents enter as copies of an object
+/// fixed by the replacement's source: the source itself ("Creatures you
+/// control enter as a copy of Essence of the Wild") or the permanent the
+/// source is attached to ("Nontoken creatures you control enter as a copy of
+/// enchanted creature", Infinite Reflection, CR 303.4). No choice is made, so
+/// the replacement is mandatory and its copy source is bound at application
+/// (`fixed_entry_copy_source`).
+fn parse_entrants_enter_as_copy(norm_lower: &str, text: &str) -> Option<ReplacementDefinition> {
+    let (filter, rest) = parse_type_phrase_folding(norm_lower);
+    if filter == TargetFilter::Typed(TypedFilter::default()) {
+        return None;
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>("enter as a copy of ")
+        .parse(rest.trim_start())
+        .ok()?;
+    let (rest, source) = alt((
+        value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
+        value(TargetFilter::AttachedTo, tag("enchanted creature")),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (rest, _) = opt(tag::<_, _, OracleError<'_>>(".")).parse(rest).ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let copy = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::BecomeCopy {
+            target: source,
+            recipient: crate::types::ability::CopyRecipient::Source,
+            duration: None,
+            mana_value_limit: None,
+            additional_modifications: Vec::new(),
+        },
+    )
+    .description(text.to_string());
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(copy)
+            .valid_card(filter)
+            .destination_zone(Zone::Battlefield)
+            .description(text.to_string()),
+    )
 }
 
 /// Locate the clone-verb phrase in a normalised Oracle line and return
@@ -4234,6 +5323,54 @@ fn parse_mana_value_limit_clause(suffix: &str) -> Option<(&str, Option<CopyManaV
 /// Shared dispatcher for all conditional "enters tapped unless X" patterns (CR 614.1d).
 /// Tries typed condition extractors in priority order, falling back to generic Unrecognized.
 /// Shock lands are excluded — they use ReplacementMode::Optional with a decline path.
+/// CR 614.1c + CR 614.12 + CR 603.12: "You may have ~ enter tapped. If you do,
+/// <effect>." (Mariposa Military Base: "If you do, you get two rad counters.").
+/// The choice is made as the permanent enters (an optional `Moved` replacement);
+/// accepting taps it and runs the consequence, declining does neither. The
+/// consequence must parse cleanly or the line is declined.
+fn parse_optional_enter_tapped_if_you_do(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("you may have "),
+        alt((
+            tag("~"),
+            tag("this land"),
+            tag("this permanent"),
+            tag("this creature"),
+        )),
+        tag(" enter tapped. if you do, "),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let consequence_text = &original_text[original_text.len() - rest.len()..];
+    let consequence =
+        parse_effect_chain(consequence_text.trim_end_matches('.'), AbilityKind::Spell);
+    if matches!(&*consequence.effect, Effect::Unimplemented { .. })
+        || consequence.condition.is_some()
+    {
+        return None;
+    }
+    let execute = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::SetTapState {
+            target: TargetFilter::SelfRef,
+            scope: EffectScope::Single,
+            state: TapStateChange::Tap,
+        },
+    )
+    .sub_ability(consequence);
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .mode(ReplacementMode::Optional { decline: None })
+            .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
 fn parse_enters_tapped_unless(
     norm_lower: &str,
     original_text: &str,
@@ -4753,6 +5890,76 @@ fn read_subject_type_phrase(subject_text: &str) -> (TargetFilter, &str) {
     (filter, rest)
 }
 
+/// CR 601.2a + CR 400.3: fold a relative cast-origin qualifier that ends a
+/// distributive subject ("Each nontoken creature you control that wasn't cast
+/// from your hand", Venser, Visionary Traveler) into the typed filter. A hand,
+/// graveyard or library is its owner's (CR 400.3), so "cast from your <zone>"
+/// is cast from that zone by a card you own; the negated form is the
+/// disjunction of the two negations. Anything else stays unread.
+fn fold_cast_origin_qualifier(filter: TargetFilter, rest: &str) -> (TargetFilter, &str) {
+    let TargetFilter::Typed(mut tf) = filter else {
+        return (filter, rest);
+    };
+    match parse_cast_origin_qualifier(rest.trim_start()) {
+        Ok((after, props)) if after.trim().is_empty() => {
+            tf.properties.extend(props);
+            (TargetFilter::Typed(tf), after)
+        }
+        _ => (TargetFilter::Typed(tf), rest),
+    }
+}
+
+/// "that was|wasn't cast from your hand|graveyard|library" → the cast-origin
+/// properties of [`fold_cast_origin_qualifier`].
+fn parse_cast_origin_qualifier(input: &str) -> OracleResult<'_, Vec<FilterProp>> {
+    let (i, negated) = preceded(
+        tag("that "),
+        alt((
+            value(
+                true,
+                alt((
+                    tag("wasn't "),
+                    tag("wasn\u{2019}t "),
+                    tag("was not "),
+                    tag("weren't "),
+                    tag("weren\u{2019}t "),
+                    tag("were not "),
+                )),
+            ),
+            value(false, alt((tag("was "), tag("were ")))),
+        )),
+    )
+    .parse(input)?;
+    let (i, zone) = preceded(
+        tag("cast from your "),
+        alt((
+            value(Zone::Hand, tag("hand")),
+            value(Zone::Graveyard, tag("graveyard")),
+            value(Zone::Library, tag("library")),
+        )),
+    )
+    .parse(i)?;
+    let cast_from = FilterProp::CastFromZone { zone };
+    let owned = FilterProp::Owned {
+        controller: ControllerRef::You,
+    };
+    let props = if negated {
+        vec![FilterProp::AnyOf {
+            props: vec![
+                FilterProp::Not {
+                    prop: Box::new(cast_from),
+                },
+                FilterProp::Not {
+                    prop: Box::new(owned),
+                },
+            ],
+        }]
+    } else {
+        vec![cast_from, owned]
+    };
+    Ok((i, props))
+}
+
 /// CR 614.12: the subsets the typed distributive filter carries — a concrete
 /// type or subtype. Property-only heads ("Commanders you control", "Tokens you
 /// control") and non-permanent subjects ("Each opponent") are not carried.
@@ -4785,6 +5992,7 @@ fn parse_distributive_head(text: &str) -> Option<(EntersWithSubject, EntryVerb, 
         nom_primitives::scan_preceded(subject_text, parse_entry_verb_with)?;
     let subject = pre_verb.trim_end();
     let (filter, rest) = read_subject_type_phrase(subject);
+    let (filter, rest) = fold_cast_origin_qualifier(filter, rest);
     let scope = match prefix_scope {
         Some(scope) => scope,
         None if rest.len() < subject.len() && verb.is_plural() => SubjectScope::Distributive,
@@ -4967,7 +6175,7 @@ pub(crate) fn rewrite_variable_x_to_cost_x_paid(expr: &mut QuantityExpr) {
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => rewrite_variable_x_to_cost_x_paid(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 rewrite_variable_x_to_cost_x_paid(inner);
             }
@@ -5917,9 +7125,9 @@ fn enters_with_condition_suffix(
     } else if let Some(cond) = kicker_condition {
         // CR 702.33d
         EntersWithGate::Parsed(cond.clone())
-    } else if let Some(zone) = extract_cast_from_zone_suffix(work_text) {
+    } else if let Some(condition) = extract_cast_from_zone_suffix(work_text) {
         // CR 603.4
-        EntersWithGate::Parsed(ReplacementCondition::CastFromZone { zone })
+        EntersWithGate::Parsed(condition)
     } else if extract_you_attacked_this_turn_suffix(work_text) {
         // CR 207.2c (Raid)
         EntersWithGate::Parsed(ReplacementCondition::YouAttackedThisTurn)
@@ -6416,6 +7624,7 @@ fn quoted_rider_grant_is_unsupported(modification: &ContinuousModification) -> b
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. } => false,
         // Colors.
@@ -6425,16 +7634,17 @@ fn quoted_rider_grant_is_unsupported(modification: &ContinuousModification) -> b
         // Non-executable grants, modes, and retention markers.
         ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantReplacement { .. }
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::AddStaticMode { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::RetainPrintedTriggerFromSource { .. }
         | ContinuousModification::RetainPrintedAbilityFromSource { .. }
         | ContinuousModification::RetainAllOtherAbilitiesFromSource => false,
         // Combat, control, lands, and counters.
         ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::ChangeControllerToDesignation { .. }
@@ -6868,6 +8078,26 @@ fn extract_enters_with_leading_if_gate(text: &str) -> (&str, EntersWithGate) {
         return (text, EntersWithGate::Absent);
     };
 
+    // CR 107.3m + CR 614.1c: "if X is N or more, it enters with …" (Apocalypse
+    // Hydra) gates the replacement on the X paid for the spell that became this
+    // permanent — the entering object's `cost_x_paid`, as the counter amount's
+    // own X reads.
+    if let Ok((body, (comparator, amount))) =
+        terminated(parse_paid_x_comparison, tag(", ")).parse(condition_text)
+    {
+        return (
+            body,
+            EntersWithGate::Parsed(GatePolarity::OnlyIf.quantity(
+                QuantityExpr::Ref {
+                    qty: QuantityRef::CostXPaid,
+                },
+                comparator,
+                QuantityExpr::Fixed {
+                    value: amount as i32,
+                },
+            )),
+        );
+    }
     // `parse_inner_condition` is self-delimiting (not `all_consuming`), so it
     // stops at the comma that separates the gate from the payload.
     let Ok((rest, condition)) = parse_inner_condition(condition_text) else {
@@ -7647,6 +8877,7 @@ fn parse_cast_enters_with_prefix(norm_lower: &str) -> Option<CastEntersWithShape
             n,
             comparator: Comparator::EQ,
             filter: Some(TargetFilter::Typed(counted_filter)),
+            window: crate::types::ability::SpellHistoryWindow::ThisTurn,
         })
     });
     let (after_that_text, prelude) =
@@ -8097,6 +9328,82 @@ pub(crate) enum CastEntersWithOutcome {
 
 /// Tri-state form of [`parse_whenever_you_cast_enters_with_trigger`] — see
 /// [`CastEntersWithOutcome`] for why the caller needs more than `Option`.
+/// CR 603.1 + CR 614.1c + CR 608.2h: "When you cast this spell, <instructions>.
+/// ~ enters with <counters> on it[ …]" (Gluttonous Hellkite). The cast trigger
+/// resolves while this spell is on the stack: its instructions run first, then
+/// it installs the one-shot entry rider on the spell. The rider's counter count
+/// is fixed as the trigger resolves, so a "this way" count reads the result of
+/// the instructions before it.
+///
+/// `None` unless the line is exactly that shape: a self cast-trigger head and a
+/// last sentence that is an ungated enters-with naming only this permanent whose
+/// execute is self entry modifiers only.
+pub(crate) fn parse_self_cast_trigger_with_entry_rider(
+    text: &str,
+    card_name: &str,
+) -> Option<TriggerDefinition> {
+    let stripped = strip_reminder_text(text);
+    let normalized = replace_self_refs(&stripped, card_name);
+    let norm_lower = normalized.to_lowercase();
+    // The head is sliced from the normalized text by the lowercase offsets.
+    if normalized.len() != norm_lower.len() {
+        return None;
+    }
+    alt((
+        tag::<_, _, OracleError<'_>>("when you cast this spell, "),
+        tag("when you cast ~, "),
+    ))
+    .parse(norm_lower.as_str())
+    .ok()?;
+    let units = alphanumeric_sentence_units(&norm_lower);
+    let (sentence, head_units) = units.split_last()?;
+    if head_units.is_empty() {
+        return None;
+    }
+    let mut entry = enters_with_counters_outcome(sentence, sentence).ok()?;
+    // CR 614.12: the sentence names only this permanent, with no gate of its own.
+    if !matches!(entry.event, ReplacementEvent::Moved)
+        || entry.valid_card != Some(TargetFilter::SelfRef)
+        || entry.condition.is_some()
+    {
+        return None;
+    }
+    let execute = entry.execute.take()?;
+    if !chain_is_self_entry_modifiers(&execute) {
+        return None;
+    }
+    let head_end = norm_lower.offset(sentence);
+    let head = normalized.get(..head_end)?.trim_end();
+    let mut trigger = super::oracle_trigger::parse_trigger_line(head, card_name);
+    if trigger.mode != TriggerMode::SpellCast {
+        return None;
+    }
+    let mut install = triggering_spell_entry_rider(*execute, sentence.to_string());
+    install.sub_link = SubAbilityLink::SequentialSibling;
+    let mut node = trigger.execute.as_deref_mut()?;
+    if has_unimplemented_node(node) {
+        return None;
+    }
+    while node.sub_ability.is_some() {
+        node = node.sub_ability.as_deref_mut()?;
+    }
+    node.sub_ability = Some(Box::new(install));
+    trigger.description = Some(text.to_string());
+    Some(trigger)
+}
+
+/// Whether any node of `def` (through `sub_ability`) is a parser gap.
+fn has_unimplemented_node(def: &AbilityDefinition) -> bool {
+    let mut node = Some(def);
+    while let Some(current) = node {
+        if matches!(*current.effect, Effect::Unimplemented { .. }) {
+            return true;
+        }
+        node = current.sub_ability.as_deref();
+    }
+    false
+}
+
 pub(crate) fn parse_whenever_you_cast_enters_with_outcome(
     text: &str,
     card_name: &str,
@@ -8277,21 +9584,30 @@ fn parse_lower_mana_cost(cost_text: &str) -> Option<ManaCost> {
 /// Composable: any zone that the runtime tracks via `cast_from_zone` can
 /// be matched here. We currently parse `your hand`, `your graveyard`,
 /// and `exile` since those are the textually attested forms.
-fn extract_cast_from_zone_suffix(work_text: &str) -> Option<Option<Zone>> {
-    use crate::parser::oracle_nom::error::OracleError;
-    use nom::bytes::complete::tag;
-    // Locate the suffix.
-    let (rest, _) = take_until::<_, _, OracleError<'_>>("if you cast it")
-        .parse(work_text)
-        .ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>("if you cast it")
-        .parse(rest)
-        .ok()?;
+///
+/// CR 614.1c + CR 601.2: the negated form "if you didn't cast it from your
+/// hand" (Epochrasite) holds whenever the cast-from-zone check fails, which
+/// includes a permanent that was put onto the battlefield without being cast.
+fn extract_cast_from_zone_suffix(work_text: &str) -> Option<ReplacementCondition> {
+    nom_primitives::scan_at_word_boundaries(work_text, cast_from_zone_gate)
+}
+
+/// The "if you [didn't] cast it [from <zone>]" gate itself, read at a word
+/// boundary by [`extract_cast_from_zone_suffix`].
+fn cast_from_zone_gate(input: &str) -> OracleResult<'_, ReplacementCondition> {
+    let (rest, negated) = preceded(
+        tag("if you "),
+        alt((
+            value(false, tag("cast it")),
+            value(true, alt((tag("didn't cast it"), tag("did not cast it")))),
+        )),
+    )
+    .parse(input)?;
     // The zone tail, or the bare form ending the sentence ("…eight revival
     // counters on it if you cast it." — Nine-Lives Familiar).
-    alt((
+    let (rest, zone) = alt((
         preceded(
-            tag::<_, _, OracleError<'_>>(" from "),
+            tag(" from "),
             alt((
                 value(Some(Zone::Hand), tag("your hand")),
                 value(Some(Zone::Graveyard), tag("your graveyard")),
@@ -8300,9 +9616,18 @@ fn extract_cast_from_zone_suffix(work_text: &str) -> Option<Option<Zone>> {
         ),
         value(None, (opt(tag(".")), eof)),
     ))
-    .parse(rest)
-    .ok()
-    .map(|(_, zone)| zone)
+    .parse(rest)?;
+    let cast_from = ReplacementCondition::CastFromZone { zone };
+    Ok((
+        rest,
+        if negated {
+            ReplacementCondition::Not {
+                condition: Box::new(cast_from),
+            }
+        } else {
+            cast_from
+        },
+    ))
 }
 
 /// CR 207.2c (Raid): Detect a trailing "if you attacked this turn" gate
@@ -8511,6 +9836,7 @@ fn replacement_condition_from_static(
         | StaticCondition::UnlessPay { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
         | StaticCondition::SourceEnteredThisTurn
@@ -8877,6 +10203,9 @@ fn parse_creature_die_exile_replacement(
                 record.prepend(super::oracle_ir::history_provenance::InstructionStep::SubAbility);
             }
             history.extend(lowered.history);
+            if names_replacing_permanent(anaphor.continuation.lower) {
+                rebind_counters_to_replacing_permanent(&mut lowered.value);
+            }
             exile_self = exile_self.sub_ability(lowered.value);
         }
         exile_self
@@ -8914,6 +10243,41 @@ fn parse_creature_die_exile_replacement(
         value: def,
         history,
     })
+}
+
+/// Whether a die-exile rider puts its counters "on ~": on the permanent whose text does the
+/// replacing, rather than "on it" (the creature that would have died).
+fn names_replacing_permanent(rider: &str) -> bool {
+    nom_primitives::scan_contains(rider, "on ~")
+        || nom_primitives::scan_contains(rider, "on this creature")
+}
+
+/// CR 614.6 + CR 608.2h: "put a number of +1/+1 counters equal to that creature's power on
+/// this creature" (Ravenous Slime). In a replacement's continuation `SelfRef` is the object
+/// whose event was replaced, so the replacing permanent is named as the granting object, and
+/// "that creature" is the replaced object the continuation carries as its target.
+fn rebind_counters_to_replacing_permanent(rider: &mut AbilityDefinition) {
+    if let Effect::PutCounter { target, count, .. } = rider.effect.as_mut() {
+        if matches!(target, TargetFilter::SelfRef) {
+            *target = TargetFilter::GrantingObject { bound: None };
+            if let QuantityExpr::Ref {
+                qty:
+                    QuantityRef::Power { scope, .. }
+                    | QuantityRef::Toughness { scope }
+                    | QuantityRef::ObjectManaValue { scope },
+            } = count
+            {
+                if matches!(
+                    scope,
+                    ObjectScope::CostPaidObject
+                        | ObjectScope::Demonstrative
+                        | ObjectScope::Anaphoric
+                ) {
+                    *scope = ObjectScope::Target;
+                }
+            }
+        }
+    }
 }
 
 /// CR 614.1a + CR 614.1d + CR 614.12: "If a [filter] would enter and it wasn't
@@ -9044,6 +10408,94 @@ fn parse_creature_enter_wasnt_cast_exile_replacement(
     )
 }
 
+/// CR 614.1a + CR 614.12 + CR 601.2h: "If this creature | ~ would enter and it
+/// wasn't cast [or no mana was spent to cast it], exile it instead." (Primeval
+/// Spawn) — a self-replacement of the card's own entry. The gate reads the
+/// ENTERING object (the replacement source itself): `CastFromZone { None }`
+/// ("it was cast", from any zone) and, for the long form, the total mana spent
+/// to cast it (`ManaSpentToCast { SelfObject }` >= 1). The exile applies unless
+/// it was cast AND mana was spent: `Not(And[cast, mana >= 1])`.
+fn parse_self_enter_wasnt_cast_exile_replacement(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let apostrophe =
+        |i| alt((tag::<_, _, OracleError<'_>>("wasn't"), tag("wasn\u{2019}t"))).parse(i);
+    let (_, (_, _, _, _, _, no_mana, _, _, _)) = all_consuming((
+        tag::<_, _, OracleError<'_>>("if "),
+        alt((tag("this creature"), tag("this permanent"), tag("~"))),
+        tag(" would enter"),
+        opt(tag(" the battlefield")),
+        preceded(tag(" and it "), apostrophe),
+        preceded(
+            tag(" cast"),
+            opt(alt((
+                tag(" or no mana was spent to cast it"),
+                tag(" or no mana was spent to cast ~"),
+            ))),
+        ),
+        tag(", exile it instead"),
+        opt(tag(".")),
+        multispace0,
+    ))
+    .parse(norm_lower)
+    .ok()?;
+
+    let was_cast = ReplacementCondition::CastFromZone { zone: None };
+    let cast_and_paid = if no_mana.is_some() {
+        ReplacementCondition::And {
+            conditions: vec![
+                was_cast,
+                ReplacementCondition::OnlyIfQuantity {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::ManaSpentToCast {
+                            scope: crate::types::ability::CastManaObjectScope::SelfObject,
+                            metric: crate::types::ability::CastManaSpentMetric::Total,
+                        },
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 1 },
+                    active_player_req: None,
+                },
+            ],
+        }
+    } else {
+        was_cast
+    };
+
+    let exile_self = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChangeZone {
+            actor: crate::types::ability::LibraryInstructionActor::Controller,
+            destination: Zone::Exile,
+            origin: None,
+            target: TargetFilter::SelfRef,
+            owner_library: false,
+            library_shuffle: Default::default(),
+            enter_transformed: false,
+            enters_under: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            enters_attacking: false,
+            up_to: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            face_down_profile: None,
+            enters_modified_if: None,
+        },
+    );
+
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::ChangeZone)
+            .execute(exile_self)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .condition(ReplacementCondition::Not {
+                condition: Box::new(cast_and_paid),
+            })
+            .description(original_text.to_string()),
+    )
+}
+
 /// CR 611.2a + CR 614.1a + CR 614.12: the RESOLUTION-INSTALL front door for the
 /// "if a [filter] would enter and it wasn't cast, exile it instead" family
 /// ("Until end of turn, ..." — Mistcaller, Hallowed Moonlight) — the mirror
@@ -9120,7 +10572,11 @@ pub(crate) fn parse_damage_history_source(input: &str) -> Option<(&str, TargetFi
             tag::<_, _, OracleError<'_>>("this creature"),
         ),
         value(TargetFilter::SelfRef, tag("~")),
-        value(TargetFilter::AttachedTo, tag("enchanted creature")),
+        // CR 303.4b + CR 301.5a: the host of the Aura / Equipment source.
+        value(
+            TargetFilter::AttachedTo,
+            alt((tag("enchanted creature"), tag("equipped creature"))),
+        ),
         value(
             TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::You)),
             alt((
@@ -9169,7 +10625,51 @@ fn parse_typed_permanent_you_controlled_damage_source(
         }
         other => other,
     };
+    let names_a_spell = nom_primitives::scan_at_word_boundaries(type_text, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("spell"),
+            not(peek(take_while1(|c: char| c.is_alphanumeric()))),
+        )
+            .parse(i)
+    })
+    .is_some();
+    let filter = if names_a_spell {
+        scope_spell_damage_source_legs(filter)
+    } else {
+        filter
+    };
     Ok((after, filter))
+}
+
+/// CR 608.2i + CR 112.1: a "spell" damage source ("a Giant, Wizard, or spell
+/// you controlled") is one that was a spell — on the stack — when it dealt the
+/// damage. The type phrase reads the word as a card leg; the look-back record
+/// keeps the source's zone at damage time, so the leg tests that zone instead
+/// of being any card at all.
+fn scope_spell_damage_source_legs(filter: TargetFilter) -> TargetFilter {
+    match filter {
+        TargetFilter::Typed(mut typed)
+            if typed
+                .type_filters
+                .iter()
+                .any(|ty| matches!(ty, TypeFilter::Card)) =>
+        {
+            typed
+                .type_filters
+                .retain(|ty| !matches!(ty, TypeFilter::Card));
+            typed
+                .properties
+                .push(FilterProp::InZone { zone: Zone::Stack });
+            TargetFilter::Typed(typed)
+        }
+        TargetFilter::Or { filters } => TargetFilter::Or {
+            filters: filters
+                .into_iter()
+                .map(scope_spell_damage_source_legs)
+                .collect(),
+        },
+        other => other,
+    }
 }
 
 /// CR 614.1a: Match the exile-anaphor clause in either word order, returning
@@ -9552,12 +11052,65 @@ pub(crate) fn parse_windowed_graveyard_redirect_install(text: &str) -> Option<Ef
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
     let Some(def) = parse_graveyard_redirect_replacement(&lower, &stripped, &stripped) else {
-        return parse_turn_scoped_die_exile_install(&lower);
+        return parse_turn_scoped_die_exile_install(&lower)
+            // CR 611.2a + CR 614.9: a chain-position optional redirection
+            // ("if damage would be dealt to any creature, you may have that
+            // damage dealt to you instead") reaches this seam for the same
+            // reason: its leading "if" splits it as an event guard.
+            .or_else(|| parse_continuous_optional_damage_redirect(&lower))
+            .or_else(|| parse_turn_scoped_target_lifegain_negation(&lower, &stripped))
+            .or_else(|| {
+                // CR 611.2a: the one-shot "next time you would lose the game this
+                // turn" shield installs as a floating replacement.
+                parse_next_game_loss_shield(&lower, &stripped).map(|def| {
+                    Effect::AddTargetReplacement {
+                        replacement: Box::new(def),
+                        target: TargetFilter::None,
+                    }
+                })
+            });
     };
     def.expiry.as_ref()?;
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(def),
         target: TargetFilter::None,
+    })
+}
+
+/// CR 119.10 + CR 614.1a + CR 611.2a: the this-turn life-gain negation a
+/// resolving spell installs for the player it dealt with — "If that player
+/// [or that planeswalker's controller] would gain life this turn, that player
+/// gains no life instead." (Flames of the Blood Hand). "That player or that
+/// planeswalker's controller" is the parent target's player
+/// (`ParentTargetController`: the targeted player, or the targeted
+/// permanent's controller); the replacement floats scoped to that one player
+/// and ends at cleanup (CR 514.2).
+#[inline(never)]
+fn parse_turn_scoped_target_lifegain_negation(lower: &str, description: &str) -> Option<Effect> {
+    let _ = (
+        tag::<_, _, OracleError<'_>>("if "),
+        alt((
+            tag("that player or that planeswalker's controller"),
+            tag("that player"),
+        )),
+        tag(" would gain life this turn, "),
+        alt((tag("that player "), tag("they "))),
+        alt((tag("gains no life"), tag("gain no life"))),
+        tag(" instead"),
+        opt(preceded(multispace0, char('.'))),
+        multispace0,
+        eof,
+    )
+        .parse(lower)
+        .ok()?;
+    let mut replacement = ReplacementDefinition::new(ReplacementEvent::GainLife)
+        .description(description.to_string())
+        .quantity_modification(QuantityModification::Prevent)
+        .expiry(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    replacement.valid_player = Some(ReplacementPlayerScope::InstallTarget);
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
+        target: TargetFilter::ParentTargetController,
     })
 }
 
@@ -9626,6 +11179,8 @@ fn parse_graveyard_redirect_replacement(
         Any,
         You,
         Opponent,
+        /// CR 303.4m: "enchanted player's graveyard" (Wheel of Sun and Moon).
+        Enchanted,
     }
 
     // The outcome clause ("exile it instead" or the shuffle-back phrasing)
@@ -9639,6 +11194,16 @@ fn parse_graveyard_redirect_replacement(
             enter_with_counters: Vec<(CounterType, QuantityExpr)>,
         },
         ShuffleBack {
+            reveal: bool,
+        },
+        /// CR 401.4 + CR 614.1a: "[you may ]put it on top of its owner's library
+        /// instead" (Pulmonic Sliver). `optional` = "you may".
+        LibraryTop {
+            optional: bool,
+        },
+        /// CR 614.1a + CR 701.20a: "instead that card is revealed and put on the
+        /// bottom of that player's library" (Wheel of Sun and Moon).
+        LibraryBottom {
             reveal: bool,
         },
     }
@@ -9671,7 +11236,7 @@ fn parse_graveyard_redirect_replacement(
         TokenOnly,
     }
 
-    let ((scope, token_scope, outcome, subject, window, origin), consequent) =
+    let ((scope, token_scope, outcome, subject, window, origin, unless_cycled), consequent) =
         nom_on_lower(normalized, norm_lower, |i| {
             // Prefix: "if <subject> would be put into <scope> graveyard[ from <zone>][ <window>], "
             // This mandatory tag is the SOLE recognition authority for the
@@ -9732,6 +11297,7 @@ fn parse_graveyard_redirect_replacement(
                 // before the generic ` graveyard` fallthrough so the possessive
                 // owner is captured rather than swallowed as unscoped.
                 value(Scope::You, tag("your graveyard")),
+                value(Scope::Enchanted, tag("enchanted player's graveyard")),
                 value(
                     Scope::Any,
                     preceded(take_until(" graveyard"), tag(" graveyard")),
@@ -9759,6 +11325,17 @@ fn parse_graveyard_redirect_replacement(
             // `opt`-shaped and placed BEFORE outcome dispatch: a window-free
             // clause reaches `tag(", ")` byte-identically.
             let (i, window) = opt(preceded(tag(" "), parse_duration)).parse(i)?;
+            // CR 702.29c: "and it wasn't cycled" exempts the move that is the
+            // card's own cycling discard (Abandoned Sarcophagus).
+            let (i, unless_cycled) = opt(value(
+                ReplacementCondition::UnlessCycled,
+                (
+                    tag(" and it "),
+                    alt((tag("wasn't"), tag("wasn\u{2019}t"), tag("was not"))),
+                    tag(" cycled"),
+                ),
+            ))
+            .parse(i)?;
             let (i, _) = tag(", ").parse(i)?;
 
             // Outcome dispatch. The exile variant delegates to the shared
@@ -9785,6 +11362,25 @@ fn parse_graveyard_redirect_replacement(
                         Outcome::ShuffleBack { reveal: false },
                         tag("shuffle it into its owner's library instead"),
                     ),
+                    value(
+                        Outcome::LibraryTop { optional: true },
+                        tag("you may put it on top of its owner's library instead"),
+                    ),
+                    value(
+                        Outcome::LibraryTop { optional: false },
+                        tag("put it on top of its owner's library instead"),
+                    ),
+                    value(
+                        Outcome::LibraryBottom { reveal: true },
+                        (
+                            tag("instead that card is revealed and put on the bottom of "),
+                            alt((tag("that player's library"), tag("its owner's library"))),
+                        ),
+                    ),
+                    value(
+                        Outcome::LibraryBottom { reveal: false },
+                        tag("put it on the bottom of its owner's library instead"),
+                    ),
                 ))
                 .parse(i)?
             };
@@ -9798,6 +11394,7 @@ fn parse_graveyard_redirect_replacement(
                     subject.to_string(),
                     window,
                     origin,
+                    unless_cycled,
                 ),
             ))
         })?;
@@ -9807,7 +11404,9 @@ fn parse_graveyard_redirect_replacement(
     // Destination routing is determined by the outcome branch.
     let destination = match &outcome {
         Outcome::Exile { .. } => Zone::Exile,
-        Outcome::ShuffleBack { .. } => Zone::Library,
+        Outcome::ShuffleBack { .. }
+        | Outcome::LibraryTop { .. }
+        | Outcome::LibraryBottom { .. } => Zone::Library,
     };
 
     // CR 400.3 + CR 108.3: "opponent's graveyard" means cards owned by an opponent
@@ -9825,6 +11424,11 @@ fn parse_graveyard_redirect_replacement(
         }),
         Scope::Opponent => props.push(FilterProp::Owned {
             controller: ControllerRef::Opponent,
+        }),
+        // CR 303.4m + CR 400.3: cards go to their owner's graveyard, so the
+        // enchanted player's graveyard receives the cards that player owns.
+        Scope::Enchanted => props.push(FilterProp::Owned {
+            controller: ControllerRef::EnchantedPlayer,
         }),
         Scope::Any => {}
     }
@@ -9876,7 +11480,9 @@ fn parse_graveyard_redirect_replacement(
         Outcome::Exile {
             enter_with_counters,
         } => enter_with_counters.clone(),
-        Outcome::ShuffleBack { .. } => vec![],
+        Outcome::ShuffleBack { .. }
+        | Outcome::LibraryTop { .. }
+        | Outcome::LibraryBottom { .. } => vec![],
     };
 
     // Build the ChangeZone redirect. `event_modifiers_for_ability` extracts the
@@ -9923,6 +11529,7 @@ fn parse_graveyard_redirect_replacement(
         chain
     });
 
+    let optional_outcome = matches!(outcome, Outcome::LibraryTop { optional: true });
     let execute = match outcome {
         Outcome::Exile { .. } => match consequent {
             Some(chain) => redirect.sub_ability(chain),
@@ -9933,6 +11540,46 @@ fn parse_graveyard_redirect_replacement(
         // that chain's tail. No card in the class carries one, and silently
         // dropping it is what this change exists to stop — fail closed instead.
         Outcome::ShuffleBack { .. } if consequent.is_some() => return None,
+        // CR 401.4: a moved object put into a library goes on top unless the
+        // effect says otherwise — the bare redirect is the whole outcome.
+        Outcome::LibraryTop { .. } if consequent.is_some() => return None,
+        // CR 401.4: "on top of its owner's library" — the redirect carries the
+        // position, so the moved object is not left at the default placement.
+        Outcome::LibraryTop { .. } => AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::PutAtLibraryPosition {
+                target: TargetFilter::SelfRef,
+                count: QuantityExpr::Fixed { value: 1 },
+                position: crate::types::ability::LibraryPosition::Top,
+                arranger: None,
+            },
+        ),
+        Outcome::LibraryBottom { .. } if consequent.is_some() => return None,
+        // CR 614.1a + CR 701.20a: "revealed and put on the bottom of that
+        // player's library" — the redirect carries the position, and the reveal
+        // follows as the replacement's own consequent.
+        Outcome::LibraryBottom { reveal } => {
+            let bottom = AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::PutAtLibraryPosition {
+                    target: TargetFilter::SelfRef,
+                    count: QuantityExpr::Fixed { value: 1 },
+                    position: crate::types::ability::LibraryPosition::Bottom,
+                    arranger: None,
+                },
+            );
+            if reveal {
+                bottom.sub_ability(AbilityDefinition::new(
+                    AbilityKind::Spell,
+                    Effect::Reveal {
+                        target: TargetFilter::SelfRef,
+                        disclosure: Default::default(),
+                    },
+                ))
+            } else {
+                bottom
+            }
+        }
         Outcome::ShuffleBack { reveal } => {
             // CR 701.24: shuffle into owner's library. CR 400.3 is the owner-routing
             // authority — TargetFilter::Owner resolves to state.objects[source_id].owner,
@@ -9949,6 +11596,7 @@ fn parse_graveyard_redirect_replacement(
                     AbilityKind::Spell,
                     Effect::Reveal {
                         target: TargetFilter::SelfRef,
+                        disclosure: Default::default(),
                     },
                 )
                 .sub_ability(shuffle)
@@ -9963,8 +11611,16 @@ fn parse_graveyard_redirect_replacement(
         .execute(execute)
         .destination_zone(Zone::Graveyard)
         .description(original_text.to_string());
+    if optional_outcome {
+        // CR 614.1a + CR 109.5: "you may" — the affected object's controller
+        // chooses whether to apply the replacement.
+        def = def.mode(ReplacementMode::Optional { decline: None });
+    }
     if let Some(filter) = valid_card {
         def = def.valid_card(filter);
+    }
+    if let Some(condition) = unless_cycled {
+        def = def.condition(condition);
     }
 
     // CR 113.6b: "An ability that states which zones it functions in functions
@@ -10037,6 +11693,7 @@ fn parse_graveyard_redirect_replacement(
         Some(Duration::UntilNextTurnOf { .. })
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
+        | Some(Duration::UntilEndOfAddedPhase { .. })
         | Some(Duration::UntilNextStepOf { .. }) => return None,
         // CR 604.2 + CR 611.2b: these end on an event or a condition rather
         // than a turn window, so `expiry: None` is the CORRECT answer, not an
@@ -10051,6 +11708,9 @@ fn parse_graveyard_redirect_replacement(
         // CR 611.2a + CR 601.2i: no replacement expiry ends at a spell-cast
         // event, so the definition is declined rather than left unbounded.
         Some(Duration::UntilEvent { .. }) => return None,
+        // CR 610.3: no replacement expiry is keyed on another object leaving,
+        // so the definition is declined rather than left unbounded.
+        Some(Duration::UntilObjectLeavesPlay { .. }) => return None,
     }
 
     Some(def)
@@ -10074,53 +11734,120 @@ fn parse_fixed_damage_threshold_antecedent(
     Ok((rest, (source, threshold, combat_scope)))
 }
 
+/// CR 614.1a: the spine of a fixed-output damage threshold replacement —
+/// ```text
+/// "if " ("a" | "an" | "any") [<type phrase>] "source would deal " N " or more "
+///   ["noncombat " | "combat "] "damage " <recipient> [" this turn"] ", "
+///   ("it" | "that source") " deals " M " damage " <that recipient> " instead" ["."]
+/// ```
+/// The result must refer back to the original recipient rather than introduce a
+/// different one. The window is returned rather than judged here: a printed
+/// static carries none (Gisela-class statics, CR 604.2), while a resolving spell
+/// states "this turn" (CR 611.2a — Equal Treatment).
+struct FixedDamageThreshold {
+    source_filter: Option<TargetFilter>,
+    threshold: u32,
+    recipient: DamageTargetFilter,
+    output: u32,
+    window: Option<Duration>,
+}
+
+fn parse_fixed_damage_threshold_clause(input: &str) -> OracleResult<'_, FixedDamageThreshold> {
+    let (rest, (source, threshold, combat_scope)) = parse_fixed_damage_threshold_antecedent(input)?;
+    if combat_scope.is_some() {
+        return Err(oracle_err(input));
+    }
+    let (_, source_filter) = all_consuming(preceded(
+        alt((nom_primitives::parse_article, value((), tag("any ")))),
+        alt((
+            value(None, tag("source")),
+            terminated(parse_type_phrase, tag(" source")).map(Some),
+        )),
+    ))
+    .parse(source)?;
+    let (_, threshold) = all_consuming(nom_primitives::parse_number).parse(threshold)?;
+    let (rest, recipient) = parse_damage_target_phrase(rest)?;
+    let (rest, window) = opt(value(Duration::UntilEndOfTurn, tag(" this turn"))).parse(rest)?;
+    let (rest, _) = tag(", ").parse(rest)?;
+    let (rest, _) = alt((tag("it deals "), tag("that source deals "))).parse(rest)?;
+    let (rest, output) = nom_primitives::parse_number(rest)?;
+    let (rest, _) = tag(" damage ").parse(rest)?;
+    let (rest, _) = peek(alt((tag("to you"), tag("to that ")))).parse(rest)?;
+    let (rest, result_recipient) = parse_damage_target_phrase(rest)?;
+    if recipient != result_recipient {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = (tag(" instead"), opt(char('.')), multispace0).parse(rest)?;
+    Ok((
+        rest,
+        FixedDamageThreshold {
+            source_filter,
+            threshold,
+            recipient,
+            output,
+            window,
+        },
+    ))
+}
+
 /// CR 614.1a: A fixed-output threshold replaces this same source's damage to
 /// this same recipient. Only the complete, duration-free production is claimed.
 fn parse_fixed_damage_threshold_replacement(
     norm_lower: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
-    fn parse_clause(input: &str) -> OracleResult<'_, ReplacementDefinition> {
-        let (rest, (source, threshold, combat_scope)) =
-            parse_fixed_damage_threshold_antecedent(input)?;
-        if combat_scope.is_some() {
-            return Err(oracle_err(input));
-        }
-        let (_, source_filter) = all_consuming(preceded(
-            nom_primitives::parse_article,
-            alt((
-                value(None, tag("source")),
-                terminated(parse_type_phrase, tag(" source")).map(Some),
-            )),
-        ))
-        .parse(source)?;
-        let (_, threshold) = all_consuming(nom_primitives::parse_number).parse(threshold)?;
-        let (rest, recipient) = parse_damage_target_phrase(rest)?;
-        let (rest, _) = tag(", ").parse(rest)?;
-        let (rest, _) = alt((tag("it deals "), tag("that source deals "))).parse(rest)?;
-        let (rest, output) = nom_primitives::parse_number(rest)?;
-        let (rest, _) = tag(" damage ").parse(rest)?;
-        // A matching domain alone is insufficient: the result must refer back
-        // to the original recipient, rather than introduce a different one.
-        let (rest, _) = peek(alt((tag("to you"), tag("to that ")))).parse(rest)?;
-        let (rest, result_recipient) = parse_damage_target_phrase(rest)?;
-        if recipient != result_recipient {
-            return Err(oracle_err(input));
-        }
-        let (rest, _) = (tag(" instead"), opt(char('.')), multispace0).parse(rest)?;
-        let mut definition = ReplacementDefinition::new(ReplacementEvent::DamageDone)
-            .damage_modification(DamageModification::SetTo { value: output })
-            .damage_target_filter(recipient);
-        if let Some(source_filter) = source_filter {
-            definition = definition.damage_source_filter(source_filter);
-        }
-        let definition =
-            with_event_amount_threshold(definition, threshold).ok_or_else(|| oracle_err(input))?;
-        Ok((rest, definition))
+    let (_, clause) = all_consuming(parse_fixed_damage_threshold_clause)
+        .parse(norm_lower)
+        .ok()?;
+    if clause.window.is_some() {
+        return None;
     }
-
-    let (_, definition) = all_consuming(parse_clause).parse(norm_lower).ok()?;
+    let mut definition = ReplacementDefinition::new(ReplacementEvent::DamageDone)
+        .damage_modification(DamageModification::SetTo {
+            value: clause.output,
+        })
+        .damage_target_filter(clause.recipient);
+    if let Some(source_filter) = clause.source_filter {
+        definition = definition.damage_source_filter(source_filter);
+    }
+    let definition = with_event_amount_threshold(definition, clause.threshold)?;
     Some(definition.description(original_text.to_string()))
+}
+
+/// CR 611.2a + CR 614.1a: the resolving-spell form of the fixed-output threshold
+/// — "If any source would deal 1 or more damage to a permanent or player this
+/// turn, it deals 2 damage to that permanent or player instead" (Equal
+/// Treatment). The effect lasts for its stated window and applies to every
+/// matching damage event in it, so it is a continuous modification, not a
+/// CR 614.5 one-opportunity shield.
+///
+/// Only the "1 or more" threshold is claimed: CR 120.8 makes it hold for every
+/// damage event (a source that would deal 0 damage deals none), so it needs no
+/// event-amount gate. A higher threshold needs a gate the created shield cannot
+/// carry yet and falls through.
+#[inline(never)]
+fn parse_continuous_fixed_damage_threshold(norm_lower: &str) -> Option<Effect> {
+    let (_, clause) = all_consuming(parse_fixed_damage_threshold_clause)
+        .parse(norm_lower)
+        .ok()?;
+    if clause.window != Some(Duration::UntilEndOfTurn) || clause.threshold != 1 {
+        return None;
+    }
+    Some(Effect::CreateDamageReplacement {
+        source_filter: clause.source_filter,
+        combat_scope: None,
+        target_filter: Some(clause.recipient),
+        modification: Some(DamageModification::SetTo {
+            value: clause.output,
+        }),
+        redirect_to: None,
+        redirect_amount: None,
+        redirect_amount_dynamic: None,
+        redirect_object_filter: None,
+        recipient_object_filter: None,
+        redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
+    })
 }
 
 /// CR 614.1a: Extract a typed object recipient from a damage-modification
@@ -10557,6 +12284,7 @@ fn damage_target_filter_to_prevent_target(
             DamageTargetPlayerScope::Controller => Some(TargetFilter::Controller),
             DamageTargetPlayerScope::Opponent
             | DamageTargetPlayerScope::SourceChosenPlayer
+            | DamageTargetPlayerScope::OtherSourceChosenPlayer
             | DamageTargetPlayerScope::InstallTarget
             | DamageTargetPlayerScope::Specific(_) => None,
         },
@@ -10611,6 +12339,13 @@ pub(super) fn parse_oneshot_damage_replacement_with_subject(
         return Some((effect, None));
     }
 
+    // CR 614.9 + CR 614.5: the passive whole-event form — "the next time damage
+    // would be dealt to <recipient> this turn, that damage is dealt to
+    // <destination> instead" (Mirrorwood Treefolk).
+    if let Some(effect) = parse_oneshot_next_time_damage_dealt_redirect(norm_lower) {
+        return Some((effect, None));
+    }
+
     // CR 614.9 + CR 609.7a: the ACTIVE-voice next-N form — "the next N damage
     // that <a source of your choice> would deal to <victim> this turn is dealt
     // to <destination> instead" (Harm's Way). Disjoint from both passive forms
@@ -10638,10 +12373,10 @@ pub(super) fn parse_oneshot_damage_replacement_with_subject(
     {
         return Some((effect, subject));
     }
-    parse_other_oneshot_damage_replacement(norm_lower).map(|effect| (effect, None))
+    parse_other_oneshot_damage_replacement(norm_lower, ctx).map(|effect| (effect, None))
 }
 
-fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
+fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // CR 611.2a + CR 614.9: the CONTINUOUS class — "[until end of turn,] all
     // damage that would be dealt [this turn] to <victim> is dealt to <recipient>
     // instead" (Heroic Sacrifice, Gideon's Sacrifice, Saving Grace). Its required
@@ -10649,7 +12384,12 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
     // from the "the next time" spine below, so ordering here is for readability,
     // not for disambiguation.
     if let Some(effect) = parse_continuous_source_damage_redirect(norm_lower)
+        .or_else(|| {
+            parse_continuous_chosen_source_target_redirect(norm_lower, ctx.subject.as_ref())
+        })
         .or_else(|| parse_continuous_all_damage_redirect(norm_lower))
+        .or_else(|| parse_continuous_optional_damage_redirect(norm_lower))
+        .or_else(|| parse_continuous_fixed_damage_threshold(norm_lower))
     {
         return Some(effect);
     }
@@ -10700,7 +12440,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
             Some(filter)
         }
         Some(_) => return Some(Effect::unimplemented("damage replacement", norm_lower)),
-        None => None,
+        None => parse_damage_to_self_recipient(would_clause).then_some(TargetFilter::SelfRef),
     };
     let target_filter = if recipient_object_filter.is_some() {
         None
@@ -10719,19 +12459,25 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
             modification: Some(modification),
             redirect_to: None,
             redirect_amount: None,
+            redirect_amount_dynamic: None,
             redirect_object_filter: None,
             recipient_object_filter,
             // CR 614.5: "the next time …" is spent by its single event.
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
         });
     }
 
     // CR 614.9: redirection one-shot.
     if let Some(redirect_to) = parse_redirect_recipient(result_clause) {
-        // "its controller" / "that source's controller" requires a source
-        // captured by the would-deal clause. Decline rather than inventing a
-        // recipient authority for a source-less redirection tail.
-        if redirect_to == DamageRedirectTarget::DamageSourceController && source_filter.is_none() {
+        // "its controller" / "that source's controller" / "itself" requires a
+        // source captured by the would-deal clause. Decline rather than
+        // inventing a recipient authority for a source-less redirection tail.
+        if matches!(
+            redirect_to,
+            DamageRedirectTarget::DamageSourceController | DamageRedirectTarget::DamageSource
+        ) && source_filter.is_none()
+        {
             return None;
         }
         let redirect_object_filter = match redirect_to {
@@ -10765,7 +12511,10 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
             // `parse_continuous_all_damage_redirect` is where that recipient
             // lives, and it likewise declares no slot.
             DamageRedirectTarget::Controller
+            | DamageRedirectTarget::SourceOwner
             | DamageRedirectTarget::DamageSourceController
+            | DamageRedirectTarget::DamageRecipientController
+            | DamageRedirectTarget::DamageSource
             | DamageRedirectTarget::SourceObject
             | DamageRedirectTarget::AttachedToSource => None,
         };
@@ -10776,10 +12525,12 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
             modification: None,
             redirect_to: Some(redirect_to),
             redirect_amount: None,
+            redirect_amount_dynamic: None,
             redirect_object_filter,
             recipient_object_filter,
             // CR 614.5: "the next time …" is spent by its single event.
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
         });
     }
 
@@ -10789,7 +12540,28 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
     // route the source-scoped one-shot prevention through it rather than
     // duplicating the shield-creation flow.
     if has_event_relative_prevention_amount(result_clause) {
-        return Some(Effect::unimplemented("prevent", result_clause));
+        // CR 615.1a + CR 615.8: "the next time a source of your choice would deal
+        // damage to you this turn, prevent half that damage, rounded down" (Dark
+        // Sphere) — a one-opportunity shield whose prevented amount is read from
+        // the damage event it applies to. An unbound amount stays an honest gap.
+        return Some(
+            match parse_oneshot_prevention_formula_result(result_clause) {
+                Some(value) => Effect::CreateDamageReplacement {
+                    source_filter,
+                    combat_scope,
+                    target_filter,
+                    modification: Some(DamageModification::PreventionMinus { value }),
+                    redirect_to: None,
+                    redirect_amount: None,
+                    redirect_amount_dynamic: None,
+                    redirect_object_filter: None,
+                    recipient_object_filter,
+                    redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                    mode: crate::types::ability::ReplacementMode::Mandatory,
+                },
+                None => Effect::unimplemented("prevent", result_clause),
+            },
+        );
     }
 
     if is_complete_oneshot_prevention_result(result_clause) {
@@ -10853,6 +12625,21 @@ fn is_complete_oneshot_prevention_result(input: &str) -> bool {
     .is_ok()
 }
 
+/// CR 615.1a: the event-relative result of a one-shot prevention — "prevent
+/// half that damage, rounded down" — through the shared prevention-formula
+/// grammar. The whole result clause must be consumed.
+#[inline(never)]
+fn parse_oneshot_prevention_formula_result(input: &str) -> Option<PreventionFormula> {
+    all_consuming(delimited(
+        (multispace0, tag::<_, _, OracleError<'_>>("prevent ")),
+        parse_damage_prevention_formula,
+        (opt(char('.')), multispace0),
+    ))
+    .parse(input)
+    .ok()
+    .map(|(_, formula)| formula)
+}
+
 /// CR 510.2 + CR 120.1: Parse the scope/recipient tail of a source-scoped
 /// one-shot prevention's would-deal clause — the text after "would deal" and
 /// before the "this turn" / "this combat" window: "[combat] damage [to
@@ -10894,9 +12681,8 @@ fn parse_oneshot_source_anaphor(input: &str) -> OracleResult<'_, &str> {
 ///
 /// The subject of the "would deal" clause is a DECLARED TARGET ("target
 /// creature", "another target creature", "other target creature") or the
-/// non-trigger anaphor "that creature". Inside a trigger body (Ria Ivor) a
-/// proven declared-target prevention fails closed to `Effect::unimplemented`
-/// (see decline outcome 3). The prevention is source-scoped: the
+/// non-trigger anaphor "that creature". The declared-target form is admitted
+/// inside a trigger body too (Ria Ivor). The prevention is source-scoped: the
 /// chosen creature is captured as the damage source (CR 609.7a `ParentTargetSlot`
 /// sentinel, concretized to `SpecificObject` at resolution) with a typed
 /// CR 609.7b recheck leaf (`Typed(creature)`; CR 115.1: the target slot is
@@ -10920,10 +12706,6 @@ fn parse_oneshot_source_anaphor(input: &str) -> OracleResult<'_, &str> {
 ///    but the scope/recipient tail does not parse or names an unsupported
 ///    recipient: returns `Some(Effect::unimplemented(..))`, an honest gap that
 ///    never falls through to the generic branch's unscoped, source-less shield.
-/// 3. Trigger body, subject and result proven — returns
-///    `Some(Effect::unimplemented(..))`: the combat-damage pipeline cannot yet
-///    keep a one-shot shield bound to a whole redirected/split combat damage
-///    instance or pause for its replacement-ordering choice.
 #[cfg(test)]
 fn parse_oneshot_target_source_prevent(norm_lower: &str, ctx: &ParseContext) -> Option<Effect> {
     parse_oneshot_target_source_prevent_with_subject(norm_lower, ctx).map(|(effect, _)| effect)
@@ -10977,14 +12759,12 @@ fn parse_oneshot_target_source_prevent_with_subject(
         // through `parse_target`: a `parse_target` call, whose context carries
         // no object antecedent, resolves the
         // demonstrative via `resolve_pronoun_target`'s default branch to
-        // `ParentTarget`, which would drop the CR 609.7b recheck leaf and
-        // break the exact-shape contract of
-        // `is_oneshot_target_source_prevent_shape` (`And{[ParentTargetSlot{0},
-        // Typed(creature)]}`). Theoretical gap (noted): "that creature" with a
-        // QUALIFIER ("that creature spell", "that creature you control") is
-        // not in the current corpus; if it ever appears, this branch must
-        // extend to parse the qualified noun phrase and the shape predicate
-        // must be revisited accordingly.
+        // `ParentTarget`, which would drop the CR 609.7b recheck leaf of the
+        // `And{[ParentTargetSlot{0}, Typed(creature)]}` source filter.
+        // Theoretical gap (noted): "that creature" with a QUALIFIER ("that
+        // creature spell", "that creature you control") is not in the current
+        // corpus; if it ever appears, this branch must extend to parse the
+        // qualified noun phrase.
         preceded(
             map_opt(
                 cond(!ctx.in_trigger, parse_oneshot_source_anaphor),
@@ -11021,16 +12801,6 @@ fn parse_oneshot_target_source_prevent_with_subject(
         return None;
     }
 
-    // Trigger-body declared-target source prevention (Ria Ivor, Bane of
-    // Bladehold) stays an honest gap: the combat-damage pipeline does not yet
-    // preserve a replacement-ordering choice or treat a redirected/split combat
-    // damage instance as one instance for a one-shot shield, so a lowered shield
-    // could prevent only part of the instance or none of it. Fail closed rather
-    // than fall through to the generic branch's unscoped, source-less shield.
-    if ctx.in_trigger {
-        return Some((Effect::unimplemented("prevent", norm_lower), None));
-    }
-
     // CR 511.2: "this turn" → UntilEndOfTurn (expires at cleanup, CR 514.2);
     // "this combat" → UntilEndOfCombat (combat-scoped one-shots). The shared
     // `parse_duration` authority recognizes both via `parse_current_phase_duration`.
@@ -11062,7 +12832,7 @@ fn parse_oneshot_target_source_prevent_with_subject(
     // CR 615.8: "the next time a specific source would deal damage" prevents that source's next damage instance only.
     Some((
         Effect::PreventDamage {
-            amount: PreventionAmount::All,
+            amount: PreventionAmount::NextInstance,
             amount_dynamic: None,
             // CR 115.10a + CR 120.1: the recipient phrase ("to one or more players") is a SCOPE, not a target — the only declared target is the source (hosted by damage_source_filter's And, CR 115.1).
             target,
@@ -11115,6 +12885,23 @@ pub(crate) fn parse_oneshot_draw_replacement(norm_lower: &str) -> Option<Effect>
     {
         return None;
     }
+    // CR 614.1a + CR 121.1: whose draw is watched. "they" / "that player" is
+    // the player the creating trigger bound (Urabrask, Heretic Praetor: "At the
+    // beginning of each opponent's upkeep, the next time they would draw");
+    // anything else keeps the creating ability's controller (the Words cycle).
+    let drawer = alt((
+        value(
+            Some(crate::types::ability::ControllerRef::ScopedPlayer),
+            alt((
+                tag::<_, _, OracleError<'_>>("they would draw"),
+                tag("that player would draw"),
+            )),
+        ),
+        value(None, tag("you would draw")),
+    ))
+    .parse(after_prefix)
+    .ok()
+    .and_then(|(_, drawer)| drawer);
 
     // CR 614.6: isolate the substitute payload — the clause after "this turn,"
     // up to (and excluding) the trailing "instead". Split with the shared nom
@@ -11143,7 +12930,10 @@ pub(crate) fn parse_oneshot_draw_replacement(norm_lower: &str) -> Option<Effect>
         return Some(destination);
     }
 
-    let payload = parse_effect_chain(payload_text, AbilityKind::Spell);
+    let mut payload = parse_effect_chain(payload_text, AbilityKind::Spell);
+    if drawer.is_some() {
+        bind_drawer_library_anaphor(&mut payload);
+    }
     // Honest-gap guard: a payload with an Unimplemented anywhere in its chain
     // is not a clean replacement — leave the whole line an honest gap.
     if super::oracle::has_unimplemented(&payload) {
@@ -11159,8 +12949,25 @@ pub(crate) fn parse_oneshot_draw_replacement(norm_lower: &str) -> Option<Effect>
     }
 
     Some(Effect::CreateDrawReplacement {
+        drawer,
         replacement_effect: Box::new(payload),
     })
+}
+
+/// CR 608.2c + CR 121.1: in a substitute for ANOTHER player's draw ("instead
+/// they exile the top card of their library" — Urabrask, Heretic Praetor),
+/// "they"/"their library" is the player whose draw is replaced, not a parent
+/// target: the creating trigger announced none. The resolver binds that player
+/// as the substitute's scoped player, so the library reference reads it.
+fn bind_drawer_library_anaphor(def: &mut crate::types::ability::AbilityDefinition) {
+    if let Effect::ExileTop { player, .. } = &mut *def.effect {
+        if matches!(player, TargetFilter::ParentTarget) {
+            *player = TargetFilter::ScopedPlayer;
+        }
+    }
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        bind_drawer_library_anaphor(sub);
+    }
 }
 
 /// CR 406.3 + CR 608.2c: "put the top card of the exiled pile into its owner's
@@ -11222,6 +13029,7 @@ fn parse_exiled_pile_top_card_move(payload: &str) -> Option<Effect> {
         move_to_hand,
     )));
     Some(Effect::CreateDrawReplacement {
+        drawer: None,
         replacement_effect: Box::new(substitute),
     })
 }
@@ -11265,31 +13073,95 @@ fn parse_entering_copy_subject(input: &str) -> OracleResult<'_, TargetFilter> {
     .parse(input)
 }
 
-/// CR 614.1a + CR 614.12 + CR 707.2: Parse a resolving-spell replacement shield
-/// of the form "the next time one or more creatures or planeswalkers enter this
-/// turn, they enter as copies of the chosen creature" (Mystic Reflection).
-///
-/// The shield is global (`AddTargetReplacement { target: None }`) because it
-/// watches the next matching battlefield-entry event, not the chosen creature.
-/// The copy source is emitted as `ParentTarget` and concretized to the already
-/// selected target when `AddTargetReplacement` installs the shield.
-pub(crate) fn parse_oneshot_enter_as_copy_replacement(norm_lower: &str) -> Option<Effect> {
-    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time ")
-        .parse(norm_lower)
+/// CR 614.1a + CR 614.12: the entrants a one-shot entry shield watches —
+/// "one or more creatures or planeswalkers" (Mystic Reflection) or "one or
+/// more <type phrase>" (Storyweave's "enchantment creatures you control").
+fn parse_oneshot_entry_subject(input: &str) -> Option<(&str, TargetFilter)> {
+    if let Ok((rest, filter)) = parse_entering_copy_subject(input) {
+        return Some((rest, filter));
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>("one or more ")
+        .parse(input)
         .ok()?;
-    let (rest, valid_card) = parse_entering_copy_subject(rest).ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" enter this turn, ")
-        .parse(rest)
-        .ok()?;
+    let (filter, rest) = parse_type_phrase_folding(rest);
+    if filter == TargetFilter::Typed(TypedFilter::default()) {
+        return None;
+    }
+    Some((rest, filter))
+}
+
+/// CR 614.1a + CR 707.2: "they enter as copies of the chosen creature" — the
+/// entrants become copies of the spell's already chosen target.
+fn parse_oneshot_entry_copy_payload(input: &str) -> OracleResult<'_, Effect> {
     let (rest, _) = alt((
         tag::<_, _, OracleError<'_>>("they enter as copies of "),
         tag("they enter as a copy of "),
     ))
-    .parse(rest)
-    .ok()?;
+    .parse(input)?;
+    let (rest, _) = alt((tag("the chosen creature"), tag("the chosen permanent"))).parse(rest)?;
+    Ok((
+        rest,
+        Effect::BecomeCopy {
+            target: TargetFilter::ParentTarget,
+            recipient: crate::types::ability::CopyRecipient::Source,
+            duration: None,
+            mana_value_limit: None,
+            additional_modifications: Vec::new(),
+        },
+    ))
+}
+
+/// CR 614.1c + CR 122.6: "each enters with N additional <kind> counters on it"
+/// — each entrant enters with those counters (Storyweave).
+fn parse_oneshot_entry_counters_payload(input: &str) -> OracleResult<'_, Effect> {
     let (rest, _) = alt((
-        tag::<_, _, OracleError<'_>>("the chosen creature"),
-        tag("the chosen permanent"),
+        tag::<_, _, OracleError<'_>>("each enters with "),
+        tag("each of them enters with "),
+        tag("they enter with "),
+    ))
+    .parse(input)?;
+    let (rest, count) = nom_primitives::parse_number.parse(rest)?;
+    let (rest, _) = tag(" additional ").parse(rest)?;
+    let (rest, counter_type) = nom_primitives::parse_counter_type_typed.parse(rest)?;
+    let (rest, _) = (
+        tag(" counter"),
+        opt(tag("s")),
+        tag(" on "),
+        alt((tag("it"), tag("them"))),
+    )
+        .parse(rest)?;
+    let value = i32::try_from(count).map_err(|_| oracle_err(rest))?;
+    Ok((
+        rest,
+        Effect::PutCounter {
+            counter_type,
+            count: QuantityExpr::Fixed { value },
+            target: TargetFilter::SelfRef,
+        },
+    ))
+}
+
+/// CR 614.1a + CR 614.12: Parse a resolving-spell replacement shield of the
+/// form "the next time one or more <entrants> enter this turn, <how they
+/// enter>": as copies of the chosen creature (Mystic Reflection, CR 707.2) or
+/// with additional counters (Storyweave, CR 614.1c).
+///
+/// The shield is global (`AddTargetReplacement { target: None }`) because it
+/// watches the next matching battlefield-entry event, not a chosen object, and
+/// it applies to every entrant of that one event before it is spent. A copy
+/// source is emitted as `ParentTarget` and concretized to the already selected
+/// target when `AddTargetReplacement` installs the shield.
+pub(crate) fn parse_oneshot_entry_replacement(norm_lower: &str) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time ")
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, valid_card) = parse_oneshot_entry_subject(rest)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" enter this turn, ")
+        .parse(rest)
+        .ok()?;
+    let (rest, effect) = alt((
+        parse_oneshot_entry_copy_payload,
+        parse_oneshot_entry_counters_payload,
     ))
     .parse(rest)
     .ok()?;
@@ -11301,16 +13173,7 @@ pub(crate) fn parse_oneshot_enter_as_copy_replacement(norm_lower: &str) -> Optio
     let mut replacement = ReplacementDefinition::new(ReplacementEvent::ChangeZone)
         .valid_card(valid_card)
         .destination_zone(Zone::Battlefield)
-        .execute(AbilityDefinition::new(
-            AbilityKind::Spell,
-            Effect::BecomeCopy {
-                target: TargetFilter::ParentTarget,
-                recipient: crate::types::ability::CopyRecipient::Source,
-                duration: None,
-                mana_value_limit: None,
-                additional_modifications: Vec::new(),
-            },
-        ));
+        .execute(AbilityDefinition::new(AbilityKind::Spell, effect));
     replacement.consume_on_apply = true;
     replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
 
@@ -11452,6 +13315,30 @@ pub(crate) fn parse_planar_die_planeswalk_replacement(norm_lower: &str) -> Optio
     })
 }
 
+/// CR 615.7 + CR 107.3a + CR 614.9: the cap of a passive "the next <N> damage
+/// … is dealt to … instead" redirection. A literal is the static `Next(n)`
+/// cap; any other count from the shared count grammar ("the next X damage" —
+/// Hazduhr the Abbot, Captain's Maneuver) is carried as the dynamic cap, which
+/// the resolver snapshots into `Next(n)` when the effect is created, with
+/// `Next(1)` as the static placeholder (the `PreventDamage` convention).
+/// Like the count grammar it delegates to, it consumes the space after the
+/// count, so the caller's next tag starts at the following word.
+fn parse_next_n_redirect_amount(
+    input: &str,
+) -> OracleResult<'_, (PreventionAmount, Option<QuantityExpr>)> {
+    let (rest, quantity) = crate::parser::oracle_util::parse_count_expr_combinator(input)?;
+    Ok((
+        rest,
+        match quantity {
+            QuantityExpr::Fixed { value } => (
+                PreventionAmount::Next(u32::try_from(value).unwrap_or(0)),
+                None,
+            ),
+            dynamic => (PreventionAmount::Next(1), Some(dynamic)),
+        },
+    ))
+}
+
 /// CR 614.9 + CR 614.5: Parse the en-Kor cycle's one-shot redirection —
 /// "the next N damage that would be dealt to ~ this turn is dealt to target
 /// creature you control instead" (Nomads / Lancers / Outrider / Shaman / Spirit
@@ -11462,11 +13349,24 @@ pub(crate) fn parse_planar_die_planeswalk_replacement(norm_lower: &str) -> Optio
 /// recipient is a chosen target ("target creature you control", or "any target"
 /// — Zhalfirin Crusader). The amount N is retained as a depletion-style
 /// redirection cap so only that much damage is moved to the chosen recipient.
+///
+/// CR 303.4m + CR 301.5a: the original recipient may instead be the source's
+/// attached host — "enchanted creature" / "equipped creature" (Ward of Piety) —
+/// encoded as the context-ref `recipient_object_filter: AttachedTo`, which the
+/// resolver binds to the host at resolution and hosts the shield on.
 fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effect> {
-    let (rest, (_, amount, _)) = (
+    let (rest, (_, (redirect_amount, redirect_amount_dynamic), _, recipient, _)) = (
         tag::<_, _, OracleError<'_>>("the next "),
-        nom_primitives::parse_number,
-        tag::<_, _, OracleError<'_>>(" damage that would be dealt to ~ this turn is dealt to "),
+        parse_next_n_redirect_amount,
+        tag::<_, _, OracleError<'_>>("damage that would be dealt to "),
+        alt((
+            value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
+            value(
+                TargetFilter::AttachedTo,
+                alt((tag("enchanted creature"), tag("equipped creature"))),
+            ),
+        )),
+        tag::<_, _, OracleError<'_>>(" this turn is dealt to "),
     )
         .parse(norm_lower)
         .ok()?;
@@ -11476,19 +13376,27 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
     // CR 614.9 + CR 115.4: an "any target" recipient may be a player, creature,
     // planeswalker or battle; the domain is enforced by the targeting authority
     // (ability_utils::effect_slot_denotes_damage_any_target).
-    let (rest, redirect_object_filter) = alt((
-        value(
-            inject_controller(
-                TargetFilter::Typed(TypedFilter::creature()),
-                ControllerRef::You,
-            ),
-            tag::<_, _, OracleError<'_>>("target creature you control"),
+    // CR 108.3 + CR 614.9: or the source's owner ("its owner" — Personal
+    // Incarnation), a player read off the source that surfaces no slot.
+    let (rest, (redirect_to, redirect_object_filter)) = alt((
+        map(
+            alt((
+                value(
+                    inject_controller(
+                        TargetFilter::Typed(TypedFilter::creature()),
+                        ControllerRef::You,
+                    ),
+                    tag::<_, _, OracleError<'_>>("target creature you control"),
+                ),
+                value(
+                    TargetFilter::Typed(TypedFilter::creature()),
+                    tag("target creature"),
+                ),
+                value(TargetFilter::Any, tag("any target")),
+            )),
+            |filter| (DamageRedirectTarget::ChosenTarget, Some(filter)),
         ),
-        value(
-            TargetFilter::Typed(TypedFilter::creature()),
-            tag("target creature"),
-        ),
-        value(TargetFilter::Any, tag("any target")),
+        value((DamageRedirectTarget::SourceOwner, None), tag("its owner")),
     ))
     .parse(rest)
     .ok()?;
@@ -11504,12 +13412,14 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
         combat_scope: None,
         target_filter: None,
         modification: None,
-        redirect_to: Some(DamageRedirectTarget::ChosenTarget),
-        redirect_amount: Some(PreventionAmount::Next(amount)),
-        redirect_object_filter: Some(redirect_object_filter),
-        recipient_object_filter: Some(TargetFilter::SelfRef),
+        redirect_to: Some(redirect_to),
+        redirect_amount: Some(redirect_amount),
+        redirect_amount_dynamic,
+        redirect_object_filter,
+        recipient_object_filter: Some(recipient),
         // CR 615.7: a depleting "next N damage" shield is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -11526,20 +13436,28 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
 /// shared with the active-voice sibling through
 /// [`parse_next_n_redirect_destination`].
 fn parse_oneshot_next_n_damage_to_target_redirect(norm_lower: &str) -> Option<Effect> {
-    let (rest, (_, amount, _)) = (
+    let (rest, (_, (redirect_amount, redirect_amount_dynamic), _)) = (
         tag::<_, _, OracleError<'_>>("the next "),
-        nom_primitives::parse_number,
-        tag::<_, _, OracleError<'_>>(" damage that would be dealt to "),
+        parse_next_n_redirect_amount,
+        tag::<_, _, OracleError<'_>>("damage that would be dealt "),
     )
         .parse(norm_lower)
         .ok()?;
 
     // CR 115.1: the original recipient is a chosen object target ("target white
-    // creature", "target legendary creature you control", …). Capture the target
-    // phrase up to the " this turn is dealt to " spine.
-    let (rest, recipient_text) = take_until::<_, _, OracleError<'_>>(" this turn is dealt to ")
-        .parse(rest)
-        .ok()?;
+    // creature", "target legendary creature you control", …). The duration sits
+    // after it ("dealt to <target> this turn is dealt to") or, in older
+    // templating, before it ("dealt this turn to <target> is dealt to" —
+    // Hazduhr the Abbot); both spines end at the redirection's " is dealt to ".
+    let (rest, recipient_text) = alt((
+        preceded(
+            tag::<_, _, OracleError<'_>>("to "),
+            terminated(take_until(" this turn is dealt to "), tag(" this turn")),
+        ),
+        preceded(tag("this turn to "), take_until(" is dealt to ")),
+    ))
+    .parse(rest)
+    .ok()?;
     // CR 115.1: the original recipient must be an explicit chosen target
     // ("target white creature", "target legendary creature you control"). Gate on
     // the `target` keyword via a combinator — the en-Kor `~` recipient (owned by
@@ -11555,7 +13473,7 @@ fn parse_oneshot_next_n_damage_to_target_redirect(norm_lower: &str) -> Option<Ef
         return None;
     }
 
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" this turn is dealt to ")
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
         .parse(rest)
         .ok()?;
 
@@ -11586,11 +13504,143 @@ fn parse_oneshot_next_n_damage_to_target_redirect(norm_lower: &str) -> Option<Ef
         target_filter: None,
         modification: None,
         redirect_to: Some(redirect_to),
-        redirect_amount: Some(PreventionAmount::Next(amount)),
+        redirect_amount: Some(redirect_amount),
+        redirect_amount_dynamic,
         redirect_object_filter,
         recipient_object_filter: Some(recipient_filter),
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
+}
+
+/// CR 614.9 + CR 614.5: one-shot redirection of the whole next damage event to
+/// a recipient — "the next time damage would be dealt to <recipient> this turn,
+/// that damage is dealt to <destination> instead" (Mirrorwood Treefolk). The
+/// recipient is the source itself (`~`) or a declared target; the destination
+/// grammar is the one the "next N damage" productions share. Unlike those, no
+/// amount caps the redirection: it is spent by the single event it replaces.
+fn parse_oneshot_next_time_damage_dealt_redirect(norm_lower: &str) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time damage would be dealt to ")
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, recipient_text) =
+        take_until::<_, _, OracleError<'_>>(" this turn, that damage is dealt to ")
+            .parse(rest)
+            .ok()?;
+    let recipient = parse_continuous_redirect_original_recipient(recipient_text, None)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" this turn, that damage is dealt to ")
+        .parse(rest)
+        .ok()?;
+    let (rest, destination) = take_until::<_, _, OracleError<'_>>(" instead")
+        .parse(rest)
+        .ok()?;
+    let (_, (redirect_to, redirect_object_filter)) =
+        all_consuming(parse_next_n_redirect_destination)
+            .parse(destination)
+            .ok()?;
+    let _ = (
+        tag::<_, _, OracleError<'_>>(" instead"),
+        opt(char('.')),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    Some(Effect::CreateDamageReplacement {
+        source_filter: None,
+        combat_scope: None,
+        target_filter: None,
+        modification: None,
+        redirect_to: Some(redirect_to),
+        redirect_amount: None,
+        redirect_amount_dynamic: None,
+        redirect_object_filter,
+        recipient_object_filter: Some(recipient),
+        // CR 614.5: "the next time …" is spent by its single event.
+        redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
+    })
+}
+
+/// CR 614.1a + CR 614.5 + CR 115.1: one-shot substitution of the next event
+/// that happens to a declared target — "the next time damage would be dealt to
+/// target creature this turn, `<effect>` instead" (Kill-Suit Cultist: "destroy
+/// that creature instead") or "the next time target land would be destroyed
+/// this turn, `<effect>` instead" (Pyramids: "remove all damage marked on it
+/// instead"). The destruction form is not regeneration (CR 701.19a names that
+/// keyword action): it neither taps the permanent nor removes it from combat.
+///
+/// The shield is installed on the chosen object, so the recipient scope is
+/// that object (`valid_card: SelfRef`, the shape a printed "if damage would be
+/// dealt to ~, `<effect>` instead" uses) and the substitute's anaphor ("that
+/// creature" / "it") names it. It is spent by the single event it replaces
+/// (CR 614.5) and lapses at cleanup if unused (CR 514.2). The substitute is a
+/// replacement, not a prevention effect (CR 615.1a): no damage is dealt and
+/// none is prevented. A recipient that is not a declared object target, or a
+/// redirect body ("that damage is dealt to …", the Mirrorwood Treefolk
+/// production) declines.
+///
+/// Returns the declared recipient and the shield; the caller declares the
+/// target and installs the shield on it as a `ParentTarget` rider.
+pub(crate) fn parse_oneshot_next_time_target_event_substitute(
+    norm_lower: &str,
+) -> Option<(TargetFilter, ReplacementDefinition)> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time ")
+        .parse(norm_lower)
+        .ok()?;
+    // The replaced event and the declared object it happens to: damage dealt
+    // to it (CR 120) or its destruction (CR 701.8).
+    let (rest, (event, recipient_text)) = alt((
+        preceded(
+            tag::<_, _, OracleError<'_>>("damage would be dealt to "),
+            terminated(take_until(" this turn, "), tag(" this turn, ")),
+        )
+        .map(|recipient| (ReplacementEvent::DamageDone, recipient)),
+        terminated(
+            take_until(" would be destroyed this turn, "),
+            tag(" would be destroyed this turn, "),
+        )
+        .map(|recipient| (ReplacementEvent::Destroy, recipient)),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (recipient, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
+    if !leftover.trim().is_empty() || !matches!(recipient, TargetFilter::Typed(_)) {
+        return None;
+    }
+    if tag::<_, _, OracleError<'_>>("that damage ")
+        .parse(rest)
+        .is_ok()
+    {
+        return None;
+    }
+    let (rest, body) = take_until::<_, _, OracleError<'_>>(" instead")
+        .parse(rest)
+        .ok()?;
+    let _ = (
+        tag::<_, _, OracleError<'_>>(" instead"),
+        opt(char('.')),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    let mut ctx = ParseContext {
+        subject: Some(TargetFilter::SelfRef),
+        in_replacement: true,
+        ..ParseContext::default()
+    };
+    let substitute =
+        parse_effect_chain_with_context_and_provenance(body, AbilityKind::Spell, &mut ctx).value;
+    if matches!(substitute.effect.as_ref(), Effect::Unimplemented { .. }) {
+        return None;
+    }
+    let mut replacement = ReplacementDefinition::new(event)
+        .execute(substitute)
+        .valid_card(TargetFilter::SelfRef);
+    // CR 614.5: "the next time" — spent by the single event it replaces.
+    replacement.consume_on_apply = true;
+    // CR 514.2: "this turn" — an unused shield ends at cleanup.
+    replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    Some((recipient, replacement))
 }
 
 /// CR 614.9 + CR 115.4: the redirect destination of the "the next N damage …
@@ -11702,10 +13752,100 @@ fn parse_oneshot_next_n_source_damage_redirect(norm_lower: &str) -> Option<Effec
         modification: None,
         redirect_to: Some(redirect_to),
         redirect_amount: Some(PreventionAmount::Next(amount)),
+        redirect_amount_dynamic: None,
         redirect_object_filter,
         recipient_object_filter: None,
         // CR 614.5: a depleting "next N damage" redirection is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
+    })
+}
+
+/// CR 611.2a + CR 614.9: the continuous redirection whose ORIGINAL recipient
+/// is a chosen TARGET:
+///
+/// ```text
+/// "all damage that would be dealt " ( "this turn to " <target> | "to " <target> " this turn" )
+///        [" by " <chosen source>] " is dealt to " <destination> " instead" ["."]  EOF
+/// ```
+///
+/// Kor Chant / Kor Dirge ("… dealt this turn to target creature you control by
+/// a source of your choice is dealt to another target creature instead"),
+/// Oracle's Attendants ("… dealt to target creature this turn by a source of
+/// your choice is dealt to ~ instead") and Sivvi's Valor ("… dealt to target
+/// creature this turn is dealt to you instead"). The target recipient and the
+/// destination are the slots of Razia's next-N form
+/// ([`parse_oneshot_next_n_damage_to_target_redirect`]); the optional source is
+/// the CR 609.7a chosen damage source of Harm's Way, and without it every
+/// source's damage moves. Nothing is spent (continuous, all).
+fn parse_continuous_chosen_source_target_redirect(
+    norm_lower: &str,
+    it_referent: Option<&TargetFilter>,
+) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("all damage that would be dealt ")
+        .parse(norm_lower)
+        .ok()?;
+    // CR 514.2: the window precedes the recipient (Kor Chant) or follows it.
+    let (rest, leading_window) = opt(tag::<_, _, OracleError<'_>>("this turn "))
+        .parse(rest)
+        .ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("to ").parse(rest).ok()?;
+    let (rest, recipient_text) = recognize(many_till(
+        anychar::<_, OracleError<'_>>,
+        peek(alt((tag(" by "), tag(" is dealt to "), tag(" this turn")))),
+    ))
+    .parse(rest)
+    .ok()?;
+    let recipient_filter =
+        parse_continuous_redirect_original_recipient(recipient_text, it_referent)?;
+    let (rest, _) = cond(
+        leading_window.is_none(),
+        tag::<_, _, OracleError<'_>>(" this turn"),
+    )
+    .parse(rest)
+    .ok()?;
+
+    // CR 609.7a: an optional chosen damage source.
+    let (rest, subject) = opt(preceded(
+        tag::<_, _, OracleError<'_>>(" by "),
+        take_until(" is dealt to "),
+    ))
+    .parse(rest)
+    .ok()?;
+    let source_filter = match subject {
+        Some(subject) => Some(parse_chosen_damage_source_subject(subject)?),
+        None => None,
+    };
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
+        .parse(rest)
+        .ok()?;
+    let (rest, destination) = take_until::<_, _, OracleError<'_>>(" instead")
+        .parse(rest)
+        .ok()?;
+    let (_, (redirect_to, redirect_object_filter)) =
+        all_consuming(parse_next_n_redirect_destination)
+            .parse(destination)
+            .ok()?;
+    let _ = (
+        tag::<_, _, OracleError<'_>>(" instead"),
+        opt(char('.')),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+
+    Some(Effect::CreateDamageReplacement {
+        source_filter,
+        combat_scope: None,
+        target_filter: None,
+        modification: None,
+        redirect_to: Some(redirect_to),
+        redirect_amount: None,
+        redirect_amount_dynamic: None,
+        redirect_object_filter,
+        recipient_object_filter: Some(recipient_filter),
+        redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -11802,10 +13942,38 @@ fn parse_continuous_all_damage_redirect(norm_lower: &str) -> Option<Effect> {
         .parse(rest)
         .ok()?;
     let (rest, victim) = parse_damage_target_phrase(rest).ok()?;
+    // CR 514.2: the window may also follow the victim ("dealt to you this turn"
+    // — Turn the Tables).
+    let (rest, _) = opt(tag::<_, _, OracleError<'_>>(" this turn"))
+        .parse(rest)
+        .ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
         .parse(rest)
         .ok()?;
-    let (rest, redirect_to) = parse_continuous_redirect_recipient(rest).ok()?;
+    let (rest, recipient) = terminated(
+        take_until::<_, _, OracleError<'_>>(" instead"),
+        peek(tag(" instead")),
+    )
+    .parse(rest)
+    .ok()?;
+    // CR 115.1 + CR 614.9: a fresh chosen target ("target attacking creature"
+    // — Turn the Tables) surfaces its own redirect slot; the anaphor and the
+    // attachment host reuse an existing one.
+    let (redirect_to, redirect_object_filter) =
+        match all_consuming(parse_continuous_redirect_recipient).parse(recipient) {
+            Ok((_, redirect_to)) => (redirect_to, None),
+            Err(_) => {
+                let (_, (redirect_to, filter)) = all_consuming(parse_chosen_redirect_target)
+                    .parse(recipient)
+                    .ok()?;
+                // A typed object target only: the continuous "… is dealt to
+                // any target instead" form has no corpus card and stays out.
+                if !matches!(filter, Some(TargetFilter::Typed(_))) {
+                    return None;
+                }
+                (redirect_to, filter)
+            }
+        };
     let (rest, _) = tag::<_, _, OracleError<'_>>(" instead").parse(rest).ok()?;
     // `strip_reminder_text` can leave " ." where the "(if it's still on the
     // battlefield)" parenthetical stood, so the final period may be detached.
@@ -11824,12 +13992,62 @@ fn parse_continuous_all_damage_redirect(norm_lower: &str) -> Option<Effect> {
         redirect_to: Some(redirect_to),
         // `None` → `PreventionAmount::All`: the whole event moves, every time.
         redirect_amount: None,
-        // CR 115.1: no NEW target slot. A chosen-permanent recipient reuses the
-        // slot the parent "Choose …" instruction already declared; an attachment
-        // host is read from the shield host's live `attached_to`.
+        redirect_amount_dynamic: None,
+        // CR 115.1: a chosen-permanent recipient reuses the slot the parent
+        // "Choose …" instruction already declared; an attachment host is read
+        // from the shield host's live `attached_to`; a fresh "target …"
+        // recipient declares its own slot here.
+        redirect_object_filter,
+        recipient_object_filter: None,
+        redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
+    })
+}
+
+/// CR 611.2a + CR 614.1a + CR 614.9: the OPTIONAL continuous redirection
+/// created by a resolving spell — "[until end of turn,] if damage would be
+/// dealt to any creature, you may have that damage dealt to you instead"
+/// (Blood of the Martyr). Like [`parse_continuous_all_damage_redirect`] it
+/// applies to every matching damage event in its window; "you may have"
+/// makes each application a choice of the effect's controller
+/// (`ReplacementMode::Optional`). Only the controller destination ("to you")
+/// is claimed; anything else declines the whole line.
+#[inline(never)]
+fn parse_continuous_optional_damage_redirect(norm_lower: &str) -> Option<Effect> {
+    // CR 514.2: the window is either still leading the line or was already
+    // lifted onto the ability's duration by the chunker (Heroic Sacrifice's
+    // spelling of the same window).
+    let (rest, (_, _, combat_scope, _, _, victim, _, _, _)) = (
+        opt(tag::<_, _, OracleError<'_>>("until end of turn, ")),
+        tag("if "),
+        parse_damage_noun_with_scope,
+        tag(" would be dealt "),
+        opt(tag("this turn ")),
+        parse_damage_target_phrase,
+        opt(tag(" this turn")),
+        tag(", you may have that damage dealt to you"),
+        tag(" instead"),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, _) = opt(preceded(multispace0, char::<_, OracleError<'_>>('.')))
+        .parse(rest)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(Effect::CreateDamageReplacement {
+        source_filter: None,
+        combat_scope,
+        target_filter: Some(victim),
+        modification: None,
+        redirect_to: Some(DamageRedirectTarget::Controller),
+        redirect_amount: None,
+        redirect_amount_dynamic: None,
         redirect_object_filter: None,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: ReplacementMode::Optional { decline: None },
     })
 }
 
@@ -11897,7 +14115,40 @@ fn parse_oneshot_source_filter(body: &str) -> Option<TargetFilter> {
     if let Some(filter) = parse_chosen_damage_source_subject(subject) {
         return Some(filter);
     }
+    if let Some(filter) = parse_declared_target_damage_source_subject(subject) {
+        return Some(filter);
+    }
     parse_damage_source_filter(body)
+}
+
+/// CR 115.1 + CR 609.7a + CR 609.7b: a declared-target damage source — "the
+/// next time target attacking creature would deal combat damage to ~ this
+/// turn, …" (Shield Dancer). The chosen creature is captured as the source
+/// through the first target slot (`ParentTargetSlot`, concretized at
+/// resolution), and the typed leaf rechecks its qualities when the damage
+/// would be dealt. The whole subject must be the target phrase.
+fn parse_declared_target_damage_source_subject(subject: &str) -> Option<TargetFilter> {
+    let (after_prefix, ()) = crate::parser::oracle_nom::target::parse_declared_target_prefix
+        .parse(subject)
+        .ok()?;
+    let (filter, tail) = parse_target_with_ctx(after_prefix, &mut ParseContext::default());
+    if !tail.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    Some(TargetFilter::And {
+        filters: vec![TargetFilter::ParentTargetSlot { index: 0 }, filter],
+    })
+}
+
+/// CR 614.9: the shield's own source as the original recipient — "…would deal
+/// combat damage to ~ this turn" (Shield Dancer). Encoded like the en-Kor
+/// cycle's `recipient_object_filter: SelfRef`: the shield is hosted on the
+/// source and fires only on damage to it; no target slot is declared.
+fn parse_damage_to_self_recipient(clause: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(clause, |input| {
+        value((), (tag::<_, _, OracleError<'_>>("to ~"), multispace0, eof)).parse(input)
+    })
+    .is_some()
 }
 
 /// CR 609.7a: the single authority for a chosen damage-source subject — "that
@@ -11906,7 +14157,7 @@ fn parse_oneshot_source_filter(body: &str) -> Option<TargetFilter> {
 /// Protection cycles). The whole `subject` slice must be the phrase. Shared by
 /// the "the next time" spine ([`parse_oneshot_source_filter`]) and the active
 /// next-N production ([`parse_oneshot_next_n_source_damage_redirect`]).
-fn parse_chosen_damage_source_subject(subject: &str) -> Option<TargetFilter> {
+pub(crate) fn parse_chosen_damage_source_subject(subject: &str) -> Option<TargetFilter> {
     value(
         TargetFilter::ChosenDamageSource { filter: None },
         all_consuming(alt((
@@ -11937,9 +14188,15 @@ fn parse_qualified_chosen_damage_source(subject: &str) -> Option<TargetFilter> {
         // handles "a source of your choice" directly.
         return None;
     }
-    let (rest, _) = tag::<_, _, OracleError<'_>>("source of your choice")
-        .parse(rest.trim_start())
-        .ok()?;
+    // The qualifier either modifies the noun "source" ("a red source of your
+    // choice") or is itself the chosen object's noun phrase ("an unblocked
+    // creature of your choice" — Forcefield); CR 609.7b retains it either way.
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("source of your choice"),
+        tag("of your choice"),
+    ))
+    .parse(rest.trim_start())
+    .ok()?;
     if !rest.trim().is_empty() {
         return None;
     }
@@ -11979,6 +14236,9 @@ fn parse_redirect_recipient_phrase(
     alt((
         value(DamageRedirectTarget::Controller, tag("you")),
         parse_damage_source_controller_tail,
+        // CR 614.9: "that creature deals that damage to itself" — the damage
+        // source (Shield Dancer).
+        value(DamageRedirectTarget::DamageSource, tag("itself")),
         value(DamageRedirectTarget::SourceObject, tag("~")),
         value(
             DamageRedirectTarget::ChosenTarget,
@@ -12003,10 +14263,60 @@ fn parse_damage_source_controller_tail(input: &str) -> OracleResult<'_, DamageRe
     .parse(input)
 }
 
+/// CR 614.9 + CR 115.1: the original recipient of an effect-created
+/// redirection with its own window — an explicit chosen target ("to target
+/// creature", Sivvi's Valor) or the effect's source itself ("to ~", or "to it"
+/// where the ability's subject is the source — Karona's Zealot's turned-face-up
+/// trigger). Scopes ("to you", "to creatures you control") belong to the
+/// sibling parsers.
+fn parse_continuous_redirect_original_recipient(
+    recipient_text: &str,
+    it_referent: Option<&TargetFilter>,
+) -> Option<TargetFilter> {
+    let self_referent = it_referent.is_some_and(|f| matches!(f, TargetFilter::SelfRef));
+    if all_consuming(alt((
+        tag::<_, _, OracleError<'_>>("~"),
+        verify(tag("it"), |_: &str| self_referent),
+    )))
+    .parse(recipient_text)
+    .is_ok()
+    {
+        return Some(TargetFilter::SelfRef);
+    }
+    tag::<_, _, OracleError<'_>>("target ")
+        .parse(recipient_text)
+        .ok()?;
+    let (recipient_filter, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
+    leftover.trim().is_empty().then_some(recipient_filter)
+}
+
+/// CR 609.7a + CR 509.1h: the damage source of an effect-created redirection —
+/// a declared target ("by target unblocked creature" — Mirror Strike, Shimian
+/// Night Stalker) or a source SCOPE matching every such source ("by unblocked
+/// creatures" — Kjeldoran Royal Guard), the same typed scope the printed
+/// redirection reads (Veteran Bodyguard). The window may follow the source
+/// ("by unblocked creatures this turn").
+fn parse_continuous_redirect_source(source_text: &str) -> Option<TargetFilter> {
+    let source_text = terminated(
+        take_until::<_, _, OracleError<'_>>(" this turn"),
+        all_consuming(tag(" this turn")),
+    )
+    .parse(source_text)
+    .map_or(source_text, |(_, head)| head);
+    all_consuming(parse_declared_damage_source_target)
+        .parse(source_text)
+        .ok()
+        .map(|(_, filter)| filter)
+        .or_else(|| {
+            parse_damage_source_subject_filter(source_text)
+                .filter(|filter| matches!(filter, TargetFilter::Typed(_)))
+        })
+}
+
 /// CR 611.2a + CR 614.1a + CR 614.9 + CR 514.2: Effect-created,
 /// duration-bound source redirection: all damage that would be dealt this turn
 /// to a victim by a declared target source is dealt to that source's controller
-/// instead.
+/// (or to the effect's own source, `~`) instead.
 ///
 /// The grammar is fully anchored. Its two independent duration positions cover
 /// Mirror Strike's post-victim spelling and Reverberation's pre-victim spelling.
@@ -12041,13 +14351,18 @@ fn parse_continuous_source_damage_redirect(norm_lower: &str) -> Option<Effect> {
     )
     .parse(rest)
     .ok()?;
-    let (_, source_filter) = all_consuming(parse_declared_damage_source_target)
-        .parse(source_text)
-        .ok()?;
+    let source_filter = parse_continuous_redirect_source(source_text)?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
         .parse(rest)
         .ok()?;
-    let (rest, redirect_to) = parse_damage_source_controller_tail(rest).ok()?;
+    // CR 614.9: the destination is that source's controller (Mirror Strike) or
+    // the effect's own source (Shimian Night Stalker's "is dealt to ~").
+    let (rest, redirect_to) = alt((
+        parse_damage_source_controller_tail,
+        value(DamageRedirectTarget::SourceObject, tag("~")),
+    ))
+    .parse(rest)
+    .ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" instead").parse(rest).ok()?;
     let (rest, _) = opt(char::<_, OracleError<'_>>('.')).parse(rest).ok()?;
     let (_, _) = eof::<_, OracleError<'_>>.parse(rest).ok()?;
@@ -12059,9 +14374,11 @@ fn parse_continuous_source_damage_redirect(norm_lower: &str) -> Option<Effect> {
         modification: None,
         redirect_to: Some(redirect_to),
         redirect_amount: None,
+        redirect_amount_dynamic: None,
         redirect_object_filter: None,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -12822,6 +15139,29 @@ fn parse_damage_target_phrase(
     input: &str,
 ) -> nom::IResult<&str, DamageTargetFilter, OracleError<'_>> {
     alt((
+        // CR 607.2d + CR 614.1a: "to the other chosen player or a permanent
+        // that player controls" — the chosen player the damage source's
+        // controller is not (Bitter Feud).
+        value(
+            DamageTargetFilter::PlayerOrPermanentsControlledBy {
+                player: DamageTargetPlayerScope::OtherSourceChosenPlayer,
+                permanent_type: None,
+                source_scope: SourceExclusion::Include,
+            },
+            preceded(
+                tag("to the other chosen player or a permanent "),
+                controller_phrase_among(&[
+                    ControllerPhrase::THEY_CONTROL,
+                    ControllerPhrase::THAT_PLAYER_CONTROLS,
+                ]),
+            ),
+        ),
+        value(
+            DamageTargetFilter::Player {
+                player: DamageTargetPlayerScope::OtherSourceChosenPlayer,
+            },
+            tag("to the other chosen player"),
+        ),
         value(
             damage_target_source_chosen_player_or_permanents(),
             preceded(
@@ -12844,9 +15184,17 @@ fn parse_damage_target_phrase(
         ),
         value(
             DamageTargetFilter::CreatureOnly,
-            alt((tag("to a creature"), tag("to that creature"))),
+            alt((
+                tag("to a creature"),
+                tag("to any creature"),
+                tag("to that creature"),
+            )),
         ),
-        value(damage_target_opponent(), tag("to an opponent")),
+        // CR 102.3: "one of your opponents" is an opponent (Jeska, Thrice Reborn).
+        value(
+            damage_target_opponent(),
+            alt((tag("to an opponent"), tag("to one of your opponents"))),
+        ),
         // CR 614.1a + CR 614.9: the CONJUNCT victim scope — "to you and [other]
         // <plural-type> you control" (Palisade Giant, Ancient Adamantoise, Heroic
         // Sacrifice, Gideon's Sacrifice). Ordered BEFORE the bare `tag("to you")`
@@ -13725,10 +16073,11 @@ fn parse_connive_replacement_with_provenance(
 /// turned face up (no stack-response window), and the subject is always the
 /// permanent itself. Scoped to effects that resolve against the permanent itself
 /// (`SelfRef`): the self-counter class — Hooded Hydra "put five +1/+1 counters on
-/// it", Bubble Smuggler "put four +1/+1 counters on it". Forms that need an
-/// external target choice during the turn-up (Gift of Doom "you may attach it to
-/// a creature") are gapped by `turn_face_up_effect_is_self_resolving` rather than
-/// mis-resolved. `norm_lower` has self-references normalized to `~`.
+/// it", Bubble Smuggler "put four +1/+1 counters on it" — and the self-attach to a
+/// described host chosen at resolution (Gift of Doom "you may attach it to a
+/// creature", CR 303.4k). Forms that need an external TARGET during the turn-up
+/// are gapped by `turn_face_up_effect_is_self_resolving` rather than mis-resolved.
+/// `norm_lower` has self-references normalized to `~`.
 fn parse_turned_face_up_replacement_with_provenance(
     norm_lower: &str,
     text: &str,
@@ -13747,43 +16096,90 @@ fn parse_turned_face_up_replacement_with_provenance(
     }
 
     // CR 708.11: the effect applies AS the permanent is turned face up — there is
-    // no point at which the controller can use the targeting system. Only effects
-    // that resolve against the permanent itself (`SelfRef`, e.g. Hooded Hydra's
-    // "put five +1/+1 counters on it") can be faithfully modeled at this seam.
-    // Effects that need an external target choice (Gift of Doom's "you may attach
-    // it to a creature") would require a turn-up-time choice the apply path does
-    // not provide; gap them rather than silently mis-resolve the host.
+    // no point at which the controller can use the targeting system. Effects that
+    // resolve against the permanent itself (`SelfRef`, e.g. Hooded Hydra's "put
+    // five +1/+1 counters on it") and the self-attach whose host is a choice made
+    // while it resolves (Gift of Doom, CR 303.4k) are modeled at this seam; an
+    // effect that needs an external target is gapped rather than mis-resolved.
     let lowered =
         super::oracle_effect::parse_effect_chain_with_provenance(effect_text, AbilityKind::Spell);
-    let execute = lowered.value;
+    let mut execute = lowered.value;
+    bind_turned_up_attachment_anaphor(&mut execute);
     if !turn_face_up_effect_is_self_resolving(&execute) {
         return None;
     }
+
+    // CR 614.1e: "you may attach it …" is a replacement its controller may apply
+    // or not — the "you may" belongs to the replacement, so it is an optional
+    // replacement (accept runs the execute, decline leaves the turn-up alone)
+    // rather than an optional effect nested inside the turn-up.
+    let mode = if std::mem::take(&mut execute.optional) {
+        ReplacementMode::Optional { decline: None }
+    } else {
+        ReplacementMode::Mandatory
+    };
 
     Some(Lowered {
         value: ReplacementDefinition::new(ReplacementEvent::TurnFaceUp)
             .valid_card(TargetFilter::SelfRef)
             .execute(execute)
+            .mode(mode)
             .description(text.to_string()),
         history: lowered.history,
     })
 }
 
-/// CR 708.11: True when every effect in an "As ~ is turned face up" chain resolves
-/// against the permanent itself (`SelfRef`) or needs no target at all, so it can
-/// be applied during the turn-up with no targeting window. An effect whose target
-/// is an external filter (a creature/permanent/player chosen at resolution) needs
-/// a choice the replacement-apply path does not model and must be gapped.
+/// CR 708.11: True when every effect in an "As ~ is turned face up" chain can be
+/// applied during the turn-up with no targeting window: it resolves against the
+/// permanent itself (`SelfRef`), needs no target at all, or attaches the permanent
+/// to a host chosen while the effect resolves (see
+/// [`turn_face_up_attaches_self_to_described_host`]). An effect that targets an
+/// external object needs a targeting window the turn-up does not have and must be
+/// gapped.
 fn turn_face_up_effect_is_self_resolving(ability: &AbilityDefinition) -> bool {
     let mut current = Some(ability);
     while let Some(def) = current {
         match def.effect.target_filter() {
             None | Some(TargetFilter::SelfRef) => {}
+            Some(_) if turn_face_up_attaches_self_to_described_host(def) => {}
             Some(_) => return false,
         }
         current = def.sub_ability.as_deref();
     }
     true
+}
+
+/// CR 708.11 + CR 608.2c: an "As ~ is turned face up" replacement has no parent
+/// target, so the "it" of "attach it to a creature" — which `parse_effect_chain`
+/// leaves as the `ParentTarget` placeholder — is the permanent being turned face
+/// up. Bind it to `SelfRef`, the anaphor the turned-face-up applier binds to that
+/// permanent (the same rewrite `normalize_self_put_counter_chain` makes for "put
+/// … counters on it").
+fn bind_turned_up_attachment_anaphor(ability: &mut AbilityDefinition) {
+    let mut current = Some(ability);
+    while let Some(def) = current {
+        if let Effect::Attach { attachment, .. } = def.effect.as_mut() {
+            if matches!(attachment, TargetFilter::ParentTarget) {
+                *attachment = TargetFilter::SelfRef;
+            }
+        }
+        current = def.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 303.4k + CR 115.1d: "attach it to a creature" names a DESCRIBED host, not a
+/// target. The Aura's controller chooses it while the effect resolves
+/// (`TargetChoiceTiming::Resolution`), checking the Aura as it exists face up, so
+/// the choice needs no targeting window and can be made while the permanent is
+/// turned face up (Gift of Doom).
+fn turn_face_up_attaches_self_to_described_host(def: &AbilityDefinition) -> bool {
+    matches!(
+        &*def.effect,
+        Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            ..
+        }
+    ) && def.target_choice_timing == TargetChoiceTiming::Resolution
 }
 
 /// CR 614.1c: the "As [this permanent] enters[ the battlefield], " template.
@@ -14005,6 +16401,13 @@ fn as_enters_one_shot_is_admissible(execute: &AbilityDefinition) -> bool {
         if !is_mandatory_unconditional_node(def) {
             return false;
         }
+        // CR 115.1 + CR 614.12: a counter placed on "an artifact you control"
+        // is chosen as the replacement applies, never targeted.
+        if matches!(*def.effect, Effect::PutCounter { .. })
+            && TargetChoiceTiming::is_stack(&def.target_choice_timing)
+        {
+            return false;
+        }
         node = def.sub_ability.as_deref();
     }
     // Kind leg + quantity leg: every own-resolution effect is admitted.
@@ -14052,9 +16455,58 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
             amount,
             player: TargetFilter::Controller,
         } => amount_reads_only_controller_life(amount),
+        // CR 701.9a: "discard your hand" (Heightened Awareness) — the whole
+        // hand, so no choice is made, and the entrant is no longer in a hand.
+        Effect::Discard {
+            count:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::HandSize {
+                            player: PlayerScope::Controller,
+                        },
+                },
+            target: TargetFilter::Controller,
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            unless_filter: None,
+            filter: None,
+        } => true,
         // CR 114.2: "you get an emblem" — statics only; an emblem trigger could
-        // observe the entry it is created during.
-        Effect::CreateEmblem { triggers, .. } => triggers.is_empty(),
+        // observe the entry it is created during, and an emblem replacement
+        // could modify it.
+        Effect::CreateEmblem {
+            triggers,
+            replacements,
+            ..
+        } => triggers.is_empty() && replacements.is_empty(),
+        // CR 708.2a + CR 614.1c: "As ~ enters, turn all other nontoken creatures
+        // face down" (Ixidron). A population with no target (CR 115.1: the
+        // replacement declares none); the creatures are face down before the
+        // entrant is on the battlefield, so nothing observes them face up.
+        Effect::TurnFaceDown {
+            scope: EffectScope::All,
+            ..
+        } => true,
+        // CR 122.1 + CR 614.12: "As ~ enters, put a <kind> counter on an
+        // artifact you control" (Phylactery Lich) — a fixed number of counters
+        // on one permanent its controller chooses among the permanents already
+        // on the battlefield; the entrant itself is not there to be chosen.
+        Effect::PutCounter {
+            count: QuantityExpr::Fixed { .. },
+            target: TargetFilter::Typed(typed),
+            ..
+        } => typed.controller == Some(ControllerRef::You),
+        // CR 701.21a + CR 614.12: "As ~ enters, sacrifice all lands you
+        // control" (Overlaid Terrain) — every permanent of a population you
+        // control, so nothing is chosen; the entrant is not yet on the
+        // battlefield and so is not among them.
+        Effect::Sacrifice {
+            target: target @ TargetFilter::Typed(typed),
+            count:
+                crate::types::ability::SacrificeSelection::Count(QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount { filter },
+                }),
+            ..
+        } => typed.controller == Some(ControllerRef::You) && filter == target,
         _ => false,
     }
 }
@@ -14113,20 +16565,30 @@ fn parse_untap_step_replacement_with_provenance(
 
     // Subject filter: between "if " and " would untap during".
     let (head, after_would) = split_once_on_lower(original_text, lower, " would untap during ")?;
-    // Self-reference untap clauses ("~ would untap") are handled elsewhere.
-    if head.contains('~') {
-        return None;
-    }
     // CR 614.1a: consume the leading "if " with a `tag` combinator, then parse
     // the subject as a typed filter (lowercase, as `parse_type_phrase_folding` expects).
     let head_lc = head.trim().to_ascii_lowercase();
     let (subject_lc, _) = tag::<_, _, OracleError<'_>>("if ")
         .parse(head_lc.as_str())
         .ok()?;
-    let (filter, subject_rest) = parse_type_phrase_folding(subject_lc.trim());
-    if matches!(&filter, TargetFilter::Any) || !subject_rest.trim().is_empty() {
-        return None;
-    }
+    // CR 614.1a + CR 109.5: "If ~ would untap" — the permanent's own untap
+    // (Bewitching Leechcraft's granted "If this creature would untap during
+    // your untap step, …").
+    let filter = if all_consuming(tag::<_, _, OracleError<'_>>("~"))
+        .parse(subject_lc.trim())
+        .is_ok()
+    {
+        TargetFilter::SelfRef
+    } else {
+        let (filter, subject_rest) = parse_type_phrase_folding(subject_lc.trim());
+        if matches!(&filter, TargetFilter::Any)
+            || !subject_rest.trim().is_empty()
+            || subject_lc.contains('~')
+        {
+            return None;
+        }
+        filter
+    };
 
     // Preserve the printed step-owner restriction before "untap step".
     let after_would_trimmed = after_would.trim_start();
@@ -14137,14 +16599,23 @@ fn parse_untap_step_replacement_with_provenance(
 
     // Effect is the text before " instead".
     let after_step_lc = after_step.to_ascii_lowercase();
-    let (effect_text, _) = split_once_on_lower(after_step, &after_step_lc, "instead")?;
+    let (effect_text, after_instead) = split_once_on_lower(after_step, &after_step_lc, "instead")?;
     let effect_text = effect_text.trim().trim_end_matches([',', ' ']);
     if effect_text.is_empty() {
         return None;
     }
+    // CR 614.6: sentences after "instead" continue the replacement's own
+    // instructions ("remove a +1/+1 counter from it instead. If you do, untap
+    // it."), so they join the alternative effect rather than being dropped.
+    let tail = after_instead.trim().trim_start_matches('.').trim();
+    let effect_text = if tail.is_empty() {
+        effect_text.to_string()
+    } else {
+        format!("{effect_text}. {tail}")
+    };
 
     let lowered =
-        super::oracle_effect::parse_effect_chain_with_provenance(effect_text, AbilityKind::Spell);
+        super::oracle_effect::parse_effect_chain_with_provenance(&effect_text, AbilityKind::Spell);
     Some(Lowered {
         value: ReplacementDefinition::new(ReplacementEvent::Untap)
             .valid_card(filter)
@@ -14493,8 +16964,10 @@ fn parse_during_draw_step_antecedent(lower: &str) -> Option<ControllerRef> {
 /// count change is consumed by `copy_spell::copy_count_with_replacements` at the
 /// copy-count site — copies are produced by the `repeat_for` loop, not the
 /// `ProposedEvent` pipeline, so this replacement is queried directly rather than
-/// proposed. The additional copies always permit new targets (standard wording
-/// for this class), satisfied by each copy's existing retarget step.
+/// proposed. The additional copies permit new targets — CR 707.10c, granted by
+/// the printed "You may choose new targets for the additional copy" — which the
+/// copy loop gives every replacement-added copy. That rider is part of this
+/// grammar: a line without it, or with anything after it, is not this class.
 fn parse_copy_count_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     use crate::types::ability::QuantityModification;
 
@@ -14512,9 +16985,16 @@ fn parse_copy_count_replacement(lower: &str, original_text: &str) -> Option<Repl
         let (i, n) = alt((value(1u32, tag("an")), nom_primitives::parse_number)).parse(i)?;
         let (i, _) = tag(" additional ").parse(i)?;
         let (i, _) = alt((tag("times"), tag("time"))).parse(i)?;
+        // CR 707.10c: the retarget rider for the added copies.
+        let (i, _) = (
+            tag(". you may choose new targets for the additional "),
+            alt((tag("copies"), tag("copy"))),
+            opt(tag(".")),
+        )
+            .parse(i)?;
         Ok((i, n))
     })
-    .map(|(n, _)| n)?;
+    .and_then(|(n, rest)| rest.trim().is_empty().then_some(n))?;
 
     Some(
         ReplacementDefinition::new(ReplacementEvent::CopySpell)
@@ -14633,6 +17113,7 @@ fn copy_token_of(target: TargetFilter) -> Effect {
         },
         extra_keywords: vec![],
         additional_modifications: vec![],
+        attach_to: None,
     }
 }
 
@@ -15404,16 +17885,36 @@ fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<Repl
     // CR 122.1 + CR 614.1a: also the any-kind form, "If you would get one or
     // more counters, you get that many plus one of each of those kinds of
     // counters instead." (Winding Constrictor's second ability).
-    all_consuming(alt((
-        value(
-            (),
+    let (_, (energy_only, modification)) = all_consuming(alt((
+        map(
             (
-                tag::<_, _, OracleError<'_>>("if you would get one or more {e}, "),
-                tag("you get an additional {e} instead."),
+                tag::<_, _, OracleError<'_>>("if you would get one or more {e}"),
+                // The printed reminder sits mid-sentence (CR 107.14); stripped,
+                // it leaves a space before the comma.
+                opt(tag(" (energy counters)")),
+                opt(tag(" ")),
+                tag(", "),
+                // Fork (MagicFinder): the current Oracle wording says "that many
+                // plus one {E}"; same replacement as the older "an additional {E}".
+                // CR 614.1a: "twice that many {E}" doubles it (Aether Refinery).
+                alt((
+                    value(
+                        QuantityModification::Plus { value: 1 },
+                        alt((
+                            tag("you get an additional {e} instead."),
+                            tag("you get that many plus one {e} instead."),
+                        )),
+                    ),
+                    value(
+                        QuantityModification::DOUBLE,
+                        tag("you get twice that many {e} instead."),
+                    ),
+                )),
             ),
+            |(_, _, _, _, modification)| (true, modification),
         ),
         value(
-            (),
+            (false, QuantityModification::Plus { value: 1 }),
             (
                 tag::<_, _, OracleError<'_>>("if you would get one or more counters, "),
                 tag("you get that many plus one of each of those kinds of counters instead."),
@@ -15424,10 +17925,17 @@ fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<Repl
     .ok()?;
 
     let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
-        .quantity_modification(QuantityModification::Plus { value: 1 })
+        .quantity_modification(modification)
         .description(original_text.to_string());
     def.valid_player = Some(ReplacementPlayerScope::You);
     def.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
+    // Fork (MagicFinder) — CR 122.1: the {E} form names energy only; poison
+    // and other player counters are untouched.
+    if energy_only {
+        def = def.counter_match(CounterMatch::OfType(CounterType::Generic(
+            "energy".to_string(),
+        )));
+    }
     Some(def)
 }
 fn parse_counter_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
@@ -15548,7 +18056,31 @@ fn parse_counter_replacement_scope_anchor(input: &str) -> OracleResult<'_, Count
             CounterScopeAnchor::EffectWorded,
             tag("an effect would put a counter on "),
         ),
+        // CR 614.1a + CR 122.6: the actor-worded form naming a counter kind,
+        // "you would put one or more +1/+1 counters on <permanent>" (Prairie
+        // Dog). The actor scope is stamped from "you would put" by the caller;
+        // the placement's cause is not restricted.
+        value(
+            CounterScopeAnchor::Bare,
+            preceded(tag("you "), parse_actor_typed_counter_put_head),
+        ),
     ))
+    .parse(input)
+}
+
+/// CR 122.6: "would put one or more <kind> counters on " / "would put a <kind>
+/// counter on " — the actor-worded counter-placement head that names a counter
+/// kind ("you would put one or more +1/+1 counters on a creature you control").
+fn parse_actor_typed_counter_put_head(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("would put "),
+            alt((tag("one or more "), tag("a "), tag("an "))),
+            nom_primitives::parse_counter_type_typed,
+            alt((tag(" counters on "), tag(" counter on "))),
+        ),
+    )
     .parse(input)
 }
 
@@ -15561,6 +18093,10 @@ fn parse_counter_replacement_scope_tail(input: &str) -> OracleResult<'_, ()> {
                 tag::<_, _, OracleError<'_>>(", that many"),
                 tag(", twice that many"),
                 tag(", it puts"),
+                // CR 614.1a: the actor-worded instead clause, "…, put that
+                // many plus one +1/+1 counters on it instead" (Prairie Dog).
+                tag(", put that many"),
+                tag(", put twice that many"),
             )),
         ),
     )
@@ -15585,6 +18121,113 @@ fn parse_global_player_counter_prohibition(
         .quantity_modification(QuantityModification::Prevent)
         .description(original_text.to_string());
     def.valid_player = Some(ReplacementPlayerScope::AnyPlayer);
+    Some(def)
+}
+
+/// CR 122.1 + CR 614.17: Parse "You can't get <kind> counters." (Melira, Sylvok
+/// Outcast: poison) — the source's controller can't get counters of that kind.
+/// Same prevention as Solemnity, scoped to the controller as the RECIPIENT of a
+/// player counter (`PlayerRecipient`: counters put on permanents are untouched)
+/// and to the named kind (`counter_match`).
+fn parse_own_player_counter_kind_prohibition(
+    lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, counter_type) = all_consuming(terminated(
+        delimited(
+            tag::<_, _, OracleError<'_>>("you can't get "),
+            nom_primitives::parse_counter_type_typed,
+            tag(" counters"),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+
+    let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .quantity_modification(QuantityModification::Prevent)
+        .counter_match(CounterMatch::OfType(counter_type))
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    def.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
+    Some(def)
+}
+
+/// CR 614.1a + CR 122.1: "If you would get one or more <kind> counters,
+/// instead you get <n> <kind> counter[s] and you can't get additional <kind>
+/// counters this turn" (Melira, the Living Cure: poison). The placement on the
+/// controller becomes `n` counters, and applying it installs a turn-long
+/// prohibition on that player getting more counters of the kind (CR 614.17).
+/// That prohibition is a one-shot effect of the replacement, so it outlasts the
+/// source leaving the battlefield (CR 611.2a).
+#[inline(never)]
+fn parse_own_player_counter_cap_with_turn_lockout(
+    lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (kind, value, capped_kind, lockout_kind)) = all_consuming(terminated(
+        (
+            preceded(
+                tag::<_, _, OracleError<'_>>("if you would get one or more "),
+                nom_primitives::parse_counter_type_typed,
+            ),
+            preceded(
+                tag(" counters, instead you get "),
+                nom_primitives::parse_number,
+            ),
+            delimited(
+                tag(" "),
+                nom_primitives::parse_counter_type_typed,
+                alt((tag(" counters"), tag(" counter"))),
+            ),
+            delimited(
+                tag(" and you can't get additional "),
+                nom_primitives::parse_counter_type_typed,
+                tag(" counters this turn"),
+            ),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    if capped_kind != kind || lockout_kind != kind {
+        return None;
+    }
+
+    // CR 614.17 + CR 514.2: "you can't get additional <kind> counters this
+    // turn" — the Solemnity-class prevention, scoped to the controller as the
+    // recipient and ending with the turn.
+    // The lockout is its own effect once installed, so it carries its own
+    // clause as its description (CR 616.1 offers it beside the cap by name).
+    let lockout_text = split_once_on_lower(original_text, lower, " and ")
+        .map(|(_, clause)| clause.trim())
+        .map(|clause| {
+            let mut chars = clause.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect::<String>()
+            })
+        })?;
+    let mut lockout = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .quantity_modification(QuantityModification::Prevent)
+        .counter_match(CounterMatch::OfType(kind.clone()))
+        .expiry(crate::types::ability::RestrictionExpiry::EndOfTurn)
+        .description(lockout_text);
+    lockout.valid_player = Some(ReplacementPlayerScope::You);
+    lockout.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
+
+    let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .quantity_modification(QuantityModification::SetTo { value })
+        .counter_match(CounterMatch::OfType(kind))
+        .execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::AddTargetReplacement {
+                replacement: Box::new(lockout),
+                target: TargetFilter::None,
+            },
+        ))
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    def.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
     Some(def)
 }
 
@@ -16004,6 +18647,11 @@ pub fn parse_durable_redirect_recipient_filter(input: &str) -> OracleResult<'_, 
         // its two tags; `parse_damage_source_subject_filter` already uses the same
         // helper for the SOURCE side of this grammar, so both sides agree.
         parse_attached_host_subject,
+        // CR 614.9 + CR 109.4: "its controller" — the controller of the permanent
+        // the damage would be dealt to (Treacherous Link). Its antecedent is the
+        // victim, so `parse_redirection_spine` accepts it only after an object
+        // victim.
+        value(TargetFilter::EventTargetController, tag("its controller")),
     ))
     .parse(input)
 }
@@ -16016,6 +18664,10 @@ struct RedirectionSpine {
     /// CR 614.9: whose damage is replaced ("to you", "to you and creatures you
     /// control", ...).
     victim: DamageTargetFilter,
+    /// CR 303.4b + CR 301.5a: the one permanent a victim like "enchanted
+    /// creature" names, as the shield's `valid_card`; `None` for a victim the
+    /// `DamageTargetFilter` alone describes.
+    victim_object: Option<TargetFilter>,
     /// CR 509.1h: optional " by <source>" scope restriction.
     source_filter: Option<TargetFilter>,
     /// CR 614.9: the new recipient. REQUIRED — never `Option`.
@@ -16043,17 +18695,32 @@ struct RedirectionSpine {
 /// token (their victim parses, then the required `tag(" is dealt to ")` meets
 /// " this turn"); the other duration-bearing cards decline earlier — Heroic
 /// Sacrifice / Captain's Maneuver / Carom / Martyrdom at the damage-noun anchor,
-/// Sivvi's Valor ("to target creature") and Treacherous Link ("to enchanted
-/// creature") inside `parse_damage_target_phrase`. No card-type flag is plumbed
-/// into the parser; the grammar alone does the work.
+/// Sivvi's Valor ("to target creature") inside `parse_damage_target_phrase`. No
+/// card-type flag is plumbed into the parser; the grammar alone does the work.
+///
+/// CR 303.4b + CR 301.5a: the victim may also be the attached host ("to
+/// enchanted creature" — Treacherous Link), carried as the shield's `valid_card`
+/// over a creature-only damage scope. The anaphoric recipient "its controller"
+/// names that victim's controller, so it is accepted only after such a victim.
 fn parse_redirection_spine(input: &str) -> OracleResult<'_, RedirectionSpine> {
     let (input, _) = opt(tag::<_, _, OracleError<'_>>("all ")).parse(input)?;
     let (input, combat_scope) = parse_damage_noun_with_scope(input)?;
     let (input, _) = tag(" that would be dealt ").parse(input)?;
-    let (input, victim) = parse_damage_target_phrase(input)?;
+    let (input, (victim, victim_object)) = alt((
+        map(parse_damage_target_phrase, |victim| (victim, None)),
+        map(preceded(tag("to "), parse_attached_host_subject), |host| {
+            (DamageTargetFilter::CreatureOnly, Some(host))
+        }),
+    ))
+    .parse(input)?;
     let (input, source_filter) = opt(parse_damage_redirection_source_slot).parse(input)?;
     let (input, _) = tag(" is dealt to ").parse(input)?;
-    let (input, recipient) = parse_durable_redirect_recipient_filter(input)?;
+    let (recipient_rest, recipient) = parse_durable_redirect_recipient_filter(input)?;
+    // CR 109.4: "its controller" needs a permanent victim to be its antecedent.
+    if matches!(recipient, TargetFilter::EventTargetController) && victim_object.is_none() {
+        return Err(oracle_err(input));
+    }
+    let input = recipient_rest;
     let (input, _) = tag(" instead").parse(input)?;
     // `strip_reminder_text` can leave " ." where a parenthetical stood, so the
     // sentence-final period may be detached from the preceding word.
@@ -16066,6 +18733,7 @@ fn parse_redirection_spine(input: &str) -> OracleResult<'_, RedirectionSpine> {
         RedirectionSpine {
             combat_scope,
             victim,
+            victim_object,
             source_filter,
             recipient,
         },
@@ -16155,6 +18823,11 @@ fn parse_damage_redirection_replacement(
         }
         if let Some(cs) = spine.combat_scope {
             def = def.combat_scope(cs);
+        }
+        // CR 303.4b + CR 301.5a: an attached-host victim watches only damage to
+        // that permanent.
+        if let Some(host) = spine.victim_object {
+            def = def.valid_card(host);
         }
         return Some(def);
     }
@@ -16649,6 +19322,7 @@ fn stated_clause_expiry(clause_lower: &str, window_anchor: &str) -> StatedClause
         Some(Duration::UntilNextTurnOf { .. })
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
+        | Some(Duration::UntilEndOfAddedPhase { .. })
         | Some(Duration::UntilNextStepOf { .. }) => StatedClauseExpiry::Unsupported,
         // Not turn windows: these end on an event or a condition, so `None` is the
         // CORRECT answer, not an unmapped one — the battlefield-exit prune in
@@ -16663,6 +19337,8 @@ fn stated_clause_expiry(clause_lower: &str, window_anchor: &str) -> StatedClause
         // CR 611.2a + CR 601.2i: no replacement expiry ends at a spell-cast
         // event, so the clause is unsupported rather than durable.
         Some(Duration::UntilEvent { .. }) => StatedClauseExpiry::Unsupported,
+        // CR 610.3: nor at another object's battlefield exit.
+        Some(Duration::UntilObjectLeavesPlay { .. }) => StatedClauseExpiry::Unsupported,
         // CR 604.2: an explicitly permanent window is the printed-static case —
         // no expiry, and the definition must survive every cleanup step.
         Some(Duration::Permanent) => StatedClauseExpiry::Durable,
@@ -16856,8 +19532,6 @@ pub(crate) enum PreventionFailClosed {
     SourceScope,
     /// A coordinated "and it <verb> …" clause after the prevention clause.
     CoordinatedConjunct,
-    /// Additional effects listed after a comma.
-    ListedRider,
     /// A printed "while <state>" guard that does not lift to a `ReplacementCondition`.
     WhileGuard,
 }
@@ -16868,7 +19542,6 @@ impl PreventionFailClosed {
         match self {
             Self::SourceScope => "prevention_source_scope",
             Self::CoordinatedConjunct => "prevention_conjunct",
-            Self::ListedRider => "prevention_listed_rider",
             Self::WhileGuard => "prevention_while_guard",
         }
     }
@@ -17016,8 +19689,16 @@ fn parse_damage_prevention_replacement_with_provenance(
 
     // Redirection patterns ("prevent that damage. ~ deals that much damage to") are handled
     // by parse_damage_redirection_replacement — don't intercept them here.
+    // A "prevented this way" rider that deals the prevented amount (Phyrexian
+    // Vindicator) is CR 615.5's additional effect, not a redirection.
+    // A reflexive "When <the rider's own result> this way, ~ deals that much
+    // damage …" sentence (Magma Pummeler: "When one or more counters are
+    // removed from ~ this way, it deals that much damage to any target") is
+    // likewise a triggered rider of the shield (CR 603.12), not a redirection.
     if nom_primitives::scan_contains(working_lower, "prevent that damage")
         && nom_primitives::scan_contains(working_lower, "deals that much damage")
+        && prevented_this_way_rider_voice(working_lower).is_none()
+        && !has_reflexive_this_way_sentence(working_lower)
     {
         return Err(PreventionDecline::NotThisShape);
     }
@@ -17035,16 +19716,6 @@ fn parse_damage_prevention_replacement_with_provenance(
     if has_coordinated_predicate_conjunct(working_lower) {
         return Err(PreventionDecline::FailsClosed(
             PreventionFailClosed::CoordinatedConjunct,
-        ));
-    }
-
-    // CR 615.5: "prevent that damage, remove that many …, then …" lists additional
-    // effects this parser can't carry (Bloatfly Swarm, Sekki, Seasons' Guide). Fail
-    // closed: a shield without them reads as supported, and a gate quantity on the
-    // same line would discharge the swallow audit.
-    if nom_primitives::scan_contains(working_lower, "prevent that damage, ") {
-        return Err(PreventionDecline::FailsClosed(
-            PreventionFailClosed::ListedRider,
         ));
     }
 
@@ -17306,6 +19977,14 @@ fn parse_damage_prevention_replacement_with_provenance(
         }
     };
 
+    // CR 615.5 + CR 614.6: a player-recipient shield ("would deal combat damage
+    // to a player, prevent that damage") makes a rider's "that player" the
+    // prevented event's player — read before `damage_target_filter` moves below.
+    let recipient_is_player = matches!(
+        &damage_target_filter,
+        Some(DamageTargetFilter::Player { .. })
+    );
+
     // --- 5. Build the replacement definition ---
     let mut def = ReplacementDefinition::new(ReplacementEvent::DamageDone)
         .description(original_text.to_string());
@@ -17514,6 +20193,28 @@ fn parse_damage_prevention_replacement_with_provenance(
             if recipient_is_object {
                 rewrite_self_ref_to_post_replacement_damage_target(&mut followup_def);
             }
+        }
+        // CR 615.5 + CR 614.6: on a player-recipient shield the rider's "that
+        // player" (lowered to `TriggeringPlayer`, or `ScopedPlayer` by the
+        // compound-subject distributor) names the player the prevented damage
+        // would have been dealt to (Sokrates, Athenian Teacher: "~'s controller
+        // and that player each draw half that many cards"). A `player_scope`
+        // fan-out ("each opponent mills", The Mindskinner) keeps its own
+        // iterated player.
+        if recipient_is_player {
+            rewrite_replacement_event_recipient_to_post_replacement_target(&mut followup_def);
+        }
+        // CR 603.12 + CR 615.5: a trigger-voiced rider ("When damage is
+        // prevented this way, …") on a passive shield is a reflexive triggered
+        // ability. One that names a target must go on the stack to choose it
+        // (Phyrexian Vindicator: "… deals that much damage to any other
+        // target"), so it is created by the shield and fires on the
+        // `DamagePrevented` event the shield just produced.
+        if recipient_is_event_filter
+            && prevented_this_way_rider_voice(original_text) == Some(RiderVoice::Trigger)
+            && rider_names_a_target(&followup)
+        {
+            followup_def = reflexive_prevention_rider(followup_def, recipient_is_self_scoped);
         }
         def = def.execute(followup_def);
     }
@@ -17866,6 +20567,8 @@ fn rewrite_draw_replacement_execute_referents(def: &mut AbilityDefinition, text:
     rewrite_reveal_top_player_to_post_replacement_target(def);
     rewrite_replacement_event_recipient_to_post_replacement_target(def);
     rewrite_draw_replacement_card_to_last_revealed(def);
+    // Last: its "that player" stays `ScopedPlayer` (see the function).
+    rewrite_exile_top_of_chosen_opponent_library(def, text);
 }
 
 /// CR 614.6 + CR 608.2c: in a draw-replacement chain, "put that card / put it
@@ -17933,6 +20636,97 @@ fn rewrite_exile_would_be_drawn_card_to_exile_top(def: &mut AbilityDefinition, t
     };
 }
 
+/// CR 121.6 + CR 614.6 + CR 608.2d: "that player exiles the top card of one of
+/// their opponents' libraries face down instead" (Shared Fate) — the substitute
+/// names a library by a choice made while it is carried out: the exiling player
+/// chooses one of their opponents (CR 102.3), then exiles the top card of that
+/// player's library. Lowered to `Choose { Opponent }` by the exiling player
+/// followed by `ExileTop` from the chosen player's library, performed by the
+/// exiling player so the card is recorded as the one they exiled (CR 406.6).
+///
+/// The subject and the possessive name the same player: "that player" / "they"
+/// with "their opponents'" is the replaced draw's player (`ScopedPlayer`, which
+/// falls back to the controller when the drawer is "you"); "you" or a bare
+/// imperative with "your opponents'" is the controller. Any other text, or a
+/// head followed by more clauses, is left to the generic lowering.
+///
+/// Runs after the event-recipient rewrite: the choice parks the chain on a
+/// prompt, after which the replaced event's target is no longer resident, so
+/// both the chooser and the exiling player read the scoped player the
+/// continuation carries for the whole chain (CR 109.5).
+fn rewrite_exile_top_of_chosen_opponent_library(def: &mut AbilityDefinition, text: &str) {
+    if def.sub_ability.is_some() {
+        return;
+    }
+    let lower = text.to_lowercase();
+    let Some((chooser, actor, face_down)) =
+        nom_parse_lower(&lower, parse_exile_top_of_chosen_opponent_library)
+    else {
+        return;
+    };
+    let mut exile = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ExileTop {
+            player: TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ChosenPlayer { index: 0 }),
+            ),
+            count: QuantityExpr::Fixed { value: 1 },
+            position: LibraryPosition::Top,
+            face_down,
+            actor,
+        },
+    );
+    exile.sub_link = SubAbilityLink::SequentialSibling;
+    *def = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Choose {
+            choice_type: ChoiceType::Opponent {
+                restriction: None,
+                distinctness: crate::types::ability::PlayerChoiceDistinctness::Independent,
+            },
+            chooser,
+            persist: false,
+            selection: crate::types::ability::TargetSelectionMode::Chosen,
+        },
+    )
+    .sub_ability(exile);
+}
+
+/// CR 608.2c + CR 608.2d: the whole "<subject> exile(s) the top card of one of
+/// <possessive> opponents' libraries [face down][ instead][.]" head. Returns
+/// who chooses the opponent, who performs the exile, and whether the card is
+/// exiled face down (CR 406.3).
+fn parse_exile_top_of_chosen_opponent_library(
+    input: &str,
+) -> OracleResult<'_, (ControllerRef, LibraryInstructionActor, bool)> {
+    let (input, (chooser, actor)) = alt((
+        value(
+            (
+                ControllerRef::ScopedPlayer,
+                LibraryInstructionActor::Player {
+                    player: TargetFilter::ScopedPlayer,
+                },
+            ),
+            terminated(
+                alt((tag("that player exiles "), tag("they exile "))),
+                pair(tag("the top card of one of "), tag("their")),
+            ),
+        ),
+        value(
+            (ControllerRef::You, LibraryInstructionActor::Controller),
+            terminated(
+                alt((tag("you exile "), tag("exile "))),
+                pair(tag("the top card of one of "), tag("your")),
+            ),
+        ),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" opponents' libraries").parse(input)?;
+    let (input, face_down) = map(opt(tag(" face down")), |face| face.is_some()).parse(input)?;
+    let (input, _) = (opt(tag(" instead")), opt(tag(".")), eof).parse(input)?;
+    Ok((input, (chooser, actor, face_down)))
+}
+
 /// CR 608.2c: the subject of a draw-replacement "exile(s) …" head, as the
 /// player who performs the exile. "that player" / "they" name the replaced
 /// draw's affected player — the player whose library the card comes from;
@@ -17971,6 +20765,7 @@ fn rewrite_reveal_top_player_to_post_replacement_target(def: &mut AbilityDefinit
         // the anaphor is the would-be-drawn library top, not a parent target slot.
         Effect::Reveal {
             target: TargetFilter::ParentTarget,
+            ..
         } => {
             *def.effect = Effect::RevealTop {
                 player: TargetFilter::PostReplacementDamageTarget,
@@ -18067,6 +20862,15 @@ fn extract_prevention_followup(original_text: &str) -> Option<String> {
             let (_, after_and) =
                 split_once_on_lower(original_text, &lower, "prevent that damage and ")?;
             Some(("", after_and))
+        })
+        // CR 615.5: the listed form "prevent that damage, <effect>, then|and
+        // <effect>" (Bloatfly Swarm, Sekki, Seasons' Guide). The list after the
+        // comma is an ordinary effect chain, so its own ", then" / ", and"
+        // connectors split it.
+        .or_else(|| {
+            let (_, after_comma) =
+                split_once_on_lower(original_text, &lower, "prevent that damage, ")?;
+            Some(("", after_comma))
         })?;
     let trimmed = after.trim();
     if trimmed.is_empty() {
@@ -18138,24 +20942,155 @@ pub(crate) fn prevented_this_way_rider_source_gate(fragment: &str) -> Option<Opt
     .parse(fragment.trim_start())
     .ok()?;
 
-    // Qualified form: "... from a[n] <type> source is prevented this way,".
-    if let Ok((after_source, type_filter)) = parse_prevented_source_type_qualifier(rest) {
-        if tag::<_, _, OracleError<'_>>(" is prevented this way,")
-            .parse(after_source)
-            .is_ok()
-        {
-            return Some(Some(TargetFilter::Typed(
-                TypedFilter::default().with_type(type_filter),
-            )));
-        }
-        return None;
+    // Qualified form: "... from <source> is prevented this way,".
+    if let Ok((after_source, gate)) = parse_prevented_source_qualifier(rest) {
+        return prevented_this_way_tail(after_source).then_some(Some(gate));
     }
 
     // Bare form: "damage is prevented this way,".
-    tag::<_, _, OracleError<'_>>(" is prevented this way,")
-        .parse(rest)
+    prevented_this_way_tail(rest).then_some(None)
+}
+
+/// CR 603.12 + CR 615.5: how a "prevented this way" rider is worded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RiderVoice {
+    /// "When/Whenever damage is prevented this way, …" — a reflexive trigger.
+    Trigger,
+    /// "If damage is prevented this way, …" — part of the prevention effect.
+    Conditional,
+}
+
+/// The voice of the text's "prevented this way" rider sentence, if it has one.
+fn prevented_this_way_rider_voice(text: &str) -> Option<RiderVoice> {
+    let lower = text.to_lowercase();
+    nom_primitives::split_sentence_units(&lower)
+        .into_iter()
+        .find(|unit| prevented_this_way_rider_source_gate(unit).is_some())
+        .map(|unit| {
+            if alt((tag::<_, _, OracleError<'_>>("when "), tag("whenever ")))
+                .parse(unit.trim_start())
+                .is_ok()
+            {
+                RiderVoice::Trigger
+            } else {
+                RiderVoice::Conditional
+            }
+        })
+}
+
+/// CR 603.12: whether some sentence of `text` opens a reflexive trigger — "When
+/// [or Whenever] <event> this way, …". The event is whatever the sentence names
+/// before its " this way, " back-reference, so the check reads the opening
+/// connector and the back-reference, not the event's wording.
+fn has_reflexive_this_way_sentence(text: &str) -> bool {
+    nom_primitives::split_sentence_units(text)
+        .into_iter()
+        .any(|unit| {
+            (
+                alt((tag::<_, _, OracleError<'_>>("when "), tag("whenever "))),
+                take_until(" this way, "),
+            )
+                .parse(unit.trim_start())
+                .is_ok()
+        })
+}
+
+/// CR 115.1: a rider that targets says "target" ("any other target",
+/// "target creature"); a population pick ("sacrifice an Equipment") does not.
+fn rider_names_a_target(rider: &str) -> bool {
+    let lower = rider.to_lowercase();
+    nom_primitives::scan_at_word_boundaries(&lower, |i| {
+        alt((
+            tag::<_, _, OracleError<'_>>("target "),
+            tag("target."),
+            tag("target,"),
+            tag("targets"),
+        ))
+        .parse(i)
+    })
+    .is_some()
+}
+
+/// CR 603.12: wrap a prevention rider in the reflexive trigger the shield
+/// creates. It triggers on the `DamagePrevented` event of that same
+/// application — the shield-bearer's own when the shield guards itself.
+fn reflexive_prevention_rider(rider: AbilityDefinition, self_scoped: bool) -> AbilityDefinition {
+    let mut trigger =
+        crate::types::ability::TriggerDefinition::new(TriggerMode::DamagePreventedOnce);
+    if self_scoped {
+        trigger.valid_card = Some(TargetFilter::SelfRef);
+    }
+    AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::create_delayed_trigger(
+            crate::types::ability::DelayedTriggerCondition::WhenNextEvent {
+                trigger: Box::new(trigger),
+                or_trigger: None,
+                lifetime: crate::types::ability::DelayedTriggerLifetime::Reflexive,
+            },
+            rider,
+            None,
+        ),
+    )
+}
+
+/// CR 615.5: the rider's " is prevented this way[ this turn]," tail. The
+/// optional " this turn" (Samite Ministration) restates the shield's own
+/// duration; the rider rides the shield, so it cannot outlast it.
+fn prevented_this_way_tail(input: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>(" is prevented this way"),
+        opt(tag(" this turn")),
+        tag(","),
+    )
+        .parse(input)
         .is_ok()
-        .then_some(None)
+}
+
+/// CR 120.1 + CR 615.5: the prevented event's damage-source qualifier. A core
+/// type word ("a creature source" — Comeuppance) keeps its typed form; any other
+/// source phrase ("a black source", "a black or red source" — Shadowbane,
+/// Samite Ministration) reuses the damage-source subject grammar the prevention
+/// shields themselves read.
+fn parse_prevented_source_qualifier(input: &str) -> OracleResult<'_, TargetFilter> {
+    alt((
+        map(parse_prevented_source_type_qualifier, |type_filter| {
+            TargetFilter::Typed(TypedFilter::default().with_type(type_filter))
+        }),
+        parse_prevented_source_color_qualifier,
+        map_opt(
+            preceded(
+                (tag(" from "), opt(alt((tag("an "), tag("a "))))),
+                take_until(" is prevented this way"),
+            ),
+            parse_damage_source_subject_filter,
+        ),
+    ))
+    .parse(input)
+}
+
+/// CR 105.2 + CR 120.1: " from a black source" / " from a black or red source"
+/// (Shadowbane, Samite Ministration): the prevented event's source has one of
+/// the listed colors. One color is a single `HasColor` leg; a list is the union
+/// of one leg per color.
+fn parse_prevented_source_color_qualifier(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (input, _) = (tag(" from "), opt(alt((tag("an "), tag("a "))))).parse(input)?;
+    let (input, colors) = separated_list1(
+        alt((tag(", or "), tag(" or "), tag(", "))),
+        nom_primitives::parse_color,
+    )
+    .parse(input)?;
+    let (input, _) = tag(" source").parse(input)?;
+    let leg = |color| {
+        TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::HasColor { color }]))
+    };
+    let filter = match colors.as_slice() {
+        [color] => leg(*color),
+        _ => TargetFilter::Or {
+            filters: colors.into_iter().map(leg).collect(),
+        },
+    };
+    Ok((input, filter))
 }
 
 /// CR 120.1 + CR 205.2a: Parse the " from a[n] `<type>` source" qualifier on a
@@ -18228,6 +21163,21 @@ fn parse_event_substitution_replacement(
         );
     }
 
+    // CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]"
+    // (Exquisite Archangel, The Golden Throne) — the loss is replaced by the
+    // effect after "instead".
+    if let Some(def) = parse_you_would_lose_the_game_instead(norm_lower, original_text) {
+        return Some(def);
+    }
+
+    // CR 611.2a: "The next time you would lose the game this turn, instead …"
+    // states its own window, so it is created by the resolving spell
+    // (Stunning Reversal), not printed on the card: decline it here and let
+    // the windowed-install route read it as a floating shield.
+    if parse_next_game_loss_shield(norm_lower, original_text).is_some() {
+        return None;
+    }
+
     // "would lose the game" — Platinum Angel, Lich's Mastery
     if nom_primitives::scan_contains(norm_lower, "would lose the game") {
         return Some(
@@ -18245,6 +21195,78 @@ fn parse_event_substitution_replacement(
     }
 
     None
+}
+
+/// CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]." The
+/// loss of the source's controller is replaced by the effect chain after
+/// "instead" (Exquisite Archangel: "instead exile this creature and your life
+/// total becomes equal to your starting life total"; The Golden Throne:
+/// "instead exile The Golden Throne and your life total becomes 1"). A leading
+/// ability word ("Arcane Life-support — ") is skipped by the word-boundary
+/// scan. Forms with a duration ("The next time you would lose the game this
+/// turn") don't match: the clause must open with "if".
+#[inline(never)]
+fn parse_you_would_lose_the_game_instead(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (), rest) = nom_primitives::scan_at_word_boundaries_with_offset(norm_lower, |i| {
+        let (i, _) =
+            tag::<_, _, OracleError<'_>>("if you would lose the game, instead ").parse(i)?;
+        Ok((i, ()))
+    })?;
+    game_loss_instead_definition(rest, original_text)
+}
+
+/// CR 104.3 + CR 614.1a + CR 614.6: the "you would lose the game … instead
+/// [effect]" definition both the printed form and the spell-created form
+/// share. `rest` is the lowercase tail after "instead "; the body is read from
+/// the same offset of `original_text` (same normalization, original case) so
+/// card-name casing survives into the effect parser.
+fn game_loss_instead_definition(rest: &str, original_text: &str) -> Option<ReplacementDefinition> {
+    let body = original_text
+        .get(original_text.len().checked_sub(rest.len())?..)?
+        .trim()
+        .trim_end_matches('.');
+    if body.is_empty() {
+        return None;
+    }
+    let execute = super::oracle_effect::parse_effect_chain(body, AbilityKind::Spell);
+    // CR 614.6: the loss is replaced only by the whole effect. A body the
+    // parser can't read in full (Lich's Mirror's shuffle-everything chain)
+    // stays an executeless stub, which the engine never applies and coverage
+    // reports, instead of a replacement that stops the loss and does nothing.
+    if super::oracle::has_unimplemented(&execute) {
+        return None;
+    }
+    let mut def = ReplacementDefinition::new(ReplacementEvent::GameLoss)
+        .execute(execute)
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    Some(def)
+}
+
+/// CR 104.3 + CR 614.1a + CR 614.5 + CR 611.2a: "The next time you would lose
+/// the game this turn, instead [effect]." (Stunning Reversal). A resolving
+/// spell creates a one-shot shield: it gets a single opportunity to replace a
+/// loss of its controller (consumed on use) and ends with the turn
+/// (CR 514.2) if unused.
+#[inline(never)]
+fn parse_next_game_loss_shield(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("the next time you would lose the game"),
+        tag(" this turn"),
+        tag(", instead "),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let mut def = game_loss_instead_definition(rest, original_text)?;
+    def.consume_on_apply = true;
+    def.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    Some(def)
 }
 
 /// CR 614.1a: Land Equilibrium — "If an opponent who controls at least as many
@@ -18398,8 +21420,13 @@ fn parse_mana_replacement(norm_lower: &str, original_text: &str) -> Option<Repla
         && !nom_primitives::scan_contains(norm_lower, "tap a permanent for mana")
         && !nom_primitives::scan_contains(norm_lower, "tap a land for mana")
         && !nom_primitives::scan_contains(norm_lower, "tap a basic land for mana")
+        && parse_tapped_land_mana_rewrite(norm_lower).is_none()
     {
         return None;
+    }
+
+    if let Some(def) = parse_tapped_land_mana_rewrite(norm_lower) {
+        return Some(def.description(original_text.to_string()));
     }
 
     let def = ReplacementDefinition::new(ReplacementEvent::ProduceMana)
@@ -18428,12 +21455,83 @@ fn parse_mana_replacement(norm_lower: &str, original_text: &str) -> Option<Repla
         // color-choice / any-color replacements (not yet wired) retain their
         // parse-only behavior.
         Some(mana_type) => Some(
-            def.mana_modification(ManaModification::ReplaceWith { mana_type })
-                .mana_replacement_scope(scope)
-                .valid_card(TargetFilter::Typed(TypedFilter::land())),
+            def.mana_modification(ManaModification::ReplaceWith {
+                mana_type,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
+            })
+            .mana_replacement_scope(scope)
+            .valid_card(TargetFilter::Typed(TypedFilter::land())),
         ),
         None => Some(def.mana_replacement_scope(scope)),
     }
+}
+
+/// CR 106.12 + CR 614.1a: "[if ]<tapper> tap(s) a <land phrase> for mana, it
+/// produces <mana> instead of any other type|color" — the land-tapped-for-mana
+/// rewrite whose tapper and land are both printed (Deep Water: "if you tap a
+/// land you control for mana, it produces {U} instead of any other type"; Pale
+/// Moon: "if a player taps a nonbasic land for mana, it produces colorless mana
+/// instead of any other type"). A rewrite the static and the effect parsers
+/// share: the effect wraps it in a floating replacement whose expiry is the
+/// ability's duration.
+///
+/// CR 106.1a / CR 106.1b: "instead of any other color" rewrites only colored
+/// mana; "instead of any other type" rewrites every type. "you tap" binds the
+/// lands to the ones you control (only a land's controller may activate its
+/// mana abilities, CR 602.2). Only a typed land phrase is accepted, and the
+/// clause must be consumed whole.
+pub(crate) fn parse_tapped_land_mana_rewrite(norm_lower: &str) -> Option<ReplacementDefinition> {
+    use crate::types::ability::ReplacedMana;
+    let (rest, (_, tapper, _)) = (
+        opt(tag::<_, _, OracleError<'_>>("if ")),
+        alt((
+            value(Some(ControllerRef::You), tag("you tap ")),
+            value(None, tag("a player taps ")),
+        )),
+        alt((tag("an "), tag("a "))),
+    )
+        .parse(norm_lower.trim())
+        .ok()?;
+    // The wider type-phrase grammar reads supertype negations ("nonbasic land").
+    let (filter, rest) = super::oracle_target::parse_type_phrase_folding(rest);
+    let (rest, (_, mana_type, _, replaces, _, _)) = (
+        tag::<_, _, OracleError<'_>>(" for mana, it produces "),
+        alt((parse_braced_mana_type, parse_colorless_mana)),
+        tag(" instead of any other "),
+        alt((
+            value(ReplacedMana::AnyType, tag("type")),
+            value(ReplacedMana::AnyColor, tag("color")),
+        )),
+        opt(tag(" of mana")),
+        opt(char('.')),
+    )
+        .parse(rest)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if !typed.type_filters.contains(&TypeFilter::Land) {
+        return None;
+    }
+    if let Some(controller) = tapper {
+        match &typed.controller {
+            None => typed.controller = Some(controller),
+            Some(existing) if *existing == controller => {}
+            Some(_) => return None,
+        }
+    }
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::ProduceMana)
+            .mana_modification(ManaModification::ReplaceWith {
+                mana_type,
+                replaces,
+            })
+            .mana_replacement_scope(ManaReplacementScope::TappedForMana)
+            .valid_card(TargetFilter::Typed(typed)),
+    )
 }
 
 fn parse_mana_multiplier_replacement(
@@ -19806,6 +22904,103 @@ mod tests {
         }
     }
 
+    /// CR 614.1c + CR 607.2b: "As ~ enters, exile <cards> from your graveyard."
+    /// on its own is an entry replacement whose action is the exile, chosen as
+    /// it applies (Sutured Ghoul, Living Lore); the counted form keeps its own
+    /// parser (Mimeoplasm, Revered One).
+    #[test]
+    fn as_enters_exile_action_reads_a_lone_graveyard_exile() {
+        for (line, name) in [
+            (
+                "As this creature enters, exile any number of creature cards from your graveyard.",
+                "Sutured Ghoul",
+            ),
+            (
+                "As this creature enters, exile an instant or sorcery card from your graveyard.",
+                "Living Lore",
+            ),
+        ] {
+            let def = parse_replacement_line(line, name).expect("as-enters exile should parse");
+            assert_eq!(def.event, ReplacementEvent::Moved, "{name}");
+            assert_eq!(def.valid_card, Some(TargetFilter::SelfRef), "{name}");
+            assert_eq!(def.destination_zone, Some(Zone::Battlefield), "{name}");
+            let execute = def.execute.as_ref().expect("execute present");
+            assert!(execute.sub_ability.is_none(), "{name}");
+            assert!(
+                matches!(
+                    &*execute.effect,
+                    Effect::ChangeZone {
+                        origin: Some(Zone::Graveyard),
+                        destination: Zone::Exile,
+                        ..
+                    }
+                ),
+                "{name}: {:?}",
+                execute.effect
+            );
+        }
+
+        let counted = parse_replacement_line(
+            "As Mimeoplasm enters, exile up to X creature cards from your graveyard. It enters with three +1/+1 counters on it for each creature card exiled this way.",
+            "Mimeoplasm, Revered One",
+        )
+        .expect("counted form parses");
+        assert!(counted
+            .execute
+            .as_ref()
+            .is_some_and(|execute| execute.sub_ability.is_some()));
+    }
+
+    /// CR 614.1a + CR 701.8a + CR 120.6: a destruction replacement over a
+    /// population of permanents — "If <permanent phrase> would be destroyed,
+    /// instead <effect>" (Dr. McCoy, Surly Surgeon). The subject is the whole
+    /// type phrase (another creature you control with a +1/+1 counter); the
+    /// effect chain keeps both instructions, and "it" binds the permanent
+    /// whose destruction is replaced.
+    #[test]
+    fn filtered_destroy_instead_reads_subject_and_whole_effect_chain() {
+        let def = parse_replacement_line(
+            "If another creature you control with a +1/+1 counter on it would be destroyed, instead remove all +1/+1 counters from it and all damage already dealt to it is healed.",
+            "Dr. McCoy, Surly Surgeon",
+        )
+        .expect("filtered destroy replacement should parse");
+        assert_eq!(def.event, ReplacementEvent::Destroy);
+        let Some(TargetFilter::Typed(filter)) = &def.valid_card else {
+            panic!("expected a typed subject, got {:?}", def.valid_card);
+        };
+        assert_eq!(filter.type_filters, vec![TypeFilter::Creature]);
+        assert_eq!(filter.controller, Some(ControllerRef::You));
+        assert!(filter.properties.contains(&FilterProp::Another));
+        assert!(filter
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::Counters { .. })));
+        let execute = def.execute.as_ref().expect("execute present");
+        assert!(matches!(
+            &*execute.effect,
+            Effect::RemoveCounter {
+                counter_type: Some(CounterType::Plus1Plus1),
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ));
+        let heal = execute.sub_ability.as_ref().expect("heal clause kept");
+        assert_eq!(
+            *heal.effect,
+            Effect::RemoveAllDamage {
+                target: TargetFilter::SelfRef
+            }
+        );
+
+        // A self subject keeps its own parser.
+        let own = parse_replacement_line(
+            "If ~ would be destroyed, exile it instead.",
+            "Destroy Guard",
+        )
+        .expect("self destroy replacement");
+        assert_eq!(own.valid_card, Some(TargetFilter::SelfRef));
+    }
+
     #[test]
     fn find_copy_verb_present_recognizes_copy_replacement() {
         // CR 707.9 / CR 614.1c: copy replacement verbs are recognized.
@@ -20270,20 +23465,41 @@ mod tests {
     }
 
     #[test]
-    fn turned_face_up_replacement_gaps_external_target_choice() {
-        // CR 708.11: an "As ~ is turned face up" effect applies during the
-        // turn-up with no targeting window. Gift of Doom's "you may attach it to a
-        // creature" needs an external host choice that cannot be made there, so it
-        // must NOT be modeled as a TurnFaceUp replacement (gapped honestly rather
-        // than mis-resolving the host) — only the self-resolving `SelfRef` class is.
+    fn turned_face_up_replacement_models_self_attach_and_gaps_external_targets() {
+        // CR 708.11 + CR 303.4k: Gift of Doom's "you may attach it to a creature"
+        // names a host chosen while the effect resolves (no targeting window), so
+        // it is an optional TurnFaceUp replacement attaching the permanent itself.
         let def = parse_replacement_line(
             "As this permanent is turned face up, you may attach it to a creature.",
             "Gift of Doom",
+        )
+        .expect("self-attach turned-face-up replacement parses");
+        assert_eq!(def.event, ReplacementEvent::TurnFaceUp);
+        assert!(matches!(
+            def.mode,
+            ReplacementMode::Optional { decline: None }
+        ));
+        let execute = def.execute.as_deref().expect("execute");
+        assert!(matches!(
+            &*execute.effect,
+            Effect::Attach {
+                attachment: TargetFilter::SelfRef,
+                ..
+            }
+        ));
+        assert_eq!(execute.target_choice_timing, TargetChoiceTiming::Resolution);
+
+        // An effect that TARGETS an external object needs a targeting window the
+        // turn-up does not have, so it stays gapped.
+        let targeted = parse_replacement_line(
+            "As this creature is turned face up, destroy target creature.",
+            "Secret Creature",
         );
         assert!(
-            !def.as_ref()
+            !targeted
+                .as_ref()
                 .is_some_and(|d| d.event == ReplacementEvent::TurnFaceUp),
-            "attach-to-external-creature must be gapped, got {def:?}"
+            "an externally targeted effect must be gapped, got {targeted:?}"
         );
     }
 
@@ -20328,7 +23544,7 @@ mod tests {
         match &def.mode {
             ReplacementMode::MayCost { cost, decline } => {
                 assert!(
-                    matches!(cost, AbilityCost::Exile { count, zone, filter } if *count == 2 && *zone == Some(Zone::Graveyard) && filter.is_some()),
+                    matches!(cost, AbilityCost::Exile { count, zone, filter, .. } if *count == 2 && *zone == Some(Zone::Graveyard) && filter.is_some()),
                     "expected Exile count 2 from Graveyard, got {cost:?}"
                 );
                 assert!(decline.is_none(), "The Mimeoplasm has no decline branch");
@@ -20856,20 +24072,57 @@ mod tests {
         );
     }
 
-    /// CR 614.1a + CR 614.6 + CR 121.6 + issue #5655: Island Sanctuary's full
-    /// Oracle text carries an `"if you do, …"` attack-restriction rider that is
-    /// not yet implemented — fail closed rather than silently discarding it.
+    /// CR 614.1a + CR 614.6 + CR 121.6 + CR 508.1c: Island Sanctuary's
+    /// optional draw skip carries its "if you do, …" rider as the accepted
+    /// branch: a restriction, lasting until the controller's next turn, on every
+    /// creature without flying and without islandwalk attacking that player.
     #[test]
-    fn island_sanctuary_unimplemented_rider_fails_closed() {
-        assert!(
-            parse_replacement_line(
-                "If you would draw a card during your draw step, instead you may skip that draw. \
-                 If you do, until your next turn, you can't be attacked except by creatures with \
-                 flying and/or islandwalk.",
-                "Island Sanctuary",
-            )
-            .is_none(),
-            "unimplemented rider must fail closed, not report partial support"
+    fn island_sanctuary_rider_restricts_attackers_until_your_next_turn() {
+        let def = parse_replacement_line(
+            "If you would draw a card during your draw step, instead you may skip that draw. \
+             If you do, until your next turn, you can't be attacked except by creatures with \
+             flying and/or islandwalk.",
+            "Island Sanctuary",
+        )
+        .expect("the optional skip with its rider parses");
+        assert!(matches!(def.mode, ReplacementMode::Optional { .. }));
+        assert_eq!(
+            def.quantity_modification,
+            Some(QuantityModification::Prevent)
+        );
+        let execute = def.execute.as_deref().expect("the rider rides the accept");
+        assert_eq!(
+            execute.duration,
+            Some(Duration::UntilNextTurnOf {
+                player: PlayerScope::Controller,
+            })
+        );
+        let Effect::AddRestriction {
+            restriction:
+                crate::types::ability::GameRestriction::ProhibitActivity {
+                    affected_players: crate::types::ability::RestrictionPlayerScope::AllPlayers,
+                    activity:
+                        crate::types::ability::ProhibitedActivity::Attack {
+                            defended: crate::types::triggers::AttackTargetFilter::Player,
+                            attackers: Some(TargetFilter::Typed(attackers)),
+                            ..
+                        },
+                    ..
+                },
+        } = execute.effect.as_ref()
+        else {
+            panic!("expected an attack restriction, got {:?}", execute.effect);
+        };
+        assert_eq!(
+            attackers.properties,
+            vec![
+                FilterProp::WithoutKeyword {
+                    value: Keyword::Flying,
+                },
+                FilterProp::WithoutKeyword {
+                    value: Keyword::Landwalk("Island".to_string()),
+                },
+            ]
         );
     }
 
@@ -22306,6 +25559,58 @@ mod tests {
         assert_eq!(result.as_deref(), Some("~ deals 2 damage to any target."));
     }
 
+    /// CR 603.12 + CR 615.5: a trigger-voiced rider with a chosen target on a
+    /// self shield becomes a reflexive trigger; an untargeted rider stays the
+    /// shield's inline continuation.
+    #[test]
+    fn targeted_prevented_this_way_trigger_rider_is_reflexive() {
+        let def = parse_replacement_line(
+            "If damage would be dealt to ~, prevent that damage. When damage is prevented \
+             this way, ~ deals that much damage to any other target.",
+            "Phyrexian Vindicator",
+        )
+        .expect("prevention shield");
+        let Some(Effect::CreateDelayedTrigger {
+            condition:
+                crate::types::ability::DelayedTriggerCondition::WhenNextEvent {
+                    trigger,
+                    lifetime: crate::types::ability::DelayedTriggerLifetime::Reflexive,
+                    ..
+                },
+            effect,
+            ..
+        }) = def.execute.as_deref().map(|e| &*e.effect)
+        else {
+            panic!(
+                "expected a reflexive delayed trigger, got {:?}",
+                def.execute
+            );
+        };
+        assert_eq!(trigger.mode, TriggerMode::DamagePreventedOnce);
+        assert_eq!(trigger.valid_card, Some(TargetFilter::SelfRef));
+        assert!(matches!(
+            &*effect.effect,
+            Effect::DealDamage {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                },
+                ..
+            }
+        ));
+
+        // Control: an untargeted rider is not wrapped.
+        let inline = parse_replacement_line(
+            "If damage would be dealt to ~, prevent that damage. When damage is prevented \
+             this way, you draw a card.",
+            "Test",
+        )
+        .expect("prevention shield");
+        assert!(matches!(
+            inline.execute.as_deref().map(|e| &*e.effect),
+            Some(Effect::Draw { .. })
+        ));
+    }
+
     #[test]
     fn clause_is_prevented_this_way_rider_matches_the_prelude_forms() {
         // CR 615.5: the three attested prelude forms (New Way Forward,
@@ -22978,6 +26283,27 @@ mod tests {
         assert!(def.is_none());
     }
 
+    /// CR 303.4m + CR 614.1a: "If enchanted player would lose life" scopes the
+    /// doubler to the player the host is attached to (Selenia's Curse).
+    #[test]
+    fn replacement_enchanted_player_lose_life_doubled() {
+        let def = parse_replacement_line(
+            "If enchanted player would lose life, they lose twice that much life instead.",
+            "Selenia's Curse",
+        )
+        .unwrap();
+        assert_eq!(def.event, ReplacementEvent::LoseLife);
+        assert_eq!(
+            def.quantity_modification,
+            Some(QuantityModification::DOUBLE)
+        );
+        assert_eq!(
+            def.valid_player,
+            Some(ReplacementPlayerScope::EnchantedPlayer)
+        );
+        assert_eq!(def.condition, None);
+    }
+
     #[test]
     fn replacement_lose_life_doubled() {
         let def = parse_replacement_line(
@@ -23032,6 +26358,37 @@ mod tests {
                 active_player_req: Some(ControllerRef::You),
             })
         );
+    }
+
+    /// CR 614.1a + CR 728.1: "rather than lose life from radiation" replaces
+    /// only radiation's losses with a gain of the same amount; another cause
+    /// does not parse.
+    #[test]
+    fn gain_rather_than_lose_life_from_a_cause() {
+        let def = parse_replacement_line(
+            "You gain life rather than lose life from radiation.",
+            "Strong, the Brutish Thespian",
+        )
+        .expect("rather-than replacement");
+        assert_eq!(def.event, ReplacementEvent::LoseLife);
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::LifeLossFrom {
+                cause: crate::types::ability::LifeLossCause::Radiation
+            })
+        );
+        assert!(matches!(
+            def.execute.as_deref().map(|e| &*e.effect),
+            Some(Effect::GainLife {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                },
+                player: TargetFilter::Controller,
+            })
+        ));
+        assert!(!is_gain_rather_than_lose_life_pattern(
+            "you gain life rather than lose life from poison."
+        ));
     }
 
     #[test]
@@ -23098,7 +26455,8 @@ mod tests {
             assert!(matches!(
                 *reveal.effect,
                 Effect::Reveal {
-                    target: TargetFilter::SelfRef
+                    target: TargetFilter::SelfRef,
+                    ..
                 }
             ));
             // Second sub_ability: Shuffle { target: Owner }
@@ -23172,6 +26530,35 @@ mod tests {
             def.active_zones, expected_zones,
             "from anywhere must set active_zones to all zones except Graveyard"
         );
+    }
+
+    /// CR 702.29c: "and it wasn't cycled" after the antecedent's origin exempts
+    /// the card's own cycling discard; the subject keeps its keyword-ability
+    /// narrowing, and the clause is absent everywhere it is not printed.
+    #[test]
+    fn graveyard_redirect_unless_cycled_carries_the_cycling_exemption() {
+        for wording in ["wasn't", "wasn\u{2019}t", "was not"] {
+            let def = parse_replacement_line(
+                &format!(
+                    "If a card that has a cycling ability would be put into your graveyard \
+                     from anywhere and it {wording} cycled, exile it instead."
+                ),
+                "Synthetic",
+            )
+            .expect("the cycling-exempt redirect must parse");
+            assert_eq!(def.condition, Some(ReplacementCondition::UnlessCycled));
+            let filter = format!("{:?}", def.valid_card);
+            assert!(
+                filter.contains("HasKeywordKind { value: Cycling }"),
+                "{filter}"
+            );
+        }
+        let plain = parse_replacement_line(
+            "If a card would be put into your graveyard from anywhere, exile it instead.",
+            "Synthetic",
+        )
+        .expect("Forbidden Crypt-style redirect must parse");
+        assert_eq!(plain.condition, None);
     }
 
     /// CR 113.6b: a specific "from <zone>" clause should set active_zones to only that zone.
@@ -24015,6 +27402,66 @@ mod tests {
                 ..
             } if excluded == &vec![ManaColor::White]
         ));
+    }
+
+    /// CR 608.2d + CR 614.1c: "an opponent chooses a creature type" — the
+    /// controller picks an opponent, who then makes the persisted choice.
+    #[test]
+    fn as_enters_an_opponent_chooses_a_creature_type() {
+        let def = parse_replacement_line(
+            "As this creature enters, an opponent chooses a creature type.",
+            "Callous Oppressor",
+        )
+        .unwrap();
+        assert_eq!(def.event, ReplacementEvent::Moved);
+        let execute = def.execute.as_ref().unwrap();
+        assert!(matches!(
+            *execute.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::Opponent { .. },
+                chooser: ControllerRef::You,
+                persist: true,
+                ..
+            }
+        ));
+        let named = execute.sub_ability.as_ref().unwrap();
+        assert!(matches!(
+            *named.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::CreatureType { .. },
+                chooser: ControllerRef::ChosenPlayer { index: 0 },
+                persist: true,
+                ..
+            }
+        ));
+    }
+
+    /// CR 614.12a + CR 101.4: "each player chooses war or peace" — one
+    /// persisted labeled choice asked of every player.
+    #[test]
+    fn as_enters_each_player_chooses_a_label() {
+        let def = parse_replacement_line(
+            "As this creature enters, each player chooses war or peace.",
+            "Archangel of Strife",
+        )
+        .unwrap();
+        assert_eq!(def.event, ReplacementEvent::Moved);
+        let execute = def.execute.as_ref().unwrap();
+        assert_eq!(execute.player_scope, Some(PlayerFilter::All));
+        assert!(execute.sub_ability.is_none());
+        let Effect::Choose {
+            choice_type: ChoiceType::Labeled { options },
+            chooser: ControllerRef::You,
+            persist: true,
+            ..
+        } = &*execute.effect
+        else {
+            panic!(
+                "expected a persisted labeled choice, got {:?}",
+                execute.effect
+            );
+        };
+        assert_eq!(options.len(), 2);
     }
 
     #[test]
@@ -25677,8 +29124,8 @@ mod tests {
             ("the power of the exiled card.", |qty| {
                 matches!(qty, QuantityRef::PropertyAggregate(_))
             }),
-            ("the number of times it was kicked.", |qty| {
-                matches!(qty, QuantityRef::KickerCount)
+            ("the number of times this creature has mutated.", |qty| {
+                matches!(qty, QuantityRef::TimesMutated)
             }),
         ];
         for (definition, core_reading) in witnesses {
@@ -28253,6 +31700,45 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         ));
     }
 
+    /// CR 303.4m + CR 614.1a + CR 701.20a: Wheel of Sun and Moon — cards the
+    /// enchanted player owns are revealed and put on the bottom of that
+    /// player's library instead of into the graveyard.
+    #[test]
+    fn enchanted_player_graveyard_redirects_to_library_bottom() {
+        let def = parse_replacement_line(
+            "If a card would be put into enchanted player's graveyard from anywhere, instead that card is revealed and put on the bottom of that player's library.",
+            "Wheel of Sun and Moon",
+        )
+        .unwrap();
+        assert_eq!(def.event, ReplacementEvent::Moved);
+        assert_eq!(def.destination_zone, Some(Zone::Graveyard));
+        match &def.valid_card {
+            Some(TargetFilter::Typed(TypedFilter { properties, .. })) => {
+                assert!(properties.contains(&FilterProp::Owned {
+                    controller: ControllerRef::EnchantedPlayer,
+                }));
+                assert!(properties.contains(&FilterProp::RepresentedByCard));
+            }
+            other => panic!("Expected Typed filter with Owned(EnchantedPlayer), got {other:?}"),
+        }
+        let execute = def.execute.as_ref().unwrap();
+        assert!(matches!(
+            *execute.effect,
+            Effect::PutAtLibraryPosition {
+                target: TargetFilter::SelfRef,
+                position: LibraryPosition::Bottom,
+                ..
+            }
+        ));
+        assert!(matches!(
+            execute.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::Reveal {
+                target: TargetFilter::SelfRef,
+                ..
+            })
+        ));
+    }
+
     #[test]
     fn leyline_of_the_void_opponent_scoped() {
         let def = parse_replacement_line(
@@ -29875,6 +33361,51 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
 
     // ── Clone replacement tests ──
 
+    /// CR 614.1c + CR 707.2: "<entrants> enter as a copy of <fixed source>"
+    /// is a mandatory Moved replacement on the entrants, copying the source
+    /// itself or the permanent the source is attached to.
+    #[test]
+    fn entrants_enter_as_copy_of_a_fixed_source() {
+        for (line, source, entrants) in [
+            (
+                "creatures you control enter as a copy of ~.",
+                TargetFilter::SelfRef,
+                TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
+            ),
+            (
+                "nontoken creatures you control enter as a copy of enchanted creature.",
+                TargetFilter::AttachedTo,
+                TargetFilter::Typed(
+                    TypedFilter::creature()
+                        .controller(ControllerRef::You)
+                        .properties(vec![FilterProp::NonToken]),
+                ),
+            ),
+        ] {
+            let def = parse_entrants_enter_as_copy(line, line).expect(line);
+            assert_eq!(def.event, ReplacementEvent::Moved, "{line}");
+            assert!(matches!(def.mode, ReplacementMode::Mandatory), "{line}");
+            assert_eq!(def.valid_card, Some(entrants), "{line}");
+            assert_eq!(def.destination_zone, Some(Zone::Battlefield), "{line}");
+            let execute = def.execute.as_deref().expect("execute");
+            assert!(
+                matches!(
+                    &*execute.effect,
+                    Effect::BecomeCopy { target, recipient: crate::types::ability::CopyRecipient::Source, .. }
+                        if *target == source
+                ),
+                "{line}: {:?}",
+                execute.effect
+            );
+        }
+        // A self-entry clone is a choice, not this class.
+        assert!(parse_entrants_enter_as_copy(
+            "you may have ~ enter as a copy of any creature on the battlefield.",
+            "",
+        )
+        .is_none());
+    }
+
     #[test]
     fn clone_creature_basic() {
         // CR 707.9: "You may have ~ enter as a copy of any creature on the battlefield"
@@ -30721,6 +34252,80 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         ));
     }
 
+    /// CR 614.1a + CR 614.17 + CR 122.1: Melira, the Living Cure — the
+    /// controller's poison placement becomes one counter, and applying it
+    /// installs a turn-long prohibition on more poison counters for them.
+    #[test]
+    fn player_counter_cap_installs_a_turn_lockout_of_the_same_kind() {
+        let def = parse_replacement_line(
+            "If you would get one or more poison counters, instead you get one poison counter \
+             and you can't get additional poison counters this turn.",
+            "Melira, the Living Cure",
+        )
+        .expect("the cap with its lockout parses");
+        assert_eq!(def.event, ReplacementEvent::AddCounter);
+        assert_eq!(
+            def.quantity_modification,
+            Some(QuantityModification::SetTo { value: 1 })
+        );
+        assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+        assert_eq!(
+            def.counter_replacement_subject,
+            CounterReplacementSubject::PlayerRecipient
+        );
+        assert_eq!(
+            def.counter_match,
+            Some(CounterMatch::OfType(CounterType::Generic(
+                "poison".to_string()
+            )))
+        );
+        let execute = def.execute.as_deref().expect("the lockout rides the cap");
+        let Effect::AddTargetReplacement {
+            replacement,
+            target: TargetFilter::None,
+        } = execute.effect.as_ref()
+        else {
+            panic!("expected a floating lockout, got {:?}", execute.effect);
+        };
+        assert_eq!(replacement.event, ReplacementEvent::AddCounter);
+        assert_eq!(
+            replacement.quantity_modification,
+            Some(QuantityModification::Prevent)
+        );
+        assert_eq!(replacement.valid_player, Some(ReplacementPlayerScope::You));
+        assert_eq!(
+            replacement.counter_match,
+            Some(CounterMatch::OfType(CounterType::Generic(
+                "poison".to_string()
+            )))
+        );
+        assert_eq!(replacement.expiry, Some(RestrictionExpiry::EndOfTurn));
+        assert_eq!(
+            replacement.description.as_deref(),
+            Some("You can't get additional poison counters this turn.")
+        );
+    }
+
+    /// CR 614.1a: the cap, its kind and the lockout's kind must agree, and the
+    /// lockout's turn window is required.
+    #[test]
+    fn player_counter_cap_needs_one_kind_and_the_turn_window() {
+        for text in [
+            "If you would get one or more poison counters, instead you get one energy counter \
+             and you can't get additional poison counters this turn.",
+            "If you would get one or more poison counters, instead you get one poison counter \
+             and you can't get additional energy counters this turn.",
+            "If you would get one or more poison counters, instead you get one poison counter \
+             and you can't get additional poison counters.",
+        ] {
+            assert!(
+                parse_own_player_counter_cap_with_turn_lockout(&text.to_lowercase(), text)
+                    .is_none(),
+                "{text:?}"
+            );
+        }
+    }
+
     #[test]
     fn solemnity_players_cant_get_counters_replacement() {
         let def = parse_replacement_line("Players can't get counters.", "Solemnity")
@@ -31504,16 +35109,20 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             target_filter,
             redirect_to,
             redirect_amount,
+            redirect_amount_dynamic: _,
             redirect_lifetime,
             redirect_object_filter,
             recipient_object_filter,
             combat_scope,
             source_filter,
             modification,
+            mode,
         } = effect
         else {
             unreachable!("matched above")
         };
+        // CR 614.1a: "all damage … is dealt to … instead" always applies.
+        assert!(mode.is_mandatory());
         // CR 614.1a: BOTH victim legs — the controller AND the creatures they
         // control. Reverting the conjunct arm flips this to `Player{Controller}`.
         assert_eq!(
@@ -31614,6 +35223,107 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
     }
 
     #[test]
+    fn target_lifegain_negation_rider_floats_for_the_named_player() {
+        // CR 119.10 + CR 614.1a + CR 611.2a: Flames of the Blood Hand's rider.
+        let parsed = parse_oracle_text(
+            "Flames of the Blood Hand deals 4 damage to target player or planeswalker. The damage can't be prevented. If that player or that planeswalker's controller would gain life this turn, that player gains no life instead.",
+            "Flames of the Blood Hand",
+            &[],
+            &["Instant".to_string()],
+            &[],
+        );
+        assert!(parsed.replacements.is_empty());
+        let mut cursor = parsed.abilities.first();
+        let mut rider = None;
+        while let Some(node) = cursor {
+            if let Effect::AddTargetReplacement {
+                replacement,
+                target,
+            } = &*node.effect
+            {
+                rider = Some((replacement.clone(), target.clone()));
+            }
+            cursor = node.sub_ability.as_deref();
+        }
+        let (replacement, target) = rider.expect("the life-gain rider is installed");
+        assert_eq!(target, TargetFilter::ParentTargetController);
+        assert_eq!(replacement.event, ReplacementEvent::GainLife);
+        assert_eq!(
+            replacement.quantity_modification,
+            Some(QuantityModification::Prevent)
+        );
+        assert_eq!(
+            replacement.valid_player,
+            Some(ReplacementPlayerScope::InstallTarget)
+        );
+        assert_eq!(
+            replacement.expiry,
+            Some(crate::types::ability::RestrictionExpiry::EndOfTurn)
+        );
+    }
+
+    #[test]
+    fn target_lifegain_negation_rider_needs_the_turn_window_and_negation() {
+        for clause in [
+            // No window: the printed static class, not a resolving rider.
+            "if that player would gain life, that player gains no life instead",
+            // A different result: not a negation.
+            "if that player would gain life this turn, that player loses that much life instead",
+            "if that player would gain life this turn, that player gains no life instead. draw a card.",
+        ] {
+            assert!(
+                parse_turn_scoped_target_lifegain_negation(clause, clause).is_none(),
+                "{clause}"
+            );
+        }
+    }
+
+    #[test]
+    fn optional_continuous_redirect_offers_each_damage_to_the_controller() {
+        // CR 611.2a + CR 614.1a + CR 614.9: Blood of the Martyr — every damage
+        // event to a creature this turn may be moved onto "you".
+        let parsed = parse_oracle_text(
+            "Until end of turn, if damage would be dealt to any creature, you may have that damage dealt to you instead.",
+            "Blood of the Martyr",
+            &[],
+            &["Instant".to_string()],
+            &[],
+        );
+        assert!(parsed.replacements.is_empty());
+        let effect = parsed
+            .abilities
+            .iter()
+            .find_map(|a| find_chain_damage_replacement(a))
+            .unwrap_or_else(|| panic!("expected a damage replacement, got {:?}", parsed.abilities));
+        assert!(matches!(
+            effect,
+            Effect::CreateDamageReplacement {
+                target_filter: Some(DamageTargetFilter::CreatureOnly),
+                redirect_to: Some(DamageRedirectTarget::Controller),
+                redirect_lifetime: RedirectionLifetime::Continuous,
+                mode: ReplacementMode::Optional { decline: None },
+                source_filter: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn optional_continuous_redirect_claims_only_the_you_destination() {
+        // Off-class destinations and residue decline the whole clause.
+        for clause in [
+            "if damage would be dealt to any creature, you may have that damage dealt to target player instead",
+            "if damage would be dealt to any creature, you may have that damage dealt to you instead. draw a card.",
+            "if damage would be dealt to any creature, have that damage dealt to you instead",
+        ] {
+            assert!(
+                parse_continuous_optional_damage_redirect(clause).is_none(),
+                "{clause}"
+            );
+        }
+    }
+
+    #[test]
     fn continuous_all_damage_redirect_fails_closed_off_class() {
         // Hostile fixtures for every anchor of the CR 611.2a production. Each must
         // decline outright — a partially-understood shield here is either a CR 615
@@ -31689,6 +35399,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             Effect::CreateDamageReplacement {
                 redirect_to: Some(DamageRedirectTarget::AttachedToSource),
                 redirect_lifetime: RedirectionLifetime::Continuous,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 redirect_object_filter: None,
                 ..
             }
@@ -31705,6 +35416,37 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             .is_none(),
             "an unrelated attachment-host line must not be claimed"
         );
+    }
+
+    /// CR 614.9 + CR 303.4b + CR 109.4: an attached-host victim ("to enchanted
+    /// creature") watches only that permanent, and "its controller" redirects
+    /// the damage to that permanent's controller (Treacherous Link).
+    #[test]
+    fn redirection_spine_reads_an_attached_host_victim_and_its_controller() {
+        let def = parse_replacement_line(
+            "All damage that would be dealt to enchanted creature is dealt to its controller instead.",
+            "Treacherous Link",
+        )
+        .expect("Treacherous Link's redirection must parse");
+        assert_eq!(def.event, ReplacementEvent::DamageDone);
+        assert_eq!(def.valid_card, Some(TargetFilter::AttachedTo));
+        assert_eq!(
+            def.damage_target_filter,
+            Some(DamageTargetFilter::CreatureOnly)
+        );
+        assert_eq!(
+            def.redirect_target,
+            Some(TargetFilter::EventTargetController)
+        );
+        // Control: the attached host as the RECIPIENT keeps Pariah's reading,
+        // with no victim object.
+        let pariah = parse_replacement_line(
+            "All damage that would be dealt to you is dealt to enchanted creature instead.",
+            "Pariah",
+        )
+        .expect("Pariah parses");
+        assert_eq!(pariah.valid_card, None);
+        assert_eq!(pariah.redirect_target, Some(TargetFilter::AttachedTo));
     }
 
     #[test]
@@ -31744,7 +35486,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         // `parse_durable_redirect_recipient_filter`'s error branch.
         //
         // The remaining entries are verbatim corpus lines that decline EARLIER
-        // (Sivvi's Valor / Treacherous Link inside `parse_damage_target_phrase`;
+        // (Sivvi's Valor inside `parse_damage_target_phrase`;
         // Turn the Tables / Mirror Strike at the required `tag(" is dealt to ")`,
         // meeting " this turn"), plus one SYNTHETIC adjacent-grammar line. The
         // assertion is deliberately about the OUTCOME, so the test stays honest
@@ -31757,10 +35499,6 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             (
                 "Sivvi's Valor",
                 "All damage that would be dealt to target creature this turn is dealt to you instead.",
-            ),
-            (
-                "Treacherous Link",
-                "All damage that would be dealt to enchanted creature is dealt to its controller instead.",
             ),
             (
                 "Turn the Tables",
@@ -31780,6 +35518,12 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 "Synthetic Any Target",
                 "All damage that would be dealt to you is dealt to any target instead.",
             ),
+            // SYNTHETIC: "its controller" with a player victim has no permanent
+            // for "its" to name, so it must decline (CR 109.4).
+            (
+                "Synthetic Player Victim",
+                "All damage that would be dealt to you is dealt to its controller instead.",
+            ),
         ] {
             match parse_replacement_line(text, name) {
                 None => {}
@@ -31788,6 +35532,236 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                     def.shield_kind, def.redirect_target
                 ),
             }
+        }
+    }
+
+    /// CR 611.2a + CR 614.9: the continuous redirection of damage to a declared
+    /// target — with or without a chosen source, either window order, and a
+    /// `~` / `you` / fresh-target destination — and the declared-source form
+    /// whose destination is the effect's own source.
+    /// CR 614.9 + CR 614.5: the passive whole-event "next time" redirection
+    /// (Mirrorwood Treefolk) — a self recipient, a chosen destination, no
+    /// amount; a compound recipient ("~ and/or you" — Glarecaster) declines.
+    #[test]
+    fn next_time_damage_dealt_redirect_reads_the_whole_event() {
+        let ctx = ParseContext::default();
+        assert!(matches!(
+            parse_oneshot_damage_replacement(
+                "the next time damage would be dealt to ~ this turn, that damage is dealt to any target instead.",
+                &ctx,
+            ),
+            Some(Effect::CreateDamageReplacement {
+                redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+                redirect_object_filter: Some(TargetFilter::Any),
+                recipient_object_filter: Some(TargetFilter::SelfRef),
+                redirect_amount: None,
+                redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                ..
+            })
+        ));
+        assert!(parse_oneshot_next_time_damage_dealt_redirect(
+            "the next time damage would be dealt to ~ and/or you this turn, that damage is dealt to any target instead."
+        )
+        .is_none());
+    }
+
+    /// CR 614.1a + CR 614.6: "If ~ would untap during your untap step, …
+    /// instead. If you do, untap it." scopes the replacement to the permanent
+    /// itself and keeps the sentence after "instead" as part of its effect; a
+    /// typed subject keeps its own filter.
+    #[test]
+    fn self_untap_step_replacement_keeps_the_sentence_after_instead() {
+        let def = parse_replacement_line(
+            "If ~ would untap during your untap step, remove a +1/+1 counter from it instead. If you do, untap it.",
+            "~",
+        )
+        .expect("self untap-step replacement parses");
+        assert_eq!(def.event, ReplacementEvent::Untap);
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef));
+        let execute = def.execute.expect("alternative effect");
+        assert!(matches!(*execute.effect, Effect::RemoveCounter { .. }));
+        let tail = execute.sub_ability.expect("if-you-do tail");
+        assert!(matches!(*tail.effect, Effect::SetTapState { .. }));
+        assert!(tail
+            .condition
+            .as_ref()
+            .is_some_and(|c| c.is_optional_effect_performed()));
+
+        let def = parse_replacement_line(
+            "If a creature you control would untap during your untap step, put two +1/+1 counters on it instead.",
+            "Edge of Malacol",
+        )
+        .expect("typed untap-step replacement parses");
+        assert!(matches!(def.valid_card, Some(TargetFilter::Typed(_))));
+        assert!(def
+            .execute
+            .expect("alternative effect")
+            .sub_ability
+            .is_none());
+    }
+
+    /// CR 614.1a + CR 614.5: "the next time damage would be dealt to target
+    /// creature this turn, `<effect>` instead" reads the declared recipient and
+    /// a one-shot, this-turn shield scoped to the object it is installed on.
+    #[test]
+    fn next_time_damage_to_a_target_reads_the_substitute() {
+        let (recipient, shield) = parse_oneshot_next_time_target_event_substitute(
+            "the next time damage would be dealt to target creature this turn, destroy that creature instead.",
+        )
+        .expect("the substitute form parses");
+        assert!(matches!(recipient, TargetFilter::Typed(_)));
+        assert_eq!(shield.event, ReplacementEvent::DamageDone);
+        assert_eq!(shield.valid_card, Some(TargetFilter::SelfRef));
+        assert!(shield.consume_on_apply);
+        assert_eq!(
+            shield.expiry,
+            Some(crate::types::ability::RestrictionExpiry::EndOfTurn)
+        );
+        assert!(matches!(
+            shield.execute.as_deref().map(|e| e.effect.as_ref()),
+            Some(Effect::Destroy { .. })
+        ));
+        // CR 701.8: the destruction form reads the same shield on `Destroy`.
+        let (recipient, shield) = parse_oneshot_next_time_target_event_substitute(
+            "the next time target land would be destroyed this turn, remove all damage marked on it instead.",
+        )
+        .expect("the destruction form parses");
+        assert!(matches!(recipient, TargetFilter::Typed(_)));
+        assert_eq!(shield.event, ReplacementEvent::Destroy);
+        assert!(shield.consume_on_apply);
+        assert!(matches!(
+            shield.execute.as_deref().map(|e| e.effect.as_ref()),
+            Some(Effect::RemoveAllDamage { .. })
+        ));
+        // Control cases: a redirect body belongs to the Mirrorwood Treefolk
+        // production, the source itself is not a declared target, and an
+        // unparsed substitute declines rather than install a blank shield.
+        for text in [
+            "the next time damage would be dealt to target creature this turn, that damage is dealt to ~ instead.",
+            "the next time damage would be dealt to ~ this turn, destroy it instead.",
+            "the next time damage would be dealt to target creature this turn, frobnicate it instead.",
+            "the next time ~ would be destroyed this turn, remove all damage marked on it instead.",
+        ] {
+            assert!(
+                parse_oneshot_next_time_target_event_substitute(text).is_none(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn continuous_target_recipient_redirects_read_every_destination() {
+        let parse = |text: &str| {
+            parse_oneshot_damage_replacement(text, &ParseContext::default())
+                .unwrap_or_else(|| panic!("must parse: {text}"))
+        };
+        // Sivvi's Valor: no source, window after the recipient, "you".
+        let Effect::CreateDamageReplacement {
+            source_filter: None,
+            redirect_to: Some(DamageRedirectTarget::Controller),
+            redirect_object_filter: None,
+            recipient_object_filter: Some(TargetFilter::Typed(_)),
+            redirect_amount: None,
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse(
+            "all damage that would be dealt to target creature this turn is dealt to you instead.",
+        )
+        else {
+            panic!("Sivvi's Valor shape");
+        };
+        // Oracle's Attendants: chosen source, "~".
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
+            redirect_to: Some(DamageRedirectTarget::SourceObject),
+            recipient_object_filter: Some(TargetFilter::Typed(_)),
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse("all damage that would be dealt to target creature this turn by a source of your choice is dealt to ~ instead.")
+        else {
+            panic!("Oracle's Attendants shape");
+        };
+        // Kor Chant: window before the recipient, fresh target destination.
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::ChosenDamageSource { .. }),
+            redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+            redirect_object_filter: Some(_),
+            recipient_object_filter: Some(_),
+            ..
+        } = parse("all damage that would be dealt this turn to target creature you control by a source of your choice is dealt to another target creature instead.")
+        else {
+            panic!("Kor Chant shape");
+        };
+        // Shimian Night Stalker: declared source, scope victim, "~".
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(_),
+            target_filter: Some(_),
+            redirect_to: Some(DamageRedirectTarget::SourceObject),
+            recipient_object_filter: None,
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse("all damage that would be dealt to you this turn by target attacking creature is dealt to ~ instead.")
+        else {
+            panic!("Shimian Night Stalker shape");
+        };
+        // Kjeldoran Royal Guard: a source SCOPE, combat only, window after it.
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::Typed(_)),
+            combat_scope: Some(CombatDamageScope::CombatOnly),
+            redirect_to: Some(DamageRedirectTarget::SourceObject),
+            recipient_object_filter: None,
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse("all combat damage that would be dealt to you by unblocked creatures this turn is dealt to ~ instead.")
+        else {
+            panic!("Kjeldoran Royal Guard shape");
+        };
+        // "~" as the original recipient: the source itself — a context ref, so
+        // no recipient slot.
+        let Effect::CreateDamageReplacement {
+            redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+            redirect_object_filter: Some(_),
+            recipient_object_filter: Some(TargetFilter::SelfRef),
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse(
+            "all damage that would be dealt to ~ this turn is dealt to target creature instead.",
+        )
+        else {
+            panic!("self recipient shape");
+        };
+        // Karona's Zealot: "it" names the source only where the ability's subject
+        // is the source (its own turned-face-up trigger); unbound, it declines.
+        let zealot =
+            "all damage that would be dealt to it this turn is dealt to target creature instead.";
+        let self_subject = ParseContext {
+            subject: Some(TargetFilter::SelfRef),
+            ..ParseContext::default()
+        };
+        assert!(matches!(
+            parse_oneshot_damage_replacement(zealot, &self_subject),
+            Some(Effect::CreateDamageReplacement {
+                recipient_object_filter: Some(TargetFilter::SelfRef),
+                redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+                ..
+            })
+        ));
+        assert!(!matches!(
+            parse_oneshot_damage_replacement(zealot, &ParseContext::default()),
+            Some(Effect::CreateDamageReplacement {
+                recipient_object_filter: Some(TargetFilter::SelfRef),
+                ..
+            })
+        ));
+        // Controls: a missing window, or a scope recipient, still decline here.
+        for text in [
+            "all damage that would be dealt to target creature is dealt to you instead.",
+            "all damage that would be dealt to target creature this turn is dealt to its owner instead.",
+        ] {
+            assert!(
+                parse_continuous_chosen_source_target_redirect(text, None).is_none(),
+                "{text} must decline"
+            );
         }
     }
 
@@ -32605,7 +36579,8 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert_eq!(
             def.mana_modification,
             Some(ManaModification::ReplaceWith {
-                mana_type: ManaType::Black
+                mana_type: ManaType::Black,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
             })
         );
         // Mana source must be a land for the replacement to fire.
@@ -32626,9 +36601,102 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert_eq!(
             def.mana_modification,
             Some(ManaModification::ReplaceWith {
-                mana_type: ManaType::Colorless
+                mana_type: ManaType::Colorless,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
             })
         );
+    }
+
+    /// CR 615.5 + CR 603.12: a prevention shield whose rider ends in a reflexive
+    /// "When <its own result> this way, ~ deals that much damage …" sentence
+    /// (Magma Pummeler) stays a prevention shield with the reflexive trigger in
+    /// its rider; a bare "prevent that damage. ~ deals that much damage to …"
+    /// (redirection) is still not this shape.
+    #[test]
+    fn prevention_shield_keeps_a_reflexive_counter_rider() {
+        let text = "If damage would be dealt to ~ while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are removed from ~ this way, it deals that much damage to any target.";
+        let def = parse_damage_prevention_replacement(&text.to_lowercase(), text)
+            .expect("Magma Pummeler's shield");
+        let execute = def.execute.as_ref().expect("the rider");
+        assert!(matches!(*execute.effect, Effect::RemoveCounter { .. }));
+        let reflexive = execute.sub_ability.as_ref().expect("the reflexive trigger");
+        assert!(
+            matches!(&*reflexive.effect, Effect::CreateDelayedTrigger { .. }),
+            "got {:?}",
+            reflexive.effect
+        );
+        assert!(has_reflexive_this_way_sentence(
+            "when one or more counters are removed from ~ this way, it deals that much damage to any target."
+        ));
+        assert!(!has_reflexive_this_way_sentence(
+            "prevent that damage. ~ deals that much damage to any target."
+        ));
+        let redirect = "If damage would be dealt to ~, prevent that damage. ~ deals that much damage to any target.";
+        assert!(parse_damage_prevention_replacement(&redirect.to_lowercase(), redirect).is_err());
+    }
+
+    /// CR 106.12b + CR 614.1a: the printed-tapper rewrite. "you tap a land you
+    /// control" binds the lands to "you"; "a player taps a nonbasic land" keeps
+    /// every controller and the supertype negation. "and amount" (Harvest Mage)
+    /// is a different modification and stays out of this shape.
+    #[test]
+    fn tapped_land_mana_rewrite_reads_tapper_and_land_phrase() {
+        use crate::types::ability::{ManaModification, ReplacedMana};
+        let deep = parse_tapped_land_mana_rewrite(
+            "if you tap a land you control for mana, it produces {u} instead of any other type.",
+        )
+        .expect("Deep Water's rewrite");
+        assert_eq!(
+            deep.mana_modification,
+            Some(ManaModification::ReplaceWith {
+                mana_type: ManaType::Blue,
+                replaces: ReplacedMana::AnyType,
+            })
+        );
+        assert_eq!(
+            deep.mana_replacement_scope,
+            ManaReplacementScope::TappedForMana
+        );
+        assert_eq!(
+            deep.valid_card,
+            Some(TargetFilter::Typed(
+                TypedFilter::land().controller(ControllerRef::You)
+            ))
+        );
+
+        let pale = parse_tapped_land_mana_rewrite(
+            "if a player taps a nonbasic land for mana, it produces colorless mana instead of any other type",
+        )
+        .expect("Pale Moon's rewrite");
+        assert_eq!(
+            pale.mana_modification,
+            Some(ManaModification::ReplaceWith {
+                mana_type: ManaType::Colorless,
+                replaces: ReplacedMana::AnyType,
+            })
+        );
+        let Some(TargetFilter::Typed(land)) = &pale.valid_card else {
+            panic!("typed land filter, got {:?}", pale.valid_card);
+        };
+        assert_eq!(land.controller, None);
+        assert!(
+            !land.properties.is_empty(),
+            "nonbasic is kept as a property"
+        );
+
+        // Controls: a non-land noun, a different modification, and trailing text.
+        assert!(parse_tapped_land_mana_rewrite(
+            "if you tap a creature for mana, it produces {u} instead of any other type."
+        )
+        .is_none());
+        assert!(parse_tapped_land_mana_rewrite(
+            "if you tap a land for mana, it produces one mana of a color of your choice instead of any other type and amount."
+        )
+        .is_none());
+        assert!(parse_tapped_land_mana_rewrite(
+            "if you tap a land for mana, it produces {u} instead of any other type and you draw a card."
+        )
+        .is_none());
     }
 
     // ── Superior Spider-Man (Mind Swap) ──
@@ -33265,6 +37333,53 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
+    /// CR 603.1 + CR 614.1c + CR 608.2h: a self cast trigger whose last sentence
+    /// is this permanent's enters-with runs its instructions, then installs the
+    /// entry rider on the cast spell. A gated or foreign enters-with is refused.
+    #[test]
+    fn self_cast_trigger_installs_its_entry_rider_after_its_instructions() {
+        let text = "When you cast this spell, each player sacrifices X creatures. This creature enters with two +1/+1 counters on it for each creature sacrificed this way.";
+        let trigger = parse_self_cast_trigger_with_entry_rider(text, "Filler").expect("parses");
+        assert_eq!(trigger.mode, TriggerMode::SpellCast);
+        let head = trigger.execute.as_ref().expect("execute");
+        assert!(matches!(&*head.effect, Effect::Sacrifice { .. }));
+        let rider = head.sub_ability.as_ref().expect("rider");
+        let Effect::AddTargetReplacement {
+            replacement,
+            target,
+        } = &*rider.effect
+        else {
+            panic!("expected AddTargetReplacement, got {:?}", rider.effect);
+        };
+        assert_eq!(target, &TargetFilter::None);
+        assert!(replacement.consume_on_apply);
+        assert_eq!(
+            replacement.valid_card,
+            Some(TargetFilter::SpecificObject {
+                id: crate::types::identifiers::TRIGGERING_SPELL_PLACEHOLDER,
+            })
+        );
+        let put = replacement.execute.as_ref().expect("counters");
+        assert!(matches!(
+            &*put.effect,
+            Effect::PutCounter {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ));
+
+        for refused in [
+            "When you cast this spell, each player sacrifices a creature. If you control a Dragon, this creature enters with a +1/+1 counter on it.",
+            "When you cast this spell, each player sacrifices a creature. Target creature enters with a +1/+1 counter on it.",
+            "When you cast this spell, this creature enters with a +1/+1 counter on it.",
+        ] {
+            assert!(
+                parse_self_cast_trigger_with_entry_rider(refused, "Filler").is_none(),
+                "{refused}"
+            );
+        }
+    }
+
     /// Regression: "Whenever you cast" with a fixed additional counter amount
     /// (no "where X is …" tail) also parses cleanly. Covers the cousin shape
     /// where the count is a literal number.
@@ -33308,6 +37423,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 filter: Some(TargetFilter::Typed(
                     TypedFilter::creature().subtype("Human".into())
                 )),
+                window: Default::default(),
             })
         );
         let replacement = cast_enters_install(trigger.execute.as_deref().expect("cast effect"));
@@ -33375,6 +37491,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                         n: actual,
                         comparator: Comparator::EQ,
                         filter: Some(TargetFilter::Typed(filter)),
+                        ..
                     }) = trigger.constraint.as_ref()
                     else {
                         panic!("expected ordinal constraint: {trigger:?}");
@@ -35041,6 +39158,29 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
     }
 
+    /// CR 614.1a + CR 122.1: Aether Refinery doubles the energy its controller
+    /// would get; the replacement stays energy-only.
+    #[test]
+    fn parses_energy_get_doubling_replacement() {
+        let def = parse_replacement_line(
+            "If you would get one or more {E} (energy counters), you get twice that many {E} instead.",
+            "Aether Refinery",
+        )
+        .expect("energy doubling replacement");
+        assert_eq!(def.event, ReplacementEvent::AddCounter);
+        assert_eq!(
+            def.quantity_modification,
+            Some(QuantityModification::DOUBLE)
+        );
+        assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+        assert_eq!(
+            def.counter_match,
+            Some(CounterMatch::OfType(CounterType::Generic(
+                "energy".to_string()
+            )))
+        );
+    }
+
     #[test]
     fn parses_halving_season_opponent_counter_replacement() {
         let def = parse_replacement_line(
@@ -35407,6 +39547,103 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
+    // --- lower_as_enters_or_face_up_choose_copy (Vesuvan Shapeshifter) ---
+
+    /// CR 614.1c + CR 708.11 + CR 707.2: the dual line lowers to an optional
+    /// enter-as-a-copy arm and an optional face-up arm that chooses the copy
+    /// source at resolution; the copy lasts until the permanent is turned face
+    /// down and grants the quoted upkeep trigger.
+    #[test]
+    fn vesuvan_shapeshifter_lowers_to_dual_copy_replacements() {
+        let parsed = parse_oracle_text(
+            "As this creature enters or is turned face up, you may choose another creature on \
+             the battlefield. If you do, until this creature is turned face down, it becomes a \
+             copy of that creature, except it has \"At the beginning of your upkeep, you may \
+             turn this creature face down.\"\nMorph {1}{U}",
+            "Vesuvan Shapeshifter",
+            &["Morph".to_string()],
+            &["Creature".to_string()],
+            &["Shapeshifter".to_string()],
+        );
+        assert_eq!(parsed.replacements.len(), 2, "{:?}", parsed.replacements);
+        let face_down_deadline = Some(Duration::UntilEvent {
+            event: Box::new(
+                TriggerDefinition::new(TriggerMode::TurnFaceDown).valid_card(TargetFilter::SelfRef),
+            ),
+        });
+        let assert_copy = |def: &AbilityDefinition, source: &dyn Fn(&TargetFilter) -> bool| {
+            let Effect::BecomeCopy {
+                target,
+                recipient: crate::types::ability::CopyRecipient::Source,
+                duration,
+                additional_modifications,
+                ..
+            } = def.effect.as_ref()
+            else {
+                panic!("expected BecomeCopy, got {:?}", def.effect);
+            };
+            assert!(source(target), "copy source {target:?}");
+            assert_eq!(*duration, face_down_deadline);
+            assert!(matches!(
+                additional_modifications.as_slice(),
+                [ContinuousModification::GrantTrigger { .. }]
+            ));
+            assert_eq!(def.condition, None);
+        };
+        let another_creature = |filter: &TargetFilter| {
+            matches!(filter, TargetFilter::Typed(typed)
+                if typed.type_filters == vec![TypeFilter::Creature]
+                    && typed.properties.contains(&FilterProp::Another))
+        };
+
+        let moved = parsed
+            .replacements
+            .iter()
+            .find(|r| r.event == ReplacementEvent::Moved)
+            .expect("ETB arm");
+        assert_eq!(moved.mode, ReplacementMode::Optional { decline: None });
+        assert_eq!(moved.destination_zone, Some(Zone::Battlefield));
+        assert_copy(moved.execute.as_deref().unwrap(), &another_creature);
+
+        let face_up = parsed
+            .replacements
+            .iter()
+            .find(|r| r.event == ReplacementEvent::TurnFaceUp)
+            .expect("face-up arm");
+        assert_eq!(face_up.mode, ReplacementMode::Optional { decline: None });
+        let choose = face_up.execute.as_deref().unwrap();
+        assert!(!choose.optional);
+        assert_eq!(choose.target_choice_timing, TargetChoiceTiming::Resolution);
+        let Effect::TargetOnly { target } = choose.effect.as_ref() else {
+            panic!("expected a resolution-time choice, got {:?}", choose.effect);
+        };
+        assert!(another_creature(target));
+        assert_copy(choose.sub_ability.as_deref().unwrap(), &|filter| {
+            *filter == TargetFilter::ParentTarget
+        });
+    }
+
+    /// Without "or is turned face up" only the ETB arm exists, and without a
+    /// stated duration the copy is permanent.
+    #[test]
+    fn as_enters_choose_copy_without_face_up_is_one_etb_arm() {
+        let irs = lower_as_enters_or_face_up_choose_copy(
+            "As ~ enters, you may choose another creature on the battlefield. If you do, it \
+             becomes a copy of that creature.",
+        )
+        .expect("recognized");
+        assert_eq!(irs.len(), 1);
+        let def = &irs[0].definition;
+        assert_eq!(def.event, ReplacementEvent::Moved);
+        assert!(matches!(
+            def.execute.as_deref().map(|d| d.effect.as_ref()),
+            Some(Effect::BecomeCopy {
+                duration: Some(Duration::Permanent),
+                ..
+            })
+        ));
+    }
+
     // --- lower_as_enters_or_face_up_counters (Crowd-Control Warden) ---
 
     /// Assert a replacement's execute is exactly
@@ -35763,44 +40000,30 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
-    /// U9 — honest failure, both polarities. Henge Walker's max-over-colors
-    /// ("mana of the same color") has no grammar and Red and Black Legac chains
-    /// three sentence-initial "if"s into one condition slot; both are explicitly
-    /// out of scope and MUST fail closed rather than parse to an unconditional
-    /// replacement. Reach-guard: the parseable sibling
-    /// `adamant_leading_if_gate_attaches_only_if_quantity` proves the peel is
-    /// live, so `None` here is not a dead-code pass.
+    /// U9 — CR 105.1 + CR 601.2h: Henge Walker's max-over-colors gate ("mana
+    /// of the same color") attaches as `MostOfOneColor`, never as a fixed
+    /// color and never as an unconditional counter.
     #[test]
-    fn unparseable_leading_if_gate_fails_closed() {
-        assert!(
-            parse_replacement_line(
-                "Adamant — If at least three mana of the same color was spent to cast this spell, \
-                 this creature enters with a +1/+1 counter on it.",
-                "Henge Walker",
-            )
-            .is_none(),
-            "an unrecognized leading gate must fail closed, not become unconditional"
-        );
-        // Card level: the line falls through to `Effect::unimplemented` — the
-        // engine reports the gap instead of silently mis-resolving.
-        let card = parse_oracle_text(
+    fn same_color_adamant_gate_attaches_most_of_one_color() {
+        let def = parse_replacement_line(
             "Adamant — If at least three mana of the same color was spent to cast this spell, \
              this creature enters with a +1/+1 counter on it.",
             "Henge Walker",
-            &[],
-            &["Artifact".to_string(), "Creature".to_string()],
-            &["Golem".to_string()],
-        );
-        assert!(
-            card.replacements.is_empty(),
-            "no replacement may be published for the fail-closed line"
-        );
-        assert!(
-            card.abilities
-                .iter()
-                .any(|a| matches!(&*a.effect, Effect::Unimplemented { .. })),
-            "the fail-closed line must surface as Effect::Unimplemented, got {:?}",
-            card.abilities
+        )
+        .expect("the same-color Adamant line must parse to a replacement");
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::OnlyIfQuantity {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::ManaSpentToCast {
+                        scope: crate::types::ability::CastManaObjectScope::SelfObject,
+                        metric: crate::types::ability::CastManaSpentMetric::MostOfOneColor,
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 3 },
+                active_player_req: None,
+            }),
         );
     }
 
@@ -36297,8 +40520,9 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             sanwell.condition
         );
 
-        // Magma Pummeler declines before the shield route: its "When one or more
-        // counters are removed … this way" sentence keeps it a static gap.
+        // Magma Pummeler's while-guard gates its shield too; its "When one or
+        // more counters are removed … this way" sentence is the rider's
+        // reflexive trigger (CR 603.12), not a redirection.
         let pummeler = parse_oracle_text(
             "This creature enters with X +1/+1 counters on it.\nIf damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are removed from this creature this way, it deals that much damage to any target.",
             "Magma Pummeler",
@@ -36306,14 +40530,28 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &[],
         );
-        assert!(pummeler
+        let shield = pummeler
             .replacements
             .iter()
-            .all(|r| r.event != ReplacementEvent::DamageDone));
-        assert!(pummeler.abilities.iter().any(|a| matches!(
-            &*a.effect,
-            Effect::Unimplemented { name, .. } if name == "static_structure"
-        )));
+            .find(|r| r.event == ReplacementEvent::DamageDone)
+            .expect("Magma Pummeler: the prevention shield must parse");
+        assert!(
+            matches!(
+                &shield.condition,
+                Some(ReplacementCondition::OnlyIfQuantity {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::CountersOn { .. }
+                    },
+                    ..
+                })
+            ),
+            "got {:?}",
+            shield.condition
+        );
+        assert!(!pummeler
+            .abilities
+            .iter()
+            .any(|a| matches!(&*a.effect, Effect::Unimplemented { .. })));
     }
 
     /// `while_antecedent_clause` returns the guard text between the verb anchor's
@@ -36370,58 +40608,73 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
-    /// CR 615.5: additional effects listed after "prevent that damage," fail closed
-    /// as a line-owned gap, not a shield missing its riders. Bloatfly Swarm and
-    /// Sekki, Seasons' Guide are the printed cards with that list.
+    /// CR 615.5: the effects listed after "prevent that damage," are the shield's
+    /// additional effect, in order: the counters come off for the prevented
+    /// amount, then the listed rider reads that removal (Bloatfly Swarm) or the
+    /// prevented amount again (Sekki, Seasons' Guide).
     #[test]
-    fn prevention_listed_riders_fail_closed() {
-        for (name, text, keywords, line) in [
-            (
-                "Bloatfly Swarm",
-                "Flying\nThis creature enters with five +1/+1 counters on it.\nIf damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage, remove that many +1/+1 counters from it, then give each player a rad counter for each +1/+1 counter removed this way.",
-                vec!["Flying".to_string()],
-                "If damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage, remove that many +1/+1 counters from it, then give each player a rad counter for each +1/+1 counter removed this way.",
+    fn prevention_listed_riders_become_the_shield_followup() {
+        let swarm = damage_done_definition(
+            "Flying\nThis creature enters with five +1/+1 counters on it.\nIf damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage, remove that many +1/+1 counters from it, then give each player a rad counter for each +1/+1 counter removed this way.",
+            "Bloatfly Swarm",
+            &["Flying"],
+        )
+        .expect("Bloatfly Swarm: the prevention shield must parse");
+        let execute = swarm.execute.as_deref().expect("listed riders");
+        assert!(
+            matches!(
+                &*execute.effect,
+                Effect::RemoveCounter {
+                    counter_type: Some(CounterType::Plus1Plus1),
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount
+                    },
+                    target: TargetFilter::SelfRef,
+                    ..
+                }
             ),
-            (
-                "Sekki, Seasons' Guide",
-                "Sekki enters with eight +1/+1 counters on it.\nIf damage would be dealt to Sekki, prevent that damage, remove that many +1/+1 counters from Sekki, and create that many 1/1 colorless Spirit creature tokens.\nSacrifice eight Spirits: Return this card from your graveyard to the battlefield.",
-                Vec::new(),
-                "If damage would be dealt to Sekki, prevent that damage, remove that many +1/+1 counters from Sekki, and create that many 1/1 colorless Spirit creature tokens.",
+            "{:?}",
+            execute.effect
+        );
+        let rad = execute.sub_ability.as_deref().expect("rad rider");
+        assert!(
+            matches!(
+                &*rad.effect,
+                Effect::GivePlayerCounter {
+                    counter_kind: crate::types::player::PlayerCounterKind::Rad,
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::PreviousEffectAmount { .. }
+                    },
+                    ..
+                }
             ),
-        ] {
-            assert_eq!(
-                damage_prevention_fails_closed(line, name),
-                Some(PreventionFailClosed::ListedRider),
-                "{name}"
-            );
-            let parsed = parse_oracle_text(text, name, &keywords, &["Creature".to_string()], &[]);
-            assert!(
-                parsed
-                    .replacements
-                    .iter()
-                    .all(|r| r.event != ReplacementEvent::DamageDone),
-                "{name}: no shield may stand in for the listed riders: {:?}",
-                parsed.replacements
-            );
-            assert!(
-                parsed.abilities.iter().any(|a| matches!(
-                    &*a.effect,
-                    Effect::Unimplemented { name, .. } if name == "prevention_listed_rider"
-                )),
-                "{name}: {:?}",
-                parsed.abilities
-            );
-            // Reach guard: the line's neighbour, "enters with … +1/+1 counters", still
-            // parses through the same pass.
-            assert!(
-                parsed
-                    .replacements
-                    .iter()
-                    .any(|r| r.event == ReplacementEvent::Moved),
-                "{name}: {:?}",
-                parsed.replacements
-            );
-        }
+            "{:?}",
+            rad.effect
+        );
+        assert_eq!(rad.player_scope, Some(PlayerFilter::All));
+
+        let sekki = damage_done_definition(
+            "Sekki enters with eight +1/+1 counters on it.\nIf damage would be dealt to Sekki, prevent that damage, remove that many +1/+1 counters from Sekki, and create that many 1/1 colorless Spirit creature tokens.\nSacrifice eight Spirits: Return this card from your graveyard to the battlefield.",
+            "Sekki, Seasons' Guide",
+            &[],
+        )
+        .expect("Sekki: the prevention shield must parse");
+        let execute = sekki.execute.as_deref().expect("listed riders");
+        assert!(matches!(&*execute.effect, Effect::RemoveCounter { .. }));
+        let tokens = execute.sub_ability.as_deref().expect("token rider");
+        assert!(
+            matches!(
+                &*tokens.effect,
+                Effect::Token {
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount
+                    },
+                    ..
+                }
+            ),
+            "{:?}",
+            tokens.effect
+        );
     }
 
     /// CR 604.2 + CR 611.3a: a "while <state>" guard that does not lift to a
@@ -36513,8 +40766,9 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             baldric.replacements
         );
 
-        // Sibling: Elderscale Wurm's gate parses (the body declines), so the
-        // guard does not take the line — today's static stays.
+        // Sibling: Elderscale Wurm's gate AND body parse, so the line is a gated
+        // life-floor replacement — never the static chain's modification-less
+        // fallback, and never a line-owned gap.
         const ELDERSCALE_LINE: &str = "As long as you have 7 or more life, damage that would reduce your life total to less than 7 reduces it to 7 instead.";
         let elderscale = parse_oracle_text(
             "Trample\nWhen this creature enters, if your life total is less than 7, your life total becomes 7.\nAs long as you have 7 or more life, damage that would reduce your life total to less than 7 reduces it to 7 instead.",
@@ -36523,13 +40777,15 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &["Wurm".to_string()],
         );
+        assert!(elderscale.statics.is_empty(), "{:?}", elderscale.statics);
         assert!(
-            elderscale
-                .statics
-                .iter()
-                .any(|s| s.description.as_deref() == Some(ELDERSCALE_LINE)),
+            elderscale.replacements.iter().any(|r| r.condition.is_some()
+                && matches!(
+                    r.damage_modification,
+                    Some(DamageModification::LifeFloor { minimum: 7 })
+                )),
             "{:?}",
-            elderscale.statics
+            elderscale.replacements
         );
         assert!(
             elderscale
@@ -36840,6 +41096,52 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         )));
     }
 
+    /// CR 107.3m + CR 614.1c: a leading "if X is N or more" gate reads the X
+    /// paid for the spell that became the permanent (Apocalypse Hydra), and the
+    /// two-sentence line keeps both placements.
+    #[test]
+    fn paid_x_leading_gate_on_additional_enters_with() {
+        let gated = parse_replacement_line(
+            "If X is 5 or more, it enters with an additional X +1/+1 counters on it.",
+            "Apocalypse Hydra",
+        )
+        .expect("the gated enters-with replacement must parse");
+        assert_eq!(
+            gated.condition,
+            Some(ReplacementCondition::OnlyIfQuantity {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::CostXPaid,
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 5 },
+                active_player_req: None,
+            })
+        );
+        let card = parse_oracle_text(
+            "This creature enters with X +1/+1 counters on it. If X is 5 or more, it enters with an additional X +1/+1 counters on it.",
+            "Apocalypse Hydra",
+            &[],
+            &["Creature".to_string()],
+            &["Hydra".to_string()],
+        );
+        assert_eq!(card.replacements.len(), 2, "{:?}", card.replacements);
+        assert!(card.replacements[0].condition.is_none());
+        assert_eq!(card.replacements[1].condition, gated.condition);
+        assert!(
+            card.abilities
+                .iter()
+                .all(|a| a.effect.unimplemented_description().is_none()),
+            "{:?}",
+            card.abilities
+        );
+        // Control: an unreadable leading gate still fails closed.
+        assert!(parse_replacement_line(
+            "If the moon is full, it enters with an additional X +1/+1 counters on it.",
+            "Apocalypse Hydra",
+        )
+        .is_none());
+    }
+
     /// CR 614.1c: an unparseable trailing gate fails closed — no replacement,
     /// and the card-level line is `Effect::unimplemented`.
     #[test]
@@ -36899,13 +41201,15 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             })
         );
 
-        // CR 113.6b: Dearly Departed's graveyard gate is a functional-zone
-        // statement the replacement gate cannot carry — honest decline.
-        assert!(parse_replacement_line(
+        // CR 113.6b: Dearly Departed's graveyard gate is the zone the
+        // replacement functions from — `active_zones`, not a condition.
+        let gated = parse_replacement_line(
             "As long as ~ is in your graveyard, each Human creature you control enters with an additional +1/+1 counter on it.",
             "Dearly Departed",
         )
-        .is_none());
+        .expect("the graveyard-gated distributive line parses");
+        assert_eq!(gated.active_zones, vec![Zone::Graveyard]);
+        assert!(gated.condition.is_none(), "{gated:?}");
         let card = parse_oracle_text(
             "Flying\nAs long as this creature is in your graveyard, each Human creature you control enters with an additional +1/+1 counter on it.",
             "Dearly Departed",
@@ -36913,14 +41217,21 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &["Spirit".to_string()],
         );
-        assert!(card.replacements.is_empty(), "{:?}", card.replacements);
+        assert_eq!(card.replacements.len(), 1, "{:?}", card.replacements);
+        assert_eq!(card.replacements[0].active_zones, vec![Zone::Graveyard]);
         assert!(
             card.abilities
                 .iter()
-                .any(|a| a.effect.unimplemented_description().is_some()),
+                .all(|a| a.effect.unimplemented_description().is_none()),
             "{:?}",
             card.abilities
         );
+        // A self-only body never functions from the graveyard: still declined.
+        assert!(parse_replacement_line(
+            "As long as ~ is in your graveyard, ~ enters with an additional +1/+1 counter on it.",
+            "Dearly Departed",
+        )
+        .is_none());
         // Reach-guard: the gate-free distributive line parses.
         let free = parse_replacement_line(
             "Each Human creature you control enters with an additional +1/+1 counter on it.",
@@ -36976,14 +41287,11 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
 
     /// CR 614.1c + CR 614.12a + CR 608.2c: Rescuer Sphinx's "If you do" gate is
     /// printed before the payload, in the sentence after the "As ~ enters" frame.
-    /// An ungated, mandatory counter with the optional return dropped is wrong
-    /// for the card. The frame's optional instruction and the
-    /// gated counter are two instructions one replacement cannot carry, so the
-    /// whole line is one `enters_with_clause` gap (an "As ~ enters, you may X. If
-    /// you do, ~ enters with …" carrier is follow-up work).
+    /// The frame's optional instruction and the gated counter are one Moved
+    /// replacement: the optional return, then a counter gated on its performance.
+    /// The return's battlefield population excludes the entering creature.
     #[test]
-    fn rescuer_sphinx_later_sentence_if_is_outside_the_enters_with_gate() {
-        const NORMALIZED_LINE: &str = "As ~ enters, you may return a nonland permanent you control to its owner's hand. If you do, ~ enters with a +1/+1 counter on it.";
+    fn rescuer_sphinx_optional_return_gates_the_enters_with_counter() {
         let parsed = parse_oracle_text(
             "Flying\nAs this creature enters, you may return a nonland permanent you control to its owner's hand. If you do, this creature enters with a +1/+1 counter on it.",
             "Rescuer Sphinx",
@@ -36991,21 +41299,43 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &["Sphinx".to_string()],
         );
+        let moved: Vec<_> = parsed
+            .replacements
+            .iter()
+            .filter(|r| r.event == ReplacementEvent::Moved)
+            .collect();
+        assert_eq!(moved.len(), 1, "got {:?}", parsed.replacements);
+        let execute = moved[0].execute.as_ref().expect("execute");
+        assert!(execute.optional);
+        let Effect::Bounce {
+            target: TargetFilter::Typed(filter),
+            selection: crate::types::ability::BounceSelection::AtResolution,
+            ..
+        } = &*execute.effect
+        else {
+            panic!("optional return, got {:?}", execute.effect);
+        };
+        assert!(filter.properties.contains(&FilterProp::Another));
+        let counter = execute.sub_ability.as_ref().expect("gated counter");
+        assert!(matches!(
+            &*counter.effect,
+            Effect::PutCounter {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ));
+        assert!(matches!(
+            counter.condition,
+            Some(AbilityCondition::EffectOutcome {
+                signal: crate::types::ability::EffectOutcomeSignal::OptionalEffectPerformed
+            })
+        ));
         assert!(
             parsed
-                .replacements
+                .abilities
                 .iter()
-                .all(|r| r.event != ReplacementEvent::Moved),
-            "no ungated counter replacement, got {:?}",
-            parsed.replacements
-        );
-        assert!(
-            parsed.abilities.iter().any(|a| matches!(
-                &*a.effect,
-                Effect::Unimplemented { name, description: Some(text) }
-                    if name == "enters_with_clause" && text == NORMALIZED_LINE
-            )),
-            "the whole line is one gap, got {:?}",
+                .all(|a| a.effect.unimplemented_description().is_none()),
+            "no gap left, got {:?}",
             parsed.abilities
         );
     }
@@ -37614,6 +41944,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                     sides: 6,
                     results: vec![],
                     modifier: None,
+                    ignore: None,
                 },
                 "{name}"
             );
@@ -37723,35 +42054,76 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             // Multi-sentence, foreign subject (ForeignSubject, not Clause).
             ("Test Sorcery", "Create a 1/1 white Soldier creature token. It enters with a +1/+1 counter on it."),
             // Single sentence the enters-with parser fails closed (Clause) — the
-            // gate is scoped to several sentences (Venser, Visionary Traveler).
-            ("Venser, Visionary Traveler", "Each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters on it."),
+            // gate is scoped to several sentences (Starting Town NPC).
+            ("Starting Town NPC", "Each creature card you cast from exile enters the battlefield with an additional +1/+1 counter on it."),
         ] {
             let norm_lower = replace_self_refs(&strip_reminder_text(line), name).to_lowercase();
             assert!(!is_line_owned_enters_with_clause(&norm_lower), "{line:?}");
         }
-        // Positive reach guard for the Venser negative: the enters-with parser
-        // does own that single sentence as Clause, so the gate's `false` is the
-        // multi-sentence scope, not an unreachable verdict.
-        let venser = "each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters on it.";
+        // Positive reach guard for the Starting Town NPC negative: the
+        // enters-with parser does own that single sentence as Clause, so the
+        // gate's `false` is the multi-sentence scope, not an unreachable verdict.
+        let npc = "each creature card you cast from exile enters the battlefield with an additional +1/+1 counter on it.";
         assert_eq!(
-            enters_with_counters_outcome(venser, venser).err(),
+            enters_with_counters_outcome(npc, npc).err(),
             Some(EntersWithDecline::FailsClosed(EntersWithGap::Clause))
         );
+    }
+
+    /// CR 601.2a + CR 400.3 + CR 614.12: a distributive subject ending in a
+    /// relative cast-origin qualifier carries it in the typed filter: "that
+    /// wasn't cast from your hand" is "not cast from hand, or not owned by you"
+    /// (Venser, Visionary Traveler); the positive form is the conjunction.
+    #[test]
+    fn distributive_subject_reads_a_cast_origin_qualifier() {
+        let not_from_hand = vec![FilterProp::AnyOf {
+            props: vec![
+                FilterProp::Not {
+                    prop: Box::new(FilterProp::CastFromZone { zone: Zone::Hand }),
+                },
+                FilterProp::Not {
+                    prop: Box::new(FilterProp::Owned {
+                        controller: ControllerRef::You,
+                    }),
+                },
+            ],
+        }];
+        let from_graveyard = vec![
+            FilterProp::CastFromZone {
+                zone: Zone::Graveyard,
+            },
+            FilterProp::Owned {
+                controller: ControllerRef::You,
+            },
+        ];
+        for (line, expected) in [
+            (
+                "Each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters on it.",
+                not_from_hand,
+            ),
+            (
+                "Each creature you control that was cast from your graveyard enters with an additional +1/+1 counter on it.",
+                from_graveyard,
+            ),
+        ] {
+            let def = parse_replacement_line(line, "Test Walker").expect(line);
+            let Some(TargetFilter::Typed(tf)) = &def.valid_card else {
+                panic!("{line}: {:?}", def.valid_card);
+            };
+            for prop in &expected {
+                assert!(tf.properties.contains(prop), "{line}: {tf:?}");
+            }
+        }
     }
 
     /// CR 614.12: a distributive subject whose type phrase does not reach the
     /// entry verb leaves a printed qualifier unread, so the line fails closed
     /// instead of giving counters to permanents the subject excludes. Verbatim
-    /// lines (MTGJSON): Venser, Visionary Traveler drops "that wasn't cast from
-    /// your hand"; Starting Town NPC drops "card you cast from exile". "Each
-    /// opponent" names no permanent at all.
+    /// lines (MTGJSON): Starting Town NPC drops "card you cast from exile".
+    /// "Each opponent" names no permanent at all.
     #[test]
     fn distributive_subject_with_an_unread_qualifier_fails_closed() {
         for (name, line) in [
-            (
-                "Venser, Visionary Traveler",
-                "Each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters on it.",
-            ),
             (
                 "Starting Town NPC",
                 "Each creature card you cast from exile enters the battlefield with an additional +1/+1 counter on it.",
@@ -37767,14 +42139,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             assert_eq!(parse_replacement_line(line, name), None, "{line:?}");
         }
 
-        // Whole cards, verbatim.
-        let venser = parse_oracle_text(
-            "Each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters on it.\n[+1]: Exile up to one other target permanent you control. At the beginning of the next end step, return that card to the battlefield under its owner's control.\n[\u{2212}2]: For each opponent, return up to one target nonland permanent that player controls to its owner's hand.\nVenser, Visionary Traveler can be your commander.",
-            "Venser, Visionary Traveler",
-            &[],
-            &["Planeswalker".to_string()],
-            &["Venser".to_string()],
-        );
+        // Whole card, verbatim.
         let npc = parse_oracle_text(
             "Each creature card in your hand has a {1}{G} Adventure sorcery named Fetch Herbs with \"You gain 2 life.\" (You may cast it as the Adventure for {1}{G}. Then exile it, and you may cast the creature later from exile.)\nEach creature card you cast from exile enters the battlefield with an additional +1/+1 counter on it.",
             "Starting Town NPC",
@@ -37782,7 +42147,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &[],
         );
-        for (name, parsed) in [("Venser", &venser), ("Starting Town NPC", &npc)] {
+        for (name, parsed) in [("Starting Town NPC", &npc)] {
             assert!(
                 parsed.replacements.iter().all(|r| !matches!(
                     r.execute.as_deref().map(|e| &*e.effect),
@@ -38565,6 +42930,36 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
+    /// CR 122.1 + CR 614.12: a counter on one artifact you control is chosen
+    /// as the replacement applies (Phylactery Lich); the same counter on
+    /// "target artifact" declares a target and stays declined (CR 115.1).
+    #[test]
+    fn as_enters_one_shot_admits_counter_on_a_chosen_permanent_you_control() {
+        let def = one_shot("As ~ enters, put a phylactery counter on an artifact you control.")
+            .expect("a chosen artifact you control is admitted");
+        let execute = def.execute.expect("the counter placement executes");
+        assert!(!TargetChoiceTiming::is_stack(&execute.target_choice_timing));
+        assert!(
+            matches!(
+                &*execute.effect,
+                Effect::PutCounter {
+                    target: TargetFilter::Typed(typed),
+                    ..
+                } if typed.controller == Some(ControllerRef::You)
+            ),
+            "{execute:?}"
+        );
+        let body = assert_declined_with_twin(
+            "As ~ enters, put a phylactery counter on target artifact.",
+            P_LOSE,
+        );
+        assert!(
+            matches!(&*body.effect, Effect::PutCounter { .. }),
+            "{body:?}"
+        );
+        assert!(one_shot("As ~ enters, put a phylactery counter on an artifact.").is_none());
+    }
+
     /// Entrant: a modification of the entering permanent belongs to the
     /// counters / enters-with arms.
     #[test]
@@ -39042,6 +43437,7 @@ mod snapshot_tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: Some(CombatDamageScope::CombatOnly),
                 target_filter: Some(DamageTargetFilter::Player { .. }),
@@ -39052,6 +43448,7 @@ mod snapshot_tests {
                 recipient_object_filter: None,
                 // CR 614.5: "the next time …" is spent by one event.
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected redirect-to-target-creature, got {other:?}"),
         }
@@ -39072,6 +43469,7 @@ mod snapshot_tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: Some(PreventionAmount::Next(1)),
+                redirect_amount_dynamic: None,
                 // CR 614.9: the recipient is the source itself (`~`), encoded as
                 // SelfRef so the resolver hosts the shield on the source.
                 recipient_object_filter: Some(TargetFilter::SelfRef),
@@ -39082,6 +43480,7 @@ mod snapshot_tests {
                 target_filter: None,
                 // CR 615.7: a depleting "next N damage" shield is one-opportunity.
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected en-Kor redirect-to-target, got {other:?}"),
         }
@@ -39330,9 +43729,9 @@ mod snapshot_tests {
         // Words of Waste ("each opponent discards...") lower their subject onto
         // the payload's `player_scope`, exactly like a standalone sentence.
         let scope_of = |text: &str| match parse_oneshot_draw_replacement(text) {
-            Some(Effect::CreateDrawReplacement { replacement_effect }) => {
-                (replacement_effect.player_scope, *replacement_effect.effect)
-            }
+            Some(Effect::CreateDrawReplacement {
+                replacement_effect, ..
+            }) => (replacement_effect.player_scope, *replacement_effect.effect),
             other => panic!("expected CreateDrawReplacement for {text:?}, got {other:?}"),
         };
 
@@ -39428,7 +43827,9 @@ mod snapshot_tests {
         match parse_oneshot_draw_replacement(
             "the next time you would draw a card this turn, ~ deals 2 damage to any target instead",
         ) {
-            Some(Effect::CreateDrawReplacement { replacement_effect }) => assert!(
+            Some(Effect::CreateDrawReplacement {
+                replacement_effect, ..
+            }) => assert!(
                 matches!(
                     *replacement_effect.effect,
                     Effect::DealDamage {
@@ -39442,9 +43843,53 @@ mod snapshot_tests {
         }
     }
 
+    /// CR 614.1c + CR 614.12: the one-shot entry shield reads a type-phrase
+    /// subject and an additional-counters payload (Storyweave), in either the
+    /// "each enters" or "they enter" voice; an unread subject declines.
+    #[test]
+    fn oneshot_entry_replacement_parses_additional_counters() {
+        for (text, count) in [
+            (
+                "the next time one or more enchantment creatures you control enter this turn, each enters with two additional +1/+1 counters on it.",
+                2,
+            ),
+            (
+                "the next time one or more creatures you control enter this turn, they enter with an additional +1/+1 counter on them",
+                1,
+            ),
+        ] {
+            let Some(Effect::AddTargetReplacement {
+                replacement,
+                target,
+            }) = parse_oneshot_entry_replacement(text)
+            else {
+                panic!("one-shot entry shield must parse: {text}");
+            };
+            assert_eq!(target, TargetFilter::None);
+            assert!(replacement.consume_on_apply);
+            assert_eq!(replacement.destination_zone, Some(Zone::Battlefield));
+            let Some(TargetFilter::Typed(filter)) = &replacement.valid_card else {
+                panic!("typed entrant filter expected");
+            };
+            assert_eq!(filter.controller, Some(ControllerRef::You));
+            assert_eq!(
+                *replacement.execute.as_ref().expect("execute").effect,
+                Effect::PutCounter {
+                    counter_type: crate::types::counter::CounterType::Plus1Plus1,
+                    count: QuantityExpr::Fixed { value: count },
+                    target: TargetFilter::SelfRef,
+                }
+            );
+        }
+        assert!(parse_oneshot_entry_replacement(
+            "the next time one or more of them enter this turn, each enters with two additional +1/+1 counters on it"
+        )
+        .is_none());
+    }
+
     #[test]
     fn oneshot_enter_as_copy_replacement_parses_mystic_reflection() {
-        let effect = parse_oneshot_enter_as_copy_replacement(
+        let effect = parse_oneshot_entry_replacement(
             "the next time one or more creatures or planeswalkers enter this turn, they enter as copies of the chosen creature",
         )
         .expect("Mystic Reflection delayed copy replacement must parse");
@@ -39640,6 +44085,7 @@ mod snapshot_tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::SourceObject),
                 redirect_amount: Some(PreventionAmount::Next(1)),
+                redirect_amount_dynamic: None,
                 // CR 115.1: the protected creature is a chosen original-recipient
                 // target (surfaces the recipient slot), not a broad scope.
                 recipient_object_filter: Some(TargetFilter::Typed(_)),
@@ -39648,6 +44094,7 @@ mod snapshot_tests {
                 combat_scope: None,
                 target_filter: None,
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected redirect-target->source, got {other:?}"),
         }
@@ -39667,12 +44114,14 @@ mod snapshot_tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: Some(PreventionAmount::Next(1)),
+                redirect_amount_dynamic: None,
                 recipient_object_filter: Some(TargetFilter::Typed(_)),
                 redirect_object_filter: None,
                 source_filter: None,
                 combat_scope: None,
                 target_filter: None,
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected redirect-target->controller, got {other:?}"),
         }
@@ -39715,6 +44164,7 @@ mod snapshot_tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: Some(PreventionAmount::Next(3)),
+                redirect_amount_dynamic: None,
                 recipient_object_filter: Some(TargetFilter::Typed(_)),
                 // CR 115.1: the "another target creature" redirect surfaces its
                 // own chosen-object slot.
@@ -39723,6 +44173,7 @@ mod snapshot_tests {
                 combat_scope: None,
                 target_filter: None,
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected recipient+redirect both chosen targets, got {other:?}"),
         }
@@ -39790,9 +44241,11 @@ mod snapshot_tests {
                     modification: None,
                     redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                     redirect_amount: Some(PreventionAmount::Next(2)),
+                    redirect_amount_dynamic: None,
                     redirect_object_filter: Some(TargetFilter::Any),
                     recipient_object_filter: None,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                    mode: crate::types::ability::ReplacementMode::Mandatory,
                 }
             ),
             "Harm's Way parsed to the wrong shape: {harms_way:?}"
@@ -40057,7 +44510,7 @@ mod snapshot_tests {
 
         let def = super::parse_replacement_line(
             "If you would copy a spell one or more times, instead copy it that many times \
-             plus 2 additional times.",
+             plus 2 additional times. You may choose new targets for the additional copies.",
             "Hypothetical Double Staff",
         )
         .expect("plural numbered copy-count replacement must parse");
@@ -40067,6 +44520,16 @@ mod snapshot_tests {
             def.quantity_modification,
             Some(QuantityModification::Plus { value: 2 })
         );
+    }
+
+    /// CR 707.10c: the added copies' retarget permission is printed, so a line
+    /// without that rider is not this class.
+    #[test]
+    fn copy_count_replacement_requires_the_additional_copy_retarget_rider() {
+        let text = "If you would copy a spell one or more times, instead copy it that many \
+                    times plus an additional time.";
+        let lower = text.to_lowercase();
+        assert!(super::parse_copy_count_replacement(&lower, text).is_none());
     }
 
     #[test]
@@ -40265,7 +44728,8 @@ mod snapshot_tests {
                 prevention_duration,
                 ..
             } => {
-                assert_eq!(amount, PreventionAmount::All);
+                // CR 615.8: the shield answers the next instance, then is consumed.
+                assert_eq!(amount, PreventionAmount::NextInstance);
                 assert_eq!(target, TargetFilter::Any);
                 assert_eq!(scope, crate::types::ability::PreventionScope::AllDamage);
                 assert_eq!(
@@ -40526,18 +44990,133 @@ mod snapshot_tests {
         );
     }
 
+    /// CR 614.9 + CR 115.1: a declared-target damage source whose damage to
+    /// the shield's own source is dealt back to that source — "that creature
+    /// deals that damage to itself instead" (Shield Dancer). The source is
+    /// captured through the first target slot with the typed recheck leaf, the
+    /// original recipient is the shield's host, and the destination is the
+    /// damage source itself.
+    #[test]
+    fn declared_target_source_redirects_damage_to_itself() {
+        let effect = parse_oneshot_damage_replacement(
+            "the next time target attacking creature would deal combat damage to ~ this turn, that creature deals that damage to itself instead.",
+            &ParseContext::default(),
+        )
+        .expect("the declared-target self-redirect must parse");
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::And { filters }),
+            combat_scope,
+            target_filter,
+            redirect_to,
+            redirect_object_filter,
+            recipient_object_filter,
+            redirect_lifetime,
+            ..
+        } = effect
+        else {
+            panic!("expected a source-scoped CreateDamageReplacement");
+        };
+        assert!(matches!(
+            filters.as_slice(),
+            [TargetFilter::ParentTargetSlot { index: 0 }, TargetFilter::Typed(tf)]
+                if tf.properties.iter().any(|p| matches!(p, FilterProp::Attacking { .. }))
+        ));
+        assert_eq!(combat_scope, Some(CombatDamageScope::CombatOnly));
+        assert_eq!(target_filter, None);
+        assert_eq!(recipient_object_filter, Some(TargetFilter::SelfRef));
+        assert_eq!(redirect_to, Some(DamageRedirectTarget::DamageSource));
+        assert_eq!(redirect_object_filter, None);
+        assert_eq!(redirect_lifetime, RedirectionLifetime::OneOpportunity);
+
+        assert!(
+            parse_oneshot_damage_replacement(
+                "the next time damage would be dealt to you this turn, that damage is dealt to itself instead.",
+                &ParseContext::default(),
+            )
+            .is_none(),
+            "an itself tail without a captured source must decline"
+        );
+    }
+
+    /// CR 108.3 + CR 614.9: "…is dealt to its owner instead" redirects to the
+    /// source's owner and declares no redirect slot (Personal Incarnation).
+    #[test]
+    fn next_n_self_redirect_to_its_owner() {
+        let Some(Effect::CreateDamageReplacement {
+            redirect_to,
+            redirect_object_filter,
+            recipient_object_filter,
+            redirect_amount,
+            ..
+        }) = parse_oneshot_damage_replacement(
+            "the next 1 damage that would be dealt to ~ this turn is dealt to its owner instead.",
+            &ParseContext::default(),
+        )
+        else {
+            panic!("must parse");
+        };
+        assert_eq!(redirect_to, Some(DamageRedirectTarget::SourceOwner));
+        assert_eq!(redirect_object_filter, None);
+        assert_eq!(recipient_object_filter, Some(TargetFilter::SelfRef));
+        assert_eq!(redirect_amount, Some(PreventionAmount::Next(1)));
+    }
+
+    /// CR 614.9 + CR 107.3a: the passive next-N redirection with the announced
+    /// X as its cap carries the count as the dynamic cap; the duration may sit
+    /// before the chosen recipient ("dealt this turn to target …" — Hazduhr the
+    /// Abbot) as well as after it, and a literal keeps the static `Next(n)`.
+    #[test]
+    fn next_x_redirect_carries_a_dynamic_cap_in_either_duration_position() {
+        for text in [
+            "the next x damage that would be dealt this turn to target white creature you control is dealt to ~ instead.",
+            "the next x damage that would be dealt to target white creature you control this turn is dealt to ~ instead.",
+        ] {
+            let effect = parse_oneshot_damage_replacement(text, &ParseContext::default())
+                .unwrap_or_else(|| panic!("must parse: {text}"));
+            let Effect::CreateDamageReplacement {
+                redirect_to,
+                redirect_amount,
+                redirect_amount_dynamic,
+                recipient_object_filter,
+                ..
+            } = effect
+            else {
+                panic!("expected CreateDamageReplacement");
+            };
+            assert_eq!(redirect_to, Some(DamageRedirectTarget::SourceObject));
+            assert_eq!(redirect_amount, Some(PreventionAmount::Next(1)));
+            assert!(matches!(
+                redirect_amount_dynamic,
+                Some(QuantityExpr::Ref {
+                    qty: QuantityRef::Variable { .. }
+                })
+            ));
+            assert!(matches!(recipient_object_filter, Some(TargetFilter::Typed(_))));
+        }
+
+        let Some(Effect::CreateDamageReplacement {
+            redirect_amount,
+            redirect_amount_dynamic,
+            ..
+        }) = parse_oneshot_damage_replacement(
+            "the next 2 damage that would be dealt to target creature this turn is dealt to you instead.",
+            &ParseContext::default(),
+        )
+        else {
+            panic!("the literal form must still parse");
+        };
+        assert_eq!(redirect_amount, Some(PreventionAmount::Next(2)));
+        assert_eq!(redirect_amount_dynamic, None);
+    }
+
     /// Ria Ivor, Bane of Bladehold — the one-shot prevention lives in a
     /// TRIGGER body ("At the beginning of combat on your turn, the next time
     /// target creature would deal combat damage to one or more players this
     /// combat, prevent that damage. If damage is prevented this way, create ...").
-    /// The sentence stays an honest `Unimplemented` gap: the combat-damage
-    /// pipeline cannot yet keep a one-shot shield bound to a whole
-    /// redirected/split combat damage instance or pause for its
-    /// replacement-ordering choice, so lowering the shield would be wrong for
-    /// part of the class. It must never fall through to the generic branch's
-    /// source-less `PreventDamage`.
+    /// CR 609.7a + CR 615.8: it lowers to the source-scoped one-shot shield,
+    /// never to the generic branch's source-less `PreventDamage`.
     #[test]
-    fn ria_ivor_trigger_body_target_source_prevention_stays_a_gap() {
+    fn ria_ivor_trigger_body_lowers_the_target_source_prevention() {
         use crate::types::triggers::TriggerMode;
 
         let parsed = parse_oracle_text(
@@ -40554,22 +45133,30 @@ mod snapshot_tests {
             .expect("reach guard: the beginning-of-combat trigger must exist");
         let body = trigger.execute.as_deref().expect("trigger body");
         assert!(
-            matches!(&*body.effect, Effect::Unimplemented { .. }),
-            "the trigger-body prevention must stay an honest Unimplemented gap, got {:?}",
+            matches!(
+                &*body.effect,
+                Effect::PreventDamage {
+                    amount: PreventionAmount::NextInstance,
+                    damage_source_filter: Some(TargetFilter::And { .. }),
+                    prevention_duration: Some(Duration::UntilEndOfCombat),
+                    ..
+                }
+            ),
+            "the trigger-body prevention is a source-scoped one-shot shield, got {:?}",
             body.effect
         );
     }
 
     /// CR 608.2c: inside a trigger body the "that creature" anaphor DECLINES
     /// (`None`, subject mismatch — Impulsive Maneuvers falls through to the
-    /// generic branch), while a proven declared "target creature" subject FAILS
-    /// CLOSED to `Unimplemented` (Ria Ivor's shield is not yet supported). The
+    /// generic branch), while a proven declared "target creature" subject
+    /// lowers to the source-scoped shield (Ria Ivor). The
     /// same "that creature" text outside a trigger lowers as the anaphor (reach
     /// guard). The `None` row discriminates the `!ctx.in_trigger` gate on
     /// `cond`: without it the trigger-body anaphor would lower as a
     /// target-source capture instead of declining.
     #[test]
-    fn trigger_context_declines_anaphor_and_fails_closed_on_declared_target() {
+    fn trigger_context_declines_anaphor_and_lowers_declared_target() {
         let source_scoped = Some(TargetFilter::And {
             filters: vec![
                 TargetFilter::ParentTargetSlot { index: 0 },
@@ -40586,8 +45173,12 @@ mod snapshot_tests {
             &trigger_ctx,
         );
         assert!(
-            matches!(&declared, Some(Effect::Unimplemented { .. })),
-            "a declared target subject inside a trigger body must fail closed, got {declared:?}"
+            matches!(
+                &declared,
+                Some(Effect::PreventDamage { damage_source_filter, .. })
+                    if *damage_source_filter == source_scoped
+            ),
+            "a declared target subject inside a trigger body is the damage source, got {declared:?}"
         );
 
         const IMPULSIVE: &str =
@@ -40784,6 +45375,52 @@ mod snapshot_tests {
             }
             other => panic!("expected PreventDamage, got {other:?}"),
         }
+    }
+
+    /// CR 609.7b + CR 615.1a: Forcefield — the chosen source is named by its
+    /// own noun phrase ("an unblocked creature of your choice"), and "all but 1
+    /// of that damage" is the event-relative one-opportunity formula, combat
+    /// damage to you only. A bare "creature of your choice" with an unread
+    /// qualifier tail stays unclaimed.
+    #[test]
+    fn forcefield_chooses_an_unblocked_creature_and_keeps_one_damage() {
+        let effect = parse_oneshot_damage_replacement(
+            "the next time an unblocked creature of your choice would deal combat damage to you this turn, prevent all but 1 of that damage",
+            &ParseContext::default(),
+        )
+        .expect("Forcefield must parse");
+        let Effect::CreateDamageReplacement {
+            source_filter,
+            combat_scope,
+            modification,
+            redirect_lifetime,
+            ..
+        } = effect
+        else {
+            panic!("expected CreateDamageReplacement, got {effect:?}");
+        };
+        assert_eq!(combat_scope, Some(CombatDamageScope::CombatOnly));
+        assert_eq!(redirect_lifetime, RedirectionLifetime::OneOpportunity);
+        assert_eq!(
+            modification,
+            Some(DamageModification::PreventionMinus {
+                value: PreventionFormula::AllBut { keep: 1 }
+            })
+        );
+        let Some(TargetFilter::ChosenDamageSource {
+            filter: Some(inner),
+        }) = source_filter
+        else {
+            panic!("expected a qualified chosen source, got {source_filter:?}");
+        };
+        let TargetFilter::Typed(tf) = *inner else {
+            panic!("expected a typed qualifier, got {inner:?}");
+        };
+        assert_eq!(tf.type_filters, vec![TypeFilter::Creature]);
+        assert_eq!(
+            parse_qualified_chosen_damage_source("an unblocked creature of your choice and more"),
+            None
+        );
     }
 
     /// CR 115.10a: the GENERIC (non-source-scoped) one-shot prevention keeps
@@ -40988,6 +45625,7 @@ mod opposition_agent_parser_tests {
                     cast_cost_modifier: None,
                     alt_ability_cost: None,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                     ..
                 },
                 target: TargetFilter::ParentTarget,
@@ -41811,5 +46449,78 @@ mod parent_controller_population_tests {
                 )));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod as_enters_sacrifice_then_set_pt_tests {
+    use super::*;
+
+    /// CR 614.1c + CR 613.4b + CR 608.2c: Dracoplasm's line is one `Moved`
+    /// replacement: the ranged sacrifice, then a permanent layer-7b set of this
+    /// object's power and toughness to the sacrificed set's totals.
+    #[test]
+    fn as_enters_sacrifice_then_set_pt_reads_the_sacrificed_totals() {
+        let text = "As this creature enters, sacrifice any number of creatures. This \
+creature's power becomes the total power of those creatures and its toughness becomes their \
+total toughness.";
+        let lower = "as ~ enters, sacrifice any number of creatures. ~'s power becomes the total \
+power of those creatures and its toughness becomes their total toughness.";
+        let def = parse_as_enters_sacrifice_then_set_pt(lower, text).expect("parses");
+        assert!(matches!(def.event, ReplacementEvent::Moved));
+        let execute = def.execute.as_deref().expect("execute");
+        assert!(matches!(&*execute.effect, Effect::Sacrifice { .. }));
+        let set_pt = execute.sub_ability.as_deref().expect("set P/T");
+        let Effect::GenericEffect {
+            static_abilities, ..
+        } = &*set_pt.effect
+        else {
+            panic!("expected GenericEffect, got {:?}", set_pt.effect);
+        };
+        let mods = &static_abilities[0].modifications;
+        let props: Vec<_> = mods
+            .iter()
+            .map(|m| match m {
+                ContinuousModification::SetPowerDynamic {
+                    value:
+                        QuantityExpr::Ref {
+                            qty: QuantityRef::PropertyAggregate(a),
+                        },
+                }
+                | ContinuousModification::SetToughnessDynamic {
+                    value:
+                        QuantityExpr::Ref {
+                            qty: QuantityRef::PropertyAggregate(a),
+                        },
+                } => {
+                    assert!(matches!(
+                        a.source(),
+                        crate::types::ability::CardTypeSetSource::TrackedSet {
+                            set: crate::types::ability::TrackedAnaphorSource::ChainSet,
+                            ..
+                        }
+                    ));
+                    a.property()
+                }
+                other => panic!("unexpected modification {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            props,
+            vec![
+                crate::types::ability::ObjectProperty::Power,
+                crate::types::ability::ObjectProperty::Toughness
+            ]
+        );
+        assert!(is_as_enters_sacrifice_then_set_pt(lower));
+        // Neighbours stay out: the optional Devour shape and a non-sacrifice head.
+        assert!(!is_as_enters_sacrifice_then_set_pt(
+            "as ~ enters, you may sacrifice any number of creatures. ~'s power becomes the total \
+power of those creatures and its toughness becomes their total toughness."
+        ));
+        assert!(!is_as_enters_sacrifice_then_set_pt(
+            "as ~ enters, sacrifice any number of creatures. ~ enters with that many +1/+1 \
+counters on it."
+        ));
     }
 }

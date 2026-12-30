@@ -3489,6 +3489,7 @@ fn order_triggers_event_context_ability_still_prompts_on_distinct_events() {
                 object_id: event_object,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }),
             modal: None,
             mode_abilities: Vec::new(),

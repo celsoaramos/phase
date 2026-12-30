@@ -334,25 +334,19 @@ fn song_rows_attach_with_printed_bounds_and_supported_bodies() {
     );
 }
 
-/// C-3c + C-3d — HONEST-RED PIN (G.5 fallback). The 15+ body returns the
-/// targets, but its lifegain half ("their total mana value") cannot lower:
-/// the possessive batch default re-anchors only at the clause-assembly layer,
-/// which is out of PR C's scope, so the row stays honestly red on exactly
-/// that half. Exactly one `Unimplemented` node may remain, and it must be
-/// the lifegain pin — never a silent absence.
+/// C-3c + C-3d — the 15+ body returns the targets, then gains life equal to
+/// "their total mana value": the return instruction moves the chain set, so
+/// that set stays the antecedent of "their" (CR 608.2c) and the lifegain
+/// reads its mana-value sum. No `Unimplemented` node remains. Runtime
+/// coverage: `mf_cobertura_20261225_jog21.rs` (`song_of_inspiration_*`).
 #[test]
-fn song_fifteen_plus_lifegain_stays_honestly_red() {
+fn song_fifteen_plus_lifegain_sums_the_returned_cards() {
     let instant = vec!["Instant".to_string()];
     let parsed = parse_oracle_text(SONG, "Song of Inspiration", &[], &instant, &[]);
     let json = serde_json::to_string(&parsed).expect("serializes");
-    assert_eq!(
-        json.matches("\"type\":\"Unimplemented\"").count(),
-        1,
-        "exactly the lifegain half may be red, got {json}"
-    );
     assert!(
-        json.contains("\"name\":\"tracked_set_anaphor\""),
-        "the remaining gap must be the named lifegain pin, got {json}"
+        !json.contains("\"type\":\"Unimplemented\""),
+        "no half of the card stays red, got {json}"
     );
     let body_15 = parsed
         .abilities
@@ -374,17 +368,23 @@ fn song_fifteen_plus_lifegain_stays_honestly_red() {
         "the 15+ return half stays supported, got {:?}",
         body_15.effect
     );
-    let mut current = body_15.sub_ability.as_deref();
-    let mut pinned = false;
-    while let Some(def) = current {
-        if let Effect::Unimplemented { name, .. } = &*def.effect {
-            pinned |= name == "tracked_set_anaphor";
-        }
-        current = def.sub_ability.as_deref();
-    }
+    let gain = body_15.sub_ability.as_deref().expect("lifegain half");
+    let Effect::GainLife {
+        amount:
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(aggregate),
+            },
+        ..
+    } = &*gain.effect
+    else {
+        panic!("the 15+ chain gains life from an aggregate, got {gain:?}");
+    };
+    assert_eq!(aggregate.function(), AggregateFunction::Sum);
+    assert_eq!(aggregate.property(), ObjectProperty::ManaValue);
     assert!(
-        pinned,
-        "the 15+ chain must carry the lifegain pin, got {body_15:?}"
+        matches!(aggregate.source(), CardTypeSetSource::TrackedSet { .. }),
+        "the lifegain sums the returned set, got {:?}",
+        aggregate.source()
     );
 }
 
@@ -433,21 +433,24 @@ fn command_dreadhorde_damage_is_the_target_set_aggregate() {
     );
 }
 
-/// C-3 anti-overclaim — Amzu and Cait fail upstream of the aggregate (their
-/// markers are `put` / `unbound_subject`, class D.4) and must stay red: PR C
-/// binds no `TargetedObjects` source into either card.
+/// C-3 anti-overclaim — Amzu fails upstream of the aggregate (its marker is
+/// `put`, class D.4) and must stay red. Cait's "those cards" reads the cards
+/// the players discarded, so Cait parses, but its aggregate is not a target
+/// set either: PR C binds no `TargetedObjects` source into either card.
 #[test]
-fn amzu_and_cait_stay_red() {
+fn amzu_stays_red_and_neither_reads_a_target_set() {
     const AMZU: &str = "Flying, menace\nOther Insects you control have menace.\nWhenever one or more cards leave your graveyard, you may create a 1/1 black and green Insect creature token, then put a number of +1/+1 counters on it equal to the greatest mana value among those cards. Do this only once each turn.";
     const CAIT: &str = "During your turn, Cait has indestructible.\nWhenever Cait attacks, you and defending player each draw a card, then discard a card. Put two +1/+1 counters on Cait if you discarded the card with the greatest mana value among those cards or tied for greatest.";
     let creature = vec!["Creature".to_string()];
     for (name, oracle) in [("Amzu, Swarm's Hunger", AMZU), ("Cait, Cage Brawler", CAIT)] {
         let parsed = parse_oracle_text(oracle, name, &[], &creature, &[]);
         let json = serde_json::to_string(&parsed).expect("serializes");
-        assert!(
-            json.contains("\"type\":\"Unimplemented\""),
-            "{name} must stay red, got {json}"
-        );
+        if name.starts_with("Amzu") {
+            assert!(
+                json.contains("\"type\":\"Unimplemented\""),
+                "{name} must stay red, got {json}"
+            );
+        }
         assert!(
             !json.contains("\"TargetedObjects\""),
             "{name} must not gain a target-set source, got {json}"
@@ -2412,6 +2415,7 @@ fn recorded_empty_slot_ignores_held_local_across_a_real_keep_pause() {
             sides: 1,
             results: vec![],
             modifier: Some(med2_slot_zero_power_modifier()),
+            ignore: None,
         },
         vec![],
         roller,
@@ -2499,6 +2503,7 @@ fn recorded_empty_slot_reads_zero_inline_without_a_pause() {
             sides: 1,
             results: vec![],
             modifier: Some(med2_slot_zero_power_modifier()),
+            ignore: None,
         },
         vec![],
         roller,
@@ -2607,6 +2612,7 @@ fn recorded_nonempty_slot_reads_through_a_real_keep_pause() {
             sides: 1,
             results: vec![],
             modifier: Some(med2_slot_zero_power_modifier()),
+            ignore: None,
         },
         vec![],
         roller,
@@ -2790,6 +2796,7 @@ fn snapshot_pause_reads_parked_declared_player() {
             sides: 1,
             results: vec![],
             modifier: Some(chainset_target_player_sum_modifier()),
+            ignore: None,
         },
         vec![],
         roller,
@@ -2865,6 +2872,7 @@ fn snapshot_inline_roll_reads_declared_player() {
             sides: 1,
             results: vec![],
             modifier: Some(chainset_target_player_sum_modifier()),
+            ignore: None,
         },
         vec![],
         roller,
@@ -2927,6 +2935,7 @@ fn snapshot_pause_nonmatching_player_contributes_nothing() {
             sides: 1,
             results: vec![],
             modifier: Some(chainset_target_player_sum_modifier()),
+            ignore: None,
         },
         vec![],
         roller,
@@ -3057,6 +3066,7 @@ fn scoped_pause_reads_printed_controller_not_seat() {
             sides: 1,
             results: vec![],
             modifier: Some(you_power_sum_modifier()),
+            ignore: None,
         },
         vec![],
         own,
@@ -3111,6 +3121,7 @@ fn scoped_inline_roll_reads_printed_controller() {
             sides: 1,
             results: vec![],
             modifier: Some(you_power_sum_modifier()),
+            ignore: None,
         },
         vec![],
         own,
@@ -3157,6 +3168,7 @@ fn scoped_pause_reads_scoped_seat_not_printed_controller() {
             sides: 1,
             results: vec![],
             modifier: Some(scoped_power_sum_modifier()),
+            ignore: None,
         },
         vec![],
         own,
@@ -3211,6 +3223,7 @@ fn scoped_inline_roll_reads_scoped_seat() {
             sides: 1,
             results: vec![],
             modifier: Some(scoped_power_sum_modifier()),
+            ignore: None,
         },
         vec![],
         own,

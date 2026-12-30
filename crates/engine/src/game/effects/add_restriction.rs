@@ -1,7 +1,7 @@
 use crate::types::ability::{
     Effect, EffectError, EffectKind, FilterProp, GameRestriction, PossessionAxis,
-    ProhibitedActivity, ResolvedAbility, RestrictionExpiry, RestrictionPlayerScope,
-    RestrictionScope, TargetFilter,
+    ProhibitedActivity, QuantityExpr, ResolvedAbility, RestrictionExpiry, RestrictionPlayerScope,
+    RestrictionScope, TargetFilter, TypedFilter,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -105,6 +105,19 @@ fn fill_runtime_fields(
         }
     }
 
+    // CR 101.2: "only N more spells this turn" counts from the spells the
+    // controller had cast when this effect was created.
+    if let GameRestriction::ProhibitActivity {
+        activity: ProhibitedActivity::CastOnlyMoreSpells { cast_before, .. },
+        ..
+    } = restriction
+    {
+        *cast_before = state
+            .spells_cast_this_turn_by_player
+            .get(&ability.controller)
+            .map_or(0, |casts| u32::try_from(casts.len()).unwrap_or(u32::MAX));
+    }
+
     // CR 608.2c + CR 615.12: "The damage can't be prevented." names the damage the
     // resolving source deals; the parser emits the source scope with a placeholder
     // id, bound here to that source.
@@ -142,6 +155,31 @@ fn fill_runtime_fields(
                     };
                 }
             }
+        }
+    }
+
+    // CR 608.2h + CR 400.7: "spells with the chosen name" (Academic Probation)
+    // names the card name the resolving ability chose. A spell's choice lives on
+    // the spell, which becomes a new object once it leaves the stack, so the name
+    // is read now and bound into the restriction.
+    if let GameRestriction::ProhibitActivity {
+        activity: ProhibitedActivity::CastSpells {
+            spell_filter: Some(filter),
+        },
+        ..
+    } = restriction
+    {
+        let chosen_name = state.objects.get(&ability.source_id).and_then(|source| {
+            source
+                .chosen_attributes
+                .iter()
+                .find_map(|attribute| match attribute {
+                    crate::types::ability::ChosenAttribute::CardName(name) => Some(name.clone()),
+                    _ => None,
+                })
+        });
+        if let Some(name) = chosen_name {
+            bind_chosen_name(filter, &name);
         }
     }
 
@@ -244,6 +282,21 @@ fn fill_runtime_fields(
         if let Some(name) = crate::game::filter::parent_target_name(state, Some(ability)) {
             snapshot_parent_target_name(filter, &name);
         }
+    }
+
+    // CR 608.2h + CR 611.2a: "can't cast spells with the same mana value as
+    // that spell until your next turn" (Living Breakthrough) reads the game
+    // once, as the restriction is created; a mana-value comparand that names
+    // an object or a count is fixed to its number now, so the ban neither
+    // follows that object afterwards nor needs its source to stay.
+    if let GameRestriction::ProhibitActivity {
+        activity: ProhibitedActivity::CastSpells {
+            spell_filter: Some(filter),
+        },
+        ..
+    } = restriction
+    {
+        snapshot_mana_value_comparands(filter, state, ability);
     }
 
     if let GameRestriction::ProhibitActivity {
@@ -389,6 +442,10 @@ fn fill_runtime_fields(
                     };
                     *expiry = RestrictionExpiry::UntilEndOfGrantedTurn { turn: *granted };
                 }
+                // CR 611.2a + CR 500.8: no stored restriction expiry names an
+                // added phase, so "that combat" installs no prohibition here
+                // (fail-closed) rather than one with the wrong window.
+                Some(Duration::UntilEndOfAddedPhase { .. }) => return false,
                 _ => {}
             }
         }
@@ -420,6 +477,60 @@ fn snapshot_parent_target_name(filter: &mut TargetFilter, name: &str) {
                 snapshot_parent_target_name(filter, name);
             }
         }
+        _ => {}
+    }
+}
+
+/// CR 608.2h: Replace every `Cmc` comparand of a stored filter that reads the
+/// game with the number it reads now.
+fn snapshot_mana_value_comparands(
+    filter: &mut TargetFilter,
+    state: &GameState,
+    ability: &ResolvedAbility,
+) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            for prop in &mut typed.properties {
+                if let FilterProp::Cmc { value, .. } = prop {
+                    if !matches!(value, QuantityExpr::Fixed { .. }) {
+                        *value = QuantityExpr::Fixed {
+                            value: crate::game::quantity::resolve_quantity_with_targets(
+                                state, value, ability,
+                            ),
+                        };
+                    }
+                }
+            }
+        }
+        TargetFilter::Not { filter } => snapshot_mana_value_comparands(filter, state, ability),
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for filter in filters {
+                snapshot_mana_value_comparands(filter, state, ability);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Replace every `HasChosenName` leg of `filter` with the name it reads, as the
+/// typed name property the cast-prohibition matcher reads.
+fn bind_chosen_name(filter: &mut TargetFilter, name: &str) {
+    match filter {
+        TargetFilter::HasChosenName => {
+            *filter = TargetFilter::Typed(TypedFilter {
+                type_filters: Vec::new(),
+                controller: None,
+                properties: vec![FilterProp::Named {
+                    name: name.to_string(),
+                }],
+            });
+        }
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters
+                .iter_mut()
+                .for_each(|leg| bind_chosen_name(leg, name));
+        }
+        TargetFilter::Not { filter } => bind_chosen_name(filter, name),
         _ => {}
     }
 }
@@ -527,6 +638,7 @@ mod tests {
                     activity: ProhibitedActivity::ActivateAbilities {
                         exemption: crate::types::statics::ActivationExemption::ManaAbilities,
                         only_tag: None,
+                        kind: None,
                     },
                 },
             },
@@ -562,6 +674,7 @@ mod tests {
                     activity: ProhibitedActivity::ActivateAbilities {
                         exemption: crate::types::statics::ActivationExemption::ManaAbilities,
                         only_tag: None,
+                        kind: None,
                     },
                 },
             },
@@ -702,6 +815,7 @@ mod tests {
                         defended: AttackTargetFilter::PlayerOrPermanents,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                 },
             },
@@ -732,6 +846,7 @@ mod tests {
                     defended: AttackTargetFilter::PlayerOrPermanents,
                     protected_player: Some(PlayerId(0)),
                     protected_scope: None,
+                    attackers: None,
                 },
             }
         ));
@@ -755,6 +870,7 @@ mod tests {
                         defended: AttackTargetFilter::Player,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                 },
             },
@@ -793,6 +909,7 @@ mod tests {
                         defended: AttackTargetFilter::PlayerOrPlaneswalker,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                 },
             },
@@ -821,6 +938,7 @@ mod tests {
                     defended: AttackTargetFilter::PlayerOrPlaneswalker,
                     protected_player: Some(PlayerId(0)),
                     protected_scope: None,
+                    attackers: None,
                 },
             }
         ));
@@ -844,6 +962,7 @@ mod tests {
                         activity: ProhibitedActivity::ActivateAbilities {
                             exemption: crate::types::statics::ActivationExemption::None,
                             only_tag: Some(crate::types::ability::AbilityTag::PowerUp),
+                            kind: None,
                         },
                     },
                 },

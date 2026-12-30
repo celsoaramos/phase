@@ -1300,6 +1300,7 @@ fn entry_projection_coverage_over_the_export() {
             "Conspiracy",
             "Corrupted Shapeshifter",
             "Cover of Darkness",
+            "Deification",
             "Frostcliff Siege",
             "Glorious Dragon-Kin",
             "Greymond, Avacyn's Stalwart",

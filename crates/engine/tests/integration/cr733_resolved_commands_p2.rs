@@ -986,6 +986,7 @@ fn enchanted_condition() -> engine::types::ability::StaticCondition {
         kind: AttachmentKind::Aura,
         controller: None,
         exclude_source: SourceExclusion::Include,
+        supertype: None,
     })
 }
 

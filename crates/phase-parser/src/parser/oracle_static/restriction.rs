@@ -5,7 +5,8 @@ use nom::combinator::opt;
 use nom::sequence::{pair, preceded};
 
 use crate::parser::oracle_condition::parse_restriction_condition;
-use crate::types::ability::TurnWindow;
+use crate::types::ability::{Effect, PlayOriginQualifier, TriggerDefinition, TurnWindow};
+use crate::types::triggers::TriggerMode;
 
 #[allow(unused_imports)]
 use super::prelude::*;
@@ -65,6 +66,42 @@ pub(crate) fn parse_cast_and_activate_only_during(
         })
         .description(text.to_string()),
     ])
+}
+
+/// CR 101.1 + CR 704.5: "<permanents> aren't put into their owners' graveyards
+/// for having 0 loyalty" (Sanctum Lurker) / "<permanent> isn't put into its
+/// owner's graveyard for having 0 loyalty" — the affected permanents are exempt
+/// from that state-based action (CR 704.5i). The subject is any continuous
+/// static subject ("Planeswalkers you control"); the reason clause names the
+/// action, one arm per exemptible action.
+pub(crate) fn parse_state_based_action_exemption(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<StaticDefinition> {
+    use crate::types::statics::StateBasedAction;
+    let lower = tp.lower.trim_end().trim_end_matches('.');
+    let (offset, action, rest) = nom_primitives::scan_at_word_boundaries_with_offset(lower, |i| {
+        preceded(
+            alt((
+                tag("aren't put into their owners' graveyards"),
+                tag("isn't put into its owner's graveyard"),
+            )),
+            preceded(
+                tag(" for having "),
+                value(StateBasedAction::ZeroLoyalty, tag("0 loyalty")),
+            ),
+        )
+        .parse(i)
+    })?;
+    if !rest.trim().is_empty() || offset == 0 {
+        return None;
+    }
+    let affected = parse_continuous_subject_filter(&tp.original[..offset])?;
+    Some(
+        StaticDefinition::new(StaticMode::StateBasedActionDoesntApply { action })
+            .affected(affected)
+            .description(text.to_string()),
+    )
 }
 
 /// CR 704.5j: Parse a "the \"legend rule\" doesn't apply [to <scope> you control]"
@@ -231,6 +268,70 @@ pub(crate) fn split_leading_if_gate<'a>(tp: &TextPair<'a>) -> (Option<&'a str>, 
         Some(&tp.original[condition_start..condition_start + condition_lower.len()]),
         TextPair::new(&tp.original[body_start..], body_lower),
     )
+}
+
+/// CR 101.2 + CR 615.12 + CR 113.6: "If <condition>, this spell can't be
+/// countered and the damage can't be prevented." (Banefire, Demonfire) — two
+/// statics of the spell that function on the stack, both gated on the leading
+/// condition: `CantBeCountered` and `DamageCantBePrevented` over the spell
+/// itself. Declines when the condition is not typed, leaving the line to the
+/// single-static path and its coverage-visible gap marker.
+#[inline(never)]
+pub(crate) fn parse_gated_uncounterable_unpreventable(
+    tp: &TextPair<'_>,
+) -> Option<Vec<StaticDefinition>> {
+    let (Some(gate_text), body) = split_leading_if_gate(tp) else {
+        return None;
+    };
+    (
+        alt((tag::<_, _, OracleError<'_>>("this spell"), tag("~"))),
+        tag(" can't be countered and the damage can't be prevented"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(body.lower)
+        .ok()?;
+    let condition =
+        parse_static_condition(gate_text).or_else(|| paid_x_threshold_condition(gate_text))?;
+    let description = tp.original.to_string();
+    // CR 113.6g: the self-referential "can't be countered" already functions on
+    // the stack; CR 113.6: the spell's other static functions there too, which
+    // the default battlefield zone of function needs stated.
+    let statics = [
+        StaticDefinition::new(StaticMode::CantBeCountered),
+        StaticDefinition::new(StaticMode::DamageCantBePrevented).active_zones(vec![Zone::Stack]),
+    ]
+    .into_iter()
+    .map(|def| {
+        let mut def = def
+            .affected(TargetFilter::SelfRef)
+            .description(description.clone());
+        attach_gated_condition(&mut def, condition.clone(), gate_text);
+        def
+    })
+    .collect();
+    Some(statics)
+}
+
+/// CR 107.3a: "X is N or more" / "or less" as a condition of the spell itself —
+/// the X announced for it, read from the spell on the stack (Banefire).
+fn paid_x_threshold_condition(gate_text: &str) -> Option<StaticCondition> {
+    let lower = gate_text.to_ascii_lowercase();
+    let (_, (comparator, amount)) = all_consuming(terminated(
+        crate::parser::oracle_nom::condition::parse_paid_x_comparison,
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::CostXPaid,
+        },
+        comparator,
+        rhs: QuantityExpr::Fixed {
+            value: i32::try_from(amount).ok()?,
+        },
+    })
 }
 
 /// CR 101.2: true when `lower` is exactly "<subject> can't be countered[.]" with
@@ -530,6 +631,52 @@ pub(crate) fn parse_subject_cant_activate_loyalty(
             exemption: ActivationExemption::None,
             // CR 606.2: narrow the prohibition to loyalty abilities only.
             kind: Some(ActivatedAbilityKind::Loyalty),
+        })
+        .description(text.to_string()),
+    )
+}
+
+/// CR 602.5 + CR 605.1a + CR 606.2: Parse the subject-first prohibition on
+/// every non-mana activation — `"<subject> can't activate abilities that aren't
+/// mana abilities[ or loyalty abilities]."` (Overwhelming Splendor: "Enchanted
+/// player can't activate abilities that aren't mana abilities or loyalty
+/// abilities.").
+///
+/// The subject axis routes through the shared `strip_casting_prohibition_subject`
+/// (players, you, your opponents, enchanted player). The mana-ability carve-out
+/// is the shared `parse_mana_ability_exemption_suffix` → `ManaAbilities`
+/// (CR 605.1a). The optional "or loyalty abilities" carve-out narrows the
+/// prohibition to ordinary activated abilities, `kind = Some(Normal)`: a loyalty
+/// ability (CR 606.2: loyalty symbol in its cost) is then outside it. The
+/// prohibition reads no source, so `source_filter` is `Any`.
+pub(crate) fn parse_subject_cant_activate_nonmana(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<StaticDefinition> {
+    let (who, predicate) = strip_casting_prohibition_subject(tp.lower)?;
+    let (rest, kind) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("can't activate abilities"),
+            tag("can\u{2019}t activate abilities"),
+        )),
+        super::shared::parse_mana_ability_exemption_suffix,
+        opt(value(
+            ActivatedAbilityKind::Normal,
+            tag(" or loyalty abilities"),
+        )),
+    )
+        .map(|(_, _, kind)| kind)
+        .parse(predicate)
+        .ok()?;
+    if !rest.trim_end_matches('.').trim().is_empty() {
+        return None;
+    }
+    Some(
+        StaticDefinition::new(StaticMode::CantBeActivated {
+            who,
+            source_filter: TargetFilter::Any,
+            exemption: ActivationExemption::ManaAbilities,
+            kind,
         })
         .description(text.to_string()),
     )
@@ -1598,9 +1745,23 @@ pub(crate) fn parse_cant_cast_type_spells(
     }
 
     // --- "spells with the same name as ..." ---
-    // CR 101.2: "can't cast spells with the same name as [reference]" — approximate as
-    // blanket prohibition; the name-matching filter is too dynamic for static representation.
-    if nom_tag_lower(trimmed, trimmed, "spells with the same name as ").is_some() {
+    // CR 101.2 + CR 201.2 + CR 607.2a: "can't cast spells with the same name as
+    // a card exiled with ~" / "the exiled card" (Godsend, Circu, Ixalan's
+    // Binding, Ashiok's Erasure, Exclusion Ritual) — the prohibition is scoped
+    // to the names of the cards the source exiled. Without the filter the
+    // static locked out EVERY spell (relato da mesa de 16/12/2026: a Godsend
+    // do robô, sem nada exilado, travou a mão inteira do jogador).
+    if let Some(reference) = nom_tag_lower(trimmed, trimmed, "spells with the same name as ") {
+        if is_exiled_by_source_name_reference(reference) {
+            let def = StaticDefinition::new(StaticMode::CantBeCast { who })
+                .affected(TargetFilter::Typed(
+                    TypedFilter::default().properties(vec![FilterProp::SameNameAsExiledBySource]),
+                ))
+                .description(text.to_string());
+            return attach_parsed_static_gate(def, gate_condition_text);
+        }
+        // Other references (Cornered Market's "a nontoken permanent") keep the
+        // conservative blanket prohibition.
         let def =
             StaticDefinition::new(StaticMode::CantBeCast { who }).description(text.to_string());
         return attach_parsed_static_gate(def, gate_condition_text);
@@ -1691,6 +1852,50 @@ pub(crate) fn parse_cant_cast_type_spells(
     attach_parsed_static_gate(def, gate_condition_text)
 }
 
+/// CR 101.2 + CR 601.2: "[type] spells that share a <quality> with
+/// <reference>" as a casting-prohibition subject (Skybreen: "Spells that share
+/// a card type with the top card of a library can't be cast"). The relation is
+/// the shared-quality clause every other "that share(s) …" filter uses; a
+/// clause without a reference names no prohibition and is refused.
+fn parse_spells_sharing_quality_subject(before_cant: &str) -> Option<TargetFilter> {
+    let (rest, type_text) = alt((
+        value("", tag::<_, _, OracleError<'_>>("spells ")),
+        terminated(take_until(" spells that "), tag(" spells ")),
+    ))
+    .parse(before_cant)
+    .ok()?;
+    let ctx = crate::parser::oracle_ir::context::ParseContext::default();
+    let (rest, prop) =
+        crate::parser::oracle_target::parse_shared_quality_clause(rest, &ctx).ok()?;
+    if !rest.trim().is_empty()
+        || !matches!(
+            &prop,
+            FilterProp::SharesQuality {
+                reference: Some(_),
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    let typed = if type_text.is_empty() {
+        TypedFilter::default()
+    } else {
+        let (filter, remainder) = parse_type_phrase_folding(type_text);
+        match filter {
+            TargetFilter::Typed(tf)
+                if !tf.type_filters.is_empty() && remainder.trim().is_empty() =>
+            {
+                tf
+            }
+            _ => return None,
+        }
+    };
+    let mut properties = typed.properties.clone();
+    properties.push(prop);
+    Some(TargetFilter::Typed(typed.properties(properties)))
+}
+
 /// CR 101.2: Shared passive-voice "`<subject>` can't be cast" SUBJECT filter
 /// parser — `<subject>` may be "[type] spells", "[type] spells with mana value
 /// N or greater/less", "[type] spells with {X} in their mana cost[s]", or
@@ -1704,6 +1909,9 @@ pub(crate) fn parse_cant_cast_type_spells(
 /// is identical; only the produced ability type (`StaticDefinition` vs
 /// `Effect::AddRestriction`) differs.
 pub(crate) fn parse_passive_cant_be_cast_spell_filter(before_cant: &str) -> Option<TargetFilter> {
+    if let Some(filter) = parse_spells_sharing_quality_subject(before_cant) {
+        return Some(filter);
+    }
     // Check for "spells with mana value N or less/greater" pattern
     // E.g., "noncreature spells with mana value 4 or greater can't be cast"
     // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
@@ -1719,6 +1927,24 @@ pub(crate) fn parse_passive_cant_be_cast_spell_filter(before_cant: &str) -> Opti
             TargetFilter::Typed(tf) if !tf.type_filters.is_empty() => tf,
             _ => return None,
         };
+        // Fork (MagicFinder) — CR 202.3 + CR 614.12a: "with mana value equal to
+        // the chosen number" (Sanctum Prelate) reads the source's as-enters
+        // number, like the Talion spell-quality suffix.
+        if all_consuming(alt((
+            tag::<_, _, OracleError<'_>>("equal to the chosen number"),
+            tag("equal to that number"),
+        )))
+        .parse(mv_rest.trim())
+        .is_ok()
+        {
+            tf = tf.properties(vec![FilterProp::Cmc {
+                comparator: Comparator::EQ,
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::ChosenNumber,
+                },
+            }]);
+            return Some(TargetFilter::Typed(tf));
+        }
         // Parse mana value condition
         if let Some((n, after_n)) = parse_number(mv_rest) {
             let after_n = after_n.trim_start();
@@ -2506,11 +2732,18 @@ pub(crate) fn try_parse_max_hand_size(tp: &TextPair<'_>, text: &str) -> Option<S
 
 /// CR 118.9b: the casting methods a "using its <keyword> ability" graveyard
 /// permission can be honored with, because the engine casts them from the
-/// graveyard: Blitz (Sabin, Master Monk; Tenacious Underdog) and Bestow
-/// (Detective's Phoenix). Warp, Sneak and Mutate have no graveyard cast route,
-/// so a permission requiring them is declined rather than modeled.
+/// graveyard: Blitz (Sabin, Master Monk; Tenacious Underdog), Bestow
+/// (Detective's Phoenix), Warp (Timeline Culler), Mutate (Brokkos, Apex of
+/// Forever, CR 702.140a) and Sneak (Ninja Teen, CR 702.190a).
 fn graveyard_cast_method_is_modeled(kind: KeywordKind) -> bool {
-    matches!(kind, KeywordKind::Blitz | KeywordKind::Bestow)
+    matches!(
+        kind,
+        KeywordKind::Blitz
+            | KeywordKind::Bestow
+            | KeywordKind::Warp
+            | KeywordKind::Mutate
+            | KeywordKind::Sneak
+    )
 }
 
 /// Handles three patterns, each with an optional alt-cost rider:
@@ -2596,6 +2829,10 @@ pub(crate) fn try_parse_graveyard_cast_permission(
             .condition(StaticCondition::DuringYourTurn)
             .description(text.to_string()),
         );
+    }
+
+    if let Some(def) = try_parse_land_and_spell_graveyard_permission(text, lower) {
+        return Some(def);
     }
 
     // CR 611.2a + CR 514.2: strip an optional LEADING duration head HERE, before
@@ -2728,6 +2965,11 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     };
 
     let (filter, self_ref_permission) = parse_graveyard_permission_filter(&cleaned);
+    // CR 202.3: a mana value bound printed after the zone ("… from your
+    // graveyard with mana value less than or equal to …" — Arcade Gannon)
+    // narrows the same card selection a bound before the zone does.
+    let (trailing, trailing_mana_value) = split_trailing_mana_value_bound(trailing);
+    let filter = inject_filter_props(filter, trailing_mana_value.into_iter().collect());
 
     // CR 607.1 + CR 122.1 + CR 614.1c + CR 614.1d: peel the linked "if you cast
     // a spell this way, that <permanent> enters with a [counter] counter on it"
@@ -2753,9 +2995,8 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     // certain alternative cost to be paid." The rider is the permission's
     // required casting method, carried typed on the permission (not as a card
     // selector in `affected`). A method the engine can't cast from the
-    // graveyard (warp: Timeline Culler; sneak: Ninja Teen; mutate: Brokkos,
-    // Apex of Forever) declines the whole permission, so it stays an honest
-    // gap rather than a permission whose only legal cast doesn't exist. A
+    // graveyard declines the whole permission, so it stays an honest gap
+    // rather than a permission whose only legal cast doesn't exist. A
     // " using ..." rider that isn't recognized declines too, so an unknown
     // method never becomes an unrestricted permission.
     let (trailing, required_cast_keyword) = match parse_alt_cost_rider(trailing) {
@@ -2791,7 +3032,20 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     // that silently skips a required additional cost). The typed outcome carries
     // its own remainder so a successfully modeled rider cannot be mistaken for
     // an absent one by the strict-consumption check below.
-    let (trailing, extra_cost) = parse_optional_additional_cast_cost(trailing)?;
+    // CR 118.9: a "by paying <cost> rather than paying its mana cost" rider
+    // makes the permission's cast pay that alternative cost (Glimpse the
+    // Cosmos); otherwise an additional-cost rider may follow.
+    let (trailing, extra_cost) = match parse_cast_permission_alternative_cost_rider(trailing) {
+        (_, AdditionalCostRider::Unmodeled) => return None,
+        (rest, AdditionalCostRider::Parsed(cost)) => (
+            rest,
+            Some(CastExtraCost {
+                cost,
+                mode: CastCostMode::Alternative,
+            }),
+        ),
+        (_, AdditionalCostRider::Absent) => parse_optional_additional_cast_cost(trailing)?,
+    };
     // `.trim()` (not `.is_empty()`): a two-sentence "if X. If you do, Y."
     // permission leaves a whitespace-only residual (Undead Sprinter) that must
     // still be treated as fully consumed so the gate condition is not re-dropped.
@@ -2800,8 +3054,9 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     // modelled declines the WHOLE permission. Emitting it with no condition
     // would make the card castable from the graveyard unconditionally (strictly
     // more permissive than printed). Declining leaves the line an honest
-    // unsupported gap. Measured over the export: only Risen Executioner's "if
-    // you pay {1} more …" cost-shaped gate moves.
+    // unsupported gap. Risen Executioner's cost-shaped "if you pay {1} more
+    // …" is read upstream as a permission plus a self cost increase
+    // (`parse_graveyard_cast_with_scaling_cost`), never as a gate here.
     let gate_present = alt((
         tag::<_, _, OracleError<'_>>(" as long as "),
         tag::<_, _, OracleError<'_>>(" if "),
@@ -2884,6 +3139,68 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     Some(def)
 }
 
+/// CR 305.1 + CR 601.2a + CR 102.1: "During each of your turns, you may play a
+/// land and cast a spell from among cards in graveyards that were put there
+/// from libraries this turn." (Coram, the Undertaker). One land play and one
+/// spell cast per turn, each its own slot (`OncePerTurnLandAndSpell`), from the
+/// pool the anchor names: "graveyards" reaches every player's graveyard
+/// (CR 404.1), "your graveyard" only the controller's. The provenance
+/// qualifier is read by the shared pool grammar
+/// (`parse_graveyard_pool_provenance_suffix`) and rides `affected`.
+#[inline(never)]
+fn try_parse_land_and_spell_graveyard_permission(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let (rest, pool) = (
+        tag::<_, _, OracleError<'_>>(
+            "during each of your turns, you may play a land and cast a spell from among cards in ",
+        ),
+        alt((
+            value(GraveyardPermissionPool::AnyGraveyard, tag("graveyards")),
+            value(GraveyardPermissionPool::OwnGraveyard, tag("your graveyard")),
+        )),
+    )
+        .map(|(_, pool)| pool)
+        .parse(lower)
+        .ok()?;
+    let (pool_props, consumed) =
+        crate::parser::oracle_target::parse_graveyard_pool_provenance_suffix(
+            rest,
+            Some(Zone::Graveyard),
+        )
+        .unwrap_or_default();
+    // CR 601.3: the pool phrase must end the sentence; an unmodeled qualifier or
+    // gate declines the permission rather than widening the pool.
+    if !is_punctuation_only(&rest[consumed..]) {
+        return None;
+    }
+    let affected = TargetFilter::Or {
+        filters: vec![
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Card)),
+        ],
+    };
+    Some(
+        StaticDefinition::new(StaticMode::GraveyardCastPermission {
+            frequency: CastFrequency::OncePerTurnLandAndSpell,
+            play_mode: CardPlayMode::Play,
+            graveyard_destination_replacement: None,
+            extra_cost: None,
+            enters_with_counter: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            required_cast_keyword: None,
+            pool,
+            cast_limit: PermissionCastLimit::Unlimited,
+            mana_spend_permission: None,
+            enters_modifications: Default::default(),
+        })
+        .affected(inject_filter_props(affected, pool_props))
+        .condition(StaticCondition::DuringYourTurn)
+        .description(text.to_string()),
+    )
+}
+
 /// CR 604.2 + CR 400.7: Outcome of reading the provenance
 /// qualifier that may follow the pool anchor.
 ///
@@ -2943,22 +3260,59 @@ const GRAVEYARD_POOL_ANCHOR: &str = " from among cards in your graveyard";
 fn split_graveyard_permission_anchor(
     rest: &str,
 ) -> Option<(&str, Vec<Zone>, &str, Vec<FilterProp>)> {
-    if let Ok((_, (filter_text, after))) =
-        nom_primitives::split_once_on(rest, GRAVEYARD_POOL_ANCHOR)
-    {
-        let (trailing, props) = match read_graveyard_pool_qualifier(after) {
-            GraveyardPoolQualifier::Unmodeled => return None,
-            GraveyardPoolQualifier::Absent => (after, Vec::new()),
-            GraveyardPoolQualifier::Parsed(props, consumed) => (&after[consumed..], props),
-        };
-        if !is_punctuation_only(trailing) {
-            return None;
+    match split_graveyard_pool_anchor(rest) {
+        GraveyardPoolAnchor::Refused => return None,
+        GraveyardPoolAnchor::Split {
+            filter_text,
+            trailing,
+            props,
+        } => {
+            if !is_punctuation_only(trailing) {
+                return None;
+            }
+            return Some((filter_text, vec![Zone::Graveyard], trailing, props));
         }
-        return Some((filter_text, vec![Zone::Graveyard], trailing, props));
+        GraveyardPoolAnchor::Absent => {}
     }
     let (filter_text, zones, trailing) =
         nom_primitives::scan_preceded(rest, parse_cast_permission_zone_tail)?;
     Some((filter_text.trim_end(), zones, trailing, Vec::new()))
+}
+
+/// CR 604.2 + CR 400.7: the pool anchor split, before any check of the text
+/// after its qualifier.
+enum GraveyardPoolAnchor<'a> {
+    /// The pool anchor is not in the text.
+    Absent,
+    /// The anchor is printed with a qualifier that is not modeled.
+    Refused,
+    /// The anchor and its qualifier, with the text after them unchecked.
+    Split {
+        filter_text: &'a str,
+        trailing: &'a str,
+        props: Vec<FilterProp>,
+    },
+}
+
+/// CR 604.2 + CR 400.7: split a permission body at the pool anchor and read
+/// its qualifier, leaving the trailing text to the caller. A caller that does
+/// not consume every rider in that text must refuse a non-punctuation tail
+/// itself (see [`split_graveyard_permission_anchor`]).
+fn split_graveyard_pool_anchor(rest: &str) -> GraveyardPoolAnchor<'_> {
+    let Ok((_, (filter_text, after))) = nom_primitives::split_once_on(rest, GRAVEYARD_POOL_ANCHOR)
+    else {
+        return GraveyardPoolAnchor::Absent;
+    };
+    let (trailing, props) = match read_graveyard_pool_qualifier(after) {
+        GraveyardPoolQualifier::Unmodeled => return GraveyardPoolAnchor::Refused,
+        GraveyardPoolQualifier::Absent => (after, Vec::new()),
+        GraveyardPoolQualifier::Parsed(props, consumed) => (&after[consumed..], props),
+    };
+    GraveyardPoolAnchor::Split {
+        filter_text,
+        trailing,
+        props,
+    }
 }
 
 /// [`split_graveyard_permission_anchor`] restricted to a graveyard-only anchor;
@@ -2984,7 +3338,9 @@ fn split_graveyard_only_anchor(rest: &str) -> Option<(&str, &str, Vec<FilterProp
 ///
 /// So the qualifier slot is closed by default. Widening it is an explicit act:
 /// teach `parse_graveyard_pool_provenance_suffix` the new predicate, and the
-/// card starts parsing. Until then it stays an honest gap.
+/// card starts parsing. Until then it stays an honest gap. (Eye of
+/// Duskmantle's possessive-perfect qualifier is now one of them, and its
+/// alternative cost is read by the combined permission.)
 fn read_graveyard_pool_qualifier(after: &str) -> GraveyardPoolQualifier {
     if let Some((props, consumed)) =
         crate::parser::oracle_target::parse_graveyard_pool_provenance_suffix(
@@ -3019,6 +3375,26 @@ fn read_graveyard_pool_qualifier(after: &str) -> GraveyardPoolQualifier {
 /// CR 604.2: AND-combine extra properties onto a permission's `affected`
 /// filter, keeping the `Typed`-in-place / `And`-wrap shape so a `Typed` filter
 /// stays a `Typed` filter.
+/// CR 202.3: peel a leading " with mana value …" bound off a graveyard
+/// permission's trailing text, through the shared mana value suffix grammar
+/// (`parse_mana_value_suffix`). Text without one is returned unchanged.
+#[inline(never)]
+fn split_trailing_mana_value_bound(trailing: &str) -> (&str, Option<FilterProp>) {
+    let Ok((after_space, _)) = tag::<_, _, OracleError<'_>>(" ").parse(trailing) else {
+        return (trailing, None);
+    };
+    if tag::<_, _, OracleError<'_>>("with mana value ")
+        .parse(after_space)
+        .is_err()
+    {
+        return (trailing, None);
+    }
+    match parse_mana_value_suffix(after_space, &mut ParseContext::default()) {
+        Some((prop, consumed)) => (&after_space[consumed..], Some(prop)),
+        None => (trailing, None),
+    }
+}
+
 fn inject_filter_props(filter: TargetFilter, props: Vec<FilterProp>) -> TargetFilter {
     if props.is_empty() {
         return filter;
@@ -3197,26 +3573,83 @@ enum GraveyardDestinationRider {
 /// CR 614.1a + CR 607.1: Split the trailing "If a spell cast this way would be
 /// put into your graveyard, exile it instead." sentence off a rider text run,
 /// returning the text before the sentence and the destination outcome. The
-/// sentence is recognized only when the shared all-consuming
-/// [`parse_exile_spell_cast_this_way_rider`] recognizes it as the trailing
-/// suffix; any rider text following the sentence makes the outcome `Unmodeled`
-/// (the clause cannot be dropped silently). The search text is the shared
-/// [`EXILE_SPELL_CAST_THIS_WAY_RIDER`] const, so the splitter and the
-/// recognizer cannot drift.
+/// sentence is found at a word boundary by the shared
+/// [`parse_exile_spell_cast_this_way_sentence`] head, and recognized only when
+/// the all-consuming [`parse_exile_spell_cast_this_way_rider`] reads it as the
+/// trailing suffix; any rider text following the sentence makes the outcome
+/// `Unmodeled` (the clause cannot be dropped silently). One grammar drives
+/// both, so the splitter and the recognizer cannot drift.
 fn split_exile_spell_cast_this_way_rider(trailing: &str) -> (&str, GraveyardDestinationRider) {
-    let Ok((_, (before, _after))) =
-        nom_primitives::split_once_on(trailing, EXILE_SPELL_CAST_THIS_WAY_RIDER)
-    else {
+    let Some((offset, (), _)) = nom_primitives::scan_at_word_boundaries_with_offset(
+        trailing,
+        parse_exile_spell_cast_this_way_sentence,
+    ) else {
         return (trailing, GraveyardDestinationRider::Absent);
     };
     // allow-noncombinator: structural offset back to the rider start so the
-    // all-consuming recognizer sees the full clause (mirrors :2269).
-    let rider = &trailing[before.len()..];
+    // all-consuming recognizer sees the full clause.
+    let (before, rider) = trailing.split_at(offset);
     if parse_exile_spell_cast_this_way_rider(rider.trim_end()).is_ok() {
         (before, GraveyardDestinationRider::Parsed(Zone::Exile))
     } else {
         (before, GraveyardDestinationRider::Unmodeled)
     }
+}
+
+/// CR 118.9 + CR 601.2b: Parse a trailing ALTERNATIVE-cost rider on a
+/// cast-from-zone permission — "by paying <cost> rather than paying its mana
+/// cost" (Glimpse the Cosmos's "by paying {U}"). The cost replaces the spell's
+/// mana cost (CR 118.9), distinct from the CR 601.2f "in addition to … other
+/// costs" rider below. The cost lowers through [`parse_gerund_cost`], the
+/// single cost authority; an unmodeled cost is `Unmodeled`, so the caller
+/// declines the permission. Returns the text after the closer: a gate or the
+/// sentence end follows it, which the caller's gate and strict-consumption
+/// checks consume.
+fn parse_cast_permission_alternative_cost_rider(trailing: &str) -> (&str, AdditionalCostRider) {
+    let closer = || {
+        (
+            tag::<_, _, OracleError<'_>>(" rather than pay"),
+            alt((tag("ing"), tag(""))),
+            alt((tag(" its mana cost"), tag(" this spell's mana cost"))),
+        )
+    };
+    // CR 118.9: the in-sentence form, "… from your graveyard by paying {U}
+    // rather than paying its mana cost" (Glimpse the Cosmos).
+    let res: nom::IResult<&str, &str, OracleError<'_>> = preceded(
+        (space0, tag("by ")),
+        terminated(take_until(" rather than pay"), closer()),
+    )
+    .parse(trailing);
+    if let Ok((rest, cost_phrase)) = res {
+        return match parse_gerund_cost(cost_phrase) {
+            crate::types::ability::AbilityCost::Unimplemented { .. } => {
+                (trailing, AdditionalCostRider::Unmodeled)
+            }
+            cost => (rest, AdditionalCostRider::Parsed(cost)),
+        };
+    }
+    // CR 118.9 + CR 607.1: the linked-sentence form, ". If you cast a spell
+    // this way, (you) pay <cost> rather than paying its mana cost" (Eye of
+    // Duskmantle). The cost is imperative here, so it goes to the cost
+    // authority as printed.
+    let res: nom::IResult<&str, &str, OracleError<'_>> = preceded(
+        (
+            opt(tag(".")),
+            space0,
+            tag("if you cast a spell this way, "),
+            opt(tag("you ")),
+        ),
+        terminated(take_until(" rather than pay"), closer()),
+    )
+    .parse(trailing);
+    let Ok((rest, cost_phrase)) = res else {
+        return (trailing, AdditionalCostRider::Absent);
+    };
+    let cost = crate::parser::oracle_cost::parse_oracle_cost(cost_phrase);
+    if cost.contains_unimplemented() {
+        return (trailing, AdditionalCostRider::Unmodeled);
+    }
+    (rest, AdditionalCostRider::Parsed(cost))
 }
 
 /// CR 601.2f: Parse a trailing ADDITIONAL-cost rider on a cast-from-zone
@@ -3293,6 +3726,36 @@ fn is_punctuation_only(text: &str) -> bool {
     all_consuming(many0(tag::<_, _, OracleError<'_>>(".")))
         .parse(text.trim())
         .is_ok()
+}
+
+/// CR 611.3d: peel a trailing ". If you do, it gains <abilities>" rider off a
+/// play/cast permission's remainder (Serra Paragon: "If you do, it gains
+/// \"When this permanent is put into a graveyard from the battlefield, exile
+/// it and you gain 2 life.\""). The body goes through the shared
+/// cast-this-way gains grammar, so the abilities and any stated duration read
+/// as they do on the other cast-permission riders. `None` when no such rider
+/// is printed or its body is not fully read.
+#[inline(never)]
+fn split_if_you_do_gains_rider(
+    trailing: &str,
+) -> Option<(&str, crate::types::ability::PendingEntersModifications)> {
+    let (body, _) = (
+        opt(tag::<_, _, OracleError<'_>>(".")),
+        space0,
+        tag("if you do, "),
+    )
+        .parse(trailing)
+        .ok()?;
+    let (rest, modifications, duration) =
+        crate::parser::oracle_effect::try_parse_cast_this_way_gains_rider_body(body)?;
+    Some((
+        rest,
+        crate::types::ability::PendingEntersModifications {
+            modifications,
+            cast_filter: None,
+            duration: duration.map(Box::new),
+        },
+    ))
 }
 
 /// CR 601.2a + CR 113.6b: True when `lower` opens with this module's
@@ -3438,10 +3901,10 @@ fn inject_owner_you_filter_prop(filter: TargetFilter) -> Option<TargetFilter> {
 /// filter (The Eighth Doctor: both "historic permanent"), the union collapses
 /// to that single filter; otherwise it emits `TargetFilter::Or`.
 ///
-/// A trailing rider ("If you do, it gains \"…\"") is intentionally rejected:
-/// the granted leave-battlefield exile rider is a CR 614.1a Moved replacement
-/// on the resolved permanent. Parsing only the permission would make coverage
-/// report support while dropping rules text.
+/// A trailing "If you do, it gains \"…\"" rider (Serra Paragon) is the
+/// grant's CR 611.3d entering rider: the land played or the permanent spell
+/// cast through the permission gains those abilities
+/// (`enters_modifications`). Any other trailing text declines.
 fn try_parse_disjunctive_graveyard_cast_permission(
     text: &str,
     lower: &str,
@@ -3460,9 +3923,6 @@ fn try_parse_disjunctive_graveyard_cast_permission(
     .or_else(|| {
         nom_tag_lower(lower, lower, "once each turn, you may play ").map(|rest| (rest, false))
     })?;
-    if nom_primitives::scan_contains(rest, "if you do, it gains") {
-        return None;
-    }
 
     // CR 305.1 + CR 601.2a: The disjunction connector " or cast " splits the
     // land-play branch from the spell-cast branch. `split_once_on` is the
@@ -3478,9 +3938,11 @@ fn try_parse_disjunctive_graveyard_cast_permission(
     // this turn" — Kagha, Shadow Archdruid) also yields the provenance
     // properties that narrow the pool.
     let (spell_branch, spell_trailing, spell_props) = split_graveyard_only_anchor(spell_branch)?;
-    // A branch remainder carrying rules-bearing text would be
-    // discarded here (this helper keeps no rider machinery, unlike the direct
-    // caller), so refuse rather than drop it.
+    // CR 611.3d: the "If you do, it gains …" rider is the only rider this form
+    // carries; any other rules-bearing remainder would be discarded here, so
+    // refuse rather than drop it.
+    let (spell_trailing, enters_modifications) =
+        split_if_you_do_gains_rider(spell_trailing).unwrap_or((spell_trailing, Default::default()));
     if !is_punctuation_only(spell_trailing) {
         return None;
     }
@@ -3541,8 +4003,8 @@ fn try_parse_disjunctive_graveyard_cast_permission(
         frequency: CastFrequency::OncePerTurn,
         // CR 305.1: `Play` covers both the land-play and spell-cast branches.
         play_mode: CardPlayMode::Play,
-        // Stack-exit redirect is wrong for the granted leave-battlefield
-        // rider (see doc comment); leave it unset.
+        // The granted leave-battlefield ability is a rider on the permanent,
+        // not a stack-exit redirect; leave this unset.
         graveyard_destination_replacement: None,
         extra_cost: None,
         enters_with_counter: None,
@@ -3551,7 +4013,7 @@ fn try_parse_disjunctive_graveyard_cast_permission(
         pool: GraveyardPermissionPool::OwnGraveyard,
         cast_limit: PermissionCastLimit::Unlimited,
         mana_spend_permission: None,
-        enters_modifications: Default::default(),
+        enters_modifications,
     })
     .affected(affected)
     .description(text.to_string());
@@ -3574,11 +4036,43 @@ fn try_parse_unlimited_combined_graveyard_permission(
     let (land_branch, spell_branch) = nom_primitives::split_once_on(rest, " and cast ")
         .ok()
         .map(|(_, pair)| pair)?;
-    let (spell_branch, after_graveyard) =
-        nom_primitives::split_once_on(spell_branch, " from your graveyard")
-            .ok()
-            .map(|(_, pair)| pair)?;
-    if !after_graveyard.trim().trim_start_matches('.').is_empty() {
+    // CR 604.2 + CR 400.7: the shared zone anchor — the bare "from your
+    // graveyard", or the pool anchor with its provenance qualifier ("from
+    // among cards in your graveyard you've surveilled this turn", Eye of
+    // Duskmantle), which narrows both halves.
+    let (spell_branch, after_graveyard, pool_props) =
+        match split_graveyard_pool_anchor(spell_branch) {
+            GraveyardPoolAnchor::Refused => return None,
+            GraveyardPoolAnchor::Split {
+                filter_text,
+                trailing,
+                props,
+            } => (filter_text, trailing, props),
+            GraveyardPoolAnchor::Absent => {
+                let (spell_branch, after_graveyard) =
+                    nom_primitives::split_once_on(spell_branch, " from your graveyard")
+                        .ok()
+                        .map(|(_, pair)| pair)?;
+                (spell_branch, after_graveyard, Vec::new())
+            }
+        };
+    // CR 118.9: a linked "If you cast a spell this way, you pay … rather than
+    // paying its mana cost" rider is the alternative cost of the spells cast
+    // through the permission; lands are played, not cast, so it never reaches
+    // them (CR 305.1).
+    let (after_graveyard, extra_cost) =
+        match parse_cast_permission_alternative_cost_rider(after_graveyard) {
+            (_, AdditionalCostRider::Unmodeled) => return None,
+            (rest, AdditionalCostRider::Parsed(cost)) => (
+                rest,
+                Some(CastExtraCost {
+                    cost,
+                    mode: CastCostMode::Alternative,
+                }),
+            ),
+            (rest, AdditionalCostRider::Absent) => (rest, None),
+        };
+    if !is_punctuation_only(after_graveyard) {
         return None;
     }
     let land_filter = parse_graveyard_branch_filter(land_branch.trim())?;
@@ -3590,12 +4084,13 @@ fn try_parse_unlimited_combined_graveyard_permission(
             filters: vec![land_filter, spell_filter],
         }
     };
+    let affected = inject_filter_props(affected, pool_props);
     Some(
         StaticDefinition::new(StaticMode::GraveyardCastPermission {
             frequency: CastFrequency::Unlimited,
             play_mode: CardPlayMode::Play,
             graveyard_destination_replacement: None,
-            extra_cost: None,
+            extra_cost,
             enters_with_counter: None,
             enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             required_cast_keyword: None,
@@ -4013,10 +4508,20 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     let permission_lower = permission_text.to_lowercase();
     let lower = permission_lower.as_str();
 
+    // CR 601.2a: an optional "once during each of your turns, " lead caps the
+    // permission at one use per turn, and only on its controller's turns
+    // (Hauken's Insight).
+    let (lower, frequency, turn_gated) =
+        match nom_tag_lower(lower, lower, "once during each of your turns, ") {
+            Some(rest) => (rest, CastFrequency::OncePerTurn, true),
+            None => (lower, CastFrequency::Unlimited, false),
+        };
+
     // Optional leading timing qualifier. CR 117.1c: "during your turn, " gates
     // the permission to the source controller's turn.
     let (rest, timing) = match nom_tag_lower(lower, lower, "during your turn, ") {
         Some(r) => (r, ExileCastTiming::YourTurnOnly),
+        None if turn_gated => (lower, ExileCastTiming::YourTurnOnly),
         None => (lower, ExileCastTiming::AnyTime),
     };
 
@@ -4026,50 +4531,42 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     };
     let condition = super::evasion::combine_conditions(leading_condition, trailing_condition);
 
-    // Optional "you may look at cards exiled with <self>, and " preamble
+    // Optional "you may look at cards exiled with <self>, and " /
+    // "each player may look at cards they exiled with <self>, and " preamble
     // (CR 601.3f). When present, the play clause uses the "those cards" anaphor
     // rather than re-naming the source; when absent, the play clause names the
     // source directly via "from among cards exiled with <self>".
     let after_look = strip_look_at_exiled_preamble(rest);
     let uses_anaphor = after_look.is_some();
-    let rest = after_look.unwrap_or(rest);
 
     // CR 406.6 + CR 607.1: The permission's subject names its grantee — "you
     // may …" grants the source's controller the whole pool; "each player may …
     // cards they exiled with ~" (Uba Mask) grants every player the pool cards
-    // they exiled. The look-at preamble is a "you" shape only, so its anaphoric
-    // play clause stays controller-scoped.
-    let (rest, grantee) = if uses_anaphor {
-        (
-            nom_tag_lower(rest, rest, "you may ")?,
-            ExileCastGrantee::SourceController,
-        )
-    } else {
-        parse_exile_play_grantee(rest).ok()?
+    // they exiled. After a look-at preamble the play clause's subject repeats
+    // the preamble's grantee: "you may …" or, after "each player may look at
+    // cards they exiled …", "they may …" (Shared Fate).
+    let (rest, grantee) = match after_look {
+        Some((rest, grantee)) => {
+            let subject = match grantee {
+                ExileCastGrantee::EachPlayerOwnExiles => "they may ",
+                ExileCastGrantee::SourceController | ExileCastGrantee::ActivePlayer => "you may ",
+            };
+            (nom_tag_lower(rest, rest, subject)?, grantee)
+        }
+        None => parse_exile_play_grantee(rest).ok()?,
     };
 
-    // Core permission phrase. CR 305.1: "play lands and cast spells" / "play
-    // cards" lower to Play mode (lands are played, non-land cards are cast).
-    // CR 601.2a: the bare "cast cards exiled with ~" wording (Azula, Cunning
-    // Usurper) is spell-cast only and lowers to `Cast` — lands cannot be
-    // "cast", so the Cast branch never admits exiled lands.
-    let (rest, play_mode) = alt((
-        value(
-            CardPlayMode::Play,
-            tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
-        ),
-        value(CardPlayMode::Cast, tag("cast ")),
-        value(CardPlayMode::Play, tag("play ")),
-    ))
-    .parse(rest)
-    .ok()?;
-    // The play clause either names the source ("cards [they ]exiled with
-    // <self>") or refers back to the look-at preamble's set ("those cards").
-    let after_clause = if uses_anaphor {
-        nom_tag_lower(rest, rest, "those cards")?
-    } else {
-        strip_exile_play_source_reference(rest, grantee)?
-    };
+    // CR 102.1: "during each player's turn, that player may <one play> from
+    // among [the] cards [they don't own] exiled with ~" has its own singular
+    // core phrase and ownership axis.
+    let (after_clause, play_mode, affected, frequency) =
+        if matches!(grantee, ExileCastGrantee::ActivePlayer) {
+            strip_active_player_exile_play_clause(rest)?
+        } else {
+            let (after_clause, play_mode, affected) =
+                strip_exile_play_clause(rest, grantee, uses_anaphor)?;
+            (after_clause, play_mode, affected, frequency)
+        };
 
     // CR 406.6: An optional "this turn" bound (Uba Mask: "…exiled with ~ this
     // turn") scopes the pool to the per-turn rolling list, so cards exiled on
@@ -4079,6 +4576,14 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
         Some(rest) => (rest, ExileCardPool::ThisTurn),
         None => (after_clause, ExileCardPool::Persistent),
     };
+
+    // CR 118.9: an optional "without paying its mana cost" rider makes the
+    // permitted cast free (Hauken's Insight).
+    let (after_clause, cost) =
+        match nom_tag_lower(after_clause, after_clause, " without paying its mana cost") {
+            Some(rest) => (rest, ExileCastCost::WithoutPayingManaCost),
+            None => (after_clause, ExileCastCost::PayNormalCost),
+        };
 
     // CR 601.3b + CR 609.4b: Optional payment/timing-concession riders that ride
     // alongside the cast permission (Azula, Cunning Usurper). Parse them in
@@ -4111,13 +4616,15 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     };
 
     let mut definition = StaticDefinition::new(StaticMode::ExileCastPermission {
-        // CR 601.2a: No once-per-turn cap on this class.
-        frequency: CastFrequency::Unlimited,
+        // CR 601.2a: Unlimited unless the "once during each of your turns"
+        // lead capped it.
+        frequency,
         // CR 305.1 / CR 601.2a: `Play` covers lands + non-land cards; `Cast`
         // covers spells only, set by the "you may cast" wording.
         play_mode,
-        // CR 305.1 / CR 601.3: Cards are played/cast at their normal cost.
-        cost: ExileCastCost::PayNormalCost,
+        // CR 305.1 / CR 601.3 / CR 118.9: normal cost, or free with the
+        // "without paying its mana cost" rider.
+        cost,
         // CR 406.6: Lifetime per-source exile-link pool, or the per-turn list
         // when the reference is bounded by "this turn".
         pool,
@@ -4135,14 +4642,161 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
         grantee,
     })
     // CR 305.1: The permission applies to every card in the source's exile
-    // pool; the pool itself is the scope, so no type/MV constraint.
-    .affected(TargetFilter::Any)
+    // pool; the pool itself is the scope, so no type/MV constraint beyond an
+    // ownership axis ("cards they don't own", Ian Malcolm, Chaotician).
+    .affected(affected)
     .description(text.to_string());
     if let Some(condition) = condition {
         definition = definition.condition(condition);
     }
 
     Some(definition)
+}
+
+/// CR 603.2 + CR 607.2a: A third-person exile-play permission followed by a
+/// "When they do, <effect>." sentence (Share the Spoils): the second sentence is
+/// a triggered ability of the same object whose trigger event is a player
+/// playing a card exiled with it. Returns the permission and the trigger; the
+/// trigger reads the same linked exile through `ExiledWithSource`, and "they" /
+/// "their" in its body is the player who played the card.
+#[inline(never)]
+pub(crate) fn try_parse_exile_play_permission_with_play_trigger(
+    text: &str,
+    lower: &str,
+) -> Option<(StaticDefinition, TriggerDefinition)> {
+    let (permission_len, effect_text) = nom_on_lower(text, lower, |input| {
+        let (rest, permission) = recognize(terminated(take_until(". "), tag("."))).parse(input)?;
+        let (rest, _) = (tag(" when they do, ")).parse(rest)?;
+        Ok((rest, permission.len()))
+    })?;
+    let permission_text = &text[..permission_len];
+    let permission =
+        try_parse_persistent_exile_play_permission(permission_text, &lower[..permission_len])?;
+    // "they" names the permission's grantee only when that grantee is
+    // third-person; a "you may …" permission is followed by "when you do".
+    if !matches!(
+        permission.mode,
+        StaticMode::ExileCastPermission {
+            grantee: ExileCastGrantee::ActivePlayer,
+            ..
+        }
+    ) {
+        return None;
+    }
+    let mut ctx = ParseContext {
+        subject: Some(TargetFilter::Player),
+        ..ParseContext::default()
+    };
+    let execute = crate::parser::oracle_effect::parse_effect_chain_with_context_ability_root(
+        effect_text,
+        AbilityKind::Spell,
+        &mut ctx,
+    );
+    if std::iter::successors(Some(&execute), |ability| ability.sub_ability.as_deref())
+        .any(|ability| matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }))
+    {
+        return None;
+    }
+    let mut trigger = TriggerDefinition::new(TriggerMode::PlayCard)
+        .execute(execute)
+        .trigger_zones(vec![Zone::Battlefield])
+        .description(text[permission_len + 1..].trim().to_string());
+    trigger.play_origin_qualifier = Some(PlayOriginQualifier::ExiledWithSource);
+    Some((permission, trigger))
+}
+
+/// CR 305.1 + CR 601.2a: The core permission phrase of a "you may …" / "each
+/// player may …" exile-play permission and the pool reference after it.
+/// "play lands and cast spells" / "play cards" lower to Play mode (lands are
+/// played, non-land cards are cast); the bare "cast cards exiled with ~"
+/// wording (Azula, Cunning Usurper) is spell-cast only and lowers to `Cast` —
+/// lands cannot be "cast", so the Cast branch never admits exiled lands.
+#[inline(never)]
+fn strip_exile_play_clause(
+    rest: &str,
+    grantee: ExileCastGrantee,
+    uses_anaphor: bool,
+) -> Option<(&str, CardPlayMode, TargetFilter)> {
+    let (rest, (play_mode, affected)) = alt((
+        value(
+            (CardPlayMode::Play, TargetFilter::Any),
+            tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
+        ),
+        // CR 305.1: the singular "play a land or cast a spell" of a
+        // once-per-turn grant is the same land-or-spell play.
+        value(
+            (CardPlayMode::Play, TargetFilter::Any),
+            tag("play a land or cast a spell from among "),
+        ),
+        // CR 305.1 + CR 406.6: "you may play lands from among cards exiled
+        // with ~" (Hedonist's Trove) is the land half alone — a land play
+        // restricted to the land cards of the pool.
+        value(
+            (CardPlayMode::Play, TargetFilter::Typed(TypedFilter::land())),
+            tag("play lands from among "),
+        ),
+        // CR 601.2a + CR 406.6: the spell half alone ("you may cast spells
+        // from among cards exiled with ~").
+        value(
+            (CardPlayMode::Cast, TargetFilter::Any),
+            tag("cast spells from among "),
+        ),
+        value((CardPlayMode::Cast, TargetFilter::Any), tag("cast ")),
+        value((CardPlayMode::Play, TargetFilter::Any), tag("play ")),
+    ))
+    .parse(rest)
+    .ok()?;
+    // The play clause either names the source ("cards [they ]exiled with
+    // <self>") or refers back to the look-at preamble's set ("those cards").
+    let after_clause = if uses_anaphor {
+        nom_tag_lower(rest, rest, "those cards")?
+    } else {
+        strip_exile_play_source_reference(rest, grantee)?
+    };
+    Some((after_clause, play_mode, affected))
+}
+
+/// CR 102.1 + CR 305.1 + CR 601.2a: The core phrase of an active-player
+/// exile-play permission — "During each player's turn, that player may play a
+/// land or cast a spell from among cards exiled with ~" (Share the Spoils) /
+/// "… may cast a spell from among the cards they don't own exiled with ~" (Ian
+/// Malcolm, Chaotician). The singular "a land or … a spell" is one play during
+/// that player's turn, not one of each, so the slot is `OncePerTurn`; the
+/// grantee changes every turn, so one per-source slot serves each player in
+/// turn. "they don't own" narrows the pool by ownership against the casting
+/// player (CR 108.3), who is "you" when the `affected` filter is evaluated.
+#[inline(never)]
+fn strip_active_player_exile_play_clause(
+    rest: &str,
+) -> Option<(&str, CardPlayMode, TargetFilter, CastFrequency)> {
+    let (rest, play_mode) = alt((
+        value(
+            CardPlayMode::Play,
+            tag::<_, _, OracleError<'_>>("play a land or cast a spell from among "),
+        ),
+        value(CardPlayMode::Cast, tag("cast a spell from among ")),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (rest, affected) = preceded(
+        opt(tag::<_, _, OracleError<'_>>("the ")),
+        alt((
+            map(tag("cards exiled with "), |_| TargetFilter::Any),
+            map(tag("cards they don't own exiled with "), |_| {
+                TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    crate::parser::oracle_util::not_owned_by(ControllerRef::You),
+                ]))
+            }),
+        )),
+    )
+    .parse(rest)
+    .ok()?;
+    Some((
+        strip_self_reference(rest)?,
+        play_mode,
+        affected,
+        CastFrequency::OncePerTurn,
+    ))
 }
 
 /// CR 406.2 + CR 122.1 + CR 611.3a: Parse the counter-linked exile-play
@@ -4180,25 +4834,81 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
 
     // Core permission phrase. CR 305.1: "play" lowers to Play mode (lands are
     // played, non-land cards are cast). CR 601.2a: "cast" lowers to Cast —
-    // spell-cast only. No "play lands and cast spells" long form: no printed
-    // counter-keyed permission uses it.
-    let (rest, play_mode) = alt((
-        value(CardPlayMode::Play, tag::<_, _, OracleError<'_>>("play ")),
-        value(CardPlayMode::Cast, tag("cast ")),
+    // spell-cast only. The "play lands and cast spells from among" long form
+    // (Grolnok) is Play too.
+    // CR 305.1 + CR 601.2a: "play lands and cast noncreature spells from
+    // among …" (Haldan, Avid Arcanist) plays the lands and casts only the
+    // noncreature cards, so the pool's cards are narrowed to land-or-
+    // noncreature (a land creature is still played as a land).
+    let (rest, (play_mode, card_types)) = alt((
+        // "play lands and cast spells from among cards you own in exile with
+        // croak counters on them" (Grolnok, the Omnivore) — the long form.
+        value(
+            (CardPlayMode::Play, None),
+            tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
+        ),
+        value(
+            (
+                CardPlayMode::Play,
+                Some(TypeFilter::AnyOf(vec![
+                    TypeFilter::Land,
+                    TypeFilter::Non(Box::new(TypeFilter::Creature)),
+                ])),
+            ),
+            tag("play lands and cast noncreature spells from among "),
+        ),
+        value((CardPlayMode::Play, None), tag("play ")),
+        value((CardPlayMode::Cast, None), tag("cast ")),
     ))
     .parse(rest)
     .ok()?;
 
     // CR 406.2: split the affected filter text from the zone anchor riders.
-    let (_, (filter_text, trailing)) = nom_primitives::split_once_on(rest, " from exile").ok()?;
+    // The long form names the zone inside the filter ("cards you own in exile
+    // with croak counters on them"); the filter is the text around it.
+    // CR 406.2: "cards you exiled …" names exiled cards without a zone
+    // anchor; the filter then runs to the first rider (", and …") or the
+    // sentence end, and must carry the exiling-player prop (checked below).
+    let in_exile_filter;
+    let (filter_text, trailing, implicit_exile) =
+        match nom_primitives::split_once_on(rest, " from exile") {
+            Ok((_, (head, tail))) => (head, tail, false),
+            Err(_) => match nom_primitives::split_once_on(rest, " in exile") {
+                Ok((_, (head, tail))) => {
+                    let tail = tail.trim_end().trim_end_matches('.');
+                    in_exile_filter = format!("{head}{tail}");
+                    (in_exile_filter.as_str(), "", false)
+                }
+                Err(_) => {
+                    let (trailing, head) =
+                        take_till::<_, _, OracleError<'_>>(|c| c == ',' || c == '.')
+                            .parse(rest)
+                            .ok()?;
+                    (head, trailing, true)
+                }
+            },
+        };
 
     // CR 108.3 + CR 109.5 + CR 122.1: one call builds the complete affected
     // filter — "cards you don't own with stash counters on them" lowers to
     // `Typed{Card, [Not(Owned{You}), Counters{stash}]}`. A non-blank remainder
     // proves an unmodeled filter shape and declines.
-    let (filter, rem) = parse_type_phrase_folding(filter_text);
+    let (mut filter, rem) = parse_type_phrase_folding(filter_text);
     if !rem.trim().is_empty() {
         return None;
+    }
+    if let TargetFilter::Typed(typed) = &mut filter {
+        if implicit_exile
+            && !typed
+                .properties
+                .iter()
+                .any(|prop| matches!(prop, FilterProp::ExiledBy { .. }))
+        {
+            return None;
+        }
+        if let Some(card_types) = card_types {
+            typed.type_filters.push(card_types);
+        }
     }
 
     // CR 122.1: the pool key — the filter must be `Typed` carrying exactly one
@@ -4232,6 +4942,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::HasHasteOrControlledSinceTurnBegan
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Prepared
         | FilterProp::FaceDown
@@ -4242,12 +4953,18 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
+        | FilterProp::CardsAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         // Mana / value.
         | FilterProp::Cmc { .. }
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -4270,15 +4987,21 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::ControllerMatches { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Another
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::NotColor { .. }
@@ -4290,11 +5013,13 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -4304,16 +5029,25 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::CastThisTurn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
+        | FilterProp::ActivatedThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         // Counter-adjacent near-misses: neither keys the pool. `Modified`
         // (CR 700.9) is a three-leg disjunction (counters OR equipped OR
         // enchanted) — its counters leg alone is insufficient to scope a
@@ -4326,10 +5060,12 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         // Misc.
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::HasSingleTarget
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::IsAnyChosenCreatureType
@@ -4435,9 +5171,17 @@ fn strip_exile_cast_concession_riders(
     // with ~, and you may spend mana as though it were mana of any color to
     // cast those spells"; Azula: "Mana of any type can be spent to cast those
     // spells"). A single-kind rider has no `ManaSpendPermission` shape, so the
-    // whole permission declines rather than widen to every mana.
+    // whole permission declines rather than widen to every mana. The rider may
+    // also be its own sentence (Intellect Devourer: "…exiled with this
+    // creature. If you cast a spell this way, you may spend mana as though it
+    // were mana of any color to cast it."); its "this way" gate already scopes
+    // it to casts made through this permission.
     match preceded(
-        opt(alt((tag::<_, _, OracleError<'_>>(", and "), tag("and ")))),
+        opt(alt((
+            tag::<_, _, OracleError<'_>>(", and "),
+            tag("and "),
+            tag(". "),
+        ))),
         super::oracle_effect::parse_mana_spend_rider,
     )
     .parse(rest)
@@ -4478,6 +5222,9 @@ fn strip_exile_play_source_reference(rest: &str, grantee: ExileCastGrantee) -> O
         ExileCastGrantee::EachPlayerOwnExiles => {
             nom_tag_lower(rest, rest, "cards they exiled with ")?
         }
+        // The active-player shape names its pool in
+        // `strip_active_player_exile_play_clause`.
+        ExileCastGrantee::ActivePlayer => return None,
     };
     strip_self_reference(after_anchor)
 }
@@ -4492,19 +5239,39 @@ fn parse_exile_play_grantee(input: &str) -> OracleResult<'_, ExileCastGrantee> {
             ExileCastGrantee::EachPlayerOwnExiles,
             tag("each player may "),
         ),
+        // CR 102.1: "during each player's turn, that player may " — the
+        // active player, whoever controls the source.
+        value(
+            ExileCastGrantee::ActivePlayer,
+            tag("during each player's turn, that player may "),
+        ),
     ))
     .parse(input)
 }
 
 /// CR 601.3f + CR 113.6b: Strip the "you may look at cards exiled with
-/// <self>, and " informational preamble. Returns the remainder after the
-/// conjunction when present, else `None`.
-fn strip_look_at_exiled_preamble(lower: &str) -> Option<&str> {
-    let rest = std::iter::once("you may look at cards exiled with ")
-        .chain(std::iter::once("you may look at the cards exiled with "))
-        .find_map(|prefix| nom_tag_lower(lower, lower, prefix))?;
+/// <self>, and " informational preamble, or its each-player form "each player
+/// may look at cards they exiled with <self>, and " (Shared Fate). Returns the
+/// remainder after the conjunction and the grantee the preamble names, else
+/// `None`.
+pub(super) fn strip_look_at_exiled_preamble(lower: &str) -> Option<(&str, ExileCastGrantee)> {
+    let (rest, grantee) = alt((
+        value(
+            ExileCastGrantee::SourceController,
+            preceded(
+                tag::<_, _, OracleError<'_>>("you may look at "),
+                alt((tag("cards exiled with "), tag("the cards exiled with "))),
+            ),
+        ),
+        value(
+            ExileCastGrantee::EachPlayerOwnExiles,
+            tag("each player may look at cards they exiled with "),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
     let rest = strip_self_reference(rest)?;
-    nom_tag_lower(rest, rest, ", and ")
+    Some((nom_tag_lower(rest, rest, ", and ")?, grantee))
 }
 
 /// CR 113.6b + CR 201.5: Strip a self-reference token (`~` normalized name, or
@@ -4701,6 +5468,75 @@ pub(crate) fn try_parse_filtered_spend_any_type_to_cast(
     )
 }
 
+/// CR 609.4b + CR 108.3: "You may spend mana as though it were mana of any
+/// color to cast <spells> or to activate abilities of <permanents>." (Nathan
+/// Drake, Treasure Hunter) — one concession with two independent scopes, so
+/// the line lowers to two `SpendManaAsAnyColor` statics: the spell-scoped one
+/// and the activation-source-scoped one. Each scope is read by the grammar its
+/// single-scope sibling uses.
+#[inline(never)]
+pub(crate) fn try_parse_spend_any_color_to_cast_or_activate(
+    text: &str,
+    lower: &str,
+) -> Option<Vec<StaticDefinition>> {
+    use crate::types::ability::ManaSpendPermission;
+    const PREFIX: &str = "you may spend mana as though it were mana of any color to cast ";
+    const JOIN: &str = " or to activate abilities of ";
+    let (spell_len, subject) = nom_on_lower(text, lower, |input| {
+        let (input, _) = tag(PREFIX).parse(input)?;
+        let (input, spells) = take_until(JOIN).parse(input)?;
+        let (input, _) = tag(JOIN).parse(input)?;
+        Ok((input, spells.len()))
+    })?;
+    let spell_filter = parse_spend_spell_scope(&lower[PREFIX.len()..PREFIX.len() + spell_len])?;
+    let subject = subject.trim_end().trim_end_matches('.').trim_end();
+    let activation_source_filter = parse_continuous_subject_filter(subject)?;
+    let scoped = |spell_filter, activation_source_filter| {
+        StaticDefinition::new(StaticMode::SpendManaAsAnyColor {
+            spell_filter,
+            activation_source_filter,
+            input_type: None,
+            concession: ManaSpendPermission::AnyColor,
+        })
+        .affected(TargetFilter::Controller)
+        .description(text.to_string())
+    };
+    Some(vec![
+        scoped(Some(spell_filter), None),
+        scoped(None, Some(activation_source_filter)),
+    ])
+}
+
+/// CR 108.3: The spell scope of a filtered mana-spend concession: "spells you
+/// don't own" / "a spell you don't own" (an ownership-only class, judged
+/// against the casting player), otherwise the type phrase "<type> spell(s)".
+#[inline(never)]
+fn parse_spend_spell_scope(lower: &str) -> Option<TargetFilter> {
+    type E<'a> = OracleError<'a>;
+    if all_consuming((
+        alt((tag::<_, _, E>("spells"), tag("a spell"))),
+        tag(" you don"),
+        alt((tag("'t own"), tag("\u{2019}t own"))),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        return Some(TargetFilter::Typed(TypedFilter::default().properties(
+            vec![crate::parser::oracle_util::not_owned_by(ControllerRef::You)],
+        )));
+    }
+    let (_, phrase) = all_consuming(terminated(take_until(" spells"), tag::<_, _, E>(" spells")))
+        .parse(lower)
+        .ok()?;
+    let (filter, tail) = parse_type_phrase_folding(phrase);
+    (tail.trim().is_empty()
+        && !matches!(
+            &filter,
+            TargetFilter::Typed(typed) if typed.type_filters.is_empty() && typed.properties.is_empty()
+        ))
+    .then_some(filter)
+}
+
 /// CR 401.5 + CR 118.9 + CR 601.2a: Parse "you may [play|cast] [filter] from
 /// the top of your library [rider]" — top-of-library cast permission class
 /// (Realmwalker, Future Sight, Magus of the Future, Bolas's Citadel, Vivien
@@ -4762,6 +5598,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
     ) {
         let alt_cost = parse_top_of_library_alt_cost_rider(rest, text);
         let enters_modifications = top_of_library_gains_rider(rest);
+        let enters_with_counter = top_of_library_counter_rider(rest);
         let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
             library: crate::types::ability::ControllerRef::You,
             mana_spend_permission: None,
@@ -4771,6 +5608,8 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             frequency,
             alt_cost,
             enters_modifications,
+            enters_with_counter,
+            when_used: None,
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -4824,6 +5663,8 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             // The object form's fail-closed trailing validator admits no gains
             // rider (no printed object-form card carries one).
             enters_modifications: Default::default(),
+            enters_with_counter: None,
+            when_used: None,
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -4860,6 +5701,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
 
     let alt_cost = parse_top_of_library_alt_cost_rider(trailing, text);
     let enters_modifications = top_of_library_gains_rider(trailing);
+    let enters_with_counter = top_of_library_counter_rider(trailing);
 
     let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
         library: crate::types::ability::ControllerRef::You,
@@ -4868,6 +5710,8 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
         frequency,
         alt_cost,
         enters_modifications,
+        enters_with_counter,
+        when_used: None,
     })
     .affected(filter)
     .description(text.to_string());
@@ -4994,6 +5838,24 @@ fn is_bare_sentence_end(text: &str) -> bool {
 /// `oracle_effect::parse_cast_this_way_gains_rider` authority's; this helper
 /// only peels the leading sentence period and requires the rider to end the
 /// line.
+/// CR 614.1c + CR 122.6: the perimeter forms' entry-counter rider tail —
+/// "If you cast a creature spell this way, that creature enters with an
+/// additional +1/+1 counter on it." (Mikey & Don, Party Planners) — stamped into
+/// `StaticMode::TopOfLibraryCastPermission.enters_with_counter`. Like the gains
+/// rider, it must be the tail's whole remaining sentence.
+fn top_of_library_counter_rider(
+    trailing: &str,
+) -> Option<crate::types::ability::PendingEntersCounter> {
+    opt(terminated(tag::<_, _, OracleError<'_>>("."), space0))
+        .parse(trailing)
+        .ok()
+        .and_then(|(body, _)| {
+            super::oracle_effect::parse_cast_this_way_gated_enters_with_counter(body)
+        })
+        .filter(|(_, rest)| is_bare_sentence_end(rest))
+        .map(|(rider, _)| rider)
+}
+
 fn top_of_library_gains_rider(trailing: &str) -> crate::types::ability::PendingEntersModifications {
     opt(terminated(tag::<_, _, OracleError<'_>>("."), space0))
         .parse(trailing)
@@ -5185,6 +6047,7 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
 
     let alt_cost = parse_top_of_library_alt_cost_rider(trailing, text);
     let enters_modifications = top_of_library_gains_rider(trailing);
+    let enters_with_counter = top_of_library_counter_rider(trailing);
 
     let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
         library: crate::types::ability::ControllerRef::You,
@@ -5193,12 +6056,67 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
         frequency,
         alt_cost,
         enters_modifications,
+        enters_with_counter,
+        when_used: None,
     })
     .affected(affected)
     .description(text.to_string());
     if let Some(condition) = parse_top_of_library_permission_condition(trailing) {
         def = def.condition(condition);
     }
+    Some(def)
+}
+
+/// CR 601.2f + CR 118.9a: "The first spell <each player casts during each of
+/// their turns | you cast during each of your turns> may be cast without paying
+/// its mana cost" (Weftwalking). A free-cast permission whose availability is
+/// read for the CASTER: it is that player's turn and they have cast no spell
+/// yet this turn. The spell may be cast for free from the built-in cast zones;
+/// once any spell is cast that turn, the permission no longer applies.
+pub(crate) fn try_parse_first_spell_free_permission(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    use crate::types::ability::ParsedCondition;
+
+    let (_, grantee) = (
+        tag::<_, _, OracleError<'_>>("the first spell "),
+        alt((
+            value(
+                ProhibitionScope::AllPlayers,
+                tag("each player casts during each of their turns"),
+            ),
+            value(
+                ProhibitionScope::Controller,
+                tag("you cast during each of your turns"),
+            ),
+        )),
+        tag(" may be cast without paying its mana cost"),
+        opt(tag(".")),
+        eof,
+    )
+        .map(|(_, grantee, _, _, _)| grantee)
+        .parse(lower.trim())
+        .ok()?;
+
+    // CR 601.2f + CR 109.5: "during each of their turns" and "the first spell"
+    // are both read against the player casting the spell.
+    let first_spell_of_own_turn = ParsedCondition::And {
+        conditions: vec![
+            ParsedCondition::IsYourTurn,
+            ParsedCondition::Not {
+                condition: Box::new(ParsedCondition::YouCastSpellThisTurn { filter: None }),
+            },
+        ],
+    };
+    let mut def = StaticDefinition::new(StaticMode::CastFromHandFree {
+        frequency: CastFrequency::Unlimited,
+        origin: CastFreeOrigin::DefaultCastPermission,
+        grantee,
+    })
+    .affected(TargetFilter::Any)
+    .description(text.to_string());
+    def.per_player_condition = Some(first_spell_of_own_turn);
     Some(def)
 }
 
@@ -5212,7 +6130,9 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
 pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<StaticDefinition> {
     // CR 601.2b: Prefix determines frequency. `OncePerTurn` (Zaffai) is the
     // explicit-choice path; `Unlimited` (Omniscience, Dracogenesis) runs silently.
-    let (rest, frequency, condition) = if let Some(r) = nom_tag_lower(
+    // CR 109.5: the subject names who may use the permission — "you" (the
+    // source's controller) or "any player" (Aluren).
+    let (rest, frequency, condition, grantee) = if let Some(r) = nom_tag_lower(
         lower,
         lower,
         "once during each of your turns, you may cast ",
@@ -5222,14 +6142,35 @@ pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<
             r,
             CastFrequency::OncePerTurn,
             Some(StaticCondition::DuringYourTurn),
+            ProhibitionScope::Controller,
         )
     } else {
-        (
-            nom_tag_lower(lower, lower, "you may cast ")?,
-            CastFrequency::Unlimited,
-            None,
-        )
+        let (r, grantee) = alt((
+            value(
+                ProhibitionScope::Controller,
+                tag::<_, _, OracleError<'_>>("you may cast "),
+            ),
+            value(ProhibitionScope::AllPlayers, tag("any player may cast ")),
+        ))
+        .parse(lower)
+        .ok()?;
+        (r, CastFrequency::Unlimited, None, grantee)
     };
+
+    // CR 601.2b: the permission ends at its mana-cost clause; a further rider
+    // ("… and as though they had flash", Aluren) is its own static, split off
+    // by the multi-static dispatcher, and is never dropped here.
+    let (_, (_, cost_tail)) = nom_primitives::split_once_on(rest, " without paying").ok()?;
+    (
+        alt((
+            tag::<_, _, OracleError<'_>>(" their mana costs"),
+            tag(" its mana cost"),
+        )),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(cost_tail)
+        .ok()?;
 
     // The zone qualifier "from your hand" is optional. When omitted, the static
     // only replaces the mana cost for spells in the controller's built-in cast
@@ -5251,14 +6192,30 @@ pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<
         if !nom_primitives::scan_contains(hand_rest, "without paying") {
             return None;
         }
-        (before, CastFreeOrigin::Hand)
+        // CR 601.3 + CR 401.2: "from your hand or the top of your library" (One
+        // with the Multiverse) widens the origin to the library's top card.
+        let origin = match (
+            tag::<_, _, OracleError<'_>>(" or "),
+            opt(tag("from ")),
+            tag("the top of your library"),
+        )
+            .parse(hand_rest)
+        {
+            Ok(_) => CastFreeOrigin::HandOrLibraryTop,
+            Err(_) => CastFreeOrigin::Hand,
+        };
+        (before, origin)
     } else {
         let (_, (before, _)) = nom_primitives::split_once_on(rest, " without paying").ok()?;
         (before, CastFreeOrigin::DefaultCastPermission)
     };
 
-    let mut def = StaticDefinition::new(StaticMode::CastFromHandFree { frequency, origin })
-        .description(text.to_string());
+    let mut def = StaticDefinition::new(StaticMode::CastFromHandFree {
+        frequency,
+        origin,
+        grantee,
+    })
+    .description(text.to_string());
     if let Some(condition) = condition {
         def = def.condition(condition);
     }
@@ -5291,6 +6248,161 @@ pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<
     }
 
     Some(def.affected(filter))
+}
+
+#[cfg(test)]
+mod cast_free_origin_tests {
+    use super::*;
+
+    fn origin(text: &str) -> Option<CastFreeOrigin> {
+        match try_parse_cast_free_permission(text, &text.to_lowercase())?.mode {
+            StaticMode::CastFromHandFree { origin, .. } => Some(origin),
+            _ => None,
+        }
+    }
+
+    /// CR 601.3 + CR 401.2: "from your hand or the top of your library" reaches
+    /// both; a hand-only permission keeps the hand origin.
+    #[test]
+    fn hand_or_library_top_origin() {
+        assert_eq!(
+            origin(
+                "Once during each of your turns, you may cast a spell from your hand or the \
+                 top of your library without paying its mana cost."
+            ),
+            Some(CastFreeOrigin::HandOrLibraryTop)
+        );
+        assert_eq!(
+            origin("You may cast spells from your hand without paying their mana costs."),
+            Some(CastFreeOrigin::Hand)
+        );
+    }
+}
+
+#[cfg(test)]
+mod first_spell_free_permission_tests {
+    use super::*;
+    use crate::types::ability::ParsedCondition;
+
+    fn parse(text: &str) -> Option<StaticDefinition> {
+        try_parse_first_spell_free_permission(text, &text.to_lowercase())
+    }
+
+    /// CR 601.2f + CR 109.5: the permission's gate is read for the caster —
+    /// their own turn, no spell cast yet this turn.
+    #[test]
+    fn first_spell_of_each_players_turn_is_a_caster_gated_free_cast() {
+        let def = parse(
+            "The first spell each player casts during each of their turns may be cast \
+             without paying its mana cost.",
+        )
+        .expect("Weftwalking's permission parses");
+        assert_eq!(
+            def.mode,
+            StaticMode::CastFromHandFree {
+                frequency: CastFrequency::Unlimited,
+                origin: CastFreeOrigin::DefaultCastPermission,
+                grantee: ProhibitionScope::AllPlayers,
+            }
+        );
+        assert_eq!(def.affected, Some(TargetFilter::Any));
+        assert_eq!(
+            def.per_player_condition,
+            Some(ParsedCondition::And {
+                conditions: vec![
+                    ParsedCondition::IsYourTurn,
+                    ParsedCondition::Not {
+                        condition: Box::new(ParsedCondition::YouCastSpellThisTurn { filter: None }),
+                    },
+                ],
+            })
+        );
+        let own = parse(
+            "The first spell you cast during each of your turns may be cast without paying \
+             its mana cost.",
+        )
+        .expect("controller form parses");
+        assert!(matches!(
+            own.mode,
+            StaticMode::CastFromHandFree {
+                grantee: ProhibitionScope::Controller,
+                ..
+            }
+        ));
+    }
+
+    /// Negative: a different count or a trailing rider is not this permission.
+    #[test]
+    fn first_spell_free_permission_rejects_other_shapes() {
+        assert!(parse(
+            "The second spell each player casts during each of their turns may be cast \
+             without paying its mana cost."
+        )
+        .is_none());
+        assert!(parse(
+            "The first spell each player casts during each of their turns may be cast \
+             without paying its mana cost if it's a creature spell."
+        )
+        .is_none());
+    }
+}
+
+#[cfg(test)]
+mod exile_play_permission_with_play_trigger_tests {
+    use super::*;
+    use crate::types::statics::ExileCastGrantee;
+
+    fn split(text: &str) -> Option<(StaticDefinition, TriggerDefinition)> {
+        try_parse_exile_play_permission_with_play_trigger(text, &text.to_lowercase())
+    }
+
+    #[test]
+    fn active_player_permission_with_when_they_do_trigger() {
+        let (permission, trigger) = split(
+            "During each player's turn, that player may play a land or cast a spell from \
+             among cards exiled with ~, and they may spend mana as though it were mana of any \
+             color to cast that spell. When they do, exile the top card of their library.",
+        )
+        .expect("permission plus play trigger");
+        assert!(matches!(
+            permission.mode,
+            StaticMode::ExileCastPermission {
+                grantee: ExileCastGrantee::ActivePlayer,
+                frequency: CastFrequency::OncePerTurn,
+                mana_spend_permission: Some(_),
+                ..
+            }
+        ));
+        assert_eq!(trigger.mode, TriggerMode::PlayCard);
+        assert_eq!(
+            trigger.play_origin_qualifier,
+            Some(PlayOriginQualifier::ExiledWithSource)
+        );
+        assert!(matches!(
+            trigger
+                .execute
+                .as_deref()
+                .map(|ability| ability.effect.as_ref()),
+            Some(Effect::ExileTop {
+                player: TargetFilter::TriggeringPlayer,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn first_person_permission_is_not_claimed() {
+        assert!(split(
+            "During your turn, you may play lands and cast spells from among cards exiled \
+             with ~. When they do, exile the top card of their library."
+        )
+        .is_none());
+        assert!(split(
+            "During each player's turn, that player may cast a spell from among cards exiled \
+             with ~."
+        )
+        .is_none());
+    }
 }
 
 #[cfg(test)]
@@ -5418,6 +6530,44 @@ mod filtered_spend_to_cast_tests {
         let (types, concession) = spell_filter_types(&def);
         assert_eq!(types, vec![TypeFilter::Creature]);
         assert_eq!(concession, ManaSpendPermission::AnyTypeOrColor);
+    }
+
+    /// CR 609.4b + CR 108.3: Nathan Drake's two scopes lower to two statics:
+    /// spells the caster doesn't own, and permanents they control but don't own.
+    #[test]
+    fn cast_or_activate_scopes_lower_to_two_statics() {
+        let text = "You may spend mana as though it were mana of any color to cast spells \
+                    you don't own or to activate abilities of permanents you control but \
+                    don't own.";
+        let defs = try_parse_spend_any_color_to_cast_or_activate(text, &text.to_lowercase())
+            .expect("two-scope spend line must parse");
+        let [spell, activation] = defs.as_slice() else {
+            panic!("expected two statics, got {defs:?}");
+        };
+        assert!(matches!(
+            &spell.mode,
+            StaticMode::SpendManaAsAnyColor {
+                spell_filter: Some(TargetFilter::Typed(typed)),
+                activation_source_filter: None,
+                concession: ManaSpendPermission::AnyColor,
+                ..
+            } if typed.properties.len() == 1
+        ));
+        assert!(matches!(
+            &activation.mode,
+            StaticMode::SpendManaAsAnyColor {
+                spell_filter: None,
+                activation_source_filter: Some(_),
+                concession: ManaSpendPermission::AnyColor,
+                ..
+            }
+        ));
+        // A single-scope line is left to its own handler.
+        let single = "You may spend mana as though it were mana of any color to cast \
+                      planeswalker spells.";
+        assert!(
+            try_parse_spend_any_color_to_cast_or_activate(single, &single.to_lowercase()).is_none()
+        );
     }
 
     /// The board-wide phrasing has no "to cast <X> spells" scope and must stay
@@ -5892,4 +7042,21 @@ mod cast_permission_enter_tapped_tests {
         );
         assert!(own_unlimited_cast_permission_zones(&own(EtbTapState::Tapped)).is_none());
     }
+}
+
+/// CR 607.2a + CR 201.2: the "same name as" referent names the cards this
+/// source exiled — "the exiled card", "a card exiled with ~", "cards exiled
+/// with ~".
+fn is_exiled_by_source_name_reference(reference: &str) -> bool {
+    let reference = reference.trim().to_ascii_lowercase();
+    matches!(
+        reference.as_str(),
+        "the exiled card"
+            | "the exiled cards"
+            | "a card exiled with ~"
+            | "cards exiled with ~"
+            | "a card exiled with this artifact"
+            | "a card exiled with this enchantment"
+            | "a card exiled with this creature"
+    )
 }

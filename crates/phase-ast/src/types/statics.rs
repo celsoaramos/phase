@@ -7,7 +7,7 @@ use strum::EnumCount;
 
 use super::ability::{
     AbilityCost, AbilityTag, CardPlayMode, CastTimingPermission, ControllerRef, CostCategory,
-    ManaSpendPermission, PlayerFilter, QuantityExpr, QuantityRef, TargetFilter,
+    ManaSpendPermission, ObjectProperty, PlayerFilter, QuantityExpr, QuantityRef, TargetFilter,
 };
 use super::event_kinds::ActivatedAbilityKind;
 use super::identifiers::ObjectIncarnationRef;
@@ -36,6 +36,14 @@ pub enum ProhibitionScope {
     /// "enchanted creature's controller" — the controller of the creature this aura enchants.
     /// CR 303.4e: Used by auras that restrict the enchanted creature's controller.
     EnchantedCreatureController,
+}
+
+fn default_cast_free_grantee() -> ProhibitionScope {
+    ProhibitionScope::Controller
+}
+
+fn is_controller_cast_free_grantee(scope: &ProhibitionScope) -> bool {
+    *scope == ProhibitionScope::Controller
 }
 
 /// CR 701.23 + CR 608.2c: Which participant the search prohibition scopes.
@@ -298,6 +306,12 @@ pub enum CastFrequency {
     /// planeswalkers, and battles each have an independent per-turn slot tracked
     /// by `(source_id, CoreType)` in `graveyard_cast_permissions_used_per_type`.
     OncePerTurnPerPermanentType,
+    /// CR 305.1 + CR 601.2a: One land play AND one spell cast per turn from
+    /// this source — Coram, the Undertaker ("you may play a land and cast a
+    /// spell from among …"). Two independent slots: a land play spends the
+    /// source's `CoreType::Land` slot (the per-permanent-type ledger), a spell
+    /// cast spends its once-per-turn slot, so neither use blocks the other.
+    OncePerTurnLandAndSpell,
 }
 
 impl CastFrequency {
@@ -369,6 +383,7 @@ impl fmt::Display for CastFrequency {
             CastFrequency::OncePerTurnPerPermanentType => {
                 write!(f, "once_per_turn_per_permanent_type")
             }
+            CastFrequency::OncePerTurnLandAndSpell => write!(f, "once_per_turn_land_and_spell"),
         }
     }
 }
@@ -381,6 +396,7 @@ impl FromStr for CastFrequency {
             "unlimited" => Ok(CastFrequency::Unlimited),
             "once_per_turn" => Ok(CastFrequency::OncePerTurn),
             "once_per_turn_per_permanent_type" => Ok(CastFrequency::OncePerTurnPerPermanentType),
+            "once_per_turn_land_and_spell" => Ok(CastFrequency::OncePerTurnLandAndSpell),
             // CR 601.2a: Legacy bool-encoded wire format from pre-CastFrequency
             // migration — "true" meant once_per_turn, "false" meant unlimited.
             "true" => Ok(CastFrequency::OncePerTurn),
@@ -405,6 +421,10 @@ pub enum CastFreeOrigin {
     /// runtime casting still has to prove the object is in a built-in cast zone
     /// (hand, or an already-authorized command-zone role).
     DefaultCastPermission,
+    /// CR 601.3 + CR 401.2: "from your hand or the top of your library" (One with
+    /// the Multiverse) — the permission reaches the caster's hand and the card
+    /// currently on top of their library, and itself allows casting that card.
+    HandOrLibraryTop,
 }
 
 impl fmt::Display for CastFreeOrigin {
@@ -412,6 +432,7 @@ impl fmt::Display for CastFreeOrigin {
         match self {
             CastFreeOrigin::Hand => write!(f, "hand"),
             CastFreeOrigin::DefaultCastPermission => write!(f, "default_cast_permission"),
+            CastFreeOrigin::HandOrLibraryTop => write!(f, "hand_or_library_top"),
         }
     }
 }
@@ -425,6 +446,7 @@ impl FromStr for CastFreeOrigin {
             "default_cast_permission" | "implicit_cast_zone" | "otherwise_castable" => {
                 Ok(CastFreeOrigin::DefaultCastPermission)
             }
+            "hand_or_library_top" => Ok(CastFreeOrigin::HandOrLibraryTop),
             other => Err(format!("unknown CastFreeOrigin: {other}")),
         }
     }
@@ -616,6 +638,12 @@ pub enum ExileCastGrantee {
     /// player who exiled an opponent's card may use it, and its owner may not.
     /// A pool card with no recorded exiling player is usable by nobody.
     EachPlayerOwnExiles,
+    /// "During each player's turn, *that player* may …" (Ian Malcolm,
+    /// Chaotician; Share the Spoils). CR 102.1: the grantee is the
+    /// active player, whoever controls the source; the whole pool is eligible,
+    /// narrowed only by the static's `affected` filter, which is evaluated with
+    /// the casting player as "you" ("cards they don't own").
+    ActivePlayer,
 }
 
 impl fmt::Display for ExileCastGrantee {
@@ -623,6 +651,7 @@ impl fmt::Display for ExileCastGrantee {
         match self {
             ExileCastGrantee::SourceController => write!(f, "source_controller"),
             ExileCastGrantee::EachPlayerOwnExiles => write!(f, "each_player_own_exiles"),
+            ExileCastGrantee::ActivePlayer => write!(f, "active_player"),
         }
     }
 }
@@ -634,6 +663,7 @@ impl FromStr for ExileCastGrantee {
         match s {
             "source_controller" => Ok(ExileCastGrantee::SourceController),
             "each_player_own_exiles" => Ok(ExileCastGrantee::EachPlayerOwnExiles),
+            "active_player" => Ok(ExileCastGrantee::ActivePlayer),
             other => Err(format!("unknown ExileCastGrantee: {other}")),
         }
     }
@@ -989,6 +1019,7 @@ fn special_action_registry_str(action: SpecialAction) -> &'static str {
         SpecialAction::EndContinuousEffect => "EndContinuousEffect",
         SpecialAction::Foretell => "Foretell",
         SpecialAction::Suspend => "Suspend",
+        SpecialAction::IgnoreStaticEffect => "IgnoreStaticEffect",
     }
 }
 
@@ -1006,6 +1037,8 @@ fn special_action_from_registry_str(s: &str) -> Option<SpecialAction> {
         // CR 116.2h: same non-compiler-forced registry round-trip obligation.
         "Foretell" => Some(SpecialAction::Foretell),
         "Suspend" => Some(SpecialAction::Suspend),
+        // CR 116.2d: same non-compiler-forced registry round-trip obligation.
+        "IgnoreStaticEffect" => Some(SpecialAction::IgnoreStaticEffect),
         _ => None,
     }
 }
@@ -1016,6 +1049,13 @@ fn special_action_from_registry_str(s: &str) -> Option<SpecialAction> {
 pub enum AdditionalCostTaxAction {
     /// "... cost an additional N life to cast."
     Cast,
+    /// CR 903.8: the spell's own commander tax is paid with `cost` once for each
+    /// previous time it was cast from the command zone, rather than {2} each
+    /// time ("Rather than pay {2} for each previous time you've cast this spell
+    /// from the command zone this game, pay 2 life that many times." — Liesa,
+    /// Shroud of Dusk). Read from the spell itself, only when it is cast from
+    /// the command zone.
+    CommanderTax,
 }
 
 /// CR 702.122a / CR 702.171a / CR 702.184c: How a creature's contributed power
@@ -1047,13 +1087,28 @@ pub enum CombatAloneAction {
     Block,
 }
 
-/// The polarity of a `CombatAlone` static.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// The polarity of a `CombatAlone` static. Not `Hash`: `TargetFilter` is not
+/// (`StaticMode`'s manual `Hash` keys `CombatAlone` by discriminant only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CombatAloneRequirement {
     /// "can't X alone" — the creature must NOT be the sole attacker/blocker.
     NeedsCompanion,
     /// "can only X alone" — the creature must BE the sole attacker; companions are prohibited.
     MustBeSole,
+    /// CR 508.1c + CR 509.1b: "can't attack unless <companions> also attack" /
+    /// "can't block unless <companions> also block" — the creature may attack
+    /// (block) only if at least `min_others` OTHER attacking (blocking)
+    /// creatures match `filter`. The filter is read with the restricted
+    /// creature as its source ("a creature with greater power", Okk), so
+    /// "at least two other creatures" (Orcish Conscripts) is
+    /// `{ min_others: 2, filter: creature }` and "a black or green creature"
+    /// (Scarred Puma) is `{ min_others: 1, filter: black-or-green creature }`.
+    /// The bare `NeedsCompanion` is the `{ 1, any creature }` case, kept as its
+    /// own arm because it carries no filter to evaluate.
+    NeedsCompanions {
+        min_others: u32,
+        filter: crate::types::ability::TargetFilter,
+    },
 }
 
 /// CR 508.5 + CR 802.1: Which defending player a `MaxAttackersEachCombat` cap
@@ -1189,8 +1244,71 @@ impl<'de> Deserialize<'de> for RequiredDefender {
     }
 }
 
+/// CR 509.1c: the bare "must be blocked if able" requirement is obeyed by one
+/// blocker.
+fn default_min_blockers() -> u32 {
+    1
+}
+
+fn is_single_blocker(n: &u32) -> bool {
+    *n == 1
+}
+
+/// CR 701.38d: whether a player granted an additional vote must cast it or may
+/// decline it. "While voting, you may vote an additional time" (Tivit, Seller of
+/// Secrets; Ballot Broker; The Valeyard) is `May`; "While voting, you get an
+/// additional vote" (Brago's Representative) is `Must`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ExtraVoteObligation {
+    /// The player chooses, as they vote, whether to cast the additional vote.
+    #[default]
+    May,
+    /// The additional vote is always cast.
+    Must,
+}
+
 /// All static ability modes from Forge's static ability registry.
 /// Matched case-sensitively against Forge mode strings.
+/// CR 508.1 / CR 509.1: the two combat declarations a player makes as a
+/// turn-based action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CombatDeclaration {
+    /// CR 508.1a: which creatures attack, and what each attacks.
+    Attackers,
+    /// CR 509.1a: which creatures block, and what each blocks.
+    Blockers,
+}
+
+/// CR 704.5: a state-based action a static ability can exempt the affected
+/// permanents from ("Planeswalkers you control aren't put into their owners'
+/// graveyards for having 0 loyalty", Sanctum Lurker). Card text that
+/// contradicts a rule takes precedence over it (CR 101.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StateBasedAction {
+    /// CR 704.5i: a planeswalker with 0 loyalty is put into its owner's
+    /// graveyard.
+    ZeroLoyalty,
+}
+
+/// CR 701.20a: whether a reveal a static ability describes always happens
+/// ("Reveal the first card you draw each turn") or is the controller's choice
+/// each time ("You may reveal the first card you draw each turn as you draw
+/// it").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RevealObligation {
+    /// The card is revealed.
+    #[default]
+    Always,
+    /// The controller chooses whether to reveal the card.
+    May,
+}
+
+impl RevealObligation {
+    pub fn is_always(&self) -> bool {
+        matches!(self, Self::Always)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StaticMode {
     Continuous,
@@ -1396,7 +1514,14 @@ pub enum StaticMode {
     /// time the player would otherwise have voted). It does *not* feed into
     /// layer 7 — there is no continuous P/T or keyword grant; the static is a
     /// pure "session-start +1 votes" signal.
-    GrantsExtraVote,
+    ///
+    /// `obligation` says whether the additional vote may be declined ("you may
+    /// vote an additional time") or must be cast ("you get an additional vote" —
+    /// Brago's Representative).
+    GrantsExtraVote {
+        #[serde(default)]
+        obligation: ExtraVoteObligation,
+    },
     /// CR 701.55c: A replacement effect causes an opponent who would face a
     /// villainous choice to face that choice some number of additional times
     /// (The Valeyard — "If an opponent would face a villainous choice, they face
@@ -1480,6 +1605,13 @@ pub enum StaticMode {
             skip_serializing_if = "CostReductionReach::is_spills_to_generic"
         )]
         reach: CostReductionReach,
+        /// CR 601.2f + CR 118.7a: the most generic mana this modifier may remove
+        /// — "This effect can't reduce the amount of mana this spell costs by
+        /// more than {5}" (Valiant Changeling). Bounds the reduction's total
+        /// (`amount` × `dynamic_count`), not the spell's final cost. Only
+        /// meaningful for `Reduce`; `None` is uncapped.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_reduction: Option<u32>,
     },
     /// CR 601.2f + CR 118.8: Imposes an additional non-mana cost on spells or
     /// spells matching `spell_filter`. Distinct from [`StaticMode::ModifyCost`],
@@ -1490,6 +1622,25 @@ pub enum StaticMode {
         cost: super::ability::AbilityCost,
         spell_filter: Option<TargetFilter>,
         action: AdditionalCostTaxAction,
+    },
+    /// CR 601.2b + CR 601.2f: Grants each spell matching the definition's
+    /// `affected` filter an additional cost its caster may choose to pay while
+    /// casting it — Chorus of the Conclave: "As an additional cost to cast
+    /// creature spells, you may pay any amount of mana." Distinct from
+    /// [`StaticMode::ImposeAdditionalCost`], a mandatory tax folded into the
+    /// total cost: this grant is an elective instance in the cast's CR 601.2b
+    /// announcement queue, naming this permanent as its grant source. The
+    /// spell filter lives in `affected`, as for [`StaticMode::CastWithKeyword`].
+    GrantSpellAdditionalCost {
+        /// Boxed: `StaticMode` rides inline in game state moved by value, and
+        /// an `AdditionalCost` would widen every static mode.
+        cost: Box<super::ability::AdditionalCost>,
+        /// CR 614.1c + CR 122.6: the linked "If you do, that creature enters
+        /// with that many additional [counter] counters on it" — one counter of
+        /// this type per payment. Fixed by the payment and carried on the spell,
+        /// so it holds even if this permanent leaves before the spell resolves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry_counter_per_payment: Option<super::counter::CounterType>,
     },
     /// CR 601.2f + CR 118.7: Modifies the generic mana cost of activated abilities
     /// matching a keyword type, in the direction given by `mode`.
@@ -1628,9 +1779,14 @@ pub enum StaticMode {
     /// permanents to cast spells or activate abilities." This does not stop
     /// life loss or effect-driven sacrifices; it is enforced only at cost
     /// payability/payment boundaries.
+    ///
+    /// CR 605.1a: `exemption` encodes "… or to activate abilities that aren't
+    /// mana abilities" (Karn's Sylex): a mana ability's cost stays payable.
     CantPayCost {
         who: ProhibitionScope,
         cost: CostPaymentProhibition,
+        #[serde(default)]
+        exemption: ActivationExemption,
     },
     /// CR 701.21a + CR 101.2: The scoped player(s) can't sacrifice permanents
     /// matching `filter`, whether as a cost or during an effect's resolution.
@@ -1644,6 +1800,10 @@ pub enum StaticMode {
     },
     CantGainLife,
     CantLoseLife,
+    /// CR 725.1 + CR 101.2: the affected player can't become the monarch
+    /// (Jared Carthalion, True Heir: "You can't become the monarch this
+    /// turn."). An instruction to become the monarch does nothing for them.
+    CantBecomeMonarch,
     /// CR 702.16: The scoped player(s) have protection from a quality —
     /// e.g. Serra's Emissary's "You ... have protection from the chosen card
     /// type." Player scope rides on `StaticDefinition::affected` (identical to
@@ -1729,6 +1889,34 @@ pub enum StaticMode {
     /// `who` identifies whose hand is public: controller, opponents, or all players.
     RevealHand {
         who: ProhibitionScope,
+    },
+    /// CR 701.20a + CR 121.1: "Reveal the first card you draw each turn" — the
+    /// controller reveals the first card they draw each turn as they draw it.
+    /// "You may reveal … as you draw it" leaves each reveal to the controller
+    /// (`RevealObligation::May`). A "your turns only" wording rides on the
+    /// static's `condition`.
+    RevealFirstDraw {
+        #[serde(default, skip_serializing_if = "RevealObligation::is_always")]
+        obligation: RevealObligation,
+    },
+    /// CR 701.25b: "You may look at an additional N cards each time you
+    /// surveil" — each surveil its controller performs looks at `count` more
+    /// cards, all of which may go to the graveyard or back on top (copies add
+    /// up).
+    SurveilLookAdditional {
+        count: u32,
+    },
+    /// CR 606.4 + CR 606.5: "Planeswalkers' loyalty abilities you activate cost
+    /// an additional [+1] to activate" (Carth the Lion) — every loyalty ability
+    /// of an affected permanent costs `delta` more loyalty to activate. CR 606.5
+    /// combines the printed and the additional loyalty costs into one cost to
+    /// add or remove counters: under `delta: 1` a [+1] adds two counters, a
+    /// [−4] removes three and a [−1] neither adds nor removes any. The affected
+    /// permanents are the definition's `affected` filter; a loyalty ability is
+    /// activated only by its permanent's controller (CR 606.3), so "you
+    /// activate" is that filter's controller scope.
+    ModifyLoyaltyCost {
+        delta: i32,
     },
     /// CR 604.2 + CR 305.1: Static ability granting permission to play/cast
     /// matching cards from the graveyards its `pool` names. A self-referential
@@ -1875,6 +2063,20 @@ pub enum StaticMode {
             skip_serializing_if = "crate::types::ability::PendingEntersModifications::is_empty"
         )]
         enters_modifications: crate::types::ability::PendingEntersModifications,
+        /// CR 614.1c + CR 122.6: "If you cast a creature spell this way, that
+        /// creature enters with an additional +1/+1 counter on it" (Mikey & Don,
+        /// Party Planners). Latched at announcement beside `enters_modifications`
+        /// and registered at finalization when the elected spell matches the gate.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enters_with_counter: Option<crate::types::ability::PendingEntersCounter>,
+        /// CR 607.2h + CR 603.2: "When you do, <effect>" printed in the same
+        /// paragraph as the permission (The Fourth Doctor). The triggered
+        /// ability is linked to this permission, so it triggers only when a
+        /// land is played or a spell is cast through it. Latched at
+        /// announcement beside the other riders and queued where the play
+        /// spends the permission.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
     },
     /// CR 702.170a + CR 702.170f: GRANT half of plot-from-library — "The top
     /// card of your library has plot." The top card of the controller's library
@@ -1929,6 +2131,15 @@ pub enum StaticMode {
         /// or applies to built-in cast zones that already authorize the spell.
         #[serde(default)]
         origin: CastFreeOrigin,
+        /// CR 109.5 + CR 601.2b: Which players may use the permission — the
+        /// source's controller ("you may cast", Omniscience) or every player
+        /// ("any player may cast", Aluren). Each player casts from their own
+        /// hand (`CastFreeOrigin`).
+        #[serde(
+            default = "default_cast_free_grantee",
+            skip_serializing_if = "is_controller_cast_free_grantee"
+        )]
+        grantee: ProhibitionScope,
     },
     /// CR 601.2a + CR 113.6b + CR 118.9: Static ability granting permission to
     /// cast cards exiled with this source — restricted to cards exiled *this
@@ -2081,6 +2292,32 @@ pub enum StaticMode {
     /// CR 101.2 + CR 707.10: This spell can't be copied by spells or abilities.
     /// Enforced in `copy_spell::resolve` when selecting the spell to copy.
     CantBeCopied,
+    /// CR 113.6e + CR 601.2c: "You can't choose <filter> as this spell's
+    /// target as you cast it" (Enthralling Hold, Dream Leash). A restriction
+    /// on how this object is cast: an object or player matching `filter` is
+    /// not a legal choice for the spell's target when it is announced. It
+    /// narrows nothing afterwards — the CR 608.2b legality check on
+    /// resolution reads only the spell's own target requirement, so a target
+    /// that changes after the cast stays legal.
+    CantChooseAsCastTarget {
+        filter: TargetFilter,
+    },
+    /// CR 615.12: Damage the affected object deals can't be prevented: any
+    /// applicable prevention effect still applies but prevents none of it.
+    /// A spell's own "the damage can't be prevented" (Banefire, Demonfire) is a
+    /// static ability that functions while the spell is on the stack, so its
+    /// gating condition is read as the damage is dealt.
+    DamageCantBePrevented,
+    /// CR 120.3 + CR 702.80a + CR 702.90b + CR 702.90c: damage dealt to a
+    /// recipient matching `affected` is dealt as though its source had
+    /// `keyword` (Everlasting Torment: "All damage is dealt as though its
+    /// source had wither."; Phyrexian Unlife: "... all damage is dealt to you
+    /// as though its source had infect."). A rule modification read as the
+    /// damage is dealt; it grants the source nothing (CR 604.1). The damage
+    /// pipeline consults it for the damage-result keywords wither and infect.
+    DamageDealtAsThoughSourceHad {
+        keyword: KeywordKind,
+    },
     /// CR 604.3: Cards in specified zones can't enter the battlefield.
     CantEnterBattlefieldFrom,
     /// CR 601.3 + CR 101.2 + CR 109.5: The scoped player(s) can't cast spells from
@@ -2102,8 +2339,15 @@ pub enum StaticMode {
     /// `who` rides the player axis (CR 109.5); the prohibited zones ride the
     /// `affected` filter. Enforcement is in
     /// `casting.rs::is_blocked_from_casting_from_zone`.
+    ///
+    /// `play_mode` is the action axis: `Cast` (the default) denies casting only;
+    /// `Play` (CR 305.1 + CR 116.2a) also denies playing a land from those zones
+    /// (Tomik, Distinguished Advokist: "Your opponents can't play land cards from
+    /// graveyards"), enforced at the play-land gate as well.
     CantCastFrom {
         who: ProhibitionScope,
+        #[serde(default, skip_serializing_if = "CardPlayMode::is_cast")]
+        play_mode: CardPlayMode,
     },
     /// CR 101.2: Continuous casting prohibition — prevents players from casting
     /// spells under specified conditions (turn/phase-scoped).
@@ -2310,8 +2554,18 @@ pub enum StaticMode {
     /// `coverage::is_data_carrying_static`); enforced by direct pattern-match in
     /// combat.rs declare-blockers validation. Positive mirror of
     /// `CantBeBlockedBy { filter }`.
+    ///
+    /// `min_blockers` is how many such blockers obey the requirement: 1 for
+    /// "must be blocked if able", 2 for "must be blocked by two or more
+    /// creatures if able" (Gorm the Great). A declaration with fewer obeys
+    /// nothing of this requirement (CR 509.1c counts whole requirements).
     MustBeBlocked {
         by: Option<TargetFilter>,
+        #[serde(
+            default = "default_min_blockers",
+            skip_serializing_if = "is_single_blocker"
+        )]
+        min_blockers: u32,
     },
     /// CR 509.1c: "All creatures able to block this creature do so" (Lure,
     /// Prized Unicorn, Breaker of Armies, …). Unlike [`MustBeBlocked`], this
@@ -2345,6 +2599,27 @@ pub enum StaticMode {
     /// ability's controller. Nullary and registry-registered (mirrors [`Goaded`]);
     /// runtime enforcement lives in `combat.rs`.
     MustAttackAwayFromSource,
+    /// CR 508.1d: Conditional attack requirement — each affected creature
+    /// attacks if able in any attack declaration in which a creature its
+    /// controller controls attacks (War's Toll: "If a creature an opponent
+    /// controls attacks, all creatures that opponent controls attack if
+    /// able."). The empty declaration obeys it; any non-empty declaration
+    /// obeys it only by including the creature. Nullary; enforced by the
+    /// CR 508.1d declaration solver in `combat.rs`.
+    MustAttackIfControllerAttacks,
+    /// CR 508.1d: Player-level attack requirement — each affected PLAYER
+    /// attacks with at least one creature each combat if able ("Each opponent
+    /// must attack with at least one creature each combat if able." — Seeker
+    /// of Slaanesh). `defended` narrows the defenders that obey it, read
+    /// relative to the carrier's controller ("…must attack you or a
+    /// planeswalker you control…" — Trove of Temptation → `PlayerOrPlaneswalker`);
+    /// `None` accepts any defender. `affected` is the player population (the
+    /// `CantGainLife` shape). One requirement per carrier, obeyed by the whole
+    /// declaration (any one qualifying attacker), so it couples the CR 508.1d
+    /// declaration solver in `combat.rs`.
+    MustAttackWithAtLeastOneCreature {
+        defended: Option<crate::types::triggers::AttackTargetFilter>,
+    },
     /// CR 506.5 + CR 508.1c + CR 509.1b: Parameterized "alone" combat
     /// restriction.  `action` selects whether it applies to attacking or
     /// blocking; `requirement` selects the polarity:
@@ -2369,6 +2644,13 @@ pub enum StaticMode {
     /// duration, so it self-expires (CR 611.2b) exactly when the source untaps or
     /// leaves the battlefield (CR 110.5d).
     CantPhaseIn,
+    /// CR 702.26a + CR 101.2: A continuous restriction that prevents the named
+    /// permanent from phasing out — the mirror of [`StaticMode::CantPhaseIn`]
+    /// (Spatial Binding: "Until your next upkeep, target permanent can't phase
+    /// out"; Ertai's Familiar). Consulted by `phase_out_object`, the single
+    /// phase-out authority, so it overrides both the untap-step phasing
+    /// turn-based action (CR 702.26a) and an explicit "phase out" effect.
+    CantPhaseOut,
     /// CR 702.122a / CR 702.171a / CR 702.184c: This creature contributes to a
     /// crew/saddle/station cost as though its power were modified (Reckoner
     /// Bankbuster: "as though its power were 2 greater") or using its toughness
@@ -2382,6 +2664,19 @@ pub enum StaticMode {
     /// of the library belonging to the player named by `library`.
     MayLookAtTopOfLibrary {
         library: ControllerRef,
+    },
+    /// CR 604.1 + CR 607.2e + CR 400.7: "Note the [property] of each [card] as
+    /// it's put into [zone]" (Bell Borca, Spectral Sergeant). While the source
+    /// is on the battlefield with this ability functioning, each object matched
+    /// by `StaticDefinition::affected` that is put into `zone` has its
+    /// `property` — read as the object exists in `zone` — noted for the source.
+    /// The source's linked ability ("the greatest number noted for it this
+    /// turn") reads those notes through `QuantityRef::NotedForSourceThisTurn`.
+    /// The notes belong to that battlefield object: a new object (CR 400.7)
+    /// has none.
+    NoteAsPutInto {
+        zone: Zone,
+        property: ObjectProperty,
     },
     /// CR 708.5: Static permission to look at face-down permanents the
     /// controller would otherwise not be allowed to see. The default rule lets
@@ -2427,6 +2722,14 @@ pub enum StaticMode {
     MaximumHandSize {
         modification: HandSizeModification,
     },
+    /// CR 700.5 + CR 700.5a: the affected player's devotion to each color and
+    /// each combination of colors is increased by `amount` (Altar of the
+    /// Pantheon: "Your devotion to each color and each combination of colors
+    /// is increased by one."). `count_devotion` adds it to every nonempty
+    /// color set it totals.
+    IncreaseDevotion {
+        amount: u32,
+    },
     MayPlayAdditionalLand,
 
     /// CR 702: Creatures can't have or gain a specific keyword (Archetype cycle).
@@ -2439,6 +2742,15 @@ pub enum StaticMode {
     CantWinTheGame,
     /// CR 104.3b: This player can't lose the game (Platinum Angel effect).
     CantLoseTheGame,
+    /// CR 101.1 + CR 508.1a / CR 509.1a: the affected player makes the named
+    /// combat declaration in place of the player the rules name — "you choose
+    /// which creatures block this combat and how those creatures block"
+    /// (Odric, Master Tactician; Brutal Hordechief; Master Warcraft). The
+    /// declaration stays the attacking or defending player's: their creatures,
+    /// their requirements and restrictions; only the choices move.
+    ChoosesCombatDeclaration {
+        declaration: CombatDeclaration,
+    },
     /// CR 704.5j: The "legend rule" doesn't apply to the affected permanents, so
     /// they are excluded from the same-name legendary grouping in the legend-rule
     /// SBA. Scope rides on `StaticDefinition::affected`: `None` = global (Mirror
@@ -2448,6 +2760,14 @@ pub enum StaticMode {
     /// Try-My-Deck Elemental, ...). Enforced per-permanent in `sba.rs` via
     /// `check_static_ability` with the candidate as the target object.
     LegendRuleDoesntApply,
+    /// CR 101.1 + CR 704.5: the state-based action `action` doesn't apply to the
+    /// affected permanents (Sanctum Lurker: "Planeswalkers you control aren't put
+    /// into their owners' graveyards for having 0 loyalty", CR 704.5i). Scope
+    /// rides on `StaticDefinition::affected`; enforced per permanent in `sba.rs`
+    /// with the candidate as the target object.
+    StateBasedActionDoesntApply {
+        action: StateBasedAction,
+    },
     /// Speed may increase beyond 4, and 4+ still counts as max speed for that player.
     SpeedCanIncreaseBeyondFour,
     /// CR 118.8 + CR 118.8b: Defiler cycle — "As an additional cost to cast [color]
@@ -2604,6 +2924,21 @@ pub enum StaticMode {
     /// modification `IgnoreLandwalkForBlocking` uses). Enforced inside the shadow
     /// block-legality seam in `combat.rs`, not as a layer-6 keyword grant.
     CanBlockShadow,
+    /// CR 509.1a + CR 609.4: the affected creatures may block although tapped —
+    /// "Tapped creatures you control can block as though they were untapped."
+    /// (Masako the Humorless). Only the CR 509.1a "must be untapped" blocker
+    /// requirement is lifted for them; every other block restriction still
+    /// applies. Enforced in the blocker-legality seams in `combat.rs`.
+    CanBlockWhileTapped,
+    /// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: the affected creature may
+    /// block a flying attacker matching `attackers` as though it had reach
+    /// ("This creature can block Dragons as though it had reach." — Dragon
+    /// Hunter); `None` = any flying attacker. Only the CR 702.9b block
+    /// restriction is lifted — it grants no reach (no layer-6 keyword).
+    /// Enforced in the flying block-legality seam in `combat.rs`.
+    CanBlockAsThoughReach {
+        attackers: Option<TargetFilter>,
+    },
     /// CR 510.1a: This creature assigns no combat damage.
     /// Used for creatures like Ornithopter of Paradise and various Walls that can
     /// attack/block but deal 0 combat damage.
@@ -2701,7 +3036,7 @@ pub enum StaticMode {
     Other(String),
 }
 
-/// CR 115.4: which spells and abilities a [`StaticMode::CantBeTargetedBy`]
+/// CR 601.2c: which spells and abilities a [`StaticMode::CantBeTargetedBy`]
 /// restriction stops from targeting the affected object.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TargetingRestriction {
@@ -2710,14 +3045,16 @@ pub struct TargetingRestriction {
     /// Activated and triggered abilities are restricted (their source's
     /// characteristics are what is checked — "abilities from red sources").
     pub abilities: bool,
-    /// The color quality the restricted source must have.
+    /// The quality the restricted spell or ability must have: a color quality
+    /// of its source, or the shape of its targeting requirement.
     pub quality: TargetingSourceQuality,
     /// "your opponents control" — only sources controlled by an opponent of the
     /// affected object's controller are restricted.
     pub opponents_only: bool,
 }
 
-/// CR 105.2: the color quality of a [`TargetingRestriction`].
+/// CR 105.2 + CR 115.1: the quality of a [`TargetingRestriction`] — the color
+/// of the targeting source, or what its targeting requirement can name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum TargetingSourceQuality {
@@ -2727,6 +3064,34 @@ pub enum TargetingSourceQuality {
     NoneOf { colors: Vec<ManaColor> },
     /// CR 105.2c: the source is exactly one color ("monocolored").
     Monocolored,
+    /// CR 115.1a + CR 115.1c: the spell or ability can target only objects of
+    /// this subtype — the "something" of its "target [something]" phrase names
+    /// that subtype and nothing else (Wall of Shadows: "spells that can target
+    /// only Walls or of abilities that can target only Walls"). A spell that
+    /// could also target other objects ("target creature") is not restricted.
+    CanTargetOnlySubtype { subtype: String },
+    /// CR 205.2a + CR 205.3: the source carries this card type or subtype —
+    /// "Aura spells" (Tetsuo Umezawa, Bartel Runeaxe), "abilities from artifact
+    /// sources" (Species 8472, Artifact Ward).
+    HasType { word: TargetingSourceTypeWord },
+    /// CR 601.2c: no quality — every spell, or every ability, of the restricted
+    /// kinds ("can't be the target of abilities your opponents control" —
+    /// Shanna, Sisay's Legacy; "can't be the target of spells" — Spectral
+    /// Shield). The kind axis (`spells` / `abilities`) carries the restriction.
+    Any,
+}
+
+/// CR 205.2a + CR 205.3: one type-line word of a targeting source — a card type
+/// ("artifact sources") or a subtype ("Aura spells").
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum TargetingSourceTypeWord {
+    CardType {
+        card_type: super::card_type::CoreType,
+    },
+    Subtype {
+        subtype: String,
+    },
 }
 
 /// Fieldless discriminant mirror of [`StaticMode`], used for O(1) discriminant-only
@@ -2766,6 +3131,7 @@ pub enum StaticModeKind {
     AlternativeKeywordCost,
     ModifyCost,
     ImposeAdditionalCost,
+    GrantSpellAdditionalCost,
     ReduceAbilityCost,
     ReduceActionCost,
     ModifyActivationLimit,
@@ -2774,6 +3140,10 @@ pub enum StaticModeKind {
     CantSacrifice,
     CantGainLife,
     CantLoseLife,
+    /// CR 725.1 + CR 101.2: the affected player can't become the monarch
+    /// (Jared Carthalion, True Heir: "You can't become the monarch this
+    /// turn."). An instruction to become the monarch does nothing for them.
+    CantBecomeMonarch,
     PlayerProtection,
     MustAttack,
     MustAttackDefender,
@@ -2786,6 +3156,9 @@ pub enum StaticModeKind {
     ExtraBlockers,
     RevealTopOfLibrary,
     RevealHand,
+    RevealFirstDraw,
+    SurveilLookAdditional,
+    ModifyLoyaltyCost,
     GraveyardCastPermission,
     TopOfLibraryCastPermission,
     TopOfLibraryHasPlot,
@@ -2796,6 +3169,9 @@ pub enum StaticModeKind {
     CountersPersistAcrossZones,
     CantBeCountered,
     CantBeCopied,
+    CantChooseAsCastTarget,
+    DamageCantBePrevented,
+    DamageDealtAsThoughSourceHad,
     CantEnterBattlefieldFrom,
     CantCastFrom,
     CantCastDuring,
@@ -2830,11 +3206,15 @@ pub enum StaticModeKind {
     MustBeBlockedByAll,
     Goaded,
     MustAttackAwayFromSource,
+    MustAttackIfControllerAttacks,
+    MustAttackWithAtLeastOneCreature,
     CombatAlone,
     CantCrew,
     CantPhaseIn,
+    CantPhaseOut,
     CrewContribution,
     MayLookAtTopOfLibrary,
+    NoteAsPutInto,
     MayLookAtFaceDown,
     CantBeTurnedFaceUp,
     MayChooseNotToUntap,
@@ -2843,11 +3223,14 @@ pub enum StaticModeKind {
     BlockRestriction,
     NoMaximumHandSize,
     MaximumHandSize,
+    IncreaseDevotion,
     MayPlayAdditionalLand,
     CantHaveKeyword,
     CantWinTheGame,
     CantLoseTheGame,
+    ChoosesCombatDeclaration,
     LegendRuleDoesntApply,
+    StateBasedActionDoesntApply,
     SpeedCanIncreaseBeyondFour,
     DefilerCostReduction,
     SkipStep,
@@ -2861,6 +3244,8 @@ pub enum StaticModeKind {
     IgnoreLandwalkForBlocking,
     CanActivateAbilitiesAsThoughHaste,
     CanBlockShadow,
+    CanBlockWhileTapped,
+    CanBlockAsThoughReach,
     AssignNoCombatDamage,
     UntapsDuringEachOtherPlayersUntapStep,
     DrawsDuringEachOtherPlayersDrawStep,
@@ -2895,6 +3280,26 @@ pub enum DefendingPlayerAnchorPolarity {
 }
 
 impl StaticMode {
+    /// CR 613.11 + CR 508.1c + CR 508.1d + CR 509.1b + CR 509.1c: a combat
+    /// restriction or requirement on the object it is granted to — "can't
+    /// attack", "can't block", "can't be blocked", "attacks [that player] this
+    /// turn if able", "blocks [that creature] this turn if able". Granted by a
+    /// continuous effect, such a mode affects a game rule rather than the
+    /// object, so it is applied after every characteristic-changing effect.
+    pub fn is_combat_rule_effect(&self) -> bool {
+        matches!(
+            self,
+            StaticMode::CantAttack
+                | StaticMode::CantBlock
+                | StaticMode::CantAttackOrBlock
+                | StaticMode::CantBeBlocked
+                | StaticMode::MustAttack
+                | StaticMode::MustAttackDefender { .. }
+                | StaticMode::MustBlock
+                | StaticMode::MustBlockAttacker { .. }
+        )
+    }
+
     /// Maps this [`StaticMode`] to its fieldless [`StaticModeKind`] discriminant.
     ///
     /// Wildcard-free exhaustive match — see the no-wildcard contract on [`StaticModeKind`].
@@ -2930,13 +3335,14 @@ impl StaticMode {
             }
             StaticMode::CantCauseForcedAction { .. } => StaticModeKind::CantCauseForcedAction,
             StaticMode::CastWithFlash => StaticModeKind::CastWithFlash,
-            StaticMode::GrantsExtraVote => StaticModeKind::GrantsExtraVote,
+            StaticMode::GrantsExtraVote { .. } => StaticModeKind::GrantsExtraVote,
             StaticMode::GrantsExtraVillainousChoice => StaticModeKind::GrantsExtraVillainousChoice,
             StaticMode::CastWithKeyword { .. } => StaticModeKind::CastWithKeyword,
             StaticMode::CastWithAlternativeCost { .. } => StaticModeKind::CastWithAlternativeCost,
             StaticMode::AlternativeKeywordCost { .. } => StaticModeKind::AlternativeKeywordCost,
             StaticMode::ModifyCost { .. } => StaticModeKind::ModifyCost,
             StaticMode::ImposeAdditionalCost { .. } => StaticModeKind::ImposeAdditionalCost,
+            StaticMode::GrantSpellAdditionalCost { .. } => StaticModeKind::GrantSpellAdditionalCost,
             StaticMode::ReduceAbilityCost { .. } => StaticModeKind::ReduceAbilityCost,
             StaticMode::ReduceActionCost { .. } => StaticModeKind::ReduceActionCost,
             StaticMode::ModifyActivationLimit { .. } => StaticModeKind::ModifyActivationLimit,
@@ -2945,6 +3351,7 @@ impl StaticMode {
             StaticMode::CantSacrifice { .. } => StaticModeKind::CantSacrifice,
             StaticMode::CantGainLife => StaticModeKind::CantGainLife,
             StaticMode::CantLoseLife => StaticModeKind::CantLoseLife,
+            StaticMode::CantBecomeMonarch => StaticModeKind::CantBecomeMonarch,
             StaticMode::PlayerProtection(..) => StaticModeKind::PlayerProtection,
             StaticMode::MustAttack => StaticModeKind::MustAttack,
             StaticMode::MustAttackDefender { .. } => StaticModeKind::MustAttackDefender,
@@ -2957,6 +3364,9 @@ impl StaticMode {
             StaticMode::ExtraBlockers { .. } => StaticModeKind::ExtraBlockers,
             StaticMode::RevealTopOfLibrary { .. } => StaticModeKind::RevealTopOfLibrary,
             StaticMode::RevealHand { .. } => StaticModeKind::RevealHand,
+            StaticMode::RevealFirstDraw { .. } => StaticModeKind::RevealFirstDraw,
+            StaticMode::SurveilLookAdditional { .. } => StaticModeKind::SurveilLookAdditional,
+            StaticMode::ModifyLoyaltyCost { .. } => StaticModeKind::ModifyLoyaltyCost,
             StaticMode::GraveyardCastPermission { .. } => StaticModeKind::GraveyardCastPermission,
             StaticMode::TopOfLibraryCastPermission { .. } => {
                 StaticModeKind::TopOfLibraryCastPermission
@@ -2973,6 +3383,11 @@ impl StaticMode {
             }
             StaticMode::CantBeCountered => StaticModeKind::CantBeCountered,
             StaticMode::CantBeCopied => StaticModeKind::CantBeCopied,
+            StaticMode::CantChooseAsCastTarget { .. } => StaticModeKind::CantChooseAsCastTarget,
+            StaticMode::DamageCantBePrevented => StaticModeKind::DamageCantBePrevented,
+            StaticMode::DamageDealtAsThoughSourceHad { .. } => {
+                StaticModeKind::DamageDealtAsThoughSourceHad
+            }
             StaticMode::CantEnterBattlefieldFrom => StaticModeKind::CantEnterBattlefieldFrom,
             StaticMode::CantCastFrom { .. } => StaticModeKind::CantCastFrom,
             StaticMode::CantCastDuring { .. } => StaticModeKind::CantCastDuring,
@@ -3007,11 +3422,19 @@ impl StaticMode {
             StaticMode::MustBeBlockedByAll { .. } => StaticModeKind::MustBeBlockedByAll,
             StaticMode::Goaded => StaticModeKind::Goaded,
             StaticMode::MustAttackAwayFromSource => StaticModeKind::MustAttackAwayFromSource,
+            StaticMode::MustAttackIfControllerAttacks => {
+                StaticModeKind::MustAttackIfControllerAttacks
+            }
+            StaticMode::MustAttackWithAtLeastOneCreature { .. } => {
+                StaticModeKind::MustAttackWithAtLeastOneCreature
+            }
             StaticMode::CombatAlone { .. } => StaticModeKind::CombatAlone,
             StaticMode::CantCrew => StaticModeKind::CantCrew,
             StaticMode::CantPhaseIn => StaticModeKind::CantPhaseIn,
+            StaticMode::CantPhaseOut => StaticModeKind::CantPhaseOut,
             StaticMode::CrewContribution { .. } => StaticModeKind::CrewContribution,
             StaticMode::MayLookAtTopOfLibrary { .. } => StaticModeKind::MayLookAtTopOfLibrary,
+            StaticMode::NoteAsPutInto { .. } => StaticModeKind::NoteAsPutInto,
             StaticMode::MayLookAtFaceDown => StaticModeKind::MayLookAtFaceDown,
             StaticMode::CantBeTurnedFaceUp => StaticModeKind::CantBeTurnedFaceUp,
             StaticMode::MayChooseNotToUntap => StaticModeKind::MayChooseNotToUntap,
@@ -3020,11 +3443,16 @@ impl StaticMode {
             StaticMode::BlockRestriction { .. } => StaticModeKind::BlockRestriction,
             StaticMode::NoMaximumHandSize => StaticModeKind::NoMaximumHandSize,
             StaticMode::MaximumHandSize { .. } => StaticModeKind::MaximumHandSize,
+            StaticMode::IncreaseDevotion { .. } => StaticModeKind::IncreaseDevotion,
             StaticMode::MayPlayAdditionalLand => StaticModeKind::MayPlayAdditionalLand,
             StaticMode::CantHaveKeyword { .. } => StaticModeKind::CantHaveKeyword,
             StaticMode::CantWinTheGame => StaticModeKind::CantWinTheGame,
             StaticMode::CantLoseTheGame => StaticModeKind::CantLoseTheGame,
+            StaticMode::ChoosesCombatDeclaration { .. } => StaticModeKind::ChoosesCombatDeclaration,
             StaticMode::LegendRuleDoesntApply => StaticModeKind::LegendRuleDoesntApply,
+            StaticMode::StateBasedActionDoesntApply { .. } => {
+                StaticModeKind::StateBasedActionDoesntApply
+            }
             StaticMode::SpeedCanIncreaseBeyondFour => StaticModeKind::SpeedCanIncreaseBeyondFour,
             StaticMode::DefilerCostReduction { .. } => StaticModeKind::DefilerCostReduction,
             StaticMode::SkipStep { .. } => StaticModeKind::SkipStep,
@@ -3044,6 +3472,8 @@ impl StaticMode {
                 StaticModeKind::CanActivateAbilitiesAsThoughHaste
             }
             StaticMode::CanBlockShadow => StaticModeKind::CanBlockShadow,
+            StaticMode::CanBlockWhileTapped => StaticModeKind::CanBlockWhileTapped,
+            StaticMode::CanBlockAsThoughReach { .. } => StaticModeKind::CanBlockAsThoughReach,
             StaticMode::AssignNoCombatDamage => StaticModeKind::AssignNoCombatDamage,
             StaticMode::UntapsDuringEachOtherPlayersUntapStep => {
                 StaticModeKind::UntapsDuringEachOtherPlayersUntapStep
@@ -3109,13 +3539,14 @@ impl StaticMode {
             | StaticMode::CantCauseSacrificeOrExile { .. }
             | StaticMode::CantCauseForcedAction { .. }
             | StaticMode::CastWithFlash
-            | StaticMode::GrantsExtraVote
+            | StaticMode::GrantsExtraVote { .. }
             | StaticMode::GrantsExtraVillainousChoice
             | StaticMode::CastWithKeyword { .. }
             | StaticMode::CastWithAlternativeCost { .. }
             | StaticMode::AlternativeKeywordCost { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::ModifyActivationLimit { .. }
@@ -3124,6 +3555,7 @@ impl StaticMode {
             | StaticMode::CantSacrifice { .. }
             | StaticMode::CantGainLife
             | StaticMode::CantLoseLife
+            | StaticMode::CantBecomeMonarch
             | StaticMode::PlayerProtection(_)
             | StaticMode::MustAttack
             | StaticMode::MustAttackDefender { .. }
@@ -3136,6 +3568,9 @@ impl StaticMode {
             | StaticMode::ExtraBlockers { .. }
             | StaticMode::RevealTopOfLibrary { .. }
             | StaticMode::RevealHand { .. }
+            | StaticMode::RevealFirstDraw { .. }
+            | StaticMode::SurveilLookAdditional { .. }
+            | StaticMode::ModifyLoyaltyCost { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
@@ -3145,6 +3580,9 @@ impl StaticMode {
             | StaticMode::CountersPersistAcrossZones { .. }
             | StaticMode::CantBeCountered
             | StaticMode::CantBeCopied
+            | StaticMode::CantChooseAsCastTarget { .. }
+            | StaticMode::DamageCantBePrevented
+            | StaticMode::DamageDealtAsThoughSourceHad { .. }
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
             | StaticMode::CantCastDuring { .. }
@@ -3168,11 +3606,15 @@ impl StaticMode {
             | StaticMode::MustBeBlockedByAll { .. }
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
+            | StaticMode::MustAttackIfControllerAttacks
+            | StaticMode::MustAttackWithAtLeastOneCreature { .. }
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
+            | StaticMode::CantPhaseOut
             | StaticMode::CrewContribution { .. }
             | StaticMode::MayLookAtTopOfLibrary { .. }
+            | StaticMode::NoteAsPutInto { .. }
             | StaticMode::MayLookAtFaceDown
             | StaticMode::CantBeTurnedFaceUp
             | StaticMode::MayChooseNotToUntap
@@ -3181,11 +3623,14 @@ impl StaticMode {
             | StaticMode::BlockRestriction { .. }
             | StaticMode::NoMaximumHandSize
             | StaticMode::MaximumHandSize { .. }
+            | StaticMode::IncreaseDevotion { .. }
             | StaticMode::MayPlayAdditionalLand
             | StaticMode::CantHaveKeyword { .. }
             | StaticMode::CantWinTheGame
             | StaticMode::CantLoseTheGame
+            | StaticMode::ChoosesCombatDeclaration { .. }
             | StaticMode::LegendRuleDoesntApply
+            | StaticMode::StateBasedActionDoesntApply { .. }
             | StaticMode::SpeedCanIncreaseBeyondFour
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::SkipStep { .. }
@@ -3197,6 +3642,8 @@ impl StaticMode {
             | StaticMode::IgnoreLandwalkForBlocking { .. }
             | StaticMode::CanActivateAbilitiesAsThoughHaste
             | StaticMode::CanBlockShadow
+            | StaticMode::CanBlockWhileTapped
+            | StaticMode::CanBlockAsThoughReach { .. }
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -3215,15 +3662,19 @@ impl StaticMode {
 
 /// O(1) presence index over [`StaticModeKind`] discriminants, populated as a byproduct of the
 /// layers pipeline. Answers "does any functioning static of kind K exist?" without an
-/// O(battlefield) scan. Backed by a fixed-size `bool` array indexed by `kind as usize`.
+/// O(battlefield) scan. Backed by a fixed-size bit set indexed by `kind as usize`: it rides
+/// inline in `GameState`, which is moved by value, so one bit per kind (not one byte) keeps a
+/// new kind from widening that frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StaticModePresence([bool; StaticModeKind::COUNT]);
+pub struct StaticModePresence([u64; STATIC_MODE_PRESENCE_WORDS]);
+
+const STATIC_MODE_PRESENCE_WORDS: usize = StaticModeKind::COUNT.div_ceil(u64::BITS as usize);
 
 impl StaticModePresence {
     /// All-false. Only used inside the layers-pipeline refresh fold, which rebuilds the index
     /// wholesale from the same iterator its consumers would scan.
     pub fn empty() -> Self {
-        StaticModePresence([false; StaticModeKind::COUNT])
+        StaticModePresence([0; STATIC_MODE_PRESENCE_WORDS])
     }
 
     /// All-true conservative default. Used before the first layers flush makes the index
@@ -3232,17 +3683,25 @@ impl StaticModePresence {
     /// costs at most one redundant scan; a false negative would be a correctness bug and is
     /// impossible in the all-true state.
     pub fn all_present() -> Self {
-        StaticModePresence([true; StaticModeKind::COUNT])
+        StaticModePresence([u64::MAX; STATIC_MODE_PRESENCE_WORDS])
     }
 
     /// Marks `kind` as present.
     pub fn insert(&mut self, kind: StaticModeKind) {
-        self.0[kind as usize] = true;
+        let (word, bit) = Self::slot(kind);
+        self.0[word] |= bit;
     }
 
     /// Returns whether any functioning static of `kind` is currently indexed as present.
     pub fn contains(&self, kind: StaticModeKind) -> bool {
-        self.0[kind as usize]
+        let (word, bit) = Self::slot(kind);
+        self.0[word] & bit != 0
+    }
+
+    fn slot(kind: StaticModeKind) -> (usize, u64) {
+        let index = kind as usize;
+        let bits = u64::BITS as usize;
+        (index / bits, 1u64 << (index % bits))
     }
 }
 
@@ -3281,6 +3740,10 @@ impl Hash for StaticMode {
                 kind.hash(state);
                 actions.hash(state);
             }
+            StaticMode::NoteAsPutInto { zone, property } => {
+                zone.hash(state);
+                property.hash(state);
+            }
             StaticMode::ExtraBlockers { count } => count.hash(state),
             StaticMode::MustBlockAttacker { attacker } => attacker.hash(state),
             // CR 508.1d: `RequiredDefender::Matching` wraps a non-Hash
@@ -3311,6 +3774,9 @@ impl Hash for StaticMode {
             }
             StaticMode::RevealTopOfLibrary { all_players } => all_players.hash(state),
             StaticMode::RevealHand { who } => who.hash(state),
+            StaticMode::RevealFirstDraw { obligation } => obligation.hash(state),
+            StaticMode::SurveilLookAdditional { count } => count.hash(state),
+            StaticMode::ModifyLoyaltyCost { delta } => delta.hash(state),
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
                 // TargetFilter does not implement Hash; discriminant only.
                 BlockExceptionKind::Quality(_) => {}
@@ -3323,6 +3789,7 @@ impl Hash for StaticMode {
             StaticMode::AttachmentRestriction { .. } => {} // TargetFilter does not implement Hash; discriminant only
             StaticMode::CantBeBlockedByMoreThan { max } => max.hash(state),
             StaticMode::AdditionalLandDrop { count } => count.hash(state),
+            StaticMode::GrantsExtraVote { obligation } => obligation.hash(state),
             StaticMode::StepEndUnspentMana { filter, action } => {
                 filter.hash(state);
                 action.hash(state);
@@ -3368,9 +3835,14 @@ impl Hash for StaticMode {
                 play_mode.hash(state);
                 frequency.hash(state);
             }
-            StaticMode::CastFromHandFree { frequency, origin } => {
+            StaticMode::CastFromHandFree {
+                frequency,
+                origin,
+                grantee,
+            } => {
                 frequency.hash(state);
                 origin.hash(state);
+                grantee.hash(state);
             }
             StaticMode::ExileCastPermission {
                 frequency,
@@ -3406,6 +3878,7 @@ impl Hash for StaticMode {
                 excluded_zones.hash(state);
             }
             StaticMode::SkipStep { step } => step.hash(state),
+            StaticMode::IncreaseDevotion { amount } => amount.hash(state),
             StaticMode::DoubleTriggers { cause } => cause.hash(state),
             // CR 107.4f: Parameterized by ManaColor — hash the color so distinct
             // grants (Black vs Red) don't collide.
@@ -3414,6 +3887,9 @@ impl Hash for StaticMode {
             // distinct grants (Cycling vs Crew) don't collide. The `cost` and
             // `frequency` fields are non-Hash / discriminant-covered.
             StaticMode::AlternativeKeywordCost { keyword, .. } => {
+                keyword.hash(state);
+            }
+            StaticMode::DamageDealtAsThoughSourceHad { keyword } => {
                 keyword.hash(state);
             }
             // CR 701.23f: Parameterized by scope + count — hash both so distinct
@@ -3427,6 +3903,7 @@ impl Hash for StaticMode {
             // These are never used as HashMap keys (handled by is_data_carrying_static).
             StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::CantPayCost { .. }
             | StaticMode::CantSacrifice { .. }
             | StaticMode::DefilerCostReduction { .. }
@@ -3461,6 +3938,8 @@ impl Hash for StaticMode {
             // resolver, never used as a HashMap key.
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SuppressTriggers { .. } => {}
+            StaticMode::ChoosesCombatDeclaration { declaration } => declaration.hash(state),
+            StaticMode::StateBasedActionDoesntApply { action } => action.hash(state),
             // All other variants are unit variants — discriminant suffices.
             _ => {}
         }
@@ -3500,13 +3979,14 @@ impl StaticMode {
             | StaticMode::CantCauseSacrificeOrExile { .. }
             | StaticMode::CantCauseForcedAction { .. }
             | StaticMode::CastWithFlash
-            | StaticMode::GrantsExtraVote
+            | StaticMode::GrantsExtraVote { .. }
             | StaticMode::GrantsExtraVillainousChoice
             | StaticMode::CastWithKeyword { .. }
             | StaticMode::CastWithAlternativeCost { .. }
             | StaticMode::AlternativeKeywordCost { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::ModifyActivationLimit { .. }
@@ -3515,6 +3995,7 @@ impl StaticMode {
             | StaticMode::CantSacrifice { .. }
             | StaticMode::CantGainLife
             | StaticMode::CantLoseLife
+            | StaticMode::CantBecomeMonarch
             | StaticMode::PlayerProtection(_)
             | StaticMode::MustAttack
             | StaticMode::MustAttackDefender { .. }
@@ -3527,6 +4008,9 @@ impl StaticMode {
             | StaticMode::ExtraBlockers { .. }
             | StaticMode::RevealTopOfLibrary { .. }
             | StaticMode::RevealHand { .. }
+            | StaticMode::RevealFirstDraw { .. }
+            | StaticMode::SurveilLookAdditional { .. }
+            | StaticMode::ModifyLoyaltyCost { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
@@ -3536,6 +4020,9 @@ impl StaticMode {
             | StaticMode::CountersPersistAcrossZones { .. }
             | StaticMode::CantBeCountered
             | StaticMode::CantBeCopied
+            | StaticMode::CantChooseAsCastTarget { .. }
+            | StaticMode::DamageCantBePrevented
+            | StaticMode::DamageDealtAsThoughSourceHad { .. }
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
             | StaticMode::CantCastDuring { .. }
@@ -3559,11 +4046,15 @@ impl StaticMode {
             | StaticMode::MustBeBlockedByAll { .. }
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
+            | StaticMode::MustAttackIfControllerAttacks
+            | StaticMode::MustAttackWithAtLeastOneCreature { .. }
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
+            | StaticMode::CantPhaseOut
             | StaticMode::CrewContribution { .. }
             | StaticMode::MayLookAtTopOfLibrary { .. }
+            | StaticMode::NoteAsPutInto { .. }
             | StaticMode::MayLookAtFaceDown
             | StaticMode::CantBeTurnedFaceUp
             | StaticMode::MayChooseNotToUntap
@@ -3572,11 +4063,14 @@ impl StaticMode {
             | StaticMode::BlockRestriction { .. }
             | StaticMode::NoMaximumHandSize
             | StaticMode::MaximumHandSize { .. }
+            | StaticMode::IncreaseDevotion { .. }
             | StaticMode::MayPlayAdditionalLand
             | StaticMode::CantHaveKeyword { .. }
             | StaticMode::CantWinTheGame
             | StaticMode::CantLoseTheGame
+            | StaticMode::ChoosesCombatDeclaration { .. }
             | StaticMode::LegendRuleDoesntApply
+            | StaticMode::StateBasedActionDoesntApply { .. }
             | StaticMode::SpeedCanIncreaseBeyondFour
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::SkipStep { .. }
@@ -3589,6 +4083,8 @@ impl StaticMode {
             | StaticMode::IgnoreLandwalkForBlocking { .. }
             | StaticMode::CanActivateAbilitiesAsThoughHaste
             | StaticMode::CanBlockShadow
+            | StaticMode::CanBlockWhileTapped
+            | StaticMode::CanBlockAsThoughReach { .. }
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -3664,7 +4160,12 @@ impl fmt::Display for StaticMode {
                 write!(f, "SuppressTriggers({})", parts.join("+"))
             }
             StaticMode::CastWithFlash => write!(f, "CastWithFlash"),
-            StaticMode::GrantsExtraVote => write!(f, "GrantsExtraVote"),
+            StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::May,
+            } => write!(f, "GrantsExtraVote"),
+            StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::Must,
+            } => write!(f, "GrantsExtraVote(Must)"),
             StaticMode::GrantsExtraVillainousChoice => {
                 write!(f, "GrantsExtraVillainousChoice")
             }
@@ -3684,7 +4185,9 @@ impl fmt::Display for StaticMode {
             },
             StaticMode::ImposeAdditionalCost { action, .. } => match action {
                 AdditionalCostTaxAction::Cast => write!(f, "ImposeAdditionalCastCost"),
+                AdditionalCostTaxAction::CommanderTax => write!(f, "CommanderTaxCost"),
             },
+            StaticMode::GrantSpellAdditionalCost { .. } => write!(f, "GrantSpellAdditionalCost"),
             StaticMode::ReduceAbilityCost {
                 mode,
                 keyword,
@@ -3739,10 +4242,15 @@ impl fmt::Display for StaticMode {
                 ),
                 None => write!(f, "ActivateAsInstant({cost_category:?})"),
             },
-            StaticMode::CantPayCost { who, cost } => write!(f, "CantPayCost({who},{cost})"),
+            StaticMode::CantPayCost {
+                who,
+                cost,
+                exemption,
+            } => write!(f, "CantPayCost({who},{cost},{exemption})"),
             StaticMode::CantSacrifice { who, filter: _ } => write!(f, "CantSacrifice({who})"),
             StaticMode::CantGainLife => write!(f, "CantGainLife"),
             StaticMode::CantLoseLife => write!(f, "CantLoseLife"),
+            StaticMode::CantBecomeMonarch => write!(f, "CantBecomeMonarch"),
             StaticMode::PlayerProtection(target) => {
                 write!(f, "PlayerProtection({target:?})")
             }
@@ -3809,6 +4317,8 @@ impl fmt::Display for StaticMode {
                 // Display round-trip (mirrors `GraveyardCastPermission`'s
                 // `enters_modifications`); FromStr defaults it to empty.
                 enters_modifications: _,
+                enters_with_counter: _,
+                when_used: _,
             } => {
                 if *library != ControllerRef::You || mana_spend_permission.is_some() {
                     let payload = serde_json::to_string(&(
@@ -3843,13 +4353,19 @@ impl fmt::Display for StaticMode {
             // the Display payload.
             StaticMode::TopOfLibraryHasPlot => write!(f, "TopOfLibraryHasPlot"),
             StaticMode::TopOfLibraryPlotPermission => write!(f, "TopOfLibraryPlotPermission"),
-            StaticMode::CastFromHandFree { frequency, origin } => {
-                if matches!(origin, CastFreeOrigin::Hand) {
+            StaticMode::CastFromHandFree {
+                frequency,
+                origin,
+                grantee,
+            } => match (origin, grantee) {
+                (CastFreeOrigin::Hand, ProhibitionScope::Controller) => {
                     write!(f, "CastFromHandFree({frequency})")
-                } else {
+                }
+                (_, ProhibitionScope::Controller) => {
                     write!(f, "CastFromHandFree({frequency},{origin})")
                 }
-            }
+                _ => write!(f, "CastFromHandFree({frequency},{origin},{grantee})"),
+            },
             StaticMode::ExileCastPermission {
                 frequency,
                 play_mode,
@@ -3896,7 +4412,7 @@ impl fmt::Display for StaticMode {
                 if *grants_flash {
                     write!(f, ",flash")?;
                 }
-                if matches!(grantee, ExileCastGrantee::EachPlayerOwnExiles) {
+                if !matches!(grantee, ExileCastGrantee::SourceController) {
                     write!(f, ",grantee={grantee}")?;
                 }
                 // CR 118.9 + CR 601.2f: extra_cost payload preserved through
@@ -3913,8 +4429,20 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::CantBeCountered => write!(f, "CantBeCountered"),
             StaticMode::CantBeCopied => write!(f, "CantBeCopied"),
+            StaticMode::CantChooseAsCastTarget { .. } => write!(f, "CantChooseAsCastTarget"),
+            StaticMode::DamageCantBePrevented => write!(f, "DamageCantBePrevented"),
+            StaticMode::DamageDealtAsThoughSourceHad { keyword } => {
+                write!(f, "DamageDealtAsThoughSourceHad({keyword:?})")
+            }
             StaticMode::CantEnterBattlefieldFrom => write!(f, "CantEnterBattlefieldFrom"),
-            StaticMode::CantCastFrom { who } => write!(f, "CantCastFrom({who})"),
+            StaticMode::CantCastFrom {
+                who,
+                play_mode: CardPlayMode::Cast,
+            } => write!(f, "CantCastFrom({who})"),
+            StaticMode::CantCastFrom {
+                who,
+                play_mode: CardPlayMode::Play,
+            } => write!(f, "CantPlayFrom({who})"),
             StaticMode::CantCastDuring { who, when } => {
                 write!(f, "CantCastDuring({who},{when})")
             }
@@ -3942,6 +4470,16 @@ impl fmt::Display for StaticMode {
                 }
             }
             StaticMode::RevealHand { who } => write!(f, "RevealHand({who})"),
+            StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::Always,
+            } => write!(f, "RevealFirstDraw"),
+            StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::May,
+            } => write!(f, "MayRevealFirstDraw"),
+            StaticMode::SurveilLookAdditional { count } => {
+                write!(f, "SurveilLookAdditional({count})")
+            }
+            StaticMode::ModifyLoyaltyCost { delta } => write!(f, "ModifyLoyaltyCost({delta})"),
             // Tier 1
             StaticMode::CantBeBlocked => write!(f, "CantBeBlocked"),
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
@@ -3987,14 +4525,25 @@ impl fmt::Display for StaticMode {
             // Tier 2
             StaticMode::CantTap => write!(f, "CantTap"),
             StaticMode::CantUntap => write!(f, "CantUntap"),
-            StaticMode::MustBeBlocked { by: None } => write!(f, "MustBeBlocked"),
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            } => write!(f, "MustBeBlocked"),
             // CR 509.1c: TargetFilter has no parseable string form — Debug
             // format, one-way (mirrors CantBeBlockedBy). No from_str
-            // reconstruction; the Some form is parse-time only.
-            StaticMode::MustBeBlocked { by: Some(filter) } => {
+            // reconstruction; the Some form (and a blocker minimum above one)
+            // is parse-time only.
+            StaticMode::MustBeBlocked {
+                by: Some(filter),
+                min_blockers: 1,
+            } => {
                 write!(f, "MustBeBlocked:By({filter:?})")
             }
+            StaticMode::MustBeBlocked { by, min_blockers } => {
+                write!(f, "MustBeBlocked:By({by:?}):Min({min_blockers})")
+            }
             StaticMode::CantPhaseIn => write!(f, "CantPhaseIn"),
+            StaticMode::CantPhaseOut => write!(f, "CantPhaseOut"),
             StaticMode::MustBeBlockedByAll { blockers: None } => write!(f, "MustBeBlockedByAll"),
             // CR 509.1c: TargetFilter has no parseable string form — Debug
             // format, one-way (mirrors MustBeBlocked). No from_str
@@ -4006,6 +4555,15 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::Goaded => write!(f, "Goaded"),
             StaticMode::MustAttackAwayFromSource => write!(f, "MustAttackAwayFromSource"),
+            StaticMode::MustAttackIfControllerAttacks => {
+                write!(f, "MustAttackIfControllerAttacks")
+            }
+            StaticMode::MustAttackWithAtLeastOneCreature { defended: None } => {
+                write!(f, "MustAttackWithAtLeastOneCreature")
+            }
+            StaticMode::MustAttackWithAtLeastOneCreature {
+                defended: Some(defended),
+            } => write!(f, "MustAttackWithAtLeastOneCreature({defended:?})"),
             StaticMode::CombatAlone {
                 action,
                 requirement,
@@ -4014,11 +4572,19 @@ impl fmt::Display for StaticMode {
                     CombatAloneAction::Attack => "Attack",
                     CombatAloneAction::Block => "Block",
                 };
-                let r = match requirement {
-                    CombatAloneRequirement::NeedsCompanion => "NeedsCompanion",
-                    CombatAloneRequirement::MustBeSole => "MustBeSole",
-                };
-                write!(f, "CombatAlone({a},{r})")
+                match requirement {
+                    CombatAloneRequirement::NeedsCompanion => {
+                        write!(f, "CombatAlone({a},NeedsCompanion)")
+                    }
+                    CombatAloneRequirement::MustBeSole => write!(f, "CombatAlone({a},MustBeSole)"),
+                    // Debug format, one-way (mirrors CantBeBlockedBy). No from_str reconstruction.
+                    CombatAloneRequirement::NeedsCompanions { min_others, filter } => {
+                        write!(
+                            f,
+                            "CombatAlone({a},NeedsCompanions({min_others},{filter:?}))"
+                        )
+                    }
+                }
             }
             StaticMode::CantCrew => write!(f, "CantCrew"),
             // Debug format, one-way (mirrors CantBeBlockedBy). No from_str reconstruction.
@@ -4033,6 +4599,10 @@ impl fmt::Display for StaticMode {
             StaticMode::MayLookAtTopOfLibrary { library } => {
                 let payload = serde_json::to_string(library).map_err(|_| fmt::Error)?;
                 write!(f, "MayLookAtTopOfLibrary({payload})")
+            }
+            // Debug format, one-way (mirrors CrewContribution). No from_str reconstruction.
+            StaticMode::NoteAsPutInto { zone, property } => {
+                write!(f, "NoteAsPutInto({zone:?},{property:?})")
             }
             StaticMode::MayLookAtFaceDown => write!(f, "MayLookAtFaceDown"),
             StaticMode::CantBeTurnedFaceUp => write!(f, "CantBeTurnedFaceUp"),
@@ -4050,6 +4620,7 @@ impl fmt::Display for StaticMode {
                 }
             }
             StaticMode::NoMaximumHandSize => write!(f, "NoMaximumHandSize"),
+            StaticMode::IncreaseDevotion { amount } => write!(f, "IncreaseDevotion({amount})"),
             StaticMode::MaximumHandSize { modification } => {
                 write!(f, "MaximumHandSize({modification})")
             }
@@ -4059,7 +4630,13 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::CantWinTheGame => write!(f, "CantWinTheGame"),
             StaticMode::CantLoseTheGame => write!(f, "CantLoseTheGame"),
+            StaticMode::ChoosesCombatDeclaration { declaration } => {
+                write!(f, "ChoosesCombatDeclaration({declaration:?})")
+            }
             StaticMode::LegendRuleDoesntApply => write!(f, "LegendRuleDoesntApply"),
+            StaticMode::StateBasedActionDoesntApply { action } => {
+                write!(f, "StateBasedActionDoesntApply({action:?})")
+            }
             StaticMode::SpeedCanIncreaseBeyondFour => write!(f, "SpeedCanIncreaseBeyondFour"),
             StaticMode::DefilerCostReduction { color, .. } => {
                 write!(f, "DefilerCostReduction({color:?})")
@@ -4088,6 +4665,13 @@ impl fmt::Display for StaticMode {
                 write!(f, "CanActivateAbilitiesAsThoughHaste")
             }
             StaticMode::CanBlockShadow => write!(f, "CanBlockShadow"),
+            StaticMode::CanBlockWhileTapped => write!(f, "CanBlockWhileTapped"),
+            StaticMode::CanBlockAsThoughReach { attackers: None } => {
+                write!(f, "CanBlockAsThoughReach")
+            }
+            StaticMode::CanBlockAsThoughReach {
+                attackers: Some(attackers),
+            } => write!(f, "CanBlockAsThoughReach({attackers:?})"),
             StaticMode::AssignNoCombatDamage => write!(f, "AssignNoCombatDamage"),
             StaticMode::UntapsDuringEachOtherPlayersUntapStep => {
                 write!(f, "UntapsDuringEachOtherPlayersUntapStep")
@@ -4182,6 +4766,7 @@ impl FromStr for StaticMode {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             },
             s if s.starts_with("ReduceAbilityCost(") => {
                 // Parse "ReduceAbilityCost([+|-]keyword,amount[,minimum_mana])".
@@ -4247,6 +4832,22 @@ impl FromStr for StaticMode {
                     });
                 parsed.unwrap_or_else(|| StaticMode::Other(s.to_string()))
             }
+            s if s.starts_with("SurveilLookAdditional(") => s
+                .strip_prefix("SurveilLookAdditional(")
+                .and_then(|inner| inner.strip_suffix(')'))
+                .and_then(|count| count.parse().ok())
+                .map_or_else(
+                    || StaticMode::Other(s.to_string()),
+                    |count| StaticMode::SurveilLookAdditional { count },
+                ),
+            s if s.starts_with("ModifyLoyaltyCost(") => s
+                .strip_prefix("ModifyLoyaltyCost(")
+                .and_then(|inner| inner.strip_suffix(')'))
+                .and_then(|delta| delta.parse().ok())
+                .map_or_else(
+                    || StaticMode::Other(s.to_string()),
+                    |delta| StaticMode::ModifyLoyaltyCost { delta },
+                ),
             s if s.starts_with("ModifyActivationLimit(") => {
                 let inner = s
                     .strip_prefix("ModifyActivationLimit(")
@@ -4296,6 +4897,7 @@ impl FromStr for StaticMode {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             },
             // CR 601.2f: Cost-floor static (Trinisphere class). Legacy unit-string
             // defaults to a zero floor — meaningful instances are constructed via
@@ -4306,13 +4908,16 @@ impl FromStr for StaticMode {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             },
             "CantPayCost" => StaticMode::CantPayCost {
                 who: ProhibitionScope::AllPlayers,
                 cost: CostPaymentProhibition::PayLife,
+                exemption: ActivationExemption::None,
             },
             "CantGainLife" => StaticMode::CantGainLife,
             "CantLoseLife" => StaticMode::CantLoseLife,
+            "CantBecomeMonarch" => StaticMode::CantBecomeMonarch,
             "MustAttack" => StaticMode::MustAttack,
             "MustBlock" => StaticMode::MustBlock,
             // CR 603.2d: Legacy name for backward-compat with any already-serialized
@@ -4327,6 +4932,12 @@ impl FromStr for StaticMode {
                 },
             },
             "IgnoreHexproof" => StaticMode::IgnoreHexproof,
+            "RevealFirstDraw" => StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::Always,
+            },
+            "MayRevealFirstDraw" => StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::May,
+            },
             "GraveyardCastPermission" => StaticMode::GraveyardCastPermission {
                 frequency: CastFrequency::OncePerTurn,
                 play_mode: CardPlayMode::Cast,
@@ -4405,6 +5016,8 @@ impl FromStr for StaticMode {
                 frequency: CastFrequency::Unlimited,
                 alt_cost: None,
                 enters_modifications: Default::default(),
+                enters_with_counter: None,
+                when_used: None,
             },
             s if s.starts_with("TopOfLibraryCastPermission(") => {
                 // Display form: "TopOfLibraryCastPermission(<play_mode>
@@ -4427,6 +5040,8 @@ impl FromStr for StaticMode {
                                 mana_spend_permission,
                                 alt_cost,
                                 enters_modifications: Default::default(),
+                                enters_with_counter: None,
+                                when_used: None,
                             }
                         },
                     ));
@@ -4450,6 +5065,8 @@ impl FromStr for StaticMode {
                     // not the FromStr round-trip, so FromStr defaults to None.
                     alt_cost: None,
                     enters_modifications: Default::default(),
+                    enters_with_counter: None,
+                    when_used: None,
                 }
             }
             // CR 702.170a grant + CR 702.170f permission markers; both nullary —
@@ -4460,6 +5077,7 @@ impl FromStr for StaticMode {
             "CastFromHandFree" => StaticMode::CastFromHandFree {
                 frequency: CastFrequency::Unlimited,
                 origin: CastFreeOrigin::Hand,
+                grantee: ProhibitionScope::Controller,
             },
             s if s.starts_with("CastFromHandFree(") => {
                 let inner = s
@@ -4472,9 +5090,14 @@ impl FromStr for StaticMode {
                     .next()
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(CastFreeOrigin::Hand);
+                let grantee = parts
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(ProhibitionScope::Controller);
                 StaticMode::CastFromHandFree {
                     frequency: freq.parse().unwrap_or(CastFrequency::Unlimited),
                     origin,
+                    grantee,
                 }
             }
             "ExileCastPermission" => StaticMode::ExileCastPermission {
@@ -4560,6 +5183,7 @@ impl FromStr for StaticMode {
             }
             "CantBeCountered" => StaticMode::CantBeCountered,
             "CantBeCopied" => StaticMode::CantBeCopied,
+            "DamageCantBePrevented" => StaticMode::DamageCantBePrevented,
             "CantEnterBattlefieldFrom" => StaticMode::CantEnterBattlefieldFrom,
             // Tier 1
             "CantBeBlocked" => StaticMode::CantBeBlocked,
@@ -4583,11 +5207,19 @@ impl FromStr for StaticMode {
             // Tier 2
             "CantTap" => StaticMode::CantTap,
             "CantUntap" => StaticMode::CantUntap,
-            "MustBeBlocked" => StaticMode::MustBeBlocked { by: None },
+            "MustBeBlocked" => StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            },
             "CantPhaseIn" => StaticMode::CantPhaseIn,
+            "CantPhaseOut" => StaticMode::CantPhaseOut,
             "MustBeBlockedByAll" => StaticMode::MustBeBlockedByAll { blockers: None },
             "Goaded" => StaticMode::Goaded,
             "MustAttackAwayFromSource" => StaticMode::MustAttackAwayFromSource,
+            "MustAttackIfControllerAttacks" => StaticMode::MustAttackIfControllerAttacks,
+            "MustAttackWithAtLeastOneCreature" => {
+                StaticMode::MustAttackWithAtLeastOneCreature { defended: None }
+            }
             "CombatAlone(Attack,NeedsCompanion)" => StaticMode::CombatAlone {
                 action: CombatAloneAction::Attack,
                 requirement: CombatAloneRequirement::NeedsCompanion,
@@ -4630,7 +5262,16 @@ impl FromStr for StaticMode {
             "MayPlayAdditionalLand" => StaticMode::MayPlayAdditionalLand,
             "CantWinTheGame" => StaticMode::CantWinTheGame,
             "CantLoseTheGame" => StaticMode::CantLoseTheGame,
+            "ChoosesCombatDeclaration(Attackers)" => StaticMode::ChoosesCombatDeclaration {
+                declaration: CombatDeclaration::Attackers,
+            },
+            "ChoosesCombatDeclaration(Blockers)" => StaticMode::ChoosesCombatDeclaration {
+                declaration: CombatDeclaration::Blockers,
+            },
             "LegendRuleDoesntApply" => StaticMode::LegendRuleDoesntApply,
+            "StateBasedActionDoesntApply(ZeroLoyalty)" => StaticMode::StateBasedActionDoesntApply {
+                action: StateBasedAction::ZeroLoyalty,
+            },
             "CanAttackWithDefender" => StaticMode::CanAttackWithDefender,
             // CR 509.1b + CR 609.4 + CR 702.14c: bare form = all-landwalk canceller.
             "IgnoreLandwalkForBlocking" => {
@@ -4638,6 +5279,8 @@ impl FromStr for StaticMode {
             }
             "CanActivateAbilitiesAsThoughHaste" => StaticMode::CanActivateAbilitiesAsThoughHaste,
             "CanBlockShadow" => StaticMode::CanBlockShadow,
+            "CanBlockWhileTapped" => StaticMode::CanBlockWhileTapped,
+            "CanBlockAsThoughReach" => StaticMode::CanBlockAsThoughReach { attackers: None },
             s if s.starts_with("StepEndUnspentMana(") => StaticMode::Other(s.to_string()),
             "UnspentManaLossCausesLifeLoss" => StaticMode::UnspentManaLossCausesLifeLoss,
             "WinFirstCoinFlipSetEachTurn" => StaticMode::WinFirstCoinFlipSetEachTurn,
@@ -4648,7 +5291,12 @@ impl FromStr for StaticMode {
                 StaticMode::DrawsDuringEachOtherPlayersDrawStep
             }
             // CR 701.38d: "While voting, you may vote an additional time."
-            "GrantsExtraVote" => StaticMode::GrantsExtraVote,
+            "GrantsExtraVote" => StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::May,
+            },
+            "GrantsExtraVote(Must)" => StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::Must,
+            },
             // CR 701.55c: "If an opponent would face a villainous choice, they
             // face that choice an additional time." (The Valeyard)
             "GrantsExtraVillainousChoice" => StaticMode::GrantsExtraVillainousChoice,
@@ -4695,7 +5343,22 @@ impl FromStr for StaticMode {
                     // CR 601.3 + CR 109.5: Round-trip of the scope identifier;
                     // the prohibited-zone list is data-carrying (`affected`).
                     if let Ok(who) = ProhibitionScope::from_str(inner) {
-                        return Ok(StaticMode::CantCastFrom { who });
+                        return Ok(StaticMode::CantCastFrom {
+                            who,
+                            play_mode: CardPlayMode::Cast,
+                        });
+                    }
+                    return Ok(StaticMode::Other(other.to_string()));
+                } else if let Some(inner) = other
+                    .strip_prefix("CantPlayFrom(")
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    // CR 305.1 + CR 109.5: the play-mode form of the same prohibition.
+                    if let Ok(who) = ProhibitionScope::from_str(inner) {
+                        return Ok(StaticMode::CantCastFrom {
+                            who,
+                            play_mode: CardPlayMode::Play,
+                        });
                     }
                     return Ok(StaticMode::Other(other.to_string()));
                 } else if let Some(inner) = other
@@ -4994,6 +5657,13 @@ where
                     library: ControllerRef::You,
                 });
             }
+            // CR 701.20a: released writers persisted the always-reveal static
+            // as the bare unit string "RevealFirstDraw".
+            if s == "RevealFirstDraw" {
+                return Ok(StaticMode::RevealFirstDraw {
+                    obligation: RevealObligation::Always,
+                });
+            }
             if s == "BlockRestriction" {
                 return Ok(StaticMode::BlockRestriction {
                     filter: block_only_creatures_with_flying_filter(),
@@ -5015,6 +5685,18 @@ where
             if s == "CantBeTargeted" {
                 return Ok(StaticMode::CantBeTargeted {
                     who: ProhibitionScope::AllPlayers,
+                });
+            }
+            // CR 701.38d: released writers persisted both extra-vote statics
+            // ("you may vote an additional time" and "you get an additional
+            // vote") as the bare unit string "GrantsExtraVote", and their
+            // runtime cast every allocated ballot. Restore it as the mandatory
+            // form so a saved game keeps the vote count it was saved with —
+            // the same save-compatibility decision as "CantBeTargeted" above;
+            // regenerated card data carries the printed obligation.
+            if s == "GrantsExtraVote" {
+                return Ok(StaticMode::GrantsExtraVote {
+                    obligation: ExtraVoteObligation::Must,
                 });
             }
             // Try the derived deserializer so all known unit variants
@@ -5062,6 +5744,7 @@ fn deserialize_legacy_cost_modify_string(s: &str) -> Option<StaticMode> {
         spell_filter: None,
         dynamic_count: None,
         reach: CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     })
 }
 
@@ -5106,6 +5789,7 @@ fn deserialize_legacy_modify_cost_object(
                 spell_filter: payload.spell_filter,
                 dynamic_count: payload.dynamic_count,
                 reach: payload.reach,
+                max_reduction: None,
             }
         }),
     )
@@ -5150,6 +5834,8 @@ mod tests {
             alt_cost: None,
             mana_spend_permission: Some(ManaSpendPermission::AnyColor),
             enters_modifications: Default::default(),
+            enters_with_counter: None,
+            when_used: None,
         };
         assert_eq!(play.to_string().parse::<StaticMode>().unwrap(), play);
     }
@@ -5396,7 +6082,10 @@ mod tests {
         assert_eq!(StaticMode::from_str("Flying").unwrap(), StaticMode::Flying);
         assert_eq!(
             StaticMode::from_str("MustBeBlocked").unwrap(),
-            StaticMode::MustBeBlocked { by: None }
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1
+            }
         );
         assert_eq!(
             StaticMode::from_str("NoMaximumHandSize").unwrap(),
@@ -5464,6 +6153,15 @@ mod tests {
             StaticMode::RevealHand {
                 who: ProhibitionScope::AllPlayers,
             },
+            StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::Always,
+            },
+            StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::May,
+            },
+            StaticMode::SurveilLookAdditional { count: 2 },
+            StaticMode::ModifyLoyaltyCost { delta: 1 },
+            StaticMode::ModifyLoyaltyCost { delta: -1 },
             // Tier 1: keyword/evasion statics
             StaticMode::CantBeBlocked,
             StaticMode::CantBeBlockedExceptBy {
@@ -5485,8 +6183,12 @@ mod tests {
             // Tier 2: rule-mod statics
             StaticMode::CantTap,
             StaticMode::CantUntap,
-            StaticMode::MustBeBlocked { by: None },
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            },
             StaticMode::CantPhaseIn,
+            StaticMode::CantPhaseOut,
             StaticMode::CombatAlone {
                 action: CombatAloneAction::Attack,
                 requirement: CombatAloneRequirement::NeedsCompanion,
@@ -5503,6 +6205,7 @@ mod tests {
             // `FromStr` must stay symmetric (Kardur, Doomscourge; Maximum
             // Carnage chapter I).
             StaticMode::MustAttackAwayFromSource,
+            StaticMode::MustAttackIfControllerAttacks,
             StaticMode::CantCrew,
             StaticMode::MayLookAtTopOfLibrary {
                 library: ControllerRef::You,
@@ -5574,14 +6277,22 @@ mod tests {
             StaticMode::CastFromHandFree {
                 frequency: CastFrequency::Unlimited,
                 origin: CastFreeOrigin::Hand,
+                grantee: ProhibitionScope::Controller,
             },
             StaticMode::CastFromHandFree {
                 frequency: CastFrequency::OncePerTurn,
                 origin: CastFreeOrigin::Hand,
+                grantee: ProhibitionScope::Controller,
             },
             StaticMode::CastFromHandFree {
                 frequency: CastFrequency::Unlimited,
                 origin: CastFreeOrigin::DefaultCastPermission,
+                grantee: ProhibitionScope::Controller,
+            },
+            StaticMode::CastFromHandFree {
+                frequency: CastFrequency::Unlimited,
+                origin: CastFreeOrigin::DefaultCastPermission,
+                grantee: ProhibitionScope::AllPlayers,
             },
             // Exile-cast permission (Maralen, Fae Ascendant).
             StaticMode::ExileCastPermission {
@@ -5792,9 +6503,18 @@ mod tests {
             },
             StaticMode::CantBeBlocked,
             StaticMode::Flying,
-            StaticMode::MustBeBlocked { by: None },
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            },
             StaticMode::MustAttackAwayFromSource,
-            StaticMode::GrantsExtraVote,
+            StaticMode::MustAttackIfControllerAttacks,
+            StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::May,
+            },
+            StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::Must,
+            },
             // CR 118.9: data-carrying ManaCost — serde must preserve {0} and {WUBRG}.
             StaticMode::CastWithAlternativeCost {
                 cost: AbilityCost::Mana {
@@ -5909,9 +6629,9 @@ mod tests {
             StaticMode::Other("FutureUnknownVariant".to_string())
         );
         // Known variant still deserializes correctly.
-        let json2 = r#"{"mode":"GrantsExtraVote"}"#;
+        let json2 = r#"{"mode":"GrantsExtraVillainousChoice"}"#;
         let w2: Wrapper = serde_json::from_str(json2).unwrap();
-        assert_eq!(w2.mode, StaticMode::GrantsExtraVote);
+        assert_eq!(w2.mode, StaticMode::GrantsExtraVillainousChoice);
     }
 
     /// CR 611.2: the grafted `Fixed` required defender serializes to the canonical
@@ -6129,6 +6849,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count: None,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }
             );
         }
@@ -6206,6 +6927,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count: None,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }
             );
         }

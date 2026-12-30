@@ -397,10 +397,25 @@ fn answer(
     events: &mut Vec<GameEvent>,
 ) -> Vec<Prompt> {
     let mut prompts = Vec::new();
-    while matches!(
-        runner.state().waiting_for,
-        WaitingFor::ReplacementChoice { .. }
-    ) {
+    loop {
+        // CR 615.7: a limited shield two sources' damage meets is split first; the largest
+        // share for the first source is the order the CR 616.1 picks below then decide.
+        if let WaitingFor::ShieldPreventionSplit { max, .. } = runner.state().waiting_for {
+            events.extend(
+                runner
+                    .act(GameAction::SubmitPayAmount { amount: max })
+                    .expect("answer the shield split")
+                    .events,
+            );
+            drive(runner, &mut Vec::new(), events);
+            continue;
+        }
+        if !matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { .. }
+        ) {
+            break;
+        }
         assert!(prompts.len() < 8, "too many prompts");
         let pick = picks
             .get(prompts.len())
@@ -10743,8 +10758,8 @@ fn finish_legacy_authored_damage_reader(runner: &mut GameRunner) -> (Vec<(Target
 /// with a Corrupt-style result reader, using the delivered total for a second
 /// hit. The old untagged frame owes that reader after the group's completion.
 /// The nearest printed card is Brightflame ("You gain life equal to the damage
-/// dealt this way."); it reads the total for a life gain, and its Radiance clause
-/// is still a confirmed misparse, so it can't produce this save.
+/// dealt this way."); it reads the total for a life gain from a Radiance
+/// `DamageAll`, not this grouped legacy frame, so it can't produce this save.
 #[test]
 fn unpreventable_polukranos_legacy_authored_damage_reader_keeps_its_result() {
     let mut runner = restore_unpreventable_legacy_save(include_bytes!(

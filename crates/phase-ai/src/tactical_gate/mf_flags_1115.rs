@@ -42,6 +42,9 @@ pub(super) fn assess_saddle(ctx: &PolicyContext<'_>) -> Option<GateDecision> {
     if !matches!(ctx.decision.waiting_for, WaitingFor::Priority { .. }) {
         return None;
     }
+    if resaddle_changes_nothing(ctx.state, ctx.ai_player, *mount_id) {
+        return Some(GateDecision::Reject);
+    }
     if saddle_has_no_attack_left(ctx.state, ctx.ai_player, *mount_id) {
         if std::env::var_os("MF_GATE_TRACE").is_some() {
             eprintln!("mf_flags_1115 reject SaddleMount {mount_id:?}: no attack left");
@@ -49,6 +52,25 @@ pub(super) fn assess_saddle(ctx: &PolicyContext<'_>) -> Option<GateDecision> {
         return Some(GateDecision::Reject);
     }
     None
+}
+
+/// Report 4745cbb6 (23/12/2026): with Drover Grizzly already saddled by Bear Cub, the
+/// robot saddled it four more times, tapping its whole team before combat. CR 702.171b:
+/// a saddled permanent stays saddled until end of turn, so another activation only taps
+/// creatures. Fails open when a card counts the saddlers ("creature that saddled it this
+/// turn", CR 702.171c: a later activation adds to them) or a trigger reads the payment.
+pub fn resaddle_changes_nothing(state: &GameState, player: PlayerId, mount_id: ObjectId) -> bool {
+    state.objects.get(&mount_id).is_some_and(|mount| {
+        mount.is_saddled
+            && mount.controller == player
+            && mount.trigger_definitions.iter_unchecked().all(|entry| {
+                entry
+                    .definition
+                    .description
+                    .as_deref()
+                    .is_some_and(|text| !text.contains("that saddled"))
+            })
+    }) && !trigger_reads_the_saddle(state, player, mount_id)
 }
 
 /// True when saddling `mount_id` now is provably worthless: the Mount cannot attack
@@ -113,6 +135,11 @@ fn saddle_has_value_without_attack(
     {
         return true;
     }
+    trigger_reads_the_saddle(state, player, mount_id)
+}
+
+/// A trigger with lasting value that saddling, or tapping a creature to pay for it, fires.
+fn trigger_reads_the_saddle(state: &GameState, player: PlayerId, mount_id: ObjectId) -> bool {
     battlefield_active_triggers(state).any(|(source, active)| {
         let trigger = active.definition;
         match trigger.mode {

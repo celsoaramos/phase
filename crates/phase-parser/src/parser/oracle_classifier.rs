@@ -11,8 +11,8 @@ use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_nom::primitives::scan_contains;
 use super::oracle_util::{first_sentence, parse_mana_symbols};
 use crate::parser::oracle_effect::{
-    excise_selection_qualifier, split_leading_conditional, try_parse_named_choice,
-    try_parse_named_choice_conjunction,
+    excise_selection_qualifier, parse_named_choice_object, split_leading_conditional,
+    try_parse_named_choice, try_parse_named_choice_conjunction,
 };
 
 pub(crate) fn is_cant_win_lose_compound(lower: &str) -> bool {
@@ -265,6 +265,13 @@ pub(crate) fn should_defer_spell_to_effect(lower: &str) -> bool {
         return true;
     }
 
+    // CR 601.3d + CR 702.8a: "As long as <condition>, you may cast this spell
+    // as though it had flash" (Hungering Yeti) is the same gated casting
+    // permission as the leading-"If" form, owned by Priority 8e.
+    if is_leading_condition_flash_permission(lower) {
+        return true;
+    }
+
     // CR 611.2 + CR 109.5: "…sacrifices the rest. Each of those creatures can't
     // attack you … for as long as it has a vow counter on it" (Promise of
     // Loyalty) matches the generic "can't attack" arm of
@@ -352,6 +359,11 @@ pub(crate) fn should_defer_spell_to_effect(lower: &str) -> bool {
         || scan_contains(lower, "until end of turn")
         || scan_contains(lower, "until your next turn")
         || scan_contains(lower, "this turn")
+        // CR 611.2a: "that combat" — the combat a preceding instruction added
+        // (Illusionist's Gambit: "They can't attack you or planeswalkers you
+        // control that combat") — is likewise a duration of the resolution's
+        // continuous effect.
+        || scan_contains(lower, "that combat")
         // CR 611.2b: "for as long as …" is a duration given to a continuous
         // effect the spell's resolution creates (Immortal Obligation, Soul
         // Partition); an instant's or sorcery's own static abilities never carry
@@ -369,6 +381,21 @@ pub(crate) fn should_defer_spell_to_effect(lower: &str) -> bool {
 /// (`parse_cant_spend_mana_restriction`, `parse_negative_self_casting_restriction`).
 fn is_self_conditional_flash_grant(lower: &str) -> bool {
     nom_primitives::parse_self_spell_has_flash_prefix(lower).is_ok()
+}
+
+/// CR 601.3d + CR 702.8a: a line opening "as long as <condition>, you may cast
+/// this spell as though it had flash" — a gated casting permission, whatever
+/// the card type.
+pub(crate) fn is_leading_condition_flash_permission(lower: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>("as long as "),
+        take_until(", you may cast "),
+        tag(", you may cast "),
+        alt((tag("~"), tag("this spell"))),
+        tag(" as though it had flash"),
+    )
+        .parse(lower)
+        .is_ok()
 }
 
 /// CR 502.3 + CR 611.2a: Lines on an instant or sorcery containing a "doesn't/don't untap
@@ -481,6 +508,9 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "can't block",
     "can't be countered",
     "can't be copied",
+    // CR 113.6e + CR 601.2c: "You can't choose … as this spell's target as
+    // you cast it" (Enthralling Hold, Dream Leash) — a casting restriction.
+    "as this spell's target",
     "can't be the target",
     "can't be sacrificed",
     // CR 116.2b + CR 708.7: "Permanents your opponents control can't be turned
@@ -702,6 +732,24 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
+    // CR 302.6 + CR 702.10b: "<subject> can attack as though it had haste
+    // [unless <condition>]" (Chaos Lord) is a static grant.
+    if super::oracle_static::is_haste_attack_static_candidate(lower) {
+        return true;
+    }
+
+    // CR 205.4b + CR 613.1d: a source's own supertype loss ("~ isn't legendary
+    // if it's a token") is a Layer-4 static.
+    if super::oracle_static::is_self_supertype_loss_static(lower) {
+        return true;
+    }
+
+    // CR 604.1 + CR 607.2e: "Note the [property] of each [card] as it's put
+    // into [zone]" (Bell Borca, Spectral Sergeant) is a static ability.
+    if super::oracle_static::is_note_as_put_into_static(lower) {
+        return true;
+    }
+
     if super::oracle_static::is_unspent_mana_loss_causes_life_loss_static(lower) {
         return true;
     }
@@ -721,6 +769,18 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
     // Armies, Lure), routes to the static parser — NOT the one-shot spell form
     // "… target creature this turn do so", which stays an effect.
     if super::oracle_static::is_forced_block_static_candidate(lower) {
+        return true;
+    }
+
+    // CR 508.1d: the conditional attack requirement "If a creature <controller>
+    // attacks, all creatures that player controls attack if able" (War's Toll)
+    // is a static, not an "If …" effect sentence.
+    if super::oracle_static::is_conditional_attack_requirement_static_candidate(lower) {
+        return true;
+    }
+    // CR 508.1d: "Each opponent must attack … with at least one creature each
+    // combat if able" (Seeker of Slaanesh) is a player-level static requirement.
+    if super::oracle_static::is_player_attack_requirement_static_candidate(lower) {
         return true;
     }
 
@@ -900,6 +960,14 @@ fn is_static_compound_pattern(lower: &str) -> bool {
         lower,
         "play lands and cast spells from among cards exiled with",
     ) {
+        return true;
+    }
+    // CR 122.1: "… from among cards you own in exile with croak counters on
+    // them" (Grolnok, the Omnivore) — the counter-keyed exile pool.
+    if scan_contains(lower, "play lands and cast spells from among cards")
+        && scan_contains(lower, " in exile with ")
+        && scan_contains(lower, "counters on them")
+    {
         return true;
     }
     // CR 117.1c + CR 113.6b: Evendo-class compact persistent exile-play
@@ -1153,6 +1221,11 @@ fn is_replacement_pattern_head_scoped(lower: &str) -> bool {
         return true;
     }
 
+    // CR 614.1a + CR 728.1: "You gain life rather than lose life from radiation."
+    if super::oracle_replacement::is_gain_rather_than_lose_life_pattern(lower) {
+        return true;
+    }
+
     if REPLACEMENT_CONTAINS_PATTERNS
         .iter()
         .any(|pattern| scan_contains(lower, pattern))
@@ -1179,7 +1252,46 @@ fn is_replacement_pattern_head_scoped(lower: &str) -> bool {
 }
 
 fn is_replacement_compound_pattern(lower: &str) -> bool {
-    if is_as_enters_choose_pattern(lower) {
+    if is_as_enters_choose_pattern(lower)
+        || super::oracle_replacement::is_circled_colors_instruction(lower)
+    {
+        return true;
+    }
+    // CR 614.1c + CR 614.12: "You may have ~ enter tapped. If you do, …"
+    // (Mariposa Military Base) routes to `parse_replacement_line`
+    // (`parse_optional_enter_tapped_if_you_do`).
+    if (
+        tag::<_, _, OracleError<'_>>("you may have "),
+        alt((
+            tag("~"),
+            tag("this land"),
+            tag("this permanent"),
+            tag("this creature"),
+        )),
+        tag(" enter tapped. if you do, "),
+    )
+        .parse(lower)
+        .is_ok()
+    {
+        return true;
+    }
+    // CR 614.1c + CR 614.12: "As ~ enters, mill N cards …" (Urborg Lhurgoyf)
+    // routes to `parse_replacement_line` (`parse_as_enters_mill`); "As ~
+    // enters, exile <cards> …" (Sutured Ghoul, Living Lore) routes there too
+    // (`parse_as_enters_exile_action`). CR 702.33d: the mill may be gated on
+    // "if it was kicked, " (Monstrous War-Leech).
+    if (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+        alt((tag("mill "), tag("exile "), tag("if it was kicked, mill "))),
+    )
+        .parse(lower)
+        .is_ok()
+    {
         return true;
     }
     // CR 614.1c + CR 614.12a: "As ~ enters, pay any amount of life" entry
@@ -1214,6 +1326,11 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     if has_enters_with_counter_tokens(lower) {
         return true;
     }
+    // CR 614.1c + CR 613.4b: "As ~ enters, sacrifice any number of … . ~'s power
+    // becomes the total power of those …" (Dracoplasm).
+    if super::oracle_replacement::is_as_enters_sacrifice_then_set_pt(lower) {
+        return true;
+    }
     if scan_contains(lower, "tapped for mana") && scan_contains(lower, "instead") {
         return true;
     }
@@ -1223,6 +1340,11 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     {
         return true;
     }
+    // CR 106.12b + CR 614.1a: "If a player taps a nonbasic land for mana, it
+    // produces … instead of any other type" — the printed-tapper rewrite.
+    if super::oracle_replacement::parse_tapped_land_mana_rewrite(lower).is_some() {
+        return true;
+    }
     if scan_contains(lower, "causes you to discard this card")
         && scan_contains(lower, "instead of putting it into your graveyard")
     {
@@ -1230,6 +1352,12 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     }
     if scan_contains(lower, "an effect causes you to discard a card")
         && scan_contains(lower, "instead of into your graveyard")
+    {
+        return true;
+    }
+    // Fork (MagicFinder): Nephalia Academy.
+    if scan_contains(lower, "an opponent controls causes you to discard a card")
+        && scan_contains(lower, "instead of putting it anywhere else")
     {
         return true;
     }
@@ -1378,6 +1506,13 @@ fn is_counter_prohibition_replacement_pattern(lower: &str) -> bool {
             )),
             tag::<_, _, OracleError>("can't have counters put on"),
             tag("players can't get counters"),
+            // CR 122.1 + CR 614.17: a player's own kind-scoped prohibition
+            // ("You can't get poison counters." — Melira, Sylvok Outcast).
+            recognize((
+                tag::<_, _, OracleError>("you can't get "),
+                nom_primitives::parse_counter_type_typed,
+                tag(" counters"),
+            )),
             tag("counters can't be put on"),
         ))
         .parse(input)
@@ -1432,6 +1567,15 @@ fn is_as_enters_choose_pattern(lower: &str) -> bool {
             // different phrases again.
             try_parse_named_choice(i).is_some()
                 || try_parse_named_choice(first_sentence(i).trim()).is_some()
+                // CR 608.2d: "choose two players" (Bitter Feud) — the builder's
+                // multi-player entry choice.
+                || tag::<_, _, OracleError<'_>>("choose ")
+                    .parse(i)
+                    .ok()
+                    .and_then(|(rest, _)| {
+                        super::oracle_replacement::entry_player_choice_count(rest)
+                    })
+                    .is_some()
                 || excise_selection_qualifier(i).is_some_and(|excised| {
                     try_parse_named_choice(&excised).is_some()
                         || try_parse_named_choice(first_sentence(&excised).trim()).is_some()
@@ -1440,7 +1584,27 @@ fn is_as_enters_choose_pattern(lower: &str) -> bool {
         .parse(i)
     })
     .is_some();
-    has_as && has_enters && has_choose
+    // CR 608.2d + CR 614.1c: "an opponent chooses <named attribute>" — the same
+    // entry choice made by an opponent (Callous Oppressor). The builder reads the
+    // object phrase through the same `parse_named_choice_object` table.
+    // CR 608.2d + CR 614.12a: "each player chooses <named attribute>" — every
+    // player makes the entry choice (Archangel of Strife).
+    let has_opponent_choose = nom_primitives::scan_at_word_boundaries(lower, |i| {
+        let (rest, _) = alt((
+            tag::<_, _, OracleError<'_>>("an opponent chooses "),
+            tag("each player chooses "),
+        ))
+        .parse(i)?;
+        if parse_named_choice_object(rest.trim_end().trim_end_matches('.').trim()).is_some()
+            || parse_named_choice_object(first_sentence(rest).trim()).is_some()
+        {
+            Ok((rest, ()))
+        } else {
+            Err(oracle_err(i))
+        }
+    })
+    .is_some();
+    has_as && has_enters && (has_choose || has_opponent_choose)
 }
 
 /// CR 614.1c + CR 614.12a: coarse gate for the "As ~ enters, pay any amount of

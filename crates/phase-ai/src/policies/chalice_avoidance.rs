@@ -406,7 +406,7 @@ mod tests {
     use crate::config::AiConfig;
     use engine::ai_support::{ActionMetadata, AiDecisionContext, CandidateAction, TacticalClass};
     use engine::game::zones::create_object;
-    use engine::types::ability::{AbilityDefinition, AbilityKind, StaticDefinition};
+    use engine::types::ability::{AbilityCost, AbilityDefinition, AbilityKind, StaticDefinition};
     use engine::types::actions::GameAction;
     use engine::types::card_type::CoreType;
     use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
@@ -584,7 +584,7 @@ mod tests {
             .get_mut(&spell_id)
             .unwrap()
             .keywords
-            .push(Keyword::Madness(madness_cost));
+            .push(Keyword::Madness(AbilityCost::Mana { cost: madness_cost }));
         let decision = AiDecisionContext {
             waiting_for: WaitingFor::Priority { player: AI },
             candidates: Vec::new(),

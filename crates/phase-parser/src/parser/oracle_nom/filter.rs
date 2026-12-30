@@ -17,7 +17,8 @@ use super::primitives::{
 };
 use super::quantity::{parse_number_disjunction, parse_quantity_expr_number, parse_quantity_ref};
 use crate::types::ability::{
-    AggregateFunction, Comparator, FilterProp, ObjectProperty, PtStat, PtValueScope, QuantityExpr,
+    AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty, ObjectScope, Parity,
+    ParitySource, PowerTargetSlot, PtStat, PtValueScope, QuantityExpr, QuantityRef,
     SourceExclusion,
 };
 use crate::types::card_type::CoreType;
@@ -299,6 +300,23 @@ pub fn parse_mana_ability(input: &str) -> OracleResult<'_, FilterProp> {
     .parse(input)
 }
 
+/// CR 602.1: an object with an activated ability, singular ("an activated
+/// ability") or plural ("activated abilities", The Enigma Jewel's Craft
+/// materials). Like [`parse_mana_ability`], the caller supplies the "with "
+/// and the predicate is "has ≥1", whatever the number. A qualified form
+/// ("activated abilities that aren't mana abilities") is refused here so the
+/// qualifier is never silently dropped.
+pub fn parse_activated_ability(input: &str) -> OracleResult<'_, FilterProp> {
+    value(
+        FilterProp::HasActivatedAbility { kind: None },
+        terminated(
+            alt((tag("an activated ability"), tag("activated abilities"))),
+            not(tag(" that ")),
+        ),
+    )
+    .parse(input)
+}
+
 /// Parse the inner content of a "with" clause.
 fn parse_with_inner(input: &str) -> OracleResult<'_, FilterProp> {
     alt((
@@ -390,6 +408,16 @@ pub fn parse_pt_comparison(input: &str) -> OracleResult<'_, FilterProp> {
                 .collect()
         }),
         map(parse_pt_comparison_tail, |threshold| vec![threshold]),
+        // CR 208.1: "power less than ~'s" (Mirko, Obsessive Theorist) — the
+        // stat noun is elided after an explicit self-possessive and names the
+        // same stat. Only a single stat has one noun to elide.
+        map(
+            |i| match stats {
+                [stat] => parse_pt_elided_self_tail(i, *stat),
+                _ => Err(super::error::oracle_err(i)),
+            },
+            |threshold| vec![threshold],
+        ),
     ))
     .parse(input)?;
     let props: Vec<FilterProp> = stats
@@ -411,6 +439,57 @@ pub fn parse_pt_comparison(input: &str) -> OracleResult<'_, FilterProp> {
         FilterProp::AnyOf { props }
     };
     Ok((rest, prop))
+}
+
+/// CR 208.1 + CR 608.2c: Parse an odd/even power or toughness suffix.
+///
+/// - `with power of the chosen quality` / `with toughness of that quality` —
+///   the odd/even choice made earlier in the same instruction sequence
+///   (Zimone's Hypothesis: "Then choose odd or even. Return each creature with
+///   power of the chosen quality to its owner's hand.").
+/// - `with [an] odd power` / `with [an] even toughness` — a printed quality.
+///
+/// Both read the current power/toughness (CR 208.1); the noncreature case
+/// (CR 208.3) is the runtime's.
+pub fn parse_pt_parity(input: &str) -> OracleResult<'_, FilterProp> {
+    fn stat(input: &str) -> OracleResult<'_, PtStat> {
+        alt((
+            value(PtStat::Power, tag("power")),
+            value(PtStat::Toughness, tag("toughness")),
+        ))
+        .parse(input)
+    }
+    let (input, _) = tag("with ").parse(input)?;
+    let (input, (stat, parity)) = alt((
+        map(
+            (
+                stat,
+                tag(" of "),
+                alt((tag("the chosen quality"), tag("that quality"))),
+            ),
+            |(stat, _, _)| (stat, ParitySource::LastNamedChoice),
+        ),
+        map(
+            (
+                opt(alt((tag("an "), tag("a ")))),
+                alt((
+                    value(Parity::Even, tag("even ")),
+                    value(Parity::Odd, tag("odd ")),
+                )),
+                stat,
+            ),
+            |(_, parity, stat)| (stat, ParitySource::Fixed(parity)),
+        ),
+    ))
+    .parse(input)?;
+    Ok((
+        input,
+        FilterProp::PtParity {
+            stat,
+            scope: PtValueScope::Current,
+            parity,
+        },
+    ))
 }
 
 /// CR 208.1: Parse the source-relative lesser-power/toughness suffix shape
@@ -585,22 +664,31 @@ fn parse_pt_comparison_tail(input: &str) -> OracleResult<'_, (Comparator, Quanti
     let input = input.trim_start();
     alt((
         parse_pt_infix_tail,
+        parse_pt_equal_tail,
         parse_pt_postfix_tail,
         parse_pt_exact_tail,
     ))
     .parse(input)
 }
 
-/// Infix form: "less than [or equal to] <qty>" / "greater than [or equal to] <qty>".
-fn parse_pt_infix_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExpr)> {
-    let (rest, base_cmp) = alt((
-        value(Comparator::LT, tag("less than")),
-        value(Comparator::GT, tag("greater than")),
+/// CR 208.1: "equal to <qty>" — the stat equals a typed quantity, dynamic
+/// ("power equal to the amount of {E} paid this way", Localized Destruction;
+/// "equal to the number of cards in your hand") or literal.
+fn parse_pt_equal_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExpr)> {
+    let (rest, _) = (tag("equal to"), space1).parse(input)?;
+    let (rest, value) = alt((
+        map(parse_quantity_ref, |qty| QuantityExpr::Ref { qty }),
+        parse_quantity_expr_number,
     ))
-    .parse(input)?;
-    let rest = rest.trim_start();
-    let (rest, includes_equal) = map(opt(tag("or equal to")), |e| e.is_some()).parse(rest)?;
-    let rest = rest.trim_start();
+    .parse(rest)?;
+    Ok((rest, (Comparator::EQ, value)))
+}
+
+/// Infix form: "less than [or equal to] <qty>" / "greater than [or equal to] <qty>",
+/// with the inclusive half also printed first: "equal to or greater than <qty>"
+/// (Ironclaw Curse) / "equal to or less than <qty>".
+fn parse_pt_infix_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExpr)> {
+    let (rest, (base_cmp, includes_equal)) = parse_pt_infix_comparator(input)?;
     // CR 208.1: Power and toughness are creature characteristics, so this
     // grammar preserves their comparison threshold as a typed quantity.
     // The threshold may be a dynamic quantity ("less than the number of …") OR a
@@ -611,12 +699,84 @@ fn parse_pt_infix_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExp
     let (rest, value) = alt((
         crate::parser::oracle_nom::quantity::parse_die_result_choice_expr,
         map(parse_quantity_ref, |qty| QuantityExpr::Ref { qty }),
+        // CR 122.1 + CR 608.2c: "the number of [type] counters removed this
+        // way" — the count a removal paid just before (Simic Manipulator).
+        // An activated ability whose cost announces that count rebinds it to
+        // its X (see `AbilityRootTransform::BindRemovedCountersToAnnouncedX`).
+        map(
+            crate::parser::oracle_nom::quantity::parse_counters_removed_this_way_ref,
+            |qty| QuantityExpr::Ref { qty },
+        ),
         parse_quantity_expr_number,
     ))
     .parse(rest)?;
-    // Strict `<`/`>` lower to LE/GE by shifting the threshold by ∓1 (CR 107.1:
-    // integers only, so "less than N" ≡ "≤ N-1").
-    let (comparator, value) = match (base_cmp, includes_equal) {
+    Ok((rest, lower_pt_infix(base_cmp, includes_equal, value)))
+}
+
+/// The comparator head of the infix form: "less than [or equal to]",
+/// "greater than [or equal to]", or the inclusive-first "equal to or
+/// less/greater than". Returns the strict comparator and whether equality is
+/// included; the remainder starts at the threshold.
+fn parse_pt_infix_comparator(input: &str) -> OracleResult<'_, (Comparator, bool)> {
+    let (input, equal_first) =
+        map(opt((tag("equal to or"), space1)), |e| e.is_some()).parse(input)?;
+    let (rest, base_cmp) = alt((
+        value(Comparator::LT, tag("less than")),
+        value(Comparator::GT, tag("greater than")),
+    ))
+    .parse(input)?;
+    let rest = rest.trim_start();
+    let (rest, equal_last) = map(opt(tag("or equal to")), |e| e.is_some()).parse(rest)?;
+    Ok((rest.trim_start(), (base_cmp, equal_first || equal_last)))
+}
+
+/// CR 208.1: "<stat> less than ~'s" — the threshold is the source's own value
+/// of the same stat, its noun elided ("power less than Mirko's"). A following
+/// characteristic noun is the full form, which the general infix tail reads.
+fn parse_pt_elided_self_tail(
+    input: &str,
+    stat: PtStat,
+) -> OracleResult<'_, (Comparator, QuantityExpr)> {
+    let (rest, (base_cmp, includes_equal)) = parse_pt_infix_comparator(input.trim_start())?;
+    let (rest, _) = terminated(
+        alt((tag("~'s"), tag("this creature's"))),
+        not(preceded(
+            space1,
+            alt((
+                tag("power"),
+                tag("toughness"),
+                tag("loyalty"),
+                tag("mana value"),
+            )),
+        )),
+    )
+    .parse(rest)?;
+    let qty = match stat {
+        PtStat::Power => QuantityRef::Power {
+            scope: ObjectScope::Source,
+            target_slot: PowerTargetSlot::Derived,
+        },
+        PtStat::Toughness => QuantityRef::Toughness {
+            scope: ObjectScope::Source,
+        },
+        PtStat::TotalPowerToughness => {
+            return Err(super::error::oracle_err(input));
+        }
+    };
+    Ok((
+        rest,
+        lower_pt_infix(base_cmp, includes_equal, QuantityExpr::Ref { qty }),
+    ))
+}
+
+/// Strict `<`/`>` lower to LE/GE by shifting the threshold by ∓1 (CR 107.1:
+/// integers only, so "less than N" ≡ "≤ N-1").
+fn lower_pt_infix(
+    base_cmp: Comparator,
+    includes_equal: bool,
+    value: QuantityExpr,
+) -> (Comparator, QuantityExpr) {
+    match (base_cmp, includes_equal) {
         (Comparator::LT, true) => (Comparator::LE, value),
         (Comparator::GT, true) => (Comparator::GE, value),
         (Comparator::LT, false) => (
@@ -634,8 +794,7 @@ fn parse_pt_infix_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExp
             },
         ),
         _ => unreachable!("base_cmp is only LT or GT"),
-    };
-    Ok((rest, (comparator, value)))
+    }
 }
 
 /// Postfix form: "<qty> or less" / "<qty> or greater".
@@ -772,10 +931,45 @@ fn parse_independent_chosen_color_grant(input: &str) -> OracleResult<'_, ()> {
                 tag("the color of your choice"),
                 tag("a color of your choice"),
                 tag("color of your choice"),
+                tag("the color of its controller's choice"),
+                tag("color of its controller's choice"),
             )),
         ),
     )
     .parse(input)
+}
+
+/// CR 608.2d + CR 109.4: a fresh choice made by the controller of the object
+/// that gains the keyword ("Target creature gains protection from the color of
+/// its controller's choice" — Wishmonger, Pale Wayfarer), not by the ability's
+/// controller.
+fn parse_target_controller_chosen_color_grant(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        preceded(
+            parse_chosen_color_grant_prefix,
+            preceded(opt(tag("the ")), tag("color of its controller's choice")),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 608.2d + CR 109.4: who makes the fresh colour choice a clause's chosen-colour
+/// grant prints. `You` (the ability's controller) for "the color of your choice";
+/// `ParentTargetController` for "the color of its controller's choice", where
+/// "its" is the object the ability targets.
+pub(crate) fn chosen_color_grant_chooser(clause_text: &str) -> ControllerRef {
+    let lower = clause_text.to_ascii_lowercase();
+    if super::primitives::scan_at_word_boundaries(
+        &lower,
+        parse_target_controller_chosen_color_grant,
+    )
+    .is_some()
+    {
+        ControllerRef::ParentTargetController
+    } else {
+        ControllerRef::You
+    }
 }
 
 /// SINGLE AUTHORITY for a clause's chosen-colour grant provenance. `None` = the
@@ -1335,6 +1529,51 @@ mod tests {
         );
     }
 
+    /// CR 208.1: "power less than ~'s" (Mirko, Obsessive Theorist) elides the
+    /// noun after the self-possessive; the threshold is the source's power. The
+    /// full "~'s power" form keeps reading through the general tail.
+    #[test]
+    fn test_parse_pt_comparison_elided_self_possessive() {
+        let source_power = QuantityExpr::Offset {
+            inner: Box::new(QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::Source,
+                    target_slot: PowerTargetSlot::Derived,
+                },
+            }),
+            offset: -1,
+        };
+        for text in [
+            "power less than ~'s from your graveyard",
+            "power less than ~'s power from your graveyard",
+        ] {
+            let (rest, p) = parse_pt_comparison(text).unwrap();
+            assert_eq!(rest.trim_start(), "from your graveyard", "{text}");
+            assert_eq!(
+                p,
+                FilterProp::PtComparison {
+                    stat: PtStat::Power,
+                    scope: PtValueScope::Current,
+                    comparator: Comparator::LE,
+                    value: source_power.clone(),
+                },
+                "{text}"
+            );
+        }
+        // A different noun after the possessive is not read as the elided power.
+        if let Ok((_, p)) = parse_pt_comparison("power less than ~'s mana value") {
+            assert_ne!(
+                p,
+                FilterProp::PtComparison {
+                    stat: PtStat::Power,
+                    scope: PtValueScope::Current,
+                    comparator: Comparator::LE,
+                    value: source_power,
+                }
+            );
+        }
+    }
+
     #[test]
     fn test_parse_pt_comparison_exact_base_power() {
         let (rest, p) = parse_with_property("with base power 1").unwrap();
@@ -1483,6 +1722,36 @@ mod tests {
     /// list, one EQ comparison per value, and the clause comma after it stays
     /// in the remainder.
     #[test]
+    fn pt_comparison_equal_to_a_quantity() {
+        // CR 208.1: "power equal to <qty>" compares against a typed quantity,
+        // dynamic or literal; before this form the comparison was dropped.
+        let (rest, p) =
+            parse_pt_comparison("power equal to the amount of {e} paid this way gains").unwrap();
+        assert_eq!(rest, " gains");
+        assert_eq!(
+            p,
+            FilterProp::PtComparison {
+                stat: PtStat::Power,
+                scope: PtValueScope::Current,
+                comparator: Comparator::EQ,
+                value: QuantityExpr::Ref {
+                    qty: crate::types::ability::QuantityRef::EventContextAmount,
+                },
+            }
+        );
+        let (_, p) = parse_pt_comparison("toughness equal to 3").unwrap();
+        assert_eq!(
+            p,
+            FilterProp::PtComparison {
+                stat: PtStat::Toughness,
+                scope: PtValueScope::Current,
+                comparator: Comparator::EQ,
+                value: QuantityExpr::Fixed { value: 3 },
+            }
+        );
+    }
+
+    #[test]
     fn pt_comparison_value_list_power() {
         let (rest, p) =
             parse_pt_comparison("power 4, 5, or 6, this enchantment deals 4 damage to any target.")
@@ -1559,6 +1828,32 @@ mod tests {
         );
     }
 
+    /// CR 122.1 + CR 608.2c: "power less than or equal to the number of +1/+1
+    /// counters removed this way" keeps the bound removal count as the
+    /// threshold (Simic Manipulator), so the comparison is not dropped.
+    #[test]
+    fn test_parse_pt_comparison_counters_removed_this_way() {
+        let (rest, p) = parse_pt_comparison(
+            "power less than or equal to the number of +1/+1 counters removed this way",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            p,
+            FilterProp::PtComparison {
+                stat: PtStat::Power,
+                scope: PtValueScope::Current,
+                comparator: Comparator::LE,
+                value: QuantityExpr::Ref {
+                    qty: crate::types::ability::QuantityRef::PreviousEffectAmount {
+                        channel: crate::types::ability::DamageChannel::Total,
+                        aggregate: AggregateFunction::Sum,
+                    },
+                },
+            }
+        );
+    }
+
     /// CR 208.1 + CR 107.1: inclusive-literal boundary — "power less than or equal
     /// to 0" keeps the LITERAL threshold with NO offset (the "or equal to" clause
     /// makes it a non-strict `LE 0`), proving the `0` boundary and the optional
@@ -1575,6 +1870,55 @@ mod tests {
                 comparator: Comparator::LE,
                 value: QuantityExpr::Fixed { value: 0 },
             }
+        );
+    }
+
+    /// CR 208.1: the inclusive half printed first — "equal to or greater than"
+    /// (Ironclaw Curse) / "equal to or less than" — is the same non-strict
+    /// comparison as "greater/less than or equal to", with no ∓1 shift, for a
+    /// literal or a dynamic threshold.
+    #[test]
+    fn test_parse_pt_comparison_infix_equal_first() {
+        for (text, comparator) in [
+            ("power equal to or greater than 3", Comparator::GE),
+            ("toughness equal to or less than 2", Comparator::LE),
+        ] {
+            let (rest, p) = parse_pt_comparison(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            let FilterProp::PtComparison {
+                comparator: got,
+                value,
+                ..
+            } = p
+            else {
+                panic!("{text}: expected PtComparison, got {p:?}");
+            };
+            assert_eq!(got, comparator, "{text}");
+            assert!(
+                matches!(value, QuantityExpr::Fixed { .. }),
+                "{text}: no offset, got {value:?}"
+            );
+        }
+        let (rest, p) = parse_pt_comparison(
+            "power equal to or greater than the enchanted creature's toughness",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        let FilterProp::PtComparison {
+            comparator, value, ..
+        } = p
+        else {
+            panic!("expected PtComparison, got {p:?}");
+        };
+        assert_eq!(comparator, Comparator::GE);
+        assert!(
+            matches!(
+                value,
+                QuantityExpr::Ref {
+                    qty: crate::types::ability::QuantityRef::PropertyAggregate(_)
+                }
+            ),
+            "the enchanted creature's toughness, got {value:?}"
         );
     }
 
@@ -1781,6 +2125,29 @@ mod tests {
                 "{adjacent:?} must NOT be recognized as the printed chosen-colour qualifier"
             );
         }
+    }
+
+    #[test]
+    fn chosen_color_grant_chooser_names_the_targets_controller() {
+        use crate::types::ability::ControllerRef;
+        assert_eq!(
+            chosen_color_grant_chooser(
+                "Target creature gains protection from the color of its controller's choice until end of turn"
+            ),
+            ControllerRef::ParentTargetController
+        );
+        assert_eq!(
+            classify_chosen_color_grant(
+                "Target creature gains protection from the color of its controller's choice until end of turn"
+            ),
+            Some(ChosenColorGrantReference::IncludesIndependentChoice)
+        );
+        assert_eq!(
+            chosen_color_grant_chooser(
+                "Target creature you control gains protection from the color of your choice until end of turn"
+            ),
+            ControllerRef::You
+        );
     }
 
     /// CR 607.2d vs CR 608.2d: `classify_chosen_color_grant`'s single-authority

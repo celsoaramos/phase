@@ -418,6 +418,7 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::Discarded { .. }
         | GameEvent::Cycled { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::BecomesTarget { .. }
         | GameEvent::ReplacementApplied { .. }
@@ -486,6 +487,8 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -523,6 +526,8 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -563,7 +568,8 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::CityBlessingGained { .. }
         | GameEvent::EnduringStoryGained { .. }
         | GameEvent::MonarchChanged { .. }
-        | GameEvent::InitiativeTaken { .. } => LogTone::Positive,
+        | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. } => LogTone::Positive,
         GameEvent::DamageDealt { .. }
         | GameEvent::DamagePrevented { .. }
         | GameEvent::CreatureDestroyed { .. }
@@ -574,6 +580,7 @@ fn tone(event: &GameEvent) -> LogTone {
         GameEvent::LifeChanged { amount, .. } if *amount < 0 => LogTone::Negative,
         // Mana burn only ever costs life.
         GameEvent::ManaBurn { .. } => LogTone::Negative,
+        GameEvent::LifePaid { .. } => LogTone::Negative,
         GameEvent::SpellCast { .. }
         | GameEvent::SpellCopied { .. }
         | GameEvent::AbilityActivated { .. }
@@ -586,6 +593,8 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::CreatureExerted { .. }
         | GameEvent::CreatureEnlisted { .. }
         | GameEvent::SpeedChanged { .. }
@@ -677,6 +686,7 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::CrimeCommitted { .. }
@@ -925,6 +935,11 @@ fn player_action_label(action: PlayerActionKind) -> &'static str {
         PlayerActionKind::Draw => "draws",
         PlayerActionKind::Discard => "discards",
         PlayerActionKind::FaceDilemma => "faces a dilemma",
+        PlayerActionKind::TurnFaceUp => "turns a permanent face up",
+        PlayerActionKind::Foretell => "foretells a card",
+        PlayerActionKind::RollDie => "rolls a die",
+        PlayerActionKind::FlippedCoin { .. } => "flips a coin",
+        PlayerActionKind::TappedLandForMana => "taps a land for mana",
     }
 }
 
@@ -1031,6 +1046,7 @@ fn categorize(event: &GameEvent) -> LogCategory {
         | GameEvent::Discarded { .. }
         | GameEvent::Cycled { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::Foretold { .. }
         | GameEvent::BecameForetold { .. } => LogCategory::Zone,
@@ -1090,6 +1106,8 @@ fn categorize(event: &GameEvent) -> LogCategory {
 
         GameEvent::EffectResolved { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::Attached { .. }
         | GameEvent::Unattached { .. }
         // CR 116.2c: a special action that ends a continuous effect is an
@@ -1141,6 +1159,8 @@ fn categorize(event: &GameEvent) -> LogCategory {
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -1171,6 +1191,8 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
         // already names the milled card and this event exists for mill triggers.
         GameEvent::Milled { .. } => vec![],
         GameEvent::Explored { .. } => vec![],
+        // CR 701.20a: the accompanying `CardsRevealed` already logs the reveal.
+        GameEvent::FirstDrawRevealed { .. } => vec![],
 
         GameEvent::TurnStarted {
             player_id,
@@ -1306,6 +1328,14 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
                 // CR 702.6a: Equip activation.
                 AbilityTag::Equip => " activates equip: ",
                 AbilityTag::Augment => " activates augment: ",
+                // CR 716.2c: a class level activation emits no
+                // `KeywordAbilityActivated` event, so this arm is unreachable.
+                AbilityTag::ClassLevel => " gains a class level: ",
+                // CR 702.24a: cumulative upkeep is a triggered ability — it never
+                // emits a `KeywordAbilityActivated` event, so this arm is unreachable.
+                AbilityTag::CumulativeUpkeep => " pays cumulative upkeep: ",
+                // CR 702.30a: echo is a triggered ability — same as above.
+                AbilityTag::Echo => " pays echo: ",
             };
             vec![
                 player_seg(state, *player_id),
@@ -2342,6 +2372,8 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             vec![text("Abandoned scheme: "), card_seg(state, *scheme_id)]
         }
         GameEvent::InitiativeTaken { .. } => vec![text("Initiative taken")],
+        GameEvent::GiftGiven { .. } => vec![text("Gift given")],
+        GameEvent::LifePaid { amount, .. } => vec![text(&format!("Paid {amount} life"))],
         GameEvent::AttractionOpened { object_id, .. } => {
             vec![text("Opened Attraction "), card_seg(state, *object_id)]
         }
@@ -2469,6 +2501,27 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             text(" declines "),
             card_seg(state, *source_id),
             text("'s optional effect"),
+        ],
+        GameEvent::CumulativeUpkeepUnpaid { player, source_id } => vec![
+            player_seg(state, *player),
+            text(" doesn't pay "),
+            card_seg(state, *source_id),
+            text("'s cumulative upkeep"),
+        ],
+        GameEvent::UpkeepCostPaid {
+            player,
+            source_id,
+            keyword,
+        } => vec![
+            player_seg(state, *player),
+            text(" pays "),
+            card_seg(state, *source_id),
+            text(match keyword {
+                crate::types::triggers::UpkeepCostKeyword::CumulativeUpkeep => {
+                    "'s cumulative upkeep"
+                }
+                crate::types::triggers::UpkeepCostKeyword::Echo => "'s echo cost",
+            }),
         ],
         GameEvent::CombatTaxDeclined { player, dropped } => vec![
             player_seg(state, *player),
@@ -2870,6 +2923,7 @@ mod tests {
                 look_count: Some(3),
                 scry_bottom_count: Some(2),
                 scry_top_count: Some(1),
+                source_id: None,
             }],
             &state,
             &state,
@@ -2912,6 +2966,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         let scry = GameEvent::PlayerPerformedAction {
             player_id: PlayerId(0),
@@ -2919,6 +2974,7 @@ mod tests {
             look_count: Some(1),
             scry_bottom_count: Some(0),
             scry_top_count: Some(1),
+            source_id: None,
         };
         assert!(should_exclude_event(&choice_time));
         assert!(!should_exclude_event(&scry));
@@ -3059,6 +3115,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         let draw_entries = resolve_log_entries(&[draw_event], &state, &state);
         assert!(
@@ -3075,6 +3132,7 @@ mod tests {
             look_count: Some(1),
             scry_bottom_count: Some(0),
             scry_top_count: Some(1),
+            source_id: None,
         };
         let scry_entries = resolve_log_entries(&[scry_event], &state, &state);
         assert_eq!(
@@ -3609,6 +3667,7 @@ mod tests {
                 player_id: PlayerId(0),
                 sides: 20,
                 result: Some(17),
+                natural: Some(17),
                 pre_entry_source: None,
             },
             GameEvent::StartingPlayerContest {
@@ -4435,6 +4494,8 @@ mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
+            life_paid: None,
         };
         let keyword = |source_id| GameEvent::KeywordAbilityActivated {
             ability_tag: AbilityTag::Equip,
@@ -4460,6 +4521,8 @@ mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
+            life_paid: None,
         };
         assert_eq!(lines(&[mana]), 0);
     }

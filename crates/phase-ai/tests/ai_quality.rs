@@ -75,6 +75,7 @@ fn blocks_lethal_attack() {
         });
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: P0,
+            declaring_for: None,
             valid_blocker_ids: vec![blocker],
             valid_block_targets: HashMap::from([(blocker, vec![attacker])]),
             block_requirements: HashMap::new(),
@@ -113,6 +114,7 @@ fn does_not_block_when_safe() {
         });
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: P0,
+            declaring_for: None,
             valid_blocker_ids: vec![blocker],
             valid_block_targets: HashMap::from([(blocker, vec![attacker])]),
             block_requirements: HashMap::new(),
@@ -1210,6 +1212,7 @@ fn ai_vs_ai_completes_combat_sequence() {
         });
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: P0,
+            declaring_for: None,
             valid_blocker_ids: vec![blocker],
             valid_block_targets: HashMap::from([(blocker, vec![attacker])]),
             block_requirements: HashMap::new(),
@@ -1277,6 +1280,7 @@ fn run_ai_actions_non_empty_batch_carries_break_reason() {
         });
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: P0,
+            declaring_for: None,
             valid_blocker_ids: vec![blocker],
             valid_block_targets: HashMap::from([(blocker, vec![attacker])]),
             block_requirements: HashMap::new(),
@@ -1344,6 +1348,7 @@ fn declare_blockers_never_produces_pass_priority() {
         });
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: P0,
+            declaring_for: None,
             valid_blocker_ids: vec![blocker_a, blocker_b],
             valid_block_targets: HashMap::from([
                 (blocker_a, vec![attacker]),
@@ -1380,6 +1385,7 @@ fn attacks_when_opponent_is_at_lethal() {
         state.active_player = P0;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: None,
@@ -1453,6 +1459,7 @@ fn strong_ai_holds_attack_into_animatable_manland_weak_ai_swings() {
         state.active_player = P0;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: None,
@@ -1835,6 +1842,7 @@ fn attacks_with_evasive_creatures() {
         state.active_player = P0;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![flyer],
             valid_attack_targets: vec![AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: None,

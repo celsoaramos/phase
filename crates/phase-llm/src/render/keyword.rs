@@ -33,7 +33,8 @@ use engine::types::ability::{
 use engine::types::keywords::{
     BestowCost, BlitzCost, BloodthirstValue, BuybackCost, CyclingCost, DisguiseCost, EchoCost,
     EmbalmCost, EmergeCost, EntwineCost, EscapeCost, EternalizeCost, EvokeCost, FlashbackCost,
-    GiftKind, HexproofFilter, Keyword, MorphCost, ProtectionTarget, ReplicateCost, WardCost,
+    GiftKind, GiftTokenKind, HexproofFilter, Keyword, MorphCost, ProtectionTarget, ReplicateCost,
+    WardCost,
 };
 use engine::types::mana::{ManaColor, ManaCost};
 
@@ -70,7 +71,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
     };
 
     let text = match keyword {
-        Keyword::Unearth(cost)
+        Keyword::Unearth(AbilityCost::Mana { cost })
         | Keyword::Reconfigure(cost)
         | Keyword::Kicker(cost)
         | Keyword::Equip(cost)
@@ -79,7 +80,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Prowl(cost)
         | Keyword::Megamorph(cost)
         | Keyword::Mayhem(cost)
-        | Keyword::Madness(cost)
+        | Keyword::Madness(AbilityCost::Mana { cost })
         | Keyword::Miracle(cost)
         | Keyword::Dash(cost)
         | Keyword::Harmonize(cost)
@@ -96,17 +97,17 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Plot(cost)
         | Keyword::Offspring(cost)
         | Keyword::LevelUp(cost)
-        | Keyword::Warp(cost)
+        | Keyword::Warp(AbilityCost::Mana { cost })
         | Keyword::Sneak(cost)
         | Keyword::WebSlinging(cost)
-        | Keyword::Squad(cost)
+        | Keyword::Squad(AbilityCost::Mana { cost })
         | Keyword::Transmute(cost)
         | Keyword::Transfigure(cost)
-        | Keyword::Recover(cost)
+        | Keyword::Recover(AbilityCost::Mana { cost })
         | Keyword::Cleave(cost)
         | Keyword::Replicate(ReplicateCost::Mana(cost))
         | Keyword::MoreThanMeetsTheEye(cost)
-        | Keyword::Freerunning(cost)
+        | Keyword::Freerunning(AbilityCost::Mana { cost })
         | Keyword::Specialize(cost)
         | Keyword::Cycling(CyclingCost::Mana(cost))
         | Keyword::Flashback(FlashbackCost::Mana(cost))
@@ -294,6 +295,10 @@ pub fn keyword_text(keyword: &Keyword) -> String {
 
         Keyword::Ward(WardCost::PayLife(life)) => format!("{name}—Pay {life} life"),
         Keyword::Ward(WardCost::Blight(count)) => format!("{name}—Blight {count}"),
+        Keyword::Ward(WardCost::CollectEvidence(amount)) => {
+            format!("{name}—Collect evidence {amount}")
+        }
+        Keyword::Ward(WardCost::ManaDynamic { .. }) => format!("{name} {{X}}"),
         Keyword::Ward(WardCost::Waterbend(cost)) => {
             format!("{name}—Waterbend {}", mana_cost_text(cost))
         }
@@ -320,7 +325,9 @@ pub fn keyword_text(keyword: &Keyword) -> String {
                 Some(quality) => with_detail(format!("from {quality}")),
                 None => name,
             },
-            ProtectionTarget::FromPlayer(_) | ProtectionTarget::EachColor(_) => name,
+            ProtectionTarget::FromPlayer(_)
+            | ProtectionTarget::EachColor(_)
+            | ProtectionTarget::EachManaValueAmong(_) => name,
             ProtectionTarget::RingBearers => with_detail("from Ring-bearers".to_string()),
         },
         // The name already ends "hexproof from".
@@ -335,9 +342,10 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         Keyword::Gift(gift) => with_detail(
             match gift {
                 GiftKind::Card => "a card",
-                GiftKind::Treasure => "a Treasure",
-                GiftKind::Food => "a Food",
-                GiftKind::TappedFish => "a tapped Fish",
+                GiftKind::Token(GiftTokenKind::Treasure) => "a Treasure",
+                GiftKind::Token(GiftTokenKind::Food) => "a Food",
+                GiftKind::Token(GiftTokenKind::TappedFish) => "a tapped Fish",
+                GiftKind::Token(GiftTokenKind::Octopus) => "an Octopus",
                 GiftKind::ExtraTurn => "an extra turn",
             }
             .to_string(),
@@ -474,6 +482,12 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Echo(EchoCost::NonMana(_))
         | Keyword::Entwine(EntwineCost::NonMana(_))
         | Keyword::Escalate(_)
+        | Keyword::Madness(_)
+        | Keyword::Freerunning(_)
+        | Keyword::Warp(_)
+        | Keyword::Squad(_)
+        | Keyword::Recover(_)
+        | Keyword::Unearth(_)
         | Keyword::Ward(_)
         | Keyword::Emerge(_)
         | Keyword::Devour { .. }
@@ -609,6 +623,7 @@ fn protection_filter_text(filter: &TargetFilter) -> Option<String> {
         None => {}
         Some(ControllerRef::You) => words.push("you control".to_string()),
         Some(ControllerRef::Opponent) => words.push("your opponents control".to_string()),
+        Some(ControllerRef::YourTeam) => words.push("your team controls".to_string()),
         Some(
             ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer
@@ -727,7 +742,12 @@ mod tests {
                 "Ward {2}",
             ),
             (Keyword::Ward(WardCost::PayLife(3)), "Ward—Pay 3 life"),
-            (Keyword::Warp(cost(1, &[White])), "Warp {1}{W}"),
+            (
+                Keyword::Warp(AbilityCost::Mana {
+                    cost: cost(1, &[White]),
+                }),
+                "Warp {1}{W}",
+            ),
             (
                 Keyword::Prototype {
                     cost: cost(1, &[White, White]),

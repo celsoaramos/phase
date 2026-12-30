@@ -852,6 +852,7 @@ fn exile_sized_board(
                             zone: Zone::Graveyard,
                         }]),
                 )),
+                constraint: None,
             },
         ],
     };
@@ -1164,6 +1165,7 @@ fn black_mana_replacement(
     let mut replacement = ReplacementDefinition::new(ReplacementEvent::ProduceMana)
         .mana_modification(ManaModification::ReplaceWith {
             mana_type: ManaType::Black,
+            replaces: engine::types::ability::ReplacedMana::AnyType,
         });
     if let Some(condition) = condition {
         replacement = replacement.condition(condition);

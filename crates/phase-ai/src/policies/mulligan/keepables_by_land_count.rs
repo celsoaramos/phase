@@ -12,12 +12,14 @@
 //! - Post-2-mulligan lenient accept (has land + has spell) → `Score { +2.0 }`.
 //! - Post-2-mulligan lenient reject (missing land or spell) →
 //!   `ForceMulligan`.
+//! - Post-2-mulligan single mana source while six cards would still be kept
+//!   (free first mulligan) → `ForceMulligan`.
 //! - Full-size hand with bad land ratio → `ForceMulligan`.
 //! - Full-size hand with no early-castable spell → `ForceMulligan`.
 //! - Full-size hand that passes all checks → `Score { +3.0 }`.
 
 use engine::types::card_type::CoreType;
-use engine::types::game_state::GameState;
+use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType};
 
@@ -25,6 +27,7 @@ use crate::features::DeckFeatures;
 use crate::plan::PlanSnapshot;
 use crate::policies::registry::{PolicyId, PolicyReason};
 
+use super::bracket_keepables::is_fast_mana_object;
 use super::{
     has_spell_face, is_land_source, modal_back_face, MulliganPolicy, MulliganScore, TurnOrder,
 };
@@ -55,6 +58,16 @@ impl MulliganPolicy for KeepablesByLandCount {
             let has_spell = hand
                 .iter()
                 .any(|&oid| state.objects.get(&oid).is_some_and(has_spell_face));
+            if has_land
+                && has_spell
+                && one_mana_source_with_a_card_to_spare(hand, state, mulligans_taken)
+            {
+                return MulliganScore::ForceMulligan {
+                    reason: PolicyReason::new("hand_one_land_after_mulligans")
+                        .with_fact("hand_size", hand_size as i64)
+                        .with_fact("mulligans_taken", mulligans_taken as i64),
+                };
+            }
             if has_land && has_spell {
                 return MulliganScore::Score {
                     delta: 2.0,
@@ -164,6 +177,37 @@ impl MulliganPolicy for KeepablesByLandCount {
                 .with_fact("castable_early", castable_early as i64),
         }
     }
+}
+
+/// CR 103.5c: with a free first mulligan (Commander), the second one still keeps six cards,
+/// so one more try costs a card and leaves five. A single land, with no cheap mana source
+/// beside it, is not worth those six (MagicFinder flag 10e178c4, 29/12/2026: the robot kept
+/// one Mountain and saw its second on turn 17). Off the mulligan step the regime is unknown,
+/// and the lenient rule stands.
+fn one_mana_source_with_a_card_to_spare(
+    hand: &[ObjectId],
+    state: &GameState,
+    mulligans_taken: u8,
+) -> bool {
+    let WaitingFor::MulliganDecision {
+        free_first_mulligan,
+        ..
+    } = &state.waiting_for
+    else {
+        return false;
+    };
+    if engine::game::mulligan::kept_hand_size_after(mulligans_taken, *free_first_mulligan) < 6 {
+        return false;
+    }
+    let sources = hand
+        .iter()
+        .filter_map(|oid| state.objects.get(oid))
+        .filter(|object| {
+            is_land_source(object)
+                || (object.mana_cost.mana_value() <= 1 && is_fast_mana_object(object))
+        })
+        .count();
+    sources < 2
 }
 
 /// Check whether the colors required by a spell's mana cost can be produced
@@ -625,5 +669,38 @@ mod tests {
             }
             _ => panic!("expected Score"),
         }
+    }
+
+    /// Flag 10e178c4: Commander's free first mulligan leaves six cards after the second, so a
+    /// lone Mountain goes back; with a second source, or down to five cards, it stays.
+    #[test]
+    fn one_lander_after_two_mulligans_depends_on_the_cards_left() {
+        let kind = |lands: usize, free_first: bool, taken: u8| {
+            let mut cards: Vec<_> = (0..lands).map(|_| land("Mountain", "Mountain")).collect();
+            cards.extend((lands..7).map(|_| spell_cheap("Goblin", ManaCostShard::Red)));
+            let mut state = setup_game(cards);
+            state.waiting_for = WaitingFor::MulliganDecision {
+                pending: vec![],
+                free_first_mulligan: free_first,
+                declared: Vec::new(),
+            };
+            let hand: Vec<_> = state.players[0].hand.iter().copied().collect();
+            match KeepablesByLandCount.evaluate(
+                &hand,
+                &state,
+                &features(),
+                &plan(),
+                TurnOrder::OnPlay,
+                taken,
+            ) {
+                MulliganScore::Score { reason, .. }
+                | MulliganScore::ForceMulligan { reason }
+                | MulliganScore::ForceKeep { reason } => reason.kind,
+            }
+        };
+        assert_eq!(kind(1, true, 2), "hand_one_land_after_mulligans");
+        assert_eq!(kind(2, true, 2), "hand_lenient_after_mulligans");
+        assert_eq!(kind(1, true, 3), "hand_lenient_after_mulligans");
+        assert_eq!(kind(1, false, 2), "hand_lenient_after_mulligans");
     }
 }

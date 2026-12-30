@@ -204,6 +204,7 @@ fn park_declare_p1(runner: &mut GameRunner, attackers: &[ObjectId]) {
     state.turn_number = 2;
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: P1,
+        declaring_for: None,
         valid_attacker_ids: attackers.to_vec(),
         valid_attack_targets: vec![AttackTarget::Player(P0), AttackTarget::Player(P2)],
         valid_attack_targets_by_attacker: None,
@@ -908,6 +909,7 @@ fn end_of_combat_prune_covers_both_callers_selectively() {
                 defended: engine::types::triggers::AttackTargetFilter::Player,
                 protected_player: Some(P0),
                 protected_scope: None,
+                attackers: None,
             },
         });
     // Second teardown caller (CR 724.2d skip path) through the real function.

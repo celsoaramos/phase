@@ -236,7 +236,7 @@ pub fn apply_debug_action(
 
         DebugAction::ShuffleLibrary { player_id } => {
             validate_player(state, player_id)?;
-            shuffle_library(state, player_id, events);
+            shuffle_library(state, player_id, None, events);
         }
 
         DebugAction::Proliferate { player_id } => {
@@ -796,6 +796,7 @@ pub fn apply_debug_action(
                         })
                         .into_iter()
                         .collect(),
+                    attach_to: None,
                 },
                 vec![TargetRef::Object(source_id)],
                 source_id,
@@ -1278,6 +1279,7 @@ fn route_debug_token_to_battlefield(
         // The debug sandbox stages one printed face as a token; no copy effect creates
         // it (CR 707.8a).
         double_faced: None,
+        attach_to: None,
     };
     let mut token = super::game_object::GameObject::new(
         object_id,

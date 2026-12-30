@@ -2115,6 +2115,11 @@ pub fn fallback_action(
         WaitingFor::CommanderZoneChoice { .. } => {
             issued(|action| matches!(action, GameAction::DecideOptionalEffect { accept: true }))
         }
+        // CR 701.20a: revealing the first draw only adds the source's
+        // "Whenever you reveal … this way" triggers.
+        WaitingFor::FirstDrawRevealChoice { .. } => {
+            issued(|action| matches!(action, GameAction::DecideOptionalEffect { accept: true }))
+        }
         WaitingFor::OptionalEffectChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::TributeChoice { .. }
@@ -2372,7 +2377,8 @@ pub fn fallback_action(
         } => Some(GameAction::FreeCastWindowChoice { selection: None }),
         // CR 107.1c: "repeat this process" — stop as the forced-action default;
         // the candidate generator still explores repeating.
-        WaitingFor::RepeatDecision { .. } => {
+        // CR 705.2: a stoppable coin-flip run — stop keeps the flips won so far.
+        WaitingFor::RepeatDecision { .. } | WaitingFor::CoinFlipContinueChoice { .. } => {
             Some(GameAction::DecideOptionalEffect { accept: false })
         }
 
@@ -2708,6 +2714,10 @@ pub fn fallback_action(
         WaitingFor::PayAmountChoice { min, .. } => {
             Some(GameAction::SubmitPayAmount { amount: *min })
         }
+        // CR 615.7: a shield split has no safe default; any share in the window is legal.
+        WaitingFor::ShieldPreventionSplit { max, .. } => {
+            Some(GameAction::SubmitPayAmount { amount: *max })
+        }
 
         // CR 115.7a: a retarget must change to ANOTHER legal target; keeping the
         // current targets is rejected by `apply_retarget` whenever the current
@@ -2902,9 +2912,15 @@ pub fn fallback_action(
         WaitingFor::KeepExactPermanentsChoice {
             eligible,
             required_count,
+            keeper_slots,
             ..
         } => {
-            let kept = eligible.iter().copied().take(*required_count).collect();
+            let kept = engine::ai_support::keeper_choice_baseline(
+                state,
+                eligible,
+                *required_count,
+                keeper_slots.as_deref(),
+            );
             Some(GameAction::ChooseKeptPermanents { kept })
         }
 
@@ -5328,6 +5344,7 @@ pub(crate) fn deterministic_choice(
     if let WaitingFor::OptionalCostChoice {
         player,
         cost: additional_cost,
+        origin,
         pending_cast,
         ..
     } = &state.waiting_for
@@ -5422,6 +5439,15 @@ pub(crate) fn deterministic_choice(
             engine::types::ability::AdditionalCost::Choice(_) => true,
             engine::types::ability::AdditionalCost::Required(_) => true,
         };
+        // CR 702.174a: promising a gift costs no mana but pays the opponent. Keep it
+        // when the promised trigger has nothing to target (MagicFinder 41e097c7).
+        let pay = pay
+            && !(*origin == engine::types::ability::AdditionalCostOrigin::Gift
+                && crate::tactical_gate::mf_flags_1226b::gift_unlocks_nothing(
+                    state,
+                    *player,
+                    pending_cast.object_id,
+                ));
         // CR 601.2b + CR 601.2h: a Choice offers every alternative in printed
         // order and the caster must pay exactly one. Commit to the first branch
         // that is in the issued candidate domain, that the engine's payability
@@ -5590,6 +5616,36 @@ pub(crate) fn deterministic_choice(
     }
 
     // Combat decisions: delegate to specialized combat AI
+
+    // CR 101.1 + CR 508.1a / CR 509.1a: making an opponent's combat
+    // declaration for them (Odric, Master Tactician; Master Warcraft), the AI
+    // commits only what that player's requirements force: the engine's
+    // completion of an empty proposal is the least-committed legal one.
+    match &state.waiting_for {
+        WaitingFor::DeclareAttackers {
+            declaring_for: Some(_),
+            ..
+        } => {
+            return Some(engine::game::combat::complete_attacker_proposal(
+                state,
+                &[],
+                &[],
+                engine::game::combat::CombatTaxPosture::Refuse,
+            ));
+        }
+        WaitingFor::DeclareBlockers {
+            declaring_for: Some(defender),
+            ..
+        } => {
+            return Some(engine::game::combat::complete_blocker_proposal(
+                state,
+                *defender,
+                &[],
+                engine::game::combat::CombatTaxPosture::Refuse,
+            ));
+        }
+        _ => {}
+    }
 
     // CR 508.1j + CR 509.1f: the declarations below may be completed under
     // `CombatTaxPosture::Accept`, so a rollout reaches the tax prompt that
@@ -7185,6 +7241,7 @@ mod tests {
         state.turn_number = 2;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![engine::game::combat::AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: None,
@@ -10188,6 +10245,7 @@ mod tests {
         let attacker = add_creature(&mut state, PlayerId(0), 4, 4);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![
                 engine::game::combat::AttackTarget::Player(PlayerId(1)),
@@ -10655,6 +10713,7 @@ mod tests {
         let attacker = add_creature(&mut state, PlayerId(0), 4, 4);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![
                 engine::game::combat::AttackTarget::Player(PlayerId(1)),
@@ -12733,6 +12792,7 @@ mod tests {
                     StaticDefinition::new(engine::types::statics::StaticMode::CastFromHandFree {
                         frequency: engine::types::statics::CastFrequency::Unlimited,
                         origin: engine::types::statics::CastFreeOrigin::Hand,
+                        grantee: engine::types::statics::ProhibitionScope::Controller,
                     })
                     .affected(TargetFilter::Any),
                 );
@@ -15166,6 +15226,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(0)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             blocker_assignments: HashMap::new(),
             blocker_to_attacker: HashMap::new(),
@@ -15179,6 +15240,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![blocker],
             valid_block_targets: {
                 let mut m = HashMap::new();
@@ -15219,6 +15281,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![creature],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,
@@ -15251,6 +15314,7 @@ mod tests {
         targets_by_attacker.insert(attacker, vec![player_two]);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![player_one, player_two],
             valid_attack_targets_by_attacker: Some(targets_by_attacker),
@@ -15287,6 +15351,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![creature],
             valid_attack_targets: vec![target],
             valid_attack_targets_by_attacker: None,
@@ -15421,6 +15486,7 @@ mod tests {
         WaitingFor::VoteChoice {
             player: subject,
             remaining_votes: 1,
+            optional_votes: 0,
             options: vec!["friend".to_string(), "foe".to_string()],
             option_labels: vec!["Friend".to_string(), "Foe".to_string()],
             remaining_voters: Vec::new(),
@@ -15432,6 +15498,7 @@ mod tests {
             actor: engine::types::game_state::VoteActor::Delegated(controller),
             tally_mode: engine::types::ability::VoteTally::PerVote,
             candidate_objects: engine::im::Vector::new(),
+            candidate_players: None,
             outcome_template: None,
             visibility: engine::types::ability::VoteVisibility::Open,
             chain_root_targets: Vec::new(),
@@ -15878,6 +15945,7 @@ mod tests {
         state.waiting_for = WaitingFor::VoteChoice {
             player: controller,
             remaining_votes: 1,
+            optional_votes: 0,
             options: vec!["evidence".to_string(), "bribery".to_string()],
             option_labels: vec!["Evidence".to_string(), "Bribery".to_string()],
             remaining_voters: Vec::new(),
@@ -15892,6 +15960,7 @@ mod tests {
             outcome_template: None,
             visibility: engine::types::ability::VoteVisibility::Open,
             chain_root_targets: Vec::new(),
+            candidate_players: None,
         };
         let action = fallback_action_default(&state).expect("fallback returns an action");
         assert!(
@@ -18884,6 +18953,7 @@ mod tests {
             unchosen_pile_effect: None,
             source_id: eligible[0],
             pile_source: engine::types::ability::PileSource::Battlefield,
+            chooser_rule: engine::types::game_state::PileChooser::Fixed,
         };
 
         assert_eq!(
@@ -19353,6 +19423,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         let config = create_config(AiDifficulty::VeryHard, Platform::Native);
@@ -19427,6 +19498,7 @@ mod tests {
             second_keep: None,
             prior_kept: Vec::new(),
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         let contract = AiDecisionContract::issue(&state, ai);
@@ -19543,6 +19615,8 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint,
+                selection: Default::default(),
+                conditional_enter_with_counters: Vec::new(),
             },
             Vec::new(),
             source,
@@ -19561,7 +19635,7 @@ mod tests {
     fn dig_choice_under_a_budget_answers_from_the_issued_domain() {
         let budget = engine::types::ability::ChooseFromZoneConstraint::TotalManaValue {
             comparator: engine::types::ability::Comparator::LE,
-            value: 4,
+            value: Box::new(QuantityExpr::Fixed { value: 4 }),
         };
         let (mut state, pool) = budget_dig_state(Some(budget));
         for &id in &pool[..2] {
@@ -19745,6 +19819,7 @@ mod tests {
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             }
         });
         push("SurveilChoice", &|state| WaitingFor::SurveilChoice {
@@ -19759,6 +19834,7 @@ mod tests {
             decline_runs_continuation: false,
             cardinality: engine::types::ability::ObjectSelectionCardinality::SINGLE,
             pending_mana_ability: None,
+            role: engine::types::game_state::RevealChoiceRole::ChooseAmongShown,
         });
         push("SearchChoice", &|state| WaitingFor::SearchChoice {
             player: PlayerId(0),
@@ -20458,6 +20534,8 @@ mod tests {
             min: 1,
             max: Some(2),
             trigger_event: None,
+            constraint: None,
+            eligibility: None,
         };
 
         let contract = AiDecisionContract::issue(&state, ai);
@@ -21044,6 +21122,8 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            selection: Default::default(),
+            conditional_enter_with_counters: Vec::new(),
         });
         let spell_id = builder.id();
         let mut runner = scenario.build();

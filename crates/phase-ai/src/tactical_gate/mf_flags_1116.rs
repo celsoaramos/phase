@@ -94,16 +94,20 @@ fn sacrifice_has_a_window(state: &GameState, player: PlayerId) -> bool {
             return false;
         }
         let trigger = active.definition;
-        let reads_leaving = matches!(
-            trigger.mode,
-            TriggerMode::ChangesZone
-                | TriggerMode::ChangesZoneAll
-                | TriggerMode::LeavesBattlefield
-                | TriggerMode::Sacrificed
-                | TriggerMode::SacrificedOnce
-        );
-        reads_leaving && !is_modular_trigger(source, trigger)
+        reads_leaving(&trigger.mode) && !is_modular_trigger(source, trigger)
     })
+}
+
+/// A trigger mode that sees a permanent leave the battlefield or be sacrificed.
+pub(super) fn reads_leaving(mode: &TriggerMode) -> bool {
+    matches!(
+        mode,
+        TriggerMode::ChangesZone
+            | TriggerMode::ChangesZoneAll
+            | TriggerMode::LeavesBattlefield
+            | TriggerMode::Sacrificed
+            | TriggerMode::SacrificedOnce
+    )
 }
 
 /// CR 702.43a: Modular's dies trigger only moves the source's +1/+1 counters to an

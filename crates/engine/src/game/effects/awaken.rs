@@ -25,7 +25,7 @@
 
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, ControllerRef, Duration, Effect, PtValue, QuantityExpr,
-    TargetFilter, TypedFilter,
+    SubAbilityLink, TargetFilter, TypedFilter,
 };
 use crate::types::counter::CounterType;
 use crate::types::keywords::Keyword;
@@ -111,7 +111,14 @@ pub fn append_awaken_rider(def: &mut AbilityDefinition, count: u32) {
             .as_deref_mut()
             .expect("checked is_some above");
     }
-    tail.sub_ability = Some(Box::new(build_awaken_rider(count)));
+    // CR 702.113a + CR 608.2c: the awaken rider is a spell ability of its own,
+    // the NEXT instruction after the printed text, not a step of the printed
+    // text's last instruction. Linked as a continuation, a printed prevention
+    // shield would host it as an "if damage is prevented this way" rider and the
+    // land would never be animated.
+    let mut rider = build_awaken_rider(count);
+    rider.sub_link = SubAbilityLink::SequentialSibling;
+    tail.sub_ability = Some(Box::new(rider));
 }
 
 #[cfg(test)]
@@ -144,6 +151,9 @@ mod tests {
 
         // Chain tail head: PutCounter{Plus1Plus1, Fixed(2), land you control}.
         let put = def.sub_ability.as_deref().expect("rider appended");
+        // CR 608.2c: the rider is the next instruction, never a continuation of
+        // the printed effect (a prevention shield would host a continuation).
+        assert_eq!(put.sub_link, SubAbilityLink::SequentialSibling);
         match &*put.effect {
             Effect::PutCounter {
                 counter_type,

@@ -287,6 +287,12 @@ pub(crate) fn complete_mill_delivery(
         }
         moved.push(object_id);
         if is_mill {
+            // CR 701.17a + CR 701.17c: mark the card in the zone it moved to,
+            // for "cards … that were milled this turn".
+            let turn = state.turn_number;
+            if let Some(object) = state.objects.get_mut(&object_id) {
+                object.milled_turn = Some(turn);
+            }
             events.push(GameEvent::Milled {
                 player_id,
                 object_id,

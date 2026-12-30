@@ -236,7 +236,7 @@ fn destroy_single_object_known_no_pause(
 fn destroy_group_start(state: &GameState, ability: &ResolvedAbility, events_len: usize) -> usize {
     match ability.instruction_join.unwrap_or_default() {
         InstructionJoin::ListSlot => crate::game::zones::open_instruction_start(state, events_len),
-        InstructionJoin::Own => events_len,
+        InstructionJoin::Own | InstructionJoin::Repeat => events_len,
     }
 }
 
@@ -374,7 +374,20 @@ pub(super) fn destroyed_targets(state: &GameState, ability: &ResolvedAbility) ->
     //
     // Gated on `ability.targets.is_empty()` so a genuinely targeted destroy still
     // affects exactly the chosen targets (CR 608.2b).
+    //
+    // CR 608.2c: "destroy those permanents" after a resolution-time choice
+    // ("you destroy four lands you control" lowers to a choice of four, then a
+    // destroy of the chosen set) names the chain's tracked set, which no target
+    // announcement binds — so the chain's announced targets (a player the spell
+    // targets, carried down the chain) never stand in for it; the shared
+    // filter resolver reads the set's live members.
     match target_filter {
+        Some(
+            filter @ (TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }),
+        ) => crate::game::targeting::resolved_object_ids_for_filter(state, ability, filter)
+            .into_iter()
+            .map(TargetRef::Object)
+            .collect(),
         Some(filter)
             if ability.targets.is_empty()
                 && crate::game::targeting::is_pure_event_context_filter(filter) =>
@@ -473,7 +486,10 @@ pub fn resolve_all(
 
     // Collect matching object IDs that are on the battlefield and not indestructible.
     // CR 107.3a + CR 601.2b: ability-context filter evaluation.
-    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    // CR 603.2 + CR 608.2c: a triggered mass destroy binds its triggering
+    // object, so "destroy all other permanents with that name" (Eye of
+    // Singularity) spares the permanent whose entry triggered it.
+    let ctx = crate::game::targeting::ability_target_filter_context(state, ability);
     let matching: Vec<_> = state
         .battlefield
         .iter()

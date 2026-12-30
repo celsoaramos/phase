@@ -312,6 +312,7 @@ fn assert_uncommitted_battlefield_search(search: &ClauseIr, put: &ClauseIr, shuf
             followup: None,
             intrinsic: Some(ContinuationAst::SearchDestination {
                 destination: Zone::Battlefield,
+                or_destination: None,
                 enters_under: EntersUnderSpec::Default,
                 enter_tapped: true,
                 reveal: false,
@@ -1643,6 +1644,7 @@ fn search_result_guard_source_relation_refuses_intervening_or_guarded_authority(
             "Reveal it",
             parsed_clause(Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             }),
             Some(ClauseBoundary::Sentence),
             ClauseDisposition::Continue {
@@ -1731,6 +1733,7 @@ fn search_result_guard_source_relation_refuses_intervening_or_guarded_authority(
     let hand = || {
         Some(ContinuationAst::SearchDestination {
             destination: Zone::Hand,
+            or_destination: None,
             enter_tapped: false,
             enters_under: Default::default(),
             reveal: false,
@@ -2120,45 +2123,56 @@ fn unrevealed_search_type_gate_reads_selected_target() {
 }
 
 /// SHAPE: delivered topology must not claim the charter-deferred art
-/// condition or Auratouched Mage's remaining unsupported clauses.
+/// condition (Selfie Preservation).
 #[test]
 fn conditional_search_unsupported_clauses_remain_explicit_gaps() {
-    for (name, oracle, types) in [
-        ("Selfie Preservation", REFUSED_ART_SEARCH, vec!["Sorcery"]),
-        ("Auratouched Mage", "When this creature enters, search your library for an Aura card that could enchant it. If this creature is still on the battlefield, put that Aura card onto the battlefield attached to it. Otherwise, reveal the Aura card and put it into your hand. Then shuffle.", vec!["Creature"]),
-    ] {
+    // Auratouched Mage left this list once its source-still gate, attached
+    // delivery and reveal-to-hand alternative became executable; its positive
+    // shape lives in `auratouched_mage_gates_the_attached_put_on_the_source_staying`.
+    for (name, oracle, types) in [("Selfie Preservation", REFUSED_ART_SEARCH, vec!["Sorcery"])] {
         let parsed = parse_card(oracle, name, &[], &types);
-        let roots: Vec<_> = parsed.abilities.iter().chain(parsed.triggers.iter().filter_map(|trigger| trigger.execute.as_deref())).collect();
+        let roots: Vec<_> = parsed
+            .abilities
+            .iter()
+            .chain(
+                parsed
+                    .triggers
+                    .iter()
+                    .filter_map(|trigger| trigger.execute.as_deref()),
+            )
+            .collect();
         let mut search = false;
         let mut strict_fragments = Vec::new();
         let mut shuffles = 0;
         for root in roots {
             let _ = crate::types::ability_visit::visit_ability_def(root, &mut |effect| {
                 search |= matches!(effect, Effect::SearchLibrary { .. });
-                if name != "Auratouched Mage" {
-                    assert!(!matches!(effect, Effect::ChangeZone { .. }), "the full refused pair has no executable destination: {name}: {effect:?}");
-                    if let Effect::SearchLibrary { reveal, .. } = effect {
-                        assert!(*reveal);
-                    }
-                } else {
-                    // The separate intrinsic Battlefield/attachment path remains
-                    // deferred; neither refused clause supplies Reveal or Hand delivery.
-                    assert!(!matches!(effect, Effect::Reveal { .. } | Effect::ChangeZone { destination: Zone::Hand, .. }), "the refused Aura alternative has no executable reveal or Hand destination: {effect:?}");
+                assert!(
+                    !matches!(effect, Effect::ChangeZone { .. }),
+                    "the full refused pair has no executable destination: {name}: {effect:?}"
+                );
+                if let Effect::SearchLibrary { reveal, .. } = effect {
+                    assert!(*reveal);
                 }
                 shuffles += usize::from(matches!(effect, Effect::Shuffle { .. }));
-                if matches!(effect, Effect::Unimplemented { name, .. } if name == "search_result_condition") {
-                    strict_fragments.push(effect.unimplemented_description().expect("strict source fragment").to_string());
+                if matches!(effect, Effect::Unimplemented { name, .. } if name == "search_result_condition")
+                {
+                    strict_fragments.push(
+                        effect
+                            .unimplemented_description()
+                            .expect("strict source fragment")
+                            .to_string(),
+                    );
                 }
                 std::ops::ControlFlow::Continue(())
             });
         }
         assert!(search, "positive real search reach: {name}: {parsed:?}");
         assert_eq!(shuffles, 1);
-        let expected_fragments = if name == "Selfie Preservation" {
-            ["If there's a tree in its art, put it onto the battlefield tapped", "Otherwise, put it into your hand"]
-        } else {
-            ["If this creature is still on the battlefield, put that Aura card onto the battlefield attached to it", "Otherwise, reveal the Aura card and put it into your hand"]
-        };
+        let expected_fragments = [
+            "If there's a tree in its art, put it onto the battlefield tapped",
+            "Otherwise, put it into your hand",
+        ];
         assert_eq!(strict_fragments, expected_fragments.map(|fragment| normalize_card_name_refs(fragment, name)), "both complete refused source clauses retain their exact category and fragments: {name}: {parsed:?}");
     }
 }
@@ -3392,6 +3406,7 @@ fn strax_choose_a_player_at_random_records_random_selection() {
         Effect::Choose {
             choice_type:
                 ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::Independent,
                 },
             selection,
@@ -3418,6 +3433,7 @@ fn gluntch_choose_player_chain_parses_with_chosen_player_scopes() {
             def.effect.as_ref(),
             Effect::Choose {
                 choice_type: ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::Independent
                 },
                 ..
@@ -3450,6 +3466,7 @@ fn gluntch_choose_player_chain_parses_with_chosen_player_scopes() {
             node2.effect.as_ref(),
             Effect::Choose {
                 choice_type: ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices
                 },
                 ..
@@ -3478,6 +3495,7 @@ fn gluntch_choose_player_chain_parses_with_chosen_player_scopes() {
             node4.effect.as_ref(),
             Effect::Choose {
                 choice_type: ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices
                 },
                 ..
@@ -3847,6 +3865,56 @@ fn baleful_mastery_opponent_draw_uses_choose_not_cast_target() {
         matches!(exile.effect.as_ref(), Effect::ChangeZone { .. }),
         "exile must be chained after draw, got {:?}",
         exile.effect
+    );
+}
+
+/// CR 118.9 + CR 608.2c: Ingenious Mastery — the paid branch gates the draw,
+/// the opponent's Treasures and their scry; "If that cost wasn't paid" gates
+/// the draw-X sentence on the negation.
+#[test]
+fn ingenious_mastery_gates_each_sentence_on_alternative_cost_polarity() {
+    let text = "If the {2}{U} cost was paid, you draw three cards, then an opponent creates two Treasure tokens and they scry 2. If that cost wasn't paid, you draw X cards.";
+    let def = parse_effect_chain(text, AbilityKind::Spell);
+    assert_eq!(
+        def.condition,
+        Some(AbilityCondition::AlternativeManaCostPaid)
+    );
+    let mut node = Some(&def);
+    let mut effects = Vec::new();
+    let mut negated_draw = false;
+    while let Some(n) = node {
+        effects.push(n.effect.as_ref().clone());
+        if matches!(
+            n.effect.as_ref(),
+            Effect::Draw {
+                count: QuantityExpr::Ref { .. },
+                ..
+            }
+        ) {
+            negated_draw = n.condition
+                == Some(AbilityCondition::Not {
+                    condition: Box::new(AbilityCondition::AlternativeManaCostPaid),
+                });
+        }
+        node = n.sub_ability.as_deref();
+    }
+    assert!(
+        effects.iter().any(|e| matches!(e, Effect::Token { .. })),
+        "Treasure tokens missing: {effects:?}"
+    );
+    assert!(
+        effects.iter().any(|e| matches!(e, Effect::Scry { .. })),
+        "scry missing: {effects:?}"
+    );
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::Unimplemented { .. })),
+        "nothing may stay unparsed: {effects:?}"
+    );
+    assert!(
+        negated_draw,
+        "draw X must be gated on the unpaid cost: {def:?}"
     );
 }
 
@@ -4794,4 +4862,16 @@ fn every_player_declaring_clause_carries_a_distinct_tag() {
     declared_player_groups(&parsed, &mut reads, &mut tags);
     assert!(reads.is_empty());
     assert_eq!(tags.len(), 2, "{tags:?}");
+}
+
+/// CR 102.1 + CR 608.2d: "another player" is a choice restricted to players
+/// other than the chooser; "a player" stays unrestricted.
+#[test]
+fn another_player_choice_noun_excludes_the_chooser() {
+    let (rest, another) = parse_player_choice_noun("another player").unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(another, ChoiceType::another_player());
+    let (_, any) = parse_player_choice_noun("a player").unwrap();
+    assert_eq!(any, ChoiceType::player());
+    assert_ne!(another, any);
 }

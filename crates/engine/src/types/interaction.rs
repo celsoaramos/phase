@@ -337,6 +337,8 @@ pub enum InteractionManaSpecialAction {
     Foretell,
     /// CR 116.2f: pay a card’s Suspend cost.
     Suspend,
+    /// CR 116.2d: pay a static ability's printed cost to ignore its effect.
+    IgnoreStaticEffect,
 }
 
 /// CR 106.6: Viewer-safe mirror of the runtime `SpellProperty` leaf — a static
@@ -453,6 +455,7 @@ pub enum InteractionManaRestriction {
     },
     Impossible,
     ConvokePayment,
+    NotForGenericMana,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -660,6 +663,8 @@ pub enum InteractionActionCode {
     PrecastCopyShortcut,
     /// CR 116.2c: pay a continuous effect's printed termination cost to end it.
     EndContinuousEffect,
+    /// CR 116.2d: pay a static ability's printed cost to ignore its effect.
+    IgnoreStaticEffect,
     /// Un-card actions: opt-in toggle, gestures, and "Gotcha!" (no CR entry).
     UnAction,
     Debug,

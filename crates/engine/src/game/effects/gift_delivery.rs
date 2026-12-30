@@ -5,7 +5,7 @@ use crate::types::ability::{
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, PendingEffectResolved};
-use crate::types::keywords::GiftKind;
+use crate::types::keywords::{GiftKind, GiftTokenKind};
 use crate::types::mana::ManaColor;
 use crate::types::player::PlayerId;
 use crate::types::zones::EtbTapState;
@@ -46,6 +46,11 @@ pub fn resolve(
     if !promised {
         return Ok(());
     }
+    // CR 702.174c: the gift is given as this gift-promised spell or gift trigger
+    // resolves, whether or not its recipient is still in the game.
+    events.push(GameEvent::GiftGiven {
+        player_id: ability.controller,
+    });
 
     // CR 702.174a/e: Deliver to the opponent chosen when the gift cost was paid.
     // Prefer the cast-time SpellContext latch, then the finalize stamp on the
@@ -99,30 +104,10 @@ fn deliver(
         GiftKind::Card => {
             deliver_card_draw(state, events, opponent)?;
         }
-        // CR 702.174h: "Gift a Treasure" means the chosen player creates a Treasure token.
-        GiftKind::Treasure => {
-            create_gift_token(
-                state,
-                ability,
-                opponent,
-                GiftToken::artifact("Treasure"),
-                events,
-            )?;
-        }
-        // CR 702.174d: "Gift a Food" means the chosen player creates a Food token.
-        GiftKind::Food => {
-            create_gift_token(
-                state,
-                ability,
-                opponent,
-                GiftToken::artifact("Food"),
-                events,
-            )?;
-        }
-        // CR 702.174f: "Gift a tapped Fish" means the chosen player creates a
-        // tapped 1/1 blue Fish creature token.
-        GiftKind::TappedFish => {
-            create_gift_token(state, ability, opponent, GiftToken::tapped_fish(), events)?;
+        // CR 702.174d / CR 702.174f / CR 702.174h / CR 702.174i: a token gift
+        // means the chosen player creates that predefined token.
+        GiftKind::Token(token) => {
+            create_gift_token(state, ability, opponent, GiftToken::of(token), events)?;
         }
         // CR 702.174g: "Gift an extra turn" means "The chosen player takes an
         // extra turn after this one." CR 500.7 owns the queue, so this routes
@@ -192,19 +177,33 @@ impl GiftToken {
         }
     }
 
-    /// CR 702.174f: a tapped 1/1 blue Fish creature token.
-    fn tapped_fish() -> Self {
+    /// A blue creature token with equal power and toughness.
+    fn blue_creature(name: &'static str, size: i32, tapped: EtbTapState) -> Self {
         Self {
-            name: "Fish",
-            power_toughness: 1,
+            name,
+            power_toughness: size,
             core_type: "Creature",
             colors: vec![ManaColor::Blue],
-            tapped: EtbTapState::Tapped,
+            tapped,
+        }
+    }
+
+    /// The token each token gift creates.
+    fn of(kind: GiftTokenKind) -> Self {
+        match kind {
+            // CR 702.174h: a Treasure token.
+            GiftTokenKind::Treasure => Self::artifact("Treasure"),
+            // CR 702.174d: a Food token.
+            GiftTokenKind::Food => Self::artifact("Food"),
+            // CR 702.174f: a tapped 1/1 blue Fish creature token.
+            GiftTokenKind::TappedFish => Self::blue_creature("Fish", 1, EtbTapState::Tapped),
+            // CR 702.174i: an 8/8 blue Octopus creature token.
+            GiftTokenKind::Octopus => Self::blue_creature("Octopus", 8, EtbTapState::Unspecified),
         }
     }
 }
 
-/// CR 702.174d/f/h + CR 111.2: the chosen player creates the gift token, so it
+/// CR 702.174d/f/h/i + CR 111.2: the chosen player creates the gift token, so it
 /// resolves as that player's own token creation through the standard token
 /// resolver, as `investigate` does for its Clue. That makes it a token for every
 /// token rule (CR 111.1, the CR 704.5d cleanup, "token" filters), gives it its
@@ -310,6 +309,10 @@ mod tests {
         assert_eq!(
             events,
             vec![
+                // CR 702.174c: the controller gave the gift.
+                GameEvent::GiftGiven {
+                    player_id: PlayerId(0),
+                },
                 GameEvent::ExtraTurnCreated {
                     player_id: PlayerId(1),
                     anchor: state.active_player,
@@ -322,7 +325,7 @@ mod tests {
             ]
         );
         let turn = &state.extra_turns[0];
-        let GameEvent::ExtraTurnCreated { player_id, anchor } = &events[0] else {
+        let GameEvent::ExtraTurnCreated { player_id, anchor } = &events[1] else {
             unreachable!();
         };
         assert_eq!((*player_id, *anchor), (turn.player, turn.anchor));
@@ -443,7 +446,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         let mut events = Vec::new();
 
-        let ability = make_gift_ability(GiftKind::Treasure, true);
+        let ability = make_gift_ability(GiftKind::Token(GiftTokenKind::Treasure), true);
         resolve(&mut state, &ability, &mut events).unwrap();
 
         let tokens = recipient_tokens(&state);
@@ -472,7 +475,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         let mut events = Vec::new();
 
-        let ability = make_gift_ability(GiftKind::TappedFish, true);
+        let ability = make_gift_ability(GiftKind::Token(GiftTokenKind::TappedFish), true);
         resolve(&mut state, &ability, &mut events).unwrap();
 
         let tokens = recipient_tokens(&state);
@@ -492,12 +495,34 @@ mod tests {
         assert!(token.card_types.core_types.contains(&CoreType::Creature));
     }
 
+    /// CR 702.174i: "Gift an Octopus" — the chosen player creates an untapped
+    /// 8/8 blue Octopus creature token.
+    #[test]
+    fn gift_octopus_creates_an_untapped_eight_eight_blue_octopus() {
+        let mut state = GameState::new_two_player(42);
+        let mut events = Vec::new();
+
+        let ability = make_gift_ability(GiftKind::Token(GiftTokenKind::Octopus), true);
+        resolve(&mut state, &ability, &mut events).unwrap();
+
+        let tokens = recipient_tokens(&state);
+        let [token] = tokens.as_slice() else {
+            panic!("one Octopus token for the opponent, got {tokens:?}");
+        };
+        assert_eq!(token.controller, PlayerId(1));
+        assert_eq!((token.power, token.toughness), (Some(8), Some(8)));
+        assert!(!token.tapped, "the Octopus enters untapped");
+        assert_eq!(token.color, vec![ManaColor::Blue]);
+        assert_eq!(token.card_types.subtypes, vec!["Octopus".to_string()]);
+        assert_eq!(token.card_types.core_types, vec![CoreType::Creature]);
+    }
+
     #[test]
     fn gift_food_creates_food_token_for_opponent() {
         let mut state = GameState::new_two_player(42);
         let mut events = Vec::new();
 
-        let ability = make_gift_ability(GiftKind::Food, true);
+        let ability = make_gift_ability(GiftKind::Token(GiftTokenKind::Food), true);
         resolve(&mut state, &ability, &mut events).unwrap();
 
         let tokens = recipient_tokens(&state);
@@ -530,7 +555,7 @@ mod tests {
         let mut events = Vec::new();
         resolve(
             &mut state,
-            &make_gift_ability(GiftKind::TappedFish, true),
+            &make_gift_ability(GiftKind::Token(GiftTokenKind::TappedFish), true),
             &mut events,
         )
         .unwrap();

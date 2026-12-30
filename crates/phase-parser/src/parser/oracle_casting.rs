@@ -247,6 +247,25 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
     // "you may [cost]" → Optional wrapping
     if let Ok((opt_lower, _)) = tag::<_, _, OracleError<'_>>("you may ").parse(body_lower) {
         let opt_raw = &body_raw[body_raw.len() - opt_lower.len()..];
+        // CR 601.2b + CR 601.2f: "you may pay {M} any number of times" is one
+        // optional additional cost the caster may pay repeatedly; each payment
+        // is counted (Taste of Paradise: "… for each additional {1}{G} you
+        // paid").
+        if let Ok((_, cost)) = all_consuming(preceded(
+            tag_no_case::<_, _, OracleError<'_>>("pay "),
+            terminated(
+                nom_primitives::parse_mana_cost,
+                tag_no_case(" any number of times"),
+            ),
+        ))
+        .parse(opt_raw)
+        {
+            return Some(AdditionalCost::Optional {
+                cost: AbilityCost::Mana { cost },
+                printed_additional_cost_ordinal: None,
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+            });
+        }
         let cost =
             super::oracle_cost::parse_single_cost_in(opt_raw, CostChannel::SpellAdditionalCost);
         if is_spelled_out_behold_prefix(opt_lower) && !matches!(cost, AbilityCost::Behold { .. }) {
@@ -308,6 +327,12 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
     // `SpellAdditionalCost` stays the authority for each leg's cost.
     if let Some(costs) = parse_additional_cost_alternatives(body_raw) {
         return Some(AdditionalCost::Choice(costs));
+    }
+
+    // CR 107.1c + CR 601.2h: "tap any number of untapped creatures you
+    // control" (Burn at the Stake) taps a freely chosen set as the cost.
+    if let Some(cost) = super::oracle_cost::parse_tap_any_number_spell_cost(body_lower) {
+        return Some(AdditionalCost::Required(cost));
     }
 
     if let Some(cost) = super::oracle_cost::parse_binary_cost_conjunction_nom_in(
@@ -517,18 +542,20 @@ pub fn parse_spell_casting_option_line(text: &str, card_name: &str) -> Option<Sp
 fn split_leading_if_clause(text: &str) -> (Option<&str>, &str) {
     let trimmed = text.trim();
     let lower = trimmed.to_lowercase();
-    if tag::<_, _, OracleError<'_>>("if ")
-        .parse(lower.as_str())
-        .is_err()
-    {
+    // CR 601.3d: "If <condition>, …" and "As long as <condition>, …" (Hungering
+    // Yeti) both gate a casting option on a condition checked as it is cast.
+    let Some(((), after)) = nom_on_lower(trimmed, &lower, |input| {
+        value(
+            (),
+            alt((tag::<_, _, OracleError<'_>>("if "), tag("as long as "))),
+        )
+        .parse(input)
+    }) else {
         return (None, trimmed);
-    }
+    };
 
-    if let Some((condition, rest)) = trimmed.split_once(", ") {
-        return (
-            Some(condition.trim_start_matches("If ").trim()),
-            rest.trim(),
-        );
+    if let Some((condition, rest)) = after.split_once(", ") {
+        return (Some(condition.trim()), rest.trim());
     }
 
     (None, trimmed)
@@ -861,6 +888,23 @@ pub(crate) fn parse_spend_only_on_x_clause(input: &str) -> OracleResult<'_, Cast
     Ok((rest, CastingRestriction::SpendOnlyOnX { colors }))
 }
 
+/// CR 107.3a + CR 601.2b: Parse a spell's "X can't be greater than <quantity>."
+/// line into the announcement bound on its {X}. The quantity is read by the
+/// shared quantity authority; a phrase it cannot read declines the line.
+pub fn parse_announced_x_cap_line(lower: &str) -> Option<CastingRestriction> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("x "),
+        alt((tag("can't"), tag("can\u{2019}t"), tag("cannot"))),
+        tag(" be greater than "),
+    )
+        .parse(lower.trim())
+        .ok()?;
+    let qty = super::oracle_quantity::parse_quantity_ref(rest.trim().trim_end_matches('.'))?;
+    Some(CastingRestriction::AnnouncedXAtMost {
+        maximum: crate::types::ability::QuantityExpr::Ref { qty },
+    })
+}
+
 /// CR 601.2b / CR 601.2h: Extract a "Spend only ... on X." prefix from a line, returning
 /// the remainder of the line and the parsed `CastingRestriction`. Uses `nom_on_lower`
 /// to safely map the remainder back across case and Unicode transformations.
@@ -910,6 +954,9 @@ pub fn parse_casting_restriction_line(text: &str) -> Option<Vec<CastingRestricti
         }
     }
     if let Some(restriction) = parse_negative_self_casting_restriction(&trimmed_lower) {
+        return Some(vec![restriction]);
+    }
+    if let Some(restriction) = parse_announced_x_cap_line(&trimmed_lower) {
         return Some(vec![restriction]);
     }
     // Also try after stripping an ability word prefix (e.g., "From the Future — You can't cast ~...").
@@ -1155,6 +1202,15 @@ fn parse_timing_restriction(
 ) -> nom::IResult<&str, CastingRestriction, OracleError<'_>> {
     use nom::sequence::preceded;
     alt((
+        // CR 506.1 + CR 509.1: "before combat or during combat before blockers
+        // are declared" (Berserker's Frenzy) is the union of the part of the turn
+        // before the combat phase and the combat steps before the named one —
+        // plainly "before <step>" of the turn's combat. No `DuringCombat` is
+        // emitted, so the window stays open before combat.
+        preceded(
+            (tag("before combat or during combat "), tag("before ")),
+            parse_before_phrase,
+        ),
         preceded(tag("during "), parse_during_phrase),
         preceded(tag("before "), parse_before_phrase),
         preceded(tag("after "), parse_after_phrase),
@@ -1311,6 +1367,28 @@ mod tests {
     use crate::types::mana::{ManaColor, ManaCost};
     use crate::types::zones::Zone;
 
+    /// CR 506.1 + CR 509.1: "before combat or during combat before blockers are
+    /// declared" is one window, before the turn's declare blockers step; it does
+    /// not confine the spell to combat.
+    #[test]
+    fn before_combat_or_during_combat_before_a_step_is_one_window() {
+        assert_eq!(
+            parse_casting_restriction_line(
+                "Cast this spell only before combat or during combat before blockers are declared."
+            ),
+            Some(vec![CastingRestriction::BeforeBlockersDeclared])
+        );
+        assert_eq!(
+            parse_casting_restriction_line(
+                "Cast this spell only during combat before blockers are declared."
+            ),
+            Some(vec![
+                CastingRestriction::DuringCombat,
+                CastingRestriction::BeforeBlockersDeclared
+            ])
+        );
+    }
+
     #[test]
     fn conditional_self_payment_reads_the_full_condition_price_and_sentence() {
         assert!(parse_conditional_self_payment(
@@ -1325,6 +1403,26 @@ mod tests {
         ] {
             assert!(parse_conditional_self_payment(line).is_none(), "{line}");
         }
+    }
+
+    /// CR 601.2b + CR 601.2f: "you may pay {G} any number of times" is a
+    /// repeatable optional mana cost.
+    #[test]
+    fn parse_additional_cost_repeatable_mana_payment() {
+        let raw = "As an additional cost to cast this spell, you may pay {G} any number of times.";
+        assert_eq!(
+            parse_additional_cost_line(&raw.to_lowercase(), raw),
+            Some(AdditionalCost::Optional {
+                cost: AbilityCost::Mana {
+                    cost: ManaCost::Cost {
+                        generic: 0,
+                        shards: vec![crate::types::mana::ManaCostShard::Green],
+                    },
+                },
+                printed_additional_cost_ordinal: None,
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+            })
+        );
     }
 
     #[test]
@@ -1801,6 +1899,40 @@ Trample";
         }
     }
 
+    /// CR 107.1c + CR 601.2h: the mandatory "tap any number of untapped
+    /// creatures you control" cost (Burn at the Stake) is a free selection —
+    /// the aggregate requirement every subset meets — over the controller's
+    /// creatures. The optional "you may" form (Explosive Singularity) keeps
+    /// its own reading.
+    #[test]
+    fn parse_additional_cost_tap_any_number_of_creatures() {
+        let raw = "As an additional cost to cast this spell, tap any number of untapped creatures you control.";
+        let result = parse_additional_cost_line(&raw.to_lowercase(), raw);
+        let Some(AdditionalCost::Required(AbilityCost::TapCreatures {
+            requirement,
+            filter: TargetFilter::Typed(filter),
+        })) = result
+        else {
+            panic!("expected a required TapCreatures cost, got {result:?}");
+        };
+        assert_eq!(
+            requirement,
+            crate::types::ability::TapCreaturesRequirement::total_power_at_least(0)
+        );
+        assert_eq!(filter.controller, Some(ControllerRef::You));
+        assert!(filter.type_filters.contains(&TypeFilter::Creature));
+
+        let optional = "As an additional cost to cast this spell, you may tap any number of untapped creatures you control.";
+        assert!(!matches!(
+            parse_additional_cost_line(&optional.to_lowercase(), optional),
+            Some(AdditionalCost::Required(AbilityCost::TapCreatures { .. }))
+                | Some(AdditionalCost::Optional {
+                    cost: AbilityCost::TapCreatures { .. },
+                    ..
+                })
+        ));
+    }
+
     #[test]
     fn parse_additional_cost_optional_behold() {
         let lower =
@@ -2038,6 +2170,49 @@ Trample";
         );
     }
 
+    /// CR 601.2f + CR 107.1a: "sacrifice half the lands you control, rounded
+    /// up" sacrifices a counted fraction of the same set it chooses from, with
+    /// the printed rounding kept.
+    #[test]
+    fn parse_additional_cost_sacrifice_half_rounded() {
+        use crate::types::ability::{ControllerRef, RoundingMode, TypedFilter};
+        for (suffix, rounding) in [("up", RoundingMode::Up), ("down", RoundingMode::Down)] {
+            let raw = format!(
+                "As an additional cost to cast this spell, sacrifice half the lands you control, rounded {suffix}."
+            );
+            let lands = TargetFilter::Typed(TypedFilter::land().controller(ControllerRef::You));
+            assert_eq!(
+                parse_additional_cost_line(&raw.to_lowercase(), &raw),
+                Some(AdditionalCost::Required(AbilityCost::Sacrifice(
+                    SacrificeCost::new(
+                        lands.clone(),
+                        SacrificeRequirement::Quantity {
+                            count: QuantityExpr::DivideRounded {
+                                inner: Box::new(QuantityExpr::Ref {
+                                    qty: QuantityRef::ObjectCount { filter: lands },
+                                }),
+                                divisor: 2,
+                                rounding,
+                            },
+                        },
+                    )
+                ))),
+                "{raw}"
+            );
+        }
+        // Without a rounding direction the number is not read.
+        let raw = "As an additional cost to cast this spell, sacrifice half the lands you control.";
+        assert!(!matches!(
+            parse_additional_cost_line(&raw.to_lowercase(), raw),
+            Some(AdditionalCost::Required(AbilityCost::Sacrifice(
+                SacrificeCost {
+                    requirement: SacrificeRequirement::Quantity { .. },
+                    ..
+                }
+            )))
+        ));
+    }
+
     #[test]
     fn parse_additional_cost_discard_or_pay_life() {
         let lower = "as an additional cost to cast this spell, discard a card or pay 3 life.";
@@ -2260,6 +2435,7 @@ Trample";
                 count: crate::types::ability::EXILE_COST_X,
                 zone: Some(crate::types::zones::Zone::Graveyard),
                 filter: None,
+                constraint: None,
             }))
         );
     }
@@ -2275,6 +2451,7 @@ Trample";
                 count,
                 zone,
                 filter,
+                ..
             })) => {
                 assert_eq!(count, crate::types::ability::EXILE_COST_X);
                 assert_eq!(zone, Some(Zone::Graveyard));
@@ -2336,6 +2513,7 @@ Trample";
                         count,
                         zone,
                         filter,
+                        ..
                     },
                 printed_additional_cost_ordinal: None,
                 repeatability: AdditionalCostRepeatability::Once,
@@ -2360,6 +2538,7 @@ Trample";
                         count,
                         zone,
                         filter,
+                        ..
                     },
                 printed_additional_cost_ordinal: None,
                 repeatability: AdditionalCostRepeatability::Once,
@@ -3146,6 +3325,7 @@ Trample";
                                         aggregate: AggregateFunction::Max,
                                     },
                                 filter: TargetFilter::Typed(filter),
+                                window: TurnWindow::ThisTurn,
                             },
                     },
                 comparator: Comparator::GE,
@@ -3179,6 +3359,7 @@ Trample";
                                         aggregate: AggregateFunction::Max,
                                     },
                                 filter: TargetFilter::Typed(filter),
+                                window: TurnWindow::ThisTurn,
                             },
                     },
                 comparator: Comparator::GE,
@@ -3928,6 +4109,44 @@ Trample";
                     },
                 ],
             }))
+        );
+    }
+}
+
+#[cfg(test)]
+mod announced_x_cap_tests {
+    use super::*;
+    use crate::types::ability::{PlayerFilter, QuantityExpr, QuantityRef};
+
+    /// CR 107.3a + CR 601.2b: a spell's "X can't be greater than <quantity>"
+    /// line is the announcement bound, with the quantity read by the shared
+    /// quantity authority.
+    #[test]
+    fn x_cap_line_is_an_announcement_bound() {
+        assert_eq!(
+            parse_casting_restriction_line(
+                "X can't be greater than the number of players in the game."
+            ),
+            Some(vec![CastingRestriction::AnnouncedXAtMost {
+                maximum: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCount {
+                        filter: PlayerFilter::All,
+                    },
+                },
+            }])
+        );
+        assert!(matches!(
+            parse_casting_restriction_line("X can\u{2019}t be greater than the number of snow lands you control."),
+            Some(restrictions) if matches!(restrictions.as_slice(), [CastingRestriction::AnnouncedXAtMost { .. }])
+        ));
+    }
+
+    /// Negative: a bound the quantity authority cannot read declines the line.
+    #[test]
+    fn x_cap_line_with_an_unreadable_bound_is_declined() {
+        assert_eq!(
+            parse_casting_restriction_line("X can't be greater than the gleam of the moon."),
+            None
         );
     }
 }

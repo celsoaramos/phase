@@ -340,6 +340,13 @@ pub fn is_opponent(state: &GameState, player: PlayerId, other: PlayerId) -> bool
     super::topology::is_opponent(state, player, other)
 }
 
+/// CR 102.4: Whether `other` is on `player`'s team ("your team" — you and/or
+/// your teammates). Outside a game between teams this holds only for `player`
+/// itself, so "your team" means the same thing as "you".
+pub fn is_on_team_of(state: &GameState, player: PlayerId, other: PlayerId) -> bool {
+    !is_opponent(state, player, other)
+}
+
 /// CR 102.1 / CR 102.2 / CR 102.3 / CR 109.5: Match a player against a
 /// relation to the resolving effect's controller.
 pub fn matches_relation(
@@ -352,6 +359,18 @@ pub fn matches_relation(
         PlayerRelation::Controller => player == controller,
         PlayerRelation::Opponent => is_opponent(state, controller, player),
         PlayerRelation::All => true,
+        // CR 506.2 + CR 508.6: a creature the attacking player of the trigger
+        // event controls is attacking `player` right now.
+        PlayerRelation::AttackedByTriggeringPlayer => {
+            crate::game::quantity::triggering_event_player(state).is_some_and(|attacker| {
+                crate::game::combat::player_is_attacking_player(state, attacker, player)
+            })
+        }
+        // CR 506.2 + CR 802.2: during the combat phase every opponent of the
+        // active (attacking) player is a defending player; outside it, none.
+        PlayerRelation::Defending => {
+            state.phase.is_combat() && is_opponent(state, state.active_player, player)
+        }
     }
 }
 
@@ -369,6 +388,51 @@ pub fn performed_action_this_way(
             .is_some_and(|results| results.iter().any(|result| result.player == player));
     }
     state.player_actions_this_way.contains(&(player, action))
+}
+
+/// CR 120.1 + CR 608.2c: `player` matches `relation` and was dealt damage
+/// during the current top-level resolution — "players dealt damage this way"
+/// (Aurelia's Fury). Damage that was fully prevented is never recorded, so a
+/// player it would have reached is not dealt damage this way.
+pub fn was_dealt_damage_this_way(
+    state: &GameState,
+    player: PlayerId,
+    controller: PlayerId,
+    relation: PlayerRelation,
+) -> bool {
+    state.damage_records_this_way().any(|record| {
+        record.amount > 0 && record.target == crate::types::ability::TargetRef::Player(player)
+    }) && matches_relation(state, player, controller, relation)
+}
+
+/// CR 706.2 + CR 608.2c: whether `player` matches `relation` and holds a die
+/// result of this resolution tied for the `function` result among every die
+/// it rolled ("if one or more opponents had the highest result"). A player
+/// ranks by their best (`Max`) or worst (`Min`) die; `Max` and `Min` are the
+/// only rankings, and no roll this resolution matches no one.
+pub fn has_die_roll_rank_this_way(
+    state: &GameState,
+    player: PlayerId,
+    controller: PlayerId,
+    relation: PlayerRelation,
+    function: AggregateFunction,
+) -> bool {
+    let rolls = state.die_rolls_this_way();
+    let pick = |results: &mut dyn Iterator<Item = i32>| match function {
+        AggregateFunction::Max => results.max(),
+        AggregateFunction::Min => results.min(),
+        AggregateFunction::Sum | AggregateFunction::DistinctCardTypes => None,
+    };
+    let Some(rank) = pick(&mut rolls.iter().map(|roll| roll.result)) else {
+        return false;
+    };
+    let own = pick(
+        &mut rolls
+            .iter()
+            .filter(|roll| roll.player == player)
+            .map(|roll| roll.result),
+    );
+    own == Some(rank) && matches_relation(state, player, controller, relation)
 }
 
 /// CR 101.4: APNAP (Active Player, Non-Active Player) ordering.
@@ -462,6 +526,7 @@ pub(crate) fn explicit_apnap_anchor(
         // closed here.
         ControllerRef::SpecificPlayer { id } => Some(ResolvedTurnOrderAnchor::Personal(id)),
         ControllerRef::Opponent
+            | ControllerRef::YourTeam
             | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer
             | ControllerRef::TargetOpponent
@@ -775,7 +840,7 @@ pub fn exiled_by_source_holds(
 /// (`filter::with_scan_linked_pile`) from the same admission rule (`pile_entries` /
 /// `linked_exile_cards_for_source`), so direct `ExiledBySource` membership reads the store once
 /// per scan. Nested quantity reads still look up per candidate as on main: a `Cmc` threshold
-/// through `resolve_filter_threshold`, an `ObjectScope::OwnedLinkedExileCard` read through
+/// through `resolve_filter_threshold`, an `ObjectScope::LinkedExileCard { selector: OwnedByController }` read through
 /// `linked_exile_cards_for_source` (e.g. Triple Triad); a candidate whose context is not served
 /// by the view (a different source or trigger) falls back to the direct probe
 /// ([`exiled_by_source_holds`]), so answers never depend on the view.

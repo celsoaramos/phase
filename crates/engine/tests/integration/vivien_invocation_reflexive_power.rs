@@ -43,20 +43,22 @@ order. When a creature is put onto the battlefield this way, it deals damage equ
 to target creature an opponent controls.";
 
 /// The same body under an "If" head: a resolution-time condition (CR 608.2c),
-/// so the clause stays supported and its amount anaphor can be driven here. The
-/// printed "When" head is a CR 603.12 reflexive whose recipient is misbound to
-/// the parent's target, so the printed card fails closed (pinned below).
+/// so its amount anaphor can be driven here in isolation. The printed "When"
+/// head is a CR 603.12 reflexive (pinned below).
 const VIVIEN_IF_HEAD: &str = "Look at the top seven cards of your library. You may put a creature \
 card from among them onto the battlefield. Put the rest on the bottom of your library in a random \
 order. If a creature is put onto the battlefield this way, it deals damage equal to its power \
 to target creature an opponent controls.";
 
-/// CR 603.12 + CR 603.3d (fail closed): the printed reflexive's explicit
-/// recipient ("target creature an opponent controls") is misbound to the
-/// parent's target, and a reflexive created by the Dig has no parent target to
-/// inherit, so the clause is honestly unsupported.
+/// CR 603.12 + CR 603.3d + CR 120.1: the printed reflexive keeps its own
+/// recipient ("target creature an opponent controls"), chosen as the reflexive
+/// is put on the stack, and the creature the Dig moved deals the damage: the
+/// source is that earlier instruction's object and "its power" reads it.
 #[test]
-fn vivien_invocation_printed_reflexive_fails_closed() {
+fn vivien_invocation_printed_reflexive_binds_the_moved_creature() {
+    use engine::types::ability::{
+        ControllerRef, DamageSource, ObjectScope, QuantityExpr, QuantityRef, TargetFilter,
+    };
     let parsed = parse_oracle_text(
         VIVIEN,
         "Vivien's Invocation",
@@ -73,14 +75,21 @@ fn vivien_invocation_printed_reflexive_fails_closed() {
         .sub_ability
         .as_ref()
         .expect("reflexive clause");
-    assert!(
-        matches!(
-            reflexive.effect.as_ref(),
-            Effect::Unimplemented { name, .. } if name == "zone_change_reflexive_unbound_referent"
-        ),
-        "got {:?}",
-        reflexive.effect
-    );
+    match reflexive.effect.as_ref() {
+        Effect::DealDamage {
+            amount:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Power { scope, .. },
+                },
+            target: TargetFilter::Typed(filter),
+            damage_source: Some(DamageSource::Referent { object: None }),
+            ..
+        } => {
+            assert_eq!(*scope, ObjectScope::Demonstrative);
+            assert_eq!(filter.controller, Some(ControllerRef::Opponent));
+        }
+        other => panic!("got {other:?}"),
+    }
 }
 
 /// CR 603.2 + CR 208.1 + CR 608.2: the reflexive trigger deals damage equal to

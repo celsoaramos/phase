@@ -597,6 +597,16 @@ lose 2 life.\"";
 /// `(oracle text, printed name, core types, subtypes)` for the exported class
 /// members.
 const CLASS_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
+    // CR 701.3d + CR 201.5a: "Unattach <granter>" is the granter-bound unattach cost.
+    (HEARTSEEKER, "Heartseeker", &["Artifact"], &["Equipment"]),
+    // CR 201.5a + CR 113.7a: "<granter> deals …" names the granter as the damage source.
+    (
+        BLAZING_TORCH,
+        "Blazing Torch",
+        &["Artifact"],
+        &["Equipment"],
+    ),
+    (NINJAS_KUNAI, "Ninja's Kunai", &["Artifact"], &["Equipment"]),
     (
         CITIZENS_CROWBAR,
         "Citizen's Crowbar",
@@ -705,34 +715,56 @@ Exile target artifact or creature.\n[\u{2212}8]: Exile all graveyards. Add {R}{R
 
 /// Exported faces whose quoted granted body names the card where the masker refuses it, so
 /// that name would read the host.
-const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
-    (
-        BLAZING_TORCH,
-        "Blazing Torch",
-        &["Artifact"],
-        &["Equipment"],
-    ),
-    (HEARTSEEKER, "Heartseeker", &["Artifact"], &["Equipment"]),
-    (
-        MEANDERED_TOWERSHELL,
-        "Meandered Towershell",
-        &["Enchantment"],
-        &["Aura"],
-    ),
-    (NINJAS_KUNAI, "Ninja's Kunai", &["Artifact"], &["Equipment"]),
-    (
-        RAZOR_BOOMERANG,
-        "Razor Boomerang",
-        &["Artifact"],
-        &["Equipment"],
-    ),
-    (
-        TORALFS_HAMMER,
-        "Toralf's Hammer",
-        &["Artifact"],
-        &["Equipment"],
-    ),
-];
+const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[(
+    MEANDERED_TOWERSHELL,
+    "Meandered Towershell",
+    &["Enchantment"],
+    &["Aura"],
+)];
+
+/// CR 201.5a + CR 120.3: "Unattach <granter>: It deals …" names the granter as the
+/// damage source (the rulings of Razor Boomerang and Toralf's Hammer), so the grant
+/// lowers with `DamageSource::GrantingObject` and the return names the granter too.
+#[test]
+fn unattach_granter_it_deals_binds_the_granter_as_damage_source() {
+    use engine::types::ability::DamageSource;
+    for (oracle, name) in [
+        (RAZOR_BOOMERANG, "Razor Boomerang"),
+        (TORALFS_HAMMER, "Toralf's Hammer"),
+    ] {
+        let (types, subtypes) = equipment_types();
+        let parsed = parse_oracle_text(oracle, name, &[], &types, &subtypes);
+        assert!(granter_residuals(&parsed).is_empty(), "{name}: {parsed:#?}");
+        let granted = parsed
+            .statics
+            .iter()
+            .flat_map(|s| &s.modifications)
+            .find_map(|m| match m {
+                ContinuousModification::GrantAbility { definition } => Some(definition),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} grants an ability"));
+        assert!(
+            matches!(
+                &*granted.effect,
+                Effect::DealDamage {
+                    damage_source: Some(DamageSource::GrantingObject),
+                    ..
+                }
+            ),
+            "{name}: {granted:#?}"
+        );
+        assert!(matches!(
+            granted.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::Bounce {
+                target: TargetFilter::GrantingObject { .. },
+                ..
+            })
+        ));
+        let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
+        assert!(!json.contains(PLACEHOLDER), "{name}");
+    }
+}
 
 /// CR 201.5a: no raw U+E0004 may survive into ANY string reachable from
 /// `ParsedAbilities`' four top-level vectors through the render net's descend
@@ -919,34 +951,28 @@ fn meandered_towershell_refused_operand_demotes_its_grant() {
     );
 }
 
-/// CR 201.5a: a granted body whose refused name does not name the host (Necromancy's
-/// "enchant creature put onto the battlefield with Necromancy") is demoted. A SELF-grant
-/// ("Iron Fist gains \"…Iron Fist…\"") names the host and is not.
+/// CR 201.5a: Necromancy's ETB makes the card ITSELF an Aura with "enchant creature put onto
+/// the battlefield with Necromancy." The quoted name is the object that becomes the Aura, so
+/// the normalizer rewrites it to "this enchantment" instead of refusing it, and the ETB line
+/// is no longer demoted to the `granter_reference_unreached` residual (relato de 21/12).
 #[test]
-fn self_grant_refused_name_demotes_its_grant() {
-    let (oracle, name, types, residual) = (
+fn necromancy_self_enchant_grant_is_rewritten_not_demoted() {
+    let refused = normalize_card_name_refs_reporting(NECROMANCY, "Necromancy").1;
+    assert!(
+        refused.is_empty(),
+        "Necromancy's quoted self-name is rewritten, not refused: {refused:?}"
+    );
+    let parsed = parse_oracle_text(
         NECROMANCY,
         "Necromancy",
-        "Enchantment",
-        "When ~ enters, if it's on the battlefield, it becomes an Aura with \"enchant \
-             creature put onto the battlefield with ~.\" Put target creature card from a graveyard \
-             onto the battlefield under your control and attach ~ to it. When ~ leaves the \
-             battlefield, that creature's controller sacrifices it.",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
     );
-    {
-        assert!(
-            !normalize_card_name_refs_reporting(oracle, name)
-                .1
-                .is_empty(),
-            "reach-guard: {name}"
-        );
-        let parsed = parse_oracle_text(oracle, name, &[], &[types.to_string()], &[]);
-        assert_eq!(
-            granter_residuals(&parsed),
-            vec![residual],
-            "{name}: {parsed:#?}"
-        );
-    }
+    assert!(
+        granter_residuals(&parsed).is_empty(),
+        "Necromancy: {parsed:#?}"
+    );
 }
 
 /// CR 201.5a: a card granting the quoted ability to ITSELF names the host wherever its name
@@ -1635,7 +1661,13 @@ mod object_scope_reads {
             2
         );
         assert_eq!(read(QuantityRef::ObjectManaValue { scope: g0 }), 4);
-        assert_eq!(read(QuantityRef::ObjectColorCount { scope: g0 }), 2);
+        assert_eq!(
+            read(QuantityRef::ObjectColorCount {
+                scope: g0,
+                among: engine::types::ability::ColorCountPool::AllColors
+            }),
+            2
+        );
         assert_eq!(
             read(QuantityRef::ManaSymbolsInManaCost {
                 scope: g0,
@@ -1701,7 +1733,12 @@ mod object_scope_reads {
             .insert(slime(), 5);
         recompute(&mut state);
         let returned = current(&state, granter);
-        let color_count = |scope| qty(QuantityRef::ObjectColorCount { scope });
+        let color_count = |scope| {
+            qty(QuantityRef::ObjectColorCount {
+                scope,
+                among: engine::types::ability::ColorCountPool::AllColors,
+            })
+        };
 
         assert_eq!(resolve_quantity(&state, &counters(returned), P0, host), 5);
         assert_eq!(
@@ -2221,7 +2258,14 @@ mod concretizer_seams {
         let bolt = scenario.add_bolt_to_hand(P0);
         let mut runner = kill_victim_to_triggers(scenario, victim, bolt);
         runner.advance_until_stack_empty();
-        let populate = ResolvedAbility::new(Effect::Populate, vec![], populator, P0);
+        let populate = ResolvedAbility::new(
+            Effect::Populate {
+                entry: Default::default(),
+            },
+            vec![],
+            populator,
+            P0,
+        );
         resolve_ability_chain(runner.state_mut(), &populate, &mut Vec::new(), 0).unwrap();
         relayer(runner.state_mut());
         let tokens = oozes(runner.state());
@@ -2516,11 +2560,13 @@ mod concretizer_seams {
                 object_id: host,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: other,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
         ];
         let st = runner.state();
@@ -3464,6 +3510,8 @@ mod concretizer_seams {
             statics: vec![StaticDefinition::new(StaticMode::CantBlock)
                 .affected(TargetFilter::GrantingObject { bound: None })],
             triggers: vec![],
+            abilities: Vec::new(),
+            replacements: Vec::new(),
         };
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
@@ -5000,6 +5048,7 @@ mod granter_stamp {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: engine::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -7023,15 +7072,43 @@ mod toggo_rock {
         assert_resolved(out.final_waiting_for(), state.stack.is_empty());
     }
 
-    /// CR 201.5a: "Unattach Rock" is a position the granter masker refuses, so the name
-    /// would read the host; the token clause does not lower (honest red).
+    /// CR 201.5a: "Unattach Rock: It fights …" leaves "it" open between the Rock and
+    /// the host, so the granter masker refuses the body; the token clause does not
+    /// lower (honest red). ("It deals" binds the Rock as the damage source, the Razor
+    /// Boomerang ruling, and is covered separately.)
     #[test]
     fn token_body_refused_granter_name_does_not_lower() {
-        let refused = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Unattach Rock");
+        let refused = TOGGO.replace(
+            "{1}, {T}, Sacrifice Rock: This creature deals 2 damage to any target",
+            "{T}, Unattach Rock: It fights target creature",
+        );
         let parsed = parse_creator(&refused, "Foo Smith");
         assert!(!trigger_lowers_token(&parsed), "{parsed:#?}");
         let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
         assert!(json.contains("\"type\":\"Unimplemented\""), "{json}");
+
+        // CR 201.5a + CR 120.3: "Unattach Rock: It deals …" makes the Rock the
+        // damage source, so that body lowers.
+        let bound = TOGGO.replace(
+            "{1}, {T}, Sacrifice Rock: This creature",
+            "{T}, Unattach Rock: It",
+        );
+        let parsed = parse_creator(&bound, "Foo Smith");
+        assert!(trigger_lowers_token(&parsed), "{parsed:#?}");
+        let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
+        assert!(
+            json.contains("\"damage_source\":\"GrantingObject\""),
+            "{json}"
+        );
+
+        // CR 701.3d + CR 201.5a: "Unattach Rock" names the granting Equipment, so
+        // the same frame lowers with an unattach-from-granter cost.
+        let unattach = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Unattach Rock");
+        let parsed = parse_creator(&unattach, "Foo Smith");
+        assert!(trigger_lowers_token(&parsed), "{parsed:#?}");
+        let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
+        assert!(json.contains("\"type\":\"UnattachFrom"), "{json}");
+        assert!(json.contains("\"type\":\"GrantingObject"), "{json}");
 
         // Paired positive: the same frame with "Sacrifice Rock" lowers with the granter.
         let accepted = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Sacrifice Rock");

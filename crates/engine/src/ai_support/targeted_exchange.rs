@@ -1571,6 +1571,7 @@ mod tests {
                     subject: VoteSubject::Objects {
                         candidate_filter: TargetFilter::Any,
                         outcome_template: Box::new(fight_def()),
+                        ballot: Default::default(),
                     },
                     visibility: VoteVisibility::Open,
                 },
@@ -1684,7 +1685,7 @@ mod tests {
             AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
+                    flips: CoinFlipRun::until_loss(),
                     win_effect: Some(Box::new(fight_def())),
                     lose_effect: None,
                     flipper: TargetFilter::Controller,
@@ -1696,7 +1697,7 @@ mod tests {
             AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
+                    flips: CoinFlipRun::until_loss(),
                     win_effect: None,
                     lose_effect: Some(Box::new(fight_def())),
                     flipper: TargetFilter::Controller,
@@ -1725,6 +1726,7 @@ mod tests {
                         effect: Box::new(fight_def()),
                     }],
                     modifier: None,
+                    ignore: None,
                 },
             ),
         ));
@@ -1744,6 +1746,7 @@ mod tests {
             AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::CreateDrawReplacement {
+                    drawer: None,
                     replacement_effect: Box::new(fight_def()),
                 },
             ),
@@ -1802,6 +1805,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![grant_fight_static()],
                     triggers: vec![],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
         ));
@@ -1815,6 +1820,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![],
                     triggers: vec![emblem_trigger],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
         ));
@@ -1831,6 +1838,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![],
                     triggers: vec![trigger_unless_pay],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
         ));

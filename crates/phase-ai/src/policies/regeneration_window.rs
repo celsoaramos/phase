@@ -26,16 +26,27 @@
 //! the threat on the stack, and spending a sacrifice or mana for a shield with
 //! nothing to stop is a dominated line. `Reject`, not a penalty: under search
 //! a soft penalty is weighted at 0.1 and loses to evaluation noise.
+//!
+//! # Threat aimed elsewhere (report 2026-12-20)
+//!
+//! With Stroke of Midnight on the stack targeting the AI's commander (a
+//! creature, not an artifact), the AI sacrificed Welding Jar to regenerate
+//! Springleaf Drum. The stack was not empty, but nothing on it could destroy
+//! any legal target of the shield. Same rejection when every object on the
+//! stack is only: beneficial effects, or destroy/damage aimed at announced
+//! targets none of which the shield can reach. Anything else on the stack
+//! (a sweeper, a contextual effect) keeps the policy neutral — fail open.
 
 use engine::game::filter::{matches_target_filter, FilterContext};
 use engine::game::mana_abilities;
-use engine::types::ability::{AbilityDefinition, Effect, TargetFilter};
+use engine::types::ability::{AbilityDefinition, Effect, ResolvedAbility, TargetFilter, TargetRef};
 use engine::types::actions::GameAction;
-use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::game_state::{GameState, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::player::PlayerId;
 
 use super::context::PolicyContext;
+use super::effect_classify::{effect_polarity, EffectPolarity};
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
 use crate::features::DeckFeatures;
 
@@ -87,8 +98,16 @@ impl TacticalPolicy for RegenerationWindowPolicy {
         }
 
         if !matches!(state.waiting_for, WaitingFor::Priority { player } if player == ctx.ai_player)
-            || !state.stack.is_empty()
         {
+            return neutral("regeneration_window_not_quiet");
+        }
+        if !state.stack.is_empty() {
+            if stack_spares_shield_targets(state, *source_id, &targets) {
+                return PolicyVerdict::reject(
+                    PolicyReason::new("regeneration_window_threat_elsewhere")
+                        .with_fact("stack", state.stack.len() as i64),
+                );
+            }
             return neutral("regeneration_window_not_quiet");
         }
 
@@ -150,4 +169,62 @@ fn shield_can_reach_combatant(
         .iter()
         .copied()
         .any(|id| in_combat(id) && matches_target_filter(state, id, filter, &filter_ctx))
+}
+
+/// CR 701.19a: true when no object on the stack can destroy anything the
+/// shield could protect. Each entry must be built only from beneficial effects
+/// and destroy/damage instructions bound to announced object targets, and none
+/// of those targets may be a legal target of the shield. Any other shape — a
+/// sweeper, an untargeted or contextual instruction — answers `false`.
+fn stack_spares_shield_targets(
+    state: &GameState,
+    source_id: ObjectId,
+    shield_filters: &[TargetFilter],
+) -> bool {
+    let filter_ctx = FilterContext::from_source(state, source_id);
+    let shield_reaches = |id: ObjectId| {
+        shield_filters.iter().any(|filter| match filter {
+            TargetFilter::SelfRef => id == source_id,
+            filter => matches_target_filter(state, id, filter, &filter_ctx),
+        })
+    };
+    state.stack.iter().all(|entry| {
+        let ability = match &entry.kind {
+            StackEntryKind::Spell { ability: None, .. } => return true,
+            StackEntryKind::Spell {
+                ability: Some(ability),
+                ..
+            }
+            | StackEntryKind::ActivatedAbility { ability, .. }
+            | StackEntryKind::TriggeredAbility { ability, .. } => ability,
+            _ => return false,
+        };
+        let mut nodes = Vec::new();
+        collect_chain(ability, &mut nodes);
+        let object_targets: Vec<ObjectId> = nodes
+            .iter()
+            .flat_map(|node| node.targets.iter())
+            .filter_map(|t| match t {
+                TargetRef::Object(id) => Some(*id),
+                TargetRef::Player(_) => None,
+            })
+            .collect();
+        nodes.iter().all(|node| match &node.effect {
+            Effect::Destroy { target, .. } | Effect::DealDamage { target, .. } => {
+                matches!(target, TargetFilter::Typed(_) | TargetFilter::ParentTarget)
+                    && !object_targets.is_empty()
+            }
+            effect => effect_polarity(effect) == EffectPolarity::Beneficial,
+        }) && !object_targets.iter().any(|id| shield_reaches(*id))
+    })
+}
+
+fn collect_chain<'a>(ability: &'a ResolvedAbility, out: &mut Vec<&'a ResolvedAbility>) {
+    out.push(ability);
+    if let Some(sub) = ability.sub_ability.as_deref() {
+        collect_chain(sub, out);
+    }
+    if let Some(other) = ability.else_ability.as_deref() {
+        collect_chain(other, out);
+    }
 }

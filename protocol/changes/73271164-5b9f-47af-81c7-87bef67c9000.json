@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Next-turn delayed-trigger expiry names whose turn ends it (turn_of: DefendingPlayer / Player)"
+}

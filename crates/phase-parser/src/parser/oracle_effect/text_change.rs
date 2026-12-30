@@ -1,4 +1,4 @@
-//! CR 612: recognizes "Change the text of <target> by replacing all instances of one <word class> with another" for the color-word and basic-land-type classes only, so any other class stays an honest `Effect::unimplemented`.
+//! CR 612: recognizes "Change the text of <target> by replacing all instances of one <word class> with another" for the color-word and basic-land-type classes, and "... of one creature type with <creature type>", so any other class stays an honest `Effect::unimplemented`.
 
 use nom::branch::alt;
 use nom::bytes::complete::tag;
@@ -11,7 +11,7 @@ use crate::parser::oracle_nom::bridge::nom_on_lower;
 use crate::parser::oracle_nom::duration::parse_duration;
 use crate::parser::oracle_nom::error::OracleResult;
 use crate::parser::oracle_target::parse_target;
-use crate::parser::oracle_util::TextPair;
+use crate::parser::oracle_util::{parse_singular_creature_subtype, TextPair};
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChoiceType, ContinuousEffectOnset, ContinuousModification,
     ControllerRef, Duration, Effect, StaticDefinition, TargetFilter, TargetSelectionMode,
@@ -33,31 +33,55 @@ fn parse_word_class(input: &str) -> OracleResult<'_, TextWordDomain> {
     .parse(input)
 }
 
+/// What the controller names as the effect resolves.
+enum WordChoice {
+    /// CR 612.2: both words of each listed class ("one color word with another").
+    Pairs(Vec<TextWordDomain>),
+    /// CR 205.3m + CR 612.2: the replaced creature type only; the printed one
+    /// replaces it ("one creature type with Vampire").
+    ReplacedCreatureTypeWith(String),
+}
+
 struct TextChange {
     target: TargetFilter,
-    domains: Vec<TextWordDomain>,
+    choice: WordChoice,
     duration: Option<Duration>,
+}
+
+fn parse_paired_word_classes(input: &str) -> OracleResult<'_, WordChoice> {
+    let (rest, first) = parse_word_class(input)?;
+    let (rest, second) = opt(preceded(
+        tag(" or "),
+        verify(parse_word_class, |second| *second != first),
+    ))
+    .parse(rest)?;
+    let domains = std::iter::once(first).chain(second).collect();
+    Ok((rest, WordChoice::Pairs(domains)))
+}
+
+fn parse_creature_type_with_printed(input: &str) -> OracleResult<'_, WordChoice> {
+    let (rest, with) = preceded(
+        tag("one creature type with "),
+        parse_singular_creature_subtype,
+    )
+    .parse(input)?;
+    Ok((rest, WordChoice::ReplacedCreatureTypeWith(with)))
 }
 
 fn parse_text_change(input: &str) -> OracleResult<'_, TextChange> {
     let (rest, _) = tag("change the text of ").parse(input)?;
     let (target, rest) = parse_target(rest);
     let (rest, _) = tag(" by replacing all instances of ").parse(rest)?;
-    let (rest, first) = parse_word_class(rest)?;
-    let (rest, second) = opt(preceded(
-        tag(" or "),
-        verify(parse_word_class, |second| *second != first),
-    ))
-    .parse(rest)?;
+    let (rest, choice) =
+        alt((parse_paired_word_classes, parse_creature_type_with_printed)).parse(rest)?;
     let (rest, duration) = opt(preceded(tag(" "), parse_duration)).parse(rest)?;
     let (rest, _) = opt(tag(".")).parse(rest)?;
     let (rest, _) = eof.parse(rest)?;
-    let domains = std::iter::once(first).chain(second).collect();
     Ok((
         rest,
         TextChange {
             target,
-            domains,
+            choice,
             duration,
         },
     ))
@@ -69,14 +93,26 @@ pub(super) fn try_parse_text_change_clause(tp: TextPair<'_>) -> Option<ParsedEff
 
     // CR 611.2a: no stated duration means the effect lasts until end of game.
     let duration = change.duration.unwrap_or(Duration::Permanent);
-    let options = TextSubstitution::options(&change.domains);
+    let (choice_type, substitution) = match change.choice {
+        WordChoice::Pairs(domains) => (
+            ChoiceType::Labeled {
+                options: TextSubstitution::options(&domains),
+            },
+            TextSubstitutionSpec::Chosen { domains },
+        ),
+        WordChoice::ReplacedCreatureTypeWith(with) => (
+            ChoiceType::CreatureType { options: vec![] },
+            TextSubstitutionSpec::ChosenReplaced {
+                domain: TextWordDomain::CreatureType,
+                with,
+            },
+        ),
+    };
     let apply = Effect::GenericEffect {
         static_abilities: vec![StaticDefinition::continuous()
             .affected(TargetFilter::ParentTarget)
             .modifications(vec![ContinuousModification::SubstituteTextWord {
-                substitution: TextSubstitutionSpec::Chosen {
-                    domains: change.domains,
-                },
+                substitution,
             }])
             .description(tp.original.trim().to_string())],
         duration: Some(duration.clone()),
@@ -92,7 +128,7 @@ pub(super) fn try_parse_text_change_clause(tp: TextPair<'_>) -> Option<ParsedEff
         linked_exile_return: None,
         effect: Effect::Choose {
             chooser: ControllerRef::You,
-            choice_type: ChoiceType::Labeled { options },
+            choice_type,
             persist: false,
             selection: TargetSelectionMode::Chosen,
         },
@@ -315,6 +351,48 @@ mod tests {
         }
     }
 
+    /// CR 205.3m + CR 612.2: "one creature type with <type>" names only the
+    /// replaced creature type; the printed type is carried by the install.
+    #[test]
+    fn creature_type_with_a_printed_type_names_the_replaced_type_only() {
+        let abilities = parse(
+            "New Blood",
+            "As an additional cost to cast this spell, tap an untapped Vampire you control.\nGain control of target creature. Change the text of that creature by replacing all instances of one creature type with Vampire.",
+            &[],
+        );
+        assert!(!has_unimplemented(&abilities), "{abilities:?}");
+        let prompt = abilities[0]
+            .sub_ability
+            .as_deref()
+            .expect("the text change");
+        assert!(matches!(
+            prompt.effect.as_ref(),
+            Effect::Choose {
+                choice_type: ChoiceType::CreatureType { options },
+                ..
+            } if options.is_empty()
+        ));
+        let install = prompt.sub_ability.as_deref().expect("the install step");
+        let Effect::GenericEffect {
+            static_abilities,
+            duration,
+            ..
+        } = install.effect.as_ref()
+        else {
+            panic!("expected the install step, got {:?}", install.effect);
+        };
+        assert_eq!(duration, &Some(Duration::Permanent), "CR 611.2a");
+        assert_eq!(
+            static_abilities[0].modifications,
+            vec![ContinuousModification::SubstituteTextWord {
+                substitution: TextSubstitutionSpec::ChosenReplaced {
+                    domain: TextWordDomain::CreatureType,
+                    with: "Vampire".to_string(),
+                },
+            }]
+        );
+    }
+
     /// Fail-closed: every other word class stays an honest `Unimplemented`.
     #[test]
     fn other_word_classes_stay_unimplemented() {
@@ -322,10 +400,6 @@ mod tests {
             (
                 "Artificial Evolution",
                 "Change the text of target spell or permanent by replacing all instances of one creature type with another. The new creature type can't be Wall. (This effect lasts indefinitely.)",
-            ),
-            (
-                "New Blood",
-                "As an additional cost to cast this spell, tap an untapped Vampire you control.\nGain control of target creature. Change the text of that creature by replacing all instances of one creature type with Vampire.",
             ),
             (
                 "Magical Hacker",

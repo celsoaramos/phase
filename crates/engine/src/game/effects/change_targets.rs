@@ -24,6 +24,7 @@ pub fn resolve(
         target,
         scope,
         forced_to,
+        new_target,
     } = &ability.effect
     else {
         return Err(EffectError::MissingParam(
@@ -38,9 +39,6 @@ pub fn resolve(
     // whose chosen-targets tier preserves the prior declared-target behavior
     // (ability.targets[0] is still the TargetRef::Object(id) of the stack entry
     // being retargeted for a declared subject).
-    // CR 115.7 (Class D, OUT OF RUN): a non-`you` chooser ("the spell's
-    // controller may choose new targets") needs a chooser slot on
-    // `Effect::ChangeTargets`; the chooser here is `ability.controller`.
     let stack_entry_id = targeting::resolved_targets(ability, target, state)
         .into_iter()
         .find_map(|t| match t {
@@ -61,7 +59,22 @@ pub fn resolve(
         })?;
 
     if forced_to.is_none() {
-        if let Some(prompt) = retarget_prompt(state, stack_entry_index, scope, ability.controller) {
+        // CR 115.7d + CR 608.2d: the player the effect names chooses the new
+        // targets — the ability node's `target_chooser` ("the spell's controller
+        // may choose new targets for it", read after any control change earlier
+        // in the resolution), else the ability's controller.
+        let chooser = ability
+            .target_chooser
+            .as_ref()
+            .and_then(|filter| targeting::resolve_effect_player_ref(state, ability, filter))
+            .unwrap_or(ability.controller);
+        if let Some(prompt) = retarget_prompt(
+            state,
+            stack_entry_index,
+            scope,
+            chooser,
+            new_target.as_ref(),
+        ) {
             state.waiting_for = prompt;
         } else {
             events.push(GameEvent::EffectResolved {
@@ -237,6 +250,82 @@ pub fn resolve(
     Ok(())
 }
 
+/// CR 115.7 + CR 707.10c: reselect every target of the stack entry at
+/// `stack_entry_index` at random ("reselect the targets at random for the spell
+/// and the copy" — Chef's Kiss). Each instance of the word "target" takes a
+/// target chosen uniformly at random among its legal targets that `new_target`
+/// admits, read for `chooser`; an instance with no such target keeps its
+/// target, even if that target is illegal. The new set is checked by the same
+/// retarget authority a chosen reselection uses (CR 115.7d: new targets must
+/// be legal), so a candidate the whole set can't accept is passed over.
+pub(crate) fn reselect_targets_at_random(
+    state: &mut GameState,
+    stack_entry_index: usize,
+    chooser: PlayerId,
+    new_target: Option<&TargetFilter>,
+) {
+    use rand::seq::SliceRandom;
+
+    let Some(entry) = state.stack.get(stack_entry_index) else {
+        return;
+    };
+    let Some(stack_ability) = entry.ability() else {
+        return;
+    };
+    let bindings = ability_utils::chain_retarget_slots(stack_ability);
+    if bindings.is_empty() {
+        return;
+    }
+    let trigger_context = Some(crate::game::targeting::StackTriggerContext::for_entry(
+        state, entry,
+    ));
+    let mut slot_pools = derive_slot_pools(state, entry, stack_ability, &bindings, trigger_context);
+    if let Some(filter) = new_target {
+        let source_id = entry.source_id;
+        for pool in &mut slot_pools {
+            pool.retain(|target| {
+                targeting::target_ref_matches_restriction(state, filter, target, source_id, chooser)
+            });
+        }
+    }
+    for pool in &mut slot_pools {
+        pool.shuffle(
+            state
+                .rng
+                .draw(crate::types::game_state::RandomDraw::Outcome),
+        );
+    }
+    let Some(search) =
+        crate::game::retarget_completion::RetargetSearch::for_stack_entry(state, stack_entry_index)
+    else {
+        return;
+    };
+    let mut picks = vec![None; search.len()];
+    for (binding, pool) in bindings.iter().zip(&slot_pools) {
+        let Some(position) = search
+            .slots()
+            .iter()
+            .position(|slot| *slot == binding.address)
+        else {
+            continue;
+        };
+        // The pool is in random order, so its first candidate the whole set
+        // accepts is a uniformly random legal one.
+        for candidate in pool {
+            picks[position] = Some(candidate.clone());
+            if search.validate(&picks).is_ok() {
+                break;
+            }
+            picks[position] = None;
+        }
+    }
+    let accepted = search.validate(&picks).ok();
+    if let Some(post) = accepted {
+        post.write_to(&mut state.stack[stack_entry_index])
+            .expect("retarget completion belongs to the same stack entry");
+    }
+}
+
 /// CR 115.7a + CR 115.7d: construct an answerable prompt from the live
 /// entry. Both resolution and restore use this authority; no target is elected.
 pub(crate) fn retarget_prompt(
@@ -244,6 +333,7 @@ pub(crate) fn retarget_prompt(
     stack_entry_index: usize,
     scope: &RetargetScope,
     chooser: PlayerId,
+    new_target: Option<&TargetFilter>,
 ) -> Option<WaitingFor> {
     let entry = state.stack.get(stack_entry_index)?;
     let stack_ability = entry.ability()?;
@@ -279,6 +369,27 @@ pub(crate) fn retarget_prompt(
         RetargetScope::Single => Vec::new(),
         RetargetScope::All | RetargetScope::ForcedTo(_) => base,
     };
+    // CR 115.7a: "The new target must be a player." — the effect's own
+    // restriction narrows every position's pool (and the union below) to the
+    // legal targets that also match it. The parser admits only restrictions
+    // that name a kind of player or object with no relation to a source or
+    // controller, so reading it against the retargeted entry's source and the
+    // chooser (all a restored prompt still knows) cannot change its answer.
+    if let Some(filter) = new_target {
+        let admits = |target: &TargetRef| {
+            crate::game::targeting::target_ref_matches_restriction(
+                state,
+                filter,
+                target,
+                entry.source_id,
+                chooser,
+            )
+        };
+        for pool in &mut slot_pools {
+            pool.retain(|target| admits(target));
+        }
+        legal_new_targets.retain(|target| admits(target));
+    }
     for p in &slot_pools {
         for t in p {
             if !legal_new_targets.contains(t) {
@@ -336,6 +447,7 @@ pub(crate) fn retarget_prompt(
         slot_pools,
         keep_is_distinct,
         legal_new_targets,
+        new_target: new_target.cloned(),
     })
 }
 
@@ -965,6 +1077,7 @@ mod tests {
                 target: TargetFilter::Any,
                 scope: RetargetScope::Single,
                 forced_to: None,
+                new_target: None,
             },
             vec![TargetRef::Object(aura_id)],
             ObjectId(900),
@@ -1109,6 +1222,7 @@ mod tests {
                 target: bb_filter,
                 scope: RetargetScope::Single,
                 forced_to: None,
+                new_target: None,
             },
             vec![TargetRef::Object(aura_id)],
             bolt_bend,
@@ -1234,6 +1348,7 @@ mod tests {
                 target: TargetFilter::Any,
                 scope: RetargetScope::All,
                 forced_to: None,
+                new_target: None,
             },
             vec![TargetRef::Object(spell_id)],
             ObjectId(900),
@@ -1313,6 +1428,7 @@ mod tests {
                 target: TargetFilter::Any,
                 scope: RetargetScope::All,
                 forced_to: None,
+                new_target: None,
             },
             vec![TargetRef::Object(targetless_spell)],
             ObjectId(900),
@@ -1407,6 +1523,7 @@ mod tests {
                 target: TargetFilter::Any,
                 scope: RetargetScope::Single,
                 forced_to: Some(TargetFilter::SelfRef),
+                new_target: None,
             },
             vec![TargetRef::Object(spell_id)],
             spellskite,

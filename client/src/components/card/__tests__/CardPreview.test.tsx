@@ -430,6 +430,22 @@ describe("CardPreview chosen attributes", () => {
     expect(screen.getByText("Card name: Lightning Bolt")).toBeInTheDocument();
   });
 
+  it("shows each player's recorded label choice on the permanent", () => {
+    const object = battlefieldObject({
+      chosen_attributes: [
+        { type: "PlayerLabel", value: { player: 0, label: "War" } },
+        { type: "PlayerLabel", value: { player: 1, label: "Peace" } },
+      ],
+    });
+    useGameStore.setState({ gameState: gameStateWithObject(object), spellCosts: {} });
+    useUiStore.setState({ inspectedObjectId: object.id, altHeld: false });
+
+    render(<CardPreview cardName="Archangel of Strife" position={{ x: 20, y: 20 }} />);
+
+    expect(screen.getByText(/Player 0: War/)).toBeInTheDocument();
+    expect(screen.getByText(/Player 1: Peace/)).toBeInTheDocument();
+  });
+
   it("renders keyword reminder tooltips for battlefield permanents", () => {
     const object = battlefieldObject({
       keywords: ["Flying", { Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } }],

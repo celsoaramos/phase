@@ -78,12 +78,43 @@ pub fn resolve_lose(
         if crate::game::sba::player_has_cant_lose(state, pid) {
             continue;
         }
+        // CR 104.3e + CR 614.1a: an effect-stated loss is a loss an "If you
+        // would lose the game, instead …" replacement can replace.
+        let mut pending = std::collections::BTreeMap::from([(
+            pid,
+            std::collections::BTreeSet::from([crate::types::events::LossReason::EffectStatedLoss]),
+        )]);
+        match crate::game::elimination::replace_game_losses(state, &mut pending, events) {
+            crate::game::elimination::GameLossProposal::AwaitingChoice => return Ok(()),
+            crate::game::elimination::GameLossProposal::Settled if pending.is_empty() => continue,
+            crate::game::elimination::GameLossProposal::Settled => {}
+        }
         // CR 104.3e: A player who loses the game leaves the game.
         lose_by_effect(state, &[pid], events);
     }
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::LoseTheGame,
+        source_id: ability.source_id,
+        subject: None,
+    });
+    Ok(())
+}
+
+/// CR 104.4c: Resolve "the game is a draw" (Divine Intervention). The game
+/// ends with no winner for every remaining player — the same end the CR 104.4b
+/// mandatory-loop draw records. CR 104.4e (limited range of influence) cannot
+/// apply: `FormatConfig::reject_unimplemented_range_of_influence` refuses that
+/// option. A "can't lose" / "can't win" effect does not stop it: a draw is
+/// neither a loss nor a win (CR 104.4).
+pub fn resolve_draw(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    crate::game::elimination::end_game(state, None, events);
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::GameIsDraw,
         source_id: ability.source_id,
         subject: None,
     });

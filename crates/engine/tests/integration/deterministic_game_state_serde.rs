@@ -127,6 +127,7 @@ const NUMERIC_MAP_ROUND_TRIP_OWNERS: &[NumericRoundTripOwner] = &[
     NumericRoundTripOwner { id: "src/types/game_state.rs::GameState::attacked_defenders_this_turn", map_key_types: &["PlayerId"], group: RoundTripGroup::DirectGameState, numeric_deserializer: None },
     NumericRoundTripOwner { id: "src/types/game_state.rs::GameState::attacked_players_directly_this_turn", map_key_types: &["PlayerId"], group: RoundTripGroup::DirectGameState, numeric_deserializer: None },
     NumericRoundTripOwner { id: "src/types/game_state.rs::GameState::attacked_defenders_last_turn", map_key_types: &["PlayerId"], group: RoundTripGroup::DirectGameState, numeric_deserializer: None },
+    NumericRoundTripOwner { id: "src/types/game_state.rs::GameState::creatures_attacked_last_turn", map_key_types: &["PlayerId"], group: RoundTripGroup::DirectGameState, numeric_deserializer: None },
     NumericRoundTripOwner { id: "src/types/game_state.rs::GameState::creature_attacked_defenders_this_turn", map_key_types: &["ObjectId"], group: RoundTripGroup::DirectGameState, numeric_deserializer: None },
     NumericRoundTripOwner { id: "src/types/game_state.rs::GameState::cards_discarded_this_turn_by_player", map_key_types: &["PlayerId"], group: RoundTripGroup::DirectGameState, numeric_deserializer: None },
     NumericRoundTripOwner { id: "src/types/game_state.rs::GameState::mana_spent_on_spells_this_turn", map_key_types: &["PlayerId"], group: RoundTripGroup::DirectGameState, numeric_deserializer: None },
@@ -400,6 +401,15 @@ fn expected_manifest() -> BTreeMap<String, OwnerSpec> {
         "GameState",
         None,
         "attacked_defenders_last_turn",
+        "Box<HashMap<HashSet>>",
+        Classification::Canonical(HASH_MAP_OF_HASH_SET),
+    );
+    add_spec(
+        &mut specs,
+        game_state,
+        "GameState",
+        None,
+        "creatures_attacked_last_turn",
         "Box<HashMap<HashSet>>",
         Classification::Canonical(HASH_MAP_OF_HASH_SET),
     );
@@ -920,6 +930,14 @@ fn expected_manifest() -> BTreeMap<String, OwnerSpec> {
             Classification::DeserializeOnlyOrRuntime,
         ),
         (
+            "src/game/combat.rs",
+            "CompanionNeed",
+            None,
+            "matching",
+            "HashSet",
+            Classification::DeserializeOnlyOrRuntime,
+        ),
+        (
             "src/game/zone_pipeline.rs",
             "ZoneChangeCause",
             Some("Draw"),
@@ -1009,6 +1027,7 @@ fn expected_manifest() -> BTreeMap<String, OwnerSpec> {
         "BeginPhase",
         "ProduceMana",
         "EmptyManaPool",
+        "GameLoss",
         "Planeswalk",
         "Attach",
     ] {
@@ -1415,7 +1434,7 @@ fn serde_hash_owner_census_is_exhaustive_and_every_canonical_owner_names_its_ada
 
     assert_eq!(
         NUMERIC_MAP_ROUND_TRIP_OWNERS.len(),
-        66,
+        67,
         "the reviewed numeric-map owner matrix must remain exact"
     );
     for group in [
@@ -1680,6 +1699,7 @@ fn build_populated_state(reverse: bool) -> GameState {
     ];
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![ObjectId(2), ObjectId(1)],
         valid_attack_targets: Vec::new(),
         valid_attack_targets_by_attacker: None,
@@ -2116,6 +2136,16 @@ fn build_all_direct_numeric_maps_state() -> GameState {
             [PlayerId(0), PlayerId(1)].into_iter().collect(),
         ),
     ]));
+    state.creatures_attacked_last_turn = Box::new(HashMap::from([
+        (
+            PlayerId(0),
+            [ObjectId(1), ObjectId(2)].into_iter().collect(),
+        ),
+        (
+            PlayerId(1),
+            [ObjectId(2), ObjectId(1)].into_iter().collect(),
+        ),
+    ]));
     state.creature_attacked_defenders_this_turn = HashMap::from([
         (
             ObjectId(1),
@@ -2410,6 +2440,7 @@ fn every_direct_numeric_key_game_state_map_round_trips_populated() {
         "attacked_defenders_this_turn",
         "attacked_players_directly_this_turn",
         "attacked_defenders_last_turn",
+        "creatures_attacked_last_turn",
         "creature_attacked_defenders_this_turn",
         "cards_discarded_this_turn_by_player",
         "mana_spent_on_spells_this_turn",
@@ -2431,7 +2462,7 @@ fn every_direct_numeric_key_game_state_map_round_trips_populated() {
     ];
     assert_eq!(
         direct_fields.len(),
-        50,
+        51,
         "private stack_trigger_firings and scoped_reveal_sets have their own unit tests"
     );
     for field in direct_fields {
@@ -2637,6 +2668,7 @@ fn assert_waiting_round_trip_across_persistence_forms(state: GameState) {
 fn declare_attackers_numeric_maps_round_trip_through_value_bare_raw_and_trusted() {
     let waiting = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![ObjectId(3), ObjectId(2), ObjectId(1)],
         valid_attack_targets: vec![
             AttackTarget::Player(PlayerId(1)),
@@ -2691,6 +2723,7 @@ fn declare_attackers_numeric_maps_round_trip_through_value_bare_raw_and_trusted(
     for optional in [Some(HashMap::new()), None] {
         let boundary = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![ObjectId(2), ObjectId(1)],
             valid_attack_targets: Vec::new(),
             valid_attack_targets_by_attacker: optional,
@@ -2735,6 +2768,7 @@ fn declare_attackers_numeric_maps_round_trip_through_value_bare_raw_and_trusted(
 fn declare_blockers_numeric_maps_round_trip_through_value_bare_raw_and_trusted() {
     let waiting = WaitingFor::DeclareBlockers {
         player: PlayerId(1),
+        declaring_for: None,
         valid_blocker_ids: vec![ObjectId(4), ObjectId(3)],
         valid_block_targets: HashMap::from([
             (ObjectId(3), vec![ObjectId(1)]),
@@ -2800,6 +2834,7 @@ fn declare_blockers_numeric_maps_round_trip_through_value_bare_raw_and_trusted()
 
     let empty = WaitingFor::DeclareBlockers {
         player: PlayerId(1),
+        declaring_for: None,
         valid_blocker_ids: vec![ObjectId(4), ObjectId(3)],
         valid_block_targets: HashMap::new(),
         block_requirements: HashMap::new(),

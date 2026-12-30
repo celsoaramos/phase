@@ -6,17 +6,18 @@ use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::game::static_abilities::prohibition_scope_matches_player;
 use crate::types::ability::{
-    AbilityDefinition, Effect, EffectError, EffectKind, QuantityExpr, ResolvedAbility, TargetFilter,
+    AbilityDefinition, Effect, EffectError, EffectKind, QuantityExpr, QuantityRef, ResolvedAbility,
+    TargetFilter,
 };
 use crate::types::events::{GameEvent, PlayerActionKind};
 use crate::types::format::ZoneScope;
 use crate::types::game_state::{
     DrawDealer, DrawDealerSeat, DrawDealerStage, DrawSequenceFrameId, DrawSequenceOrigin,
-    GameState, PendingDrawDelivery,
+    FirstDrawRevealOffer, GameState, PendingDrawDelivery,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::proposed_event::{AppliedReplacementKey, DrawEventStage, ProposedEvent};
-use crate::types::statics::StaticMode;
+use crate::types::statics::{RevealObligation, StaticMode};
 #[cfg(test)]
 use crate::types::zones::Zone;
 
@@ -351,19 +352,39 @@ pub fn resolve(
         // already-answered `Fixed` branch the prompt above installed, or an
         // `UpTo` whose maximum resolved to 0. Both are mandatory counts, so
         // reading them through the transparent generic resolver is correct.
-        Effect::Draw { count, target } => (
-            // CR 107.1b: a calculation yielding a negative number uses zero
-            // instead. Clamp before the `as u32` cast — an unclamped negative
-            // (e.g. Mr. Foxglove when the defender's hand is smaller than the
-            // controller's) would wrap to ~4 billion and draw the whole library.
-            resolve_quantity_with_targets(state, count, ability).max(0) as u32,
+        Effect::Draw { count, target } => {
             // CR 121.1 + CR 615.5 + CR 609.7: context-ref target filters
             // (PostReplacementSourceController, ParentTargetController, etc.)
             // resolve via state slots — falling straight to `ability.controller`
             // would draw cards for the wrong player on prevention follow-ups
             // like Swans of Bryn Argoll.
-            super::resolve_player_for_context_ref(state, ability, target),
-        ),
+            let drawing = super::resolve_player_for_context_ref(state, ability, target);
+            // Fork (MagicFinder) — CR 608.2c: "then they draw that many" after a
+            // per-owner mass move reads the DRAWING player's own entry (Elder
+            // Brain: the attacked player draws as many as were exiled from
+            // their hand), not the entry of the ability's scoped player.
+            let per_drawer = matches!(
+                count,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                }
+            ) && drawing.is_some_and(|player| {
+                Some(player) != ability.scoped_player
+                    && state.last_effect_counts_by_player.contains_key(&player)
+            });
+            // CR 107.1b: a calculation yielding a negative number uses zero
+            // instead. Clamp before the `as u32` cast — an unclamped negative
+            // (e.g. Mr. Foxglove when the defender's hand is smaller than the
+            // controller's) would wrap to ~4 billion and draw the whole library.
+            let amount = if per_drawer {
+                let mut scoped = ability.clone();
+                scoped.scoped_player = drawing;
+                resolve_quantity_with_targets(state, count, &scoped)
+            } else {
+                resolve_quantity_with_targets(state, count, ability)
+            };
+            (amount.max(0) as u32, drawing)
+        }
         _ => (1, Some(ability.controller)),
     };
     // CR 608.2b: a declared player whose target was illegal draws nothing.
@@ -886,6 +907,7 @@ fn resume_draw_sequence_outcome(
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             });
             super::record_player_action_this_turn(state, player, PlayerActionKind::Draw);
         }
@@ -1333,7 +1355,71 @@ fn record_drawn_card(
         nth_in_step,
     });
     if established_first_draw {
+        reveal_first_draw(state, player_id, obj_id, events);
         enqueue_miracle_offer_for_first_draw(state, player_id, obj_id);
+    }
+}
+
+/// CR 701.20a + CR 121.1: each functioning first-draw reveal static
+/// (`StaticMode::RevealFirstDraw`) its drawing player controls reveals that
+/// player's first card of the turn as it is drawn — always, or, for "You may
+/// reveal … as you draw it", when the player accepts the offer queued here
+/// (one per source: the card may be revealed for any number of those
+/// abilities). An always-reveal discloses the card once and keys each source's
+/// "Whenever you reveal … this way" triggers (`GameEvent::FirstDrawRevealed`).
+/// A "your turns only" wording is the static's condition, already applied by
+/// `game_active_statics`.
+fn reveal_first_draw(
+    state: &mut GameState,
+    player: crate::types::player::PlayerId,
+    object_id: crate::types::identifiers::ObjectId,
+    events: &mut Vec<GameEvent>,
+) {
+    let mut always = Vec::new();
+    let mut may = Vec::new();
+    for (source, def) in crate::game::functioning_abilities::game_active_statics(state) {
+        if source.controller != player {
+            continue;
+        }
+        if let StaticMode::RevealFirstDraw { obligation } = &def.mode {
+            let sources = match obligation {
+                RevealObligation::Always => &mut always,
+                RevealObligation::May => &mut may,
+            };
+            if !sources.contains(&source.id) {
+                sources.push(source.id);
+            }
+        }
+    }
+    if !always.is_empty() {
+        let Some(name) = state.objects.get(&object_id).map(|obj| obj.name.clone()) else {
+            return;
+        };
+        events.push(GameEvent::CardsRevealed {
+            player,
+            occurrences: state.disclosed_occurrences(&[object_id]),
+            card_ids: vec![object_id],
+            card_names: vec![name],
+        });
+        events.extend(
+            always
+                .into_iter()
+                .map(|source_id| GameEvent::FirstDrawRevealed {
+                    player,
+                    object_id,
+                    source_id,
+                }),
+        );
+    }
+    if !may.is_empty() {
+        state
+            .pending_first_draw_reveal_offers
+            .get_or_insert_with(Default::default)
+            .extend(may.into_iter().map(|source_id| FirstDrawRevealOffer {
+                player,
+                object_id,
+                source_id,
+            }));
     }
 }
 

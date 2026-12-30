@@ -89,6 +89,15 @@ pub enum ChosenAttribute {
     /// label is stored case-canonicalised to match `ChoiceType::Labeled`'s
     /// capitalised option list.
     Label(String),
+    /// CR 607.2d: the anchor label one player chose for this object's own
+    /// choosing ability, when every player chooses ("As this creature enters,
+    /// each player chooses war or peace" — Archangel of Strife). Recorded on the
+    /// object alongside the player's durable last choice, so a linked reader
+    /// ("players who chose war") sees only the choices made for this object.
+    PlayerLabel {
+        player: PlayerId,
+        label: String,
+    },
     /// CR 607.2d + CR 608.2c + CR 400.7: A remembered card object — the "last
     /// chosen card" for cards like Koh, the Face Stealer ("Koh has all activated
     /// and triggered abilities of the last chosen card"). Unlike every other
@@ -115,6 +124,13 @@ pub enum ChosenAttribute {
     /// [`LEGACY_INCARNATION`], a value no real incarnation can equal, so a
     /// legacy record matches nothing (fail-closed).
     Card(ObjectIncarnationRef),
+    /// CR 702.82b + CR 400.7: one permanent this object devoured — sacrificed
+    /// as a result of its devour ability as it entered the battlefield —
+    /// recorded as the sacrifice-time snapshot, so "<quality> it devoured"
+    /// (`QuantityRef::Devoured`) reads what the permanent was, a token
+    /// included. Written by `RememberCard { remembered_as: Devoured }` after
+    /// the devour sacrifice; cleared with the other records on a zone change.
+    Devoured(Box<crate::types::game_state::ZoneChangeRecord>),
     /// CR 608.2d + CR 122.1: The counter kind chosen from a `ChoiceType::CounterKind`
     /// option list (The Caves of Androzani "choose a counter on it"). Read by
     /// `Effect::PutChosenCounter` ("put an additional counter of that kind on
@@ -154,7 +170,46 @@ pub enum ChosenAttribute {
     NotedManaSpent(Vec<ManaType>),
 }
 
+/// CR 105.4 + CR 608.2d: the colors of the newest color choice among
+/// `attributes` — a chosen color or a chosen pair ("choose two colors") —
+/// empty when none was made. The plural sibling of the newest-match
+/// `current_chosen_color` read.
+pub fn current_chosen_colors(attributes: &[ChosenAttribute]) -> &[ManaColor] {
+    attributes
+        .iter()
+        .rev()
+        .find_map(ChosenAttribute::chosen_colors)
+        .unwrap_or(&[])
+}
+
 impl ChosenAttribute {
+    /// CR 105.4: the colors a color choice records — one chosen color or the
+    /// chosen pair; `None` for every other choice.
+    pub fn chosen_colors(&self) -> Option<&[ManaColor]> {
+        match self {
+            Self::Color(color) => Some(std::slice::from_ref(color)),
+            Self::TwoColors(colors) => Some(colors),
+            Self::CreatureType(_)
+            | Self::BasicLandType(_)
+            | Self::CardType(_)
+            | Self::OddOrEven(_)
+            | Self::CardName(_)
+            | Self::Number(_)
+            | Self::RevealedNumber(_)
+            | Self::Player(_)
+            | Self::TributeOutcome(_)
+            | Self::Keyword(_)
+            | Self::Label(_)
+            | Self::PlayerLabel { .. }
+            | Self::Card(_)
+            | Self::Counter(_)
+            | Self::Direction(_)
+            | Self::CopiableSnapshot(_)
+            | Self::NotedManaSpent(_)
+            | Self::Devoured(_) => None,
+        }
+    }
+
     /// The chosen creature type, if this is a creature-type choice.
     pub fn creature_type(&self) -> Option<&str> {
         match self {
@@ -171,11 +226,13 @@ impl ChosenAttribute {
             | Self::TributeOutcome(_)
             | Self::Keyword(_)
             | Self::Label(_)
+            | Self::PlayerLabel { .. }
             | Self::Card(_)
             | Self::Counter(_)
             | Self::Direction(_)
             | Self::CopiableSnapshot(_)
-            | Self::NotedManaSpent(_) => None,
+            | Self::NotedManaSpent(_)
+            | Self::Devoured(_) => None,
         }
     }
 
@@ -220,15 +277,16 @@ impl ChosenAttribute {
             // (the per-card option list — e.g. ["Jeskai", "Temur"] — is
             // emitted at the choice site, mirroring the `Keyword` template
             // idiom). The stored single label is one of those options.
-            Self::Label(label) => ChoiceType::Labeled {
+            Self::Label(label) | Self::PlayerLabel { label, .. } => ChoiceType::Labeled {
                 options: vec![label.clone()],
             },
             // Engine-set, never player-prompted (written by `Effect::RememberCard`
             // from a tracked set, not via `from_choice`). `choice_type()` has no
             // callers for this variant; the empty `Labeled` template mirrors the
             // `Keyword`/`TributeOutcome` placeholder idiom rather than inventing a
-            // spurious object-choice category.
-            Self::Card(_) => ChoiceType::Labeled {
+            // spurious object-choice category. `Devoured` is engine-set the same
+            // way (by the devour replacement, CR 702.82a).
+            Self::Card(_) | Self::Devoured(_) => ChoiceType::Labeled {
                 options: Vec::new(),
             },
             // CR 608.2d + CR 122.1: A category template — the concrete counter-kind
@@ -282,6 +340,7 @@ impl ChosenAttribute {
             ChoiceValue::Counter(counter_type) => Some(Self::Counter(counter_type)),
             ChoiceValue::CardPredicate(_) => None,
             ChoiceValue::LandType(_) => None,
+            ChoiceValue::PlaneswalkerType(_) => None,
         }
     }
 }
@@ -390,6 +449,12 @@ pub enum ResolutionCastCost {
         /// modifiers apply (CR 601.2f).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         additional_cost: Option<crate::types::mana::ManaCost>,
+        /// CR 601.2f: a cost increase or reduction the granting effect states
+        /// for this cast ("That copy costs {2} less to cast", God-Eternal
+        /// Kefnet), carried on the granted permission and applied to the total
+        /// cost with every other modifier.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cast_cost_modifier: Option<CastCostModifier>,
     },
     /// CR 118.9: Cast paying an alternative cost instead of the mana cost, with
     /// `Auto` payment. A mana alternative (`AbilityCost::Mana`) is borrowed from
@@ -419,6 +484,7 @@ mod resolution_cast_face_policy_serde_tests {
             graveyard_replacement: None,
             enters_with_modifications: Default::default(),
             member_pool: vec![ObjectId(702)],
+            per_owner: None,
         }
     }
 
@@ -440,6 +506,7 @@ mod resolution_cast_face_policy_serde_tests {
                 graveyard_replacement: None,
                 enters_with_modifications: Default::default(),
                 member_pool: vec![ObjectId(702)],
+                per_owner: None,
             },
             delayed_trigger_receipts: Vec::new(),
             indicated_action: None,
@@ -509,6 +576,7 @@ mod resolution_cast_face_policy_serde_tests {
             graveyard_replacement: None,
             enters_with_modifications: rider.clone(),
             member_pool: vec![ObjectId(702)],
+            per_owner: None,
         };
         let encoded = serde_json::to_value(&ridden_window).unwrap();
         assert_eq!(
@@ -556,6 +624,7 @@ mod resolution_cast_face_policy_serde_tests {
             graveyard_replacement: None,
             enters_with_modifications: rider.clone(),
             member_pool: vec![ObjectId(702)],
+            per_owner: None,
         };
         let encoded_action = serde_json::to_value(&ridden_action).unwrap();
         assert_eq!(
@@ -575,6 +644,7 @@ mod resolution_cast_face_policy_serde_tests {
             graveyard_replacement: None,
             enters_with_modifications: Default::default(),
             member_pool: vec![ObjectId(702)],
+            per_owner: None,
         };
         let mut pre_fix_action = serde_json::to_value(&empty_action).unwrap();
         assert!(
@@ -766,6 +836,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -780,7 +851,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -844,6 +915,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -872,6 +944,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -966,12 +1039,14 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::Intensify { .. }
@@ -993,6 +1068,7 @@ pub(crate) fn mass_population_target_mut(effect: &mut Effect) -> Option<&mut Tar
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::PumpAll { target, .. }
         | Effect::PutCounterAll { target, .. }
         | Effect::RemoveCounter {
@@ -1202,6 +1278,15 @@ impl CostPaidObjectSnapshot {
         if let Some(refreshed) = Self::recapture_from_live(state, self.object_id) {
             self.lki = refreshed.lki;
             self.incarnation = refreshed.incarnation;
+            // Fork (MagicFinder) — CR 700.9 + CR 608.2h: keep the attachments the
+            // live object has as it is paid ("the modified creature was
+            // sacrificed", Lethal Throwdown).
+            if self.lki.attachments.is_empty() {
+                if let Some(object) = state.objects.get(&self.object_id) {
+                    self.lki.attachments =
+                        crate::game::zones::capture_attachment_snapshot(state, object);
+                }
+            }
         }
     }
 
@@ -1604,6 +1689,22 @@ pub struct ActivationManaSpend {
     pub types: Vec<ManaType>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mana_spent_source_snapshots: Vec<ManaSpentSourceSnapshot>,
+    /// CR 602.2b + CR 603.3: the "when you spend this mana to … activate an
+    /// ability" riders carried by the units that paid this activation (Sunken
+    /// Palace). `push_ability_entry` drains them and fires each one whose filter
+    /// matches the activated ability once it is on the stack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spend_triggers: Vec<ActivationSpendTrigger>,
+}
+
+/// CR 602.2b + CR 603.3: one mana-spend rider bound to an activation — the
+/// permanent that produced the mana (the trigger's source), the activated-ability
+/// event filter and the triggered ability it puts on the stack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivationSpendTrigger {
+    pub source_id: ObjectId,
+    pub filter: TargetFilter,
+    pub ability: Box<AbilityDefinition>,
 }
 
 impl<'de> Deserialize<'de> for ActivationManaSpend {
@@ -1613,6 +1714,8 @@ impl<'de> Deserialize<'de> for ActivationManaSpend {
             types: Vec<ManaType>,
             #[serde(default)]
             mana_spent_source_snapshots: Vec<ManaSpentSourceSnapshot>,
+            #[serde(default)]
+            spend_triggers: Vec<ActivationSpendTrigger>,
         }
         #[derive(Deserialize)]
         #[serde(untagged)]
@@ -1624,13 +1727,16 @@ impl<'de> Deserialize<'de> for ActivationManaSpend {
             Wire::Legacy(types) => Self {
                 types,
                 mana_spent_source_snapshots: Vec::new(),
+                spend_triggers: Vec::new(),
             },
             Wire::Current(Current {
                 types,
                 mana_spent_source_snapshots,
+                spend_triggers,
             }) => Self {
                 types,
                 mana_spent_source_snapshots,
+                spend_triggers,
             },
         })
     }
@@ -1638,7 +1744,9 @@ impl<'de> Deserialize<'de> for ActivationManaSpend {
 
 impl ActivationManaSpend {
     pub fn is_empty(&self) -> bool {
-        self.types.is_empty() && self.mana_spent_source_snapshots.is_empty()
+        self.types.is_empty()
+            && self.mana_spent_source_snapshots.is_empty()
+            && self.spend_triggers.is_empty()
     }
 }
 
@@ -1669,6 +1777,13 @@ pub struct AdditionalCostInstance {
     /// grant no permanent generates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_source: Option<ObjectId>,
+    /// CR 614.1c + CR 122.6: each payment of this instance makes the spell's
+    /// permanent enter with one more counter of this type (Chorus of the
+    /// Conclave's "that many additional +1/+1 counters"). `None` for every
+    /// instance without such a linked rider. Boxed: rarely populated, and the
+    /// instance rides inline in cast state moved by value (GameState budget).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_counter_per_payment: Option<Box<CounterType>>,
 }
 
 /// Identity of one additional cost within a cast.
@@ -1694,11 +1809,17 @@ impl AdditionalCostInstance {
             origin_ordinal: 0,
             cost,
             grant_source: None,
+            entry_counter_per_payment: None,
         }
     }
 
     pub fn with_grant_source(mut self, grant_source: Option<ObjectId>) -> Self {
         self.grant_source = grant_source;
+        self
+    }
+
+    pub fn with_entry_counter_per_payment(mut self, counter: Option<CounterType>) -> Self {
+        self.entry_counter_per_payment = counter.map(Box::new);
         self
     }
 
@@ -1712,6 +1833,7 @@ impl AdditionalCostInstance {
             origin_ordinal,
             cost,
             grant_source: None,
+            entry_counter_per_payment: None,
         }
     }
 }
@@ -1733,6 +1855,10 @@ pub struct AdditionalCostInstancePayment {
     /// for, so a trigger reads the payment of its own instance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_source: Option<ObjectId>,
+    /// CR 614.1c + CR 122.6: the instance's per-payment entry counter, fixed
+    /// when the cost is paid (see `AdditionalCostInstance::entry_counter_per_payment`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_counter_per_payment: Option<Box<CounterType>>,
 }
 
 impl AdditionalCostInstancePayment {
@@ -1743,6 +1869,7 @@ impl AdditionalCostInstancePayment {
             count,
             objects_paid: 0,
             grant_source: None,
+            entry_counter_per_payment: None,
         }
     }
 
@@ -1753,6 +1880,7 @@ impl AdditionalCostInstancePayment {
             count,
             objects_paid: 0,
             grant_source: None,
+            entry_counter_per_payment: None,
         }
     }
 }
@@ -2123,6 +2251,18 @@ impl DamageBatchSchedule {
     }
 }
 
+/// CR 615.7: how much of a limited shield ("Prevent the next 2 damage that would be dealt to any
+/// target this turn") the damaged player or the damaged permanent's controller assigned to one
+/// source's damage, when two or more sources' damage meets the shield at the same time. The
+/// shield prevents at most `amount` of that source's damage to `target`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShieldAllotment {
+    pub shield: ReplacementId,
+    pub source: ObjectId,
+    pub target: TargetRef,
+    pub amount: u32,
+}
+
 /// CR 616.1 + CR 615.5: a parked two-phase damage batch's outstanding work besides its
 /// portions. Owned by the batch's continuation, so it goes wherever that continuation goes
 /// (resumed, or abandoned with it).
@@ -2157,6 +2297,9 @@ pub struct ParkedDamageBatch {
     pub awaited_context: Option<NamedDamageSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifelink: Option<SplitLifelinkResults>,
+    /// CR 615.7: the shares of limited shields the batch's damaged players have assigned so far.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shield_allotments: Vec<ShieldAllotment>,
 }
 
 /// CR 104.3e + CR 104.3f + CR 104.4a: the effect-stated wins and losses of one simultaneous
@@ -2463,6 +2606,14 @@ pub struct SpellContext {
     /// activation's cost, separate from the all-counter result above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loyalty_counters_removed: Option<u32>,
+    /// CR 602.2b + CR 701.21a: permanents sacrificed while paying THIS activated
+    /// ability's own cost, credited by the sacrifice-cost payment as it commits.
+    /// Seeded to `Some(0)` when a non-mana activation is announced; `None` is an
+    /// unknown tally (a legacy in-flight context or a non-activation). A mana
+    /// ability activated during the payment pays its own cost (CR 605.3b), so its
+    /// sacrifice (a Treasure) is never credited here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permanents_sacrificed_for_cost: Option<u32>,
     /// CR 106.12 + CR 106.12b: the tap state of the activated mana ability whose
     /// inline sub-chain this chain is. A "tapped for mana" replacement modifies a
     /// production made "while such an ability is resolving and producing mana", so
@@ -2831,12 +2982,22 @@ impl SpellContext {
     pub fn record_payment_for_instance(&mut self, instance: &AdditionalCostInstance, count: u32) {
         self.record_instance_payment(AdditionalCostInstancePayment {
             grant_source: instance.grant_source,
+            entry_counter_per_payment: instance.entry_counter_per_payment.clone(),
             ..AdditionalCostInstancePayment::new_with_ordinal(
                 instance.origin,
                 instance.origin_ordinal,
                 count,
             )
         });
+    }
+
+    /// CR 602.2b + CR 701.21a: credit `count` permanents sacrificed to pay this
+    /// activated ability's own cost. Only a tracked activation tally (seeded at
+    /// announcement) is credited; a spell's or a legacy context stays `None`.
+    pub(crate) fn credit_permanents_sacrificed_for_cost(&mut self, count: u32) {
+        if let Some(total) = self.permanents_sacrificed_for_cost.as_mut() {
+            *total = total.saturating_add(count);
+        }
     }
 
     pub(crate) fn record_objects_paid_for_instance(
@@ -5054,6 +5215,7 @@ impl ResolvedAbility {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -5070,7 +5232,7 @@ impl ResolvedAbility {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
@@ -5134,6 +5296,7 @@ impl ResolvedAbility {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -5162,6 +5325,7 @@ impl ResolvedAbility {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -5252,12 +5416,14 @@ impl ResolvedAbility {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::ApplyPerpetual { .. }
             | Effect::Intensify { .. }

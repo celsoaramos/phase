@@ -1,10 +1,13 @@
 use crate::game::effects::choose_damage_source;
 use crate::game::quantity::resolve_quantity_with_targets;
-use crate::types::ability::{prevention_shield_is_refused, ReplacementDurationExpiry};
 use crate::types::ability::{
-    CombatDamageScope, DamageTargetFilter, DamageTargetPlayerScope, Effect, EffectError,
-    EffectKind, EffectScope, FilterProp, PreventionAmount, PreventionScope, ReplacementDefinition,
-    ResolvedAbility, SubAbilityLink, TargetFilter, TargetRef,
+    prevention_shield_is_refused, prevention_shield_tracks_source_presence, ReplacementCondition,
+    ReplacementDurationExpiry,
+};
+use crate::types::ability::{
+    CombatDamageScope, ControllerRef, DamageTargetFilter, DamageTargetPlayerScope, Effect,
+    EffectError, EffectKind, EffectScope, FilterProp, PreventionAmount, PreventionScope,
+    ReplacementDefinition, ResolvedAbility, SubAbilityLink, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, PendingContinuation, WaitingFor};
@@ -29,6 +32,29 @@ fn resolve_and_prune_stack_spell_legs(
         .map(|inner| resolve_source_filter(inner, state, ability))
         .filter(|f| !matches!(f, TargetFilter::Any))
         .collect()
+}
+
+/// CR 609.7a + CR 115.1a + CR 109.4: whether a damage-source filter reads an
+/// object or player chosen for the spell or ability — the chosen source itself
+/// (`ParentTargetSlot`, `ParentTarget`, a tracked set), an object excluded from
+/// the sources, or the player whose permanents are the sources. Such a shield
+/// is source-scoped: the chosen targets must not host it as recipients.
+fn source_filter_reads_declared_choice(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::ParentTarget
+        | TargetFilter::ParentTargetSlot { .. }
+        | TargetFilter::TrackedSet { .. }
+        | TargetFilter::TrackedSetFiltered { .. } => true,
+        TargetFilter::Typed(tf) => matches!(
+            tf.controller,
+            Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+        ),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters.iter().any(source_filter_reads_declared_choice)
+        }
+        TargetFilter::Not { filter } => source_filter_reads_declared_choice(filter),
+        _ => false,
+    }
 }
 
 /// CR 614.1a: Resolve a damage source filter, replacing dynamic references
@@ -104,6 +130,25 @@ pub(crate) fn resolve_source_filter(
                 _ => TargetFilter::And { filters: pruned },
             }
         }
+        // CR 109.4 + CR 115.1a: "creatures target opponent controls" — the shield
+        // outlives the resolving ability, so the targeted player is pinned now;
+        // which creatures that player controls is still read as damage is dealt.
+        TargetFilter::Typed(tf)
+            if matches!(
+                tf.controller,
+                Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+            ) =>
+        {
+            let Some(id) = ability_targets.iter().find_map(|target| match target {
+                TargetRef::Player(id) => Some(*id),
+                TargetRef::Object(_) => None,
+            }) else {
+                return TargetFilter::None;
+            };
+            let mut pinned = tf.clone();
+            pinned.controller = Some(ControllerRef::SpecificPlayer { id });
+            resolve_source_filter(&TargetFilter::Typed(pinned), state, ability)
+        }
         TargetFilter::Typed(tf) => {
             let has_chosen_ref = tf
                 .properties
@@ -134,9 +179,23 @@ pub(crate) fn resolve_source_filter(
         // half of a bidirectional Maze-of-Ith-class shield) captures the same
         // object the parent's own instruction selected, exactly like
         // ParentTargetSlot but without an explicit index. Issue #1094.
-        TargetFilter::ParentTarget => crate::game::effects::first_object_target(ability_targets)
-            .map(|id| TargetFilter::SpecificObject { id })
-            .unwrap_or(TargetFilter::None),
+        // CR 601.2c + CR 609.7a: a counted declaration ("one or two target
+        // creatures", Soul Parry) hands every chosen source down, so the shield
+        // pins each object target the parent selected.
+        TargetFilter::ParentTarget => {
+            let mut chosen: Vec<TargetFilter> = ability_targets
+                .iter()
+                .filter_map(|target| match target {
+                    TargetRef::Object(id) => Some(TargetFilter::SpecificObject { id: *id }),
+                    TargetRef::Player(_) => None,
+                })
+                .collect();
+            match chosen.len() {
+                0 => TargetFilter::None,
+                1 => chosen.remove(0),
+                _ => TargetFilter::Or { filters: chosen },
+            }
+        }
         _ => filter.clone(),
     }
 }
@@ -402,20 +461,14 @@ pub fn resolve(
     // inherited targets and wrongly hosted the shield ON the untapped
     // creature with a forced `valid_card: SelfRef` — recipient-scoping a
     // shield that was supposed to be source-scoped only.
-    let source_scoped_prevent = matches!(
-        &effect_source_filter,
-        Some(TargetFilter::And { filters })
-            if filters
-                .iter()
-                .any(|f| matches!(f, TargetFilter::ParentTargetSlot { .. }))
-    ) || matches!(
-        &effect_source_filter,
-        Some(
-            TargetFilter::ParentTarget
-                | TargetFilter::TrackedSet { .. }
-                | TargetFilter::TrackedSetFiltered { .. }
-        )
-    );
+    //
+    // CR 115.1a + CR 109.4: the same holds when the chosen object or player only
+    // shapes the source set — an exclusion ("creatures other than target
+    // creature", Terrifying Presence) or the sources' controller ("creatures
+    // target opponent controls", Encircling Fissure).
+    let source_scoped_prevent = effect_source_filter
+        .as_ref()
+        .is_some_and(source_filter_reads_declared_choice);
 
     // CR 615.7 + CR 107.3a + CR 602.2b + CR 107.3i: the shield size is the
     // announced value of X, snapshotted at effect resolution. `chosen_x` is the
@@ -437,14 +490,13 @@ pub fn resolve(
         .prevention_shield(amount)
         .description("Prevent damage".to_string());
 
-    // CR 615.1a + CR 615.3 + CR 614.1a: A one-shot "the next time [target
-    // creature] would deal damage this turn, prevent that damage" shield (Awe
-    // Strike) is recognized by its EXACT source-filter shape — the shared
-    // `is_oneshot_target_source_prevent_shape` predicate (the single authority,
-    // also consumed by the parser-side bare-rider gate in assembly.rs). Only
-    // this shape is one-shot: Dromoka's Command's source-scoped shield
-    // (`Typed(instant|sorcery)` leaf) is a duration-bound continuous
-    // `Prevention { All }` that must keep re-firing, so it does NOT match here.
+    // CR 615.8: a "the next time [target creature] would deal damage this
+    // turn, prevent that damage" shield (Awe Strike) prevents only the next
+    // damage instance from that source. The parser marks it with the typed
+    // `PreventionAmount::NextInstance`; every other source-scoped shield
+    // ("prevent all combat damage that would be dealt by target creature this
+    // turn" — Horn of Deafening; Dromoka's Command) is a continuous
+    // `Prevention { All }` that keeps applying for its whole window.
     //
     // NOTE: on the `source_scoped_prevent` path `target` is never a declared
     // target (CR 115.10a) — the only target slot is hosted by the
@@ -452,9 +504,7 @@ pub fn resolve(
     // SCOPE (CR 120.1): `Any` = no recipient scope (Awe Strike); `Player` /
     // `Controller` ("to one or more players" / "to you" — Ria Ivor) lower to
     // `damage_target_filter` via `untargeted_damage_filter` below.
-    let oneshot_source_shape = effect_source_filter
-        .as_ref()
-        .is_some_and(crate::types::ability::is_oneshot_target_source_prevent_shape);
+    let oneshot_source_shape = amount == PreventionAmount::NextInstance;
     if oneshot_source_shape {
         // CR 615.3: the single opportunity is bounded by the "the next time"
         // qualifier — consumed on apply; CR 514.2: expires at cleanup.
@@ -503,32 +553,62 @@ pub fn resolve(
         }
         expiry => expiry,
     };
-    match expiry {
-        ReplacementDurationExpiry::Explicit(expiry) => shield = shield.expiry(expiry),
-        // CR 611.2a: the controller-scoped class, named here rather than
-        // re-derived inside the shared classification.
-        ReplacementDurationExpiry::ExplicitControllerNextTurn => {
-            shield = shield.expiry(
-                crate::types::ability::RestrictionExpiry::UntilPlayerNextTurn {
-                    player: ability.controller,
-                },
-            );
+    if prevention_shield_tracks_source_presence(
+        prevention_duration.as_ref(),
+        ability.duration.as_ref(),
+    ) {
+        // CR 611.2b + CR 702.26f: "for as long as [the source] remains on the
+        // battlefield". If that duration never starts — the source already left
+        // or is phased out — the effect does nothing.
+        if !crate::game::replacement::source_on_battlefield_gate(state, ability.source_id) {
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::PreventDamage,
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(());
         }
-        ReplacementDurationExpiry::Unstated => {
-            shield = shield.with_resolution_shield_expiry();
-        }
-        // Unreachable: `prevention_shield_is_refused` returned above for both
-        // classes. Kept as its own arm so the match stays wildcard-free, and
-        // hard rather than `Ok(())` so a future route that bypasses the guard
-        // cannot resolve a printed prevention into nothing (CR 611.2a: neither
-        // a condition-bound nor an unsupported stated duration may be rewritten
-        // as an end-of-turn shield).
-        ReplacementDurationExpiry::GateControlled | ReplacementDurationExpiry::Unsupported => {
-            return Err(EffectError::InvalidParam(
-                "PreventDamage: unenforceable stated duration reached the shield builder \
+        // CR 615.3: the shield lasts until its duration ends — no end-of-turn
+        // stamp. The captured gate stops it applying the moment the source
+        // leaves or phases out, and the lapse prunes drop it so it never begins
+        // again.
+        let gate = ReplacementCondition::SourceOnBattlefield {
+            source: ability.source_id,
+        };
+        shield.condition = Some(match shield.condition.take() {
+            Some(existing) => ReplacementCondition::And {
+                conditions: vec![existing, gate],
+            },
+            None => gate,
+        });
+    } else {
+        match expiry {
+            ReplacementDurationExpiry::Explicit(expiry) => shield = shield.expiry(expiry),
+            // CR 611.2a: the controller-scoped class, named here rather than
+            // re-derived inside the shared classification.
+            ReplacementDurationExpiry::ExplicitControllerNextTurn => {
+                shield = shield.expiry(
+                    crate::types::ability::RestrictionExpiry::UntilPlayerNextTurn {
+                        player: ability.controller,
+                    },
+                );
+            }
+            ReplacementDurationExpiry::Unstated => {
+                shield = shield.with_resolution_shield_expiry();
+            }
+            // Unreachable: `prevention_shield_is_refused` returned above for both
+            // classes. Kept as its own arm so the match stays wildcard-free, and
+            // hard rather than `Ok(())` so a future route that bypasses the guard
+            // cannot resolve a printed prevention into nothing (CR 611.2a: neither
+            // a condition-bound nor an unsupported stated duration may be rewritten
+            // as an end-of-turn shield).
+            ReplacementDurationExpiry::GateControlled | ReplacementDurationExpiry::Unsupported => {
+                return Err(EffectError::InvalidParam(
+                    "PreventDamage: unenforceable stated duration reached the shield builder \
                  (CR 611.2a)"
-                    .to_string(),
-            ));
+                        .to_string(),
+                ));
+            }
         }
     }
 
@@ -1523,35 +1603,21 @@ mod tests {
         );
     }
 
-    /// CR 611.2a: a stated prevention window this seam cannot enforce must FAIL
-    /// the resolution — installing nothing and reporting success is the defect.
-    ///
-    /// Printed member, measured over the parsed corpus: Old Fat Spider Can't See
-    /// Me chapter II, "prevent all damage that would be dealt to … for as long as
-    /// this Saga remains on the battlefield". The parse-time net
-    /// (`parser::oracle::demote_unenforceable_replacement_lifetimes`) lowers that
-    /// line to `Effect::Unimplemented` before it can reach here, so this test pins
-    /// the SEAM rather than the pipeline: a route that bypasses the net must not
-    /// be able to resolve a printed prevention into nothing.
-    ///
-    /// Both carriers CR 611.2a names are exercised — the ability-level window
-    /// (`ability.duration`) and the effect grammar's own (`prevention_duration`) —
-    /// because `prevention_shield_is_refused` reads them in that fallback order.
-    /// Sibling of
-    /// `add_target_replacement::tests::stated_unrepresentable_duration_does_not_install_a_shield`.
+    /// CR 611.2b + CR 702.26f + CR 615.3: the presence window ("for as long as
+    /// this Saga remains on the battlefield" — Old Fat Spider Can't See Me
+    /// chapter II) is enforceable at this seam: the shield installs with the
+    /// captured `SourceOnBattlefield` gate and NO end-of-turn stamp, and a source
+    /// that already left installs nothing (the duration never started).
     #[test]
-    fn stated_host_duration_does_not_install_a_prevention_shield() {
-        use crate::types::ability::Duration;
+    fn stated_presence_duration_installs_a_source_gated_prevention_shield() {
+        use crate::types::ability::{Duration, ReplacementCondition};
 
-        // Ability-level carrier, `Unsupported` class: the printed Old Fat Spider
-        // wording. `WhileHostOnBattlefield` ends on phase-out (CR 702.26f), which
-        // no expiry stamp this seam can build reproduces.
         let mut state = GameState::new_two_player(42);
         let saga = create_object(
             &mut state,
             CardId(1),
             PlayerId(0),
-            "Old Fat Spider Can't See Me".to_string(),
+            "Presence Saga".to_string(),
             Zone::Battlefield,
         );
         let mut ability = make_prevent_ability(
@@ -1561,28 +1627,51 @@ mod tests {
             vec![],
         );
         ability.duration = Some(Duration::WhileHostOnBattlefield);
+        resolve(&mut state, &ability, &mut Vec::new()).expect("presence window resolves");
+        assert_eq!(state.pending_damage_replacements.len(), 1);
+        let shield = &state.pending_damage_replacements[0];
+        assert_eq!(
+            shield.condition,
+            Some(ReplacementCondition::SourceOnBattlefield { source: saga })
+        );
+        assert_eq!(
+            shield.expiry, None,
+            "no end-of-turn fallback for a stated window"
+        );
 
-        resolve(&mut state, &ability, &mut Vec::new()).expect_err(
-            "CR 611.2a: an unenforceable stated prevention window must FAIL the \
-             resolution, not succeed with no shield",
+        // CR 611.2b: the duration never starts for a source already gone.
+        let mut state = GameState::new_two_player(42);
+        let gone = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Departed Saga".to_string(),
+            Zone::Graveyard,
         );
-        assert!(
-            state.objects[&saga].replacement_definitions.is_empty(),
-            "CR 611.2a: the refused window must not be shortened to the \
-             end-of-turn fallback"
+        let mut ability = make_prevent_ability(
+            gone,
+            PreventionAmount::All,
+            PreventionScope::AllDamage,
+            vec![],
         );
-        // Issue #8485: the untargeted branch now routes to the floating registry,
-        // so the object-store negative alone would be VACUOUS. Both stores must be
-        // empty for the refusal to mean anything.
-        assert!(
-            state.pending_damage_replacements.is_empty(),
-            "CR 611.2a: the refused window must not install a floating shield either"
-        );
+        ability.duration = Some(Duration::WhileHostOnBattlefield);
+        resolve(&mut state, &ability, &mut Vec::new()).expect("a never-started window is a no-op");
+        assert!(state.pending_damage_replacements.is_empty());
+        assert!(state.objects[&gone].replacement_definitions.is_empty());
+    }
+
+    /// CR 611.2a: a stated prevention window this seam cannot enforce must FAIL
+    /// the resolution — installing nothing and reporting success is the defect.
+    /// Sibling of
+    /// `add_target_replacement::tests::stated_unrepresentable_duration_does_not_install_a_shield`.
+    #[test]
+    fn stated_control_duration_does_not_install_a_prevention_shield() {
+        use crate::types::ability::Duration;
 
         // Effect-level carrier, `GateControlled` class: the control wording earns
         // its gate only on the bare untap rider
         // (`add_target_replacement::stamp_for_as_long_as_controlled_gate`); a
-        // prevention shield has no such gate, so it too is refused here.
+        // prevention shield has no such gate, so it is refused here.
         let mut state = GameState::new_two_player(42);
         let source = create_object(
             &mut state,

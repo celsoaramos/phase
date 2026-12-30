@@ -209,6 +209,7 @@ mod tests {
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,
@@ -331,6 +332,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: Vec::new(),
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
         );
         assert_score(

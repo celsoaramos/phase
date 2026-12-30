@@ -195,6 +195,7 @@ fn gran_gran_taps_trigger_draws_before_discard_choice() {
             object_id: gran_gran,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         }],
     );
     assert_eq!(state.stack.len(), 1);

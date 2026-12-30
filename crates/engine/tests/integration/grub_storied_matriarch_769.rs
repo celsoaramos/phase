@@ -7023,7 +7023,7 @@ fn a_main_build_save_at_the_untap_subset_restarts_the_untap_step() {
     assert_eq!(sorted(group.clone()), sorted(vec![bear, imp]));
     assert_eq!(runner.state().phase, Phase::Untap);
     assert_eq!(runner.state().active_player, P1);
-    assert_eq!(runner.state().pending_untap_declines, vec![w]);
+    assert_eq!(*runner.state().pending_untap_declines, vec![w]);
     assert!(runner.state().objects[&imp].is_phased_in() && runner.state().objects[&imp].tapped);
     assert_eq!(runner.state().day_night, Some(DayNight::Day));
     assert_eq!(

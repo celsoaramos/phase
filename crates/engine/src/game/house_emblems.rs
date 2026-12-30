@@ -95,6 +95,7 @@ pub fn grant_house_emblems(state: &mut GameState) {
             statics,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
         );
         if let Some(obj) = state.objects.get_mut(&emblem_id) {
             obj.emblem_source = Some(crate::game::game_object::EmblemSource {

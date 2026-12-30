@@ -228,6 +228,7 @@ fn controller_deps(controller: &ControllerRef) -> RetargetDeps {
         | ControllerRef::ParentTargetOwner => RetargetDeps::AllPositions,
         ControllerRef::You
         | ControllerRef::Opponent
+        | ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::EventTargetController
         | ControllerRef::DefendingPlayer { .. }
@@ -253,7 +254,7 @@ fn quantity_deps(quantity: &QuantityExpr) -> RetargetDeps {
         QuantityExpr::UpTo { max } => quantity_deps(max),
         QuantityExpr::Power { exponent, .. } => quantity_deps(exponent),
         QuantityExpr::Difference { left, right } => quantity_deps(left).or(quantity_deps(right)),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             RetargetDeps::all(exprs.iter().map(quantity_deps))
         }
     }
@@ -278,18 +279,19 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
             CombatRelationSubject::ParentTarget | CombatRelationSubject::AnaphoricTarget => {
                 RetargetDeps::AllPositions
             }
-            // Neither reads a declared slot: the resolving object, and the
-            // unannounced event narrowing.
-            CombatRelationSubject::Source | CombatRelationSubject::EventParentTarget => {
-                RetargetDeps::Independent
-            }
+            // None reads a declared slot: the resolving object, its host, and
+            // the unannounced event narrowing.
+            CombatRelationSubject::Source
+            | CombatRelationSubject::SourceHost
+            | CombatRelationSubject::EventParentTarget => RetargetDeps::Independent,
         },
         FilterProp::Attacking { defender, .. } => defender
             .as_ref()
             .map_or(RetargetDeps::Independent, controller_deps),
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::ProtectorMatches { controller }
-        | FilterProp::Owned { controller } => controller_deps(controller),
+        | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller } => controller_deps(controller),
         FilterProp::HasAttachment { controller, .. } => controller
             .as_ref()
             .map_or(RetargetDeps::Independent, controller_deps),
@@ -310,8 +312,11 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         FilterProp::Not { prop } => filter_prop_deps(prop),
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::Targets { filter } => retarget_dependencies(filter),
-        FilterProp::DistinctFrom { reference } => retarget_dependencies(reference),
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => retarget_dependencies(filter),
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
+            retarget_dependencies(reference)
+        }
         // CR 115.7e: a shared-quality or same-name read against another
         // object is not modeled precisely; it routes to the validator-checked
         // combined search (the deferred Daring Thief gap stays with the
@@ -329,6 +334,8 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::NotColor { .. }
         | FilterProp::PowerGTSource
@@ -338,8 +345,11 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::HasSupertype { .. }
         | FilterProp::NotSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -348,6 +358,7 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -357,12 +368,20 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
+        | FilterProp::ActivatedThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -371,11 +390,18 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
+        | FilterProp::CardsAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander => RetargetDeps::Independent,
         FilterProp::Token
@@ -401,10 +427,12 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy => RetargetDeps::Independent,
     }

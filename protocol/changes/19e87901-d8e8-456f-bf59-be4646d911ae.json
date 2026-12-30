@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "PlayerPerformedAction and the journaled library shuffle carry the causing source_id; EventSourceControlledBy gains a perspective"
+}

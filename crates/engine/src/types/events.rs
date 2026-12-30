@@ -101,6 +101,24 @@ pub struct LibrarySearchCardView {
     pub back_face: Option<LibrarySearchCardFaceView>,
 }
 
+/// CR 508.1f: what a `GameEvent::PermanentTapped` tap was part of. Declaring a
+/// creature as an attacker taps it without being a cost ("attacking simply
+/// causes creatures to become tapped"), and some triggers exclude that tap.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TapOccasion {
+    /// Any tap other than an attack declaration.
+    #[default]
+    Other,
+    /// CR 508.1f: the active player tapping a creature it declares as an attacker.
+    AttackDeclaration,
+}
+
+impl TapOccasion {
+    pub fn is_other(&self) -> bool {
+        matches!(self, TapOccasion::Other)
+    }
+}
+
 /// CR 605.1a + CR 605.1b + CR 605.4a: Records whether a `ManaAdded` event was
 /// produced by tapping a mana source, and whether the coupled `TapsForMana`
 /// triggered mana abilities have already been resolved.
@@ -840,6 +858,7 @@ impl EventObjectSnapshot {
             | FilterProp::Transformed
             | FilterProp::Suspected
             | FilterProp::Renowned
+            | FilterProp::IsRingBearer
             | FilterProp::IsSaddled => Supported,
 
             // ---- embedded characteristics ----
@@ -861,6 +880,7 @@ impl EventObjectSnapshot {
 
             // ---- embedded P/T (current + layer-7b base) ----
             FilterProp::PtComparison { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::PowerGTSource
             | FilterProp::ToughnessGTPower
             | FilterProp::PowerEqualsToughness
@@ -873,11 +893,13 @@ impl EventObjectSnapshot {
             FilterProp::InZone { .. } | FilterProp::InAnyZone { .. } => Supported,
 
             // ---- embedded controller/owner vs externally resolved ControllerRef ----
-            FilterProp::Owned { .. } | FilterProp::ProtectorMatches { .. } => Supported,
+            FilterProp::Owned { .. }
+            | FilterProp::ExiledBy { .. }
+            | FilterProp::ProtectorMatches { .. } => Supported,
 
             // ---- exact-identity comparisons against the trigger source ----
             // CR 400.7: a returned object at the same storage id is *another* object.
-            FilterProp::Another => Supported,
+            FilterProp::Another | FilterProp::PutOntoBattlefieldWithSource => Supported,
 
             // ---- embedded attachments ----
             FilterProp::EnchantedBy
@@ -901,15 +923,29 @@ impl EventObjectSnapshot {
             // CR 701.14a: the fight ledger is keyed by the subject's own
             // incarnation, which the snapshot carries (look-back arm in filter.rs).
             FilterProp::FoughtThisTurn => Supported,
+            // CR 702.154c: the enlist ledger is keyed by the attacker's own
+            // incarnation, which the snapshot carries (look-back arm in filter.rs).
+            FilterProp::EnlistedThisCombat => Supported,
+            FilterProp::HadToAttackThisCombat => Supported,
+            // CR 509.1g: the block ledgers are keyed by the subject's own
+            // incarnation, which the snapshot carries (look-back arm in filter.rs).
+            FilterProp::BlockedWithPartner { .. } => Supported,
+            // CR 602.2: the departed activation tally is keyed by the departing
+            // incarnation, which the snapshot carries.
+            FilterProp::ActivatedThisTurn => Supported,
+            FilterProp::TurnedFaceUpThisTurn => Supported,
 
             // ---- embedded per-turn history ----
-            FilterProp::WasDealtDamageThisTurn
+            FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::DealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
+            | FilterProp::AttackedDuringControllersLastTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::ZoneChangedThisTurn { .. }
+            | FilterProp::CardActionThisTurn { .. }
             | FilterProp::CountersPutOnThisTurn { .. } => Supported,
 
             // ---- embedded tracked-set membership ----
@@ -923,6 +959,7 @@ impl EventObjectSnapshot {
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::SharesQuality { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::IsChosenCardType => Supported,
 
@@ -937,6 +974,7 @@ impl EventObjectSnapshot {
             // these are decided `false` rather than fabricated from a fake target list.
             FilterProp::HasSingleTarget
             | FilterProp::Targets { .. }
+            | FilterProp::AbilitySourceMatches { .. }
             | FilterProp::TargetsOnly { .. }
             | FilterProp::Modal
             // CR 722.3d: a prepare spell is a Stack-zone object by definition, so a
@@ -980,9 +1018,11 @@ impl EventObjectSnapshot {
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
+            | FilterProp::DoubleFaced
             // CR 607.2a: This compares against an object linked in the live
             // exile-link side table, which event snapshots deliberately omit.
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledWithSource
             | FilterProp::AttachedTo { to: AttachmentReferent::Source }
             | FilterProp::AttachedTo { to: AttachmentReferent::Recipient }
             | FilterProp::AttachedTo { to: AttachmentReferent::Player { .. } }
@@ -996,15 +1036,25 @@ impl EventObjectSnapshot {
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::TriggerBatchMember
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::DistinctFrom { .. }
+            | FilterProp::PairedWith { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::SpentManaFromSubtype { .. }
             | FilterProp::HasManaAbility
+            | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
+            | FilterProp::CardsAbove { .. }
+            | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::HasActivatedAbility { .. }
             // CR 903.3: needs the live deck-pool commander registry (owner-scoped),
             // not the subject snapshot. Parsed only inside mana-spend SPELL filters
             // (CR 106.6 / CR 603.7a), which are evaluated live at the casting site —
@@ -1473,6 +1523,21 @@ pub enum GameEvent {
         /// or inapplicable; a tracked zero is `Some(0)`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         loyalty_counters_removed: Option<u32>,
+        /// CR 602.2b + CR 701.21a + CR 603.4: permanents sacrificed to pay this
+        /// activation's own cost. Sacrifices made for a mana ability activated
+        /// while paying are that mana ability's cost (CR 605.3b) and are not
+        /// counted. `None` is unknown or inapplicable (a mana ability, or an event
+        /// predating the field); a tracked zero is `Some(0)`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permanents_sacrificed: Option<u32>,
+        /// CR 602.2b + CR 119.4 + CR 107.4f: life paid for this activation's own
+        /// cost, including 2 life for each Phyrexian mana symbol paid with life.
+        /// Life paid for a mana ability activated while paying is that mana
+        /// ability's cost (CR 605.3b) and is not counted. `None` is unknown or
+        /// inapplicable (a mana ability, or an event predating the field); a
+        /// tracked zero is `Some(0)`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        life_paid: Option<u32>,
     },
     /// CR 603.6a: Enters-the-battlefield and zone-change triggers fire on this
     /// event. `from` is `None` when an object is created directly in a zone
@@ -1607,6 +1672,11 @@ pub enum GameEvent {
         /// that was tapped. `None` on legacy events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         incarnation: Option<u64>,
+        /// CR 508.1f: whether this tap is the one declaring the creature as an
+        /// attacker ("if it isn't being declared as an attacker" — Verity
+        /// Circle, Rhoda, Geist Avenger).
+        #[serde(default, skip_serializing_if = "TapOccasion::is_other")]
+        occasion: TapOccasion,
     },
     /// CR 701.43a: A permanent was exerted by `player`, either as an optional
     /// attack cost (CR 701.43d) or as part of an activated ability's cost.
@@ -2118,6 +2188,25 @@ pub enum GameEvent {
         player: PlayerId,
         source_id: ObjectId,
     },
+    /// CR 702.24a: `player` didn't pay the cumulative upkeep of `source_id`
+    /// (declined, or couldn't pay), so the permanent is about to be
+    /// sacrificed. Emitted before that sacrifice, so the departing permanent
+    /// still observes it (CR 603.10 + CR 608.2c): "When a player doesn't pay
+    /// ~'s cumulative upkeep" (Thought Lash, Heart of Bogardan).
+    CumulativeUpkeepUnpaid {
+        player: PlayerId,
+        source_id: ObjectId,
+    },
+    /// CR 702.24a + CR 702.30a: `player` paid the `keyword` upkeep cost of
+    /// `source_id` ("Then you may pay [cost] for each age counter on it" /
+    /// "sacrifice it unless you pay [cost]"), so the permanent stays: "Whenever
+    /// you pay ~'s cumulative upkeep" (Hibernation's End), "When ~'s echo cost
+    /// is paid" (Shah of Naar Isle).
+    UpkeepCostPaid {
+        player: PlayerId,
+        source_id: ObjectId,
+        keyword: crate::types::triggers::UpkeepCostKeyword,
+    },
     BecomesTarget {
         target: TargetRef,
         source_id: ObjectId,
@@ -2208,6 +2297,16 @@ pub enum GameEvent {
     /// Drives the game log and the public-state/frontend re-render.
     TurnedFaceDown {
         object_id: ObjectId,
+    },
+    /// CR 701.20a + CR 121.1: `source_id`'s first-draw reveal static
+    /// (`StaticMode::RevealFirstDraw`) revealed `object_id`, the first card
+    /// `player` drew this turn. Keys that source's "Whenever you reveal a
+    /// <type> card this way" triggers (`TriggerMode::FirstDrawRevealed`); the
+    /// disclosure itself is the accompanying `CardsRevealed`.
+    FirstDrawRevealed {
+        player: PlayerId,
+        object_id: ObjectId,
+        source_id: ObjectId,
     },
     CardsRevealed {
         player: PlayerId,
@@ -2307,6 +2406,13 @@ pub enum GameEvent {
         /// reconstructing it from hidden-zone data.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scry_top_count: Option<u32>,
+        /// CR 603.2 + CR 109.5: The spell or ability whose instruction the
+        /// player carried out, when one is known ("whenever a spell or ability
+        /// causes its controller to shuffle their library" — Widespread Panic).
+        /// Recorded for library shuffles; `None` when no spell or ability is
+        /// known to have caused the action.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_id: Option<ObjectId>,
     },
     /// Engine-authored diagnostic for top-card predicate
     /// guesses. This is intentionally a log/debug event rather than rules input:
@@ -2397,6 +2503,12 @@ pub enum GameEvent {
         player_id: PlayerId,
         sides: u8,
         result: Option<u8>,
+        /// CR 706.2: the natural result — the face the die showed before any
+        /// modifier. `None` for the symbolic planar die (CR 706.7) and for rolls
+        /// recorded without one; readers that need it ("a natural 20", "a die's
+        /// highest natural result") then decline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        natural: Option<u8>,
         /// CR 614.1c + CR 614.12 + CR 113.6 + CR 603.10: the entrant whose as-enters
         /// replacement made this roll before its entry happened. Its abilities do not
         /// function yet, so it alone is not an observer of this event. `None` for
@@ -2506,6 +2618,19 @@ pub enum GameEvent {
     /// CR 726.2: A player took the initiative.
     InitiativeTaken {
         player_id: PlayerId,
+    },
+    /// CR 702.174c: A player gave a gift — a gift-promised instant or sorcery they
+    /// control resolved, or the gift triggered ability of a permanent they control
+    /// resolved.
+    GiftGiven {
+        player_id: PlayerId,
+    },
+    /// CR 119.4 + CR 118.3b: A player paid life — `amount` life paid as a cost
+    /// (paying life is losing that much life). Paying 0 life emits nothing
+    /// (CR 119.4b).
+    LifePaid {
+        player_id: PlayerId,
+        amount: u32,
     },
     /// CR 701.51c: An Attraction was opened onto the battlefield.
     AttractionOpened {
@@ -2670,6 +2795,11 @@ pub enum GameEvent {
     VoteResolved {
         source_id: ObjectId,
         tallies: Vec<(String, u32)>,
+        /// CR 701.38: every ballot of the vote, `(voter, choice index into
+        /// tallies)` in casting order — what "each opponent who voted for a
+        /// choice you voted for" reads when "players finish voting" triggers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ballots: Vec<(PlayerId, u32)>,
     },
     /// Effective characteristic readings, not a replacement for rules observations.
     PowerToughnessChanged {
@@ -2713,6 +2843,35 @@ pub enum GameEvent {
 }
 
 impl GameEvent {
+    /// CR 602.2b + CR 603.4: how much of `payment` an `AbilityActivated` event
+    /// records its activation's own cost paying. `None` for any other event, an
+    /// unknown tally, and loyalty counters of a non-loyalty activation.
+    pub fn activation_payment(
+        &self,
+        payment: crate::types::ability::ActivationPayment,
+    ) -> Option<u32> {
+        use crate::types::ability::ActivationPayment;
+        let GameEvent::AbilityActivated {
+            kind,
+            loyalty_counters_removed,
+            permanents_sacrificed,
+            life_paid,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        match payment {
+            // CR 606.4: only a loyalty ability's cost removes loyalty counters
+            // as the loyalty cost.
+            ActivationPayment::LoyaltyCountersRemoved => (*kind == ActivatedAbilityKind::Loyalty)
+                .then_some(*loyalty_counters_removed)
+                .flatten(),
+            ActivationPayment::PermanentsSacrificed => *permanents_sacrificed,
+            ActivationPayment::LifePaid => *life_paid,
+        }
+    }
+
     /// Widen operands before subtraction: every difference of i32 readings is exact.
     pub(crate) fn power_toughness_change(
         object_id: ObjectId,
@@ -2767,6 +2926,7 @@ impl GameEvent {
             object_id,
             caused_by,
             incarnation: state.objects.get(&object_id).map(|obj| obj.incarnation),
+            occasion: TapOccasion::Other,
         }
     }
 }
@@ -3048,6 +3208,8 @@ mod tests {
                 stack_entry: None,
                 activation_cost: BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
+                life_paid: None,
             };
             let json = serde_json::to_value(&event).unwrap();
             let back: GameEvent = serde_json::from_value(json).unwrap();
@@ -3069,6 +3231,8 @@ mod tests {
             stack_entry: Some(ObjectId(42)),
             activation_cost: BoundActivationCost::Unknown,
             loyalty_counters_removed,
+            permanents_sacrificed: None,
+            life_paid: None,
         };
         for count in [Some(0), Some(3)] {
             let original = event(count);
@@ -3104,6 +3268,8 @@ mod tests {
             stack_entry,
             activation_cost: BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
+            life_paid: None,
         };
         let named = event(Some(ObjectId(42)));
         let json = serde_json::to_value(&named).unwrap();
@@ -3132,6 +3298,8 @@ mod tests {
             stack_entry: None,
             activation_cost,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
+            life_paid: None,
         };
         let x_cost = AbilityCost::Composite {
             costs: vec![
@@ -3187,8 +3355,11 @@ mod tests {
                 count: 2,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             })),
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
+            life_paid: None,
         };
         let json = serde_json::to_value(&original).unwrap();
         assert_eq!(json["data"]["activation_cost"]["Cost"]["count"], 2);

@@ -50,7 +50,8 @@ use super::lower::{
     attach_graveyard_redirect_rider_to_prior_cast_from_zone,
     attach_graveyard_redirect_rider_to_prior_free_cast_from_zones,
     attach_graveyard_redirect_rider_to_prior_graveyard_cast_grant,
-    attach_land_enters_tapped_to_previous_play_from_exile, bind_cast_of_created_card_copy,
+    attach_land_enters_tapped_to_previous_play_from_exile, bind_among_them_to_turned_face_up_exile,
+    bind_cast_of_created_card_copy, bind_instead_override_damage_to_the_chosen_target,
     cast_cost_modifier_rider, chain_references_chosen_card, clone_would_transplant_gated_referent,
     consolidate_die_and_coin_defs, definition_targets_self_source,
     effect_publishes_revealed_subject, ensure_remember_card_after_object_choice,
@@ -65,18 +66,21 @@ use super::lower::{
     is_linked_exile_cast_bottom_cleanup, is_stable_branch_amount,
     nest_whenever_this_turn_token_cleanup_delayed_trigger,
     normalize_exile_until_hit_bottom_cleanup, normalize_linked_exile_cast_bottom_cleanup,
+    order_joined_damage_prevention_rider_before_its_damage,
     order_source_damage_prevention_disabled_before_its_damage,
     parse_controlled_by_different_players_target_constraint,
-    parse_controlled_by_same_player_target_constraint, parse_distinct_card_types_target_constraint,
+    parse_controlled_by_same_player_target_constraint, parse_distinct_category_target_constraint,
     parse_same_zone_owner_target_constraint, parse_total_target_constraint,
     patch_choose_from_zone_counter_continuation_target, patch_population_head_tap_anaphor,
-    patch_self_ref_head_tap_anaphor, rebind_revealed_card_type_pronoun_to_moved_object,
-    rebind_zone_changed_this_way_pronoun_to_moved_object, relink_gated_token_referent_consumers,
-    relink_gated_tracked_set_consumers, resolve_populated_token_anaphors,
-    resolve_populated_unsuspect_anaphors, resolve_those_tokens_anaphors,
-    rewire_result_anchored_subchain, rewrite_counter_instead_target_from_antecedent,
-    rewrite_else_event_context_to_stable, rewrite_else_parent_target_to_self_ref,
-    rewrite_player_anaphor_targets_in_definition, rewrite_those_tokens_from_antecedent,
+    patch_self_ref_head_tap_anaphor, read_this_way_list_gate_once,
+    rebind_revealed_card_type_pronoun_to_moved_object,
+    rebind_zone_changed_this_way_pronoun_to_moved_object, relink_gated_this_way_set_consumers,
+    relink_gated_token_referent_consumers, relink_gated_tracked_set_consumers,
+    resolve_populated_token_anaphors, resolve_populated_unsuspect_anaphors,
+    resolve_those_tokens_anaphors, rewire_result_anchored_subchain,
+    rewrite_counter_instead_target_from_antecedent, rewrite_else_event_context_to_stable,
+    rewrite_else_parent_target_to_self_ref, rewrite_player_anaphor_targets_in_definition,
+    rewrite_target_subject_damage_sacrifice_anaphor, rewrite_those_tokens_from_antecedent,
     rewrite_two_target_counter_chain, target_choice_timing_for_clause,
     thread_chosen_damage_source_into_oneshot_effects, timed_clause_sub_chain,
 };
@@ -88,25 +92,27 @@ use super::{
     attach_alt_cost_to_prior_cast_from_zone, attach_mana_retention_to_prior_mana,
     attach_mana_spend_permission_to_prior_cast_grant, attach_perpetual_keyword_grants,
     attach_repeat_process_keywords, attach_same_is_true_keywords,
-    bind_anaphoric_damage_subject_keep_recipient, collapse_ephemeral_color_choice_mana,
-    contains_explicit_tracked_set_pronoun, contains_implicit_tracked_set_pronoun,
-    def_is_bare_private_peek, def_is_damage_dealer, def_is_dig_look, def_is_dig_or_mill,
-    def_is_generic_effect_head, def_is_keyword_counter_placement, def_is_perpetual_keyword_grant,
+    bind_anaphoric_damage_subject_keep_recipient, bind_life_loss_possessive_to_recipient,
+    collapse_ephemeral_color_choice_mana, contains_explicit_tracked_set_pronoun,
+    contains_implicit_tracked_set_pronoun, def_is_bare_private_peek, def_is_damage_dealer,
+    def_is_dig_look, def_is_dig_or_mill, def_is_generic_effect_head,
+    def_is_keyword_counter_placement, def_is_perpetual_keyword_grant,
     demote_unbindable_batch_aggregate, draw_object_count_filter, fold_cast_copy_of_card_defs,
     has_explicit_player_target, inject_chosen_card_type_choice_grant,
     inject_chosen_color_choice_grant, inject_printed_color_choice_filter,
-    instead_override_body_mut, intrinsic_continuation_effect, nearest_self_move_destination,
-    parse_spell_graveyard_replacement_rider,
+    instead_override_body_mut, intrinsic_continuation_effect, is_resolution_flip_count,
+    nearest_self_move_destination, parse_spell_graveyard_replacement_rider,
     parse_spells_cast_this_way_graveyard_replacement_rider, plural_library_shuffle_recall,
     publishes_aggregate_set_from_resolution, publishes_exiled_cause_at_resolution,
     publishes_tracked_set_from_resolution, rebind_plural_recall_delayed_payload_to_tracked_set,
     rebind_tracked_aggregate_to_chain_set, release_iteration_destination,
     resolve_difference_anaphor_in_ability, retarget_counter_additional_cost_to_target,
-    rewrite_delayed_singular_recall_to_self, rewrite_grant_parent_to_filter,
-    rewrite_parent_targets_to_tracked_set, rewrite_plural_library_recall_to_tracked_set,
-    rewrite_rounding_mode, rewrite_singular_battlefield_recall_to_self,
-    rewrite_that_type_mana_instead, scan_contains_phrase, singular_battlefield_recall,
-    stamp_delayed_returns, starts_with_plural_recall_anaphor, starts_with_plural_subject_anaphor,
+    rewrite_controller_chooses_for_each_player_instead, rewrite_delayed_singular_recall_to_self,
+    rewrite_grant_parent_to_filter, rewrite_parent_targets_to_tracked_set,
+    rewrite_plural_library_recall_to_tracked_set, rewrite_rounding_mode,
+    rewrite_singular_battlefield_recall_to_self, rewrite_that_type_mana_instead,
+    scan_contains_phrase, singular_battlefield_recall, stamp_delayed_returns,
+    starts_with_plural_recall_anaphor, starts_with_plural_subject_anaphor,
     starts_with_singular_subject_anaphor, try_fold_token_repeat_into_count,
     wire_optional_cast_decline_fallback, PrintedColorCarrier, PrintedColorCarrierScope,
 };
@@ -153,6 +159,49 @@ fn stamp_forward_result_on_battlefield_attach_return(def: &mut AbilityDefinition
     }
     if let Some(else_ability) = def.else_ability.as_mut() {
         stamp_forward_result_on_battlefield_attach_return(else_ability);
+    }
+}
+
+/// CR 400.7j + CR 303.4f + CR 608.2c: "return that card to the battlefield …
+/// If you do, return <cards> to the battlefield … attached to that creature"
+/// (Flickerform's delayed payload) — "that creature" is the card the first
+/// return put onto the battlefield, so that return forwards its result to the
+/// attached return, whose `Attach { SelfRef → ParentTarget }` names it as the
+/// entry host. Walks delayed payloads too: the pair is often the body of a
+/// delayed trigger.
+fn stamp_forward_result_on_attach_host_return(def: &mut AbilityDefinition) {
+    let returns_to_battlefield = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        )
+    };
+    let feeds_attached_return = returns_to_battlefield(&def.effect)
+        && def.sub_ability.as_deref().is_some_and(|sub| {
+            returns_to_battlefield(&sub.effect)
+                && matches!(
+                    sub.sub_ability.as_deref().map(|attach| &*attach.effect),
+                    Some(Effect::Attach {
+                        attachment: TargetFilter::SelfRef,
+                        target: TargetFilter::ParentTarget,
+                        ..
+                    })
+                )
+        });
+    if feeds_attached_return {
+        def.forward_result = true;
+    }
+    if let Effect::CreateDelayedTrigger { effect, .. } = &mut *def.effect {
+        stamp_forward_result_on_attach_host_return(effect);
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        stamp_forward_result_on_attach_host_return(sub);
+    }
+    if let Some(else_ability) = def.else_ability.as_mut() {
+        stamp_forward_result_on_attach_host_return(else_ability);
     }
 }
 
@@ -1452,12 +1501,11 @@ fn damage_amount_reads_event_context(effect: &Effect) -> bool {
     reads
 }
 
-/// CR 615.5 + CR 609.7a + CR 609.7b: true when the chain's most recent
-/// `PreventDamage` is the one-shot TARGET-SOURCE shape — a
-/// `damage_source_filter` matching the shared
-/// `crate::types::ability::is_oneshot_target_source_prevent_shape` predicate
-/// (the single authority, also consumed by the resolver discriminator in
-/// `prevent_damage::resolve`). The bare "prevented this way" rider folds into
+/// CR 615.5 + CR 615.8 + CR 609.7a: true when the chain's most recent
+/// `PreventDamage` is the one-shot TARGET-SOURCE shield — a source-scoped
+/// prevention carrying `PreventionAmount::NextInstance` (the single
+/// authority, also read by the resolver in `prevent_damage::resolve`).
+/// The bare "prevented this way" rider folds into
 /// the shield only for this root; other prevention roots (Reverse Damage's
 /// `ChosenDamageSource`, Comeuppance's color-axis source filter, ...) keep
 /// their bare rider as an independent `SequentialSibling`.
@@ -1468,11 +1516,28 @@ fn is_oneshot_target_source_prevent_chain(defs: &[AbilityDefinition]) -> bool {
             matches!(
                 &*d.effect,
                 Effect::PreventDamage {
-                    damage_source_filter: Some(source_filter),
+                    amount: crate::types::ability::PreventionAmount::NextInstance,
+                    damage_source_filter: Some(_),
                     ..
-                } if crate::types::ability::is_oneshot_target_source_prevent_shape(
-                    source_filter
-                )
+                }
+            )
+        })
+}
+
+/// CR 701.19a + CR 614.1a: a clause gated on "(when|if) it regenerates this
+/// way" (Debt of Loyalty's trailing "if it regenerates this way", Matopi Golem's
+/// leading "When it regenerates this way,") is a rider on the regeneration shield
+/// printed earlier in the same chain, not an independent instruction: it runs
+/// when, and only when, that shield regenerates the permanent. Folding it as a
+/// `ContinuationStep` lets the regeneration resolver install it on the shield.
+/// Without a regeneration in the chain the anaphor binds to nothing, and the
+/// clause keeps its ordinary link.
+fn is_regenerates_this_way_rider(defs: &[AbilityDefinition], clause_ir: &ClauseIr) -> bool {
+    defs.iter()
+        .any(|def| matches!(&*def.effect, Effect::Regenerate { .. }))
+        && clause_ir.source.fragment().is_some_and(|fragment| {
+            crate::parser::oracle_nom::regeneration::scan_regenerates_this_way_gate(
+                &fragment.to_lowercase(),
             )
         })
 }
@@ -1804,11 +1869,57 @@ enum ActorBindingWindow {
     DeferredDelayedTrigger,
 }
 
+/// CR 608.2c + CR 608.2e: "Then each player reveals the top card of their
+/// library. If the card a player revealed has the name they chose, that player
+/// puts it into their hand. If it doesn't, that player puts it on the bottom of
+/// their library." (Conundrum Sphinx) — the sentence after a per-player reveal
+/// whose actor is "that player" and whose object is "it" is that same player's
+/// next action on their own revealed card, so it runs inside each player's
+/// iteration of the reveal: it carries the reveal's player scope.
+fn per_seat_reveal_follow_up_scope(
+    def: &AbilityDefinition,
+    prev: Option<&AbilityDefinition>,
+) -> Option<PlayerFilter> {
+    // The reveal is the last instruction emitted so far: the previous
+    // sentence's own last node.
+    let mut prev = prev?;
+    while let Some(next) = prev.sub_ability.as_deref() {
+        prev = next;
+    }
+    // The reveal is still the "reveal the top card" `Dig` here; it becomes a
+    // `RevealTop` once the chain is finished.
+    let reveals_each_seats_card = matches!(
+        &*prev.effect,
+        Effect::RevealTop {
+            player: TargetFilter::ScopedPlayer,
+            ..
+        } | Effect::Dig {
+            player: TargetFilter::ScopedPlayer,
+            reveal: true,
+            destination: None,
+            ..
+        }
+    );
+    let that_player_moves_it = matches!(
+        &*def.effect,
+        Effect::ChangeZone {
+            actor: crate::types::ability::LibraryInstructionActor::Player {
+                player: TargetFilter::ScopedPlayer,
+            },
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    );
+    (reveals_each_seats_card && that_player_moves_it)
+        .then(|| prev.player_scope.clone())
+        .flatten()
+}
+
 /// CR 107.1 + CR 608.2c: "Choose 1, 2, or 3 at random. Its controller mills
 /// that many cards" (Tibalt's Trickery) — a "that many" instruction that
 /// DIRECTLY follows a number choice counts the number just chosen. A resolving
 /// spell has no event amount, so the unbound `EventContextAmount` would read 0;
-/// the choice records the number for its controller (`record_player_chosen_number`),
+/// the choice records the number for its controller (`record_player_chosen_answer`),
 /// which is what `PlayerChosenNumber { Controller }` reads.
 fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&AbilityDefinition>) {
     let Some(prev) = prev else {
@@ -1829,6 +1940,18 @@ fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&Ab
     }
     let amount = match def.effect.as_mut() {
         Effect::Mill { count, .. } | Effect::Draw { count, .. } => Some(count),
+        // CR 705.1: "choose a number between 1 and 5. Flip that many coins"
+        // (Yusri, Fortune's Flame) flips the number just chosen.
+        // CR 705.2: "choose a number. Flip a coin that many times or until you
+        // lose a flip" (Squee's Revenge) caps the run at the number chosen.
+        Effect::FlipCoins {
+            flips:
+                crate::types::ability::CoinFlipRun::Exactly { count }
+                | crate::types::ability::CoinFlipRun::UntilLoss {
+                    limit: Some(count), ..
+                },
+            ..
+        } => Some(count),
         other => scalar_amount_mut(other),
     };
     if let Some(amount) = amount {
@@ -2172,6 +2295,53 @@ fn chain_nodes(defs: &[AbilityDefinition]) -> impl Iterator<Item = &AbilityDefin
         .flat_map(|def| std::iter::successors(Some(def), |node| node.sub_ability.as_deref()))
 }
 
+/// CR 601.2c + CR 608.2c: [`publishes_tracked_set_from_resolution`] for an
+/// assembled clause. A `TargetOnly` head only announces the targets ("You and
+/// target opponent each gain control of …"); the instruction that acts — and
+/// publishes the affected set — is its sub-ability chain.
+/// CR 603.7c + CR 608.2c: rebind a delayed event trigger's bare `ParentTarget`
+/// object filters ("that creature") to the chain set an untargeted choice
+/// published, and record that the delayed trigger reads that set.
+fn bind_event_trigger_anaphor_to_chosen_set(effect: &mut Effect) {
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { trigger, .. },
+        ..
+    } = effect
+    else {
+        return;
+    };
+    let trigger = trigger.as_mut();
+    let mut rebound = false;
+    for filter in [
+        &mut trigger.valid_card,
+        &mut trigger.valid_source,
+        &mut trigger.valid_target,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if matches!(filter, TargetFilter::ParentTarget) {
+            *filter = TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            };
+            rebound = true;
+        }
+    }
+    if rebound {
+        effect.refresh_delayed_creation_demand(Some(crate::types::identifiers::TrackedSetId(0)));
+    }
+}
+
+fn def_publishes_tracked_set_from_resolution(def: &AbilityDefinition) -> bool {
+    if !matches!(&*def.effect, Effect::TargetOnly { .. }) {
+        return publishes_tracked_set_from_resolution(&def.effect);
+    }
+    std::iter::successors(def.sub_ability.as_deref(), |node| {
+        node.sub_ability.as_deref()
+    })
+    .any(|node| publishes_tracked_set_from_resolution(&node.effect))
+}
+
 /// CR 601.2c: an instruction that publishes its moved objects and declares a
 /// player-chosen object target (not a context reference or the untyped `Any`).
 fn declares_published_object_target(effect: &Effect) -> bool {
@@ -2227,6 +2397,26 @@ fn mass_tap_state_population(effect: &Effect) -> bool {
             ..
         }
     )
+}
+
+/// CR 608.2c: the population filter of a mass tap/untap, when re-reading it
+/// after the tap/untap still names the same objects — i.e. the filter reads no
+/// tap state ("untap all creatures you control", not "tap all untapped
+/// creatures").
+fn mass_tap_state_rider_population(effect: &Effect) -> Option<TargetFilter> {
+    let Effect::SetTapState {
+        scope: EffectScope::All,
+        target: target @ TargetFilter::Typed(typed),
+        ..
+    } = effect
+    else {
+        return None;
+    };
+    typed
+        .properties
+        .iter()
+        .all(|prop| !matches!(prop, FilterProp::Tapped | FilterProp::Untapped))
+        .then(|| target.clone())
 }
 
 /// CR 611.2a + CR 608.2c: the mass counterpart of a "those creatures get +N/+M"
@@ -2294,6 +2484,32 @@ fn is_mana_spent_gate(condition: &AbilityCondition) -> bool {
             !conditions.is_empty() && conditions.iter().all(is_mana_spent_gate)
         }
         _ => false,
+    }
+}
+
+/// CR 118.12a + CR 608.2c: a sentence that opens with its payment clause —
+/// "Unless any player pays {2}, search your library …" (Rhystic Tutor),
+/// "Unless target player pays {3}, that player loses 5 life and you gain 5
+/// life" (Rhystic Syphon), "Unless an opponent pays {2}, gain control of …"
+/// (Scarwood Bandits) — reads exactly like the trailing "[effect] unless
+/// [player] pays [cost]": the instructions after the comma happen only if no
+/// one pays. The clause splitter leaves the payment clause as its own chunk
+/// with no instruction, so hand its payment to the first instruction it
+/// governs. A paid cost then suppresses that instruction together with the
+/// dependent steps that continue it (CR 608.2c), as for the trailing form.
+fn hoist_leading_unless_payment_onto_first_instruction(defs: &mut Vec<AbilityDefinition>) {
+    let leads_with_bare_payment = defs.len() > 1
+        && defs[0].unless_pay.is_some()
+        && defs[0].condition.is_none()
+        && defs[0].sub_ability.is_none()
+        && defs[1].unless_pay.is_none()
+        && matches!(
+            defs[0].effect.as_ref(),
+            Effect::Unimplemented { name, description: None } if name == "empty"
+        );
+    if leads_with_bare_payment {
+        let payment = defs.remove(0);
+        defs[0].unless_pay = payment.unless_pay;
     }
 }
 
@@ -2367,7 +2583,9 @@ fn mark_independent_type_gated_counter_placements(defs: &mut [AbilityDefinition]
 /// instruction showed the player (CR 701.20e: a looked-at card is shown only to
 /// the specified player). The placement lowers as an imperative
 /// `PutAtLibraryPosition` over a `TrackedSet`; rebind it to a `DigSource::PriorLook`
-/// Dig that routes the looked-at set to the bottom via the shared ledger.
+/// Dig that routes the looked-at set to the bottom via the shared ledger. A top
+/// placement ("Then shuffle and put the last cards you looked at this way on top
+/// in any order") rebinds the same way, as the all-top split of that set.
 ///
 /// ADMISSION: only a WHOLE-SET instruction is rebound. The rewrite routes the
 /// entire private-look ledger to the rest destination, so it is faithful only
@@ -2389,14 +2607,14 @@ fn mark_independent_type_gated_counter_placements(defs: &mut [AbilityDefinition]
 /// rebound, the def's other fields are untouched.
 ///
 /// Returns true when the placement was rebound.
-fn bind_those_cards_bottom_to_prior_look(
+fn bind_those_cards_placement_to_prior_look(
     current: &mut AbilityDefinition,
     defs: &[AbilityDefinition],
     clause_text_lower: &str,
     env: &AssemblyEnv,
 ) -> bool {
     let Effect::PutAtLibraryPosition {
-        position: LibraryPosition::Bottom,
+        position: position @ (LibraryPosition::Top | LibraryPosition::Bottom),
         target: TargetFilter::TrackedSet { .. },
         arranger,
         ..
@@ -2404,6 +2622,7 @@ fn bind_those_cards_bottom_to_prior_look(
     else {
         return false;
     };
+    let to_top = *position == LibraryPosition::Top;
     // CR 608.2c + CR 701.20e: the rewrite places the WHOLE looked-at set, so it
     // is admitted only for whole-set grammar. See the ADMISSION note above.
     if !super::library_placement_puts_whole_noun_phrase_set(clause_text_lower) {
@@ -2429,20 +2648,27 @@ fn bind_those_cards_bottom_to_prior_look(
     // CR 608.2c: instructions are followed in the order written. A clause that
     // resolves between the look and this placement either is lookback-transparent
     // or breaks the anaphor's anchor.
-    if !defs[bound_index + 1..]
-        .iter()
-        .all(|d| clause_is_dig_lookback_transparent(&d.effect))
-    {
+    // CR 701.24b: "Then shuffle and put the last cards you looked at this way
+    // on top" (Lim-Dûl's Vault) shuffles every other card of that library and
+    // leaves the named cards to the placement, so the shuffle keeps them named.
+    if !defs[bound_index + 1..].iter().all(|d| {
+        clause_is_dig_lookback_transparent(&d.effect)
+            || (to_top && matches!(&*d.effect, Effect::Shuffle { .. }))
+    }) {
         return false;
     }
     let Effect::Dig {
         player: producer_player,
         source: DigSource::Library,
+        count: producer_count,
         ..
     } = &*defs[bound_index].effect
     else {
         return false;
     };
+    // CR 401.4 + CR 701.20e: a top placement is the degenerate all-top split of
+    // the looked-at pile, arranged by the player as the instruction says.
+    let rest_split_top_count = to_top.then(|| producer_count.clone());
     *current.effect = Effect::Dig {
         player: producer_player.clone(),
         count: QuantityExpr::Fixed { value: 0 },
@@ -2453,7 +2679,7 @@ fn bind_those_cards_bottom_to_prior_look(
         destination: None,
         rest_destination: Some(Zone::Library),
         rest_remainder: DigRestRemainder::Route,
-        rest_split_top_count: None,
+        rest_split_top_count,
         rest_order,
         reveal: false,
         enter_tapped: false,
@@ -2462,12 +2688,62 @@ fn bind_those_cards_bottom_to_prior_look(
         enter_with_counters: vec![],
         second_keep: None,
         constraint: None,
+        selection: Default::default(),
+        conditional_enter_with_counters: Vec::new(),
     };
     if current.description.is_none() {
-        current.description =
-            Some("Put those cards on the bottom of your library in any order".to_string());
+        let position = if to_top { "on top" } else { "on the bottom" };
+        current.description = Some(format!(
+            "Put those cards {position} of your library in any order"
+        ));
     }
     true
+}
+
+/// CR 701.20a + CR 608.2c: a bare "reveal it" / "reveal them" reads the object
+/// the instruction before it named. The clause-level parse has no antecedent
+/// and reads the top of the library (right after a look at it), but after a
+/// draw the antecedent is the card drawn, now in its drawer's hand ("Draw a card
+/// and reveal it. If it isn't a land card, discard it." — Sindbad; "…Remove a
+/// number of loyalty counters equal to that card's mana value" — Jace, Mirror
+/// Mage). Binds the reveal to the draw's published cards.
+///
+/// Only a draw by the ability's controller binds: `Effect::Reveal` reveals on
+/// its controller's behalf, so "instead they draw a card and reveal it"
+/// (Breathstealer's Crypt, the drawer being another player) keeps its reading.
+fn bind_reveal_it_to_prior_draw(
+    current: &mut AbilityDefinition,
+    defs: &[AbilityDefinition],
+    clause_text_lower: &str,
+) {
+    if !matches!(&*current.effect, Effect::RevealTop { count: 1, .. })
+        || !defs.last().is_some_and(|prev| {
+            matches!(
+                &*prev.effect,
+                Effect::Draw {
+                    target: TargetFilter::Controller,
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
+    let bare_reveal = (
+        alt((tag::<_, _, OracleError<'_>>("reveal "), tag("reveals "))),
+        alt((tag("it"), tag("them"))),
+        nom::combinator::opt(tag(".")),
+        nom::combinator::eof,
+    )
+        .parse(clause_text_lower.trim());
+    if bare_reveal.is_ok() {
+        *current.effect = Effect::Reveal {
+            target: TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+            disclosure: Default::default(),
+        };
+    }
 }
 
 /// CR 608.2c: whether the clause after `prev_boundary` is a coordinated predicate
@@ -2512,6 +2788,7 @@ fn is_delayed_source_zone_condition(condition: &StaticCondition) -> bool {
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceCaseSolved
         | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::SourceIsBlocked
@@ -2560,6 +2837,18 @@ fn is_delayed_source_zone_condition(condition: &StaticCondition) -> bool {
         | StaticCondition::AdditionalCostPaid
         | StaticCondition::CastingAsVariant { .. }
         | StaticCondition::None => false,
+    }
+}
+
+/// CR 608.2c + CR 115.1: rewrite a `TriggeringPlayer` damage recipient to the
+/// announced target player (`ParentTargetController` resolves a player target
+/// to that player). Only the clause's own node: its sub-abilities are separate
+/// clauses and take their own pass.
+fn bind_that_player_damage_to_announced_target(def: &mut AbilityDefinition) {
+    if let Effect::DealDamage { target, .. } = def.effect.as_mut() {
+        if matches!(target, TargetFilter::TriggeringPlayer) {
+            *target = TargetFilter::ParentTargetController;
+        }
     }
 }
 
@@ -2650,6 +2939,7 @@ fn optional_decline_exile_origin(
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -2666,7 +2956,7 @@ fn optional_decline_exile_origin(
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
@@ -2729,6 +3019,7 @@ fn optional_decline_exile_origin(
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -2758,6 +3049,7 @@ fn optional_decline_exile_origin(
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -2847,6 +3139,7 @@ fn optional_decline_exile_origin(
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -2860,6 +3153,7 @@ fn optional_decline_exile_origin(
         | Effect::ChooseOneOf { .. }
         | Effect::SetSchemeInMotion { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Unimplemented { .. } => None,
     }
 }
@@ -3168,7 +3462,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                             OnMiss::Ignore,
                         );
                         let mut attached = false;
-                        if let Some(bound_index) = bound {
+                        if let Some(bound_index) = bound.map(|i| first_of_conditional_run(&defs, i))
+                        {
                             let d = &mut defs[bound_index];
                             {
                                 let mut else_def = else_def.clone();
@@ -3788,6 +4083,16 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 prev_boundary = clause_ir.boundary;
                 continue;
             }
+            // CR 614.1a + CR 601.2: a timed play permission over exiled cards
+            // ("You may cast it this turn. If a spell cast this way would be
+            // put into your graveyard, exile it instead." — Radiant
+            // Scrollwielder) scopes the rider to every spell cast through it,
+            // which is exactly the permission's own graveyard replacement.
+            if attach_graveyard_redirect_rider_to_previous_play_from_exile(&mut defs, dest.clone())
+            {
+                prev_boundary = clause_ir.boundary;
+                continue;
+            }
             // Diluvian Primordial's paired target fanout remains a
             // `CastFromZone` until its resolver opens the free-cast window.
             // Preserve the canonical ParentTarget representation here; the
@@ -3926,12 +4231,32 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         // boundary→link authority (`oracle_ir::ast::sub_link_after_boundary`),
         // which the referent walk in `oracle_effect::mod` also consults.
         def.sub_link = clause_ir.incoming_link(prev_boundary);
+        // CR 603.12 + CR 608.2c: each instance of a "for each <count>,
+        // <action>" instruction is its own action, so a "When you do"
+        // reflexive printed right after it triggers once per instance ("for
+        // each opponent, tap up to one untapped creature you control. When you
+        // do, gain control of target creature that player controls" — one
+        // trigger per creature tapped). It belongs to the repeated process.
+        if def.sub_link == SubAbilityLink::SequentialSibling
+            && clause_ir
+                .condition
+                .as_ref()
+                .is_some_and(AbilityCondition::has_when_you_do_marker)
+            && defs.last().is_some_and(|prev| {
+                prev.repeat_for.is_some()
+                    && prev.repeat_timing
+                        == crate::types::ability::RepeatForTiming::SimultaneousInstances
+            })
+        {
+            def.sub_link = SubAbilityLink::ContinuationStep;
+        }
         def.sibling_condition = clause_ir.sibling_condition;
-        // CR 608.2c: a chunk the chunk loop stamped as a further target slot
-        // keeps that identity; a clause parse's own list marker (a splitter
-        // product on the clause head) is never `ListSlot`, so this only adds.
-        if clause_ir.instruction_join == InstructionJoin::ListSlot {
-            def.instruction_join = InstructionJoin::ListSlot;
+        // CR 608.2c: a chunk the chunk loop stamped as a further target slot,
+        // or a repeat of an earlier instruction for another subject, keeps
+        // that identity; a clause parse's own list marker (a splitter product
+        // on the clause head) is never either, so this only adds.
+        if clause_ir.instruction_join != InstructionJoin::Own {
+            def.instruction_join = clause_ir.instruction_join;
         }
         // CR 608.2c + CR 614.1a: carry the clause seam's deferred guard verdict onto the
         // def, so `parser::oracle::resolve_unlowered_guards` can settle it on the
@@ -4036,7 +4361,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         // prevention resolver never installs as the shield's `runtime_execute` (the
         // payoff silently does nothing — New Way Forward, Phyrexian Vindicator,
         // Outfitted Jouster). Force `ContinuationStep` so it rides the shield.
-        if is_prevented_this_way_rider {
+        if is_prevented_this_way_rider || is_regenerates_this_way_rider(&defs, clause_ir) {
             def.sub_link = SubAbilityLink::ContinuationStep;
         }
         def.target_choice_timing = target_choice_timing_for_clause(clause_ir);
@@ -4147,6 +4472,23 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 ..
             }
         );
+        // CR 601.2b + CR 611.2a: a hand free-cast grant promoted to a lasting
+        // permission for its stated lifetime ("you may cast spells from your
+        // hand this turn without paying their mana costs" — Yusri, Fortune's
+        // Flame) is used by casting under it later; its "may" is not a yes/no
+        // asked while the ability resolves.
+        let is_lasting_hand_free_permission = matches!(
+            &clause_ir.parsed.effect,
+            Effect::GenericEffect {
+                duration: Some(_),
+                static_abilities,
+                ..
+            } if !static_abilities.is_empty()
+                && static_abilities.iter().all(|def| matches!(
+                    def.mode,
+                    crate::types::statics::StaticMode::CastFromHandFree { .. }
+                ))
+        );
         // CR 107.1b/c + CR 117.1d: Join Forces' "each player may pay any
         // amount of mana" is NOT an OptionalEffectChoice — the "may" only
         // means each player may pay zero. PayAmountChoice (min=0) handles
@@ -4183,6 +4525,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             )
             && !is_lingering_cast_from_zone
             && !is_resolution_window_cast_from_zone
+            && !is_lasting_hand_free_permission
             && !is_join_forces_pay_any_amount_mana_cost
             && !is_pay_to_end_effect_termination
         {
@@ -4249,6 +4592,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             )
             && !is_lingering_cast_from_zone
             && !is_resolution_window_cast_from_zone
+            && !is_lasting_hand_free_permission
             && !is_join_forces_pay_any_amount_mana_cost
             && !is_pay_to_end_effect_termination
         {
@@ -4329,6 +4673,30 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 // no player slot, so the subject-anchored classifier below would
                 // read the OBJECT anaphor and leave the may with the controller.
                 def.optional_player = Some(TargetFilter::ParentTargetController);
+            } else if def.optional_for.is_none()
+                && def.optional_player.is_none()
+                && def.optional
+                && super::subject::active_player_may(&fragment_lower)
+            {
+                // CR 102.1 + CR 608.2d: "the player whose turn it is may end the
+                // turn" (Obeka, Brute Chronologist) — the active player, read
+                // live at resolution, announces the may.
+                def.optional_player = Some(super::subject::active_player_ref());
+            } else if def.optional_for.is_none()
+                && def.optional_player.is_none()
+                && matches!(
+                    &*def.effect,
+                    Effect::ChangeTargets {
+                        forced_to: None,
+                        ..
+                    }
+                )
+                && def.target_chooser.is_some()
+            {
+                // CR 115.7d + CR 608.2d: "<player> may choose new targets for it"
+                // — the player who chooses the new targets (the node's
+                // `target_chooser`) is the one the may offers the choice to.
+                def.optional_player = def.target_chooser.clone();
             } else if def.optional_for.is_none() && def.optional_player.is_none() {
                 def.optional_player =
                     subject_anchored_optional_actor(&def, ActorBindingWindow::ThisResolution)
@@ -4347,7 +4715,10 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             let has_delayed_copy_cleanup =
                 matches!(def.effect.as_ref(), Effect::CopyTokenOf { .. })
                     && matches!(ir.clauses.as_slice(), [_, cleanup]
-                    if cleanup.prefix_delayed_condition.is_some()
+                    if (cleanup.prefix_delayed_condition.is_some()
+                        // CR 603.7a: the delay may also trail the instruction
+                        // ("Sacrifice those tokens at end of combat").
+                        || cleanup.delayed_condition.is_some())
                         && cleanup.source.fragment().is_some_and(|fragment| {
                             let lower = fragment.to_lowercase();
                             super::imperative::countless_plural_sacrifice_referent(
@@ -4362,13 +4733,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                     def.repeat_for = Some(qty.clone());
                     def.repeat_timing = clause_ir.repeat_timing;
                 }
-            } else if (ir.clauses.len() == 1 || has_delayed_copy_cleanup)
+            } else if (ir.clauses.len() == 1
+                || has_delayed_copy_cleanup
+                || is_resolution_flip_count(qty))
                 && clause_ir.parsed.sub_ability.is_none()
                 && try_fold_token_repeat_into_count(def.effect.as_mut(), qty)
             {
                 // CR 111.1 + CR 616.1: bare "for each X, create a token" folded
                 // into one batched CreateToken event — no loop. Conservatively
-                // restricted to a single-clause ability or a copy batch whose
+                // restricted to a single-clause ability, a count of the
+                // resolution's won flips (it binds nothing per iteration, so
+                // "those tokens" reads the whole batch — Mirror March, Goblin
+                // Traprunner), or a copy batch whose
                 // only sibling is its delayed plural sacrifice. Other siblings may
                 // reference the created tokens (a tracked set or "those tokens"
                 // anaphor — e.g. Ezuri's Predation's fight pairing depends on the
@@ -4384,7 +4760,15 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 def.repeat_timing = clause_ir.repeat_timing;
             }
         }
+        // CR 107.1c + CR 608.2c: a loop over this clause alone ("As many times
+        // as you choose, <instruction>") rides its own definition, so the
+        // instructions after it stay outside the repetition.
+        if let Some(repeat) = clause_ir.repeat_until.clone() {
+            def.repeat_until = Some(repeat);
+        }
         if let Some(scope) = clause_ir.player_scope.clone() {
+            def.player_scope = Some(scope);
+        } else if let Some(scope) = per_seat_reveal_follow_up_scope(&def, defs.last()) {
             def.player_scope = Some(scope);
         }
         // CR 101.4 + CR 800.4: Stamp the turn-order override from the chunk's
@@ -4536,6 +4920,14 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                     ),
                     ..
                 }
+                // CR 608.2d: "up to N cards put into graveyards this way" is a
+                // choice among the tracked cards; its count and `up_to` are on
+                // the effect, and it announces no targets.
+                | Effect::ChooseFromZone {
+                    candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+                    up_to: true,
+                    ..
+                }
         ) {
             if let Some(spec) =
                 extract_exact_target_multi_target(clause_ir.source.fragment().unwrap_or_default())
@@ -4612,16 +5004,26 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         {
             def = def.target_constraint(constraint);
         }
-        if let Some(constraint) = parse_distinct_card_types_target_constraint(
+        if let Some(constraint) = super::lower::parse_equal_quality_target_constraint(
             clause_ir.source.fragment().unwrap_or_default(),
         ) {
-            // CR 115.1 + CR 205.2a: "up to one … of each card type" announces up to
-            // one target per card type; the constraint keeps the set honest.
+            def = def.target_constraint(constraint);
+        }
+        if let Some(constraint) = parse_distinct_category_target_constraint(
+            clause_ir.source.fragment().unwrap_or_default(),
+        ) {
+            // CR 115.1 + CR 205.2a / CR 105.1: "up to one … of each card type" /
+            // "for each color, up to one … of that color" announces up to one
+            // target per member; the constraint keeps the set honest.
             if def.multi_target.is_some() {
+                let ceiling = match &constraint {
+                    TargetSelectionConstraint::DistinctCategoryMembers {
+                        category: crate::types::ability::IterationCategory::Color,
+                    } => super::lower::EACH_COLOR_TARGET_CEILING,
+                    _ => super::lower::EACH_CARD_TYPE_TARGET_CEILING,
+                };
                 def.multi_target = Some(crate::types::ability::MultiTargetSpec::up_to(
-                    QuantityExpr::Fixed {
-                        value: super::lower::EACH_CARD_TYPE_TARGET_CEILING,
-                    },
+                    QuantityExpr::Fixed { value: ceiling },
                 ));
             }
             def = def.target_constraint(constraint);
@@ -4889,35 +5291,66 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                             .collect();
                         current_defs.extend(fanout_riders);
                     } else if mass_tap_state_population(&antecedent.effect) {
-                        // CR 608.2c: the antecedent is a mass tap/untap population
-                        // that no `ParentTarget` Pump binding can represent, whether
-                        // the rider's subject is 'they'/'those …' or the singular
-                        // 'it'/'that …' (a grant binds it through the published
-                        // selection; a pump does not), so the rider fails closed.
+                        // CR 608.2c + CR 611.2c: "Untap all creatures you control.
+                        // Those creatures get +1/+1 until end of turn" (Gideon,
+                        // Martial Paragon) — when the mass population's filter
+                        // does not read tap state, the creatures the untap acted on
+                        // are exactly the filter's matches at this resolution, so
+                        // the plural rider is a `PumpAll` over the same filter
+                        // (whose affected set is locked in as it resolves).
+                        let rider_population = plural_subject
+                            .then(|| mass_tap_state_rider_population(&antecedent.effect))
+                            .flatten();
+                        // CR 608.2c: otherwise the antecedent is a mass tap/untap
+                        // population that no `ParentTarget` Pump binding can
+                        // represent, whether the rider's subject is 'they'/'those …'
+                        // or the singular 'it'/'that …' (a grant binds it through
+                        // the published selection; a pump does not), so the rider
+                        // fails closed.
                         for current in &mut current_defs {
-                            if matches!(
-                                &*current.effect,
-                                Effect::Pump {
-                                    target: TargetFilter::ParentTarget,
-                                    ..
-                                }
-                            ) {
-                                *current.effect = Effect::unimplemented(
-                                    "plural_rider_after_mass_tap_population",
-                                    clause_ir.source.fragment().unwrap_or_default(),
-                                );
+                            if let Effect::Pump {
+                                power,
+                                toughness,
+                                target: TargetFilter::ParentTarget,
+                            } = &*current.effect
+                            {
+                                *current.effect = match &rider_population {
+                                    Some(population) => Effect::PumpAll {
+                                        power: power.clone(),
+                                        toughness: toughness.clone(),
+                                        target: population.clone(),
+                                    },
+                                    None => Effect::unimplemented(
+                                        "plural_rider_after_mass_tap_population",
+                                        clause_ir.source.fragment().unwrap_or_default(),
+                                    ),
+                                };
                             }
                         }
                     }
+                }
+            }
+            // CR 603.7c + CR 608.2c: "Choose a creature. Whenever that creature
+            // deals combat damage …" — an untargeted choice names no parent
+            // target, so the event trigger's anaphor names the chosen set.
+            if env
+                .resolve(&defs, AntecedentSelector::LastEmitted, None, OnMiss::Ignore)
+                .is_some_and(|index| {
+                    matches!(
+                        &*defs[index].effect,
+                        Effect::ChooseObjectsIntoTrackedSet { .. }
+                    )
+                })
+            {
+                for current in &mut current_defs {
+                    bind_event_trigger_anaphor_to_chosen_set(&mut current.effect);
                 }
             }
             // CR 603.7: Scan ALL prior clauses for a tracked-set publisher — an
             // intermediate non-publishing clause (e.g. Investigate) must not
             // shadow an earlier exile clause. Example: Disorder in the Court
             // (exile → investigate → return the exiled cards).
-            let any_prior_publishes = defs
-                .iter()
-                .any(|d| publishes_tracked_set_from_resolution(&d.effect));
+            let any_prior_publishes = defs.iter().any(def_publishes_tracked_set_from_resolution);
             // CR 608.2c + CR 603.7c: a clause whose own head is the PLURAL recall
             // anaphor ("Return them …", Golden Argosy) names the set this chain
             // published. Applied AFTER the origin stamp below, so the CR 400.7 zone
@@ -4955,6 +5388,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                                     ..
                                 }
                             )
+                        {
+                            continue;
+                        }
+                        // CR 608.2c: in a per-member iteration over the
+                        // published population ("for each of those tokens, you
+                        // may attach an Equipment you control to it"), the
+                        // body's `ParentTarget` is the member the repeat driver
+                        // binds, not the whole set.
+                        if current
+                            .repeat_for
+                            .as_ref()
+                            .is_some_and(QuantityExpr::iterates_published_population)
                         {
                             continue;
                         }
@@ -5082,13 +5527,30 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 }
             }
 
+            // CR 701.20a + CR 608.2c: "Draw a card and reveal it" reveals the
+            // card that instruction drew, not the new top of the library.
+            for current in &mut current_defs {
+                bind_reveal_it_to_prior_draw(current, &defs, &source_text_lower);
+            }
+
             // CR 701.20e + CR 608.2c: bind "those cards" in "you may put those
             // cards on the bottom of your library" to the look instruction that
             // showed them. This runs while the consumer's own clause is being
             // assembled, so the producer is selected from written order alone.
-            if scan_contains_phrase(&source_text_lower, "those cards") {
+            if scan_contains_phrase(&source_text_lower, "those cards")
+                || crate::parser::oracle_nom::primitives::scan_at_word_boundaries(
+                    &source_text_lower,
+                    super::parse_looked_at_set_anaphor,
+                )
+                .is_some()
+            {
                 for current in &mut current_defs {
-                    bind_those_cards_bottom_to_prior_look(current, &defs, &source_text_lower, &env);
+                    bind_those_cards_placement_to_prior_look(
+                        current,
+                        &defs,
+                        &source_text_lower,
+                        &env,
+                    );
                 }
             }
 
@@ -5110,10 +5572,19 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // producer, and it must not widen the pronoun→target rewrite that
             // the gate above drives. See
             // `publishes_aggregate_set_from_resolution`.
-            if defs
-                .iter()
-                .any(|d| publishes_aggregate_set_from_resolution(&d.effect))
-            {
+            //
+            // Fork (MagicFinder) — CR 111.1: a created token is never one of
+            // "those cards", so a "those cards" aggregate whose only earlier
+            // publishers are token creators keeps its triggering-batch reading
+            // (Amzu, Swarm's Hunger) instead of reducing the created tokens.
+            let prior_aggregate_publishers = || {
+                defs.iter()
+                    .filter(|d| publishes_aggregate_set_from_resolution(&d.effect))
+            };
+            let those_cards_past_tokens_only =
+                scan_contains_phrase(&source_text_lower, "those cards")
+                    && prior_aggregate_publishers().all(|d| d.effect.is_token_creator());
+            if prior_aggregate_publishers().next().is_some() && !those_cards_past_tokens_only {
                 for current in &mut current_defs {
                     rebind_tracked_aggregate_to_chain_set(current);
                 }
@@ -5122,9 +5593,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // CR 603.2c: An anaphor left on the TRIGGERING-BATCH reading in a
             // chain that has NO trigger event has nothing to refer to — the
             // aggregate would reduce an empty set to a confident 0. Fail
-            // honestly instead. (Angrath, Minotaur Pirate's loyalty ability:
-            // "Destroy all creatures target opponent controls. Angrath deals
-            // damage to that player equal to their total power.")
+            // honestly instead — unless an earlier clause published a set, which
+            // the chain-set rebind above already bound.
             if !ir.in_trigger {
                 let fragment = clause_ir
                     .where_x_expression
@@ -5133,6 +5603,20 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                     .unwrap_or_else(|| clause_ir.source.fragment().unwrap_or_default().to_string());
                 for current in &mut current_defs {
                     demote_unbindable_batch_aggregate(current, &fragment);
+                }
+                // CR 608.2c + CR 115.1: with no trigger event, a "that player"
+                // damage recipient names the player an earlier instruction
+                // announced as a target (Angrath, Minotaur Pirate −11: "Destroy
+                // all creatures target opponent controls. Angrath deals damage to
+                // that player …"). The leaf grammar reads it as the triggering
+                // player, which a loyalty ability or spell does not have.
+                if defs
+                    .iter()
+                    .any(|d| crate::types::ability::effect_references_target_player(&d.effect))
+                {
+                    for current in &mut current_defs {
+                        bind_that_player_damage_to_announced_target(current);
+                    }
                 }
             }
 
@@ -5490,6 +5974,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     resolve_those_tokens_anaphors(&mut defs);
     resolve_populated_unsuspect_anaphors(&mut defs);
     inherit_this_way_cause_from_antecedent(&mut defs);
+    bind_among_them_to_turned_face_up_exile(&mut defs);
 
     // CR 701.36a + CR 603.7c: Resolve "the token created this way …" and the
     // "sacrifice it" anaphors that follow a token-creating effect (Populate,
@@ -5533,6 +6018,11 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // ("If …, for each opponent, choose …. Destroy the chosen permanents.").
     relink_gated_tracked_set_consumers(&mut defs);
 
+    // CR 608.2c: the same rule for a pronoun naming a gated instruction's
+    // "this way" set (Hunting Wilds: "If …, untap all Forests put onto the
+    // battlefield this way. They become …").
+    relink_gated_this_way_set_consumers(&mut defs);
+
     // CR 707.12 + CR 608.2c: "Create a copy of the card with the chosen name.
     // You may cast the copy." — bind the cast to the copy this chain created
     // before the fold below, which looks for a `CopySpell` head and must not see
@@ -5544,6 +6034,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // that copy during resolution. Fold the two parsed imperative clauses into
     // the dedicated engine primitive before generic chain assembly.
     fold_cast_copy_of_card_defs(&mut defs);
+    narrow_card_copy_to_prior_exile(&mut defs);
 
     // CR 706 + CR 705: Consolidate die result table lines into their parent RollDie,
     // and coin flip conditional branches into their parent FlipCoins.
@@ -5554,6 +6045,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // refer to the chosen source, not `SelfRef` (the instant on the stack).
     thread_chosen_damage_source_into_oneshot_effects(&mut defs);
 
+    hoist_leading_unless_payment_onto_first_instruction(&mut defs);
     mark_independent_mana_spent_gates(&mut defs);
     mark_independent_type_gated_counter_placements(&mut defs);
 
@@ -5597,8 +6089,24 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // resolves after either branch (for example, Wedding Announcement's
             // three-counter transform also follows its Human-token branch).
             if chain.sub_link == SubAbilityLink::SequentialSibling {
+                // CR 603.12: a "When you do" reflexive is not independent — it
+                // keys off the action the resolution offered. When only the
+                // otherwise branch offers one ("Otherwise, you may pay {X}. When
+                // you do, …" — Rose Room Treasurer), the reflexive follows that
+                // branch alone.
+                let reflexive_follows_only_else =
+                    matches!(chain.condition, Some(AbilityCondition::WhenYouDo))
+                        && !branch_offers_reflexive_action(&prev)
+                        && prev
+                            .else_ability
+                            .as_deref()
+                            .is_some_and(branch_offers_reflexive_action);
                 if let Some(else_chain) = prev.else_ability.as_mut() {
                     append_to_deepest_sub_ability(else_chain, Some(Box::new(chain.clone())));
+                }
+                if reflexive_follows_only_else {
+                    chain = prev;
+                    continue;
                 }
             }
             if prev.sub_ability.is_some() {
@@ -5640,6 +6148,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     if matches!(ir.player_scope_rewrite, PlayerScopeRewrite::Apply) {
         apply_player_scope_rewrites(&mut result);
     }
+    bind_life_loss_possessive_to_recipient(&mut result);
 
     // CR 107.1a: Apply the chain-level rounding annotation (captured above)
     // to every DivideRounded in the built tree. No-op when the sentence was
@@ -5657,6 +6166,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 615.12: a source-scoped "The damage can't be prevented."
     // rider modifies the damage printed before it, so it must be in force when
     // that damage is dealt.
+    order_joined_damage_prevention_rider_before_its_damage(&mut result);
+    bind_instead_override_damage_to_the_chosen_target(&mut result);
     order_source_damage_prevention_disabled_before_its_damage(&mut result);
     // CR 105.4 + CR 608.2c: supply a colour choice for a clause that printed its
     // own ("of the color of your choice") on an object filter. Gated on DECLARED
@@ -5770,7 +6281,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // make a second one. That fact is cross-item, so it cannot be seen from
     // inside one chain — it arrives as `ir.injected_color_choice`, stamped before
     // lowering from `LinkedChoiceKind::LinkedColorChoice`.
-    inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice);
+    // CR 608.2d + CR 109.4: "the color of its controller's choice" hands the
+    // choice to the target's controller.
+    let color_chooser = surviving
+        .iter()
+        .map(|clause| {
+            crate::parser::oracle_nom::filter::chosen_color_grant_chooser(
+                clause.source.fragment().unwrap_or_default(),
+            )
+        })
+        .find(|chooser| !chooser.is_you())
+        .unwrap_or(crate::types::ability::ControllerRef::You);
+    inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice, &color_chooser);
     // CR 205.2a + CR 702.16: the card-type sibling — only when the chain's own
     // printed text makes the choice ("the card type of your choice"), never for
     // the "the chosen card type" anaphor of a choice printed elsewhere.
@@ -5785,8 +6307,19 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         inject_chosen_card_type_choice_grant(&mut result, false);
     }
     rewrite_that_type_mana_instead(&mut result);
+    rewrite_controller_chooses_for_each_player_instead(&mut result);
 
     fold_token_it_has_grants_into_token_statics(&mut result);
+    // CR 111.3 + CR 608.2c: a head that only announces targets ("Choose up to X
+    // target creatures. For each of them, create …", "For each of up to X
+    // target creatures, create …") performs no action of its own: the token
+    // creation is its sibling, and the sentence defining those tokens folds
+    // into that creation.
+    if matches!(&*result.effect, Effect::TargetOnly { .. }) {
+        if let Some(sub) = result.sub_ability.as_deref_mut() {
+            fold_token_it_has_grants_into_token_statics(sub);
+        }
+    }
     // CR 608.2c + CR 111.3: an else branch that creates "one of those tokens"
     // received the same trailing grant; the creating effect defines the token's
     // characteristics, including its ability text, so fold it into that token too.
@@ -5815,6 +6348,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // this flag. Delayed triggers likewise retain their creating source.
     rewire_result_anchored_subchain(&mut result);
     stamp_forward_result_on_attach_for_unattach_anaphor(&mut result);
+    stamp_forward_result_on_attach_host_return(&mut result);
     fold_enters_this_way_counter_rider(&mut result);
     // CR 608.2c + CR 701.9a + CR 701.21a: a discard/sacrifice-this-way gated
     // sub-ability's bare "it" pronoun parses to the generic `ParentTarget`
@@ -5849,6 +6383,13 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // ParentTarget anaphor to chain slot 0 and bind its condition subject to the
     // same slot under most-recent-only propagation.
     rewrite_two_target_counter_chain(&mut result);
+    // CR 608.2c + CR 120.1: "<target creature> deals damage … Then sacrifice it"
+    // sacrifices the subject (slot 0), not the damage recipient (Burn Together).
+    rewrite_target_subject_damage_sacrifice_anaphor(&mut result);
+    // CR 608.2c: a "this way" gate heading a coordinated list is read once
+    // (Doom Foretold's "If that player can't, they discard …, then you
+    // sacrifice …"), not re-read after the first gated clause moves a card.
+    read_this_way_list_gate_once(&mut result);
     // CR 608.2c + CR 608.2b: resolve a chained tap/untap anaphor against a
     // SelfRef-subject head (The Incredible Hulk's "untap him") — rewrite its
     // ParentTarget to SelfRef so it binds the source, while a real/optional
@@ -5857,6 +6398,10 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 122.1: bind a mass `PutCounterAll` head's chained "untap
     // them" to the countered set (Lulu, Loyal Hollyphant).
     patch_population_head_tap_anaphor(&mut result);
+    // CR 608.2c + CR 608.2d: "those permanents" after a choice among a
+    // counter-recipient set names the chosen set (Ripples of Potential).
+    super::lower::patch_counter_put_choice_follower(&mut result);
+    super::lower::patch_redivided_cast_variant_override(&mut result);
     // CR 608.2c: bind a "choose a card …, then {put|remove} counters {on|from} it"
     // continuation's "it" anaphor to the chosen card (Amy Pond). The standalone
     // counter clause lowers "it" to SelfRef; under an `Effect::ChooseFromZone`
@@ -5871,6 +6416,11 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // belongs to a non-object axis (Gideon's Sacrifice), is restored to its
     // pre-phase-2 `TargetOnly` shape. See `reconcile_object_choice_durability`.
     reconcile_object_choice_durability(&mut result, ir);
+    // CR 608.2c + CR 608.2d: "it" after a one-object choice reads the tracked
+    // set the choice published, not an announced parent target.
+    bind_single_object_choice_anaphor(&mut result);
+    // CR 701.50c: several announced targets that connive do so one at a time.
+    connive_each_announced_target_in_turn(&mut result);
     // CR 608.2c + CR 613.1f: persist a standalone "choose a [type] card exiled
     // with ~" pick as the host's last chosen card (Koh, the Face Stealer).
     append_remember_card_to_standalone_exiled_choice(&mut result);
@@ -5928,17 +6478,33 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2d: gate the whole "if they guessed wrong/right" branch, including
     // any "and ..." continuation steps.
     super::propagate_guess_branch_condition_to_continuations(&mut result);
+    // CR 701.23a + CR 608.2c: a gated search's own delivery and shuffle are
+    // decided by the search's gate, once.
+    super::drop_regated_search_continuation_conditions(&mut result);
+    // CR 608.2c + CR 614.1a: an override naming an earlier hand delivery sits under it.
+    super::seat_override_under_restated_hand_delivery(&mut result);
+    // CR 701.23a + CR 608.2d: an "and/or" zone list is the searcher's election.
+    let elective_searches: Vec<Vec<Zone>> = ir
+        .clauses
+        .iter()
+        .filter_map(|clause| match &clause.parsed.effect {
+            Effect::SearchLibrary {
+                source_zones,
+                target_player: None,
+                ..
+            } if clause.source.fragment().is_some_and(|fragment| {
+                super::search::search_zone_list_is_elective(&fragment.to_ascii_lowercase())
+            }) =>
+            {
+                Some(source_zones.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    super::elect_searched_zones(&mut result, &elective_searches);
     // CR 110.2 + CR 608.2c: "an opponent gains control of them" — fail closed
     // where the runtime cannot hand control to the chosen player.
     super::fail_closed_chosen_recipient_gain_control(&mut result);
-
-    // CR 608.2d + CR 202.3 + CR 115.1: the assembled tree is where both halves of
-    // an aggregate-budget clause first exist together — the typed constraint the
-    // parser recovered and the resolution timing it routed the pick to. A refusal,
-    // not a repair: it REPLACES an effect in place, so it runs here, after every
-    // other final-fold gate has read the assembled tree. See
-    // `refuse_unenforced_aggregate_resolution_selection`.
-    super::lower::refuse_unenforced_aggregate_resolution_selection(&mut result);
 
     // CR 115.1c + CR 608.2d: "Target opponent chooses a permanent they control
     // and returns it..." needs a resolution-time choice by the announced
@@ -5947,8 +6513,162 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // Temporal Pilgrim -12 follow-up), so no object target is announced.
     refuse_unsupported_target_opponent_choice(&mut result);
 
+    // CR 115.1 + CR 601.2c: a player target named only by a later clause's
+    // condition (Tithe) is announced as the spell is cast.
+    declare_condition_named_player_target(&mut result);
+
+    bind_zone_choice_to_announced_targets(&mut result);
+    bind_revealed_library_rest(&mut result, RevealedPile::None);
+    bind_revealed_dig_keep(&mut result);
+
     bind_arrival_controller_guards(&mut result, false);
     history_transport.finish(result)
+}
+
+/// CR 601.2c + CR 608.2c + CR 608.2d: "Choose up to four target cards in your
+/// graveyard. … an opponent chooses two of them" (Deliver Unto Evil) — the
+/// counted anaphor names the cards the head announced as targets, which are
+/// still in the zone they were targeted in. The choice reads exactly those
+/// targets (`ParentTargets`, filtered to that zone) instead of the legacy
+/// tracked-set fallback, which could read a set an unrelated earlier
+/// resolution published. Only the instruction right after the announcement is
+/// rebound, or — when that instruction is conditional — its "Otherwise"
+/// branch, whose own instruction never ran.
+#[inline(never)]
+fn bind_zone_choice_to_announced_targets(def: &mut AbilityDefinition) {
+    let Effect::TargetOnly { target } = &*def.effect else {
+        return;
+    };
+    let Some(zone) = target
+        .extract_in_zone()
+        .filter(|zone| *zone != Zone::Battlefield)
+    else {
+        return;
+    };
+    let Some(next) = def.sub_ability.as_deref_mut() else {
+        return;
+    };
+    if let Some(otherwise) = next.else_ability.as_deref_mut() {
+        bind_announced_target_zone_choice(otherwise, zone);
+    }
+    if next.condition.is_none() {
+        bind_announced_target_zone_choice(next, zone);
+    }
+}
+
+/// What the chain walk of [`bind_revealed_library_rest`] knows about the cards
+/// the previous instructions revealed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RevealedPile {
+    /// No library reveal is the current pile.
+    None,
+    /// A reveal left the top cards of a library in place (CR 701.20a).
+    InLibrary,
+    /// A cast from among that revealed pile followed it.
+    CastFrom,
+}
+
+/// CR 701.20a + CR 608.2c: "Reveal the top N cards of <a> library. You may
+/// cast <a spell> from among them. Put the rest into <zone>." Revealing does
+/// not move the cards, so the cast reads them in the library and "the rest"
+/// is the revealed cards still there afterwards. The "rest" anaphor lowers as
+/// the exiled batch (an exile-then-cast chain's remainder); with no exile in
+/// between, rebind it to the revealed cards left in the library.
+#[inline(never)]
+fn bind_revealed_library_rest(def: &mut AbilityDefinition, pile: RevealedPile) {
+    // An otherwise branch replaces this instruction, so it starts from the
+    // pile the previous instruction left.
+    if let Some(otherwise) = def.else_ability.as_deref_mut() {
+        bind_revealed_library_rest(otherwise, pile);
+    }
+    let pile = match &mut *def.effect {
+        Effect::RevealTop { .. } => RevealedPile::InLibrary,
+        Effect::CastFromZone { target, .. }
+            if pile != RevealedPile::None && target.references_exiled_by_source() =>
+        {
+            RevealedPile::CastFrom
+        }
+        Effect::ChangeZoneAll { origin, target, .. }
+            if pile == RevealedPile::CastFrom
+                && *origin == Some(Zone::Exile)
+                && matches!(target, TargetFilter::TrackedSet { .. }) =>
+        {
+            *origin = Some(Zone::Library);
+            *target = TargetFilter::LastRevealed;
+            RevealedPile::None
+        }
+        _ => RevealedPile::None,
+    };
+    if let Some(next) = def.sub_ability.as_deref_mut() {
+        bind_revealed_library_rest(next, pile);
+    }
+}
+
+/// CR 701.20a + CR 701.20e + CR 608.2c: "Look at the top N cards of your
+/// library. You may reveal up to K <filter> cards from among them. [If …,] put
+/// the revealed cards <zone>. [Otherwise, put the revealed cards <zone>.]"
+/// (Thunderous Debut, Knight-Errant of Eos). The reveal names no destination,
+/// so nothing has moved when the next sentence reads "the revealed cards": they
+/// are the chosen cards, still in the library, not an exiled batch. The cards
+/// not revealed were only looked at, so they stay in the library too.
+#[inline(never)]
+fn bind_revealed_dig_keep(def: &mut AbilityDefinition) {
+    fn put_revealed(node: &mut AbilityDefinition) -> bool {
+        let Effect::ChangeZoneAll {
+            origin,
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        } = &mut *node.effect
+        else {
+            return false;
+        };
+        if *origin != Some(Zone::Exile) {
+            return false;
+        }
+        *origin = Some(Zone::Library);
+        true
+    }
+    if let Effect::Dig {
+        destination: None,
+        rest_destination: None,
+        keep_count: Some(1..),
+        reveal: true,
+        second_keep: None,
+        rest_split_top_count: None,
+        rest_remainder,
+        ..
+    } = &mut *def.effect
+    {
+        if let Some(next) = def.sub_ability.as_deref_mut() {
+            if put_revealed(next) {
+                *rest_remainder = crate::types::ability::DigRestRemainder::StayInLibrary;
+                if let Some(otherwise) = next.else_ability.as_deref_mut() {
+                    put_revealed(otherwise);
+                }
+            }
+        }
+    }
+    if let Some(next) = def.sub_ability.as_deref_mut() {
+        bind_revealed_dig_keep(next);
+    }
+    if let Some(otherwise) = def.else_ability.as_deref_mut() {
+        bind_revealed_dig_keep(otherwise);
+    }
+}
+
+fn bind_announced_target_zone_choice(node: &mut AbilityDefinition, announced_zone: Zone) {
+    if let Effect::ChooseFromZone {
+        zone,
+        additional_zones,
+        candidate_source:
+            candidate_source @ crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+        ..
+    } = &mut *node.effect
+    {
+        *candidate_source = crate::types::ability::ZoneChoiceCandidateSource::ParentTargets;
+        *zone = announced_zone;
+        additional_zones.clear();
+    }
 }
 
 /// CR 608.2c: install forwarding only once the preceding instruction and its rider
@@ -5974,6 +6694,97 @@ fn bind_arrival_controller_guards(def: &mut AbilityDefinition, has_producer: boo
         }
         bind_arrival_controller_guards(sub, forwards);
     }
+}
+
+/// CR 115.1 + CR 601.2c: "If target opponent controls more lands than you, you
+/// may search …" (Tithe) — the word "target" in a clause's condition declares a
+/// target like any other, chosen as the spell is cast (CR 601.2c), even though
+/// the gated instruction acts on no player. The condition reads the first
+/// declared player target of the resolving chain (`ControllerRef::TargetOpponent`
+/// / `TargetPlayer`), so when no instruction of the chain declares one, the
+/// first conditional node that names it is preceded by a `TargetOnly` slot for
+/// that player. The slot is unconditional: the target is chosen whether or not
+/// the condition later holds.
+fn declare_condition_named_player_target(root: &mut AbilityDefinition) {
+    fn declares_player_slot(filter: &TargetFilter) -> bool {
+        match filter {
+            TargetFilter::Player => true,
+            TargetFilter::Typed(tf) => {
+                tf.type_filters.is_empty()
+                    && tf.properties.is_empty()
+                    && tf.controller == Some(ControllerRef::Opponent)
+            }
+            _ => false,
+        }
+    }
+    fn expr_named_player(expr: &QuantityExpr) -> Option<TargetFilter> {
+        let QuantityExpr::Ref {
+            qty:
+                QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(tf),
+                },
+        } = expr
+        else {
+            return None;
+        };
+        match tf.controller {
+            Some(ControllerRef::TargetOpponent) => Some(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::Opponent),
+            )),
+            Some(ControllerRef::TargetPlayer) => Some(TargetFilter::Player),
+            _ => None,
+        }
+    }
+    fn condition_named_player(condition: Option<&AbilityCondition>) -> Option<TargetFilter> {
+        match condition? {
+            AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
+                expr_named_player(lhs).or_else(|| expr_named_player(rhs))
+            }
+            _ => None,
+        }
+    }
+    let mut node: &AbilityDefinition = root;
+    let mut depth = 0usize;
+    let mut found = None;
+    loop {
+        if node
+            .effect
+            .target_filter()
+            .is_some_and(declares_player_slot)
+        {
+            return;
+        }
+        if found.is_none() {
+            if let Some(target) = condition_named_player(node.condition.as_ref()) {
+                found = Some((depth, target));
+            }
+        }
+        match node.sub_ability.as_deref() {
+            Some(next) => {
+                node = next;
+                depth += 1;
+            }
+            None => break,
+        }
+    }
+    let Some((depth, target)) = found else {
+        return;
+    };
+    let mut slot: &mut AbilityDefinition = root;
+    for _ in 0..depth {
+        let Some(next) = slot.sub_ability.as_deref_mut() else {
+            return;
+        };
+        slot = next;
+    }
+    let kind = slot.kind;
+    let mut gated = std::mem::replace(
+        slot,
+        AbilityDefinition::new(kind, Effect::TargetOnly { target }),
+    );
+    // The ability's printed text stays on the node that now heads the chain.
+    slot.description = gated.description.take();
+    slot.sub_ability = Some(Box::new(gated));
 }
 
 fn refuse_unsupported_target_opponent_choice(def: &mut AbilityDefinition) {
@@ -6027,13 +6838,32 @@ fn refuse_unsupported_target_opponent_choice(def: &mut AbilityDefinition) {
 /// `Effect::unimplemented` gap (fail closed: no loop is stamped, and coverage
 /// stays honest) rather than left to loop until a zone runs dry. Validation lives
 /// at assembly because an outer "if" scope is applied after the nested body parse.
+///
+/// The one other meaningful place is the end of a process whose root loops on
+/// the process's own predicate ("If the card's mana value is 4 or greater,
+/// repeat this process. ~ deals 1 damage to you …"): there the predicate decides
+/// whether the process repeats, and the directive marks where the process ends,
+/// so the instructions after it run once, after the last pass.
 pub(super) fn bind_repeat_directives(root: &mut AbilityDefinition) -> bool {
+    let ends_predicate_process = matches!(
+        &root.repeat_until,
+        Some(RepeatContinuation::WhileCondition { condition, .. })
+            if !matches!(
+                **condition,
+                AbilityCondition::EffectOutcome {
+                    signal: EffectOutcomeSignal::RepeatDirectiveReached,
+                }
+            )
+    );
     let mut survives = false;
     let mut node = root;
     loop {
         let gated = node.condition.is_some();
         let invalid = node.sub_ability.as_ref().is_some_and(|sub| {
-            sub.effect.is_repeat_directive() && (!gated || sub.sub_ability.is_some())
+            let process_end = ends_predicate_process && sub.sub_ability.is_some();
+            sub.effect.is_repeat_directive()
+                && !process_end
+                && (!gated || sub.sub_ability.is_some())
         });
         if invalid {
             // Replace the invalid directive in place with an honest gap, keeping
@@ -6069,6 +6899,20 @@ pub(super) fn bind_repeat_directives(root: &mut AbilityDefinition) -> bool {
 // would stay green. Naming them means C5's diff has to VISIBLY keep calling them.
 //
 // C4 is pure code motion: bodies are byte-identical, call order is unchanged.
+
+/// CR 603.12: whether a branch's own instruction chain (its `sub_ability`
+/// links, not its otherwise branch) offers an action a "When you do" reflexive
+/// can key off: an optional instruction or a cost payment.
+fn branch_offers_reflexive_action(def: &AbilityDefinition) -> bool {
+    let mut cursor = Some(def);
+    while let Some(node) = cursor {
+        if node.optional || matches!(&*node.effect, Effect::PayCost { .. }) {
+            return true;
+        }
+        cursor = node.sub_ability.as_deref();
+    }
+    false
+}
 
 /// R1 — CR 608.2c + CR 601.2b: the ELSE-SIDE half of `FoldSearchIntoElse`.
 ///
@@ -6153,6 +6997,117 @@ fn same_revealed_card_type_condition(
     positive_types == negated_types
         && positive_filter == negated_filter
         && positive_subtype == negated_subtype
+}
+
+/// CR 608.2c + CR 608.2d: a resolution-time choice of exactly one battlefield
+/// object ("choose a nonland permanent", "each player chooses a creature") is
+/// not a target: the engine publishes the pick as the chain's tracked set (and
+/// announces nothing). The instruction right after it that names the pick with a
+/// bare "it" ("and puts a doom counter on it", "Destroy it") must therefore read
+/// that set; the parent-target binding it got from the generic anaphor rewrite
+/// names no object. Under a per-player loop each player's pick is published
+/// afresh, so each player's instruction marks the permanent that player chose.
+/// A choice of several objects is named by "them"/"those", which already read
+/// the set.
+fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
+    let mut node = def;
+    loop {
+        let single_choice = matches!(
+            &*node.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                min: 1,
+                max: Some(1),
+                ..
+            }
+        );
+        let Some(sub) = node.sub_ability.as_deref_mut() else {
+            return;
+        };
+        if single_choice
+            && sub.condition.is_none()
+            && matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget))
+        {
+            super::rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
+        }
+        node = sub;
+    }
+}
+
+/// Whether a target announcement can name more than one object.
+fn announces_several_targets(spec: &crate::types::ability::MultiTargetSpec) -> bool {
+    !matches!(spec.max, Some(QuantityExpr::Fixed { value }) if value <= 1)
+}
+
+/// CR 701.50c: "If multiple permanents are instructed to connive at the same
+/// time, the first player in APNAP order who controls ... one or more of those
+/// permanents chooses one of them and it connives. Then this process is
+/// repeated for each remaining instruction to connive." An instruction that
+/// makes several announced targets connive ("Each of X target creatures you
+/// control connive" — Change of Plans; "Choose two target creatures you
+/// control. Each of them connives.") is therefore one connive per target, in
+/// turn: the connive iterates the announced targets, each repetition binding
+/// one of them (`ObjectCount { ParentTarget }`, the "for each of them" loop),
+/// and the runtime asks for the order between them. A connive that announces
+/// its own targets first hands the announcement to a `TargetOnly` head, as the
+/// separate "Choose two target creatures" sentence does, so the loop reads
+/// those targets as its members.
+fn connive_each_announced_target_in_turn(def: &mut AbilityDefinition) {
+    let mut node = def;
+    let mut announced_several = false;
+    loop {
+        let own_announcement = node
+            .multi_target
+            .as_ref()
+            .is_some_and(announces_several_targets);
+        let connive_target = match &*node.effect {
+            Effect::Connive { target, .. } => Some(target.clone()),
+            _ => None,
+        };
+        let iterates = node.repeat_for.is_none()
+            && match &connive_target {
+                Some(TargetFilter::ParentTarget) => announced_several,
+                Some(TargetFilter::Typed(_)) => own_announcement,
+                _ => false,
+            };
+        if iterates {
+            if let Some(declared @ TargetFilter::Typed(_)) = connive_target {
+                // The announcing node keeps everything that belongs to the
+                // ability as a whole (cost, X, prompts, condition); only the
+                // connive moves below it.
+                let Effect::Connive { count, .. } =
+                    std::mem::replace(&mut *node.effect, Effect::TargetOnly { target: declared })
+                else {
+                    unreachable!("matched a connive above");
+                };
+                let mut connive = AbilityDefinition::new(
+                    node.kind,
+                    Effect::Connive {
+                        target: TargetFilter::ParentTarget,
+                        count,
+                    },
+                );
+                connive.sub_ability = node.sub_ability.take();
+                node.sub_ability = Some(Box::new(connive));
+                node = node.sub_ability.as_deref_mut().expect("just installed");
+                announced_several = true;
+            }
+            node.repeat_for = Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget,
+                },
+            });
+        }
+        if node.multi_target.is_some() {
+            announced_several = node
+                .multi_target
+                .as_ref()
+                .is_some_and(announces_several_targets);
+        }
+        let Some(sub) = node.sub_ability.as_deref_mut() else {
+            return;
+        };
+        node = sub;
+    }
 }
 
 /// CR 607.2d + CR 608.2c: The durability transaction for a standalone,
@@ -6346,10 +7301,66 @@ fn rebind_condition_instead_damage_anaphor(
 /// CR 111.1 + CR 608.2c: an override body's "those tokens" / counter-target
 /// anaphors name the instruction it replaces.
 fn bind_instead_body_to_antecedent(body: &mut AbilityDefinition, antecedent: &AbilityDefinition) {
+    rewrite_found_card_delivery_from_antecedent(&mut body.effect, &antecedent.effect);
     rewrite_those_tokens_from_antecedent(&mut body.effect, &antecedent.effect);
     if rewrite_counter_instead_target_from_antecedent(&mut body.effect, &antecedent.effect) {
         body.target_choice_timing = antecedent.target_choice_timing;
     }
+}
+
+/// CR 608.2c + CR 701.23a: a zone move whose object is the anaphor of the
+/// preceding instruction ("put that card / those cards onto the battlefield").
+fn redelivers_found_cards(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::ChangeZone {
+            target: TargetFilter::ParentTarget | TargetFilter::TrackedSet { .. },
+            ..
+        } | Effect::ChangeZoneAll {
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        }
+    )
+}
+
+/// CR 608.2c + CR 701.23a: an override of a search's delivery moves the same
+/// found card(s) from the same zone as the delivery it replaces — only the
+/// destination (and how the card enters) is its own. The found card is the
+/// delivery's own object, so the override names it as `ParentTarget`: the swap
+/// keeps the delivery's resolved object for a context reference.
+fn rewrite_found_card_delivery_from_antecedent(cur: &mut Effect, antecedent: &Effect) {
+    if !redelivers_found_cards(cur) {
+        return;
+    }
+    let Effect::ChangeZone { .. } = antecedent else {
+        return;
+    };
+    let (destination, enter_tapped) = match cur {
+        Effect::ChangeZone {
+            destination,
+            enter_tapped,
+            ..
+        }
+        | Effect::ChangeZoneAll {
+            destination,
+            enter_tapped,
+            ..
+        } => (*destination, *enter_tapped),
+        _ => return,
+    };
+    let mut delivery = antecedent.clone();
+    if let Effect::ChangeZone {
+        destination: delivered_to,
+        enter_tapped: delivered_tapped,
+        target,
+        ..
+    } = &mut delivery
+    {
+        *delivered_to = destination;
+        *delivered_tapped = enter_tapped;
+        *target = TargetFilter::ParentTarget;
+    }
+    *cur = delivery;
 }
 
 /// CR 608.2c: identify the structural "you may pay ... If you do, X" form
@@ -6383,6 +7394,19 @@ fn instead_antecedent_index(
                 OnMiss::Ignore,
             )
             .unwrap_or(0);
+    }
+    // CR 608.2c + CR 701.23a: an override that delivers the found card(s)
+    // elsewhere ("put that card onto the battlefield instead" — From Father to
+    // Son) replaces the search's delivery, never the search itself.
+    if redelivers_found_cards(instead_def.effect.as_ref()) {
+        if let Some(index) = env.resolve(
+            defs,
+            AntecedentSelector::ContinuationProduct(ContinuationRole::SearchDestination),
+            None,
+            OnMiss::Ignore,
+        ) {
+            return index;
+        }
     }
     let restates_damage = matches!(
         instead_def.effect.as_ref(),
@@ -6450,6 +7474,68 @@ fn instead_replaces_optional_payment_continuation(root: &AbilityDefinition) -> b
 /// binding wherever the definition finally lands.
 fn carry_linked_exile_return(def: &mut AbilityDefinition, clause_ir: &ClauseIr) {
     def.linked_exile_return = clause_ir.parsed.linked_exile_return;
+}
+
+/// CR 608.2c: "If X, A, B, and C. Otherwise, D." — every instruction of the
+/// compound result shares the condition, and a false condition skips the
+/// first of them together with the continuation it carries. "Otherwise" is
+/// the alternative to that whole run, so it belongs on the run's first
+/// instruction (Gandalf, Westward Voyager); a separate sentence (a sequential
+/// sibling) starts a new run.
+fn first_of_conditional_run(defs: &[AbilityDefinition], bound_index: usize) -> usize {
+    let mut first = bound_index;
+    while first > 0
+        && defs[first].sub_link != SubAbilityLink::SequentialSibling
+        && defs[first - 1].condition.is_some()
+        && defs[first - 1].condition == defs[first].condition
+        && defs[first - 1].else_ability.is_none()
+    {
+        first -= 1;
+    }
+    first
+}
+
+/// CR 608.2c + CR 707.12: the "it" of "Copy it." right after an exile names the
+/// card that exile moved, even when an earlier instruction of the same
+/// resolution published other objects into the chain's set ("mill two cards,
+/// then exile a nonland card at random from your graveyard. Copy it." —
+/// Wondrous Crucible). Narrow the copy's bare chain-set reference to the
+/// Exiled-caused members. Earlier instructions that exile too ("Exile target …
+/// and target …. Copy those cards." — Spelltwine) add only exiled cards, so the
+/// set needs no narrowing there.
+fn narrow_card_copy_to_prior_exile(defs: &mut [AbilityDefinition]) {
+    fn chain_effects<'a>(def: &'a AbilityDefinition, effects: &mut Vec<&'a Effect>) {
+        effects.push(&def.effect);
+        if let Some(sub) = def.sub_ability.as_deref() {
+            chain_effects(sub, effects);
+        }
+    }
+    let is_exile = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
+        )
+    };
+    for index in 1..defs.len() {
+        let (before, rest) = defs.split_at_mut(index);
+        let mut earlier = Vec::new();
+        for def in before.iter() {
+            chain_effects(def, &mut earlier);
+        }
+        let follows_exile = earlier.pop().is_some_and(is_exile);
+        let earlier_other_producer = earlier.iter().any(|effect| !is_exile(effect));
+        if !(follows_exile && earlier_other_producer) {
+            continue;
+        }
+        if let Effect::CastCopyOfCard { target, .. } = &mut *rest[0].effect {
+            if matches!(target, TargetFilter::TrackedSet { id } if id.0 == 0) {
+                *target = crate::parser::oracle_target::exiled_caused_tracked_set();
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -7817,9 +8903,10 @@ mod arena_tests {
     }
 
     /// CR 608.2c: an intervening mass untap clause is the antecedent of "those
-    /// creatures", not the older Radiance population — so the rider must not be
-    /// bound to Rally's color fan-out, and (the referent being a mass population
-    /// `ParentTarget` cannot name) fails closed.
+    /// creatures", not the older Radiance population — so the rider is never
+    /// bound to Rally's color fan-out. Fork: the intervening untap's filter
+    /// ("all creatures you control") reads no tap state, so the rider is a
+    /// `PumpAll` over that same filter (Gideon, Martial Paragon's shape).
     #[test]
     fn plural_rider_after_intervening_population_ignores_older_radiance() {
         let text = "Untap target creature and each other creature that shares a color with it. Untap all creatures you control. Those creatures get +2/+0 until end of turn.";
@@ -7831,17 +8918,28 @@ mod arena_tests {
             &[],
         );
         let effects = chain_effects(&parsed.abilities[0]);
-        assert!(
-            !effects
-                .iter()
-                .any(|effect| matches!(effect, Effect::PumpAll { .. })),
-            "the older color fan-out must not be the antecedent: {effects:?}"
+        let pumps: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::PumpAll { target, .. } => Some(target),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pumps.len(), 1, "one mass rider expected: {effects:?}");
+        let TargetFilter::Typed(typed) = pumps[0] else {
+            panic!("typed rider population expected: {effects:?}");
+        };
+        assert_eq!(
+            typed.controller,
+            Some(crate::types::ability::ControllerRef::You),
+            "the rider must read the intervening untap's population: {effects:?}"
         );
         assert!(
-            effects
+            !typed
+                .properties
                 .iter()
-                .any(|effect| effect.unimplemented_description().is_some()),
-            "the unrepresentable referent must fail honestly: {effects:?}"
+                .any(|prop| matches!(prop, FilterProp::SharesQuality { .. })),
+            "the older color fan-out must not be the antecedent: {effects:?}"
         );
     }
 

@@ -792,7 +792,10 @@ fn copiable_replacement_definitions(obj: &GameObject) -> Arc<Vec<ReplacementDefi
 pub(crate) fn is_runtime_control_gated_replacement(def: &ReplacementDefinition) -> bool {
     matches!(
         def.condition,
-        Some(ReplacementCondition::ControllerControlsSource { .. })
+        Some(
+            ReplacementCondition::ControllerControlsSource { .. }
+                | ReplacementCondition::SourceOnBattlefield { .. }
+        )
     )
 }
 
@@ -2242,6 +2245,8 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
             if obj.zone == Zone::Battlefield && crate::game::room::is_room(obj) {
                 obj.install_room_door_text();
             }
+            // CR 207.5: the reapply restored the uncircled printed text.
+            obj.apply_circled_colors();
             if let Some(prohibition) = cast_prohibition {
                 if !obj
                     .static_definitions
@@ -3655,6 +3660,7 @@ mod tests {
             deck_copy_limit: None,
             deck_size_override: None,
             pregame_color_choice: None,
+            color_identity_exemption: None,
             metadata: Default::default(),
             rarities: Default::default(),
             attraction_lights: vec![],
@@ -5952,7 +5958,7 @@ mod tests {
                 "flips_lose",
             ),
             (
-                crate::types::ability::CoinFlipRun::UntilLoss,
+                crate::types::ability::CoinFlipRun::until_loss(),
                 "until_loss_win",
                 "until_loss_lose",
             ),
@@ -5980,6 +5986,7 @@ mod tests {
                 effect: Box::new(conjure_ability("roll", Zone::Hand)),
             }],
             modifier: None,
+            ignore: None,
         };
         walk_effect(&roll, &mut names);
 
@@ -6058,6 +6065,8 @@ mod tests {
         let emblem = Effect::CreateEmblem {
             statics: vec![emblem_static],
             triggers: vec![emblem_trigger],
+            abilities: Vec::new(),
+            replacements: Vec::new(),
         };
         walk_effect(&emblem, &mut names);
 
@@ -6156,6 +6165,7 @@ mod tests {
         // CR 614.11: CreateDrawReplacement nests its substitute definition;
         // the walker must descend into it (Words cycle).
         let draw_repl = Effect::CreateDrawReplacement {
+            drawer: None,
             replacement_effect: Box::new(AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::Conjure {
