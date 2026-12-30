@@ -4093,6 +4093,10 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         return defs;
     }
 
+    if let Some(def) = super::restriction::parse_gated_self_spell_keyword(&tp) {
+        return vec![def];
+    }
+
     // CR 601.2b + CR 601.3b: "<subject> may cast <filter> without paying their
     // mana costs and as though they had flash" (Aluren) — a free-cast
     // permission and a flash timing permission over the same spells.

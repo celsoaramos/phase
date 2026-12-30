@@ -1315,7 +1315,6 @@ face = [
   { key = "mogis, god of slaughter", class = "wrong_player", clauses = ["At the beginning of each opponent's upkeep, Mogis deals 2 damage to that player unless they sacrifice a creature of their choice."] },
   { key = "moku, meandering drummer", class = "wrong_object", clauses = ["If you do, Moku gets +2/+1 and creatures you control gain haste until end of turn."] },
   { key = "moldgraf monstrosity", class = "wrong_count", clauses = ["When this creature dies, exile it, then return two creature cards at random from your graveyard to the battlefield."] },
-  { key = "molten disaster", class = "condition_wrong", clauses = ["If this spell was kicked, it has split second."] },
   { key = "moment of reckoning", class = "wrong_count", clauses = ["Choose up to four."] },
   { key = "moment of truth", class = "missing_effect", clauses = ["Put one of those cards into your hand, one into your graveyard, and one on the bottom of your library."] },
   { key = "moment's peace", class = "wrong_object", clauses = ["Prevent all combat damage that would be dealt this turn."] },

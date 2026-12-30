@@ -11,6 +11,7 @@ use engine::types::card_type::CoreType;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 
@@ -396,4 +397,77 @@ fn cephalid_facetaker_leaves_the_copied_creature_blockable() {
     runner
         .declare_blockers(&[(wall, bruiser)])
         .expect("Bruiser can be blocked");
+}
+
+// ---------------------------------------------------------------------------
+// Molten Disaster
+// ---------------------------------------------------------------------------
+
+const MOLTEN_DISASTER: &str = "Kicker {R} (You may pay an additional {R} as you cast this spell.)\nIf this spell was kicked, it has split second. (As long as this spell is on the stack, players can't cast spells or activate abilities that aren't mana abilities.)\nMolten Disaster deals X damage to each creature without flying and each player.";
+
+fn red(count: usize) -> Vec<ManaUnit> {
+    (0..count)
+        .map(|_| ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]))
+        .collect()
+}
+
+/// Three players. P0 casts Molten Disaster for X = 1, kicked or not, and
+/// passes priority; P1 then tries to respond with Lightning Bolt. Returns
+/// whether the response was allowed.
+fn respond_to_molten_disaster(kicked: bool) -> bool {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let disaster = scenario
+        .add_spell_to_hand_from_oracle(P0, "Molten Disaster", false, "")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red, ManaCostShard::Red],
+            generic: 0,
+        })
+        // The card-data pipeline hands the parser MTGJSON's keyword names in
+        // lowercase.
+        .from_oracle_text_with_keywords(&["kicker"], MOLTEN_DISASTER)
+        .id();
+    let bolt = scenario.add_bolt_to_hand(P1);
+    scenario.with_mana_pool(P0, red(4));
+    scenario.with_mana_pool(P1, red(1));
+    let mut runner = scenario.build();
+    let cast = runner.cast(disaster).x(1);
+    let cast = if kicked {
+        cast.accept_optional()
+    } else {
+        cast.decline_optional()
+    };
+    cast.commit();
+    assert_eq!(
+        runner.state().stack.len(),
+        1,
+        "Molten Disaster is on the stack"
+    );
+    runner.act(GameAction::PassPriority).expect("P0 passes");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player } if player == P1
+    ));
+    let card_id = runner.state().objects[&bolt].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: bolt,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_ok()
+}
+
+/// CR 702.33d + CR 702.61a: kicked, Molten Disaster has split second, so no
+/// player can cast a spell in response.
+#[test]
+fn kicked_molten_disaster_has_split_second() {
+    assert!(!respond_to_molten_disaster(true));
+}
+
+/// Control: unkicked, it has no split second and P1 may respond.
+#[test]
+fn unkicked_molten_disaster_can_be_responded_to() {
+    assert!(respond_to_molten_disaster(false));
 }

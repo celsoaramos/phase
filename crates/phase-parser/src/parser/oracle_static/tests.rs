@@ -3647,6 +3647,38 @@ fn mid_list_cant_attack_keeps_its_static_after_the_trailing_cut() {
         .any(|d| d.mode == StaticMode::Other("CantBeSacrificed".to_string())));
 }
 
+/// CR 702.33d + CR 702.61a + CR 113.6: "If this spell was kicked, it has split
+/// second." (Molten Disaster) — the spell grants itself split second on the
+/// stack while kicked. Control: an untyped condition declines this arm.
+#[test]
+fn kicked_spell_grants_itself_split_second_on_the_stack() {
+    let defs = parse_static_line_multi("If this spell was kicked, it has split second.");
+    assert_eq!(defs.len(), 1, "{defs:?}");
+    let def = &defs[0];
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::AddKeyword {
+            keyword: Keyword::SplitSecond,
+        }]
+    );
+    assert_eq!(def.active_zones, vec![Zone::Stack]);
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::card().properties(vec![FilterProp::WasKicked])
+            ),
+        })
+    );
+
+    let tp = TextPair::new(
+        "If the moon is full, it has split second.",
+        "if the moon is full, it has split second.",
+    );
+    assert!(super::restriction::parse_gated_self_spell_keyword(&tp).is_none());
+}
+
 /// CR 205.1a + CR 702.122a: "Enchanted permanent is a Vehicle artifact with
 /// crew 5 and it loses all other card types" (Swift Reconfiguration) grants
 /// crew 5 with the new type line. Control: without the `with` clause no
