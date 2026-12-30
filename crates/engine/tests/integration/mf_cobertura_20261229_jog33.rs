@@ -1543,6 +1543,70 @@ fn port_razer_attacks_again_but_only_a_player_it_has_not_attacked() {
 }
 
 // ---------------------------------------------------------------------------
+// Vizkopa Guildmage
+// ---------------------------------------------------------------------------
+
+const VIZKOPA_GUILDMAGE: &str = "{1}{W}{B}: Target creature gains lifelink until end of turn.\n\
+{1}{W}{B}: Whenever you gain life this turn, each opponent loses that much life.";
+
+/// CR 603.7a + CR 119.3: after the second ability, gaining 3 life makes each
+/// opponent (P1 and P2) lose 3; the next turn the effect is gone.
+#[test]
+fn vizkopa_guildmage_drains_each_opponent_for_life_gained_this_turn() {
+    let mut sc = GameScenario::new_n_player(3, 521);
+    sc.at_phase(Phase::PreCombatMain);
+    let mage = sc
+        .add_creature_from_oracle(P0, "Vizkopa Guildmage", 2, 2, VIZKOPA_GUILDMAGE)
+        .id();
+    let gains: Vec<ObjectId> = (0..2)
+        .map(|i| {
+            sc.add_spell_to_hand_from_oracle(P0, &format!("Vida {i}"), true, "You gain 3 life.")
+                .with_mana_cost(ManaCost::zero())
+                .id()
+        })
+        .collect();
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest"; 4]);
+    }
+    let mut runner = sc.build();
+    add_mana(
+        &mut runner,
+        P0,
+        &[
+            (ManaType::Colorless, 1),
+            (ManaType::White, 1),
+            (ManaType::Black, 1),
+        ],
+    );
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: mage,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    cast(&mut runner, gains[0], Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let life: Vec<i32> = runner.state().players.iter().map(|p| p.life).collect();
+    assert_eq!(life, vec![23, 17, 17]);
+    drive(&mut runner, &[], no_prompts, |state| {
+        state.active_player == P1 && state.phase == Phase::PreCombatMain
+    });
+    drive(
+        &mut runner,
+        &[],
+        no_prompts,
+        |state| matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0),
+    );
+    cast(&mut runner, gains[1], Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let life: Vec<i32> = runner.state().players.iter().map(|p| p.life).collect();
+    assert_eq!(life, vec![26, 17, 17], "the effect ended with the turn");
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
