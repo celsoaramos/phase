@@ -17332,7 +17332,26 @@ pub fn split_player_scope_chain(
         SeatGateMembership::Ungoverned,
     );
     scoped.detached_remainder = detached_remainder_verdict(tail.as_deref());
+    bind_seat_life_loss_recipient(&mut scoped);
     (scoped, tail)
+}
+
+/// CR 608.2c + CR 119.3: "each opponent loses 2 life" names the seat being
+/// iterated, whose binding is the template's `controller`. A recipient left
+/// implicit would fall back to a player an earlier instruction of the ability
+/// targeted ("Target opponent discards a card. Each opponent loses 2 life.")
+/// and make that player lose every seat's share.
+fn bind_seat_life_loss_recipient(node: &mut ResolvedAbility) {
+    if let Effect::LoseLife {
+        target: target @ None,
+        ..
+    } = &mut node.effect
+    {
+        *target = Some(TargetFilter::Controller);
+    }
+    if let Some(next) = node.sub_ability.as_deref_mut() {
+        bind_seat_life_loss_recipient(next);
+    }
 }
 
 /// CR 101.4 + CR 701.24b: collect the choices for this search chain before
@@ -25883,6 +25902,56 @@ fn repeat_counts_each_scoped_player(ability: &ResolvedAbility) -> bool {
         })
 }
 
+/// CR 608.2c: "for each permanent chosen this way, its controller may exile it.
+/// Then if …, you search your library" (Disorienting Choice) — a loop over the
+/// chosen targets followed by its own sentence, which names no current member.
+/// That sentence is performed once, after every member's repetition.
+fn chosen_target_loop_has_independent_tail(ability: &ResolvedAbility) -> bool {
+    matches!(
+        &ability.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::ParentTarget
+            }
+        })
+    ) && ability.sub_ability.as_deref().is_some_and(|sub| {
+        starts_independent_instruction(sub) && !effect_refs_parent_target(&sub.effect)
+    })
+}
+
+/// Resolves a loop admitted by [`chosen_target_loop_has_independent_tail`] without
+/// its tail, then the tail once. A repetition that pauses (each controller's "may")
+/// leaves the tail waiting beneath everything the loop parked.
+#[inline(never)]
+fn resolve_chosen_target_loop_then_tail(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+    depth: u32,
+    payment_choice: Option<AutoMayChoice>,
+) -> Result<ResolutionProgress, EffectError> {
+    let mut repeated = ability.clone();
+    let Some(mut tail) = repeated.sub_ability.take() else {
+        return resolve_chain_body(state, ability, events, depth, payment_choice);
+    };
+    if tail.targets.is_empty() && can_inherit_parent_targets(&tail) {
+        let inherited = inherited_parent_occurrences(ability, &tail);
+        tail.replace_target_occurrences(inherited);
+    }
+    let boundary = state.resolution_stack.capture_child_boundary();
+    let progress = resolve_chain_body(state, &repeated, events, depth, payment_choice)?;
+    if progress.is_pending() {
+        state
+            .insert_ability_continuation_parent_at_child_boundary(
+                PendingContinuation::new(tail, state),
+                boundary,
+            )
+            .expect("the paused repetition's frames sit above the tail's boundary");
+        return Ok(progress);
+    }
+    resolve_ability_chain_step(state, &tail, events, depth + 1)
+}
+
 /// CR 608.2h: the outermost counted repeat's iteration count, determined once
 /// against the hydrated ability (event-context targets bound, so a count that
 /// reads the trigger's object reads it as it last existed), with the hydrated
@@ -32779,6 +32848,10 @@ fn resolve_chain_body(
     let ability = awaited_damage_owned.as_deref().unwrap_or(ability);
     let draw_pinned_owned = pin_draw_continuation_to_chain_set(state, ability);
     let ability = draw_pinned_owned.as_deref().unwrap_or(ability);
+
+    if chosen_target_loop_has_independent_tail(ability) {
+        return resolve_chosen_target_loop_then_tail(state, ability, events, depth, payment_choice);
+    }
 
     let mut progress = ResolutionProgress::Complete;
     let mut tail_ownership = TailOwnership::Caller;

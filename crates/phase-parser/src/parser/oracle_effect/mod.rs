@@ -2278,7 +2278,8 @@ fn strip_for_each_chosen_target_prefix(
     clauses: &[ClauseIr],
     ctx: &ParseContext,
 ) -> Option<(String, Option<ParsedEffectClause>)> {
-    let (anaphor, body) = lower::strip_for_each_population_prefix(text)?;
+    let (anaphor, body) = lower::strip_for_each_population_prefix(text)
+        .or_else(|| strip_for_each_chosen_this_way_prefix(text))?;
     let head = clauses.last()?;
     if !matches!(head.disposition, ClauseDisposition::Emit { .. })
         || (head.multi_target.is_none() && head.parsed.multi_target.is_none())
@@ -2295,6 +2296,14 @@ fn strip_for_each_chosen_target_prefix(
         (TargetFilter::Typed(typed), nom_quantity::PopulationAnaphor::Restated(type_filter)) => {
             typed.type_filters.contains(type_filter)
         }
+        // CR 110.1: "each permanent chosen this way" restates any chosen class
+        // of battlefield object ("target artifact or enchantment").
+        (
+            TargetFilter::Or { filters },
+            nom_quantity::PopulationAnaphor::Restated(TypeFilter::Permanent),
+        ) => filters
+            .iter()
+            .all(|filter| matches!(filter, TargetFilter::Typed(_))),
         // CR 115.1: a mixed target list ("target creatures, planeswalkers,
         // and/or players") is restated only by the bare pronoun.
         (_, nom_quantity::PopulationAnaphor::Restated(_))
@@ -2380,9 +2389,48 @@ fn strip_for_each_chosen_target_prefix(
             target: TargetFilter::ParentTarget,
             ..
         } => parsed.sub_ability.is_none(),
+        // CR 608.2d: "its controller may exile it" (Disorienting Choice) — each
+        // chosen permanent's controller decides for that permanent.
+        Effect::ChangeZone {
+            actor,
+            destination: Zone::Exile,
+            target: TargetFilter::ParentTarget,
+            ..
+        } => {
+            parsed.optional
+                && parsed.sub_ability.is_none()
+                && actor.player_filter() == Some(&TargetFilter::ParentTargetController)
+        }
         _ => false,
     };
     claimed.then_some((body, whole_chain))
+}
+
+/// CR 608.2c: "for each <noun> chosen this way, <body>" after an instruction that
+/// chose targets — the same population "for each of those <noun>s" restates.
+fn strip_for_each_chosen_this_way_prefix(
+    text: &str,
+) -> Option<(nom_quantity::PopulationAnaphor, String)> {
+    let lower = text.to_lowercase();
+    let (type_filter, body) = nom_on_lower(text, &lower, |i| {
+        delimited(
+            tag::<_, _, OracleError<'_>>("for each "),
+            alt((
+                value(TypeFilter::Permanent, tag("permanent")),
+                value(TypeFilter::Creature, tag("creature")),
+                value(TypeFilter::Artifact, tag("artifact")),
+                value(TypeFilter::Enchantment, tag("enchantment")),
+                value(TypeFilter::Land, tag("land")),
+                value(TypeFilter::Planeswalker, tag("planeswalker")),
+            )),
+            tag(" chosen this way, "),
+        )
+        .parse(i)
+    })?;
+    Some((
+        nom_quantity::PopulationAnaphor::Restated(type_filter),
+        body.to_string(),
+    ))
 }
 
 /// Classify one emitted clause for [`admitted_population_producer`].
@@ -14516,8 +14564,12 @@ fn try_parse_choose_one_of_inline(
     // creature gains …" (Nature's Blessing) — the target is announced as the
     // ability is put on the stack, before the branch is chosen, and the other
     // branch names it back. Lift it out of the choice.
+    // CR 115.1 + CR 701.55a: "target opponent faces a villainous choice" declares
+    // that opponent as a target; the choice then reads the chosen player.
     let shared_target = if scoped_choice_player {
-        None
+        (chooser == PlayerFilter::TargetPlayer).then(|| {
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent))
+        })
     } else {
         lift_inline_choice_shared_target(&left_orig.to_lowercase(), &mut left_def, &right_def)
     };
@@ -14673,8 +14725,10 @@ fn parse_villainous_choice_chooser_prefix(input: &str) -> OracleResult<'_, Playe
             PlayerFilter::DefendingPlayer,
             tag("defending player faces a villainous choice — "),
         ),
+        // CR 115.1 + CR 701.55a: the targeted opponent, declared by the
+        // enclosing `TargetOnly` the caller adds (Genesis of the Daleks).
         value(
-            PlayerFilter::Opponent,
+            PlayerFilter::TargetPlayer,
             tag("target opponent faces a villainous choice — "),
         ),
         // CR 701.55a + CR 608.2c + CR 109.4: "That player faces a villainous
@@ -17611,6 +17665,20 @@ pub fn parse_opponent_most_life_restriction(input: &str) -> OracleResult<'_, Pla
     Ok((rest, filter))
 }
 
+/// CR 102.1 + CR 608.2d: " with the most <property> [or tied for most <property>]"
+/// after "a player" — every player whose value reaches the table's maximum. The
+/// tie wording is the explicit spelling of the same set.
+fn parse_player_most_property_restriction(input: &str) -> OracleResult<'_, PlayerFilter> {
+    let (rest, property) = alt((
+        preceded(tag(" with the "), nom_quantity::parse_most_or_tied_for_most),
+        preceded(tag(" "), parse_most_property_tail),
+    ))
+    .parse(input)?;
+    let filter = nom_quantity::player_property_leader_filter(property, PlayerRelation::All)
+        .ok_or_else(|| oracle_err(input))?;
+    Ok((rest, filter))
+}
+
 /// CR 506.1 + CR 508.6 + CR 608.2d: "that ~ didn't attack during your last
 /// combat" (Territorial Hellkite) — narrows an opponent choice to the opponents
 /// the source creature was NOT declared attacking during its controller's last
@@ -18373,6 +18441,16 @@ fn try_parse_choose_player_to_verb(
                     None => after_player,
                 }
             }
+        }
+    } else if let ChoiceType::Player { restriction, .. } = &mut choice_type {
+        // CR 102.1 + CR 608.2d: "choose a player with the most life or tied for
+        // most life" (The Black Gate) ranges over the players at the maximum.
+        match parse_player_most_property_restriction(after_player) {
+            Ok((rest, filter)) => {
+                *restriction = Some(Box::new(filter));
+                rest
+            }
+            Err(_) => after_player,
         }
     } else {
         after_player
@@ -62288,9 +62366,18 @@ fn bind_revealed_this_way_consumer(
 /// second. `TargetFilter::Opponent` left in this slot resolves at runtime to
 /// `opponents(..).first()` (`game/targeting.rs`), i.e. silently ONE opponent.
 fn lift_distributive_exile_top_scope(effect: &mut Effect, player_scope: &mut Option<PlayerFilter>) {
-    let Effect::ExileTop { player, .. } = effect else {
+    let Effect::ExileTop { player, actor, .. } = effect else {
         return;
     };
+    // CR 608.2c: "that player exiles the top four cards of THEIR library"
+    // (Ensnared by the Mara) prints a singular subject the enclosing instruction
+    // already bound; it distributes over nobody.
+    if player_scope.is_none()
+        && *player == TargetFilter::ScopedPlayer
+        && *actor == crate::types::ability::LibraryInstructionActor::LibraryPlayer
+    {
+        return;
+    }
     let own_scope = match player {
         TargetFilter::ScopedPlayer => PlayerFilter::All,
         TargetFilter::Opponent => PlayerFilter::Opponent,
@@ -70939,6 +71026,13 @@ fn parse_effect_chain_ir_body(
             }
         } else {
             (condition, text)
+        };
+        let (condition, text) = match condition {
+            None => {
+                conditions::strip_chosen_targets_still_on_battlefield_gate(&text, builder.clauses())
+                    .map_or((None, text), |(cond, body)| (Some(cond), body))
+            }
+            condition => (condition, text),
         };
         // CR 400.7 + CR 608.2c: "If <this object> is still <zone>, …" reads
         // the ability's own source incarnation at any point of the chain

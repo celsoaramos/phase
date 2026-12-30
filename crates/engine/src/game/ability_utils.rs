@@ -6770,6 +6770,24 @@ pub(crate) fn companion_target_player_retarget_options(
         .then(|| companion_target_player_legal_targets(state, ability, trigger_events, controller))
 }
 
+/// CR 601.2c + CR 603.3d: the player `ability`'s `target_chooser` names as the
+/// announcer of its targets, or `None` for the default (its controller). For a
+/// trigger, call it with the trigger's event context in place.
+pub(crate) fn target_announcer(state: &GameState, ability: &ResolvedAbility) -> Option<PlayerId> {
+    let named = crate::game::targeting::resolve_effect_player_ref(
+        state,
+        ability,
+        ability.target_chooser.as_ref()?,
+    )?;
+    if crate::game::players::is_alive(state, named) {
+        return Some(named);
+    }
+    // CR 800.4g: a player who left the game can't announce the target; an opponent
+    // of the ability's controller does (Bladegriff Prototype's damage took the
+    // damaged player out).
+    crate::game::targeting::resolve_effect_player_ref(state, ability, &TargetFilter::Opponent)
+}
+
 /// CR 601.2c + CR 115.1: Collect the target slots contributed by `ability` (and
 /// its chained sub-abilities), stamping each slot's announcing player from the
 /// link's own `target_chooser`. The chooser is scoped per link: it is set before
@@ -6782,12 +6800,10 @@ fn collect_target_slots(
     ability: &ResolvedAbility,
     acc: &mut SlotAccumulator,
 ) -> Result<(), TargetSlotBuildError> {
-    let resolved_chooser = ability.target_chooser.as_ref().and_then(|filter| {
-        crate::game::targeting::resolve_effect_player_ref(state, ability, filter)
-            // A chooser equal to the controller is the CR-601.2c default; leave the
-            // slot's `chooser` as None so default routing and serde-omission apply.
-            .filter(|&player| player != ability.controller)
-    });
+    let resolved_chooser = target_announcer(state, ability)
+        // A chooser equal to the controller is the CR-601.2c default; leave the
+        // slot's `chooser` as None so default routing and serde-omission apply.
+        .filter(|&player| player != ability.controller);
     let previous_chooser = std::mem::replace(&mut acc.current_chooser, resolved_chooser);
     // CR 115.1: stamp this link's own effect on the slots it is about to push.
     // Restored below so a chained sub-ability does not leak its kind upward.
@@ -9405,6 +9421,63 @@ impl TargetSpecPools<'_> {
     }
 }
 
+/// CR 601.2c + CR 115.1: a slot spec outlives the link that declares it, so
+/// "they control" in a target "of an opponent's choice" (Magus of the Arena) is
+/// written into the spec as the announcing opponent: that player once elected,
+/// any opponent while the election is still owed. `None` for every other link.
+#[inline(never)]
+fn bind_announcer_relative_target(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<ResolvedAbility> {
+    if ability.target_chooser != Some(TargetFilter::Opponent)
+        || !target_filter_contains_scoped_player_ref(ability.effect.target_filter()?)
+    {
+        return None;
+    }
+    let announcer = if crate::game::filter::awaits_announcing_opponent(ability)
+        && crate::game::players::choosable_opponents(state, ability.controller).len() > 1
+    {
+        ControllerRef::Opponent
+    } else {
+        ControllerRef::SpecificPlayer {
+            id: crate::game::targeting::resolve_effect_player_ref(
+                state,
+                ability,
+                &TargetFilter::Opponent,
+            )?,
+        }
+    };
+    let mut bound = ability.clone();
+    bind_scoped_player_controller(bound.effect.target_filter_mut()?, &announcer);
+    Some(bound)
+}
+
+/// Replaces the scoped player in `filter`'s controller and ownership axes.
+fn bind_scoped_player_controller(filter: &mut TargetFilter, player: &ControllerRef) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            if typed.controller == Some(ControllerRef::ScopedPlayer) {
+                typed.controller = Some(player.clone());
+            }
+            for prop in &mut typed.properties {
+                if let FilterProp::Owned { controller } = prop {
+                    if *controller == ControllerRef::ScopedPlayer {
+                        *controller = player.clone();
+                    }
+                }
+            }
+        }
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for inner in filters {
+                bind_scoped_player_controller(inner, player);
+            }
+        }
+        TargetFilter::Not { filter } => bind_scoped_player_controller(filter, player),
+        _ => {}
+    }
+}
+
 fn collect_target_slot_specs(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -9418,6 +9491,10 @@ fn collect_target_slot_specs(
         for spec in &mut specs[start..] {
             spec.path.insert(0, ChainStep::SubAbility);
         }
+        return;
+    }
+    if let Some(bound) = bind_announcer_relative_target(state, ability) {
+        collect_target_slot_specs(state, &bound, specs, next_instance, pools);
         return;
     }
 

@@ -1148,6 +1148,63 @@ pub(super) fn strip_source_still_in_zone_gate(text: &str) -> Option<(AbilityCond
     Some((source_zone_ability_condition(&condition)?, body))
 }
 
+/// CR 400.7 + CR 608.2c: an opening "If [N] or more of the chosen <noun> are still
+/// on the battlefield, …" after an instruction that chose targets (Disorienting
+/// Choice) counts the chosen targets that have stayed there. The gate's quantity
+/// is also what "that many" in its body counts.
+#[inline(never)]
+pub(super) fn strip_chosen_targets_still_on_battlefield_gate(
+    text: &str,
+    clauses: &[crate::parser::oracle_ir::effect_chain::ClauseIr],
+) -> Option<(AbilityCondition, String)> {
+    if !clauses.iter().any(|clause| {
+        matches!(clause.parsed.effect, Effect::TargetOnly { .. })
+            && (clause.multi_target.is_some() || clause.parsed.multi_target.is_some())
+    }) {
+        return None;
+    }
+    let (condition_fragment, body) = split_leading_conditional(text)?;
+    let condition_lower = condition_fragment.to_lowercase();
+    let (_, minimum) = all_consuming(delimited(
+        tag("if "),
+        terminated(nom_primitives::parse_number, tag(" or more ")),
+        (
+            tag("of the chosen "),
+            alt((
+                tag::<_, _, OracleError<'_>>("permanents"),
+                tag("creatures"),
+                tag("artifacts"),
+                tag("enchantments"),
+                tag("lands"),
+                tag("planeswalkers"),
+            )),
+            tag(" are "),
+            opt(tag("still ")),
+            tag("on the battlefield"),
+        ),
+    ))
+    .parse(condition_lower.trim())
+    .ok()?;
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::TargetCount {
+                    filter: Some(TargetFilter::Typed(TypedFilter::permanent().properties(
+                        vec![FilterProp::InZone {
+                            zone: Zone::Battlefield,
+                        }],
+                    ))),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed {
+                value: minimum as i32,
+            },
+        },
+        body,
+    ))
+}
+
 /// CR 120.3 + CR 608.2c: an opening "If <this object> deals damage to you this
 /// way, …" names the ability's source, so the body's "it" is the source
 /// (Mishra's War Machine: "If it deals damage to you this way, tap it").
@@ -6711,7 +6768,10 @@ pub(super) fn counter_gate_qty(cond: &AbilityCondition) -> Option<&QuantityRef> 
         AbilityCondition::QuantityCheck {
             lhs:
                 QuantityExpr::Ref {
-                    qty: qty @ QuantityRef::CountersOn { .. },
+                    // CR 608.2c: `TargetCount` is "one or more of the chosen
+                    // permanents are still on the battlefield" (Disorienting
+                    // Choice: "up to that many land cards").
+                    qty: qty @ (QuantityRef::CountersOn { .. } | QuantityRef::TargetCount { .. }),
                 },
             ..
         } => Some(qty),

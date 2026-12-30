@@ -4145,7 +4145,21 @@ impl<'a> BlockFilterPhrase<'a> {
 /// [`BlockFilterPhrase`] classification, so the accept/decline rule is stated
 /// once instead of once per call site.
 pub(crate) fn parse_block_filter_phrase(text: &str) -> BlockFilterPhrase<'_> {
-    let (filter, tail) = parse_filter_phrase_union(text);
+    parse_block_filter_phrase_in(text, &mut ParseContext::default())
+}
+
+/// [`parse_block_filter_phrase`] inside a resolving instruction, where "creatures
+/// that player controls" names the player `ctx` has in scope (The Black Gate).
+pub(crate) fn parse_block_filter_phrase_in<'a>(
+    text: &'a str,
+    ctx: &mut ParseContext,
+) -> BlockFilterPhrase<'a> {
+    let (filter, tail) = fold_type_union(
+        text,
+        ctx,
+        TypeUnionLeg::TypePhrase,
+        LegClosure::ClosedPhrase,
+    );
     BlockFilterPhrase::from_parts(filter, tail)
 }
 
@@ -6581,6 +6595,29 @@ fn parse_type_phrase_folding_unbound<'a>(
         ctx.target_chooser = Some(TargetFilter::DefendingPlayer {
             reading: crate::types::ability::AttackRelationReading::Current,
         });
+    } else if let Some((rest, _)) = tag::<_, _, OracleError<'_>>("of that player's choice")
+        .parse(remaining_opp_choice)
+        .ok()
+        .filter(|_| ctx.in_trigger)
+    {
+        // CR 603.3d + CR 601.2c: in a trigger, "target nonland permanent of that
+        // player's choice" (Bladegriff Prototype) is announced by the player the
+        // triggering event names, not by the ability's controller.
+        pos += opp_choice_offset + (remaining_opp_choice.len() - rest.len());
+        ctx.target_chooser = Some(TargetFilter::TriggeringPlayer);
+        // "… of that player's choice THAT one of your opponents controls": the
+        // qualifier splits the noun from its controller, so the relative clause
+        // keeps its pronoun.
+        if let Ok((relative, _)) = tag::<_, _, OracleError<'_>>(" that ").parse(rest) {
+            if peek(tag::<_, _, OracleError<'_>>(
+                "one of your opponents controls",
+            ))
+            .parse(relative)
+            .is_ok()
+            {
+                pos += rest.len() - relative.len();
+            }
+        }
     }
 
     // CR 601.2c + CR 109.4: A target's announcing-player qualifier can precede
@@ -6588,13 +6625,20 @@ fn parse_type_phrase_folding_unbound<'a>(
     // don't control", Volcanic Offering). The primary controller-suffix pass
     // runs before choice qualifiers, so re-run it here to consume that trailing
     // restriction without letting it leak into a following effect clause.
+    //
+    // CR 601.2c + CR 608.2c: after "of an opponent's choice", "they control"
+    // names the opponent who announces this target (Magus of the Arena,
+    // Evangelize), bound here to the scoped player the engine reads as that
+    // announcer.
     if controller.is_none() {
-        pos += parse_ownership_or_controller_suffix(
-            &lower[pos..],
-            &mut properties,
-            &mut controller,
-            ctx,
-        );
+        let tail = &lower[pos..];
+        pos += if ctx.target_chooser == Some(TargetFilter::Opponent) {
+            ctx.with_player_scope(ControllerRef::ScopedPlayer, |ctx| {
+                parse_ownership_or_controller_suffix(tail, &mut properties, &mut controller, ctx)
+            })
+        } else {
+            parse_ownership_or_controller_suffix(tail, &mut properties, &mut controller, ctx)
+        };
     }
 
     // CR 201.2: "named [card name]" suffix — filter by exact card name.

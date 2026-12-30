@@ -54,7 +54,7 @@ use super::super::oracle_static::{
     parse_static_line_multi, parse_targeting_bypass_tail, peel_compound_all_quantified_conjuncts,
 };
 use super::super::oracle_target::{
-    bare_pronoun_names_ability_source, parse_block_filter_phrase, parse_target,
+    bare_pronoun_names_ability_source, parse_block_filter_phrase_in, parse_target,
     parse_target_with_ctx, parse_target_with_syntax, parse_type_phrase_folding,
     parse_type_phrase_folding_with_ctx, BlockFilterPhrase, TargetSyntax,
 };
@@ -277,19 +277,40 @@ pub(crate) fn active_player_may(lower: &str) -> bool {
         .is_ok()
 }
 
-pub(crate) fn parent_target_controller_may_sacrifice(lower: &str) -> bool {
-    preceded(
-        tag::<_, _, OracleError<'_>>("its controller may sacrifice "),
-        alt((
-            tag("it"),
-            tag("that permanent"),
-            tag("that creature"),
-            tag("that artifact"),
-            tag("that enchantment"),
-        )),
-    )
-    .parse(lower)
-    .is_ok()
+/// CR 608.2d + CR 109.4: true when `lower` begins with "its controller may
+/// sacrifice/exile <the chosen object>" — that object's controller announces the
+/// may (Star Athlete, Disorienting Choice, Livio, Oathsworn Sentinel).
+pub(crate) fn parent_target_controller_may_give_up_object(lower: &str) -> bool {
+    let subject_led = |input| {
+        value(
+            (),
+            (
+                tag::<_, _, OracleError<'_>>("its controller may "),
+                alt((tag("sacrifice "), tag("exile "))),
+                alt((
+                    tag("it"),
+                    tag("that permanent"),
+                    tag("that creature"),
+                    tag("that artifact"),
+                    tag("that enchantment"),
+                )),
+            ),
+        )
+        .parse(input)
+    };
+    // The clause opens with the subject, or with the "for each … chosen this
+    // way, " head that names what "its" refers to.
+    subject_led(lower).is_ok()
+        || preceded(
+            (
+                tag("for each "),
+                take_until(" this way, "),
+                tag(" this way, "),
+            ),
+            subject_led,
+        )
+        .parse(lower)
+        .is_ok()
 }
 
 pub(super) fn try_parse_subject_predicate_ast(
@@ -2214,8 +2235,8 @@ fn try_parse_source_and_other_restriction_clause(
         parse_source_and_target_subjects(TextPair::new(subject, &subject_lower), &mut tentative)?;
     let secondary_multi = secondary_application.multi_target.clone();
 
-    let primary_clause = build_restriction_clause(primary_application.clone(), predicate)?;
-    let mut secondary_clause = build_restriction_clause(secondary_application, predicate)?;
+    let primary_clause = build_restriction_clause(primary_application.clone(), predicate, ctx)?;
+    let mut secondary_clause = build_restriction_clause(secondary_application, predicate, ctx)?;
     secondary_clause.multi_target = secondary_multi;
     let (secondary_def, history) =
         super::ability_definition_from_clause(AbilityKind::Spell, secondary_clause);
@@ -2812,7 +2833,7 @@ fn try_parse_subject_restriction_clause(
             is_optional: false,
             player_anaphor: None,
         };
-        return build_restriction_clause(application, predicate);
+        return build_restriction_clause(application, predicate, ctx);
     }
 
     // CR 608.2c + CR 615.1a: "A creature dealt damage this way can't block this
@@ -3487,7 +3508,7 @@ fn try_parse_subject_restriction_clause(
         return None;
     }
     let application = parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;
-    let mut clause = build_restriction_clause(application, predicate)?;
+    let mut clause = build_restriction_clause(application, predicate, ctx)?;
     // CR 611.2a: "this turn" on the cast-relative subject also bounds the
     // resolved rule effect; it is not an indefinite grant over future turns.
     if clause.duration.is_none() {
@@ -7178,7 +7199,7 @@ fn build_restriction_remainder_sub_ability(
     if !matches!(application.target, None | Some(TargetFilter::Typed(_))) {
         return None;
     }
-    let clause = build_restriction_clause(application.clone(), remainder)?;
+    let clause = build_restriction_clause(application.clone(), remainder, &mut ctx.clone())?;
     let (mut def, _) =
         super::ability_definition_from_clause(crate::types::ability::AbilityKind::Spell, clause);
     if let Effect::GenericEffect { target, .. } = def.effect.as_mut() {
@@ -9487,6 +9508,7 @@ fn embedded_restriction_duration(lower: &str) -> Option<Duration> {
 fn build_restriction_clause(
     application: SubjectApplication,
     predicate: &str,
+    ctx: &mut ParseContext,
 ) -> Option<ParsedEffectClause> {
     let normalized = deconjugate_verb(predicate);
     let (predicate, duration) = super::strip_trailing_duration(&normalized);
@@ -9787,7 +9809,7 @@ fn build_restriction_clause(
 
     // CR 508.1d / CR 509.1a: Restriction predicates for attack/block/target.
     // Compound restrictions ("can't attack or block") produce multiple StaticDefinition entries.
-    let modes = parse_restriction_modes(&lower)?;
+    let modes = parse_restriction_modes_in(&lower, ctx)?;
 
     // CR 502.3: "doesn't untap during its controller's next untap step" —
     // override duration to UntilControllerNextUntapStep when the predicate
@@ -10243,6 +10265,12 @@ fn parse_cant_block_object_predicate(input: &str) -> OracleResult<'_, TargetFilt
 /// Parse restriction predicates into one or more `StaticMode` variants.
 /// Handles simple ("can't block") and compound ("can't attack or block") patterns.
 pub(crate) fn parse_restriction_modes(lower: &str) -> Option<Vec<StaticMode>> {
+    parse_restriction_modes_in(lower, &mut ParseContext::default())
+}
+
+/// [`parse_restriction_modes`] for a predicate whose filter may name a player the
+/// resolving instructions have in scope ("creatures that player controls").
+fn parse_restriction_modes_in(lower: &str, ctx: &mut ParseContext) -> Option<Vec<StaticMode>> {
     // Negation prefix × verb-phrase-list grammar (CLAUDE.md "Compose nom
     // combinators, don't enumerate permutations"): "can't"/"cannot" applies
     // once and distributes over a comma/or-separated list of
@@ -10326,7 +10354,7 @@ pub(crate) fn parse_restriction_modes(lower: &str) -> Option<Vec<StaticMode>> {
         // before and therefore never folds.
         let phrase = match parse_chosen_qualifier_subject(&filter_tp) {
             Some(chosen) => BlockFilterPhrase::from_whole_phrase_filter(chosen),
-            None => parse_block_filter_phrase(filter_text),
+            None => parse_block_filter_phrase_in(filter_text, ctx),
         };
         match phrase {
             BlockFilterPhrase::Filter { filter, .. } => {
@@ -10576,7 +10604,11 @@ fn try_parse_dealt_damage_this_way_subject_restriction(
         .parse(lower)
         .ok()?;
     let predicate = text[lower.len() - rest.len()..].trim();
-    build_restriction_clause(cant_be_regenerated_tracked_set_application(), predicate)
+    build_restriction_clause(
+        cant_be_regenerated_tracked_set_application(),
+        predicate,
+        &mut ParseContext::default(),
+    )
 }
 
 fn strip_dealt_damage_this_way_player_anaphor(lower: &str) -> Option<&str> {
@@ -10882,7 +10914,7 @@ fn build_goaded_restriction_clause(
     }
     let mut static_abilities = vec![goaded_designation_installer(affected)];
     for predicate in predicates {
-        let clause = build_restriction_clause(application.clone(), predicate)?;
+        let clause = build_restriction_clause(application.clone(), predicate, ctx)?;
         // A conjunct carrying its own duration is not this shape.
         if clause.duration.is_some() {
             return None;

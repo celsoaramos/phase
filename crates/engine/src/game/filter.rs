@@ -2314,6 +2314,18 @@ impl ReplacementDefinitionFilterExt for ReplacementDefinition {
     }
 }
 
+/// CR 601.2c + CR 115.1: `ability` declares a target "of an opponent's choice"
+/// and no opponent has been elected or targeted yet, so a description of that
+/// target relative to its announcer still covers every opponent.
+pub(crate) fn awaits_announcing_opponent(ability: &ResolvedAbility) -> bool {
+    ability.target_chooser == Some(TargetFilter::Opponent)
+        && ability.context.announcing_opponent.is_none()
+        && !ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Player(_)))
+}
+
 fn scoped_player_or_controller(
     state: &GameState,
     ability: Option<&ResolvedAbility>,
@@ -2324,6 +2336,20 @@ fn scoped_player_or_controller(
     // `ControllerRef::ScopedPlayer` to the current recipient while "you"
     // stays bound to the ability's controller.
     scoped_iteration_player
+        // CR 601.2c + CR 115.1: in a target "of an opponent's choice they
+        // control" the player described is the opponent announcing that target
+        // (Magus of the Arena, Evangelize).
+        .or_else(|| {
+            ability
+                .filter(|a| a.target_chooser == Some(TargetFilter::Opponent))
+                .and_then(|a| {
+                    crate::game::targeting::resolve_effect_player_ref(
+                        state,
+                        a,
+                        &TargetFilter::Opponent,
+                    )
+                })
+        })
         .or_else(|| ability.and_then(|a| a.scoped_player))
         .or_else(|| crate::game::quantity::triggering_event_player(state))
         .or(source_controller)
@@ -9144,6 +9170,16 @@ fn filter_inner_for_object(
                         // CR 800.4 + CR 102.1: A player who has left the game is
                         // no longer one of the people in the game.
                         if !super::players::is_alive(state, obj_ctrl) {
+                            return false;
+                        }
+                    }
+                    ControllerRef::ScopedPlayer
+                        if ability.is_some_and(awaits_announcing_opponent) =>
+                    {
+                        let controller = ability.map(|a| a.controller);
+                        if !controller.is_some_and(|controller| {
+                            crate::game::players::is_opponent(state, controller, obj_ctrl)
+                        }) {
                             return false;
                         }
                     }

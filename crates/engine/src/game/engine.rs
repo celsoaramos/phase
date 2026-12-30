@@ -21763,13 +21763,6 @@ pub(super) fn begin_pending_trigger_target_selection(
     }
 
     let ability = trigger.ability.clone();
-    // CR 601.2c + CR 603.3d + CR 109.5: a targeted "of their choice" trigger routes
-    // target selection to the scoped (upkeep) player, not the source's controller.
-    let player = ability
-        .target_chooser
-        .as_ref()
-        .and_then(|f| crate::game::targeting::resolve_effect_player_ref(state, &ability, f))
-        .unwrap_or(trigger.controller);
     let source_id = trigger.source_id;
     let target_constraints = trigger.target_constraints.clone();
     let description = trigger.description.clone();
@@ -21789,6 +21782,11 @@ pub(super) fn begin_pending_trigger_target_selection(
         subject_match_count,
         damage_total,
     );
+    // CR 601.2c + CR 603.3d + CR 109.5: a targeted "of their choice" trigger routes
+    // target selection to the scoped (upkeep) player, and "of that player's choice"
+    // to the player the firing event names, not the source's controller.
+    let player =
+        super::ability_utils::target_announcer(state, &ability).unwrap_or(trigger_controller);
     // CR 603.3d: only proven target absence earns a removal report. Slot
     // synthesis errors still go through the no-prompt cleanup; aborting
     // the action would leave this construction blocking priority. Errors

@@ -424,6 +424,41 @@ fn untap_rule_names_combat_roles(
     })
 }
 
+/// CR 608.2h + CR 611.2c: replaces each controller in `filter` that only the
+/// resolving ability can name — a player it targeted or had chosen — by that
+/// player, so a continuous effect can go on reading the filter afterwards. A
+/// reference that names no player is left as printed and matches nothing.
+fn pin_resolution_players(state: &GameState, ability: &ResolvedAbility, filter: &mut TargetFilter) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            if let Some(
+                controller @ (ControllerRef::ChosenPlayer { .. }
+                | ControllerRef::DeclaredPlayer { .. }
+                | ControllerRef::TargetPlayer
+                | ControllerRef::TargetOpponent),
+            ) = &mut typed.controller
+            {
+                if let Some(id) = filter::controller_ref_player(
+                    state,
+                    ability.source_id,
+                    Some(ability.controller),
+                    Some(ability),
+                    controller,
+                ) {
+                    *controller = ControllerRef::SpecificPlayer { id };
+                }
+            }
+        }
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for inner in filters {
+                pin_resolution_players(state, ability, inner);
+            }
+        }
+        TargetFilter::Not { filter } => pin_resolution_players(state, ability, filter),
+        _ => {}
+    }
+}
+
 /// CR 116.2c: single install point for this module. Threads the (optional)
 /// pay-to-end permission into the state-level construction authority so the
 /// field rides INSIDE the journaled `ResolvedContinuousEffectCommand` rather
@@ -697,6 +732,17 @@ fn bind_transient_effect(
     let mut modifications = modifications;
     let original_modification_count = modifications.len();
     let mut has_library_permission = false;
+    // CR 611.2c + CR 608.2h: "can't be blocked by creatures that player controls"
+    // (The Black Gate) keeps its blockers open, but the player it names is fixed
+    // as the effect begins.
+    for modification in &mut modifications {
+        if let ContinuousModification::AddStaticMode {
+            mode: StaticMode::CantBeBlockedBy { filter },
+        } = modification
+        {
+            pin_resolution_players(state, ability, filter);
+        }
+    }
     modifications.retain_mut(|modification| {
         let ContinuousModification::AddStaticMode {
             mode:
