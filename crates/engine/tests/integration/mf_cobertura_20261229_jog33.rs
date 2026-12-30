@@ -2067,6 +2067,52 @@ fn primaris_chaplain_battle_cries_and_turns_indestructible() {
 }
 
 // ---------------------------------------------------------------------------
+// Raffine's Guidance
+// ---------------------------------------------------------------------------
+
+const RAFFINES_GUIDANCE: &str = "Enchant creature\n\
+Enchanted creature gets +1/+1.\n\
+You may cast this card from your graveyard by paying {2}{W} rather than paying its mana cost.";
+
+/// CR 601.2b + CR 118.9: the Aura is cast from P0's graveyard for {2}{W} and
+/// gives +1/+1.
+#[test]
+fn raffines_guidance_is_cast_from_the_graveyard_for_its_alternative_cost() {
+    let mut sc = GameScenario::new_n_player(3, 621);
+    sc.at_phase(Phase::PreCombatMain);
+    let bear = sc.add_creature(P0, "Urso", 2, 2).id();
+    let aura = sc
+        .add_spell_to_graveyard(P0, "Raffine's Guidance", false)
+        .from_oracle_text(RAFFINES_GUIDANCE)
+        .with_mana_cost(ManaCost::generic(0))
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let mut runner = sc.build();
+    add_mana(
+        &mut runner,
+        P0,
+        &[(ManaType::Colorless, 2), (ManaType::White, 1)],
+    );
+    cast(&mut runner, aura, vec![TargetRef::Object(bear)]);
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::TargetSelection { .. } => Some(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(bear)],
+            }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&aura].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&bear].power, Some(3));
+    assert_eq!(state.players[0].mana_pool.total(), 0, "paid {{2}}{{W}}");
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
