@@ -5123,6 +5123,7 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
             | PlayerFilter::HighestSpeed
             | PlayerFilter::DesignationHolder { .. }
             | PlayerFilter::DieRollRankThisWay { .. }
+            | PlayerFilter::DealtDamageThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
@@ -5922,6 +5923,7 @@ fn player_filter_reads_life(pf: &PlayerFilter) -> bool {
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -6108,6 +6110,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -13232,6 +13235,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantLoseTheGame
         | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
+        | StaticMode::StateBasedActionDoesntApply { .. }
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }

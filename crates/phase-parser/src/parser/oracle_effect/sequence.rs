@@ -8112,6 +8112,82 @@ pub(super) fn dig_patch_represents_from_among(
     enters_under.is_none() && face_down_profile.is_none()
 }
 
+/// CR 608.2c + CR 701.20e: a gated "put the rest <zone>" after a keep-Dig.
+/// The Dig's own `rest_destination` routes the unkept pile unconditionally as
+/// the kept cards are delivered, so it cannot carry the gate. When the bound
+/// Dig moved its kept cards out of the library and names no rest destination
+/// yet (its remainder is routed by default or was silent so far), the unkept
+/// cards stay in the library (`StayInLibrary`) and
+/// the remainder move comes back as its own instruction over that pile.
+/// `None` for any other shape.
+#[inline(never)]
+fn gate_dig_rest_routing(
+    dig: &mut Effect,
+    destination: Zone,
+    rest_order: DigRestOrder,
+    reorder_all: bool,
+    complement_of_put: Option<Zone>,
+    rest_library_position: Option<&LibraryPosition>,
+) -> Option<Effect> {
+    let Effect::Dig {
+        destination: Some(kept),
+        rest_destination: None,
+        rest_remainder,
+        rest_split_top_count: None,
+        source: DigSource::Library,
+        second_keep: None,
+        ..
+    } = dig
+    else {
+        return None;
+    };
+    if *kept == Zone::Library || reorder_all || complement_of_put.is_some() {
+        return None;
+    }
+    let rest_move = dig_rest_pile_move(destination, rest_order, rest_library_position)?;
+    *rest_remainder = DigRestRemainder::StayInLibrary;
+    Some(rest_move)
+}
+
+/// CR 401.4 + CR 701.20e: move a keep-Dig's unkept pile, still in the library
+/// and published as the chain's tracked set, to `destination`. A library
+/// destination is its bottom, and only "in a random order" fixes the order
+/// there; an order the owner chooses has no representation here, so `None`.
+pub(super) fn dig_rest_pile_move(
+    destination: Zone,
+    rest_order: DigRestOrder,
+    rest_library_position: Option<&LibraryPosition>,
+) -> Option<Effect> {
+    let library_position = match (destination, rest_library_position) {
+        (Zone::Library, None | Some(LibraryPosition::Bottom))
+            if rest_order == DigRestOrder::Random =>
+        {
+            Some(LibraryPosition::Bottom)
+        }
+        (Zone::Library, _) => return None,
+        (_, None) if rest_order.is_preserve() => None,
+        _ => return None,
+    };
+    Some(Effect::ChangeZoneAll {
+        actor: crate::types::ability::LibraryInstructionActor::Controller,
+        origin: Some(Zone::Library),
+        destination,
+        target: TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        },
+        enters_under: None,
+        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position,
+        library_shuffle: Default::default(),
+        random_order: rest_order == DigRestOrder::Random,
+        host_restriction: None,
+    })
+}
+
 /// Apply a clause's continuation to the defs built so far. `gated_by` is the
 /// condition of the clause that owns the continuation text — the
 /// conditional-second-keep fence reads only its presence.
@@ -8772,6 +8848,36 @@ pub(super) fn apply_clause_continuation(
                             "all cards revealed this way that weren't put",
                         ),
                     ));
+                    return;
+                }
+            }
+            // CR 608.2c + CR 701.20e: "Then if <condition>, put the rest <zone>"
+            // gates where the unkept pile goes. The pile leaves the bound Dig as
+            // its own conditional instruction (an "Otherwise" alternative binds to
+            // it); a gate no Dig shape can carry is an honest gap, never dropped.
+            // A condition the look already carries ("If you do, reveal …, then
+            // put the rest …") is the sentence's, not a gate of the rest.
+            if let (Some(gate), Some(bound_index)) = (gated_by, bound) {
+                if defs[bound_index].condition.as_ref() != Some(gate) {
+                    let rest_move = gate_dig_rest_routing(
+                        &mut defs[bound_index].effect,
+                        destination,
+                        rest_order,
+                        reorder_all,
+                        complement_of_put,
+                        rest_library_position.as_deref(),
+                    );
+                    let mut def = AbilityDefinition::new(
+                        kind,
+                        rest_move.unwrap_or_else(|| {
+                            Effect::unimplemented(
+                                "gated_dig_rest",
+                                "put the rest under a condition",
+                            )
+                        }),
+                    );
+                    def.condition = Some(gate.clone());
+                    defs.push(def);
                     return;
                 }
             }

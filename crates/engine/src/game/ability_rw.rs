@@ -2594,6 +2594,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -2898,6 +2899,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::IsCommander
         // CR 205.3m: a unit variant with no nested TargetFilter/QuantityExpr/
         // ControllerRef interior — nothing to descend, so no legacy referent.
@@ -3127,7 +3129,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         FilterProp::ControllerChoseLabel { .. } => false,
         // CR 607.2a: this consults the resolving source's linked-exile set, so
         // normalized siblings with different sources are not one shared function.
-        FilterProp::SameNameAsExiledBySource => true,
+        FilterProp::SameNameAsExiledBySource | FilterProp::ExiledWithSource => true,
         // CR 608.2i: reads live per-turn history keyed by the object's controller,
         // not per-source member-bound storage. Mirrors ControllerChoseLabel.
         FilterProp::ControllerMatches { .. } => false,
@@ -4860,6 +4862,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -8721,6 +8724,9 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
             }
             p
         }
+        // CR 120.1 + CR 608.2c: the players this resolution's damage reached,
+        // read from the same damage journal as `OpponentDealtDamage`.
+        PlayerFilter::DealtDamageThisWay { relation: _ } => reads_player_of(StateKind::JournalLife),
         // D5 carrier.
         PlayerFilter::TriggeringPlayer => legacy_ref(),
         // CR 608.2h + CR 608.2k: a live read of the trigger event object's

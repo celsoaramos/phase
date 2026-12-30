@@ -2436,8 +2436,34 @@ pub(crate) fn parse_player_attribute_attr_clause(
         parse_hand_size_attr_clause,
         parse_cards_drawn_attr_clause,
         parse_battlefield_entries_attr_clause,
+        parse_player_action_this_turn_attr_clause,
     ))
     .parse(input)
+}
+
+/// CR 106.12: "who <past-tense action> this turn" → the candidate's
+/// count of that action this turn, at least one ("each player who tapped a
+/// land for mana this turn sacrifices a land", Desolation). The verb table is
+/// the shared player-action history vocabulary, so every action it names
+/// ("who scried this turn", "who searched their library this turn") reads the
+/// same way.
+fn parse_player_action_this_turn_attr_clause(input: &str) -> OracleResult<'_, (QuantityRef, i32)> {
+    let (input, action) = delimited(
+        tag("who "),
+        crate::parser::oracle_nom::condition::parse_player_action_past_tense,
+        tag(" this turn"),
+    )
+    .parse(input)?;
+    Ok((
+        input,
+        (
+            QuantityRef::PlayerActionsThisTurn {
+                player: PlayerScope::ScopedPlayer,
+                action,
+            },
+            1,
+        ),
+    ))
 }
 
 fn anaphoric_power_expr() -> QuantityExpr {
@@ -4427,6 +4453,31 @@ fn parse_spell_history_clause(
 /// spelling names the graveyard zone; whose graveyard is fixed by the cards'
 /// owners (CR 400.3), so the possessive carries no extra restriction.
 /// Shared by every "put into <graveyard> this way" consumer.
+/// CR 400.1 + CR 608.2c: "your hand" / "its owner's hand" … — a hand named as
+/// the destination of a "put into <zone> this way" count ("for each card put
+/// into your hand this way", Demonlord Belzenlok), the hand counterpart of
+/// [`parse_graveyard_destination_phrase`].
+fn parse_hand_destination_phrase(input: &str) -> OracleResult<'_, Zone> {
+    value(
+        Zone::Hand,
+        alt((
+            preceded(
+                alt((
+                    tag("your "),
+                    tag("their "),
+                    tag("its owner's "),
+                    tag("their owner's "),
+                    tag("that player's "),
+                    tag("a player's "),
+                )),
+                tag("hand"),
+            ),
+            tag("their owners' hands"),
+        )),
+    )
+    .parse(input)
+}
+
 pub(crate) fn parse_graveyard_destination_phrase(input: &str) -> OracleResult<'_, Zone> {
     value(
         Zone::Graveyard,
@@ -4467,7 +4518,13 @@ fn parse_this_way_destination_tail(input: &str) -> Option<Option<Zone>> {
     .ok()?;
     let (rest, destination) = alt((
         map(
-            preceded(tag("put into "), parse_graveyard_destination_phrase),
+            preceded(
+                tag("put into "),
+                alt((
+                    parse_graveyard_destination_phrase,
+                    parse_hand_destination_phrase,
+                )),
+            ),
             Some,
         ),
         value(None, take_until("this way")),
@@ -4495,6 +4552,24 @@ fn parse_this_way_destination_tail(input: &str) -> Option<Option<Zone>> {
 /// recent tracked set (the cards moved "this way").
 fn parse_filtered_tracked_set_this_way(clause: &str) -> Option<QuantityRef> {
     let (filter, rest) = parse_type_phrase_folding(clause);
+    // CR 120.1 + CR 608.2c: "<type> dealt damage this way" — the type phrase
+    // itself already bound the published set; count its members of that type.
+    if let TargetFilter::TrackedSetFiltered {
+        id: crate::types::identifiers::TrackedSetId(0),
+        filter: inner,
+        caused_by: None,
+    } = &filter
+    {
+        let typed_specific = matches!(&**inner, TargetFilter::Typed(typed)
+            if typed.type_filters.iter().any(|t| !matches!(t, TypeFilter::Card)));
+        return (typed_specific && rest.trim().is_empty()).then(|| {
+            QuantityRef::FilteredTrackedSetSize {
+                filter: inner.clone(),
+                caused_by: None,
+                destination: None,
+            }
+        });
+    }
     let TargetFilter::Typed(ref typed) = filter else {
         return None;
     };

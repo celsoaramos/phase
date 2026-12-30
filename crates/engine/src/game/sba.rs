@@ -2167,6 +2167,26 @@ fn check_world_rule(
     stamp_sba_departures(state, events, &performed_ids);
 }
 
+/// CR 101.1 + CR 704.5: is `permanent_id` exempt from `action` — does an active
+/// `StateBasedActionDoesntApply { action }` static name it among its affected
+/// permanents (Sanctum Lurker: "Planeswalkers you control aren't put into their
+/// owners' graveyards for having 0 loyalty")? The static-presence index gates
+/// the scan, so a game without such a static pays one lookup.
+fn state_based_action_exempt(
+    state: &GameState,
+    permanent_id: crate::types::identifiers::ObjectId,
+    action: crate::types::statics::StateBasedAction,
+) -> bool {
+    super::static_abilities::check_static_ability(
+        state,
+        StaticMode::StateBasedActionDoesntApply { action },
+        &super::static_abilities::StaticCheckContext {
+            target_id: Some(permanent_id),
+            ..Default::default()
+        },
+    )
+}
+
 /// CR 704.5i + CR 306.9: A planeswalker with loyalty 0 is put into its owner's graveyard.
 fn check_zero_loyalty(
     state: &mut GameState,
@@ -2181,7 +2201,11 @@ fn check_zero_loyalty(
             live_battlefield_object(state, id).is_some_and(|obj| {
                 obj.card_types.core_types.contains(&CoreType::Planeswalker)
                     && obj.loyalty.is_some_and(|l| l == 0)
-            })
+            }) && !state_based_action_exempt(
+                state,
+                *id,
+                crate::types::statics::StateBasedAction::ZeroLoyalty,
+            )
         })
         .collect();
 

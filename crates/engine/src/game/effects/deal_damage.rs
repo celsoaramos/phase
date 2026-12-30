@@ -7069,6 +7069,15 @@ fn collect_matching_players(
                             function,
                         )
                     }
+                    // CR 120.1 + CR 608.2c: dealt damage during this resolution.
+                    PlayerFilter::DealtDamageThisWay { relation } => {
+                        crate::game::players::was_dealt_damage_this_way(
+                            state,
+                            p.id,
+                            source_controller,
+                            relation,
+                        )
+                    }
                     // CR 725.1 + CR 726.1: the current holder of the designation.
                     PlayerFilter::DesignationHolder { designation } => {
                         state.designation_holder(designation) == Some(p.id)
@@ -7564,6 +7573,15 @@ fn collect_each_player_damage<'a>(
                             ability.controller,
                             *relation,
                             *function,
+                        )
+                    }
+                    // CR 120.1 + CR 608.2c: dealt damage during this resolution.
+                    PlayerFilter::DealtDamageThisWay { relation } => {
+                        crate::game::players::was_dealt_damage_this_way(
+                            state,
+                            p.id,
+                            ability.controller,
+                            *relation,
                         )
                     }
                     // CR 725.1 + CR 726.1: the current holder of the designation.

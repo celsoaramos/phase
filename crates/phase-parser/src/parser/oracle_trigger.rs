@@ -19419,12 +19419,27 @@ fn trigger_object_pronoun_ref_for_intervening_if(
     /// is attached to, the nearest antecedent of the body's "it". The pin keeps
     /// only the attachment relation, so a state the gate also checked (tapped)
     /// does not stop the body from finding the object.
+    ///
+    /// The same holds when the gate reads the attached object's damage history
+    /// ("if equipped creature didn't deal combat damage to a creature this
+    /// turn, sacrifice it", Thirsting Axe): the source of the damage records it
+    /// counts is the antecedent.
     fn attached_host_pin(condition: &TriggerCondition) -> Option<TargetFilter> {
-        let TriggerCondition::ControlsType {
-            filter: TargetFilter::Typed(typed),
-        } = condition
-        else {
-            return None;
+        let typed = match condition {
+            TriggerCondition::ControlsType {
+                filter: TargetFilter::Typed(typed),
+            } => typed,
+            TriggerCondition::QuantityComparison {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::DamageDealtThisTurn { source, .. },
+                    },
+                ..
+            } => match source.as_ref() {
+                TargetFilter::Typed(typed) => typed,
+                _ => return None,
+            },
+            _ => return None,
         };
         let attachment = typed
             .properties

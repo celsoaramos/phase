@@ -206,6 +206,40 @@ fn authority_matrix() -> Value {
             }],
             "composition_policy": "top-frame semantic transition only; set when the ChangeZone prompt is raised and cleared by that prompt's accepted answer, never carried to another prompt."
         }));
+    // The compressed P0 snapshot also predates the "dealt damage this way"
+    // watermark: the top-level resolution reset stamps where this resolution's
+    // damage begins in the turn's damage history, and only that resolution reads it.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "damage_this_way_from",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::ledger::apply_resolved_ledger_edit (P2, new)",
+            "command_family": "Ledgers and once-per-* facts",
+            "command_scopes": [{
+                "family": "Ledgers and once-per-* facts",
+                "scope": "a top-level resolution start records where its damage begins."
+            }],
+            "composition_policy": "assigned at a resolution start; never carried over."
+        }));
+    // The compressed P0 snapshot also predates the repeated-process passes: a
+    // process with instructions after its directive records each pass's
+    // population and hands their union to those instructions when it ends.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "repeated_process",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::ledger::apply_resolved_ledger_edit (P2, new)",
+            "command_family": "Ledgers and once-per-* facts",
+            "command_scopes": [{
+                "family": "Ledgers and once-per-* facts",
+                "scope": "a repeated process records each pass's population until it ends."
+            }],
+            "composition_policy": "set when the process starts, taken when it ends."
+        }));
     matrix
 }
 

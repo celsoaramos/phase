@@ -1273,6 +1273,17 @@ pub enum CombatDeclaration {
     Blockers,
 }
 
+/// CR 704.5: a state-based action a static ability can exempt the affected
+/// permanents from ("Planeswalkers you control aren't put into their owners'
+/// graveyards for having 0 loyalty", Sanctum Lurker). Card text that
+/// contradicts a rule takes precedence over it (CR 101.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StateBasedAction {
+    /// CR 704.5i: a planeswalker with 0 loyalty is put into its owner's
+    /// graveyard.
+    ZeroLoyalty,
+}
+
 /// CR 701.20a: whether a reveal a static ability describes always happens
 /// ("Reveal the first card you draw each turn") or is the controller's choice
 /// each time ("You may reveal the first card you draw each turn as you draw
@@ -2743,6 +2754,14 @@ pub enum StaticMode {
     /// Try-My-Deck Elemental, ...). Enforced per-permanent in `sba.rs` via
     /// `check_static_ability` with the candidate as the target object.
     LegendRuleDoesntApply,
+    /// CR 101.1 + CR 704.5: the state-based action `action` doesn't apply to the
+    /// affected permanents (Sanctum Lurker: "Planeswalkers you control aren't put
+    /// into their owners' graveyards for having 0 loyalty", CR 704.5i). Scope
+    /// rides on `StaticDefinition::affected`; enforced per permanent in `sba.rs`
+    /// with the candidate as the target object.
+    StateBasedActionDoesntApply {
+        action: StateBasedAction,
+    },
     /// Speed may increase beyond 4, and 4+ still counts as max speed for that player.
     SpeedCanIncreaseBeyondFour,
     /// CR 118.8 + CR 118.8b: Defiler cycle — "As an additional cost to cast [color]
@@ -3205,6 +3224,7 @@ pub enum StaticModeKind {
     CantLoseTheGame,
     ChoosesCombatDeclaration,
     LegendRuleDoesntApply,
+    StateBasedActionDoesntApply,
     SpeedCanIncreaseBeyondFour,
     DefilerCostReduction,
     SkipStep,
@@ -3424,6 +3444,9 @@ impl StaticMode {
             StaticMode::CantLoseTheGame => StaticModeKind::CantLoseTheGame,
             StaticMode::ChoosesCombatDeclaration { .. } => StaticModeKind::ChoosesCombatDeclaration,
             StaticMode::LegendRuleDoesntApply => StaticModeKind::LegendRuleDoesntApply,
+            StaticMode::StateBasedActionDoesntApply { .. } => {
+                StaticModeKind::StateBasedActionDoesntApply
+            }
             StaticMode::SpeedCanIncreaseBeyondFour => StaticModeKind::SpeedCanIncreaseBeyondFour,
             StaticMode::DefilerCostReduction { .. } => StaticModeKind::DefilerCostReduction,
             StaticMode::SkipStep { .. } => StaticModeKind::SkipStep,
@@ -3601,6 +3624,7 @@ impl StaticMode {
             | StaticMode::CantLoseTheGame
             | StaticMode::ChoosesCombatDeclaration { .. }
             | StaticMode::LegendRuleDoesntApply
+            | StaticMode::StateBasedActionDoesntApply { .. }
             | StaticMode::SpeedCanIncreaseBeyondFour
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::SkipStep { .. }
@@ -3909,6 +3933,7 @@ impl Hash for StaticMode {
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SuppressTriggers { .. } => {}
             StaticMode::ChoosesCombatDeclaration { declaration } => declaration.hash(state),
+            StaticMode::StateBasedActionDoesntApply { action } => action.hash(state),
             // All other variants are unit variants — discriminant suffices.
             _ => {}
         }
@@ -4039,6 +4064,7 @@ impl StaticMode {
             | StaticMode::CantLoseTheGame
             | StaticMode::ChoosesCombatDeclaration { .. }
             | StaticMode::LegendRuleDoesntApply
+            | StaticMode::StateBasedActionDoesntApply { .. }
             | StaticMode::SpeedCanIncreaseBeyondFour
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::SkipStep { .. }
@@ -4602,6 +4628,9 @@ impl fmt::Display for StaticMode {
                 write!(f, "ChoosesCombatDeclaration({declaration:?})")
             }
             StaticMode::LegendRuleDoesntApply => write!(f, "LegendRuleDoesntApply"),
+            StaticMode::StateBasedActionDoesntApply { action } => {
+                write!(f, "StateBasedActionDoesntApply({action:?})")
+            }
             StaticMode::SpeedCanIncreaseBeyondFour => write!(f, "SpeedCanIncreaseBeyondFour"),
             StaticMode::DefilerCostReduction { color, .. } => {
                 write!(f, "DefilerCostReduction({color:?})")
@@ -5234,6 +5263,9 @@ impl FromStr for StaticMode {
                 declaration: CombatDeclaration::Blockers,
             },
             "LegendRuleDoesntApply" => StaticMode::LegendRuleDoesntApply,
+            "StateBasedActionDoesntApply(ZeroLoyalty)" => StaticMode::StateBasedActionDoesntApply {
+                action: StateBasedAction::ZeroLoyalty,
+            },
             "CanAttackWithDefender" => StaticMode::CanAttackWithDefender,
             // CR 509.1b + CR 609.4 + CR 702.14c: bare form = all-landwalk canceller.
             "IgnoreLandwalkForBlocking" => {
