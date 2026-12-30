@@ -376,10 +376,30 @@ pub(crate) fn parse_except_body<'a>(
     if let Some((rest, keywords)) = parse_it_has_keywords(input) {
         return Some((rest, keywords));
     }
+    if let Some((rest, modifications)) = parse_has_quoted_ability(input) {
+        return Some((rest, modifications));
+    }
     if let Some((rest, keywords)) = parse_has_keywords(input) {
         return Some((rest, keywords));
     }
     None
+}
+
+/// CR 707.9a: "except it's 1/4 and has \"This creature can't be blocked.\""
+/// (Cephalid Facetaker) — a quoted ability granted without the "it has "
+/// subject, once a prior body has consumed it. The plural "have" is the same
+/// continuation after a plural subject.
+fn parse_has_quoted_ability(input: &str) -> Option<(&str, Vec<ContinuousModification>)> {
+    let (rest, _) = alt((tag::<_, _, OracleError<'_>>("has "), tag("have ")))
+        .parse(input)
+        .ok()?;
+    let (quoted_text, remainder) = split_single_quoted_ability(rest)?;
+    let modifications = parse_quoted_ability_modifications(quoted_text);
+    if modifications.is_empty() {
+        None
+    } else {
+        Some((remainder, modifications))
+    }
 }
 
 /// CR 707.9a: "except … and has defender" — keyword grant without the "it has "
@@ -2425,6 +2445,38 @@ mod tests {
                 name: "Irma, Part-Time Mutant".to_string(),
             }]
         );
+    }
+
+    /// CR 707.9a: "except it's 1/4 and has \"This creature can't be blocked.\""
+    /// (Cephalid Facetaker) — the subject-less quoted grant after a P/T body
+    /// keeps its ability. Control: a subject-less keyword list still reads as
+    /// keywords.
+    #[test]
+    fn subjectless_has_quoted_ability_is_granted() {
+        let (rest, mods) = parse_except_clause(
+            ", except it's 1/4 and has \"this creature can't be blocked.\"",
+            "Cephalid Facetaker",
+            &ParseContext::default(),
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert!(mods.contains(&ContinuousModification::SetPower { value: 1 }));
+        assert!(mods.contains(&ContinuousModification::SetToughness { value: 4 }));
+        assert!(
+            mods.iter()
+                .any(|m| matches!(m, ContinuousModification::GrantStaticAbility { .. })),
+            "the quoted ability is granted: {mods:?}"
+        );
+
+        let (_, keywords) = parse_except_clause(
+            ", except it's 1/4 and has flying",
+            "Test Card",
+            &ParseContext::default(),
+        )
+        .unwrap();
+        assert!(keywords.contains(&ContinuousModification::AddKeyword {
+            keyword: Keyword::Flying,
+        }));
     }
 
     /// CR 707.9b + CR 702.122a: "except it's a Vehicle artifact with crew 3 and

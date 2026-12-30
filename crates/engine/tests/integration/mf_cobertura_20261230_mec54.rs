@@ -318,3 +318,82 @@ fn imposter_mech_copies_an_opponents_creature_as_a_crew_3_vehicle() {
         once_per_turn: None,
     }));
 }
+
+// ---------------------------------------------------------------------------
+// Cephalid Facetaker
+// ---------------------------------------------------------------------------
+
+const CEPHALID_FACETAKER: &str = "This creature can't be blocked.\nAt the beginning of combat on your turn, you may have this creature become a copy of another target creature until end of turn, except it's 1/4 and has \"This creature can't be blocked.\"";
+
+/// Three players, P0's main phase. P0 has Cephalid Facetaker and Bruiser (a
+/// vanilla 5/5); P1 has Wall. Facetaker's combat trigger copies Bruiser, then
+/// both attack P1 and the game waits for P1's blocks. Returns the runner,
+/// Facetaker, Bruiser and Wall.
+fn facetaker_attack() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let bruiser = scenario.add_creature(P0, "Bruiser", 5, 5).id();
+    let facetaker = scenario
+        .add_creature_from_oracle(P0, "Cephalid Facetaker", 1, 4, CEPHALID_FACETAKER)
+        .id();
+    let wall = scenario.add_creature(P1, "Wall", 0, 6).id();
+    let mut runner = scenario.build();
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    for _ in 0..64 {
+        match &runner.state().waiting_for {
+            WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(bruiser)),
+                    })
+                    .expect("target Bruiser");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept the copy");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    let state = runner.state();
+    assert_eq!(state.objects[&facetaker].name, "Bruiser");
+    assert_eq!(state.objects[&facetaker].power, Some(1));
+    assert_eq!(state.objects[&facetaker].toughness, Some(4));
+    runner
+        .declare_attackers(&[
+            (facetaker, AttackTarget::Player(P1)),
+            (bruiser, AttackTarget::Player(P1)),
+        ])
+        .expect("both attack P1");
+    for _ in 0..16 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    (runner, facetaker, bruiser, wall)
+}
+
+/// CR 707.9a + CR 509.1b: the copy keeps "This creature can't be blocked."
+/// from the exception, so Wall can't block it.
+#[test]
+fn cephalid_facetaker_copy_cant_be_blocked() {
+    let (mut runner, facetaker, _, wall) = facetaker_attack();
+    assert!(runner.declare_blockers(&[(wall, facetaker)]).is_err());
+}
+
+/// Control: the creature it copied has no such ability and is blockable.
+#[test]
+fn cephalid_facetaker_leaves_the_copied_creature_blockable() {
+    let (mut runner, _, bruiser, wall) = facetaker_attack();
+    runner
+        .declare_blockers(&[(wall, bruiser)])
+        .expect("Bruiser can be blocked");
+}
