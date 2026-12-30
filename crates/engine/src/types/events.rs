@@ -899,7 +899,7 @@ impl EventObjectSnapshot {
 
             // ---- exact-identity comparisons against the trigger source ----
             // CR 400.7: a returned object at the same storage id is *another* object.
-            FilterProp::Another => Supported,
+            FilterProp::Another | FilterProp::PutOntoBattlefieldWithSource => Supported,
 
             // ---- embedded attachments ----
             FilterProp::EnchantedBy

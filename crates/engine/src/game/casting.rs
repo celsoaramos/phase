@@ -1413,6 +1413,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
@@ -17721,6 +17722,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::Unpaired
                 | FilterProp::OtherThanEarlierTargets
                 | FilterProp::OtherThanTriggerObject
+                | FilterProp::PutOntoBattlefieldWithSource
                 | FilterProp::TriggerBatchMember
                 | FilterProp::HasColor { .. }
                 | FilterProp::PowerGTSource
@@ -41235,6 +41237,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource

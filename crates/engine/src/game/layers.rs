@@ -6041,6 +6041,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::InTrackedSet { .. }
         | FilterProp::HasColor { .. }

@@ -384,6 +384,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::InTrackedSet { .. }
         | FilterProp::HasColor { .. }
@@ -1125,6 +1126,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::Another
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Suspected
@@ -1397,6 +1399,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::InTrackedSet { .. }
         | FilterProp::HasColor { .. }
@@ -3557,6 +3560,7 @@ fn filter_prop_contains_input(
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::PutOntoBattlefieldWithSource
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PowerGTSource
@@ -4433,6 +4437,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
@@ -5060,6 +5065,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
@@ -7928,6 +7934,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::Unpaired
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -11358,6 +11365,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::PutOntoBattlefieldWithSource
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PowerGTSource
@@ -12057,6 +12065,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::PtComparison { .. }
         | FilterProp::PtParity { .. }
@@ -12371,6 +12380,22 @@ fn is_source_departure_successor(
                 ability.is_own_departure_successor_in(state, object.zone, None)
             })
     })
+}
+
+/// CR 607.2c + CR 400.7: the exact source incarnation "[this object]" names in
+/// "created with" / "put onto the battlefield with [this object]" — the
+/// incarnation a trigger captured when there is one, else the live source.
+fn provenance_source(
+    state: &GameState,
+    source: &SourceContext<'_>,
+) -> Option<ObjectIncarnationRef> {
+    match source.trigger_source {
+        Some(context) => Some(context.identity.reference),
+        None => state
+            .objects
+            .get(&source.id)
+            .map(ObjectIncarnationRef::from_object),
+    }
 }
 
 fn object_matches_trigger_source(
@@ -14604,6 +14629,11 @@ fn matches_filter_prop(
         FilterProp::OtherThanTriggerObject => source
             .triggering_object
             .is_none_or(|trigger_object| !trigger_object.is_object(obj)),
+        // CR 607.2c + CR 701.7a: put onto the battlefield (a token: created) by an
+        // effect of this exact source incarnation.
+        FilterProp::PutOntoBattlefieldWithSource => obj
+            .entered_via_ability_source
+            .is_some_and(|stamp| provenance_source(state, source) == Some(stamp)),
         // CR 603.2c + CR 400.7: "one of them" in a batched trigger's body — the
         // object must be one the resolving trigger's event batch carried, and
         // still that same object.
@@ -15516,6 +15546,12 @@ fn zone_change_record_matches_property(
         FilterProp::OtherThanTriggerObject => source
             .triggering_object
             .is_none_or(|trigger_object| !trigger_object.describes_record(record)),
+        // CR 607.2c + CR 400.7: the record's pre-move snapshot keeps the entry
+        // stamp of the object it describes.
+        FilterProp::PutOntoBattlefieldWithSource => record
+            .trigger_source_context()
+            .and_then(|context| context.entered_via_ability_source)
+            .is_some_and(|stamp| provenance_source(state, source) == Some(stamp)),
         // CR 603.2c: batch membership is a relation of a RESOLVING trigger to the
         // live objects its event carried; a zone-change record is history, which
         // no resolving batch can contain.
@@ -32935,6 +32971,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::PutOntoBattlefieldWithSource
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PtComparison { .. }

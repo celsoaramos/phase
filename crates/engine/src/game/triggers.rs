@@ -18999,6 +18999,7 @@ fn latched_property_kind(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
@@ -21854,6 +21855,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::EnteredUnderControlOf { .. }
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -25352,7 +25354,7 @@ fn evaluate_trigger_condition_with_source(
                         })
                         .flatten()
                 });
-            matches!((via, source_id), (Some(via), Some(source)) if via == source)
+            matches!((via, source_id), (Some(via), Some(source)) if via.object_id == source)
         }
         // CR 603.4 + CR 607.1c: this occurrence's own per-player record. The boundary
         // has already rejected `None`.

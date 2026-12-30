@@ -6372,6 +6372,62 @@ fn parse_type_phrase_folding_unbound<'a>(
         pos += put_offset + (remaining_put.len() - rest.len());
     }
 
+    // CR 607.2c + CR 701.7a: "<type> created with ~" / "<type> put onto the
+    // battlefield with ~" (Faerie Artisans: "exile all other tokens created with
+    // this creature") names the objects an effect of this very source put onto
+    // the battlefield. The source is "~", "it", or "this <type>"; a
+    // demonstrative's type word is consumed as one non-space run.
+    //
+    // A bare "<type> put onto the battlefield with ~" followed by a verb is a
+    // trigger subject ("When the creature put onto the battlefield with ~
+    // dies"), whose qualifier the trigger parser lifts as placement
+    // provenance (CR 603.6a); that form is left to it here.
+    let remaining_with = lower[pos..].trim_start();
+    let with_offset = lower[pos..].len() - remaining_with.len();
+    if let Ok((rest, _)) = (
+        opt(alt((
+            tag::<_, _, OracleError<'_>>("that were "),
+            tag("that was "),
+        ))),
+        alt((
+            value(true, tag("created with ")),
+            value(false, tag("put onto the battlefield with ")),
+        )),
+        alt((
+            recognize((
+                tag("this "),
+                nom::bytes::complete::take_till1(|c: char| c.is_whitespace() || c == ','),
+            )),
+            tag("~"),
+            tag("it"),
+        )),
+    )
+        .parse(remaining_with)
+        .and_then(|(rest, parsed)| {
+            let (relative, created, _) = parsed;
+            let bare_put = relative.is_none() && !created;
+            let (rest, _) = if bare_put {
+                peek(alt((eof, recognize(one_of(",.;")), tag("'")))).parse(rest)?
+            } else {
+                peek(alt((eof, recognize(one_of(" ,.;")), tag("'")))).parse(rest)?
+            };
+            Ok((rest, parsed))
+        })
+    {
+        // CR 607.2c + CR 608.2c: nothing is put onto the battlefield with itself,
+        // so "other" sets these objects against the ones the preceding
+        // instruction just produced (the token the same trigger created).
+        if let Some(other) = properties.iter_mut().find(|p| **p == FilterProp::Another) {
+            *other = FilterProp::Not {
+                prop: Box::new(FilterProp::InTrackedSet {
+                    id: TrackedSetId(0),
+                }),
+            };
+        }
+        properties.push(FilterProp::PutOntoBattlefieldWithSource);
+        pos += with_offset + (remaining_with.len() - rest.len());
+    }
+
     // CR 201.2a + CR 201.4: "<type-phrase> with the chosen name" / "<type-phrase>
     // with a name chosen for ~" — restrict the object class to objects whose name
     // equals the source's ChosenAttribute::CardName (bound by a preceding
@@ -8007,6 +8063,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::ColorCount { .. }
@@ -29248,6 +29305,53 @@ mod tests {
             rest.trim().is_empty(),
             "expected empty remainder, got: {rest:?}"
         );
+    }
+
+    /// CR 607.2c + CR 701.7a: "created with" / "put onto the battlefield with"
+    /// the source names what an effect of that source put onto the battlefield,
+    /// whatever the source phrase ("this creature", "~", "it"); "other" then sets
+    /// them against the objects the preceding instruction just produced.
+    #[test]
+    fn put_onto_the_battlefield_with_the_source() {
+        let (filter, rest) = parse_target("all other tokens created with this creature");
+        let TargetFilter::Typed(tf) = filter else {
+            panic!("expected Typed filter, got {filter:?}");
+        };
+        assert!(tf.properties.contains(&FilterProp::Token), "{tf:?}");
+        assert!(tf
+            .properties
+            .contains(&FilterProp::PutOntoBattlefieldWithSource));
+        assert!(!tf.properties.contains(&FilterProp::Another), "{tf:?}");
+        assert!(tf.properties.contains(&FilterProp::Not {
+            prop: Box::new(FilterProp::InTrackedSet {
+                id: TrackedSetId(0)
+            })
+        }));
+        assert!(rest.trim().is_empty(), "{rest:?}");
+
+        for text in [
+            "each creature put onto the battlefield with ~",
+            "all creatures that were put onto the battlefield with it",
+        ] {
+            let (filter, rest) = parse_target(text);
+            let TargetFilter::Typed(tf) = filter else {
+                panic!("{text}: expected Typed filter, got {filter:?}");
+            };
+            assert!(tf.type_filters.contains(&TypeFilter::Creature), "{text}");
+            assert!(
+                tf.properties
+                    .contains(&FilterProp::PutOntoBattlefieldWithSource),
+                "{text}: {tf:?}"
+            );
+            assert!(rest.trim().is_empty(), "{text}: {rest:?}");
+        }
+        // Control: "its" is not the pronoun source.
+        let (filter, _) = parse_target("each creature put onto the battlefield with its ability");
+        if let TargetFilter::Typed(tf) = filter {
+            assert!(!tf
+                .properties
+                .contains(&FilterProp::PutOntoBattlefieldWithSource));
+        }
     }
 
     #[test]

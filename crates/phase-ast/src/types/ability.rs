@@ -9536,6 +9536,13 @@ pub enum FilterProp {
     EnteredUnderControlOf {
         controller: ControllerRef,
     },
+    /// CR 607.2c + CR 701.7a: the object was put onto the battlefield — or, as a
+    /// token, created — by an effect whose source is the filter's source
+    /// ("exile all other tokens created with this creature", Faerie Artisans).
+    /// Read from the object's entry-provenance stamp, which names the source's
+    /// exact incarnation: a source that left and returned is a new object and
+    /// names none of the earlier ones (CR 400.7).
+    PutOntoBattlefieldWithSource,
     /// CR 302.6 + CR 508.1a: the object has been under its controller's control
     /// continuously since that player's most recent turn began (haste-INDEPENDENT
     /// — cares only about the continuity limb, unlike attack-eligibility's
@@ -9915,6 +9922,7 @@ impl FilterProp {
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::PutOntoBattlefieldWithSource
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PowerGTSource
@@ -11252,6 +11260,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -11549,6 +11558,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
@@ -11891,6 +11901,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::PutOntoBattlefieldWithSource
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PowerGTSource
@@ -12645,6 +12656,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -15520,6 +15532,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -34868,6 +34881,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -35175,6 +35189,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::Unpaired
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::PtComparison { .. }
         | FilterProp::PtParity { .. }

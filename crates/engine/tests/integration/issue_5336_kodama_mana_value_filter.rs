@@ -158,7 +158,10 @@ fn kodama_triggers_when_entering_permanent_has_foreign_ability_provenance() {
         .objects
         .get_mut(&forest)
         .unwrap()
-        .entered_via_ability_source = Some(foreign_placer);
+        .entered_via_ability_source = Some(engine::types::identifiers::ObjectIncarnationRef::of(
+        foreign_placer,
+        0,
+    ));
     process_triggers(runner.state_mut(), &events);
 
     assert!(
@@ -203,7 +206,10 @@ fn kodama_triggers_on_forest_etb_with_resolving_stack_entry_stashed() {
         .objects
         .get_mut(&forest)
         .unwrap()
-        .entered_via_ability_source = Some(ObjectId(9998));
+        .entered_via_ability_source = Some(engine::types::identifiers::ObjectIncarnationRef::of(
+        ObjectId(9998),
+        0,
+    ));
 
     process_triggers(runner.state_mut(), &events);
 

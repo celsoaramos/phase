@@ -213,7 +213,9 @@ fn only_scheme_reanimated_creature_dying_abandons_horde() {
     );
     // CR 603.6a reach-guard: the abandon trigger reads this stamp.
     assert_eq!(
-        runner.state().objects[&bears].entered_via_ability_source,
+        runner.state().objects[&bears]
+            .entered_via_ability_source
+            .map(|source| source.object_id),
         Some(scheme),
         "reanimation must stamp the entrant with the scheme id"
     );

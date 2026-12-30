@@ -1336,7 +1336,7 @@ pub struct TriggerSourceContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub played_from_zone: Option<Zone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entered_via_ability_source: Option<ObjectId>,
+    pub entered_via_ability_source: Option<ObjectIncarnationRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast_controller: Option<PlayerId>,
     #[serde(default)]
@@ -1965,7 +1965,7 @@ impl<'context, 'state> TriggerSourceRead<'context, 'state> {
         }
     }
 
-    pub fn entered_via_ability_source(self) -> Option<ObjectId> {
+    pub fn entered_via_ability_source(self) -> Option<ObjectIncarnationRef> {
         match self {
             Self::ExactLive(object) => object.entered_via_ability_source,
             Self::Latched(context) => context.entered_via_ability_source,
@@ -50385,7 +50385,7 @@ impl GameState {
                 combat_status,
                 cast_from_zone: _,
                 played_from_zone: _,
-                entered_via_ability_source: _,
+                entered_via_ability_source,
                 cast_controller: _,
                 phase_status: _,
                 cast_variant_paid: _,
@@ -50439,6 +50439,11 @@ impl GameState {
             }
             if let Some(granting) = granting_object {
                 incarnations(granting.object_id, &mut granting.incarnation);
+            }
+            // CR 607.2c + CR 400.7: the placing source's incarnation is the same
+            // class of pin as the granting object's.
+            if let Some(source) = entered_via_ability_source {
+                incarnations(source.object_id, &mut source.incarnation);
             }
         }
         /// A `TriggerEntry` carries no `TriggerDefinitionRef`: its source *is* the

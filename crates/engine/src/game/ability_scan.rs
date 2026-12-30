@@ -6975,6 +6975,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         // read like `SameNameAsParentTarget`, no player resource.
         | FilterProp::AttachedTo { to: AttachmentReferent::DeclaredTarget { .. } }
         | FilterProp::Another
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::HasColor { .. }

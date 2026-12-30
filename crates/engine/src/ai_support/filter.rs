@@ -1179,6 +1179,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::Another
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }

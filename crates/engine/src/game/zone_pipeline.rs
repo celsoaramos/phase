@@ -268,7 +268,11 @@ pub(crate) fn deliver_outside_game_card_entry(
         card.reset_for_battlefield_entry(state.turn_number, state.next_timestamp());
         card.controller = controller;
         card.tapped = enter_tapped.resolve(false);
-        card.entered_via_ability_source = Some(source_id);
+        // CR 603.6a + CR 400.7: the source's current incarnation.
+        card.entered_via_ability_source = Some(state.objects.get(&source_id).map_or(
+            ObjectIncarnationRef::of(source_id, crate::types::identifiers::LEGACY_INCARNATION),
+            ObjectIncarnationRef::from_object,
+        ));
     }
     let owner = card.owner;
     zones::place_new_object(state, card);

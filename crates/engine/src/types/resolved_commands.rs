@@ -734,8 +734,8 @@ pub enum ResolvedControllerOverrideReplayInvariantError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedEntryProvenanceCommand {
     pub object: ObjectIncarnationRef,
-    pub expected_old_source: Option<ObjectId>,
-    pub resulting_source: ObjectId,
+    pub expected_old_source: Option<ObjectIncarnationRef>,
+    pub resulting_source: ObjectIncarnationRef,
     pub cause: RulesExecutionNodeRef,
 }
 
@@ -751,8 +751,8 @@ pub enum ResolvedEntryProvenanceReplayInvariantError {
     },
     #[error("entry-provenance precondition mismatch: expected {expected:?}, found {found:?}")]
     SourcePreconditionMismatch {
-        expected: Option<ObjectId>,
-        found: Option<ObjectId>,
+        expected: Option<ObjectIncarnationRef>,
+        found: Option<ObjectIncarnationRef>,
     },
 }
 

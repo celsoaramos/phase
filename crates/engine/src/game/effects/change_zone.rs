@@ -10984,7 +10984,8 @@ mod tests {
         let obj = &state.objects[&moved];
         assert_eq!(obj.zone, Zone::Battlefield);
         assert_eq!(
-            obj.entered_via_ability_source,
+            obj.entered_via_ability_source
+                .map(|source| source.object_id),
             Some(source_id),
             "an ability-effect-driven entry must record the placing ability's source",
         );
