@@ -3052,10 +3052,18 @@ fn captain_kirk_finds_a_basic_land_or_the_enterprise_in_library_or_graveyard() {
     add_mana(&mut runner, P0, &[(ManaType::Green, 4)]);
     cast(&mut runner, kirk, Vec::new());
     let mut offered = Vec::new();
+    let mut elections = 0;
     drive(
         &mut runner,
         &[],
         |_, waiting| match waiting {
+            // CR 701.23a + CR 608.2d: "library and/or graveyard" — P0 elects
+            // to search both zones.
+            WaitingFor::ChooseOneOfBranch { player, .. } => {
+                assert_eq!(*player, P0);
+                elections += 1;
+                Some(GameAction::ChooseBranch { index: 0 })
+            }
             WaitingFor::SearchChoice { cards, .. }
             | WaitingFor::ChooseFromZoneChoice { cards, .. } => {
                 offered.extend(cards.iter().copied());
@@ -3068,6 +3076,10 @@ fn captain_kirk_finds_a_basic_land_or_the_enterprise_in_library_or_graveyard() {
         |state| stack_empty(state) && state.objects[&enterprise].zone == Zone::Hand,
     );
     let state = runner.state();
+    assert_eq!(
+        elections, 1,
+        "the enters trigger asks for its zone election once"
+    );
     assert!(offered.contains(&enterprise), "{offered:?}");
     assert!(offered.contains(&forest), "{offered:?}");
     assert!(!offered.contains(&other_grave), "{offered:?}");
