@@ -93,8 +93,8 @@
    "trechos": [
     "{U}{B}: This artifact becomes a 2/2 blue and black Horror artifact creature until end of turn and can't be blocked this turn."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'não pode ser bloqueado neste turno'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. A Keyrune animada não pode ser bloqueada no turno (CR 613.1f + CR 509.1a)."
   },
   {
    "carta": "Kaalia of the Vast",
@@ -159,8 +159,8 @@
     "As long as equipped creature is tapped, tapped creatures you control get +2/+0.",
     "As long as equipped creature is untapped, untapped creatures you control get +0/+2."
    ],
-   "resultado": "defeito",
-   "nota": "Os bônus estáticos estão certos, mas '{3}: vire ou desvire a criatura equipada' vira alvo: com Shroud a ativação é recusada."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. \"{3}: You may tap or untap equipped creature\" não tem alvo: funciona com a criatura equipada com Shroud, e a escolha virar/desvirar é na resolução (CR 115.10a + CR 301.5a)."
   },
   {
    "carta": "Tectonic Edge",
@@ -168,8 +168,8 @@
    "trechos": [
     "Activate only if an opponent controls four or more lands."
    ],
-   "resultado": "defeito",
-   "nota": "Mesa de 3: ativa com 2+2 terrenos em oponentes diferentes; a condição é por oponente (algum oponente com 4 ou mais)."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. Só ativa quando um mesmo oponente controla quatro ou mais terrenos (CR 102.3 + CR 602.1b)."
   },
   {
    "carta": "Vizier of Many Faces",
@@ -195,8 +195,8 @@
    "trechos": [
     "You may cast it without paying its mana cost if its mana value is odd."
    ],
-   "resultado": "defeito",
-   "nota": "Falta a condição de valor de mana ímpar."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. Só conjura de graça se o valor de mana for ímpar; senão compra (CR 107.1 + CR 202.3)."
   },
   {
    "carta": "Arcane Heist",
@@ -231,8 +231,8 @@
    "trechos": [
     "Blood tokens you control are Equipment in addition to their other types and have \"Equipped creature gets +2/+0\" and equip {2}."
    ],
-   "resultado": "defeito",
-   "nota": "Falta conceder 'Equip {2}' aos Blood."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. \"and equip {2}\" depois da habilidade entre aspas é concedido: os Blood viram Equipamento com um equip {2} (CR 702.6a)."
   },
   {
    "carta": "Athreos, Shroud-Veiled",
@@ -258,8 +258,8 @@
    "trechos": [
     "If an opponent controls seven or more lands, this spell costs {6} less to cast."
    ],
-   "resultado": "defeito",
-   "nota": "Soma os terrenos de todos os oponentes; a condição é 'um oponente controla sete ou mais'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. O desconto vale quando um mesmo oponente controla sete ou mais terrenos, não a soma dos oponentes (CR 102.3)."
   },
   {
    "carta": "Benthic Biomancer",
@@ -295,8 +295,8 @@
    "trechos": [
     "Whenever you get one or more {E} during your turn, creatures you control get +1/+1 until end of turn."
    ],
-   "resultado": "defeito",
-   "nota": "O gatilho de ganhar energia não exige 'durante o seu turno'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. O gatilho de ganhar energia só dispara \"during your turn\" (CR 603.2)."
   },
   {
    "carta": "Cephalid Facetaker",
@@ -350,8 +350,8 @@
    "trechos": [
     "Whenever one or more creatures you control deal combat damage to one or more players, proliferate."
    ],
-   "resultado": "defeito",
-   "nota": "O gatilho dispara por criatura e por qualquer dano; o texto é um gatilho só, por dano de combate a jogadores."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. Prolifera uma vez por passo de dano de combate em que criaturas suas causam dano a jogadores (CR 603.2c + CR 510.2)."
   },
   {
    "carta": "Cosima, God of the Voyage // The Omenkeel",
@@ -377,8 +377,8 @@
    "trechos": [
     "and equip {1}."
    ],
-   "resultado": "defeito",
-   "nota": "Falta conceder Equip {1} aos artefatos."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. \"and equip {1}\" depois da habilidade entre aspas é concedido aos artefatos não-criatura, com +1/+0 (CR 702.6a + CR 613.6)."
   },
   {
    "carta": "Dark Salvation",
@@ -572,8 +572,8 @@
    "trechos": [
     "{3}{W}, {T}: For as long as this artifact remains tapped, another target permanent loses all abilities and can't attack or block."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'não pode atacar nem bloquear'; só perde as habilidades."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. O alvo perde as habilidades e também não pode atacar nem bloquear até a Rod desvirar (CR 613.1f + CR 611.2a + CR 509.1a)."
   },
   {
    "carta": "Imposter Mech",
@@ -709,8 +709,8 @@
    "trechos": [
     "At the beginning of your upkeep, if your devotion to white and black is seven or greater, create a 4/3 white and black Vampire Demon creature token with flying."
    ],
-   "resultado": "defeito",
-   "nota": "A condição de devoção fica só na resolução; falta checar quando o gatilho dispara (intervening if)."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. A devoção a branco e preto 7+ é intervening-if: checada no início da manutenção e de novo na resolução (CR 700.5 + CR 603.4)."
   },
   {
    "carta": "Mila, Crafty Companion // Lukka, Wayward Bonder",
@@ -718,8 +718,8 @@
    "trechos": [
     "Whenever an opponent attacks one or more planeswalkers you control, put a loyalty counter on each planeswalker you control."
    ],
-   "resultado": "defeito",
-   "nota": "O gatilho dispara em qualquer ataque de um oponente; falta 'ataca um ou mais planeswalkers que você controla'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. Só dispara quando um oponente ataca planeswalkers seus, uma vez por declaração (CR 506.2 + CR 508.3d)."
   },
   {
    "carta": "Molten Disaster",
@@ -754,8 +754,8 @@
    "trechos": [
     "The token is goaded for the rest of the game."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'o token fica provocado (goad) pelo resto do jogo'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. O token Pirate fica provocado (goad) por você pelo resto do jogo: ataca a cada combate um jogador que não seja você (CR 701.15a + CR 111.3)."
   },
   {
    "carta": "Nightshade Assassin",
@@ -782,8 +782,8 @@
    "trechos": [
     "Then put an instant, sorcery, or Faerie card from among the milled cards into your hand."
    ],
-   "resultado": "defeito",
-   "nota": "O 'pôr na mão' é opcional (até um); pelo texto, se houver instantânea, feitiço ou Fada entre os cards moídos, um deles vai para a mão."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. Em Free the Fae, se houver instantânea, feitiço ou Fada entre os cards moídos, um deles vai para a mão: a escolha sobre o cemitério (zona pública) é obrigatória (CR 400.2 + CR 608.2c)."
   },
   {
    "carta": "Quintorius, Loremaster",
@@ -809,8 +809,8 @@
    "trechos": [
     "Whenever one or more creatures attack, you may pay {1}{R}. If you do, creatures attacking your opponents and/or planeswalkers they control get +2/+0 until end of turn."
    ],
-   "resultado": "defeito",
-   "nota": "Só dispara nos seus ataques e só para atacantes de jogador; o texto vale para o ataque de qualquer jogador e inclui planeswalkers dos oponentes."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. O bônus vai aos atacantes de oponentes e de planeswalkers deles, não de batalhas (CR 506.3 + CR 508.1b + CR 506.2)."
   },
   {
    "carta": "Rory Williams",
@@ -927,8 +927,8 @@
    "trechos": [
     "III — Create a token that's a copy of target creature, except it's a legendary Alien named Prisoner Zero."
    ],
-   "resultado": "defeito",
-   "nota": "O capítulo III só troca o nome para Prisoner Zero; falta 'lendário' e o tipo Alien."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. No capítulo III, \"except it's a legendary Alien named Prisoner Zero\" troca os subtipos por Alien e mantém os tipos de card (CR 707.9b + CR 205.1a)."
   },
   {
    "carta": "The Ninth Doctor",
@@ -936,8 +936,8 @@
    "trechos": [
     "Into the TARDIS — Whenever The Ninth Doctor becomes untapped during your untap step, you get an additional upkeep step after this step."
    ],
-   "resultado": "defeito",
-   "nota": "O gatilho dispara em qualquer desvirada; falta 'durante a sua etapa de desvirar'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. O gatilho só vale quando desvira \"during your untap step\": dá uma etapa de manutenção a mais; desvirada por mágica não dispara (CR 502.3 + CR 603.2 + CR 500.9)."
   },
   {
    "carta": "The Parting of the Ways",
@@ -947,8 +947,8 @@
     "II — Time travel, then time travel.",
     "III — For each opponent, destroy up to one target artifact that player controls."
    ],
-   "resultado": "defeito",
-   "nota": "O capítulo II viaja no tempo uma vez só; o texto diz duas ('time travel, then time travel')."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. Capítulo I: cada carta não terreno exilada recebe marcadores de tempo iguais ao próprio valor de mana e ganha suspend se não tiver; capítulo II viaja no tempo duas vezes; capítulo III destrói até um artefato por oponente (CR 608.2c + CR 702.62a + CR 701.56a)."
   },
   {
    "carta": "The Ruinous Powers",
@@ -984,8 +984,8 @@
    "trechos": [
     "If this spell was kicked, instead it deals 10 damage to that permanent or player and the damage can't be prevented."
    ],
-   "resultado": "defeito",
-   "nota": "Com kicker vira uma escolha entre 10 de dano e 'dano não pode ser prevenido'; o certo é 10 de dano ao mesmo alvo, sem prevenção, no lugar dos 3."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. Com kicker causa 10 de dano ao mesmo alvo no lugar dos 3, e esse dano não pode ser prevenido (CR 702.33d + CR 608.2c + CR 615.12). A mesma peça cobre Arrow Storm e Lightning Surge."
   },
   {
    "carta": "Valgavoth, Harrower of Souls",
@@ -1020,8 +1020,8 @@
    "trechos": [
     "[+1]: Until your next turn, whenever a creature deals combat damage to Vraska, destroy that creature."
    ],
-   "resultado": "defeito",
-   "nota": "O +1 destrói qualquer criatura que cause dano a qualquer coisa; falta 'dano de combate à Vraska'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. O +1 só dispara com dano de combate a ela, e destrói a criatura que causou o dano (CR 120.1 + CR 603.2 + CR 608.2k)."
   },
   {
    "carta": "Waste Management",
@@ -1057,8 +1057,8 @@
    "trechos": [
     "Clues you control are Equipment in addition to their other types and have \"Equipped creature gets +2/+0\" and equip {2}."
    ],
-   "resultado": "defeito",
-   "nota": "Falta conceder Equip {2} às Clues."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. \"and equip {2}\" depois da habilidade entre aspas é concedido: a Clue vira Equipamento com um equip {2} e dá +2/+0 (CR 702.6a)."
   },
   {
    "carta": "Battle of Hoover Dam",
@@ -1085,8 +1085,8 @@
    "trechos": [
     "{5}{G}: Until end of turn, other Elves you control gain vigilance and get +1/+1 for each +1/+1 counter on Haldir."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'os outros Elfos ganham vigilância'; só o +1/+1 por marcador está lá."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. Os outros Elfos ganham vigilância junto do +1/+1 por marcador no Haldir (CR 613.1f + CR 613.4c)."
   },
   {
    "carta": "Krark's Thumb // Krark's Thumb",
@@ -1122,8 +1122,8 @@
    "trechos": [
     "If they lose the flip, counter that spell."
    ],
-   "resultado": "defeito",
-   "nota": "Anula a mágica sempre; falta a condição 'se perder a moeda'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec53; a linha saiu do confirmed-misparses.toml. \"If they lose the flip, counter that spell\" fala de quem jogou a moeda: o conjurador perde e a mágica é anulada; ganha e ela resolve (CR 705.1 + CR 608.2c)."
   },
   {
    "carta": "Soulflayer",
