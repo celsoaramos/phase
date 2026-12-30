@@ -3,5 +3,5 @@
     "full",
     "wire"
   ],
-  "reason": "FilterProp gains ExiledWithSource: a declared target restricted to the cards its source exiled (target creature card exiled with this artifact); PlayerFilter gains DealtDamageThisWay and GameState gains damage_this_way_from: the players dealt damage during the current resolution; GameState gains repeated_process: the passes of a repeated process whose printed instructions after its repeat directive wait for it to end"
+  "reason": "FilterProp gains ExiledWithSource: a declared target restricted to the cards its source exiled (target creature card exiled with this artifact); PlayerFilter gains DealtDamageThisWay and GameState gains damage_this_way_from: the players dealt damage during the current resolution; GameState gains repeated_process: the passes of a repeated process whose printed instructions after its repeat directive wait for it to end; PlayerActionKind gains TappedLandForMana: a player tapped a land for mana this turn"
 }

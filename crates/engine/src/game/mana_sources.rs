@@ -1487,6 +1487,7 @@ pub(crate) fn activate_mana_source_option_with_output(
             None,
             events,
         );
+        crate::game::mana_abilities::record_tapped_for_mana(state, player, option.object_id);
         events.push(GameEvent::TappedForMana {
             player_id: player,
             source_id: option.object_id,

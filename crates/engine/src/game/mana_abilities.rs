@@ -1259,6 +1259,7 @@ fn produce_mana_from_bound_ability(
     // exactly once (the per-unit `ManaAdded` events above remain pool
     // accounting only).
     if tapped && !produced_for_tap_event.is_empty() {
+        record_tapped_for_mana(state, player, source_id);
         events.push(GameEvent::TappedForMana {
             player_id: player,
             source_id,
@@ -1438,6 +1439,27 @@ fn mana_ability_activation_begun(
 
 /// CR 605.3b: Mana abilities resolve immediately unless paying the cost requires a choice.
 #[allow(clippy::too_many_arguments)]
+/// CR 106.12: `player` tapped `source` for mana. Records the turn's
+/// "tapped a land for mana" history when `source` is a land, so "each player
+/// who tapped a land for mana this turn" (Desolation) reads it. Called beside
+/// every `GameEvent::TappedForMana` emission, the one event a `{T}` mana
+/// ability's resolution produces.
+pub(crate) fn record_tapped_for_mana(state: &mut GameState, player: PlayerId, source: ObjectId) {
+    let is_land = state.objects.get(&source).is_some_and(|object| {
+        object
+            .card_types
+            .core_types
+            .contains(&crate::types::card_type::CoreType::Land)
+    });
+    if is_land {
+        crate::game::effects::record_player_action_this_turn(
+            state,
+            player,
+            crate::types::events::PlayerActionKind::TappedLandForMana,
+        );
+    }
+}
+
 pub fn activate_mana_ability(
     state: &mut GameState,
     source_id: ObjectId,

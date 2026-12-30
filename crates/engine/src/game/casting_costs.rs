@@ -22383,6 +22383,11 @@ fn auto_tap_mana_sources_inner(
                 // always includes `{T}` in its cost, so this auto-tap fallback
                 // taps the land for mana. Emit one `TappedForMana` per resolution
                 // so `TapsForMana` triggers fire exactly once.
+                crate::game::mana_abilities::record_tapped_for_mana(
+                    state,
+                    player,
+                    option.object_id,
+                );
                 events.push(GameEvent::TappedForMana {
                     player_id: player,
                     source_id: option.object_id,

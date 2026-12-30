@@ -44426,3 +44426,125 @@ fn thirsting_axe_reads_damage_dealt_before_it_was_attached() {
         (Zone::Graveyard, Zone::Battlefield)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Desolation — "At the beginning of each end step, each player who tapped a
+// land for mana this turn sacrifices a land of their choice. This enchantment
+// deals 2 damage to each player who sacrificed a Plains this way."
+// ---------------------------------------------------------------------------
+
+const DESOLATION: &str = "At the beginning of each end step, each player who tapped a land for mana this turn sacrifices a land of their choice. This enchantment deals 2 damage to each player who sacrificed a Plains this way.";
+
+/// O jogador com prioridade vira `land` para obter mana, pela seleção que o
+/// motor oferece.
+fn tap_land_for_mana(runner: &mut GameRunner, land: ObjectId) {
+    let (_, _, grouped) = engine::ai_support::legal_actions_full(runner.state());
+    let selection = grouped
+        .get(&land)
+        .into_iter()
+        .flatten()
+        .find_map(|action| match action {
+            GameAction::TapLandForMana { selection } => Some(selection.clone()),
+            _ => None,
+        })
+        .expect("o motor oferece virar o terreno para mana");
+    runner
+        .act(GameAction::TapLandForMana { selection })
+        .expect("vira o terreno");
+}
+
+/// Três jogadores, Desolation de P0. P0 tem uma Plains e a vira; P1 tem uma
+/// Island e uma Plains, vira a Island e, na etapa final, sacrifica
+/// `p1_sacrifices`; P2 tem uma Plains e não vira nada. Devolve as vidas e a
+/// zona de cada terreno (Plains de P0, Island de P1, Plains de P1, Plains de P2).
+fn desolation(p1_sacrifices_plains: bool) -> ([i32; 3], [Zone; 4]) {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Desolation", DESOLATION);
+    let p0_plains = s.add_basic_land(P0, ManaColor::White);
+    let p1_island = s.add_basic_land(P1, ManaColor::Blue);
+    let p1_plains = s.add_basic_land(P1, ManaColor::White);
+    let p2_plains = s.add_basic_land(PlayerId(2), ManaColor::White);
+    let mut runner = s.build();
+    tap_land_for_mana(&mut runner, p0_plains);
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1),
+        "P1 recebe a prioridade"
+    );
+    tap_land_for_mana(&mut runner, p1_island);
+    runner.advance_to_end_step();
+    let p1_choice = if p1_sacrifices_plains {
+        p1_plains
+    } else {
+        p1_island
+    };
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                let wanted = format!("{p1_choice:?}");
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&wanted))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("responde");
+    }
+    let st = runner.state();
+    let zone = |id: ObjectId| st.objects[&id].zone;
+    (
+        [st.players[0].life, st.players[1].life, st.players[2].life],
+        [
+            zone(p0_plains),
+            zone(p1_island),
+            zone(p1_plains),
+            zone(p2_plains),
+        ],
+    )
+}
+
+/// CR 106.12 + CR 701.21a: quem virou um terreno para mana sacrifica um; quem
+/// sacrificou uma Plains toma 2. P2 não virou nada e fica com a Plains.
+#[test]
+fn desolation_punishes_players_who_tapped_a_land_for_mana() {
+    assert_eq!(
+        desolation(false),
+        (
+            [18, 20, 20],
+            [
+                Zone::Graveyard,
+                Zone::Graveyard,
+                Zone::Battlefield,
+                Zone::Battlefield
+            ]
+        )
+    );
+}
+
+/// CR 608.2c: o dano lê a Plains sacrificada "this way": P1, que escolheu a
+/// Plains, também toma 2.
+#[test]
+fn desolation_damages_each_player_who_sacrificed_a_plains() {
+    assert_eq!(
+        desolation(true),
+        (
+            [18, 18, 20],
+            [
+                Zone::Graveyard,
+                Zone::Battlefield,
+                Zone::Graveyard,
+                Zone::Battlefield
+            ]
+        )
+    );
+}

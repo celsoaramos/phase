@@ -11031,7 +11031,7 @@ fn player_action_this_turn_condition(
 
 /// The past-tense player-action verb vocabulary shared by
 /// `parse_player_action_this_turn_body`, without the " this turn" suffix.
-fn parse_player_action_past_tense(input: &str) -> OracleResult<'_, PlayerActionKind> {
+pub(crate) fn parse_player_action_past_tense(input: &str) -> OracleResult<'_, PlayerActionKind> {
     alt((
         value(PlayerActionKind::Surveil, tag("surveilled")),
         value(PlayerActionKind::Scry, alt((tag("scried"), tag("scryed")))),
@@ -11047,6 +11047,11 @@ fn parse_player_action_past_tense(input: &str) -> OracleResult<'_, PlayerActionK
         value(
             PlayerActionKind::TurnFaceUp,
             tag("turned a permanent face up"),
+        ),
+        // CR 106.12: "tapped a land for mana" (Desolation).
+        value(
+            PlayerActionKind::TappedLandForMana,
+            tag("tapped a land for mana"),
         ),
     ))
     .parse(input)

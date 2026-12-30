@@ -1051,6 +1051,17 @@ pub(crate) fn candidate_player_scalar_with_state(
     }
     match attr {
         QuantityRef::CardsCycled { .. } => None,
+        // CR 608.2c: the candidate's own count of a player action this turn
+        // ("each player who tapped a land for mana this turn", Desolation).
+        QuantityRef::PlayerActionsThisTurn { action, .. } => {
+            Some(crate::game::arithmetic::usize_to_i32_saturating(
+                state
+                    .player_actions_this_turn
+                    .iter()
+                    .filter(|(player, recorded)| *player == candidate.id && recorded == action)
+                    .count(),
+            ))
+        }
         // CR 119.1 + CR 810.9a: the candidate's life total reads the team's
         // shared total in a team format (off-team it is the candidate's own
         // life). Stateful because `team_life_total` folds over teammates'
@@ -20081,6 +20092,15 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
         if filter_references_tracked_set(sources)
             || filter_properties_reference_tracked_membership(sources)
         {
+            return true;
+        }
+    }
+    // CR 608.2c + CR 120.3: a per-player damage node whose RECIPIENT
+    // population reads the chain's tracked set ("deals 2 damage to each player
+    // who sacrificed a Plains this way", Desolation) consumes that set; the
+    // recipients sit in `player_filter`, outside `Effect::target_filter()`.
+    if let Effect::DamageEachPlayer { player_filter, .. } = effect {
+        if player_filter_references_tracked_set(player_filter) {
             return true;
         }
     }

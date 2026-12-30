@@ -2436,8 +2436,34 @@ pub(crate) fn parse_player_attribute_attr_clause(
         parse_hand_size_attr_clause,
         parse_cards_drawn_attr_clause,
         parse_battlefield_entries_attr_clause,
+        parse_player_action_this_turn_attr_clause,
     ))
     .parse(input)
+}
+
+/// CR 106.12: "who <past-tense action> this turn" → the candidate's
+/// count of that action this turn, at least one ("each player who tapped a
+/// land for mana this turn sacrifices a land", Desolation). The verb table is
+/// the shared player-action history vocabulary, so every action it names
+/// ("who scried this turn", "who searched their library this turn") reads the
+/// same way.
+fn parse_player_action_this_turn_attr_clause(input: &str) -> OracleResult<'_, (QuantityRef, i32)> {
+    let (input, action) = delimited(
+        tag("who "),
+        crate::parser::oracle_nom::condition::parse_player_action_past_tense,
+        tag(" this turn"),
+    )
+    .parse(input)?;
+    Ok((
+        input,
+        (
+            QuantityRef::PlayerActionsThisTurn {
+                player: PlayerScope::ScopedPlayer,
+                action,
+            },
+            1,
+        ),
+    ))
 }
 
 fn anaphoric_power_expr() -> QuantityExpr {

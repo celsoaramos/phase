@@ -10367,10 +10367,29 @@ fn strip_who_sacrificed_this_way(
     relation: crate::types::ability::PlayerRelation,
     rest: &str,
 ) -> Option<(PlayerFilter, String)> {
-    use crate::types::ability::{PossessionAxis, ThisWayCause};
     let lower = rest.to_lowercase();
-    // CR 701.21a: a sacrificed permanent was its controller's. CR 400.3: a
-    // card shuffled into a library goes to its owner's.
+    let (filter, after) = parse_who_moved_this_way_population(relation, &lower)?;
+    let (verb, _) = tag::<_, _, OracleError<'_>>(" ").parse(after).ok()?;
+    if verb.trim().is_empty() {
+        return None;
+    }
+    let consumed = lower.len() - verb.len();
+    Some((filter, subject::deconjugate_verb(&rest[consumed..])))
+}
+
+/// CR 608.2c + CR 701.21a + CR 400.3: "who sacrificed a/an <type phrase> this
+/// way" / "who shuffled a/an <type phrase> into their library this way" → the
+/// players who possess a member of the producing instruction's tracked set
+/// (a sacrificed permanent was its controller's, a card shuffled into a
+/// library goes to its owner's). Returns the remainder after "this way", so
+/// the subject form (a verb follows) and the damage-recipient form ("deals 2
+/// damage to each player who sacrificed a Plains this way", Desolation) share
+/// one grammar. `lower` is lowercase text.
+fn parse_who_moved_this_way_population(
+    relation: crate::types::ability::PlayerRelation,
+    lower: &str,
+) -> Option<(PlayerFilter, &str)> {
+    use crate::types::ability::{PossessionAxis, ThisWayCause};
     let (after_article, (possession, cause, tail)) = terminated(
         alt((
             value(
@@ -10388,7 +10407,7 @@ fn strip_who_sacrificed_this_way(
         )),
         alt((tag("a "), tag("an "))),
     )
-    .parse(lower.as_str())
+    .parse(lower)
     .ok()?;
     let (filter, remainder) =
         crate::parser::oracle_target::parse_type_phrase_folding(after_article);
@@ -10396,17 +10415,13 @@ fn strip_who_sacrificed_this_way(
         TargetFilter::Typed(typed) if typed.controller.is_none() => {}
         _ => return None,
     }
-    let (verb, _) = (
+    let (after, _) = (
         tag::<_, _, OracleError<'_>>(tail),
         multispace0,
-        tag("this way "),
+        tag("this way"),
     )
         .parse(remainder)
         .ok()?;
-    if verb.trim().is_empty() {
-        return None;
-    }
-    let consumed = lower.len() - verb.len();
     Some((
         PlayerFilter::TrackedSetPossessor {
             relation,
@@ -10414,7 +10429,7 @@ fn strip_who_sacrificed_this_way(
             filter,
             caused_by: Some(cause),
         },
-        subject::deconjugate_verb(&rest[consumed..]),
+        after,
     ))
 }
 
@@ -10678,6 +10693,23 @@ pub(crate) fn parse_damage_each_player_scope(
 ) -> Option<PlayerFilter> {
     let (filter, rest) =
         parse_damage_each_player_scope_with_remainder(text, target_anchor_in_scope)?;
+    // CR 608.2c: "each player who sacrificed a Plains this way" (Desolation)
+    // narrows the recipients to the players who sacrificed one to the
+    // preceding instruction.
+    let (filter, rest) = match &filter {
+        PlayerFilter::All | PlayerFilter::Opponent => {
+            let relation = if filter == PlayerFilter::All {
+                PlayerRelation::All
+            } else {
+                PlayerRelation::Opponent
+            };
+            multispace1::<_, OracleError<'_>>(rest)
+                .ok()
+                .and_then(|(clause, _)| parse_who_moved_this_way_population(relation, clause))
+                .unwrap_or((filter, rest))
+        }
+        _ => (filter, rest),
+    };
     rest.chars()
         .all(|c| c.is_ascii_whitespace() || c.is_ascii_punctuation())
         .then_some(filter)

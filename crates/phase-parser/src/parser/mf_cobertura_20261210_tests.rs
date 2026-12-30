@@ -7805,3 +7805,49 @@ fn attached_subject_damage_history_gate_binds_the_body_anaphor() {
         wolverine.triggers[0].condition
     );
 }
+
+/// CR 106.12 + CR 608.2c: Desolation — "each player who tapped a
+/// land for mana this turn" is the players whose turn history holds that
+/// action, and "each player who sacrificed a Plains this way" the players who
+/// sacrificed a Plains to that instruction.
+#[test]
+fn desolation_scopes_its_players_by_turn_and_resolution_history() {
+    use crate::types::ability::{
+        Comparator, PlayerFilter, PlayerRelation, PlayerScope, QuantityExpr, QuantityRef,
+    };
+    use crate::types::event_kinds::PlayerActionKind;
+    let parsed = parse(
+        "At the beginning of each end step, each player who tapped a land for mana this turn sacrifices a land of their choice. This enchantment deals 2 damage to each player who sacrificed a Plains this way.",
+        "Desolation",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(
+        matches!(&*execute.effect, Effect::Sacrifice { .. }),
+        "{execute:#?}"
+    );
+    assert_eq!(
+        execute.player_scope,
+        Some(PlayerFilter::PlayerAttribute {
+            relation: PlayerRelation::All,
+            attr: Box::new(QuantityRef::PlayerActionsThisTurn {
+                player: PlayerScope::ScopedPlayer,
+                action: PlayerActionKind::TappedLandForMana,
+            }),
+            comparator: Comparator::GE,
+            value: Box::new(QuantityExpr::Fixed { value: 1 }),
+        })
+    );
+    let damage = execute.sub_ability.as_deref().expect("damage");
+    match &*damage.effect {
+        Effect::DamageEachPlayer { player_filter, .. } => {
+            let json = serde_json::to_string(player_filter).unwrap();
+            assert!(json.contains("TrackedSetPossessor"), "{json}");
+            assert!(json.contains("Plains"), "{json}");
+            assert!(json.contains("Sacrificed"), "{json}");
+        }
+        other => panic!("expected damage to each player, got {other:?}"),
+    }
+}
