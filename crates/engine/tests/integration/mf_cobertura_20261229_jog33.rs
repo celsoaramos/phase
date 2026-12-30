@@ -945,6 +945,88 @@ fn desert_warfare_returns_a_sacrificed_desert_at_the_end_step() {
 }
 
 // ---------------------------------------------------------------------------
+// Vault 101: Birthday Party
+// ---------------------------------------------------------------------------
+
+const VAULT_101: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\n\
+I — Create a 1/1 white Human Soldier creature token and a Food token. (A Food token is an artifact with \"{2}, {T}, Sacrifice this token: You gain 3 life.\")\n\
+II, III — You may put an Aura or Equipment card from your hand or graveyard onto the battlefield. If an Equipment is put onto the battlefield this way, you may attach it to a creature you control.";
+
+/// CR 714.2b + CR 301.5: chapter II puts an Equipment card from P0's
+/// graveyard onto the battlefield and attaches it to a creature P0 controls;
+/// P1's Equipment card is not offered.
+#[test]
+fn vault_101_chapter_two_brings_back_an_equipment_and_attaches_it() {
+    use engine::types::counter::CounterType;
+    let mut sc = GameScenario::new_n_player(3, 431);
+    sc.at_phase(Phase::PreCombatMain);
+    let saga = sc
+        .add_enchantment_from_oracle(P0, "Vault 101: Birthday Party", VAULT_101)
+        .with_subtypes(vec!["Saga"])
+        // CR 714.2: the chapter abilities are read with the Saga subtype in place.
+        .from_oracle_text(VAULT_101)
+        .id();
+    sc.with_counter(saga, CounterType::Lore, 1);
+    let bear = sc.add_creature(P0, "Urso", 2, 2).id();
+    let sword = sc
+        .add_artifact_to_graveyard(P0, "Espada")
+        .from_oracle_text("Equipped creature gets +2/+0.\nEquip {2}")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    // A second Equipment card of P0's, so the pick is a real choice rather than
+    // the single candidate the engine takes by itself.
+    let dagger = sc
+        .add_artifact_to_graveyard(P0, "Adaga")
+        .from_oracle_text("Equipped creature gets +1/+0.\nEquip {1}")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let foreign = sc
+        .add_artifact_to_graveyard(P1, "Espada de P1")
+        .from_oracle_text("Equipped creature gets +2/+0.\nEquip {2}")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest"; 4]);
+    }
+    let mut runner = sc.build();
+    // P0's next turn: the lore counter added after the draw step triggers II.
+    let mut offered = Vec::new();
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            WaitingFor::ChooseFromZoneChoice { cards, .. }
+            | WaitingFor::EffectZoneChoice { cards, .. } => {
+                offered = cards.clone();
+                Some(GameAction::SelectCards { cards: vec![sword] })
+            }
+            WaitingFor::TriggerTargetSelection { .. } => Some(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bear)),
+            }),
+            _ => None,
+        },
+        |state| {
+            state.active_player == P0
+                && state.turn_number > SCENARIO_TURN
+                && state.phase == Phase::PreCombatMain
+                && stack_empty(state)
+        },
+    );
+    assert!(
+        offered.contains(&sword) && offered.contains(&dagger) && !offered.contains(&foreign),
+        "{offered:?}"
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&sword].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&dagger].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&bear].power, Some(4), "attached to the bear");
+    assert_eq!(state.objects[&foreign].zone, Zone::Graveyard);
+}
+
+// ---------------------------------------------------------------------------
 // Blue Mage's Cane
 // ---------------------------------------------------------------------------
 
