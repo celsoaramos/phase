@@ -8104,3 +8104,45 @@ fn announce_locked_for_each_pump_counts_at_cast_into_x() {
         Some(crate::types::ability::ControllerRef::You)
     );
 }
+
+/// CR 701.21a + CR 608.2c: the verbless "a land of their choice" conjunct is a
+/// further sacrifice by the same player (Structural Collapse, To the
+/// Slaughter's delirium mode).
+#[test]
+fn sacrifice_conjunct_is_a_further_sacrifice_by_the_same_player() {
+    use crate::types::ability::{ControllerRef, TypeFilter};
+    let collapse = parse(
+        "Target player sacrifices an artifact and a land of their choice. Structural Collapse deals 2 damage to that player.",
+        "Structural Collapse",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let first = &collapse.abilities[0];
+    let second = first.sub_ability.as_ref().expect("the land sacrifice");
+    let Effect::Sacrifice {
+        target: TargetFilter::Typed(land),
+        ..
+    } = &*second.effect
+    else {
+        panic!("land sacrifice: {:?}", second.effect);
+    };
+    assert_eq!(land.type_filters, vec![TypeFilter::Land]);
+    assert_eq!(land.controller, Some(ControllerRef::ParentTargetController));
+    let damage = second.sub_ability.as_ref().expect("the damage");
+    assert!(
+        matches!(&*damage.effect, Effect::DealDamage { .. }),
+        "{:?}",
+        damage.effect
+    );
+
+    let slaughter = parse(
+        "Target player sacrifices a creature or planeswalker of their choice.\nDelirium — If there are four or more card types among cards in your graveyard, instead that player sacrifices a creature and a planeswalker of their choice.",
+        "To the Slaughter",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let rendered = format!("{:?}", slaughter.abilities);
+    assert!(!rendered.contains("Unimplemented"), "{rendered}");
+}

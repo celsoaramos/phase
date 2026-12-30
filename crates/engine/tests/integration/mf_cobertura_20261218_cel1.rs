@@ -44994,3 +44994,84 @@ fn lethal_exploit_keeps_the_count_from_casting() {
     });
     assert_eq!(toughness, 2);
 }
+
+const STRUCTURAL_COLLAPSE: &str = "Target player sacrifices an artifact and a land of their choice. Structural Collapse deals 2 damage to that player.";
+
+/// CR 701.21a + CR 608.2c: the targeted player sacrifices one artifact and one
+/// land; the other players' permanents and the target's creature stay.
+#[test]
+fn structural_collapse_sacrifices_an_artifact_and_a_land() {
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand(P0, "Structural Collapse", false)
+        .with_mana_cost(free())
+        .from_oracle_text(STRUCTURAL_COLLAPSE)
+        .id();
+    let artifact = scenario.add_artifact_from_oracle(P1, "Iron Relic", "").id();
+    let land = scenario.add_basic_land(P1, ManaColor::Red);
+    let creature = scenario.add_vanilla(P1, 2, 2);
+    let other_artifact = scenario
+        .add_artifact_from_oracle(P2, "Bronze Relic", "")
+        .id();
+    let other_land = scenario.add_basic_land(P2, ManaColor::Red);
+    let own_artifact = scenario.add_artifact_from_oracle(P0, "Own Relic", "").id();
+    let mut runner = scenario.build();
+    cast_with_target(&mut runner, spell, TargetRef::Player(P1)).expect("cast");
+    resolve_stack(&mut runner);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(artifact), Zone::Graveyard);
+    assert_eq!(zone(land), Zone::Graveyard);
+    assert_eq!(zone(creature), Zone::Battlefield);
+    assert_eq!(zone(other_artifact), Zone::Battlefield);
+    assert_eq!(zone(other_land), Zone::Battlefield);
+    assert_eq!(zone(own_artifact), Zone::Battlefield);
+    assert_eq!(runner.state().players[1].life, 18);
+    assert_eq!(runner.state().players[2].life, 20);
+}
+
+const TO_THE_SLAUGHTER: &str = "Target player sacrifices a creature or planeswalker of their choice.\nDelirium — If there are four or more card types among cards in your graveyard, instead that player sacrifices a creature and a planeswalker of their choice.";
+
+/// Returns how many of the target's creature and planeswalker are left.
+fn to_the_slaughter_survivors(delirium: bool) -> usize {
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand(P0, "To the Slaughter", true)
+        .with_mana_cost(free())
+        .from_oracle_text(TO_THE_SLAUGHTER)
+        .id();
+    scenario.add_creature_to_graveyard(P0, "Dead Bear", 2, 2);
+    scenario.add_land_to_graveyard(P0, "Used Land");
+    scenario.add_artifact_to_graveyard(P0, "Broken Relic");
+    if delirium {
+        scenario.add_spell_to_graveyard(P0, "Spent Sorcery", false);
+    }
+    let creature = scenario.add_vanilla(P1, 2, 2);
+    let walker = scenario
+        .add_planeswalker_from_oracle(P1, "Test Walker", "Testa", 3, "")
+        .id();
+    let bystander = scenario.add_vanilla(P2, 2, 2);
+    let mut runner = scenario.build();
+    cast_with_target(&mut runner, spell, TargetRef::Player(P1)).expect("cast");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&bystander].zone, Zone::Battlefield);
+    [creature, walker]
+        .iter()
+        .filter(|id| runner.state().objects[*id].zone == Zone::Battlefield)
+        .count()
+}
+
+/// CR 701.21a: without delirium the player sacrifices one of the two.
+#[test]
+fn to_the_slaughter_takes_one_without_delirium() {
+    assert_eq!(to_the_slaughter_survivors(false), 1);
+}
+
+/// CR 701.21a + CR 608.2c: with delirium the player sacrifices both a creature
+/// and a planeswalker.
+#[test]
+fn to_the_slaughter_takes_both_with_delirium() {
+    assert_eq!(to_the_slaughter_survivors(true), 0);
+}

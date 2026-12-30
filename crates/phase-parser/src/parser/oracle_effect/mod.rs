@@ -3573,6 +3573,53 @@ fn same_name_other_excludes_parent_target(effect: &mut Effect) {
     });
 }
 
+/// CR 701.21a + CR 608.2c: a verbless "a/an <permanent> [of their choice]"
+/// conjunct after a sacrifice instruction ("Target player sacrifices an
+/// artifact and a land of their choice" — Structural Collapse; "that player
+/// sacrifices a creature and a planeswalker of their choice" — To the
+/// Slaughter) is a further sacrifice by the same player. The sacrificing player
+/// is the previous sacrifice's; a targeted player is read back through the
+/// parent target, as "that player" is.
+fn sacrifice_conjunct_continuation(
+    text: &str,
+    previous: &Effect,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))
+        .parse(lower.as_str())
+        .ok()?;
+    let Effect::Sacrifice {
+        target: TargetFilter::Typed(previous),
+        ..
+    } = previous
+    else {
+        return None;
+    };
+    // An unset controller is the subject the enclosing clause stamps later.
+    let controller = match previous.controller.clone() {
+        Some(ControllerRef::TargetPlayer) => Some(ControllerRef::ParentTargetController),
+        other => other,
+    };
+    let mut reparsed = parse_imperative_effect(&format!("sacrifice {text}"), ctx);
+    let Effect::Sacrifice {
+        target: TargetFilter::Typed(filter),
+        ..
+    } = &mut reparsed.effect
+    else {
+        return None;
+    };
+    // The imperative reparse defaults the sacrificing player to "you"; any
+    // other printed controller is not this conjunct's.
+    if !matches!(filter.controller, None | Some(ControllerRef::You))
+        || filter.type_filters.is_empty()
+    {
+        return None;
+    }
+    filter.controller = controller;
+    Some(reparsed)
+}
+
 /// CR 608.2c: the verb a verbless list slot re-heads with — the previous
 /// instruction's. A "with that name" slot names the list's announced target,
 /// so it reads past earlier mass slots of the same list to the verb that
@@ -34301,6 +34348,17 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
         }
     }
 
+    // CR 701.21a + CR 608.2c: "sacrifices an artifact and a land of their
+    // choice" — see `sacrifice_conjunct_continuation`.
+    if matches!(sub_clause.effect, Effect::Unimplemented { .. }) {
+        if let Some(reparsed) =
+            sacrifice_conjunct_continuation(sub_text, &primary_effect, &mut continuation_ctx)
+        {
+            sub_clause = reparsed;
+            shares_primary_verb = true;
+        }
+    }
+
     // CR 608.2c: Verb carry-forward for mass-object continuations.
     // "untap it and all Samurai you control" splits into sub-text
     // "all Samurai you control"; prepend the primary verb so the existing
@@ -46965,6 +47023,7 @@ fn lower_subject_predicate_ast_body(
                 );
             }
             inject_subject_into_token_tail(&mut clause, &subject, original_clause);
+            share_sacrificing_player_with_list_slots(&mut clause);
             if let Some(subject_filter) = subject.target.as_ref().or(subject.affected.as_ref()) {
                 sync_player_into_nested_shuffle_sub(&mut clause, subject_filter);
             }
@@ -50160,6 +50219,42 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
             }
         }
         _ => {}
+    }
+}
+
+/// CR 701.21a + CR 608.2c: the further sacrifices of one shared "sacrifices"
+/// ("Target player sacrifices an artifact and a land of their choice") are
+/// made by the subject that makes the first. A targeted player is read back
+/// on the tail through the parent target, as "that player" is.
+fn share_sacrificing_player_with_list_slots(clause: &mut ParsedEffectClause) {
+    let Effect::Sacrifice {
+        target: TargetFilter::Typed(head),
+        ..
+    } = &clause.effect
+    else {
+        return;
+    };
+    let controller = match head.controller.clone() {
+        Some(ControllerRef::TargetPlayer) => ControllerRef::ParentTargetController,
+        Some(other) => other,
+        None => return,
+    };
+    let mut next = clause.sub_ability.as_deref_mut();
+    while let Some(definition) = next {
+        if definition.instruction_join != InstructionJoin::ListSlot {
+            return;
+        }
+        let Effect::Sacrifice {
+            target: TargetFilter::Typed(slot),
+            ..
+        } = definition.effect.as_mut()
+        else {
+            return;
+        };
+        if slot.controller.is_none() {
+            slot.controller = Some(controller.clone());
+        }
+        next = definition.sub_ability.as_deref_mut();
     }
 }
 
@@ -73619,6 +73714,19 @@ fn parse_effect_chain_ir_body(
             } else {
                 (clause, InstructionJoin::Own)
             };
+        // CR 701.21a + CR 608.2c: "<player> sacrifices an artifact and a land of
+        // their choice" — the verbless "a land of their choice" conjunct is a
+        // further sacrifice by the same player.
+        let clause = match (&clause.effect, chunk_opens_new_sentence) {
+            (Effect::Unimplemented { .. }, false) => builder
+                .clauses()
+                .last()
+                .and_then(|prev| {
+                    sacrifice_conjunct_continuation(&text_no_qty, &prev.parsed.effect, ctx)
+                })
+                .unwrap_or(clause),
+            _ => clause,
+        };
 
         // CR 608.2c + CR 117.3a: Anchor-subject inheritance. Before this chunk is
         // stored in the IR, check whether a caster-defaulted player-scope effect

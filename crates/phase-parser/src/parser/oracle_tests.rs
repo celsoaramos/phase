@@ -36477,7 +36477,8 @@ fn demote_net_reaches_every_ability_carrier() {
                 target: TargetFilter::Any,
             },
         );
-        def.duration = Some(Duration::WhileHostOnBattlefield);
+        // "until ~ leaves the battlefield": no presence gate fits it (CR 611.2a).
+        def.duration = Some(Duration::UntilHostLeavesPlay);
         def
     }
 

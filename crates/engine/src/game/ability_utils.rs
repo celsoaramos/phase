@@ -459,10 +459,15 @@ pub(crate) fn apply_instead_swap(
     // targets that are legal only for the broad override, so emptiness is not a
     // sound proxy for whether to adopt the override list. Context refs have no
     // independently declared target and must retain the parent's target list.
+    // CR 701.21a: neither does a filter that selects at resolution ("instead
+    // that player sacrifices a creature and a planeswalker" — To the
+    // Slaughter): the sub announced no target, and its "that player" reads the
+    // parent's.
     if sub
         .effect
         .target_filter()
         .is_some_and(|filter| !filter.is_context_ref())
+        && node_has_stack_target_declaration(sub)
     {
         overridden.mirror_targets_from(sub);
     }
