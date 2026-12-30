@@ -3355,6 +3355,7 @@ mod tests {
                 count: 2,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             })),
             loyalty_counters_removed: None,
             permanents_sacrificed: None,

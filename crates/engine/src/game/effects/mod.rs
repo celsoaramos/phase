@@ -42300,10 +42300,12 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
             count,
             zone: Some(Zone::Library),
             filter: None,
+            ..
         } => AbilityCost::Exile {
             count: count.saturating_mul(n),
             zone: Some(Zone::Library),
             filter: None,
+            constraint: None,
         },
         // CR 702.24a: Aboroth-class cumulative upkeep repeats the source
         // counter placement once for every age counter. Scaling its quantity
@@ -55367,6 +55369,7 @@ mod tests {
             count: 1,
             zone: Some(Zone::Library),
             filter: None,
+            constraint: None,
         };
 
         let expanded = expand_per_counter(&base, 3);
@@ -55377,6 +55380,7 @@ mod tests {
                 count: 3,
                 zone: Some(Zone::Library),
                 filter: None,
+                constraint: None,
             }
         );
     }

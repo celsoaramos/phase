@@ -24887,6 +24887,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                             zone: Zone::Graveyard,
                         }]),
                 )),
+                constraint: None,
             },
             printed_additional_cost_ordinal: None,
             repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
@@ -30096,6 +30097,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 count: 1,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             }));
 
         let gaps = card_face_gaps(&face);
@@ -30119,6 +30121,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 count: 1,
                 zone: Some(Zone::Library),
                 filter: None,
+                constraint: None,
             }));
 
         assert!(card_face_gaps(&face).is_empty());

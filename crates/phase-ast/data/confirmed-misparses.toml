@@ -1357,7 +1357,6 @@ face = [
   { key = "nick fury, agent of s.h.i.e.l.d.", class = "wrong_count", clauses = ["Power-up — {W}{U}{B}{R}{G}:", "Put the rest on the bottom of your library in a random order."] },
   { key = "nicol bolas, god-pharaoh", class = "wrong_count", clauses = ["[+1]: Each opponent exiles two cards from their hand."] },
   { key = "nicol bolas, planeswalker", class = "wrong_player", clauses = ["then sacrifices seven permanents of their choice."] },
-  { key = "night soil", class = "dropped_qualifier", clauses = ["{1}, Exile two creature cards from a single graveyard:"] },
   { key = "nightshade assassin", class = "missing_effect", clauses = ["When this creature enters, you may reveal X black cards in your hand.", "If you do, target creature gets -X/-X until end of turn."] },
   { key = "nightshade seer", class = "dropped_qualifier", clauses = ["Reveal any number of black cards in your hand."] },
   { key = "nightsky mimic", class = "dropped_qualifier", clauses = ["Whenever you cast a spell that's both white and black, this creature has base power and toughness 4/4 until end of turn and gains flying until end of turn."] },

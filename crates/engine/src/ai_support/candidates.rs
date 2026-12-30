@@ -2594,14 +2594,23 @@ pub fn candidate_actions_broad_with_probe(
             *min_count..=*count,
             sacrifice_payment_constraint(resume),
         ),
+        // CR 118.3 + CR 601.2h: an exile cost with a whole-set relation ("two
+        // creature cards from a single graveyard") offers only the selections
+        // that satisfy it, through the handler's own check.
         WaitingFor::PayCost {
             player,
             kind: PayCostKind::ExileFromZone { .. },
             choices,
             count,
             min_count,
-            ..
-        } => bounded_select_card_candidates(*player, choices, *min_count..=*count),
+            resume,
+        } => constrained_select_card_candidates(
+            state,
+            *player,
+            choices,
+            *min_count..=*count,
+            exile_payment_constraint(resume),
+        ),
         // CR 702.167b + CR 601.2h: craft materials with a whole-set constraint
         // offer only the selections that satisfy it.
         WaitingFor::PayCost {
@@ -6172,6 +6181,17 @@ fn sacrifice_payment_constraint(resume: &CostResume) -> Option<&ChooseFromZoneCo
     casting::find_non_self_sacrifice_cost(cost)?
         .constraint
         .as_deref()
+}
+
+/// The whole-set relation of the exile cost a `PayCost` prompt pays: the
+/// attached cost of a spell's leg, or the pending activation's cost.
+fn exile_payment_constraint(resume: &CostResume) -> Option<&ChooseFromZoneConstraint> {
+    let cost = match resume {
+        CostResume::SpellCost { cost, .. } => Some(cost.as_ref()),
+        CostResume::Spell { spell } => spell.activation_cost.as_ref(),
+        _ => None,
+    }?;
+    casting::find_non_self_exile_constraint(cost)
 }
 
 fn bounded_select_card_candidates(

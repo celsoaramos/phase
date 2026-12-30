@@ -1985,7 +1985,10 @@ export type ChooseFromZoneConstraint =
   // the engine validates the selected set on submission.
   | { type: "MatchEachFilter"; filters: TargetFilter[] }
   | { type: "SharesQualities"; qualities: string[]; relation: SharedQualityRelation }
-  | { type: "TotalManaValue"; comparator: string; value: number };
+  | { type: "TotalManaValue"; comparator: string; value: number }
+  // Mirrors Rust `SameOwner` (cards from a single graveyard); the engine
+  // validates the selected set on submission.
+  | { type: "SameOwner" };
 
 // Mirrors Rust `SharedQualityRelation` (relation among the chosen cards).
 export type SharedQualityRelation = "Shares" | "DoesNotShare";

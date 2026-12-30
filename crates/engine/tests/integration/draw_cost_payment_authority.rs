@@ -3185,6 +3185,7 @@ fn checked_restore_refuses_a_zone_choice_whose_cards_left() {
         count: 1,
         zone: Some(Zone::Graveyard),
         filter: None,
+        constraint: None,
     });
     checked_round_trip(runner.state()).expect("reach guard: the zone choice restores");
     let edited = save_with_listed_objects_exiled(&runner, |waiting| match waiting {
@@ -3596,6 +3597,7 @@ fn a_concession_that_removes_a_listed_graveyard_card_rederives_the_zone_choice()
                     count: 1,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 },
             ],
         }),

@@ -3552,6 +3552,7 @@ mod tests {
                 count: n,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             };
             let compound = AbilityCost::Composite {
                 costs: vec![

@@ -4176,6 +4176,7 @@ fn granted_escape_cost(exile_count: u32) -> Keyword {
                 count: exile_count,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             },
         ],
     }))
@@ -7752,6 +7753,7 @@ fn redemptor_dreadnought_flavor_word_line_is_its_additional_cost() {
                             zone: Zone::Graveyard
                         }]),
                 )),
+                constraint: None,
             },
             printed_additional_cost_ordinal: None,
             repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
@@ -21245,6 +21247,7 @@ fn mandatory_self_exile_cost_requires_exactly_one_source() {
                         zone,
                         count,
                         filter: Some(TargetFilter::SelfRef),
+                        constraint: None,
                     },
                 ],
             };
@@ -21509,6 +21512,7 @@ fn self_exile_from_hand_mana_ability_activates_from_hand() {
             filter: Some(TargetFilter::SelfRef),
             zone: Some(Zone::Hand),
             count: 1,
+            ..
         })
     ));
 }

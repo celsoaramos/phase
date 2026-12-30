@@ -24167,6 +24167,7 @@ fn effect_target_graveyard_card_gains_escape_compound_cost() {
                     count,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                    constraint: None,
                 },
             ],
         }))

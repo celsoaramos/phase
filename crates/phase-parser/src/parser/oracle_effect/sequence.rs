@@ -11100,7 +11100,8 @@ pub(super) fn unsupported_budgeted_keep(
         ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
-        | ChooseFromZoneConstraint::SharesQualities { .. } => true,
+        | ChooseFromZoneConstraint::SharesQualities { .. }
+        | ChooseFromZoneConstraint::SameOwner => true,
     }
 }
 

@@ -4794,12 +4794,11 @@ fn chosen_set_selection_constraint(
         Some(ChooseFromZoneConstraint::DistinctCardTypes { .. })
         | Some(ChooseFromZoneConstraint::MatchEachFilter { .. })
         | Some(ChooseFromZoneConstraint::TotalManaValue { .. })
-        | Some(ChooseFromZoneConstraint::SharesQualities { .. }) => {
-            SelectionConstraint::EngineValidatedCount {
-                min: min.min(u32::MAX as usize) as u32,
-                max: max.min(u32::MAX as usize) as u32,
-            }
-        }
+        | Some(ChooseFromZoneConstraint::SharesQualities { .. })
+        | Some(ChooseFromZoneConstraint::SameOwner) => SelectionConstraint::EngineValidatedCount {
+            min: min.min(u32::MAX as usize) as u32,
+            max: max.min(u32::MAX as usize) as u32,
+        },
     }
 }
 

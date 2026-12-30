@@ -1909,6 +1909,7 @@ mod tests {
                             count: 1,
                             zone: Some(Zone::Graveyard),
                             filter: None,
+                            constraint: None,
                         },
                     ],
                 },

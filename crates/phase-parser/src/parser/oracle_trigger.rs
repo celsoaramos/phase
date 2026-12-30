@@ -8642,6 +8642,7 @@ fn parse_unless_exile_cost(rest: &str) -> Option<AbilityCost> {
         count,
         zone: filter.extract_in_zone(),
         filter: Some(filter),
+        constraint: None,
     })
 }
 
@@ -8667,6 +8668,7 @@ fn parse_unless_exile_top_of_graveyard(branch: &str) -> Option<AbilityCost> {
         count: 1,
         zone: Some(Zone::Graveyard),
         filter: Some(filter),
+        constraint: None,
     })
 }
 

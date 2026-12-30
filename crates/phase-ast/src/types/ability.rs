@@ -1340,6 +1340,10 @@ pub enum ChooseFromZoneConstraint {
         qualities: Vec<SharedQuality>,
         relation: SharedQualityRelation,
     },
+    /// CR 108.3 + CR 400.3: the chosen cards all have one owner — cards
+    /// "from a single graveyard" (Night Soil), as each card in a graveyard is
+    /// in its owner's graveyard. The engine validates it on submission.
+    SameOwner,
 }
 
 /// Serialize a `Fixed` quantity as its bare number and any other quantity in
@@ -23896,6 +23900,14 @@ pub enum AbilityCost {
         zone: Option<Zone>,
         #[serde(default)]
         filter: Option<TargetFilter>,
+        /// CR 118.3 + CR 601.2h: a relation the exiled cards must have to one
+        /// another, checked against the whole chosen set — "two creature cards
+        /// from a single graveyard" (Night Soil) is
+        /// `ChooseFromZoneConstraint::SameOwner`. `None` when `filter` alone
+        /// constrains each card. Boxed: rarely present, and `AbilityCost` is
+        /// held inline in every cost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<Box<ChooseFromZoneConstraint>>,
     },
     /// CR 702.167a/b: Craft's "Exile [materials] from among permanents you
     /// control and/or cards in your graveyard" component. Distinct from
@@ -24157,6 +24169,7 @@ pub fn is_direct_resolution_optional_payment_branch(cost: &AbilityCost) -> bool 
             count,
             zone: Some(_),
             filter,
+            ..
         } => *count > 0 && matches!(filter, None | Some(TargetFilter::Typed(_))),
         AbilityCost::Discard { .. }
         | AbilityCost::Exile { .. }
@@ -53834,6 +53847,7 @@ mod tests {
             count: EXILE_COST_ANY_NUMBER,
             zone: Some(Zone::Hand),
             filter: None,
+            constraint: None,
         };
         assert_eq!(
             serde_json::to_value(&any_number).unwrap()["count"],
@@ -53843,6 +53857,7 @@ mod tests {
             count: EXILE_COST_X,
             zone: Some(Zone::Graveyard),
             filter: None,
+            constraint: None,
         };
         assert_eq!(
             serde_json::to_value(&x).unwrap()["count"],
@@ -53852,6 +53867,7 @@ mod tests {
             count: 2,
             zone: Some(Zone::Hand),
             filter: None,
+            constraint: None,
         };
         assert_eq!(
             serde_json::to_value(&fixed).unwrap()["count"],
@@ -57685,12 +57701,14 @@ mod tests {
             count: 1,
             zone: Some(Zone::Library),
             filter: None,
+            constraint: None,
         }
         .supports_cumulative_upkeep_payment());
         assert!(!AbilityCost::Exile {
             count: 1,
             zone: Some(Zone::Graveyard),
             filter: None,
+            constraint: None,
         }
         .supports_cumulative_upkeep_payment());
 
@@ -59224,6 +59242,7 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: Some(TypedFilter::creature().into()),
+                constraint: None,
             },
             AbilityCost::TapCreatures {
                 requirement: TapCreaturesRequirement::count(2),
@@ -60887,6 +60906,7 @@ mod tests {
                         count: 1,
                         zone: None,
                         filter: None,
+                        constraint: None,
                     },
                     vec![CostCategory::ExilesCards],
                 ),

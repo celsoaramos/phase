@@ -20364,6 +20364,7 @@ fn graveyard_cast_permission_demilich_additional_exile() {
                 count,
                 zone,
                 filter,
+                ..
             },
         mode,
     }) = extra_cost
@@ -20443,6 +20444,7 @@ fn graveyard_cast_permission_helbrute_additional_exile() {
                 count,
                 zone,
                 filter,
+                ..
             },
         mode,
     }) = extra_cost

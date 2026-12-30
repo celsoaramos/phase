@@ -8286,6 +8286,7 @@ mod tests {
                         zone: Zone::Graveyard,
                     }]),
             )),
+            constraint: None,
         });
         {
             let object = state.objects.get_mut(&source).unwrap();

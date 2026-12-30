@@ -311,6 +311,7 @@ mod tests {
                         count: 1,
                         zone: Some(Zone::Hand),
                         filter: None,
+                        constraint: None,
                     },
                 ],
             }),

@@ -1981,6 +1981,7 @@ pub(super) fn handle_unless_payment(
                 count,
                 zone: Some(Zone::Library),
                 filter: None,
+                ..
             } => {
                 if !pay_top_library_exile_cost(
                     state,
@@ -1999,6 +2000,7 @@ pub(super) fn handle_unless_payment(
                 count,
                 zone: Some(Zone::Graveyard),
                 filter: Some(ref filter),
+                ..
             } => {
                 if !pay_forced_zone_exile_cost(
                     state,

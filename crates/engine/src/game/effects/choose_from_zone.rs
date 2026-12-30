@@ -3100,7 +3100,8 @@ pub(crate) fn fix_choice_constraint_bound(
         }
         ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
-        | ChooseFromZoneConstraint::SharesQualities { .. } => constraint.clone(),
+        | ChooseFromZoneConstraint::SharesQualities { .. }
+        | ChooseFromZoneConstraint::SameOwner => constraint.clone(),
     })
 }
 
@@ -3154,6 +3155,15 @@ pub fn selection_satisfies_constraint(
                 total.checked_add(mana_value)
             });
             total.is_some_and(|total| comparator.evaluate(total, *value))
+        }
+        // CR 108.3 + CR 400.3: every chosen card has the same owner; a missing
+        // object authorizes nothing.
+        Some(ChooseFromZoneConstraint::SameOwner) => {
+            let owners = chosen
+                .iter()
+                .map(|id| state.objects.get(id).map(|object| object.owner))
+                .collect::<Option<Vec<_>>>();
+            owners.is_some_and(|owners| owners.windows(2).all(|pair| pair[0] == pair[1]))
         }
     }
 }

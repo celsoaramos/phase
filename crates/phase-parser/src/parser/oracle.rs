@@ -1489,6 +1489,7 @@ pub(crate) fn parse_graveyard_keyword_continuation(
                             count: exile_count,
                             zone: Some(Zone::Graveyard),
                             filter: None,
+                            constraint: None,
                         },
                     ],
                 },
@@ -12139,6 +12140,7 @@ fn mandatory_self_exile_zone(cost: &AbilityCost) -> Option<&Option<Zone>> {
         filter: Some(TargetFilter::SelfRef),
         zone,
         count: 1,
+        ..
     } = cost
     {
         Some(zone)
