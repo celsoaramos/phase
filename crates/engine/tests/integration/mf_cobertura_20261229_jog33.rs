@@ -1807,6 +1807,66 @@ fn ulamogs_nullifier_processes_two_opponent_cards_to_counter_a_spell() {
 }
 
 // ---------------------------------------------------------------------------
+// Krang, the All-Powerful
+// ---------------------------------------------------------------------------
+
+const KRANG: &str = "If a player drawing a card causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.\n\
+Whenever a player draws their second card each turn, put a +1/+1 counter on Krang.";
+
+/// CR 603.2d + CR 121.2: P1 drawing two cards triggers P0's "whenever a
+/// player draws a card" twice per card (4 life) and Krang's second-card
+/// trigger twice (two counters); P1's own draw trigger is not doubled.
+#[test]
+fn krang_doubles_draw_triggers_of_its_controllers_permanents() {
+    use engine::types::counter::CounterType;
+    let mut sc = GameScenario::new_n_player(3, 571);
+    sc.at_phase(Phase::PreCombatMain);
+    let krang = sc
+        .add_creature_from_oracle(P0, "Krang, the All-Powerful", 3, 3, KRANG)
+        .as_artifact_creature()
+        .id();
+    sc.add_enchantment_from_oracle(
+        P0,
+        "Biblioteca",
+        "Whenever a player draws a card, you gain 1 life.",
+    );
+    sc.add_enchantment_from_oracle(
+        P1,
+        "Biblioteca de P1",
+        "Whenever a player draws a card, you gain 1 life.",
+    );
+    let draw = sc
+        .add_spell_to_hand_from_oracle(P1, "Saber", true, "Draw two cards.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    sc.with_library_top(P1, &["Island"; 4]);
+    let mut runner = sc.build();
+    act(&mut runner, GameAction::PassPriority);
+    cast(&mut runner, draw, Vec::new());
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::OrderTriggers { triggers, .. } => Some(GameAction::OrderTriggers {
+                order: (0..triggers.len()).collect(),
+            }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    let state = runner.state();
+    assert_eq!(state.players[0].life, 24, "two draws, each trigger doubled");
+    assert_eq!(state.players[1].life, 22, "P1's trigger is not doubled");
+    assert_eq!(
+        state.objects[&krang]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(2)
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
