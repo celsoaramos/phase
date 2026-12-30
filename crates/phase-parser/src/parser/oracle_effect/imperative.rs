@@ -11582,10 +11582,29 @@ pub(super) fn parse_utility_imperative_ast(
         let (input, _) = tag("equipment that ").parse(input)?;
         let (input, _) = alt((tag("was "), tag("were "))).parse(input)?;
         let (input, _) = tag("attached to ").parse(input)?;
-        let (input, _) = alt((tag("~"), tag("it"), tag("this equipment"))).parse(input)?;
+        let (input, anaphoric) = alt((
+            value(false, tag("~")),
+            value(true, tag("it")),
+            value(false, tag("this equipment")),
+        ))
+        .parse(input)?;
         let (input, _) = tag(" to ").parse(input)?;
-        Ok((input, multi_target))
+        Ok((input, (multi_target, anaphoric)))
     }) {
+        let (multi_target, anaphoric) = multi_target;
+        // CR 400.7f + CR 603.10a: an anaphoric "it" naming the trigger object
+        // ("Whenever Cass or another creature you control dies, … Equipment that
+        // were attached to it") reads THAT object's attachments as it left, not
+        // the ability source's — the source is Cass even when another creature
+        // died.
+        let former_host = if anaphoric && resolve_it_pronoun(ctx) == TargetFilter::TriggeringSource
+        {
+            AttachmentReferent::Host {
+                filter: Box::new(TargetFilter::TriggeringSource),
+            }
+        } else {
+            AttachmentReferent::Source
+        };
         // CR 608.2c: "to that creature" names the chosen Aura host from the prior
         // return/attach clause (Cass), not the dying creature. Force ParentTarget
         // for that demonstrative; other recipients keep attach-recipient dispatch.
@@ -11622,9 +11641,7 @@ pub(super) fn parse_utility_imperative_ast(
                 attachment: TargetFilter::Typed(
                     TypedFilter::default()
                         .subtype("Equipment".to_string())
-                        .properties(vec![FilterProp::AttachedTo {
-                            to: AttachmentReferent::Source,
-                        }]),
+                        .properties(vec![FilterProp::AttachedTo { to: former_host }]),
                 ),
                 target,
                 multi_target,

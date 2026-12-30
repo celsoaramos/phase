@@ -14106,6 +14106,31 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         }
     }
 
+    // CR 400.7f + CR 603.10a: "that was/were attached to it", where "it" is the
+    // trigger object of a leaves-the-battlefield trigger, names the attachments
+    // that object had as it left (Cass, Hand of Vengeance: "Aura cards that were
+    // attached to it from your graveyard"). Any other antecedent of "it" stays
+    // with the effect layer's per-clause binding.
+    if let Ok((rest, _)) = (
+        tag::<_, _, OracleError<'_>>("that "),
+        alt((tag("was "), tag("were "))),
+        tag("attached to it"),
+        not(satisfy(|c: char| c.is_alphanumeric() || c == '\'')),
+    )
+        .parse(trimmed)
+    {
+        if ctx.in_trigger && resolve_it_pronoun(ctx) == TargetFilter::TriggeringSource {
+            return Some((
+                vec![FilterProp::AttachedTo {
+                    to: AttachmentReferent::Host {
+                        filter: Box::new(TargetFilter::TriggeringSource),
+                    },
+                }],
+                leading_ws + (trimmed.len() - rest.len()),
+            ));
+        }
+    }
+
     if let Some(parsed) = parse_attached_to_host_relative_clause_suffix(trimmed, leading_ws) {
         return Some(parsed);
     }

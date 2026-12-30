@@ -2547,13 +2547,53 @@ fn attached_to_referent(
                         .trigger_source_context
                         .as_ref()
                         .is_some_and(|context| context.identity.reference == referent.pin)
-                    && record
-                        .attachments
-                        .iter()
-                        .any(|attachment| attachment.identity == Some(candidate_identity))
+                    && record.attachments.iter().any(|attachment| {
+                        attachment.identity == Some(candidate_identity)
+                            || aura_card_found_after_host_left(
+                                state,
+                                attachment,
+                                candidate,
+                                candidate_id,
+                            )
+                    })
             })
         }
     }
+}
+
+/// CR 400.7f: an ability that triggers when an enchanted permanent leaves the
+/// battlefield can find the new object each Aura enchanting it became in its
+/// owner's graveyard, when the Aura was put there at the same time or by the
+/// CR 704.5m state-based action for not being attached to a permanent ("return
+/// any number of Aura cards that were attached to it from your graveyard",
+/// Cass, Hand of Vengeance). The Aura card's own last move must be that one —
+/// battlefield to graveyard, out of the incarnation the host's snapshot holds —
+/// so a card that moved again since is a new object the ability cannot find
+/// (CR 400.7).
+fn aura_card_found_after_host_left(
+    state: &GameState,
+    attachment: &crate::types::game_state::AttachmentSnapshot,
+    candidate: &GameObject,
+    candidate_id: ObjectId,
+) -> bool {
+    attachment.kind == crate::types::ability::AttachmentKind::Aura
+        && attachment.object_id == candidate_id
+        && candidate.zone == Zone::Graveyard
+        && state
+            .zone_changes_this_turn
+            .iter()
+            .rev()
+            .find(|record| record.object_id == candidate_id)
+            .is_some_and(|record| {
+                record.from_zone == Some(Zone::Battlefield)
+                    && record.to_zone == Zone::Graveyard
+                    && record
+                        .trigger_source_context
+                        .as_ref()
+                        .is_some_and(|context| {
+                            attachment.identity == Some(context.identity.reference)
+                        })
+            })
 }
 
 /// CR 301.5 + CR 303.4: live leg of [`attached_to_referent`] for a declared-slot
