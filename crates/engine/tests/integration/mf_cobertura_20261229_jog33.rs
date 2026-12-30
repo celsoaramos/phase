@@ -135,6 +135,74 @@ fn stack_empty(state: &GameState) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// Steel Hellkite
+// ---------------------------------------------------------------------------
+
+const STEEL_HELLKITE: &str = "Flying\n\
+{2}: This creature gets +1/+0 until end of turn.\n\
+{X}: Destroy each nonland permanent with mana value X whose controller was dealt combat damage by this creature this turn. Activate only once each turn.";
+
+/// CR 510.2 + CR 107.3a: after the Hellkite hits P1, X=2 destroys P1's 2-mana
+/// permanents only; P2 (not hit) and the Hellkite's controller keep theirs, and
+/// P1's 3-mana permanent survives.
+#[test]
+fn steel_hellkite_destroys_only_the_damaged_players_permanents_of_mana_value_x() {
+    let mut sc = GameScenario::new_n_player(3, 301);
+    sc.at_phase(Phase::PreCombatMain);
+    let hellkite = sc
+        .add_creature_from_oracle(P0, "Steel Hellkite", 5, 5, STEEL_HELLKITE)
+        .with_mana_cost(ManaCost::generic(6))
+        .id();
+    let p1_two = sc
+        .add_creature(P1, "Dois de P1", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let p1_three = sc
+        .add_creature(P1, "Tres de P1", 3, 3)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let p2_two = sc
+        .add_creature(P2, "Dois de P2", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let mine_two = sc
+        .add_creature(P0, "Dois Meu", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let mut runner = sc.build();
+    drive(
+        &mut runner,
+        &[(hellkite, AttackTarget::Player(P1))],
+        no_prompts,
+        |state| state.phase == Phase::PostCombatMain,
+    );
+    assert_eq!(runner.state().players[1].life, 15);
+    add_mana(&mut runner, P0, &[(ManaType::Colorless, 2)]);
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: hellkite,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::ChooseXValue { .. } => Some(GameAction::ChooseX { value: 2 }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&p1_two].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&p1_three].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&p2_two].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&mine_two].zone, Zone::Battlefield);
+}
+
+// ---------------------------------------------------------------------------
 // Seal of the Guildpact
 // ---------------------------------------------------------------------------
 
