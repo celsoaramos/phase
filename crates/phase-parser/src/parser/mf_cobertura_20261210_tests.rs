@@ -8802,3 +8802,21 @@ fn then_continuation_after_an_owner_move_runs_for_that_owner() {
         "the shuffle's owners investigate: {def:#?}"
     );
 }
+
+/// CR 611.2c: "That spell has undaunted." after a cast-from-exile grant gives
+/// the keyword to the spell cast through it (a player grant of
+/// `CastWithKeyword` keyed to the exiled card), never to the trigger's source.
+#[test]
+fn that_spell_has_keyword_rides_the_exile_cast_grant() {
+    let def = crate::parser::oracle_effect::parse_effect_chain(
+        "Look at the top four cards of your library. You may exile a creature card from among them. Put the rest on the bottom of your library in any order. For as long as that card remains exiled, you may cast it. That spell has undaunted.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let text = format!("{def:?}");
+    assert!(
+        text.contains("CastWithKeyword")
+            && text.contains("Undaunted")
+            && !text.contains("TriggeringSource"),
+        "{def:#?}"
+    );
+}
