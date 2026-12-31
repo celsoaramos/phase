@@ -21,8 +21,8 @@
    "trechos": [
     "If this spell was kicked, it deals damage equal to that permanent's mana value to target creature."
    ],
-   "resultado": "defeito",
-   "nota": "O dano do chute vai para ParentTarget (o artefato/encantamento destruído); falta o alvo \"target creature\"."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: A parte chutada que declara o próprio alvo (\"If this spell was kicked, it deals damage equal to that permanent's mana value to target creature\") mantém esse alvo, e só o declara se a mágica foi chutada (CR 702.33g: o kicker é anunciado antes dos alvos). Testes orims_thunder_kicked_deals_the_destroyed_permanents_mana_value e orims_thunder_unkicked_only_destroys (3 jogadores). Unstable Footing sai do mesmo jeito."
   },
   {
    "carta": "Wild Ricochet",
@@ -40,8 +40,8 @@
     "It gains \"At the beginning of your end step, return this creature to its owner's hand.\"",
     "Then put the rest of the cards revealed this way on the bottom of your library in any order."
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_aethermages_touch_returns_the_creature_at_end_step: a criatura entra, mas a habilidade concedida fica na própria mágica (SelfRef) e a criatura não volta no fim do turno."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: A única carta que o olhar pôs no campo é o antecedente do \"it\" seguinte: a criatura volta para a mão no final do turno. Teste aethermages_touch_returns_the_creature_it_put_onto_the_battlefield. Winota, Joiner of Forces sai do mesmo jeito (o Humano posto no campo ganha indestrutível)."
   },
   {
    "carta": "Sunbird's Invocation",
@@ -50,8 +50,8 @@
     "You may cast a spell with mana value X or less from among cards revealed this way without paying its mana cost.",
     "Put the rest on the bottom of your library in a random order."
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_sunbirds_invocation_casts_from_the_revealed_cards: não oferece conjurar o card revelado; só pede um card para pôr no fundo (contagem 1 em vez do resto)."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"cast a spell with mana value X or less from among cards revealed this way\" lê o conjunto revelado e mantém o limite de valor de mana; os não conjurados vão para o fundo. Testes sunbirds_invocation_casts_a_revealed_spell_of_lesser_mana_value e sunbirds_invocation_declined_bottoms_every_revealed_card."
   },
   {
    "carta": "Wildfire Devils",
@@ -60,8 +60,8 @@
     "That player exiles an instant or sorcery card from their graveyard.",
     "You may cast the copy without paying its mana cost."
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_wildfire_devils_controller_casts_the_copy (3 jogadores): quem escolhe o card exilado é o controlador, não o jogador sorteado."
+   "resultado": "certa",
+   "nota": "Conferida em card/mf-cobertura-20261230-cel63: O jogador aleatório já escolhe o card exilado e o controlador conjura a cópia; o defeito anotado não se reproduz. Teste wildfire_devils_random_player_exiles_and_controller_casts_the_copy (3 jogadores). Sem mudança de código."
   },
   {
    "carta": "Adarkar Valkyrie",
@@ -124,8 +124,8 @@
     "{W}{W}, {T}, Untap two tapped creatures you control: Draw a card.",
     "{W}{W}{W}{W}{W}, {T}, Untap fifteen tapped creatures you control: You win the game."
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_halo_fountain_draw_untaps_two_creatures: o custo \"untap ... creatures\" não é pagável (Effect-as-cost not yet resolvable) e \"two\"/\"fifteen\" perdem a contagem."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: O custo \"untap N tapped creatures you control\" virou um desvirar escolhido por criatura (CR 118.3 + CR 701.26b), pago perna a perna, e a habilidade só é ativável com criaturas viradas suficientes (CR 601.2h + CR 602.2b). Testes halo_fountain_untaps_two_chosen_creatures_to_draw, halo_fountain_needs_as_many_tapped_creatures_as_it_untaps e halo_fountain_wins_by_untapping_fifteen_creatures. Crackleburr sai do mesmo jeito."
   },
   {
    "carta": "Shield Broker",
@@ -142,8 +142,8 @@
    "trechos": [
     "then goad each creature that had a double strike counter put on it this way."
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_spectacular_showdown_goads_only_the_countered_creature (3 jogadores): goad em todas as criaturas, não só na que recebeu o marcador."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"each creature that had a +1/+1 counter put on it this way\" lê o conjunto que recebeu os marcadores, e a sobrecarga transforma o pôr marcador em alvo num pôr marcador em cada criatura (CR 702.96b). Testes spectacular_showdown_goads_only_the_creature_that_got_the_counter e spectacular_showdown_overloaded_goads_every_creature (3 jogadores). Fangs of Kalonia sai do mesmo jeito."
   },
   {
    "carta": "Stranglehold",
@@ -151,8 +151,8 @@
    "trechos": [
     "If an opponent would begin an extra turn, that player skips that turn instead."
    ],
-   "resultado": "defeito",
-   "nota": "A substituição OnlyExtraTurn não confere o jogador: pula também os turnos extras do próprio controlador."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"If an opponent would begin an extra turn\" lê de quem é o turno: só o turno extra de oponente é pulado, o do controlador não. Testes stranglehold_skips_an_opponents_extra_turn e stranglehold_lets_its_controller_take_an_extra_turn (3 jogadores)."
   },
   {
    "carta": "Tariel, Reckoner of Souls",
@@ -170,8 +170,8 @@
     "X can't be 0.",
     "If that artifact is an Equipment, attach it to this creature."
    ],
-   "resultado": "defeito",
-   "nota": "Pela leitura: \"X can't be 0\" é descartado e o chute {X} aceita X=0 (tomaria artefato de valor 0, como Tesouro). Conferir em teste ao corrigir."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"X can't be 0\" na linha do kicker não era lido: agora é um piso no X anunciado com o kicker (CR 107.3a + CR 601.2b), guardado na carta porque a criatura não tem habilidade de mágica. A restrição de X virou um limite com comparador (\"X can't be greater than\" = no máximo; \"X can't be 0\" = no mínimo 1). Teste thieving_skydiver_kicked_x_cant_be_zero_and_steals_the_equipment (3 jogadores, carta real): o anúncio pede mínimo 1 e recusa 0; com X = 1 ela toma o Equipamento de MV 1 e o prende a si, e o artefato de MV 3 fica. O registro de protocolo 709d3514 cobre a variante serializada nova."
   },
   {
    "carta": "Wave of Reckoning",
@@ -188,8 +188,8 @@
    "trechos": [
     "Whenever another player casts a spell from anywhere other than their hand, draw a card."
    ],
-   "resultado": "defeito",
-   "nota": "O gatilho de conjurar não restringe a \"another player\" (o controlador também compra) e \"for as long as that card remains exiled\" fica Unrecognized."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"another player casts\" restringe quem conjura a outro jogador que não o controlador. Testes aerial_extortionist_draws_when_another_player_casts_from_the_graveyard, aerial_extortionist_ignores_its_controllers_casts_and_hand_casts e aerial_extortionist_lets_the_owner_cast_the_exiled_card (3 jogadores)."
   },
   {
    "carta": "Inscription of Abundance",
@@ -208,8 +208,8 @@
    "trechos": [
     "Cats you control have protection from Rats."
    ],
-   "resultado": "defeito",
-   "nota": "Teste existente hungry_lynx_protects_its_cats_and_rewards_a_rat_death: só criaturas Cat recebem proteção; um Cat não criatura fica de fora (CR 109.2)."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: O sujeito de subtipo sem 'creatures' agora vale para todo permanente Cat (CR 109.2): um artefato Cat de P0 ganha proteção contra Ratos; teste hungry_lynx_protects_a_noncreature_cat (3 jogadores)."
   },
   {
    "carta": "Vial Smasher the Fierce",
@@ -226,8 +226,8 @@
    "trechos": [
     "When this creature leaves the battlefield, exile all tokens created with it at the beginning of the next end step."
    ],
-   "resultado": "defeito",
-   "nota": "Ao sair do campo exila todos os tokens, não só os criados com ele."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: Ao sair do campo, o gatilho atrasado exila só os tokens criados com ele: o 'criado com ele' reconhece a encarnação que saiu do campo (CR 607.2c + CR 603.10a); teste arcane_artisan_exiles_only_the_tokens_created_with_it (3 jogadores)."
   },
   {
    "carta": "Aspiring Champion",
@@ -244,8 +244,8 @@
    "trechos": [
     "When this creature dies, you may pay an amount of {E} equal to target nonland permanent's mana value. When you do, destroy that permanent."
    ],
-   "resultado": "defeito",
-   "nota": "A energia paga é um X sem vínculo ao valor de mana e o Destroy aponta para ParentTarget sem alvo declarado."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: A energia paga agora é o valor de mana da permanente-alvo (o alvo é anunciado pela própria quantia, CR 115.1) e \"destroy that permanent\" no gatilho reflexivo destrói esse alvo, não a própria Behemoth. Testes behemoth_of_vault_0_pays_the_targets_mana_value_and_destroys_it (3 jogadores, dois candidatos a alvo, paga 3 de 5 energias) e behemoth_of_vault_0_without_enough_energy_destroys_nothing."
   },
   {
    "carta": "Bladegriff Prototype",
@@ -271,8 +271,8 @@
    "trechos": [
     "As long as Breathkeeper Seraph is paired with another creature, each of those creatures has \"When this creature dies, you may return it to the battlefield under its owner's control at the beginning of your next upkeep.\""
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_breathkeeper_seraph_returns_the_paired_creature: a criatura pareada recebe a habilidade, mas ao morrer o gatilho não dispara e ela não volta."
+   "resultado": "certa",
+   "nota": "Conferida em card/mf-cobertura-20261230-cel63: O defeito anotado não se reproduz mais: o teste triagem_breathkeeper_seraph_returns_the_paired_creature passa (a criatura pareada morre e volta na manutenção seguinte do controlador). Sem mudança de código neste bloco."
   },
   {
    "carta": "Chandra, Awakened Inferno",
@@ -290,8 +290,8 @@
    "trechos": [
     "Counter target spell you don't control."
    ],
-   "resultado": "pendente",
-   "nota": "Modo normal confere na leitura (mágica que você não controla); a sobrecarga ainda não foi jogada."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: Com sobrecarga, o 'counter target spell you don't control' vira 'counter each spell you don't control' (CR 702.96b): antes o efeito ficava de alvo único e a conjuração pedia alvo. Teste counterflux_overloaded_counters_each_spell_you_dont_control (3 jogadores: as mágicas de P1 e P2 são contra-atacadas e a de P0 resolve)."
   },
   {
    "carta": "Cream of the Crop",
@@ -350,8 +350,8 @@
     "For as long as that card remains exiled, you may cast it.",
     "That spell has undaunted."
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_durnan_exiles_a_castable_undaunted_creature (3 jogadores): o card exilado pode ser conjurado, mas sem o desconto de undaunted ({3} não baixa para {1})."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"That spell has undaunted\" depois da permissão de conjurar do exílio vale para o card exilado, não para o Durnan, e é fixado na resolução. Testes durnan_casts_the_exiled_creature, durnan_exiled_creature_costs_one_less_per_opponent e durnan_exiled_creature_still_costs_the_rest (3 jogadores)."
   },
   {
    "carta": "Dusk Mangler",
@@ -368,8 +368,8 @@
    "trechos": [
     "The owner of target spell, nonland permanent, or card in a graveyard puts it on their choice of the top or bottom of their library."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o filtro do alvo não corresponde a \"spell, activated or triggered ability, or card in a graveyard\"."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: O alvo \"spell, nonland permanent, or card in a graveyard\" era lido com a zona do cemitério em todas as pernas (nenhuma mágica nem permanente era alvo válido) e o \"nonland\" ia para a carta. Agora a mágica está na pilha, a permanente no campo e a carta é qualquer carta de um cemitério (CR 109.2 + CR 400.1). Testes endless_detour_tucks_a_nonland_permanent, endless_detour_tucks_any_card_in_a_graveyard e endless_detour_tucks_a_spell (3 jogadores; o dono escolhe topo ou fundo)."
   },
   {
    "carta": "Experimental Lab // Staff Room",
@@ -377,8 +377,8 @@
    "trechos": [
     "then put two +1/+1 counters and a trample counter on that creature."
    ],
-   "resultado": "pendente",
-   "nota": "Porta de Room: falta montar o destrancar no teste para jogar \"manifest dread, then put two +1/+1 counters and a trample counter\"."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: Ao destrancar a porta, os dois marcadores +1/+1 e o marcador de atropelar vão para a criatura manifestada: o segundo item da lista de marcadores lia ParentTarget, que não tem alvo aqui, e agora repete o LastCreated (CR 608.2c + CR 701.62a). Teste experimental_lab_unlock_counters_land_on_the_manifested_creature, com a carta real e a porta destrancada pela ação especial."
   },
   {
    "carta": "Finest Hour",
@@ -530,8 +530,8 @@
    "trechos": [
     "At the beginning of each player's upkeep, that player may put a doom counter on this artifact or remove a doom counter from it."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: quem escolhe é o Controller em vez do jogador ativo."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: Na manutenção de cada jogador, é esse jogador quem decide e escolhe pôr ou tirar o marcador (CR 608.2d), numa pergunta só; teste lavabrink_floodgates_the_upkeep_player_chooses (3 jogadores, manutenção de P1)."
   },
   {
    "carta": "Lorcan, Warlock Collector",
@@ -548,8 +548,8 @@
    "trechos": [
     "{X}{U}{U}{B}{B}, Exile X creature cards from your graveyard: Transform Ludevic."
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_ludevic_exiles_x_creature_cards: o custo de exilar X cards de criatura não tem contagem e o motor entra em pânico (\"non-self sacrifice/exile cost unhandled\")."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: O custo \"Exile X creature cards from your graveyard\" é lido em todo canal de custo: a ativação anuncia X e exila exatamente X cards. Teste ludevic_exiles_x_creature_cards_to_transform. Saem do mesmo jeito Winter, Cursed Rider (exaustão), Taigam, Master Opportunist e o flashback de Flash of Insight, com testes próprios."
   },
   {
    "carta": "Maddening Hex",
@@ -714,8 +714,8 @@
     "You may cast a spell with mana value 3 or less from among them without paying its mana cost.",
     "Put the rest on the bottom of your library in a random order."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o Dig só olha os cards, mas a conjuração busca ExiledBySource; nada é exilado, então nada pode ser conjurado."
+   "resultado": "certa",
+   "nota": "Conferida em card/mf-cobertura-20261230-cel63: A carta já joga: conjura uma mágica vista de valor de mana 3 ou menos e, recusando, as duas vão para o fundo. Testes perception_bobblehead_casts_a_seen_spell_of_mana_value_three_or_less e perception_bobblehead_declined_bottoms_both. Sem mudança de código."
   },
   {
    "carta": "Phantom Steed",
@@ -741,8 +741,8 @@
    "trechos": [
     "If a creature an opponent controls would die, instead exile it and put a number of +1/+1 counters equal to that creature's power on this creature."
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_ravenous_slime_eats_the_dying_creature: a criatura do oponente é exilada, mas o Slime fica com 0 marcadores."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: Já corrigida pelo PR de relatos de 30/12 (o Slime cresce pelo poder da criatura exilada); conferido nesta branch pelos testes ravenous_slime_exiles_an_opponents_dying_creature_and_grows (3 jogadores, 3 marcadores) e ravenous_slime_leaves_its_controllers_creatures_alone."
   },
   {
    "carta": "Rayami, First of the Fallen",
@@ -761,8 +761,8 @@
     "When that creature dies this turn,",
     "return a creature card from its owner's graveyard to the battlefield under the control of that creature's owner."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: falta a restrição de que o card venha do cemitério do dono da criatura morta."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: O card devolvido vem só do cemitério do dono da criatura escolhida e entra sob o controle dele (CR 108.3 + CR 608.2c); teste reincarnation_returns_only_from_the_dead_creatures_owners_graveyard (3 jogadores)."
   },
   {
    "carta": "River Song's Diary",
@@ -770,8 +770,8 @@
    "trechos": [
     "At the beginning of your upkeep, if there are four or more cards exiled with this artifact, choose one of them at random."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o conjunto de candidatas é todo card seu exilado, não só os exilados pelo Diary."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"choose one of them\" depois da contagem do exílio ligado lê a pilha ligada ao artefato, seja quem for o dono dos cards. Teste river_songs_diary_casts_one_of_the_cards_it_exiled (3 jogadores)."
   },
   {
    "carta": "Rooting Moloch",
@@ -788,8 +788,8 @@
    "trechos": [
     "Return target exiled card with flashback you own to your hand."
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_runic_repetition_returns_a_flashback_card: o alvo é aceito, mas o card fica no exílio ao resolver."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: Um alvo único de retorno localizado fora do campo por uma zona explícita sai dessa zona: o card com flashback exilado volta para a mão. Teste runic_repetition_returns_the_exiled_flashback_card."
   },
   {
    "carta": "Scion of the Ur-Dragon",
@@ -835,8 +835,8 @@
     "[−6]: Destroy up to three target creatures and/or other planeswalkers.",
     "Return each card put into a graveyard this way to the battlefield under your control."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o -6 não inclui planeswalkers."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: No −6, \"up to three target creatures and/or other planeswalkers\" junta as duas classes no alvo, e \"other\" exclui o próprio Sorin. Testes sorin_minus_six_takes_a_creature_and_another_planeswalker e sorin_minus_six_cannot_target_itself (3 jogadores)."
   },
   {
    "carta": "Spirit of Resilience",
@@ -844,8 +844,8 @@
    "trechos": [
     "then you may have this creature become a copy of an artifact or creature card from among those cards until end of turn."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: as candidatas da cópia não se limitam a \"those cards\"."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"a copy of a creature card from among those cards\" é escolhido na resolução entre os cards do lote do gatilho, mesmo que tenham saído do cemitério. Testes spirit_of_resilience_copies_a_card_that_left_the_graveyard e spirit_of_resilience_without_a_creature_card_only_grows."
   },
   {
    "carta": "Steam Augury",
@@ -855,8 +855,8 @@
     "An opponent chooses one of those piles.",
     "Put that pile into your hand and the other into your graveyard."
    ],
-   "resultado": "defeito",
-   "nota": "Teste triagem_steam_augury_splits_hand_and_graveyard: nenhuma pilha é oferecida e os cinco cards ficam no grimório."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"You separate those cards into two piles and an opponent chooses one of them\": quem separa é o controlador e quem escolhe é o oponente nomeado; a pilha escolhida vai para a mão e a outra para o cemitério. Testes steam_augury_you_separate_and_the_opponent_you_name_chooses e steam_augury_the_other_pile_goes_to_the_graveyard (3 jogadores)."
   },
   {
    "carta": "Stumpsquall Hydra",
@@ -912,8 +912,8 @@
    "trechos": [
     "{1}, {T}: Copy target activated or triggered ability you control from another legendary source that's not a commander."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: falta a exigência de que a criatura não seja comandante."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: A fonte da habilidade copiada agora exige 'não é comandante' (CR 903.3), junto de lendária e outra; teste de parser ability_source_not_a_commander_restricts_the_source."
   },
   {
    "carta": "Transforming Flourish",
@@ -931,8 +931,8 @@
    "trechos": [
     "If an opponent would begin an extra turn, that player skips that turn instead."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: a condição OnlyExtraTurn não confere qual jogador começa o turno."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"If an opponent would begin an extra turn\" pula só o turno extra de oponente (a mesma leitura de Stranglehold). Teste trouble_in_pairs_skips_only_an_opponents_extra_turn (3 jogadores). Ugin's Nexus (\"a player\") pula o de qualquer jogador, com teste próprio."
   },
   {
    "carta": "Vanish into Memory",
@@ -1014,8 +1014,8 @@
    "trechos": [
     "Other Zombies have \"{B}: Regenerate this permanent.\""
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o sujeito ficou restrito a Zumbis criatura, como a nota já registrada para Hungry Lynx."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: Mesma correção de classe: um Zumbi não criatura ganha a regeneração e o landwalk segue só para Zumbis; teste zombie_master_grants_regeneration_to_a_noncreature_zombie."
   },
   {
    "carta": "Angel of Salvation",
@@ -1032,8 +1032,8 @@
    "trechos": [
     "Each other creature you control enters with a number of additional +1/+1 counters on it equal to Arwen's toughness."
    ],
-   "resultado": "defeito",
-   "nota": "Nota já registrada em census_release_batch_12: a resistência lida fica velha num caso de borda."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: Leitura de poder/resistência de uma permanente não criatura no campo vale 0 (CR 208.3): sob One with the Stars, Arwen não dá marcadores. Testes arwen_weaver_of_hope_adds_counters_equal_to_her_toughness (controle, 1 marcador) e arwen_weaver_of_hope_that_is_not_a_creature_adds_none."
   },
   {
    "carta": "Blink",
@@ -1042,8 +1042,8 @@
     "Its owner shuffles it into their library, then investigates.",
     "II, IV — Create a 2/2 black Alien Angel artifact creature token with first strike, vigilance, and \"Whenever an opponent casts a creature spell, this token isn't a creature until end of turn.\""
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: quem investiga é o controlador, não o dono."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: \"Its owner shuffles it into their library, then investigates\": quem investiga é o dono da criatura embaralhada, não o controlador do capítulo. Teste blink_chapter_one_shuffles_the_creature_away_and_its_owner_investigates (3 jogadores)."
   },
   {
    "carta": "Dalek Drone",
@@ -1118,8 +1118,8 @@
     "You may cast it without paying its mana cost for as long as it remains exiled.",
     "At the beginning of the next end step, if you haven't cast it, return it to its owner's hand."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: falta conferir \"if you haven't cast it\"; e o conjunto exilado fica vazio (nota já registrada em lasting_play_from_exile_permission)."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261230-cel63: A revelação aleatória da mão entrega o card ao exílio, e o \"return it\" atrasado devolve esse card exilado ao dono se não foi conjurado. Testes planeswalkers_mischief_uncast_card_returns_to_its_owner, planeswalkers_mischief_casts_the_exiled_card_for_free e planeswalkers_mischief_leaves_a_revealed_creature_in_hand (3 jogadores). Psychic Theft sai do mesmo jeito, com teste."
   },
   {
    "carta": "The Curse of Fenric",
