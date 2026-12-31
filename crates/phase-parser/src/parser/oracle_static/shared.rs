@@ -3931,6 +3931,7 @@ fn parse_gated_top_card_look_and_cast(tp: &TextPair<'_>) -> Option<Vec<StaticDef
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     })
     .affected(filter.clone())
     .condition(condition)

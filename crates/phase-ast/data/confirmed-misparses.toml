@@ -533,7 +533,6 @@ face = [
   { key = "ellie and alan, paleontologists", class = "wrong_count", clauses = ["Discover X, where X is the mana value of the exiled card."] },
   { key = "ellie, brick master", class = "dropped_qualifier", clauses = ["Whenever a player attacks one of your opponents, that attacking player creates a tapped 1/1 black Fungus Zombie creature token named Cordyceps Infected that's attacking that opponent.", "Partner—Survivors"] },
   { key = "ellie, vengeful hunter", class = "missing_effect", clauses = ["Ellie deals 2 damage to target player and gains indestructible until end of turn.", "Partner—Survivors"] },
-  { key = "elsha of the infinite", class = "missing_effect", clauses = ["If you cast a spell this way, you may cast it as though it had flash."] },
   { key = "elvish vatkeeper", class = "wrong_object", clauses = ["Double the number of +1/+1 counters on it."] },
   { key = "embalmed brawler", class = "extra_effect", clauses = ["Amplify 1"] },
   { key = "ember gale", class = "wrong_player", clauses = ["Ember Gale deals 1 damage to each white and/or blue creature that player controls."] },

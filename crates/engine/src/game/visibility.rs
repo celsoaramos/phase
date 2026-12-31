@@ -17537,6 +17537,7 @@ mod tests {
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,
+            timing_permission: None,
         });
         def.affected = Some(TargetFilter::Any);
         def

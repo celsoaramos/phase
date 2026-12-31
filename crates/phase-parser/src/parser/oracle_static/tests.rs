@@ -39560,6 +39560,7 @@ fn top_of_library_frequency_display_roundtrip() {
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     };
     let once = StaticMode::TopOfLibraryCastPermission {
         library: crate::types::ability::ControllerRef::You,
@@ -39570,6 +39571,7 @@ fn top_of_library_frequency_display_roundtrip() {
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     };
     // Unlimited keeps the historical compact form (no freq= segment).
     assert_eq!(unlimited.to_string(), "TopOfLibraryCastPermission(Cast)");
@@ -39799,6 +39801,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
         },
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     };
     let encoded = serde_json::to_value(&with_rider).unwrap();
     assert_eq!(
@@ -39815,6 +39818,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     };
     let encoded = serde_json::to_value(&without_rider).unwrap();
     // Reach guard: the variant payload object is where the key would live.

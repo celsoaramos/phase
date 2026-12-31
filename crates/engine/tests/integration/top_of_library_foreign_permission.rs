@@ -91,6 +91,7 @@ fn foreign_top_plays_land_and_repeatedly_casts_only_with_its_own_spend_rider() {
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,
+            timing_permission: None,
         },
     );
     install_foreign_library_grant(
