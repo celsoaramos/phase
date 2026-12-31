@@ -16324,9 +16324,8 @@ pub(crate) enum TriggerDispatchDisposition {
     /// `auto_select_targets_for_ability`, or `assign_selected_slots_in_chain` returned
     /// `Err`). For a genuine CR 115.1d target with no legal option this matches
     /// CR 603.3d removal; but `build_target_slots` also surfaces resolution-time
-    /// filter slots that are *not* CR 115.1d targets (e.g. Good King Mog's "a
-    /// token that's a copy of a non-Saga token you control" copy-source), and
-    /// those must still reach the stack per CR 603.3. The
+    /// filter slots that are *not* CR 115.1d targets, and those must still
+    /// reach the stack per CR 603.3. The
     /// `check_delayed_triggers` fallback re-pushes this case to preserve the
     /// pre-dispatch unconditional-push contract for delayed triggers; the
     /// regular collected-trigger paths treat it as a drop, matching their prior

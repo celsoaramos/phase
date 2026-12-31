@@ -27597,10 +27597,16 @@ pub enum EntryAttackDestination {
     Exact {
         target: crate::types::attack_target::AttackTarget,
     },
-    /// CR 508.4 + CR 506.3: the player the instruction names, never their
-    /// planeswalker or battle — "it's attacking that player" (Midnight Crusader
-    /// Shuttle), read relative to the ability as it resolves.
-    Player { player: PlayerFilter },
+    /// CR 508.4 + CR 506.3: the player the instruction names — "it's attacking
+    /// that player" (Midnight Crusader Shuttle) — read relative to the ability
+    /// as it resolves. `scope` says whether a planeswalker that player controls
+    /// is offered too ("attacking that player or a planeswalker they control",
+    /// Zara, Renegade Recruiter); a battle never is.
+    Player {
+        player: PlayerFilter,
+        #[serde(default, skip_serializing_if = "NamedDefenderScope::is_player")]
+        scope: NamedDefenderScope,
+    },
 }
 
 impl PermanentEntryMode {
@@ -27674,12 +27680,21 @@ impl AttackDefenderMatch {
 }
 
 /// CR 508.4: what a named player offers as the destination.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NamedDefenderScope {
     /// "that player"
+    #[default]
     Player,
     /// "that player or a planeswalker they control"
     PlayerOrPlaneswalker,
+}
+
+impl NamedDefenderScope {
+    /// Keeping the player-only scope omitted preserves the wire shape of every
+    /// destination that names only a player.
+    pub fn is_player(&self) -> bool {
+        matches!(self, Self::Player)
+    }
 }
 
 /// CR 603.7a + CR 702.170c: the "If you do, ..." consequence of the
@@ -43779,6 +43794,11 @@ pub enum ModalSelectionConstraint {
     /// CR 700.2: Each mode may only be chosen once total for this source.
     /// Oracle text: "choose one that hasn't been chosen"
     NoRepeatThisGame,
+    /// CR 601.2b + CR 107.3a: "Choose X." — the number of modes the caster
+    /// chooses is the value of the spell's X. The mode choice and the X
+    /// announcement are both made in CR 601.2b, so choosing N modes announces
+    /// X = N (Doomsday Confluence).
+    ChosenCountIsX,
 }
 
 /// Casting-time condition used by modal choice headers.

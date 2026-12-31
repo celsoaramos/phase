@@ -21156,11 +21156,21 @@ fn apply_choose_objects_selection(
                     .to_string(),
             ));
         }
+        // CR 101.4 + CR 608.2c: one seat's share of a per-player choice
+        // ("each player chooses two creatures they control") is parked with the
+        // clause's detached tail. The tail acts on every seat's pick at once, so
+        // each seat's pick joins the set the earlier seats' picks are in.
+        let seat_of_player_scope = state
+            .active_ability_continuation_frame()
+            .is_some_and(|frame| frame.pending.player_scope_tail.is_some());
         match eligibility {
             // CR 101.4 + CR 101.4b + CR 608.2c: a "not chosen this way" pick
             // joins the population chosen earlier in this resolution, so a
             // later "all other ..." reads every player's choice.
             Some(crate::types::ability::ObjectSelectionEligibility::NotChosenThisWay) => {
+                effects::publish_tracked_set(state, ids);
+            }
+            _ if seat_of_player_scope => {
                 effects::publish_tracked_set(state, ids);
             }
             // CR 608.2c: Always allocate a fresh tracked set — a player-chosen

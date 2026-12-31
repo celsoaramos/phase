@@ -27734,8 +27734,8 @@ fn trigger_etb_from_exile_origin() {
 
 /// CR 508.4 + CR 614.1 — Kaalia of the Vast: the inline-tail patcher in
 /// `try_parse_put_zone_change` must lift "tapped and attacking that
-/// opponent" onto the produced `Effect::ChangeZone`, setting both
-/// `enter_tapped` and `enters_attacking`.
+/// opponent" onto the produced `Effect::ChangeZone`: it enters tapped, and the
+/// entered creature attacks the opponent Kaalia attacks (`BecomeAttacking`).
 #[test]
 fn trigger_attacks_inline_tail_kaalia_tapped_and_attacking() {
     let def = parse_trigger_line(
@@ -27756,10 +27756,24 @@ fn trigger_attacks_inline_tail_kaalia_tapped_and_attacking() {
                 enter_tapped.is_tapped(),
                 "expected enter_tapped.is_tapped()"
             );
-            assert!(*enters_attacking, "expected enters_attacking");
+            assert!(!*enters_attacking, "the named destination seats it");
         }
         other => panic!("expected ChangeZone, got {other:?}"),
     }
+    assert!(
+        matches!(
+            exec.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::BecomeAttacking {
+                target: TargetFilter::ParentTarget,
+                destination: crate::types::ability::EntryAttackDestination::Player {
+                    player: crate::types::ability::PlayerFilter::DefendingPlayer,
+                    scope: crate::types::ability::NamedDefenderScope::Player,
+                },
+                attacked_by: None,
+            })
+        ),
+        "{exec:?}"
+    );
 }
 
 /// CR 508.4 — Ilharg / Preeminent Captain bare form: tail without a

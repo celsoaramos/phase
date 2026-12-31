@@ -36820,8 +36820,12 @@ declare_game_state! {
     /// grant captures `None` and reads fall back to the live global.
     /// Cleared at every top-level resolution — a stale note from an earlier
     /// resolution is never visible here.
+    ///
+    /// Boxed to keep `GameState`'s inline size under its stack budget
+    /// (`game_state_size.rs`): it is filled only while a resolution with a
+    /// note runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub noted_numbers_this_resolution: Vec<(PlayerId, i32)>,
+    pub noted_numbers_this_resolution: Box<Vec<(PlayerId, i32)>>,
 
     /// CR 609.7a-b: The most recently chosen damage source and its source
     /// filter. Set by `DamageSourceChoice`, consumed by prevention/replacement
@@ -37043,6 +37047,18 @@ declare_game_state! {
     /// damage history, an accumulator the loop projection strips).
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub damage_this_way_from: usize,
+
+    /// CR 608.2c: the first tracked-set id the current top-level resolution
+    /// can have allocated — the sets from this id on hold what it did "this
+    /// way" ("cards exiled this way", Sinister Concierge, The Wedding of River
+    /// Song), however its instructions split them into sets. Set where the
+    /// top-level chain starts, like `damage_this_way_from`; ids only grow, so
+    /// the watermark stays valid for the whole resolution. Read only while a
+    /// resolution runs, so it is not part of the game position: INTENTIONALLY
+    /// omitted from `impl PartialEq for GameState` (CR 104.4b — it follows
+    /// `next_tracked_set_id`, an allocator the loop projection strips).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub tracked_sets_this_way_from: u64,
 
     /// CR 608.2c: Numeric result from the preceding effect in a sub_ability chain.
     /// Set after resolve_effect for effects producing a numeric result (life loss,
@@ -47120,6 +47136,28 @@ impl GameState {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// CR 608.2c: the members the current top-level resolution put into its
+    /// tracked sets by `cause` ("cards exiled this way"), oldest set first and
+    /// each object once. A member another instruction of the same resolution
+    /// published under a different cause is not one of them.
+    pub fn tracked_members_this_way(&self, cause: &ThisWayCause) -> Vec<ObjectId> {
+        let mut sets: Vec<_> = self
+            .tracked_set_member_causes
+            .iter()
+            .filter(|(set, _)| set.0 >= self.tracked_sets_this_way_from)
+            .collect();
+        sets.sort_unstable_by_key(|(set, _)| set.0);
+        let mut members = Vec::new();
+        for (set, causes) in sets {
+            for member in self.tracked_object_sets.get(set).into_iter().flatten() {
+                if causes.get(member) == Some(cause) && !members.contains(member) {
+                    members.push(*member);
+                }
+            }
+        }
+        members
+    }
+
     /// CR 120.1 + CR 608.2c: the damage dealt during the current top-level
     /// resolution, oldest first.
     pub fn damage_records_this_way(&self) -> impl Iterator<Item = &DamageRecord> {
@@ -47830,7 +47868,7 @@ impl GameState {
             named_label_this_resolution: None,
             named_card_name_this_resolution: None,
             placed_sticker_this_resolution: None,
-            noted_numbers_this_resolution: Vec::new(),
+            noted_numbers_this_resolution: Box::default(),
             last_chosen_damage_source: None,
             all_creature_types: Vec::new(),
             all_card_names: Arc::from([]),
@@ -47855,6 +47893,7 @@ impl GameState {
             settled_discards_this_way: None,
             die_rolls_this_way: None,
             damage_this_way_from: 0,
+            tracked_sets_this_way_from: 0,
             last_effect_amount: None,
             last_effect_excess_amount: None,
             die_result_this_resolution: None,
@@ -52225,6 +52264,7 @@ impl GameState {
             settled_discards_this_way: _,
             die_rolls_this_way: _,
             damage_this_way_from: _,
+            tracked_sets_this_way_from: _,
             last_effect_amount: _,
             last_effect_excess_amount: _,
             die_result_this_resolution: _,
@@ -53936,6 +53976,9 @@ fn _gamestate_partition_is_total(s: &GameState) {
         // EXCLUDED from `impl PartialEq for GameState`: a resolution-scoped index into
         // the damage history, read only while a resolution runs.
         damage_this_way_from: _,
+        // EXCLUDED from `impl PartialEq for GameState`: a resolution-scoped
+        // watermark into the tracked-set ids, read only while a resolution runs.
+        tracked_sets_this_way_from: _,
         last_effect_amount: _,
         last_effect_excess_amount: _,
         die_result_this_resolution: _,

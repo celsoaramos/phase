@@ -121,12 +121,33 @@ fn is_named_destination(
     destination: &crate::types::ability::EntryAttackDestination,
     candidate: AttackTarget,
 ) -> bool {
+    use crate::types::ability::{EntryAttackDestination, NamedDefenderScope};
+    let names = |player_filter, id| {
+        super::matches_player_scope(
+            state,
+            id,
+            player_filter,
+            ability.controller,
+            ability.source_id,
+        )
+    };
     match (destination, candidate) {
+        (EntryAttackDestination::Player { player, .. }, AttackTarget::Player(id)) => {
+            names(player, id)
+        }
+        // CR 508.4 + CR 506.2: "that player or a planeswalker they control" also
+        // offers each planeswalker the named player controls.
         (
-            crate::types::ability::EntryAttackDestination::Player { player },
-            AttackTarget::Player(id),
-        ) => super::matches_player_scope(state, id, player, ability.controller, ability.source_id),
-        (crate::types::ability::EntryAttackDestination::Player { .. }, _) => false,
+            EntryAttackDestination::Player {
+                player,
+                scope: NamedDefenderScope::PlayerOrPlaneswalker,
+            },
+            AttackTarget::Planeswalker(walker),
+        ) => state
+            .objects
+            .get(&walker)
+            .is_some_and(|object| names(player, object.controller)),
+        (EntryAttackDestination::Player { .. }, _) => false,
         _ => true,
     }
 }

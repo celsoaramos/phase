@@ -1237,6 +1237,18 @@ fn bind_where_x_count_slot(
         WhereXBinding,
     };
 
+    // CR 601.2b + CR 107.3i: a count "as you cast this spell" is measured once,
+    // as the spell is cast, and the ability's `announced_x` carries it. The slot
+    // keeps reading X, the one value that measurement fills; binding the count
+    // here would measure the board again as the spell resolves.
+    if super::oracle_effect::lower::strip_announce_lock(quantity).is_some()
+        && matches!(
+            &count,
+            QuantityExpr::Ref { qty: QuantityRef::Variable { name } } if name == "X"
+        )
+    {
+        return Some((count.clone(), count));
+    }
     let player_antecedents = ctx.player_antecedents();
     let player_binding = WhereXBinding::new(Some(quantity), &player_antecedents);
     let owner_rung;

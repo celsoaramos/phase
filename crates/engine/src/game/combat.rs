@@ -1404,8 +1404,11 @@ pub fn enter_attacking_at_destination(
                 enter_attacking_at_target(state, object_id, defending_player, target);
             }
         }
-        EntryAttackDestination::Player { player } => {
+        EntryAttackDestination::Player { player, scope: _ } => {
             // CR 508.4 + CR 506.3: the named player, when it is a legal defender.
+            // A seat made with no choice takes the player itself even when a
+            // planeswalker they control is also offered; a choice between them is
+            // made by `Effect::BecomeAttacking`.
             let named = state.players.iter().map(|p| p.id).find(|&candidate| {
                 crate::game::effects::matches_player_scope(
                     state, candidate, player, controller, source_id,
@@ -11375,13 +11378,24 @@ pub fn valid_entry_attack_targets(
             .into_iter()
             .filter(|candidate| !matches!(candidate, AttackTarget::Battle(_)))
             .collect(),
-        // CR 506.3: a player, never a permanent.
         // CR 506.3: a player, never a permanent. A named player is narrowed by the
         // resolving instruction, which knows whom "that player" names.
         crate::types::ability::EntryAttackDestination::PlayerOnly
-        | crate::types::ability::EntryAttackDestination::Player { .. } => targets
+        | crate::types::ability::EntryAttackDestination::Player {
+            scope: crate::types::ability::NamedDefenderScope::Player,
+            ..
+        } => targets
             .into_iter()
             .filter(|candidate| matches!(candidate, AttackTarget::Player(_)))
+            .collect(),
+        // CR 508.4 + CR 506.3: the named player or a planeswalker they control,
+        // never a battle; the instruction narrows the player.
+        crate::types::ability::EntryAttackDestination::Player {
+            scope: crate::types::ability::NamedDefenderScope::PlayerOrPlaneswalker,
+            ..
+        } => targets
+            .into_iter()
+            .filter(|candidate| !matches!(candidate, AttackTarget::Battle(_)))
             .collect(),
         crate::types::ability::EntryAttackDestination::Exact { target } => targets
             .into_iter()

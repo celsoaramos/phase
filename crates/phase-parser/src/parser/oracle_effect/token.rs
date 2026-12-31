@@ -5,7 +5,9 @@ use crate::parser::oracle_nom::error::OracleError;
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_until};
 use nom::character::complete::anychar;
-use nom::combinator::{all_consuming, eof, opt, peek, recognize, rest, success, value, verify};
+use nom::combinator::{
+    all_consuming, eof, not, opt, peek, recognize, rest, success, value, verify,
+};
 use nom::multi::many_till;
 use nom::sequence::{preceded, terminated};
 use nom::Parser;
@@ -335,6 +337,26 @@ fn parse_copy_token_post_target_attack_entry(
         opt(tag(".")),
     ))
     .parse(remainder)
+}
+
+/// CR 115.1 + CR 608.2d: an indefinite copy source with no "target" ("a
+/// token that's a copy of a non-Saga token you control", Summon: Good King Mog
+/// XII; "… of a nonlegendary enchantment you control", Calix, Guided by Fate)
+/// is chosen as the effect resolves, not as the ability is put on the stack.
+/// The caller confirms the source is a permanent (no zone named), so a card in
+/// a graveyard or exile is not read here.
+pub(super) fn chooses_indefinite_copy_source(input: &str) -> bool {
+    let Ok((donor, _)) = parse_copy_token_entry_modifiers(input) else {
+        return false;
+    };
+    let donor = parse_token_except_boundary(donor).map_or(donor, |(_, head)| head);
+    (
+        tag::<_, _, OracleError<'_>>(" "),
+        alt((tag("a "), tag("an "))),
+        not(tag("card exiled with ")),
+    )
+        .parse(donor)
+        .is_ok()
 }
 
 /// CR 607.3: "a card exiled with" selects one member of the linked pile.
@@ -5508,6 +5530,73 @@ fn copy_token_non_saga_token_you_control_issue_3294() {
     );
     assert!(tf.properties.contains(&FilterProp::Token));
     assert_eq!(tf.controller, Some(ControllerRef::You));
+}
+
+/// CR 115.1 + CR 608.2d: an indefinite copy source with no "target" is a
+/// resolution-time choice of exactly one permanent, which the copy then reads;
+/// a targeted source, and a source in another zone, keep their own shapes.
+#[test]
+fn indefinite_copy_source_is_chosen_as_the_effect_resolves() {
+    use crate::types::ability::{AbilityKind, ObjectSelectionCardinality};
+    let chain =
+        |text: &str| crate::parser::oracle_effect::parse_effect_chain(text, AbilityKind::Spell);
+    for text in [
+        "Create a token that's a copy of a non-Saga token you control.",
+        "Create a token that's a copy of a nonlegendary enchantment you control.",
+        "Create two tokens that are copies of a creature you control.",
+    ] {
+        let def = chain(text);
+        let Effect::ChooseObjectsIntoTrackedSet {
+            chooser,
+            filter,
+            cardinality,
+            ..
+        } = &*def.effect
+        else {
+            panic!(
+                "{text}: expected a resolution-time choice, got {:?}",
+                def.effect
+            );
+        };
+        assert_eq!(*chooser, TargetFilter::Controller, "{text}");
+        assert_eq!(
+            *cardinality,
+            Some(ObjectSelectionCardinality::Exactly { count: 1 }),
+            "{text}"
+        );
+        assert!(
+            matches!(filter, TargetFilter::Typed(_)),
+            "{text}: {filter:?}"
+        );
+        let copy = def
+            .sub_ability
+            .as_deref()
+            .expect("the copy follows the choice");
+        assert!(
+            matches!(
+                &*copy.effect,
+                Effect::CopyTokenOf {
+                    target: TargetFilter::TrackedSet { .. },
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            copy.effect
+        );
+    }
+    // A declared target stays a target.
+    let def = chain("Create a token that's a copy of target creature you control.");
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::CopyTokenOf {
+                target: TargetFilter::Typed(_),
+                ..
+            }
+        ),
+        "{:?}",
+        def.effect
+    );
 }
 
 #[cfg(test)]

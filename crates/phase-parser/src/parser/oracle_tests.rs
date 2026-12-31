@@ -18841,6 +18841,61 @@ fn that_many_times_investigate_class_parses_repeat_for() {
     assert_eq!(investigate_execute(counters).repeat_for, that_many);
 }
 
+/// CR 110.2a + CR 608.2c: a revealed-pile keep "onto the battlefield under
+/// your control" keeps the chosen card in place (the Dig publishes it) and a
+/// following move puts it onto the battlefield under the named controller —
+/// the Dig itself routes kept cards under their owner's control.
+#[test]
+fn dig_keep_under_your_control_routes_through_a_controlled_move() {
+    let lonis = parse(
+        "Whenever another nontoken creature you control enters, investigate.\n{T}, Sacrifice X Clues: Target opponent reveals the top X cards of their library. You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control. That player puts the rest on the bottom of their library in a random order.",
+        "Lonis, Cryptozoologist",
+        &[],
+        &["Creature"],
+        &["Snake", "Elf", "Scout"],
+    );
+    assert!(
+        !parsed_has_unimplemented(&lonis),
+        "Lonis must parse without an Unimplemented effect: {lonis:#?}"
+    );
+    let dig = lonis
+        .abilities
+        .iter()
+        .find(|ability| ability.cost.is_some())
+        .expect("Lonis keeps its activated ability");
+    let Effect::Dig {
+        destination,
+        keep_count,
+        up_to,
+        reveal,
+        rest_destination,
+        ..
+    } = &*dig.effect
+    else {
+        panic!("the activation reveals: {dig:#?}");
+    };
+    assert_eq!(*destination, None, "the kept card stays put for the move");
+    assert_eq!((*keep_count, *up_to, *reveal), (Some(1), true, true));
+    assert_eq!(*rest_destination, Some(Zone::Library));
+    let routing = dig
+        .sub_ability
+        .as_deref()
+        .expect("the controlled move follows");
+    assert!(
+        matches!(
+            &*routing.effect,
+            Effect::ChangeZoneAll {
+                destination: Zone::Battlefield,
+                target: TargetFilter::TrackedSetFiltered { .. },
+                enters_under: Some(crate::types::ability::ControllerRef::You),
+                face_down_profile: None,
+                ..
+            }
+        ),
+        "{routing:#?}"
+    );
+}
+
 /// SHAPE ONLY — Phyrexian Incubator's "incubate 2 that many times" now carries
 /// `repeat_for: EventContextAmount` on the Incubate (a side effect of the
 /// repeat-count suffix generalization; CR 608.2c + CR 701.53a). The card itself is
@@ -27084,7 +27139,28 @@ fn zone_change_reflexive_after_otherwise_follows_each_branch() {
             } => assert_eq!(*d, destination),
             other => panic!("{other:?}"),
         }
-        let reflexive = branch.sub_ability.as_deref().expect("reflexive");
+        // CR 508.4: the put names what the creature attacks ("defending player
+        // or a planeswalker they control"), a step of that put; the reflexive
+        // follows it.
+        let mut reflexive = branch.sub_ability.as_deref().expect("reflexive");
+        if destination == Zone::Battlefield {
+            assert!(
+                matches!(
+                    &*reflexive.effect,
+                    Effect::BecomeAttacking {
+                        target: TargetFilter::ParentTarget,
+                        destination: crate::types::ability::EntryAttackDestination::Player {
+                            player: crate::types::ability::PlayerFilter::DefendingPlayer,
+                            scope: crate::types::ability::NamedDefenderScope::PlayerOrPlaneswalker,
+                        },
+                        attacked_by: None,
+                    }
+                ),
+                "{:?}",
+                reflexive.effect
+            );
+            reflexive = reflexive.sub_ability.as_deref().expect("reflexive");
+        }
         assert!(
             reflexive
                 .condition
@@ -37745,9 +37821,26 @@ fn excluded_attacking_that_player_positions_are_not_stolen() {
     else {
         unreachable!("matched above");
     };
+    // CR 508.4: "tapped and attacking that player" lands as the tapped entry
+    // flag plus the entered creature's named destination (the player The Vast
+    // Scrier attacks), never as a filter suffix.
     assert!(
-        matches!(enter_tapped, crate::types::zones::EtbTapState::Tapped) && *enters_attacking,
+        matches!(enter_tapped, crate::types::zones::EtbTapState::Tapped) && !*enters_attacking,
         "\"tapped and attacking that player\" must land as entry flags: {entry:#?}"
+    );
+    assert!(
+        matches!(
+            entry.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::BecomeAttacking {
+                target: TargetFilter::ParentTarget,
+                destination: crate::types::ability::EntryAttackDestination::Player {
+                    player: crate::types::ability::PlayerFilter::DefendingPlayer,
+                    scope: crate::types::ability::NamedDefenderScope::Player,
+                },
+                attacked_by: None,
+            })
+        ),
+        "the entered creature attacks that player: {entry:#?}"
     );
     assert!(
         !target_filter_has_defending_player_anaphor(target),

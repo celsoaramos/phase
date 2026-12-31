@@ -1,12 +1,12 @@
 use crate::types::ability::{
-    AbilityCost, AbilityTag, Effect, ModalChoice, QuantityExpr, ResolvedAbility, TargetRef,
-    TargetSelectionMode,
+    AbilityCost, AbilityTag, Effect, ModalChoice, ModalSelectionConstraint, QuantityExpr,
+    ResolvedAbility, TargetRef, TargetSelectionMode,
 };
 use crate::types::casting_costs::SettledTail;
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
-    ActivationTargetSelection, GameState, PendingCast, StackEntryKind, TargetSelectionSlot,
-    WaitingFor,
+    ActivationTargetSelection, CastingVariant, GameState, PendingCast, StackEntryKind,
+    TargetSelectionSlot, WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::keywords::Keyword;
@@ -66,6 +66,51 @@ pub(crate) fn begin_activated_target_selection(
     })
 }
 
+/// CR 601.2b + CR 107.3a: for a "Choose X" modal spell, the number of modes
+/// chosen is the value of X, announced together with the modes. Returns that X,
+/// or `None` for any other modal.
+fn announce_x_from_mode_count(
+    state: &GameState,
+    pending: &PendingCast,
+    modal: &ModalChoice,
+    indices: &[usize],
+    total_cost: &ManaCost,
+) -> Result<Option<u32>, EngineError> {
+    if pending.activation_ability_index.is_some()
+        || !modal
+            .constraints
+            .contains(&ModalSelectionConstraint::ChosenCountIsX)
+    {
+        return Ok(None);
+    }
+    let x = u32::try_from(indices.len())
+        .map_err(|_| EngineError::InvalidAction("Too many modes chosen".to_string()))?;
+    // CR 107.3b: cast while paying neither its mana cost nor an alternative
+    // cost with X, the only legal X is 0 — and so no mode can be chosen.
+    if !cost_has_x(total_cost) {
+        if x > 0 {
+            return Err(EngineError::InvalidAction(format!(
+                "X is 0 for this cast, so no mode can be chosen (got {x})"
+            )));
+        }
+        return Ok(None);
+    }
+    // CR 601.6 + CR 601.3a: the announced X must leave the spell one its
+    // caster may cast (Void Winnower and an even mana value).
+    if super::casting::announced_spell_is_prohibited(
+        state,
+        pending.ability.controller,
+        pending.object_id,
+        x,
+        pending.casting_variant == CastingVariant::Fuse,
+    ) {
+        return Err(EngineError::InvalidAction(format!(
+            "X={x} gives this spell a quality a static ability prevents you from casting"
+        )));
+    }
+    Ok(Some(x))
+}
+
 /// Handle mode selection for a modal spell.
 ///
 /// Combines chosen mode abilities into a single ResolvedAbility chain (sub_abilities),
@@ -122,6 +167,12 @@ pub(crate) fn handle_select_modes(
     // the additional costs — alternative-cost permissions never waive them.
     let mut total_cost = compute_modal_total_cost(&pending.cost, &modal, &indices);
     let mut pending = pending;
+    // CR 601.2b + CR 107.3a: "Choose X" — choosing N modes announces X = N.
+    let announced_x = announce_x_from_mode_count(state, &pending, &modal, &indices, &total_cost)?;
+    if let Some(x) = announced_x {
+        pending.ability.set_chosen_x_recursive(x);
+        total_cost.concretize_x(x);
+    }
     // CR 601.2b + CR 601.2f: Fold the chosen modal mode costs (Spree / Entwine
     // cost increases, computed against a zero base) into the declared mana
     // additions so any later pending recompute includes them without rewriting
@@ -152,6 +203,9 @@ pub(crate) fn handle_select_modes(
     // Build a chain of ResolvedAbility from chosen modes (in order)
     let mut resolved = build_chained_resolved(&abilities, &indices, pending.object_id, controller)?;
     resolved.set_context_recursive(pending.ability.context.clone());
+    if let Some(x) = announced_x {
+        resolved.set_chosen_x_recursive(x);
+    }
     // CR 601.2b + CR 601.2c: the chosen modes declare only the targets chosen for them.
     resolved.start_target_record_recursive();
     resolved.selected_mode_labels = selected_mode_labels(&modal.mode_descriptions, &indices);

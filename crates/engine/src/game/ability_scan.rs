@@ -649,6 +649,7 @@ fn modal_constraint_history(c: &ModalSelectionConstraint, mode: ScanMode) -> His
         ModalSelectionConstraint::NoRepeatThisGame => {
             HistoryReads::of(HistoryMember::ModalModesChosenThisGame)
         }
+        ModalSelectionConstraint::ChosenCountIsX => HistoryReads::NONE,
     }
 }
 

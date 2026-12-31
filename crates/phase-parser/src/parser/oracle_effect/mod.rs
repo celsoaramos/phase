@@ -32079,6 +32079,83 @@ fn bind_subjectless_zone_owner(effect: &mut Effect, ctx: &ParseContext, original
     }
 }
 
+/// CR 508.4 + CR 506.2: the player a "put … onto the battlefield … tapped and
+/// attacking" instruction names after "attacking": "that player", "that
+/// opponent" or "defending player", optionally "or a planeswalker they control".
+/// In every such instruction the named player is the one the attack trigger's
+/// creature is attacking (Kaalia of the Vast, The Vast Scrier, Zara, Renegade
+/// Recruiter, Hans Eriksson). Input starts at the space after "attacking"; the
+/// phrase must end the clause.
+pub(super) fn parse_named_entry_attack_destination(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::EntryAttackDestination> {
+    let (rest, _) = preceded(
+        tag(" "),
+        alt((
+            preceded(tag("that "), alt((tag("player"), tag("opponent")))),
+            tag("defending player"),
+        )),
+    )
+    .parse(input)?;
+    let (rest, scope) = alt((
+        value(
+            crate::types::ability::NamedDefenderScope::PlayerOrPlaneswalker,
+            tag(" or a planeswalker they control"),
+        ),
+        success(crate::types::ability::NamedDefenderScope::Player),
+    ))
+    .parse(rest)?;
+    let (rest, ()) = nom_primitives::peek_clause_terminator(rest)?;
+    Ok((
+        rest,
+        crate::types::ability::EntryAttackDestination::Player {
+            player: PlayerFilter::DefendingPlayer,
+            scope,
+        },
+    ))
+}
+
+/// CR 508.4: "put … onto the battlefield … tapped and attacking that player [or
+/// a planeswalker they control]" specifies what the creature attacks, so its
+/// controller chooses only among the destinations the instruction names. The
+/// entry keeps its tapped rider and the named destination is carried by an
+/// `Effect::BecomeAttacking` on the entered object, which offers exactly those
+/// destinations (and none when the creature can't attack, CR 506.3b / CR
+/// 508.4a).
+fn name_entry_attack_destination(clause: &mut ParsedEffectClause, text: &str) {
+    if clause.sub_ability.is_some() {
+        return;
+    }
+    let Effect::ChangeZone {
+        destination: Zone::Battlefield,
+        enters_attacking,
+        ..
+    } = &mut clause.effect
+    else {
+        return;
+    };
+    if !*enters_attacking {
+        return;
+    }
+    let lower = text.to_lowercase();
+    let Some((_, destination, _)) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |i| {
+            preceded(tag("attacking"), parse_named_entry_attack_destination).parse(i)
+        })
+    else {
+        return;
+    };
+    *enters_attacking = false;
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::BecomeAttacking {
+            target: TargetFilter::ParentTarget,
+            destination,
+            attacked_by: None,
+        },
+    )));
+}
+
 /// One stated destination of a "put" instruction: "onto the battlefield",
 /// "into your hand", "into your graveyard" (the possessive may be "their" or
 /// "its owner's", and the second of two may drop its "into <possessive>").
@@ -32232,6 +32309,7 @@ fn lower_clause_ast_with_damage_context(
     match ast {
         ClauseAst::Imperative { text } => {
             let mut clause = lower_imperative_clause(&text, ctx, damage_context);
+            name_entry_attack_destination(&mut clause, &text);
             // CR 608.2c: the controller of the spell or ability follows an
             // imperative instruction.
             let placement_target_set = refine_put_at_library_position(
@@ -56320,6 +56398,39 @@ fn parse_imperative_effect_inner(tp: TextPair, ctx: &mut ParseContext) -> Parsed
                     gather_role: None,
                     up_to: false,
                     selection: crate::types::ability::CardSelectionMode::Chosen,
+                    constraint: None,
+                };
+                let mut copy = AbilityDefinition::new(
+                    AbilityKind::Spell,
+                    std::mem::replace(&mut clause.effect, choose),
+                );
+                copy.sub_ability = clause.sub_ability.take();
+                clause.sub_ability = Some(Box::new(copy));
+            } else if token::chooses_indefinite_copy_source(tp.lower)
+                && matches!(target, TargetFilter::Typed(_))
+                && target.extract_zones().is_empty()
+            {
+                // CR 115.1 + CR 608.2d: "a copy of a <permanent> you control"
+                // names no target: the controller chooses the permanent as the
+                // effect resolves, then copies it. The copy is a continuation
+                // of the choice, so declining an optional choice ("you may
+                // create …") creates nothing, and a choice with no candidate
+                // copies nothing (CR 609.3).
+                let filter = std::mem::replace(
+                    target,
+                    TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    },
+                );
+                let choose = Effect::ChooseObjectsIntoTrackedSet {
+                    chooser: TargetFilter::Controller,
+                    filter,
+                    min: 1,
+                    max: Some(1),
+                    cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly {
+                        count: 1,
+                    }),
+                    eligibility: None,
                     constraint: None,
                 };
                 let mut copy = AbilityDefinition::new(

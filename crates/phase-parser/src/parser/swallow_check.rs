@@ -3136,7 +3136,8 @@ impl ConditionalModalOverride {
             },
             ModalSelectionConstraint::DifferentTargetPlayers
             | ModalSelectionConstraint::NoRepeatThisTurn
-            | ModalSelectionConstraint::NoRepeatThisGame => false,
+            | ModalSelectionConstraint::NoRepeatThisGame
+            | ModalSelectionConstraint::ChosenCountIsX => false,
         }
     }
 }

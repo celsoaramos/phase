@@ -3010,6 +3010,13 @@ pub(super) fn change_zone_target_choice_timing(
     let off_battlefield_origin = origin.is_some_and(|zone| zone != Zone::Battlefield)
         || (has_multi_target || target_zones.len() > 1)
             && target_zones.iter().any(|zone| *zone != Zone::Battlefield);
+    // CR 115.1 + CR 303.4f: in "return any number of Aura cards … to the
+    // battlefield attached to target creature" (Cass, Hand of Vengeance) the
+    // word "target" belongs to the host the Auras enter attached to, a target
+    // of its own, not to the cards that move. Only the moved-card phrase
+    // before the attached-host destination decides whether those cards are
+    // targets.
+    let fragment_lower = moved_object_phrase(fragment_lower);
     if off_battlefield_origin {
         // Off-BF non-"target " legs (Relic: "exiles a card from their graveyard")
         // are resolution picks; explicit "target cards …" (Memory's Journey) stay Stack.
@@ -3028,6 +3035,41 @@ pub(super) fn change_zone_target_choice_timing(
     } else {
         TargetChoiceTiming::Stack
     }
+}
+
+/// Splits a zone-change clause at an "… battlefield attached to <host>"
+/// destination: the moved-object phrase before it, and the host phrase after.
+fn split_attached_host_destination(fragment_lower: &str) -> Option<(&str, &str)> {
+    nom_primitives::scan_at_word_boundaries_with_offset(fragment_lower, |i| {
+        (
+            alt((tag("to the battlefield"), tag("onto the battlefield"))),
+            opt(preceded(
+                tag(" under "),
+                take_until::<_, _, OracleError<'_>>(" attached to "),
+            )),
+            tag(" attached to "),
+        )
+            .parse(i)
+    })
+    .map(|(offset, _, host)| (&fragment_lower[..offset], host))
+}
+
+/// The part of a zone-change clause that names the moved object: the text
+/// before an "… battlefield attached to <host>" destination, whose host is
+/// named (and may be targeted) apart from the object that moves.
+fn moved_object_phrase(fragment_lower: &str) -> &str {
+    split_attached_host_destination(fragment_lower).map_or(fragment_lower, |(moved, _)| moved)
+}
+
+/// The host phrase of an "… battlefield attached to <host>" destination, up to
+/// the end of its own instruction (", then …" begins the next one).
+fn attached_host_phrase(fragment_lower: &str) -> Option<&str> {
+    let (_, host) = split_attached_host_destination(fragment_lower)?;
+    Some(
+        alt((take_until::<_, _, OracleError<'_>>(","), take_until(".")))
+            .parse(host)
+            .map_or(host, |(_, phrase)| phrase),
+    )
 }
 
 #[cfg(test)]
@@ -3062,6 +3104,35 @@ mod r2_zone_union_timing_tests {
             ),
             TargetChoiceTiming::Stack
         );
+        // CR 115.1 + CR 303.4f: the host's "target" does not make the
+        // returned Auras targets; a "target" on the moved cards still does.
+        let auras = TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Subtype("Aura".into())],
+            controller: None,
+            properties: vec![FilterProp::InZone {
+                zone: Zone::Graveyard,
+            }],
+        });
+        for (fragment, timing) in [
+            (
+                "return any number of aura cards from your graveyard to the battlefield attached to target creature",
+                TargetChoiceTiming::Resolution,
+            ),
+            (
+                "put an aura card from your graveyard onto the battlefield under your control attached to target creature",
+                TargetChoiceTiming::Resolution,
+            ),
+            (
+                "return target aura card from your graveyard to the battlefield attached to target creature",
+                TargetChoiceTiming::Stack,
+            ),
+        ] {
+            assert_eq!(
+                change_zone_target_choice_timing(Some(Zone::Graveyard), &auras, true, fragment),
+                timing,
+                "{fragment}"
+            );
+        }
         for zone in [Zone::Hand, Zone::Library, Zone::Graveyard] {
             let scalar = TargetFilter::Typed(TypedFilter {
                 type_filters: vec![TypeFilter::Card],
@@ -3303,7 +3374,53 @@ pub(super) fn target_choice_timing_for_clause_sub(
     clause_ir: &ClauseIr,
     sub: &AbilityDefinition,
 ) -> TargetChoiceTiming {
-    accepting_player_object_timing(clause_ir, &sub.effect).unwrap_or(sub.target_choice_timing)
+    accepting_player_object_timing(clause_ir, &sub.effect)
+        .or_else(|| entry_attach_host_timing(clause_ir, sub))
+        .unwrap_or(sub.target_choice_timing)
+}
+
+/// CR 115.1 + CR 303.4f: the host a card enters "attached to" is a target only
+/// when its phrase says "target" ("… to the battlefield attached to target
+/// creature", Cass, Hand of Vengeance): it is then announced with the ability.
+/// A described host ("attached to creatures you control", Storm Herald) is no
+/// target; the Aura's controller chooses it as the Aura enters. Read for the
+/// cards chosen as the move resolves (the untargeted pick); a targeted move
+/// keeps its host's existing timing.
+fn entry_attach_host_timing(
+    clause_ir: &ClauseIr,
+    sub: &AbilityDefinition,
+) -> Option<TargetChoiceTiming> {
+    let Effect::Attach {
+        attachment: TargetFilter::SelfRef,
+        target,
+        ..
+    } = &*sub.effect
+    else {
+        return None;
+    };
+    if !crate::types::ability::attach_host_filter_needs_target_slot(target)
+        || !matches!(
+            clause_ir.parsed.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        )
+        || target_choice_timing_for_clause(clause_ir) != TargetChoiceTiming::Resolution
+    {
+        return None;
+    }
+    let fragment = clause_ir
+        .source
+        .fragment()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let host_phrase = attached_host_phrase(&fragment)?;
+    Some(if nom_primitives::scan_contains(host_phrase, "target ") {
+        TargetChoiceTiming::Stack
+    } else {
+        TargetChoiceTiming::Resolution
+    })
 }
 
 /// The clause's own sub chain with every node timed by
@@ -19399,7 +19516,7 @@ pub(crate) fn announce_locked_for_each_count(
     announce_locked_for_each_population(tail.trim_end_matches('.'), ctx)
 }
 
-fn strip_announce_lock(expression: &str) -> Option<&str> {
+pub(crate) fn strip_announce_lock(expression: &str) -> Option<&str> {
     let bare = expression.trim().trim_end_matches('.');
     // `to_ascii_lowercase` is length-preserving, so a byte offset found in the
     // lowercase copy transfers to the original-case slice returned to the caller.
