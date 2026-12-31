@@ -971,3 +971,229 @@ fn haphazard_bombardment_does_nothing_with_one_aimed_opposing_permanent() {
         assert!(on_battlefield(runner, id), "nothing is destroyed");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Clarion Ultimatum: five chosen permanents, a same-name search for each
+// (CR 608.2d, CR 701.23a)
+// ---------------------------------------------------------------------------
+
+const CLARION: &str = "Choose five permanents you control. For each of those permanents, you may search your library for a card with the same name as that permanent. Put those cards onto the battlefield tapped, then shuffle.";
+
+struct ClarionTable {
+    runner: GameRunner,
+    clarion: ObjectId,
+    own: Vec<ObjectId>,
+    rival: ObjectId,
+}
+
+fn clarion_table() -> ClarionTable {
+    let mut sc = GameScenario::new_n_player(3, 38);
+    sc.at_phase(Phase::PreCombatMain);
+    let own = vec![
+        sc.add_land(P0, "Forest").id(),
+        sc.add_land(P0, "Forest").id(),
+        sc.add_creature(P0, "Grizzly Bears", 2, 2).id(),
+        sc.add_land(P0, "Island").id(),
+        sc.add_creature(P0, "Llanowar Elves", 1, 1).id(),
+        sc.add_creature(P0, "Wall of Wood", 0, 3).id(),
+    ];
+    let rival = sc.add_creature(P1, "Rival Bear", 2, 2).id();
+    let clarion = sc
+        .add_spell_to_hand_from_oracle(P0, "Clarion Ultimatum", false, CLARION)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![
+                ManaCostShard::Green,
+                ManaCostShard::Green,
+                ManaCostShard::White,
+                ManaCostShard::White,
+                ManaCostShard::White,
+                ManaCostShard::Blue,
+                ManaCostShard::Blue,
+            ],
+            generic: 0,
+        })
+        .id();
+    sc.with_library_top(
+        P0,
+        &[
+            "Forest",
+            "Swamp",
+            "Forest",
+            "Grizzly Bears",
+            "Llanowar Elves",
+            "Swamp",
+        ],
+    );
+    sc.with_library_top(P1, &["Island"; 10]);
+    sc.with_library_top(P2, &["Swamp"; 10]);
+    let mut runner = sc.build();
+    fund(
+        &mut runner,
+        &[
+            ManaType::Green,
+            ManaType::Green,
+            ManaType::White,
+            ManaType::White,
+            ManaType::White,
+            ManaType::Blue,
+            ManaType::Blue,
+        ],
+    );
+    ClarionTable {
+        runner,
+        clarion,
+        own,
+        rival,
+    }
+}
+
+fn names_in(runner: &GameRunner, ids: &[ObjectId]) -> Vec<String> {
+    let mut names: Vec<String> = ids
+        .iter()
+        .map(|id| runner.state().objects[id].name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Casts Clarion Ultimatum, chooses `pick`, and answers each "you may search"
+/// with the next entry of `accepts`. Returns the choice bounds and offered
+/// objects, and the names offered by each search.
+fn play_clarion(
+    table: &mut ClarionTable,
+    pick: &[ObjectId],
+    accepts: &[bool],
+) -> (Option<(Vec<ObjectId>, u32, Option<u32>)>, Vec<Vec<String>>) {
+    use engine::types::ability::TargetRef;
+
+    let runner = &mut table.runner;
+    cast(runner, table.clarion);
+    let mut offered = None;
+    let mut searches = Vec::new();
+    let mut answers = accepts.iter();
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                return (offered, searches)
+            }
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            WaitingFor::ChooseObjectsSelection {
+                eligible, min, max, ..
+            } => {
+                let mut ids: Vec<ObjectId> = eligible
+                    .iter()
+                    .filter_map(|choice| match choice {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                ids.sort();
+                offered = Some((ids, min, max));
+                act(
+                    runner,
+                    GameAction::SelectTargets {
+                        targets: pick.iter().map(|id| TargetRef::Object(*id)).collect(),
+                    },
+                );
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                let accept = *answers.next().expect("an answer for each search offer");
+                act(runner, GameAction::DecideOptionalEffect { accept });
+            }
+            WaitingFor::SearchChoice { cards, .. } => {
+                searches.push(names_in(runner, &cards));
+                let first: Vec<ObjectId> = cards.iter().take(1).copied().collect();
+                act(runner, GameAction::SelectCards { cards: first });
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the stack never emptied");
+}
+
+fn p0_battlefield_named(runner: &GameRunner, name: &str) -> Vec<ObjectId> {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            let obj = &runner.state().objects[id];
+            obj.controller == P0 && obj.name == name
+        })
+        .collect()
+}
+
+#[test]
+fn clarion_ultimatum_fetches_a_same_name_card_for_each_chosen_permanent() {
+    let mut table = clarion_table();
+    let pick: Vec<ObjectId> = table.own[..5].to_vec();
+    let (offered, searches) = play_clarion(&mut table, &pick, &[true; 5]);
+    let runner = &table.runner;
+    let mut eligible = table.own.clone();
+    eligible.sort();
+    let (ids, min, max) = offered.expect("the caster chooses five permanents");
+    assert_eq!((min, max), (5, Some(5)));
+    assert_eq!(ids, eligible, "every permanent you control is offered");
+    assert!(
+        !ids.contains(&table.rival),
+        "only permanents you control are offered"
+    );
+    assert_eq!(
+        searches.len(),
+        4,
+        "the Island's search finds nothing to offer"
+    );
+    // Each search offers only cards named like its permanent.
+    for offered in &searches {
+        assert!(
+            offered.windows(2).all(|pair| pair[0] == pair[1]),
+            "a search offers one name only: {offered:?}"
+        );
+        assert!(!offered.iter().any(|name| name == "Swamp"));
+    }
+    assert_eq!(
+        p0_battlefield_named(runner, "Forest").len(),
+        4,
+        "two Forests found"
+    );
+    assert_eq!(p0_battlefield_named(runner, "Grizzly Bears").len(), 2);
+    assert_eq!(p0_battlefield_named(runner, "Llanowar Elves").len(), 2);
+    assert_eq!(
+        p0_battlefield_named(runner, "Island").len(),
+        1,
+        "no Island to find"
+    );
+    for name in ["Forest", "Grizzly Bears", "Llanowar Elves"] {
+        let fetched: Vec<ObjectId> = p0_battlefield_named(runner, name)
+            .into_iter()
+            .filter(|id| !table.own.contains(id))
+            .collect();
+        assert!(!fetched.is_empty());
+        for id in fetched {
+            assert!(runner.state().objects[&id].tapped, "{name} enters tapped");
+        }
+    }
+    let library = &runner.state().players[0].library;
+    assert_eq!(
+        library
+            .iter()
+            .filter(|id| runner.state().objects[*id].name == "Swamp")
+            .count(),
+        2,
+        "unrelated cards stay in the library"
+    );
+}
+
+#[test]
+fn clarion_ultimatum_declined_searches_fetch_nothing() {
+    // Control: every "you may search" is declined, so nothing enters.
+    let mut table = clarion_table();
+    let pick: Vec<ObjectId> = table.own[..5].to_vec();
+    let (_, searches) = play_clarion(&mut table, &pick, &[false; 5]);
+    let runner = &table.runner;
+    assert!(searches.is_empty(), "no search is made");
+    assert_eq!(p0_battlefield_named(runner, "Forest").len(), 2);
+    assert_eq!(p0_battlefield_named(runner, "Grizzly Bears").len(), 1);
+    assert_eq!(runner.state().players[0].library.len(), 6);
+}
