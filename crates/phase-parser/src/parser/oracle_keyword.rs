@@ -2831,7 +2831,10 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         use crate::types::keywords::{GiftKind, GiftTokenKind};
         if let Ok((remainder, kind)) = terminated(
             alt((
-                value(GiftKind::ExtraTurn, tag::<_, _, OracleError<'_>>("extra turn")),
+                value(
+                    GiftKind::ExtraTurn,
+                    tag::<_, _, OracleError<'_>>("extra turn"),
+                ),
                 value(GiftKind::Token(GiftTokenKind::Octopus), tag("octopus")),
             )),
             not(alphanumeric1),
@@ -2850,7 +2853,10 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
             value(GiftKind::Card, tag::<_, _, OracleError<'_>>("card")),
             value(GiftKind::Token(GiftTokenKind::Treasure), tag("treasure")),
             value(GiftKind::Token(GiftTokenKind::Food), tag("food")),
-            value(GiftKind::Token(GiftTokenKind::TappedFish), tag("tapped fish")),
+            value(
+                GiftKind::Token(GiftTokenKind::TappedFish),
+                tag("tapped fish"),
+            ),
         )))
         .parse(rest.trim())
         .ok()?
@@ -5680,7 +5686,10 @@ mod tests {
     fn parse_granted_keyword_fragment_gift_a_tapped_fish() {
         use crate::types::keywords::{GiftKind, GiftTokenKind};
         let kw = parse_granted_keyword_fragment("gift a tapped fish").unwrap();
-        assert_eq!(kw, Keyword::Gift(GiftKind::Token(GiftTokenKind::TappedFish)));
+        assert_eq!(
+            kw,
+            Keyword::Gift(GiftKind::Token(GiftTokenKind::TappedFish))
+        );
     }
 
     /// CR 702.174g: the article is part of the printed form and this is the one

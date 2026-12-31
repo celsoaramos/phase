@@ -24989,7 +24989,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         );
     }
 
-    /// Unrecognized spend-only lines (like "Spend only mana produced by basic lands to cast this spell")
+    /// Unrecognized spend-only lines (like "Spend only mana from snow sources to cast this spell")
     /// must not be swallowed by a generic "spend only " prefix check when SpendOnlyOnX does not match.
     ///
     /// Tests both the `check_silent_drops` pipeline guard and the discriminating `audit_card_lines`
@@ -25003,7 +25003,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         use crate::types::mana::ManaColor;
 
         const UNRECOGNIZED_ORACLE: &str =
-            "Spend only mana produced by basic lands to cast this spell.\nDraw two cards.";
+            "Spend only mana from snow sources to cast this spell.\nDraw two cards.";
 
         let mut unrecognized_face = make_face();
         // Give face SpendOnlyOnX to prove that having a SpendOnlyOnX restriction does NOT
@@ -25045,7 +25045,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             unrecognized_findings.iter().any(|f| matches!(
                 f,
                 SemanticFinding::SilentDrop { oracle_line }
-                    if oracle_line == "Spend only mana produced by basic lands to cast this spell."
+                    if oracle_line == "Spend only mana from snow sources to cast this spell."
             )),
             "Unrecognized spend-only line must be emitted as SilentDrop by audit_card_lines: {unrecognized_findings:?}"
         );
@@ -25084,6 +25084,23 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             supported_findings.is_empty(),
             "Supported SpendOnlyOnX card should have no semantic findings: {supported_findings:?}"
         );
+
+        // 4. "Spend only mana produced by …" (Imperiosaur) is covered only when the face
+        // carries its restriction.
+        const PRODUCED_BY: &str = "Spend only mana produced by basic lands to cast this spell.";
+        let dropped = |face: &CardFace| {
+            audit_card_lines(PRODUCED_BY, face).iter().any(|f| {
+                matches!(f, SemanticFinding::SilentDrop { oracle_line } if oracle_line == PRODUCED_BY)
+            })
+        };
+        let mut produced_by_face = make_face();
+        assert!(dropped(&produced_by_face));
+        produced_by_face
+            .casting_restrictions
+            .push(CastingRestriction::SpendOnlyManaProducedBy {
+                source: TargetFilter::Any,
+            });
+        assert!(!dropped(&produced_by_face));
     }
 
     #[test]
@@ -27851,6 +27868,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     toughness: QuantityExpr::Fixed { value: 0 },
                     keywords: Vec::new(),
                 },
+                selection: Default::default(),
             },
         ] {
             let mut features = HashMap::new();
@@ -29665,6 +29683,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                         },
                         keywords: Vec::new(),
                     },
+                    selection: Default::default(),
                 },
             )
         };
@@ -29766,6 +29785,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     },
                     keywords: Vec::new(),
                 },
+                selection: Default::default(),
             },
         );
         assert!(

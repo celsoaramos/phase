@@ -171,7 +171,9 @@ fn volshe_pays(instant: bool, text: &str, kick: bool) -> bool {
     }
     if let WaitingFor::OptionalCostChoice { .. } = runner.state().waiting_for {
         if runner
-            .act(GameAction::DecideOptionalCost { pay: kick })
+            .act(GameAction::DecideOptionalCost {
+                index: usize::from(!kick),
+            })
             .is_err()
         {
             return false;
