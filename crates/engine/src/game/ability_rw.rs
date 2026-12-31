@@ -2013,6 +2013,7 @@ fn legacy_target_constraint(c: &TargetSelectionConstraint) -> bool {
         | TargetSelectionConstraint::ObjectControllers { relation: _ }
         | TargetSelectionConstraint::SameZoneOwner { .. }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => false,
     }
 }
@@ -5381,6 +5382,7 @@ fn rw_target_constraint(c: &TargetSelectionConstraint) -> RwProfile {
         TargetSelectionConstraint::ObjectControllers { relation: _ } => RwProfile::empty(),
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => RwProfile::empty(),
         TargetSelectionConstraint::Total {
             property,

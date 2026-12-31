@@ -2966,6 +2966,15 @@ pub enum StaticMode {
     /// Runtime: `turns::execute_draw` queues each granted draw after the active
     /// player's (team's) draws, in turn order (CR 121.2c + CR 805.6a).
     DrawsDuringEachOtherPlayersDrawStep,
+    /// CR 601.2c + CR 602.2b: while an opponent of this permanent's controller is
+    /// choosing targets for a spell they cast or an ability they activate, that
+    /// player must choose at least one permanent matching `filter` if able (the
+    /// Flagbearers: "that player must choose at least one Flagbearer on the
+    /// battlefield if able"). Triggered abilities, copies and new targets are not
+    /// announced this way and are free of it.
+    TargetsMustInclude {
+        filter: TargetFilter,
+    },
     /// CR 502.3: "Players can't untap more than `max` `filter` during their
     /// untap steps." A continuous restriction on the untap turn-based action:
     /// while any source with this static is on the battlefield, the active
@@ -3250,6 +3259,7 @@ pub enum StaticModeKind {
     UntapsDuringEachOtherPlayersUntapStep,
     DrawsDuringEachOtherPlayersDrawStep,
     MaxUntapPerType,
+    TargetsMustInclude,
     EntersWithAdditionalCounters,
     CountersCantBeRemoved,
     CountsAsNamed,
@@ -3482,6 +3492,7 @@ impl StaticMode {
                 StaticModeKind::DrawsDuringEachOtherPlayersDrawStep
             }
             StaticMode::MaxUntapPerType { .. } => StaticModeKind::MaxUntapPerType,
+            StaticMode::TargetsMustInclude { .. } => StaticModeKind::TargetsMustInclude,
             StaticMode::EntersWithAdditionalCounters { .. } => {
                 StaticModeKind::EntersWithAdditionalCounters
             }
@@ -3647,6 +3658,7 @@ impl StaticMode {
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             | StaticMode::EntersWithAdditionalCounters { .. }
             | StaticMode::CountersCantBeRemoved { .. }
@@ -3768,6 +3780,7 @@ impl Hash for StaticMode {
             // CR 502.3: filter is a non-Hash TargetFilter; hash the enum
             // discriminant alongside the cap so creature/artifact/land caps
             // with the same max don't collide.
+            StaticMode::TargetsMustInclude { filter } => std::mem::discriminant(filter).hash(state),
             StaticMode::MaxUntapPerType { filter, max } => {
                 std::mem::discriminant(filter).hash(state);
                 max.hash(state);
@@ -4088,6 +4101,7 @@ impl StaticMode {
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             | StaticMode::EntersWithAdditionalCounters { .. }
             | StaticMode::CountersCantBeRemoved { .. }
@@ -4681,6 +4695,9 @@ impl fmt::Display for StaticMode {
             }
             // CR 502.3: Debug format, one-way (mirrors BlockRestriction). The
             // `filter` carries a TargetFilter, so no from_str reconstruction.
+            StaticMode::TargetsMustInclude { filter } => {
+                write!(f, "TargetsMustInclude({filter:?})")
+            }
             StaticMode::MaxUntapPerType { filter, max } => {
                 write!(f, "MaxUntapPerType({max},{filter:?})")
             }

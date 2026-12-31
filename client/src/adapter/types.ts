@@ -3693,6 +3693,7 @@ export type WaitingFor =
       completed: PileResult[];
       chooser: PlayerId;
       source_id: ObjectId;
+      pile_source?: SeparatedPileSource;
     } }
   // CR 700.3 + CR 101.4c: Chooser picks pile A or pile B per completed
   // subject partition.
@@ -3701,7 +3702,16 @@ export type WaitingFor =
       pending: PileResult[];
       current: PileResult;
       source_id: ObjectId;
+      pile_source?: SeparatedPileSource;
     } };
+
+// CR 700.3: Where the separated objects come from. "LookedAtLibraryTop" makes
+// pile A the face-down pile and pile B the face-up one; under
+// "ExiledThisWayInOrder" the choice picks the face-down pile to turn face up.
+export type SeparatedPileSource =
+  | { type: "Battlefield" | "ExiledThisWay" | "ExiledThisWayByFacing" }
+  | { type: "RevealedFromLibraryTop" | "LookedAtLibraryTop"; data: { count: number } }
+  | { type: "ExiledThisWayInOrder"; data: { first_pile: number } };
 
 // CR 700.3 + CR 700.3a + CR 700.3d: One subject's completed pile partition.
 export interface PileResult {

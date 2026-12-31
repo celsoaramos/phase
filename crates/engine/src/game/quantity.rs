@@ -1684,6 +1684,7 @@ fn target_constraint_is_cast_stable_for_pre_cast(constraint: &TargetSelectionCon
         | TargetSelectionConstraint::ObjectControllers { relation: _ }
         | TargetSelectionConstraint::SameZoneOwner { .. }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => true,
     }
 }

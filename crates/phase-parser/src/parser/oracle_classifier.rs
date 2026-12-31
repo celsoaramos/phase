@@ -591,6 +591,8 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     // more than one <type> during their untap steps." Routes to the static
     // parser so it lowers to StaticMode::MaxUntapPerType instead of an effect.
     "can't untap more than",
+    // CR 601.2c: the Flagbearers' requirement on an opponent's targets.
+    "is choosing targets as part of casting",
     "can cast spells only during",
     // CR 602.5 + CR 117.1b: City of Solitude class — combined cast+activate
     // prohibition. The conjunction "and activate abilities" is the

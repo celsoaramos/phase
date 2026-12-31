@@ -4091,6 +4091,47 @@ pub(crate) fn effective_spell_keyword_instances(
     keywords
 }
 
+/// CR 106.3 + CR 601.2h: the permanents whose mana may pay for a spell that prints "Spend only
+/// mana produced by <permanents> to cast this spell". A source that has left the battlefield
+/// with its mana still in the pool ("Sacrifice this creature: Add {B}") counts as it last
+/// existed there; a card whose mana ability works from another zone never was one.
+fn permitted_mana_sources(
+    state: &GameState,
+    caster: PlayerId,
+    spell: &GameObject,
+) -> Option<HashSet<ObjectId>> {
+    let filter = spell
+        .casting_restrictions
+        .iter()
+        .find_map(|restriction| match restriction {
+            crate::types::ability::CastingRestriction::SpendOnlyManaProducedBy { source } => {
+                Some(source)
+            }
+            _ => None,
+        })?;
+    let ctx = super::filter::FilterContext::from_source(state, spell.id);
+    let live = state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| super::filter::matches_target_filter(state, *id, filter, &ctx));
+    let departed = state
+        .players
+        .iter()
+        .filter(|player| player.id == caster)
+        .flat_map(|player| player.mana_pool.units())
+        .map(|unit| unit.source_id)
+        .filter(|id| {
+            !state.battlefield.contains(id)
+                && state.lki_cache.get(id).is_some_and(|lki| {
+                    super::filter::matches_target_filter_on_departed_battlefield_lki(
+                        state, *id, lki, filter, &ctx,
+                    )
+                })
+        });
+    Some(live.chain(departed).collect())
+}
+
 pub(super) fn build_spell_meta(
     state: &GameState,
     caster: PlayerId,
@@ -4143,6 +4184,7 @@ pub(super) fn build_spell_meta(
         cant_spend_mana: obj
             .casting_restrictions
             .contains(&crate::types::ability::CastingRestriction::CantSpendMana),
+        mana_sources: permitted_mana_sources(state, caster, obj),
         spend_only_on_x_colors,
         spend_only_on_x_generic_count,
         // CR 903.3 + CR 903.3d / CR 108.3: ownership and commander designation
@@ -25649,7 +25691,7 @@ fn continue_with_prepared(
         &mut target_slots,
     );
     if !target_slots.is_empty() {
-        let target_constraints = prepared
+        let mut target_constraints = prepared
             .ability_def
             .as_ref()
             .map(|ability| ability.target_constraints.clone())
@@ -25826,6 +25868,13 @@ fn continue_with_prepared(
             }
         }
 
+        super::ability_utils::add_announcement_requirements(
+            state,
+            player,
+            &resolved,
+            &target_slots,
+            &mut target_constraints,
+        );
         if let Some(targets) =
             auto_select_targets_for_ability(state, &resolved, &target_slots, &target_constraints)?
         {
@@ -38742,7 +38791,7 @@ fn activate_with_cost_carrier(
     // sets how many it has (`deferred_target_selection`). Stated once and
     // carried onto every target-bearing pending activation built below, as the
     // modal sibling (`engine_modes::route_activated_modes`) carries its modes'.
-    let target_constraints = ability_def.target_constraints.clone();
+    let mut target_constraints = ability_def.target_constraints.clone();
 
     // CR 602.2b + CR 601.2b-i: announcement-only choices are resolved before
     // entering the shared target-before-cost boundary below.
@@ -39447,6 +39496,13 @@ fn activate_with_cost_carrier(
 
     let target_slots = build_target_slots(state, &resolved)?;
     if !target_slots.is_empty() {
+        super::ability_utils::add_announcement_requirements(
+            state,
+            player,
+            &resolved,
+            &target_slots,
+            &mut target_constraints,
+        );
         if let Some(targets) =
             auto_select_targets_for_ability(state, &resolved, &target_slots, &target_constraints)?
         {

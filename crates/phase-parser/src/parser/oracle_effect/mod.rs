@@ -46620,6 +46620,56 @@ fn names_each_of_a_population(clause: &str) -> bool {
     population.is_ok()
 }
 
+/// CR 601.2c + CR 608.2d: "target opponent chooses a card in your graveyard"
+/// (Forgotten Lore, Shrouded Lore) — the opponent is announced as the spell's
+/// target and makes the choice as the spell resolves, from the controller's own
+/// zone. The announced player is the parent target of the nested choice, which
+/// `ZoneChoiceChooser::Opponent` reads. Only the plain single-opponent target
+/// qualifies; a pool named by the target's own possessive is not this shape.
+fn targeted_opponent_zone_choice(
+    subject: &SubjectPhraseAst,
+    clause: &ParsedEffectClause,
+) -> Option<ParsedEffectClause> {
+    let target = subject.target.as_ref().filter(|target| {
+        subject.multi_target.is_none()
+            && matches!(
+                target,
+                TargetFilter::Typed(tf)
+                    if tf.controller == Some(ControllerRef::Opponent)
+                        && tf.type_filters.is_empty()
+                        && tf.properties.is_empty()
+            )
+    })?;
+    let mut choice = clause.effect.clone();
+    let Effect::ChooseFromZone {
+        zone_owner: crate::types::ability::ZoneOwner::Controller,
+        filter: Some(_),
+        chooser,
+        candidate_source,
+        reciprocal_role: None,
+        selection,
+        ..
+    } = &mut choice
+    else {
+        return None;
+    };
+    if selection.is_random() {
+        return None;
+    }
+    *chooser = ZoneChoiceChooser::Opponent;
+    // The clause names the zone itself, so an earlier published set never
+    // supplies the candidates.
+    *candidate_source = crate::types::ability::ZoneChoiceCandidateSource::Direct;
+    let mut sub = AbilityDefinition::new(AbilityKind::Spell, choice);
+    sub.sub_ability = clause.sub_ability.clone();
+    let mut wrapped = parsed_clause(Effect::TargetOnly {
+        target: target.clone(),
+    });
+    wrapped.sub_ability = Some(Box::new(sub));
+    wrapped.optional = subject.is_optional;
+    Some(wrapped)
+}
+
 /// The body of [`lower_subject_predicate_ast`]. `seeded` is the subject
 /// antecedent the entry wrote into the context (whichever field carries it), or
 /// `None` when the entry seeded nothing.
@@ -47302,16 +47352,14 @@ fn lower_subject_predicate_ast_body(
             // typed or property-carrying subjects fall through to the honesty
             // gate below.
             //
-            // The targeted form ("target opponent chooses …" — Forgotten Lore,
-            // Shrouded Lore) is deliberately NOT rebound: `parse_target` lowers
-            // "target opponent" to the same bare opponent filter, but the
-            // subject then carries `target: Some(_)` — the chooser is bound to
-            // a chosen target slot, not "an opponent of the controller's
-            // choice", and `Chooser::Opponent` cannot represent that binding.
-            // Gating on `subject.target.is_none()` keeps those cards on the
-            // honesty gate below — the same fall-through the exiled-this-way
-            // anaphor keeps for its targeted form (imperative.rs
-            // `try_parse_choose_exiled_anaphor`).
+            // The targeted form ("target opponent chooses a card in your
+            // graveyard" — Forgotten Lore, Shrouded Lore) binds the chooser to
+            // an announced target slot instead, so it is lowered separately by
+            // `targeted_opponent_zone_choice`; every other targeted shape stays
+            // on the honesty gate below.
+            if let Some(choice) = targeted_opponent_zone_choice(&subject, &clause) {
+                return choice;
+            }
             if let Effect::ChooseFromZone { chooser, .. } = &mut clause.effect {
                 if subject.target.is_none()
                     && matches!(affected, TargetFilter::ParentTargetController)
@@ -63910,6 +63958,61 @@ fn try_parse_repeat_process_directive(
     Some(RepeatProcessOutcome::ConsumeOnly)
 }
 
+/// CR 608.2c: split the rider "except that opponent can't choose a card already
+/// chosen for ~" (Forgotten Lore, Shrouded Lore) off a "repeat this process"
+/// directive. Returns the directive alone and whether the rider was printed.
+fn strip_already_chosen_exception(text: &str) -> (&str, bool) {
+    let lower = text.to_lowercase();
+    let split = nom_on_lower(text, &lower, |i| {
+        let (i, _) = take_until::<_, _, OracleError<'_>>(" except that ").parse(i)?;
+        let head = lower.len() - i.len();
+        let (i, _) = (
+            tag(" except that "),
+            alt((tag("opponent"), tag("player"))),
+            tag(" can't choose a card already chosen for ~"),
+            opt(tag(".")),
+            eof,
+        )
+            .parse(i)?;
+        Ok((i, head))
+    });
+    match split {
+        Some((head, _)) => (&text[..head], true),
+        None => (text, false),
+    }
+}
+
+/// CR 608.2c + CR 608.2d: withhold the cards the process already chose from its
+/// zone choice. The record they are read from is written by
+/// [`lower::remember_repeated_zone_choices`] on the finished chain. Returns
+/// `false` when the process makes no such choice.
+fn exclude_already_chosen(clauses: &mut [ClauseIr]) -> bool {
+    let choice = clauses.iter_mut().find_map(|clause| {
+        if matches!(clause.parsed.effect, Effect::ChooseFromZone { .. }) {
+            return Some(&mut clause.parsed.effect);
+        }
+        clause
+            .parsed
+            .sub_ability
+            .as_deref_mut()
+            .map(|sub| &mut *sub.effect)
+            .filter(|effect| matches!(effect, Effect::ChooseFromZone { .. }))
+    });
+    let Some(Effect::ChooseFromZone { filter, .. }) = choice else {
+        return false;
+    };
+    let fresh = TargetFilter::Not {
+        filter: Box::new(TargetFilter::ChosenCard),
+    };
+    *filter = Some(match filter.take() {
+        Some(printed) => TargetFilter::And {
+            filters: vec![printed, fresh],
+        },
+        None => fresh,
+    });
+    true
+}
+
 /// Parse a compound effect chain into an `AbilityDefinition` sub-ability chain.
 ///
 /// Phase 1 keeps the existing clause/effect semantics but replaces the fragile
@@ -68663,7 +68766,83 @@ fn controller_separates_revealed_clauses(
     normalized_text: &str,
     kind: AbilityKind,
 ) -> Option<Box<Effect>> {
-    let following = chunks.get(chunk_idx + 1..chunk_idx + CONTROLLER_SEPARATES_REVEALED_CHUNKS)?;
+    let joined = join_pile_chunks(
+        chunks,
+        chunk_idx,
+        normalized_text,
+        CONTROLLER_SEPARATES_REVEALED_CHUNKS,
+    )?;
+    crate::parser::oracle_separate_piles::try_parse_controller_separates_revealed(&joined, kind)
+        .map(Box::new)
+}
+
+/// The reveal, the separation, the choice, the pick and the rest.
+const PICK_FROM_CHOSEN_PILE_CHUNKS: usize = 5;
+
+/// CR 700.3 + CR 608.2c: the "… Put a card from the chosen pile into your hand,
+/// then put all other cards revealed this way on the bottom …" block starting at
+/// this chunk (Truth or Tale). Kept out of `parse_effect_chain_ir_body`'s frame.
+#[inline(never)]
+fn pick_from_chosen_pile_clause(
+    chunks: &[ClauseChunk],
+    chunk_idx: usize,
+    normalized_text: &str,
+    kind: AbilityKind,
+) -> Option<Box<ParsedEffectClause>> {
+    let joined = join_pile_chunks(
+        chunks,
+        chunk_idx,
+        normalized_text,
+        PICK_FROM_CHOSEN_PILE_CHUNKS,
+    )?;
+    let def =
+        crate::parser::oracle_separate_piles::try_parse_pick_from_chosen_pile(&joined, kind)?;
+    Some(Box::new(clause_from_pile_def(def)))
+}
+
+/// CR 700.3 + CR 406.3: "Look at the cards in each pile, then turn a pile of your
+/// choice face up." after two instructions that each exiled a face-down pile
+/// (Hostile Negotiations). The first of them says how many cards its pile holds.
+#[inline(never)]
+fn turn_a_pile_face_up_clause(
+    clauses: &[ClauseIr],
+    normalized_text: &str,
+    kind: AbilityKind,
+) -> Option<Box<ParsedEffectClause>> {
+    let mut piles = clauses.iter().filter_map(|clause| match &clause.parsed.effect {
+        Effect::ExileTop {
+            count: QuantityExpr::Fixed { value },
+            face_down: true,
+            ..
+        } => u32::try_from(*value).ok(),
+        _ => None,
+    });
+    let (Some(first_pile), Some(_), None) = (piles.next(), piles.next(), piles.next()) else {
+        return None;
+    };
+    let def = crate::parser::oracle_separate_piles::try_parse_turn_a_pile_face_up(
+        normalized_text,
+        first_pile,
+        kind,
+    )?;
+    Some(Box::new(clause_from_pile_def(def)))
+}
+
+fn clause_from_pile_def(def: AbilityDefinition) -> ParsedEffectClause {
+    ParsedEffectClause {
+        sub_ability: def.sub_ability,
+        ..parsed_clause(*def.effect)
+    }
+}
+
+/// The text of `count` chunks from `chunk_idx` on, one sentence each.
+fn join_pile_chunks(
+    chunks: &[ClauseChunk],
+    chunk_idx: usize,
+    normalized_text: &str,
+    count: usize,
+) -> Option<String> {
+    let following = chunks.get(chunk_idx + 1..chunk_idx + count)?;
     let joined = std::iter::once(normalized_text)
         .chain(
             following
@@ -68673,8 +68852,7 @@ fn controller_separates_revealed_clauses(
         .map(|text| text.trim().trim_end_matches('.'))
         .collect::<Vec<_>>()
         .join(". ");
-    crate::parser::oracle_separate_piles::try_parse_controller_separates_revealed(&joined, kind)
-        .map(Box::new)
+    Some(joined)
 }
 
 /// CR 508.1d + CR 608.2c + CR 109.5: "For each <players>, [you] create
@@ -69660,6 +69838,31 @@ fn parse_effect_chain_ir_body(
             continue;
         }
 
+        // CR 700.3 + CR 608.2c: the pile blocks whose chosen or turned pile is
+        // read by the instructions after it (Truth or Tale, Hostile Negotiations).
+        let pile_block = pick_from_chosen_pile_clause(&chunks, chunk_idx, normalized_text, kind)
+            .map(|clause| (clause, chunk_idx + PICK_FROM_CHOSEN_PILE_CHUNKS - 1))
+            .or_else(|| {
+                turn_a_pile_face_up_clause(builder.clauses(), normalized_text, kind)
+                    .map(|clause| (clause, chunk_idx))
+            });
+        if let Some((clause, last)) = pile_block {
+            builder
+                .clause(
+                    normalized_text,
+                    *clause,
+                    chunks[last].boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .starting_with(starting_with.clone())
+                .push();
+            swallowed_chunk_indices.extend(chunk_idx + 1..=last);
+            continue;
+        }
+
         // CR 700.3 + CR 608.2c: Mid-chain pile-separation recognizer —
         // "An opponent separates those cards into two piles. Put all cards
         // from the pile of your choice onto the battlefield under your
@@ -70520,8 +70723,11 @@ fn parse_effect_chain_ir_body(
         //     gate); after a sentence break it is consumed without a predicate.
         // CR 608.2d: a named decider ("that opponent") is the player the
         // process targeted; with no targeted player the directive stays unread.
+        // CR 608.2c: "… except that opponent can't choose a card already chosen for
+        // ~" changes how the process's own choice is made on each later pass.
+        let (directive_text, fresh_choice) = strip_already_chosen_exception(normalized_text);
         if let Some(outcome) =
-            try_parse_repeat_process_directive(normalized_text, ctx).filter(|outcome| {
+            try_parse_repeat_process_directive(directive_text, ctx).filter(|outcome| {
                 !matches!(
                     outcome,
                     RepeatProcessOutcome::Continuation(
@@ -70537,6 +70743,7 @@ fn parse_effect_chain_ir_body(
                         .is_some_and(TargetFilter::denotes_player_target)
                 })
             })
+            .filter(|_| !fresh_choice || exclude_already_chosen(builder.clauses_mut()))
         {
             match outcome {
                 RepeatProcessOutcome::Continuation(continuation) => {

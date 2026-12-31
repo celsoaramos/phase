@@ -90,6 +90,8 @@ export function SeparatePilesPartitionModal({
   }, [dispatch, data.eligible, pileA]);
 
   const pileBCount = data.eligible.length - pileA.size;
+  // "… into a face-down pile and a face-up pile": which pile is which matters.
+  const facedPiles = data.pile_source?.type === "LookedAtLibraryTop";
   // The partitioner (CR 700.3) is the SUBJECT of `data.player`; the chooser
   // is announced so the partitioner understands who decides the outcome.
   const chooserName = t("separatePiles.chooserName", { number: data.chooser + 1 });
@@ -138,10 +140,12 @@ export function SeparatePilesPartitionModal({
     <>
       <div className="mb-4 flex justify-center gap-6 text-sm text-slate-300">
         <span className="rounded bg-emerald-900/40 px-3 py-1">
-          {t("separatePiles.pileALabel")} <span className="font-bold text-emerald-300">{pileA.size}</span>
+          {t(facedPiles ? "separatePiles.pileAFaceDownLabel" : "separatePiles.pileALabel")}{" "}
+          <span className="font-bold text-emerald-300">{pileA.size}</span>
         </span>
         <span className="rounded bg-sky-900/40 px-3 py-1">
-          {t("separatePiles.pileBLabel")} <span className="font-bold text-sky-300">{pileBCount}</span>
+          {t(facedPiles ? "separatePiles.pileBFaceUpLabel" : "separatePiles.pileBLabel")}{" "}
+          <span className="font-bold text-sky-300">{pileBCount}</span>
         </span>
       </div>
       {isBelowLg ? (
@@ -234,9 +238,12 @@ export function SeparatePilesChoiceModal({
 
   const subjectName = t("separatePiles.chooserName", { number: data.current.subject + 1 });
   const pendingCount = data.pending.length;
-  const subtitle = pendingCount > 0
-    ? t("separatePiles.chooseSubtitleRemaining", { subject: subjectName, count: pendingCount })
-    : t("separatePiles.chooseSubtitle", { subject: subjectName });
+  const subtitle =
+    data.pile_source?.type === "ExiledThisWayInOrder"
+      ? t("separatePiles.chooseTurnFaceUpSubtitle")
+      : pendingCount > 0
+        ? t("separatePiles.chooseSubtitleRemaining", { subject: subjectName, count: pendingCount })
+        : t("separatePiles.chooseSubtitle", { subject: subjectName });
 
   // One card of a pile, for both layouts: the desktop pile and the phone's grid.
   const renderPileCard = useCallback(

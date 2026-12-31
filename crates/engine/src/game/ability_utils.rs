@@ -2546,6 +2546,52 @@ fn constraint_can_prune_prefix(constraint: &TargetSelectionConstraint) -> bool {
         | TargetSelectionConstraint::SameZoneOwner { .. }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => true,
+        // A later target can still be the required one.
+        TargetSelectionConstraint::IncludesOneOf { .. } => false,
+    }
+}
+
+/// CR 601.2c + CR 602.2b: adds to `constraints` what permanents require of the targets
+/// `player` is about to announce for the spell or activated ability `ability` ("must choose at
+/// least one Flagbearer on the battlefield if able"). A requirement no legal set of targets
+/// can meet is left out, and one already added isn't added again.
+pub(crate) fn add_announcement_requirements(
+    state: &GameState,
+    player: PlayerId,
+    ability: &ResolvedAbility,
+    target_slots: &[TargetSelectionSlot],
+    constraints: &mut Vec<TargetSelectionConstraint>,
+) {
+    let requirements: Vec<Vec<ObjectId>> =
+        super::functioning_abilities::battlefield_active_statics(state)
+            .filter_map(|(source, def)| match &def.mode {
+                StaticMode::TargetsMustInclude { filter }
+                    if super::players::is_opponent(state, source.controller, player) =>
+                {
+                    let ctx = super::filter::FilterContext::from_source(state, source.id);
+                    Some(
+                        state
+                            .battlefield
+                            .iter()
+                            .copied()
+                            .filter(|id| {
+                                super::filter::matches_target_filter(state, *id, filter, &ctx)
+                            })
+                            .collect(),
+                    )
+                }
+                _ => None,
+            })
+            .collect();
+    for objects in requirements {
+        let requirement = TargetSelectionConstraint::IncludesOneOf { objects };
+        if constraints.contains(&requirement) {
+            continue;
+        }
+        constraints.push(requirement);
+        if begin_target_selection_for_ability(state, ability, target_slots, constraints).is_err() {
+            constraints.pop();
+        }
     }
 }
 
@@ -14479,6 +14525,15 @@ fn validate_occurrence_constraints(
                     return Err(EngineError::InvalidAction(format!(
                         "Selected targets must each stand for a different {category:?}"
                     )));
+                }
+            }
+            TargetSelectionConstraint::IncludesOneOf { objects } => {
+                if !targets()
+                    .any(|target| matches!(target, TargetRef::Object(id) if objects.contains(id)))
+                {
+                    return Err(EngineError::InvalidAction(
+                        "Selected targets must include a required permanent".to_string(),
+                    ));
                 }
             }
             TargetSelectionConstraint::SameZoneOwner { zone } => {

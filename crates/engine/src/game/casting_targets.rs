@@ -277,6 +277,13 @@ pub(crate) fn handle_select_modes(
         None,
     )?;
     if !target_slots.is_empty() {
+        super::ability_utils::add_announcement_requirements(
+            state,
+            controller,
+            &resolved,
+            &target_slots,
+            &mut pending.target_constraints,
+        );
         // CR 115.1 + CR 701.9b: For abilities marked `Random`, the game (not the
         // controller) selects targets uniformly from each slot's legal-target set.
         // No `WaitingFor::TargetSelection` is emitted — the choice is made now

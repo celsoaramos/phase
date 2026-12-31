@@ -15248,7 +15248,8 @@ fn static_mode_reads_filter_population(
             spell_filter.as_ref().is_some_and(has_filter)
                 || activation_source_filter.as_ref().is_some_and(has_filter)
         }
-        StaticMode::MaxUntapPerType { filter, .. } => has_filter(filter),
+        StaticMode::MaxUntapPerType { filter, .. }
+        | StaticMode::TargetsMustInclude { filter } => has_filter(filter),
         // Filter-free: nothing to read.
         StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
@@ -28522,6 +28523,7 @@ fn target_choice_positions_read_created_referent(
             | TargetSelectionConstraint::ObjectControllers { relation: _ }
             | TargetSelectionConstraint::SameZoneOwner { zone: _ }
             | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::IncludesOneOf { .. }
             | TargetSelectionConstraint::SharesQualities { .. } => false,
         });
     let modal_reads = modal.is_some_and(

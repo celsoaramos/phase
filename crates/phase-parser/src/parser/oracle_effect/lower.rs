@@ -2916,6 +2916,65 @@ pub(super) fn append_remember_card_to_standalone_exiled_choice(def: &mut Ability
     )));
 }
 
+/// CR 608.2c: a repeated process whose zone choice may not name "a card already
+/// chosen for ~" (Forgotten Lore, Shrouded Lore) records every pick on its source
+/// (`RememberRetention::Accumulate`), so each later pass can withhold them through
+/// `TargetFilter::ChosenCard`. "The last chosen card" after the process is the
+/// chain's most recently published pick, which a pass that could offer no card
+/// leaves standing.
+pub(super) fn remember_repeated_zone_choices(def: &mut AbilityDefinition) {
+    let last_pick = || TargetFilter::TrackedSet {
+        id: crate::types::identifiers::TrackedSetId(0),
+    };
+    let mut cursor = Some(def);
+    let mut choice = loop {
+        let Some(node) = cursor.take() else { return };
+        if matches!(
+            &*node.effect,
+            Effect::ChooseFromZone { filter: Some(filter), .. }
+                if filter_withholds_chosen_cards(filter)
+        ) {
+            break node;
+        }
+        cursor = node.sub_ability.as_deref_mut();
+    };
+    let mut remember = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::RememberCard {
+            target: last_pick(),
+            retention: crate::types::ability::RememberRetention::Accumulate,
+            remembered_as: crate::types::ability::RememberedAs::Chosen,
+        },
+    );
+    remember.sub_ability = choice.sub_ability.take();
+    choice.sub_ability = Some(Box::new(remember));
+    // The instructions printed after the directive read the last pick.
+    let mut after_process = false;
+    while let Some(next) = choice.sub_ability.as_deref_mut() {
+        match &mut *next.effect {
+            Effect::RuntimeHandled {
+                handler: crate::types::ability::RuntimeHandler::RepeatProcess,
+            } => after_process = true,
+            Effect::ChangeZone { target, .. }
+                if after_process && matches!(target, TargetFilter::ParentTarget) =>
+            {
+                *target = last_pick();
+            }
+            _ => {}
+        }
+        choice = next;
+    }
+}
+
+/// Whether `filter` excludes the cards recorded on the source (`Not { ChosenCard }`).
+fn filter_withholds_chosen_cards(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Not { filter } => matches!(**filter, TargetFilter::ChosenCard),
+        TargetFilter::And { filters } => filters.iter().any(filter_withholds_chosen_cards),
+        _ => false,
+    }
+}
+
 /// CR 607.2d + CR 608.2c: A standalone battlefield-object choice head
 /// (`Effect::ChooseObjectsIntoTrackedSet`) whose chain reads the pick must
 /// persist it: splice an `Effect::RememberCard` between the choice head and its

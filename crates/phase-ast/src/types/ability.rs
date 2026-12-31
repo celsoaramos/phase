@@ -36141,6 +36141,17 @@ pub enum PileSource {
     /// face-down cards exiled this way and pile B the face-up ones. The
     /// facing is what names each pile in the card's text.
     ExiledThisWayByFacing,
+    /// CR 700.3 + CR 701.20e: the controller looks at the top `count` cards of
+    /// their library and separates them "into a face-down pile and a face-up
+    /// pile" (Riddles in the Dark). Pile A is the face-down pile, which only the
+    /// controller knows; pile B is shown to every player once separated.
+    LookedAtLibraryTop { count: u32 },
+    /// CR 700.3 + CR 406.3: earlier instructions of the same resolution exiled
+    /// two piles the same way, one after the other (Hostile Negotiations), so
+    /// there is no partition step: pile A is the first `first_pile` cards exiled
+    /// this way and pile B the rest. The order they were exiled in is all that
+    /// tells the piles apart.
+    ExiledThisWayInOrder { first_pile: u32 },
 }
 
 /// Default pile source is Battlefield (backward-compatible with Make an Example).
@@ -44123,6 +44134,12 @@ pub enum CastingRestriction {
     /// Parameterized over the allowed mana colors for paying {X}.
     SpendOnlyOnX {
         colors: Vec<ManaColor>,
+    },
+    /// CR 106.3 + CR 601.2h: "Spend only mana produced by <permanents> to cast
+    /// this spell." (Imperiosaur, Myr Superion). Restricts how the cost is paid,
+    /// never when the spell may be cast.
+    SpendOnlyManaProducedBy {
+        source: TargetFilter,
     },
     /// CR 107.3a + CR 601.2b: "X can't be greater than <quantity>." — an
     /// upper bound on the value of X the caster may announce for this spell's

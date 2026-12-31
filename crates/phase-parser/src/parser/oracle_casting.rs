@@ -888,6 +888,25 @@ pub(crate) fn parse_spend_only_on_x_clause(input: &str) -> OracleResult<'_, Cast
     Ok((rest, CastingRestriction::SpendOnlyOnX { colors }))
 }
 
+/// CR 106.3 + CR 601.2h: "Spend only mana produced by <permanents> to cast this spell"
+/// (Imperiosaur, Myr Superion).
+fn parse_spend_only_mana_produced_by(lower: &str) -> Option<CastingRestriction> {
+    let (_, (_, permanents, _)) = nom::combinator::all_consuming((
+        tag::<_, _, OracleError<'_>>("spend only mana produced by "),
+        nom::bytes::complete::take_until(" to cast "),
+        alt((tag(" to cast this spell"), tag(" to cast ~"))),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (source, unread) = super::oracle_target::parse_type_phrase_folding(permanents);
+    if !matches!(source, crate::types::ability::TargetFilter::Typed(_))
+        || !unread.trim().is_empty()
+    {
+        return None;
+    }
+    Some(CastingRestriction::SpendOnlyManaProducedBy { source })
+}
+
 /// CR 107.3a + CR 601.2b: Parse a spell's "X can't be greater than <quantity>."
 /// line into the announcement bound on its {X}. The quantity is read by the
 /// shared quantity authority; a phrase it cannot read declines the line.
@@ -954,6 +973,9 @@ pub fn parse_casting_restriction_line(text: &str) -> Option<Vec<CastingRestricti
         }
     }
     if let Some(restriction) = parse_negative_self_casting_restriction(&trimmed_lower) {
+        return Some(vec![restriction]);
+    }
+    if let Some(restriction) = parse_spend_only_mana_produced_by(&trimmed_lower) {
         return Some(vec![restriction]);
     }
     if let Some(restriction) = parse_announced_x_cap_line(&trimmed_lower) {

@@ -6663,6 +6663,13 @@ pub(super) fn handle_resolution_choice(
                 .copied()
                 .filter(|id| !seen.contains(id))
                 .collect();
+            effects::separate_piles::show_face_up_pile(
+                state,
+                player,
+                pile_source,
+                &pile_b_vec,
+                events,
+            );
             completed.push_back(crate::types::game_state::PileResult {
                 subject: player,
                 pile_a: pile_a_vec,
@@ -6781,10 +6788,11 @@ pub(super) fn handle_resolution_choice(
                         EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
                     })?;
                 }
-                effects::separate_piles::publish_other_pile(
+                effects::separate_piles::publish_pile_for_following_instructions(
                     state,
                     source_id,
                     pile_source,
+                    &chosen_pile_effect,
                     unchosen_pile_effect.as_deref(),
                     &decided,
                 );
@@ -6819,10 +6827,11 @@ pub(super) fn handle_resolution_choice(
                     EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
                 })?;
             }
-            effects::separate_piles::publish_other_pile(
+            effects::separate_piles::publish_pile_for_following_instructions(
                 state,
                 source_id,
                 pile_source,
+                &chosen_pile_effect,
                 unchosen_pile_effect.as_deref(),
                 &[(current, pile)],
             );

@@ -31,9 +31,10 @@ use crate::parser::oracle_nom::error::OracleError;
 use crate::parser::oracle_nom::primitives::parse_number;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::types::ability::{
-    AbilityDefinition, AbilityKind, AggregateFunction, ControllerRef, Effect, EffectScope,
-    LibraryPosition, PileSource, PlayerScope, QuantityExpr, TargetFilter, TypeFilter, TypedFilter,
-    VoterScope,
+    AbilityDefinition, AbilityKind, AggregateFunction, CardSelectionMode, ControllerRef, Effect,
+    EffectScope, LibraryPosition, PileSource, PlayerScope, QuantityExpr, SubAbilityLink,
+    TargetFilter, TypeFilter, TypedFilter, VoterScope, ZoneChoiceCandidateSource,
+    ZoneChoiceChooser, ZoneOwner,
 };
 use crate::types::zones::{EtbTapState, Zone};
 
@@ -645,18 +646,31 @@ fn try_parse_controller_separates_exiled(
     text: &str,
     kind: AbilityKind,
 ) -> Option<AbilityDefinition> {
-    let rest = parse_controller_separates_sentence(text)?;
+    opponent_chooses_disposed_pile(parse_controller_separates_sentence(text)?, kind)
+}
+
+/// "An opponent chooses one of {those|the} piles." — returns the remainder.
+fn parse_opponent_chooses_pile_sentence(input: &str) -> Option<&str> {
     // Chain chunks may arrive with or without their sentence period.
     let res: nom::IResult<&str, (), OracleError<'_>> = value(
         (),
         (
-            tag_no_case("an opponent chooses one of those piles"),
+            tag_no_case("an opponent chooses one of "),
+            alt((tag_no_case("those"), tag_no_case("the"))),
+            tag_no_case(" piles"),
             opt(tag(".")),
             nom::character::complete::multispace0,
         ),
     )
-    .parse(rest);
-    let (rest, ()) = res.ok()?;
+    .parse(input);
+    res.ok().map(|(rest, ())| rest)
+}
+
+/// "An opponent chooses one of those piles. Put that pile into your <zone> and
+/// the other into your <zone>." — the choice and disposition that follow the
+/// controller's separation.
+fn opponent_chooses_disposed_pile(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let rest = parse_opponent_chooses_pile_sentence(text)?;
     let (chosen_zone, unchosen_zone) = parse_pile_disposition_sentence(rest.trim_start())?;
     Some(AbilityDefinition::new(
         kind,
@@ -681,15 +695,26 @@ fn try_parse_controller_separates_exiled(
 
 /// CR 700.3 + CR 701.20a + CR 608.2d: "Reveal the top <N> cards of your library and separate
 /// them into two piles. An opponent chooses one of those piles. Put that pile into your <zone>
-/// and the other into your <zone>." (Intrude on the Mind) — the controller partitions the
+/// and the other into your <zone>." (Intrude on the Mind), or the same after looking at them and separating them into a face-down
+/// and a face-up pile (Riddles in the Dark) — the controller partitions the
 /// revealed cards and an opponent chooses. The four clauses must be whole; instructions after
 /// them are the caller's.
 pub(crate) fn try_parse_controller_separates_revealed(
     text: &str,
     kind: AbilityKind,
 ) -> Option<Effect> {
-    let (rest, count) = parse_reveal_top_sentence(text)?;
-    let def = try_parse_controller_separates_exiled(rest, kind)?;
+    let (def, pile_source) = if let Some((rest, count)) = parse_reveal_top_sentence(text) {
+        (
+            try_parse_controller_separates_exiled(rest, kind)?,
+            PileSource::RevealedFromLibraryTop { count },
+        )
+    } else {
+        let (rest, count) = parse_look_and_face_piles_sentence(text)?;
+        (
+            opponent_chooses_disposed_pile(rest, kind)?,
+            PileSource::LookedAtLibraryTop { count },
+        )
+    };
     match *def.effect {
         Effect::SeparateIntoPiles {
             partition_subject,
@@ -703,7 +728,7 @@ pub(crate) fn try_parse_controller_separates_revealed(
             object_filter,
             chooser,
             chosen_pile_effect,
-            pile_source: PileSource::RevealedFromLibraryTop { count },
+            pile_source,
             unchosen_pile_effect,
         }),
         _ => None,
@@ -722,17 +747,19 @@ pub(crate) fn try_parse_faced_piles_choice(
     disposition: &str,
     kind: AbilityKind,
 ) -> Option<Effect> {
-    let res: nom::IResult<&str, (), OracleError<'_>> = value(
-        (),
-        (
-            tag_no_case("an opponent chooses one of those piles"),
-            opt(tag(".")),
-        ),
-    )
-    .parse(choice.trim());
-    let (rest, ()) = res.ok()?;
-    if !rest.trim().is_empty() {
+    if !parse_opponent_chooses_pile_sentence(choice.trim())?.is_empty() {
         return None;
+    }
+    // "Put that pile into your hand and the other into your graveyard." (Hostile
+    // Negotiations) disposes of both piles.
+    if let Some(mut def) = opponent_chooses_disposed_pile(
+        &format!("{}. {}", choice.trim().trim_end_matches('.'), disposition.trim()),
+        kind,
+    ) {
+        if let Effect::SeparateIntoPiles { pile_source, .. } = &mut *def.effect {
+            *pile_source = PileSource::ExiledThisWayByFacing;
+        }
+        return Some(*def.effect);
     }
     let res: nom::IResult<&str, (), OracleError<'_>> =
         value((), tag_no_case("put that pile into your ")).parse(disposition.trim());
@@ -751,6 +778,165 @@ pub(crate) fn try_parse_faced_piles_choice(
         pile_source: PileSource::ExiledThisWayByFacing,
         unchosen_pile_effect: None,
     })
+}
+
+/// CR 701.20e + CR 700.3: "Look at the top <N> cards of your library and separate
+/// them into a face-down pile and a face-up pile." (Riddles in the Dark) —
+/// returns the remainder and the count. The two halves may arrive as
+/// separate chain chunks joined by a period.
+fn parse_look_and_face_piles_sentence(input: &str) -> Option<(&str, u32)> {
+    let res: nom::IResult<&str, &str, OracleError<'_>> =
+        tag_no_case("look at the top ").parse(input);
+    let (rest, _) = res.ok()?;
+    let (rest, count) = parse_number(rest).ok()?;
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case(" cards of your library"),
+            alt((tag_no_case(" and "), tag(". "))),
+            tag_no_case("separate them into a face-down pile and a face-up pile"),
+            opt(tag(".")),
+            nom::character::complete::multispace0,
+        ),
+    )
+    .parse(rest);
+    let (rest, ()) = res.ok()?;
+    Some((rest, count))
+}
+
+/// CR 700.3 + CR 608.2c + CR 608.2d: "Reveal the top <N> cards of your library and
+/// separate them into two piles. An opponent chooses one of those piles. Put a
+/// card from the chosen pile into your hand, then put all other cards revealed
+/// this way on the bottom of your library in any order." (Truth or Tale). The
+/// separation has no disposition of its own: the chosen pile is the population
+/// the controller then picks one card from.
+pub(crate) fn try_parse_pick_from_chosen_pile(
+    text: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let (rest, count) = parse_reveal_top_sentence(text)?;
+    let rest = parse_controller_separates_sentence(rest)?;
+    let rest = parse_opponent_chooses_pile_sentence(rest)?;
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case("put a card from the chosen pile into your hand"),
+            alt((tag_no_case(", then "), tag(". "))),
+            tag_no_case(
+                "put all other cards revealed this way on the bottom of your library in any order",
+            ),
+            opt(tag(".")),
+            nom::combinator::eof,
+        ),
+    )
+    .parse(rest.trim());
+    res.ok()?;
+
+    let mut separate = AbilityDefinition::new(
+        kind,
+        Effect::SeparateIntoPiles {
+            partition_subject: VoterScope::Controller,
+            object_filter: TargetFilter::Any,
+            chooser: PlayerScope::Opponent {
+                aggregate: AggregateFunction::Max,
+            },
+            chosen_pile_effect: Box::new(AbilityDefinition::new(kind, Effect::NoOp)),
+            pile_source: PileSource::RevealedFromLibraryTop { count },
+            unchosen_pile_effect: None,
+        },
+    );
+    let mut pick = AbilityDefinition::new(
+        kind,
+        Effect::ChooseFromZone {
+            count: 1,
+            zone: Zone::Library,
+            additional_zones: Vec::new(),
+            zone_owner: ZoneOwner::Controller,
+            filter: None,
+            chooser: ZoneChoiceChooser::Controller,
+            candidate_source: ZoneChoiceCandidateSource::Tracked,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: false,
+            selection: CardSelectionMode::Chosen,
+            constraint: None,
+        },
+    );
+    let mut take = AbilityDefinition::new(kind, make_change_zone_effect(Zone::Hand));
+    // CR 401.4: the other revealed cards are the ones still in the library.
+    let mut rest_to_bottom = AbilityDefinition::new(
+        kind,
+        Effect::ChangeZoneAll {
+            actor: crate::types::ability::LibraryInstructionActor::Controller,
+            origin: Some(Zone::Library),
+            destination: Zone::Library,
+            target: TargetFilter::LastRevealed,
+            enters_under: None,
+            enter_tapped: EtbTapState::Unspecified,
+            enters_attacking: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            face_down_profile: None,
+            library_position: Some(LibraryPosition::Bottom),
+            library_shuffle: Default::default(),
+            random_order: false,
+            host_restriction: None,
+        },
+    );
+    rest_to_bottom.sub_link = SubAbilityLink::SequentialSibling;
+    take.sub_ability = Some(Box::new(rest_to_bottom));
+    pick.sub_ability = Some(Box::new(take));
+    separate.sub_ability = Some(Box::new(pick));
+    Some(separate)
+}
+
+/// CR 700.3 + CR 701.20e + CR 406.3: "Look at the cards in each pile, then turn a
+/// pile of your choice face up." (Hostile Negotiations) — the controller looks at
+/// both piles this ability exiled face down, one after the other, and picks the
+/// one to turn face up. `first_pile` is the number of cards the first exile
+/// instruction put into its pile.
+pub(crate) fn try_parse_turn_a_pile_face_up(
+    text: &str,
+    first_pile: u32,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    use crate::types::ability::CardDisclosure;
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case("look at the cards in each pile, then turn a pile of your choice face up"),
+            opt(tag(".")),
+            nom::combinator::eof,
+        ),
+    )
+    .parse(text.trim());
+    res.ok()?;
+    let mut look = AbilityDefinition::new(
+        kind,
+        Effect::Reveal {
+            target: TargetFilter::ExiledBySource,
+            disclosure: CardDisclosure::Look,
+        },
+    );
+    let mut turn = AbilityDefinition::new(
+        kind,
+        Effect::SeparateIntoPiles {
+            partition_subject: VoterScope::Controller,
+            object_filter: TargetFilter::Any,
+            chooser: PlayerScope::Controller,
+            chosen_pile_effect: Box::new(AbilityDefinition::new(
+                kind,
+                Effect::TurnFaceUp {
+                    target: TargetFilter::ParentTarget,
+                },
+            )),
+            pile_source: PileSource::ExiledThisWayInOrder { first_pile },
+            unchosen_pile_effect: None,
+        },
+    );
+    turn.sub_link = SubAbilityLink::SequentialSibling;
+    look.sub_ability = Some(Box::new(turn));
+    Some(look)
 }
 
 /// CR 701.20e + CR 406.3 + CR 608.2c: "Look at the cards in the other pile."

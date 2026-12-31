@@ -335,6 +335,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // turns.rs::max_untap_subset_prompt (→ WaitingFor::ChooseUntapSubset),
             // with turns.rs::execute_untap_with_choices keeping a cap clamp as a
             // safety net. Parameterized — no registry entry; coverage support here.
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             // CR 509.1a + CR 509.1b: ExtraBlockers carries the additional-blocker
             // count (Yare, Brave the Sands). Runtime enforcement is in
@@ -15860,6 +15861,14 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     .iter()
                     .any(|r| matches!(r, crate::types::ability::CastingRestriction::SpendOnlyOnX { .. }))
                     && crate::parser::oracle_casting::extract_spend_only_on_x_prefix(line).is_some())
+                // CR 106.3: "Spend only mana produced by …" is parsed to
+                // CastingRestriction::SpendOnlyManaProducedBy { source }.
+                || (face.casting_restrictions.iter().any(|r| {
+                    matches!(
+                        r,
+                        crate::types::ability::CastingRestriction::SpendOnlyManaProducedBy { .. }
+                    )
+                }) && lower.starts_with("spend only mana produced by "))
                 // CR 107.3a + CR 601.2b: "X can't be greater than …" is parsed to
                 // CastingRestriction::AnnouncedXAtMost { maximum }.
                 || (face.casting_restrictions.iter().any(|r| {
@@ -16127,6 +16136,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             // on the verb phrase; the type filter half is the reused TargetFilter
             // and is validated by parser tests.
             StaticMode::MaxUntapPerType { .. } => effective_lower.contains("can't untap more than"),
+            StaticMode::TargetsMustInclude { .. } => {
+                effective_lower.contains("is choosing targets")
+            }
             // CR 301.5 + CR 303.4: positive "can be attached only to {filter}"
             // restriction. Anchor on the verb phrase; the filter half is the
             // reused TargetFilter and is validated by parser tests.
