@@ -114,8 +114,8 @@
    "trechos": [
     "Whenever this Vehicle attacks, if you control a Time Lord, the next spell you cast this turn has cascade and you may planeswalk."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "\"you may planeswalk\" depende de Planechase, que o motor não tem; a cascata da próxima mágica deste turno fica para quando houver Planechase"
   },
   {
    "carta": "Deflecting Palm",
@@ -392,8 +392,8 @@
     "return any number of Aura cards that were attached to it from your graveyard to the battlefield attached to target creature",
     "then attach any number of Equipment that were attached to it to that creature."
    ],
-   "resultado": "defeito",
-   "nota": "as Auras voltam de qualquer origem (sem \"that were attached to it\") e os Equipamentos são lidos como presos à Cass, não à criatura que morreu"
+   "resultado": "corrigida",
+   "nota": "só Auras e Equipamentos que estavam presos à criatura que morreu voltam, presos à criatura alvo; teste com criatura sem anexos e com o próprio equipamento de Cass"
   },
   {
    "carta": "Cavalier of Thorns",
@@ -510,8 +510,8 @@
    "trechos": [
     "When this Vehicle enters, each player chooses two nontoken, non-Vehicle creatures they control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "\"each player chooses two nontoken, non-Vehicle creatures they control\" vira escolha de cada jogador durante a resolução (CR 101.4, CR 609.3) e o exílio leva a escolha de todos até a carta sair; teste com 3 jogadores"
   },
   {
    "carta": "Fortune Teller's Talent",
@@ -658,8 +658,8 @@
    "trechos": [
     "Draw X cards, where X is the greatest power among creatures you controlled as you cast this spell."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "X é medido ao conjurar (maior poder entre as suas criaturas) e só ganha 2X de vida quando conjurada do exílio; teste com Foretell e controle da mão"
   },
   {
    "carta": "Loot, Exuberant Explorer",
@@ -868,8 +868,8 @@
    "trechos": [
     "Each card exiled this way that doesn't have suspend gains suspend."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "ao morrer, exila a si e até uma criatura alvo com três contadores de tempo e as duas ganham suspender sem duplicar suspender existente; teste com recusa e com a conjuração por suspender"
   },
   {
    "carta": "Sinister Waltz",
@@ -931,8 +931,8 @@
    "trechos": [
     "II, III — Whenever you cast a noncreature spell this turn, create a token that's a copy of a non-Saga token you control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "o capítulo II copia a ficha não Saga escolhida com os valores dela e o gatilho acaba com o turno; teste com cópia e controle"
   },
   {
    "carta": "Tato Farmer",
@@ -1081,8 +1081,8 @@
     "Whenever Zara attacks, look at defending player's hand.",
     "You may put a creature card from it onto the battlefield under your control tapped and attacking that player or a planeswalker they control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "a criatura roubada da mão do defensor entra virada e atacando esse jogador e volta à mão na etapa final; a classe \"tapped and attacking that player\" (Kaalia, Hans) usa o mesmo caminho; teste com 3 jogadores"
   },
   {
    "carta": "Doomsday Confluence",
@@ -1090,8 +1090,8 @@
    "trechos": [
     "Choose X. You may choose the same mode more than once."
    ],
-   "resultado": "defeito",
-   "nota": "\"Choose X\" exige anunciar X antes dos modos (CR 601.2b); o fluxo de conjuração escolhe os modos antes do X, então a contagem de modos sairia 0"
+   "resultado": "corrigida",
+   "nota": "\"Choose X\" amarra o número de modos a X (CR 601.2b), limitado ao X que o conjurador consegue pagar; cada jogador sacrifica e cada oponente descarta; teste com 3 jogadores e com X = 0"
   },
   {
    "carta": "Lonis, Cryptozoologist",
@@ -1101,8 +1101,8 @@
     "You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control.",
     "That player puts the rest on the bottom of their library in a random order."
    ],
-   "resultado": "defeito",
-   "nota": "a escavação não guarda quem controla a carta que entra (\"onto the battlefield under your control\" com a revelação de outro jogador); o parser agora deixa a lacuna honesta (dig_from_among_entry_control). Precisa de campo de controle de entrada no Dig, com mudança de protocolo"
+   "resultado": "corrigida",
+   "nota": "a carta revelada entra sob o controle de quem ativou e mantém o dono, com valor de mana até X; teste com 3 jogadores e com X = 1 sem escolha"
   },
   {
    "carta": "Showdown of the Skalds",
