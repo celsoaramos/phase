@@ -49252,6 +49252,90 @@ fn paid_chosen_target_cast_is_during_resolution_for_each_supported_zone() {
     }
 }
 
+/// CR 608.2c + CR 701.20e: a second keep whose verb is elided in the first
+/// keep's sentence ("… onto the battlefield tapped and up to one Elf card from
+/// among them into your hand" — Bounty of Skemfar) is the Dig's second keep, not
+/// dropped. Control: "… onto the battlefield and the rest into your hand"
+/// (Genesis Ultimatum) names the remainder, not a second keep.
+#[test]
+fn elided_second_from_among_keep_is_the_dig_second_keep() {
+    let parsed = parse_oracle_text(
+        "Reveal the top six cards of your library. You may put up to one land card from among them onto the battlefield tapped and up to one Elf card from among them into your hand. Put the rest on the bottom of your library in a random order.",
+        "Bounty of Skemfar",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 1, "{:?}", parsed.abilities);
+    match &*parsed.abilities[0].effect {
+        Effect::Dig {
+            destination,
+            keep_count,
+            up_to,
+            filter,
+            enter_tapped,
+            rest_destination,
+            rest_order,
+            second_keep,
+            ..
+        } => {
+            assert_eq!(*destination, Some(Zone::Battlefield));
+            assert_eq!(*keep_count, Some(1));
+            assert!(*up_to);
+            assert!(*enter_tapped, "the land enters tapped");
+            assert!(
+                matches!(filter, TargetFilter::Typed(f) if f.type_filters == vec![TypeFilter::Land]),
+                "first keep filters lands, got {filter:?}"
+            );
+            assert_eq!(*rest_destination, Some(Zone::Library));
+            assert_eq!(*rest_order, DigRestOrder::Random);
+            let second = second_keep
+                .as_ref()
+                .expect("the Elf keep must lower to the second keep");
+            assert_eq!(second.destination, Some(Zone::Hand));
+            assert_eq!(second.keep_count, Some(1));
+            assert!(second.up_to);
+            assert!(!second.enter_tapped, "the hand keep enters nothing tapped");
+            assert!(
+                matches!(&second.filter, TargetFilter::Typed(f)
+                    if f.get_subtype() == Some("Elf")),
+                "second keep filters Elf cards, got {:?}",
+                second.filter
+            );
+        }
+        other => panic!("must parse to a Dig, got {other:?}"),
+    }
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    for a in &parsed.abilities {
+        crate::parser::test_support::assert_no_unimplemented(a);
+    }
+
+    let control = parse_oracle_text(
+        "Look at the top five cards of your library. Put any number of permanent cards from among them onto the battlefield and the rest into your hand. Exile Genesis Ultimatum.",
+        "Genesis Ultimatum",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    match &*control.abilities[0].effect {
+        Effect::Dig {
+            destination,
+            rest_destination,
+            second_keep,
+            ..
+        } => {
+            assert_eq!(*destination, Some(Zone::Battlefield));
+            assert_eq!(*rest_destination, Some(Zone::Hand));
+            assert!(second_keep.is_none(), "got {second_keep:?}");
+        }
+        other => panic!("control must parse to a Dig, got {other:?}"),
+    }
+}
+
 /// CR 701.20a + CR 608.2c + CR 122.6 + CR 614.1c: the WHOLE Wakanda Forever!
 /// card (verbatim Oracle text) parses to an honest, fully-supported AST — a
 /// reveal-six Dig whose FIRST keep routes a permanent to the battlefield with

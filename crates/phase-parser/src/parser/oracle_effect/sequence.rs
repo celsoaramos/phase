@@ -2962,6 +2962,9 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
     if let Some(reordered) = reorder_self_and_named_graveyard_exile(text) {
         return split_clause_sequence(&reordered);
     }
+    if let Some(restated) = restate_elided_second_from_among_keep(text) {
+        return split_clause_sequence(&restated);
+    }
     let mut chunks = Vec::new();
     let mut current = String::new();
     let mut chars = text.chars().peekable();
@@ -3708,6 +3711,62 @@ fn reorder_self_and_named_graveyard_exile(text: &str) -> Option<String> {
     Some(format!(
         "{head_text}exile {count_text}cards named {name_text} from your graveyard. If you do, exile ~{tail_text}"
     ))
+}
+
+/// CR 608.2c + CR 701.20e: a from-among keep whose sentence names a second keep
+/// from the same cards with its verb elided ("You may put up to one land card
+/// from among them onto the battlefield tapped and up to one Elf card from among
+/// them into your hand" — Bounty of Skemfar) gives two instructions, followed in
+/// order. Restate the elided lead ("You may put") before the second keep so the
+/// chunker emits two from-among keeps; the second patches the Dig's second keep,
+/// the same shape as a second keep printed as its own sentence (Wakanda Forever!).
+fn restate_elided_second_from_among_keep(text: &str) -> Option<String> {
+    type E<'a> = OracleError<'a>;
+    fn within_sentence(s: &str) -> bool {
+        all_consuming(take_till::<_, _, E>(|c| c == '.'))
+            .parse(s)
+            .is_ok()
+    }
+    fn from_among_destination(input: &str) -> OracleResult<'_, &str> {
+        preceded(
+            (
+                verify(take_until(" from among them "), within_sentence),
+                tag(" from among them "),
+            ),
+            recognize(peek(alt((tag("into "), tag("onto "))))),
+        )
+        .parse(input)
+    }
+    let lower = text.to_ascii_lowercase();
+    let (lead_at, (after_lead, after_and, end), _) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+            let (after_lead, _) = parse_dig_keep_lead(input)?;
+            let (after_and, _) = (
+                from_among_destination,
+                verify(take_until(" and "), within_sentence),
+                tag(" and "),
+            )
+                .parse(after_lead)?;
+            let (end, _) = (
+                alt((
+                    value((), (tag("up to "), nom_primitives::parse_number)),
+                    value((), tag("any number of ")),
+                    value((), nom_primitives::parse_article),
+                    value((), nom_primitives::parse_number),
+                )),
+                from_among_destination,
+                take_till(|c| c == '.'),
+            )
+                .parse(after_and)?;
+            Ok((end, (after_lead, after_and, end)))
+        })?;
+    // The lowering is ASCII-only, so offsets into `lower` hold in `text`.
+    let offset = |rest: &str| lower.len() - rest.len();
+    let first = &text[..offset(after_and) - " and ".len()];
+    let lead = &text[lead_at..offset(after_lead)];
+    let second = &text[offset(after_and)..offset(end)];
+    let tail = &text[offset(end)..];
+    Some(format!("{first}. {lead}{second}{tail}"))
 }
 
 /// CR 608.2c: split a subject-elided "… and gains control of …" continuation
