@@ -1984,6 +1984,38 @@ fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&Ab
     }
 }
 
+/// CR 115.1 + CR 608.2c: "Choose any target, then mill three cards. ~ deals
+/// damage to that permanent or player …" (Heretic's Punishment). When an
+/// earlier instruction of the same ability only designated a target that may
+/// be a permanent or a player, "that permanent or player" names that target:
+/// the damage goes to the target chosen as the ability was put on the stack,
+/// never to a player chosen anew.
+fn bind_damage_to_designated_target(def: &mut AbilityDefinition, prior: &[AbilityDefinition]) {
+    let Effect::DealDamage { target, .. } = def.effect.as_mut() else {
+        return;
+    };
+    if !matches!(target, TargetFilter::Or { .. })
+        || !super::names_chosen_permanent_or_player(target)
+    {
+        return;
+    }
+    let designates_permanent_or_player = |filter: &TargetFilter| match filter {
+        TargetFilter::Any => true,
+        TargetFilter::Or { filters } => {
+            filters.contains(&TargetFilter::Player)
+                && filters.iter().any(|leg| *leg != TargetFilter::Player)
+        }
+        _ => false,
+    };
+    let designated = prior.iter().any(|prev| {
+        matches!(&*prev.effect, Effect::TargetOnly { target } if designates_permanent_or_player(target))
+    });
+    if designated {
+        *target = TargetFilter::ParentTarget;
+        def.declares_chosen_group = None;
+    }
+}
+
 /// CR 608.2d + CR 122.1: "Choose a counter on target permanent [or player].
 /// Put/Give … counter of that kind …" (Ichormoon Gauntlet, Animation Module).
 /// The declared-target sentence lowers to a `TargetOnly` designation: it binds
@@ -4301,6 +4333,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         bind_that_many_to_chosen_number(&mut def, defs.last());
         bind_that_many_to_chosen_targets_gate(&mut def, clause_ir.condition.as_ref());
         insert_counter_kind_choice_after_target_designation(&mut defs, &def);
+        bind_damage_to_designated_target(&mut def, &defs);
         if let Some(prev) = defs.last() {
             if def.sub_link == SubAbilityLink::ContinuationStep
                 && prev.sub_ability.is_none()

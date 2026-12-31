@@ -2788,7 +2788,7 @@ fn parse_this_way_anaphor(input: &str) -> OracleResult<'_, Option<TargetFilter>>
 /// - post-nominal participle: `[the ]<noun> <participle> this way`
 /// - pre-nominal adjective:   `{those|the} exiled <noun>`
 ///
-/// The pre-nominal shape stays exile-only, exactly as before, and is reachable
+/// The pre-nominal shape reads only "exiled" and "milled", and is reachable
 /// ONLY behind an aggregate prefix ("the total power of …"), where it is
 /// unambiguous. It must never be offered as a bare referent: outside that
 /// context "the exiled card" is claimed by two OTHER referents — the
@@ -2797,13 +2797,18 @@ fn parse_this_way_anaphor(input: &str) -> OracleResult<'_, Option<TargetFilter>>
 /// craft it"). See [`parse_this_way_anaphor`] for the bare-referent form.
 fn parse_tracked_set_anaphor(input: &str) -> OracleResult<'_, Option<TargetFilter>> {
     alt((
-        // Pre-nominal: "those exiled cards" / "the exiled cards". Unchanged;
-        // no agent position exists in this shape, so it yields no restriction.
+        // Pre-nominal: "those exiled cards" / "the exiled cards"; no agent
+        // position exists in this shape, so it yields no restriction.
+        // CR 701.17a: "the milled cards" (Heretic's Punishment: "the greatest
+        // mana value among the milled cards") names the cards an earlier mill
+        // instruction of the same ability put into the graveyard — mill
+        // publishes them as the chain set (`ThisWayCause::Milled`). Unlike
+        // "exiled", "milled" has no persistent linked pool to collide with.
         value(
             None,
             (
                 alt((tag("those "), tag("the "))),
-                tag("exiled "),
+                alt((tag("exiled "), tag("milled "))),
                 parse_tracked_set_noun,
             ),
         ),
@@ -13128,6 +13133,44 @@ mod tests {
             }
             other => panic!("expected craft-material power aggregate, got {other:?}"),
         }
+    }
+
+    /// CR 701.17a + CR 608.2c: "the milled cards" behind an aggregate head
+    /// ("the greatest mana value among the milled cards" — Heretic's
+    /// Punishment) names the cards the earlier mill published as the chain
+    /// set; the bare noun phrase, with no aggregate head, is not a quantity.
+    #[test]
+    fn aggregate_over_the_milled_cards_reads_the_chain_set() {
+        use crate::types::ability::TrackedAnaphorSource;
+
+        for (phrase, function) in [
+            (
+                "the greatest mana value among the milled cards",
+                AggregateFunction::Max,
+            ),
+            (
+                "the total power of the milled cards",
+                AggregateFunction::Sum,
+            ),
+        ] {
+            let (rest, q) = parse_quantity_ref(phrase)
+                .unwrap_or_else(|e| panic!("{phrase:?} should parse: {e:?}"));
+            assert_eq!(rest, "", "{phrase:?}");
+            let QuantityRef::PropertyAggregate(aggregate) = q else {
+                panic!("{phrase:?}: {q:?}");
+            };
+            assert_eq!(aggregate.function(), function, "{phrase:?}");
+            assert_eq!(
+                *aggregate.source(),
+                crate::types::ability::CardTypeSetSource::TrackedSet {
+                    set: TrackedAnaphorSource::ChainSet,
+                    caused_by: None,
+                    filter: None,
+                },
+                "{phrase:?}"
+            );
+        }
+        assert!(parse_quantity_ref("the milled cards").is_err());
     }
 
     /// CR 608.2c + CR 208.1: the "this way" anaphor in "the total power of the

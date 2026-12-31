@@ -33358,10 +33358,15 @@ pub fn extract_target_filter_from_effect(effect: &Effect) -> Option<&TargetFilte
     // broadcast recipient that must not mint a slot. When `amount` is `All`
     // (Fog, Sewers of Estark), it is an untargeted mass prevention effect that must
     // not mint a slot.
+    // CR 115.1c + CR 115.4: `TargetOnly` exists only to declare a target, so
+    // its `Any` is the "any target" pool of a printed "choose any target"
+    // (Heretic's Punishment: "Choose any target, then mill three cards"), a
+    // player-chosen slot over creatures, planeswalkers, battles and players.
     if effect.target_filter() == Some(&TargetFilter::Any)
         && !matches!(
             effect,
             Effect::DealDamage { .. }
+                | Effect::TargetOnly { .. }
                 | Effect::EachSourceDealsDamage { .. }
                 | Effect::PreventDamage {
                     recipient_scope: EffectScope::Single,

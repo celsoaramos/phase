@@ -799,3 +799,120 @@ fn stand_or_fall_follows_the_pile_each_player_picks() {
     let blockers = to_p1_blocks(&mut t.runner, &mut run, t.attacker);
     assert_eq!(blockers, vec![p1[0]]);
 }
+
+// ── Heretic's Punishment ────────────────────────────────────────────────────
+
+const HERETICS_PUNISHMENT: &str = "{3}{R}: Choose any target, then mill three cards. This enchantment deals damage to that permanent or player equal to the greatest mana value among the milled cards.";
+
+struct PunishmentTable {
+    runner: GameRunner,
+    source: ObjectId,
+    wurm: ObjectId,
+    dreadmaw: ObjectId,
+}
+
+/// Three players; P0 controls Heretic's Punishment, P1 controls a 6/6. P0's
+/// library holds, top first, a land (mana value 0), a 4-mana creature, a
+/// 1-mana instant and, fourth, a 6-mana creature that the mill doesn't reach.
+fn punishment_table() -> PunishmentTable {
+    use engine::types::mana::ManaCost;
+
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    let source = sc
+        .add_enchantment_from_oracle(P0, "Heretic's Punishment", HERETICS_PUNISHMENT)
+        .id();
+    let wurm = sc.add_creature(P1, "Craw Wurm", 6, 6).id();
+    let dreadmaw = sc
+        .add_creature_to_library_top(P0, "Colossal Dreadmaw", 6, 6)
+        .with_mana_cost(ManaCost::generic(6))
+        .id();
+    sc.add_spell_to_library_top(P0, "Lightning Bolt", true)
+        .with_mana_cost(ManaCost::generic(1));
+    sc.add_creature_to_library_top(P0, "Hill Giant", 3, 3)
+        .with_mana_cost(ManaCost::generic(4));
+    sc.add_land_to_library_top(P0, "Forest");
+    PunishmentTable {
+        runner: sc.build(),
+        source,
+        wurm,
+        dreadmaw,
+    }
+}
+
+/// Activates Heretic's Punishment choosing `target`, then lets it resolve.
+fn punish(t: &mut PunishmentTable, target: engine::types::ability::TargetRef) {
+    use engine::types::mana::{ManaType, ManaUnit};
+
+    for kind in [
+        ManaType::Red,
+        ManaType::Colorless,
+        ManaType::Colorless,
+        ManaType::Colorless,
+    ] {
+        let _ = t
+            .runner
+            .state_mut()
+            .add_mana_to_pool(P0, ManaUnit::new(kind, ObjectId(0), false, vec![]));
+    }
+    act(
+        &mut t.runner,
+        GameAction::ActivateAbility {
+            source_id: t.source,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..20 {
+        match t.runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { target_slots, .. } => {
+                assert_eq!(target_slots.len(), 1, "one target: the one chosen");
+                assert!(target_slots[0].legal_targets.contains(&target));
+                act(
+                    &mut t.runner,
+                    GameAction::ChooseTarget {
+                        target: Some(target.clone()),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if t.runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => act(&mut t.runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the ability never resolved");
+}
+
+/// CR 115.1 + CR 701.17a + CR 608.2c: the creature chosen as the ability was
+/// activated is dealt damage equal to the greatest mana value among the three
+/// milled cards (4) — not the fourth card, which stays in the library — and no
+/// player is chosen or damaged.
+#[test]
+fn heretics_punishment_damages_the_chosen_creature_by_the_milled_cards() {
+    use engine::types::ability::TargetRef;
+
+    let mut t = punishment_table();
+    let (wurm, dreadmaw) = (t.wurm, t.dreadmaw);
+    punish(&mut t, TargetRef::Object(wurm));
+    assert_eq!(t.runner.state().objects[&wurm].damage_marked, 4);
+    assert_eq!(
+        t.runner.state().players[0].graveyard.len(),
+        3,
+        "three cards milled"
+    );
+    assert_eq!(t.runner.state().objects[&dreadmaw].zone, Zone::Library);
+    assert_eq!(lives(&t.runner), vec![20, 20, 20]);
+}
+
+/// Control: with an opponent chosen, that player takes the damage, and only
+/// that player.
+#[test]
+fn heretics_punishment_damages_the_chosen_player() {
+    use engine::types::ability::TargetRef;
+
+    let mut t = punishment_table();
+    let wurm = t.wurm;
+    punish(&mut t, TargetRef::Player(P2));
+    assert_eq!(lives(&t.runner), vec![20, 20, 16]);
+    assert_eq!(t.runner.state().objects[&wurm].damage_marked, 0);
+}

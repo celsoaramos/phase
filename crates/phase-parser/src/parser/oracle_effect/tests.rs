@@ -130997,3 +130997,52 @@ fn announce_locked_where_x_count_slot_reads_the_announced_x() {
     assert_ne!(*count, x, "an unlocked count is bound in the slot");
     assert!(unlocked.announced_x.is_none());
 }
+
+/// CR 115.1c + CR 115.4 + CR 608.2c: "Choose any target, then … ~ deals damage
+/// to that permanent or player" — the damage names the target the designation
+/// declared, not a player chosen anew (Heretic's Punishment). Without a
+/// designation earlier in the ability, the recipient is left as read.
+#[test]
+fn damage_to_that_permanent_or_player_binds_the_designated_target() {
+    let def = parse_effect_chain(
+        "Choose any target, then mill three cards. ~ deals damage to that permanent or player equal to the greatest mana value among the milled cards.",
+        AbilityKind::Activated,
+    );
+    assert_eq!(
+        *def.effect,
+        Effect::TargetOnly {
+            target: TargetFilter::Any
+        }
+    );
+    let mill = def.sub_ability.as_deref().expect("mill follows");
+    assert!(
+        matches!(&*mill.effect, Effect::Mill { .. }),
+        "{:?}",
+        mill.effect
+    );
+    let damage = mill.sub_ability.as_deref().expect("damage follows");
+    let Effect::DealDamage { target, amount, .. } = &*damage.effect else {
+        panic!("{:?}", damage.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTarget);
+    assert_eq!(damage.declares_chosen_group, None);
+    assert!(
+        matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(_)
+            }
+        ),
+        "{amount:?}"
+    );
+
+    let undesignated = parse_effect_chain(
+        "Mill three cards. ~ deals 2 damage to that permanent or player.",
+        AbilityKind::Activated,
+    );
+    let damage = undesignated.sub_ability.as_deref().expect("damage follows");
+    let Effect::DealDamage { target, .. } = &*damage.effect else {
+        panic!("{:?}", damage.effect);
+    };
+    assert_ne!(*target, TargetFilter::ParentTarget);
+}
