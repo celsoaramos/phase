@@ -34867,9 +34867,7 @@ mod tests {
     /// declaration, so later "that player" / "it" readers keep it as their
     /// antecedent, and the remainder is reported as a `TargetFallback` coverage
     /// gap instead of being dropped silently. One verbatim printed clause per
-    /// recognizer arm that a printed card still reaches: "who" (triggered and
-    /// activated), "controlled by", "for each", and a coordinated declared
-    /// target.
+    /// recognizer arm that a printed card still reaches: a triggered "who".
     ///
     /// Reach guards: Daretti's −6 reaches the same fallback with an empty
     /// remainder, keeps its cross-zone `TargetOnly` and reports nothing;
@@ -34897,6 +34895,8 @@ mod tests {
             // Fork: Keeper of the Dead's "who has at least two fewer creature cards
             // in their graveyard than you do as you activate this ability" is now a
             // player predicate read at activation, so it leaves no remainder.
+            // Fork: Trial of Agony's "controlled by the same opponent" is a constraint
+            // on the two targets, so it leaves no remainder.
             (
                 "Oath of Mages",
                 "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
@@ -34904,14 +34904,6 @@ mod tests {
                 strings(&["Enchantment"]),
                 strings(&[]),
                 "who has more life than they do and is their opponent",
-            ),
-            (
-                "Trial of Agony",
-                "Choose two target creatures controlled by the same opponent. That player chooses one of those creatures. Trial of Agony deals 5 damage to that creature, and the other can't block this turn.",
-                strings(&[]),
-                strings(&["Sorcery"]),
-                strings(&[]),
-                "controlled by the same opponent",
             ),
         ] {
             let parsed = parse_oracle_text(text, name, &keywords, &types, &subtypes);
