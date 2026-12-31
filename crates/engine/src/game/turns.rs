@@ -3156,6 +3156,7 @@ fn untap_permanents(
     for id in to_untap {
         untap_through_replacement(state, id, events);
     }
+    return_as_you_untap(state, &turn_players, events);
 
     // CR 502.3 + CR 805.4: Prune "until controller's next untap step" effects
     // AFTER the untap step has been processed, for every living turn player so
@@ -3169,6 +3170,51 @@ fn untap_permanents(
     }
     // CR 502.3 + CR 502.4: "becomes untapped" triggers also wait for priority.
     hold_turn_based_action_triggers(state, events, untap_start);
+}
+
+/// CR 502.3: "during your next untap step, as you untap your permanents, return this land to
+/// its owner's hand" (Undiscovered Paradise) — done with the untapping, without the stack.
+fn return_as_you_untap(
+    state: &mut GameState,
+    turn_players: &[PlayerId],
+    events: &mut Vec<GameEvent>,
+) {
+    let due = |state: &GameState, effect: &crate::types::game_state::TransientContinuousEffect| {
+        effect.modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                crate::types::ability::ContinuousModification::AddStaticMode {
+                    mode: StaticMode::Other(name),
+                } if name == crate::types::statics::RETURNS_AS_YOU_UNTAP
+            )
+        }) && (turn_players.contains(&effect.controller)
+            || (turn_players.is_empty() && effect.controller == state.active_player))
+    };
+    let mut returning = Vec::new();
+    for effect in &state.transient_continuous_effects {
+        if let TargetFilter::SpecificObject { id } = &effect.affected {
+            if due(state, effect) && state.battlefield.contains(id) && !returning.contains(id) {
+                returning.push(*id);
+            }
+        }
+    }
+    if returning.is_empty() {
+        return;
+    }
+    let kept: Vec<_> = state
+        .transient_continuous_effects
+        .iter()
+        .map(|effect| !due(state, effect))
+        .collect();
+    let mut kept = kept.into_iter();
+    state
+        .transient_continuous_effects
+        .retain(|_| kept.next().unwrap_or(true));
+    let requests = returning
+        .into_iter()
+        .map(|id| super::zone_pipeline::ZoneMoveRequest::effect(id, crate::types::zones::Zone::Hand, id))
+        .collect();
+    let _ = super::zone_pipeline::move_objects_simultaneously(state, requests, events);
 }
 
 /// CR 805.4 + CR 805.4a: A teammate's next turn is the team's next shared turn.

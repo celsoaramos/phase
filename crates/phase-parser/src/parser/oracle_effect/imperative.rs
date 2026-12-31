@@ -1475,6 +1475,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::EndCombatPhase

@@ -94,6 +94,7 @@ pub mod become_copy;
 pub mod become_monarch;
 pub mod behold;
 pub mod bid_life;
+pub mod split_blockers;
 pub mod blight;
 pub mod bolster;
 pub mod bounce;
@@ -8418,6 +8419,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
@@ -9076,6 +9078,7 @@ impl MovedObjectsSource {
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::EndCombatPhase
@@ -9575,6 +9578,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
@@ -10097,6 +10101,7 @@ fn node_with_entry_modifications(
         | Effect::ExileTop { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::Exploit { .. }
         | Effect::Explore
         | Effect::ExploreAll { .. }
@@ -12793,6 +12798,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -14225,6 +14231,7 @@ fn effect_fields_read_filter_population(
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
         | Effect::EpicCopy { .. }
@@ -15167,6 +15174,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::UnlessCycled
         | ReplacementCondition::EffectCausedPlacement
         | ReplacementCondition::LifeLossFrom { .. }
+        | ReplacementCondition::LifeWouldFallTo { .. }
         | ReplacementCondition::OnlyExtraTurn
         | ReplacementCondition::TokenSubtypeMatches { .. }
         | ReplacementCondition::TokenCoreTypeMatches { .. }
@@ -18884,6 +18892,7 @@ fn resolve_legacy_effect(
             unreachable!("multi-event damage dispatch precedes the legacy adapter")
         }
         Effect::BidLife { .. } => bid_life::resolve(state, ability, events),
+        Effect::SplitBlockers { .. } => split_blockers::resolve(state, ability, events),
         Effect::ExileTopCardContest { .. } => {
             exile_top_card_contest::resolve(state, ability, events)
         }

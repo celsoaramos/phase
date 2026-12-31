@@ -2754,7 +2754,8 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => legacy_target_filter(filter),
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => legacy_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => legacy_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -3106,7 +3107,8 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => member_bound_target_filter(filter),
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => member_bound_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => member_bound_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -3764,7 +3766,7 @@ fn legacy_effect(x: &Effect) -> bool {
         // Payload-less keyword action (reverse turn order, CR 103.1) — no
         // tag-bearing field and reads no per-object state.
         Effect::ReverseTurnOrder => false,
-        Effect::ExchangeZones { .. } => false,
+        Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } => false,
         Effect::SwapChosenLabels {
             first: _,
             second: _,
@@ -4759,6 +4761,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::SharesQuality { .. }
         | FilterProp::Targets { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::Not { .. }
         | FilterProp::AnyOf { .. }
@@ -7456,6 +7459,7 @@ fn rw_effect(
         | Effect::EpicCopy { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::UnattachAll { .. }

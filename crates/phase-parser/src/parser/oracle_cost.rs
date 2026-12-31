@@ -900,6 +900,58 @@ fn parse_choose_or_reveal_behold_cost(lower: &str) -> Option<AbilityCost> {
     })
 }
 
+/// CR 601.2b + CR 702.185b: "choose a creature you control or a warped creature card you own
+/// in exile" (Close Encounter). Both legs name the same type; the chosen object is left
+/// where it is. Each leg carries its zone, so a card in hand answers neither.
+pub(crate) fn parse_choose_yours_or_warped_cost(lower: &str) -> Option<AbilityCost> {
+    type E<'a> = super::oracle_nom::error::OracleError<'a>;
+    let (_, (yours, warped)) = all_consuming((
+        preceded(
+            (tag::<_, _, E<'_>>("choose "), alt((tag("a "), tag("an ")))),
+            terminated(
+                take_until(" you control or a warped "),
+                tag(" you control or a warped "),
+            ),
+        ),
+        terminated(
+            take_until(" card you own in exile"),
+            (tag(" card you own in exile"), opt(tag("."))),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (kind, unread) = parse_type_phrase_folding(yours);
+    if yours != warped || !unread.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(kind) = kind else {
+        return None;
+    };
+    let leg = |properties: Vec<FilterProp>| {
+        let mut leg = kind.clone();
+        leg.properties.extend(properties);
+        TargetFilter::Typed(leg)
+    };
+    Some(AbilityCost::Behold {
+        count: 1,
+        filter: TargetFilter::Or {
+            filters: vec![
+                leg(vec![FilterProp::InZone {
+                    zone: Zone::Battlefield,
+                }]),
+                leg(vec![
+                    FilterProp::InZone { zone: Zone::Exile },
+                    FilterProp::History {
+                        claim: crate::types::ability::ObjectHistoryClaim::Warped,
+                    },
+                ]),
+            ],
+        },
+        action: BeholdCostAction::ChooseOrReveal,
+        type_choice: None,
+    })
+}
+
 /// Choose-first printing: "choose a/an \<type\> you control or reveal a/an
 /// \<type\> card from your hand" (Monstrous Emergence). Returns the two legs'
 /// type phrases as `(choose, reveal)` — the same tuple order as the
@@ -1645,6 +1697,21 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                 count: 1,
                 zone,
                 filter: Some(filter),
+                constraint: None,
+            };
+        }
+        // CR 601.2f: "Exile cards from your graveyard equal to the number of opponents you
+        // have" (Araumi of the Dead Tide).
+        if all_consuming(tag::<_, _, OracleError<'_>>(
+            "cards from your graveyard equal to the number of opponents you have",
+        ))
+        .parse(rest_lower.trim())
+        .is_ok()
+        {
+            return AbilityCost::Exile {
+                count: crate::types::ability::EXILE_COST_OPPONENT_COUNT,
+                zone: Some(Zone::Graveyard),
+                filter: None,
                 constraint: None,
             };
         }

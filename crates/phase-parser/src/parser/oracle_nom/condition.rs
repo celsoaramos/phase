@@ -2640,6 +2640,13 @@ fn parse_attached_condition_subject_core(
             },
             tag("equipped creature"),
         ),
+        value(
+            AttachedConditionSubject {
+                type_filter: TypeFilter::Subtype("Equipment".to_string()),
+                attachment_prop: FilterProp::EnchantedBy,
+            },
+            tag("enchanted equipment"),
+        ),
     ))
     .parse(input)
 }
@@ -2858,6 +2865,21 @@ fn parse_attached_predicate_filter<'a>(
         let mut typed = attached_subject_typed_filter(subject);
         typed.properties.push(status);
         return Ok((rest, TargetFilter::Typed(typed)));
+    }
+
+    // CR 301.5: "enchanted Equipment is attached to a creature" (Artificer's Hex).
+    if let Ok((host, _)) = (tag::<_, _, OracleError<'_>>("attached to "), parse_article).parse(input)
+    {
+        let (host, rest) = parse_type_phrase_folding(host);
+        if matches!(host, TargetFilter::Typed(_)) {
+            let mut typed = attached_subject_typed_filter(subject);
+            typed.properties.push(FilterProp::AttachedTo {
+                to: crate::types::ability::AttachmentReferent::Host {
+                    filter: Box::new(host),
+                },
+            });
+            return Ok((rest, TargetFilter::Typed(typed)));
+        }
     }
 
     let (rest, first) = parse_attached_predicate_single(input, subject)?;
@@ -9933,7 +9955,10 @@ fn parse_zone_history_condition(input: &str) -> OracleResult<'_, StaticCondition
                 },
                 1,
             ),
-            tag("one or more cards were put into exile this turn"),
+            alt((
+                tag("one or more cards were put into exile this turn"),
+                tag("a card was put into exile this turn"),
+            )),
         ),
     ))
     .parse(input)

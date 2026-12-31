@@ -860,6 +860,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -5259,6 +5260,7 @@ impl ResolvedAbility {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::CreateCardCopyByName { .. }

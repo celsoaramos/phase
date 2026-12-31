@@ -159,6 +159,30 @@ pub fn can_pay_life_cost(state: &GameState, player: PlayerId, amount: u32) -> bo
     life_total_covers(state, player, amount)
 }
 
+/// The permanent whose ability has `player` exile the top `amount` cards of their library
+/// rather than pay that much life. It does nothing while the library holds fewer.
+fn library_paying_for_life(state: &GameState, player: PlayerId, amount: u32) -> Option<ObjectId> {
+    let library = state
+        .players
+        .iter()
+        .find(|seat| seat.id == player)?
+        .library
+        .len();
+    if library < amount as usize {
+        return None;
+    }
+    super::functioning_abilities::battlefield_active_statics(state)
+        .find(|(source, definition)| {
+            source.controller == player
+                && matches!(
+                    &definition.mode,
+                    crate::types::statics::StaticMode::Other(name)
+                        if name == crate::types::statics::LIFE_PAYMENTS_EXILE_LIBRARY
+                )
+        })
+        .map(|(source, _)| source.id)
+}
+
 /// CR 118.3b + CR 119.4 + CR 119.8: Pay `amount` life from `player` as a cost.
 ///
 /// Routes the life deduction through [`try_apply_life_loss_with_prohibition_board`] per CR 119.4
@@ -210,6 +234,29 @@ pub(crate) fn pay_life_as_cost_with_prohibition_board(
     let has_life = life_total_covers(state, player, amount);
     if !has_life {
         return PayLifeCostResult::InsufficientLife;
+    }
+
+    // CR 118.11 + CR 614.1a: "exile that many cards from the top of your library instead"
+    // (Ashiok, Wicked Manipulator) — no life is paid or lost, and the cost is paid.
+    if let Some(source) = library_paying_for_life(state, player, amount) {
+        let cards: Vec<ObjectId> = state
+            .players
+            .iter()
+            .find(|seat| seat.id == player)
+            .map(|seat| seat.library.iter().take(amount as usize).copied().collect())
+            .unwrap_or_default();
+        let requests = cards
+            .into_iter()
+            .map(|card| {
+                super::zone_pipeline::ZoneMoveRequest::effect(
+                    card,
+                    crate::types::zones::Zone::Exile,
+                    source,
+                )
+            })
+            .collect();
+        let _ = super::zone_pipeline::move_objects_simultaneously(state, requests, events);
+        return PayLifeCostResult::Paid { amount };
     }
 
     // CR 119.4: Pay life is life loss — route through the damage/life-loss helper

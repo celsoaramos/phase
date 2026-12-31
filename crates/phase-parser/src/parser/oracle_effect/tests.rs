@@ -85043,7 +85043,9 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
             reference.as_deref().is_some_and(filter_has_chosen_color)
         }
         FilterProp::TargetsOnly { filter } => filter_has_chosen_color(filter),
-        FilterProp::Targets { filter } | FilterProp::AbilitySourceMatches { filter } => {
+        FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => {
             filter_has_chosen_color(filter)
         }
         // CR 701.3a: the filter-matched host axis boxes a whole `TargetFilter`,
@@ -85594,7 +85596,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::AbandonScheme
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions

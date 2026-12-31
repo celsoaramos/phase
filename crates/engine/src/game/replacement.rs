@@ -10503,6 +10503,15 @@ fn evaluate_replacement_condition(
             event,
             ProposedEvent::LifeLoss { cause: Some(event_cause), .. } if event_cause == cause
         ),
+        ReplacementCondition::LifeWouldFallTo { at_most } => match event {
+            ProposedEvent::LifeLoss {
+                player_id, amount, ..
+            } => {
+                let life = i64::from(super::players::team_life_total(state, *player_id));
+                *amount > 0 && life - i64::from(*amount) <= i64::from(*at_most)
+            }
+            _ => false,
+        },
         ReplacementCondition::EffectCausedPlacement => {
             let cause = match event {
                 ProposedEvent::AddCounter { placement, .. } => match placement {

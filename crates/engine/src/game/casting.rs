@@ -761,12 +761,37 @@ pub(crate) fn activation_ability_definition(
     if let Some(cost) = ability.cost.as_mut() {
         super::planeswalker::apply_loyalty_cost_modifiers(state, source_id, cost);
     }
+    if let Some(cost) = ability.cost.as_mut() {
+        bind_opponent_count(state, source_id, cost);
+    }
     if matches!(ability.effect.as_ref(), Effect::Encore) {
         if let Some(ref mut cost) = ability.cost {
             super::keywords::concretize_encore_mana_value_in_ability_cost(state, source_id, cost);
         }
     }
     Some(ability)
+}
+
+/// CR 601.2f + CR 602.2b: "exile cards from your graveyard equal to the number of opponents
+/// you have" (Araumi of the Dead Tide) — the number of players opposing whoever controls
+/// the source as the ability is activated.
+fn bind_opponent_count(state: &GameState, source_id: ObjectId, cost: &mut AbilityCost) {
+    match cost {
+        AbilityCost::Exile { count, .. }
+            if *count == crate::types::ability::EXILE_COST_OPPONENT_COUNT =>
+        {
+            let opponents = state.objects.get(&source_id).map_or(0, |source| {
+                super::players::opponents(state, source.controller).len()
+            });
+            *count = u32::try_from(opponents).unwrap_or(u32::MAX);
+        }
+        AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
+            for cost in costs {
+                bind_opponent_count(state, source_id, cost);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub(crate) fn variable_speed_payment_range(cost: &AbilityCost, max_speed: u8) -> Option<(u8, u8)> {
@@ -1478,6 +1503,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -1697,6 +1723,7 @@ pub(crate) fn land_play_is_permitted_by_restrictions(
     land_obj: &GameObject,
 ) -> bool {
     !is_blocked_by_cant_play_lands(state, player, land_obj)
+        && !super::static_abilities::land_cant_be_played(state, player, land_obj)
         && !is_blocked_by_prohibit_play_from_zone(state, land_obj, player)
         && !is_blocked_from_playing_land_from_zone(state, land_obj, player)
 }
@@ -18002,6 +18029,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::Transformed
                 | FilterProp::TargetsOnly { .. }
                 | FilterProp::AbilitySourceMatches { .. }
+                | FilterProp::AttachmentMatches { .. }
                 | FilterProp::Targets { .. }
                 | FilterProp::CouldBeTargetedByTriggeringSpell
                 | FilterProp::HasXInManaCost
@@ -41686,7 +41714,8 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::PairedWith { reference: filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => {
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => {
             target_filter_reads_chosen_target(filter, read)
         }
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so

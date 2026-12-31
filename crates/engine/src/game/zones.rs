@@ -2782,6 +2782,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Clash
         | EffectKind::ExileTopCardContest
         | EffectKind::BidLife
+        | EffectKind::SplitBlockers
         | EffectKind::OpponentGuess
         | EffectKind::Behold
         | EffectKind::EndTheTurn

@@ -1524,6 +1524,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     }
                     ObjectHistoryClaim::MarkedBySource { .. } => "marked by this source",
                     ObjectHistoryClaim::AttackedBattleThisTurn => "attacked a battle this turn",
+                    ObjectHistoryClaim::Warped => "warped",
                     ObjectHistoryClaim::MoreColorsThanCostPaidObject { .. } => {
                         "more colors than the sacrificed object"
                     }
@@ -1584,6 +1585,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::AbilitySourceMatches { filter } => {
                 parts.push(format!("from a source that is {}", fmt_target(filter)));
+            }
+            FilterProp::AttachmentMatches { filter } => {
+                parts.push(format!("with {} attached", fmt_target(filter)));
             }
             FilterProp::SharesColorWithMostCommonColor => {
                 parts.push("shares a color with the most common color among all permanents".into());
@@ -5632,6 +5636,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::Incubate { .. }
         | Effect::TimeTravel
         | Effect::Conjure { .. }

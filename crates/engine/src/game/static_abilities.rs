@@ -3487,6 +3487,41 @@ pub fn player_has_static_other(state: &GameState, player_id: PlayerId, name: &st
     )
 }
 
+/// CR 101.2 + CR 305.1: whether a "players can't play lands with <quality>" ability (City in
+/// a Bottle) names this very land. One that binds a player whatever the land is
+/// [`player_has_static_other`]'s to answer.
+pub(crate) fn land_cant_be_played(
+    state: &GameState,
+    player: PlayerId,
+    land: &crate::game::game_object::GameObject,
+) -> bool {
+    if !static_kind_present(state, StaticModeKind::Other) {
+        return false;
+    }
+    let context = StaticCheckContext {
+        target_id: Some(land.id),
+        ..Default::default()
+    };
+    game_functioning_statics(state).any(|(source, definition)| {
+        let Some(affected @ TargetFilter::Typed(typed)) = &definition.affected else {
+            return false;
+        };
+        matches!(&definition.mode, StaticMode::Other(name) if name == "CantPlayLand")
+            && typed.type_filters.contains(&crate::types::ability::TypeFilter::Land)
+            && static_filter_matches(state, &context, affected, source.id)
+            && !super::ignore_static_effect::player_ignores_static_effect(
+                state, player, source.id, definition,
+            )
+            && static_condition_matches_context(
+                state,
+                source.id,
+                source.controller,
+                definition,
+                &context,
+            )
+    })
+}
+
 /// Check if a static ability's affected filter matches the check context.
 pub(crate) fn static_filter_matches(
     state: &GameState,

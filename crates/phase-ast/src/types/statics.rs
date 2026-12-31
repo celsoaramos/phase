@@ -1347,6 +1347,15 @@ fn mana_type_from_word(word: &str) -> Option<crate::types::mana::ManaType> {
         .map(|(mana_type, _)| *mana_type)
 }
 
+/// The name of the `StaticMode::Other` a permanent has while it is to go back to its owner's
+/// hand during its player's next untap step (CR 502.3, Undiscovered Paradise).
+pub const RETURNS_AS_YOU_UNTAP: &str = "ReturnsAsYouUntap";
+
+/// The name of the `StaticMode::Other` that makes its controller exile cards from the top of
+/// their library instead of paying life, while there are enough (CR 118.11 + CR 614.1a,
+/// Ashiok, Wicked Manipulator).
+pub const LIFE_PAYMENTS_EXILE_LIBRARY: &str = "LifePaymentsExileLibrary";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StaticMode {
     Continuous,

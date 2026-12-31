@@ -3136,7 +3136,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         // Field-less self-gathering effect: no target/quantity axes to scan.
         Effect::RedistributeLifeTotals => Axes::NONE,
         Effect::ReverseTurnOrder => Axes::NONE,
-        Effect::ExchangeZones { .. } => Axes::NONE,
+        Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } => Axes::NONE,
         // CR 608.2d: a choice between branches reads what its chooser and each branch read.
         Effect::ChooseOneOf {
             chooser,
@@ -7148,6 +7148,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         FilterProp::TargetsOnly { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::Targets { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::AbilitySourceMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::AttachmentMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
 
         // --- Box<PlayerFilter>-bearing: recurse (OpponentLostLife/… is projected).
         FilterProp::ControllerMatches { player } => scan_player_filter(player, mode),
@@ -7657,6 +7658,7 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         ReplacementCondition::EffectCausedPlacement => Axes::NONE,
         // CR 728.1: reads only the life-loss event's own cause.
         ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
+        ReplacementCondition::LifeWouldFallTo { .. } => Axes::NONE,
         ReplacementCondition::OnlyExtraTurn => Axes::NONE,
         ReplacementCondition::TokenSubtypeMatches { subtypes: _ } => Axes::NONE,
         ReplacementCondition::TokenCoreTypeMatches { core_types: _ } => Axes::NONE,
@@ -7965,6 +7967,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::EndCombatPhase
@@ -10513,6 +10516,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::ModifyAnnouncedX { .. }
@@ -10972,6 +10976,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::ModifyAnnouncedX { .. }

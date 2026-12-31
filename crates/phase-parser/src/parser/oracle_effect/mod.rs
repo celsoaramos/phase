@@ -16,7 +16,7 @@ pub(crate) mod mf_pay_x_cap;
 mod multi_target_list;
 mod per_opponent_choice;
 mod search;
-mod sentence_blocks;
+pub(crate) mod sentence_blocks;
 pub(crate) mod sequence;
 mod split_targets;
 pub(crate) mod subject;
@@ -63374,7 +63374,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }

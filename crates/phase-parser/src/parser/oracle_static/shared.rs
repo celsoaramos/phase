@@ -1583,6 +1583,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -4266,6 +4267,32 @@ fn parse_leading_player_cant_play_or_cast(text: &str) -> Option<Vec<StaticDefini
     Some(vec![land, cast])
 }
 
+/// CR 101.2 + CR 201.2 + CR 305.1: "Players can't cast spells or play lands with a name
+/// originally printed in the Arabian Nights expansion." (City in a Bottle) — the name is
+/// asked of the spell and of the land alike.
+fn parse_players_cant_cast_or_play_named(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    let (_, named) = all_consuming(nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>("players can't cast spells or play lands "),
+        crate::parser::oracle_expansion_names::parse_name_from_expansion,
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let who = crate::types::statics::ProhibitionScope::AllPlayers;
+    let cast = StaticDefinition::new(StaticMode::CantBeCast { who })
+        .affected(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![named.clone()]),
+        ))
+        .description(text.to_string());
+    let play = StaticDefinition::new(StaticMode::Other("CantPlayLand".to_string()))
+        .affected(TargetFilter::Typed(
+            TypedFilter::new(TypeFilter::Land).properties(vec![named]),
+        ))
+        .description(text.to_string());
+    Some(vec![cast, play])
+}
+
 /// CR 406.3 + CR 406.6 + CR 305.1: "Each player may look at cards they exiled
 /// with ~, and they may play lands and cast spells from among those cards."
 /// (Shared Fate) is two statics in one sentence: a look permission over the face-down
@@ -4523,6 +4550,27 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     // drops the "and can be cast as though it had flash" grant (Radagast).
     if let Some(defs) = parse_nth_spell_cost_and_flash(&stripped) {
         return defs;
+    }
+
+    if let Some(defs) = parse_players_cant_cast_or_play_named(&stripped) {
+        return defs;
+    }
+
+    // CR 118.11 + CR 614.1a: "If you would pay life while your library has at least that
+    // many cards in it, exile that many cards from the top of your library instead."
+    // (Ashiok, Wicked Manipulator).
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>("if you would pay life while your library has at least that many cards in it, exile that many cards from the top of your library instead"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+    {
+        return vec![StaticDefinition::new(StaticMode::Other(
+            crate::types::statics::LIFE_PAYMENTS_EXILE_LIBRARY.to_string(),
+        ))
+        .affected(TargetFilter::Controller)
+        .description(stripped.to_string())];
     }
 
     if let Some(defs) = parse_multi_sentence_statics(&stripped) {

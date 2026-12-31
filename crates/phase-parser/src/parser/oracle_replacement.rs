@@ -5724,7 +5724,8 @@ fn parse_enters_tapped_if_controls(
         return None;
     }
 
-    let condition = parse_if_controls_count_condition(norm_lower)?;
+    let condition = parse_if_controls_count_condition(norm_lower)
+        .or_else(|| parse_leading_state_condition(norm_lower))?;
 
     Some(
         ReplacementDefinition::new(ReplacementEvent::Moved)
@@ -5836,6 +5837,25 @@ fn parse_if_controls_count_condition(norm_lower: &str) -> Option<ReplacementCond
     let filter = inject_controller(filter, ControllerRef::You);
 
     Some(ReplacementCondition::IfControlsMatching { minimum, filter })
+}
+
+/// CR 614.1c: "If you were the starting player, this land enters tapped." (Desert Cenote,
+/// Potential Horizon, Rising Chicane) — any condition the shared grammar reads whole.
+fn parse_leading_state_condition(norm_lower: &str) -> Option<ReplacementCondition> {
+    let (_, condition) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>("if "),
+        super::oracle_nom::condition::parse_inner_condition,
+        (
+            tag(", ~ "),
+            alt((tag("enters tapped"), tag("enters the battlefield tapped"))),
+            opt(char('.')),
+        ),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    Some(ReplacementCondition::OnlyIfStatic {
+        condition: Box::new(condition),
+    })
 }
 
 /// Extract check land condition: "unless you control a [LandType] or a [LandType]"
@@ -21494,6 +21514,9 @@ fn parse_event_substitution_replacement(
     if let Some(def) = parse_you_would_lose_the_game_instead(norm_lower, original_text) {
         return Some(def);
     }
+    if let Some(def) = parse_life_would_fall_instead(norm_lower, original_text) {
+        return Some(def);
+    }
 
     // CR 611.2a: "The next time you would lose the game this turn, instead …"
     // states its own window, so it is created by the resolving spell
@@ -21541,6 +21564,63 @@ fn parse_you_would_lose_the_game_instead(
         Ok((i, ()))
     })?;
     game_loss_instead_definition(rest, original_text)
+}
+
+/// CR 119.3 + CR 614.1a: "If your life total would be reduced to 0 or less, instead transform
+/// this creature and your life total becomes 3. Then if this creature didn't transform this
+/// way, you lose the game." (Enduring Angel)
+///
+/// Damage is still dealt; it is the loss of life it would cause that is replaced (CR 120.3a).
+/// The face the permanent transforms from is the one with this ability, so the permanent is
+/// transformed afterwards exactly when it transformed this way (CR 701.27g).
+fn parse_life_would_fall_instead(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (at_most, becomes)) = all_consuming((
+        delimited(
+            tag::<_, _, OracleError<'_>>("if your life total would be reduced to "),
+            nom_primitives::parse_number,
+            tag(" or less, instead transform ~ and your life total becomes "),
+        ),
+        terminated(
+            nom_primitives::parse_number,
+            (
+                tag(". then if ~ didn't transform this way, you lose the game"),
+                opt(tag(".")),
+            ),
+        ),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    let mut execute = super::oracle_effect::parse_effect_chain(
+        &format!("transform ~. your life total becomes {becomes}"),
+        AbilityKind::Spell,
+    );
+    let mut loss =
+        super::oracle_effect::parse_effect_chain("you lose the game", AbilityKind::Spell);
+    if !matches!(*execute.effect, Effect::Transform { .. })
+        || !matches!(*loss.effect, Effect::LoseTheGame { .. })
+    {
+        return None;
+    }
+    loss.condition = Some(AbilityCondition::Not {
+        condition: Box::new(AbilityCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::permanent().properties(vec![FilterProp::Transformed]),
+            ),
+        }),
+    });
+    loss.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+    execute.sub_ability.as_deref_mut()?.sub_ability = Some(Box::new(loss));
+    let mut def = ReplacementDefinition::new(ReplacementEvent::LoseLife)
+        .execute(execute)
+        .condition(ReplacementCondition::LifeWouldFallTo {
+            at_most: i32::try_from(at_most).ok()?,
+        })
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    Some(def)
 }
 
 /// CR 104.3 + CR 614.1a + CR 614.6: the "you would lose the game … instead

@@ -806,7 +806,9 @@ fn render_net_effect_carrier_census() {
     // `description`, so no RENDER_DESCEND arm.
     // 252: + `Effect::BidLife` (CR 608.2d; Mages' Contest). Its `winner_effect` is a nested
     // definition, reached the way `ExileTopCardContest`'s is.
-    const EFFECT_VARIANT_PIN: usize = 252;
+    // 253: + `Effect::SplitBlockers` (CR 700.3; Raging River). Its only field is where the
+    // choices stand, object and player ids, which reach no `description`.
+    const EFFECT_VARIANT_PIN: usize = 253;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),

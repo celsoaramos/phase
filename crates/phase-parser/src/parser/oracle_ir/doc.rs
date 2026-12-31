@@ -1469,7 +1469,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::SetSchemeInMotion { .. } => {}
         Effect::ChaosEnsues => {}
         Effect::ReverseTurnOrder => {}
-        Effect::ExchangeZones { .. } => {}
+        Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } => {}
         Effect::RedistributeLifeTotals => {}
         Effect::OpenAttractions { .. } => {}
         Effect::RollToVisitAttractions => {}

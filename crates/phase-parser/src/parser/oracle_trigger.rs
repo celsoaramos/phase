@@ -4244,6 +4244,8 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // drops it from the stacked condition, while an intervening "if" composed
     // beside it below is still rechecked as the ability resolves.
     rebind_state_trigger_event_anaphors(&mut def);
+    bind_state_trigger_population(&mut def);
+    bind_enchanted_equipment_host(&mut def);
     bind_zone_change_batch_head_anaphor(&mut def);
     let head_condition = def.condition.take().map(|head| {
         if def.mode == TriggerMode::StateCondition {
@@ -25589,8 +25591,126 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
     if let Some(result) = try_parse_source_controlled_by_non_owner_state_trigger(lower) {
         return Some(result);
     }
+    if let Some(result) = try_parse_population_state_trigger(lower) {
+        return Some(result);
+    }
 
     None
+}
+
+/// CR 603.8: "whenever one or more <permanents> are on the battlefield" (City in a Bottle)
+/// — it triggers on their being there, however they arrived.
+fn try_parse_population_state_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (_, noun) = all_consuming(delimited(
+        (
+            alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+            tag("one or more "),
+        ),
+        take_until(" are on the battlefield"),
+        tag(" are on the battlefield"),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (filter, unread) = parse_type_phrase_folding(noun);
+    if !unread.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::StateCondition;
+    def.condition = Some(TriggerCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    });
+    Some((TriggerMode::StateCondition, def))
+}
+
+/// CR 608.2c: "if enchanted Equipment is attached to a creature, destroy that creature"
+/// (Artificer's Hex) — "that creature" is the one the condition found the Equipment on, not
+/// anything the trigger event names. At most one permanent is equipped with it.
+fn bind_enchanted_equipment_host(def: &mut TriggerDefinition) {
+    let Some(TriggerCondition::ControlsType {
+        filter: TargetFilter::Typed(equipment),
+    }) = &def.condition
+    else {
+        return;
+    };
+    let host = equipment.properties.iter().find_map(|property| match property {
+        FilterProp::AttachedTo {
+            to: crate::types::ability::AttachmentReferent::Host { filter },
+        } => Some(filter.as_ref()),
+        _ => None,
+    });
+    let (Some(TargetFilter::Typed(host)), true) = (
+        host,
+        equipment.properties.contains(&FilterProp::EnchantedBy),
+    ) else {
+        return;
+    };
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    let Effect::Destroy {
+        target,
+        cant_regenerate,
+    } = &*execute.effect
+    else {
+        return;
+    };
+    if !target.is_context_ref() {
+        return;
+    }
+    let mut host = host.clone();
+    host.properties.push(FilterProp::AttachmentMatches {
+        filter: Box::new(TargetFilter::Typed(equipment.clone())),
+    });
+    *execute.effect = Effect::DestroyAll {
+        target: TargetFilter::Typed(host),
+        cant_regenerate: *cant_regenerate,
+    };
+}
+
+/// CR 608.2c: "their controllers sacrifice them" after a trigger on a population's being on
+/// the battlefield names that population (City in a Bottle).
+fn bind_state_trigger_population(def: &mut TriggerDefinition) {
+    if def.mode != TriggerMode::StateCondition {
+        return;
+    }
+    let Some(TriggerCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        },
+        ..
+    }) = &def.condition
+    else {
+        return;
+    };
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    let names_them = execute
+        .effect
+        .unimplemented_description()
+        .is_some_and(|text| {
+            let text = text.to_lowercase();
+            let parsed: OracleResult<'_, _> = all_consuming((
+                tag("their controllers sacrifice them"),
+                opt(tag(".")),
+            ))
+            .parse(text.trim());
+            parsed.is_ok()
+        });
+    if !names_them || execute.sub_ability.is_some() {
+        return;
+    }
+    if let Some(block) = crate::parser::oracle_effect::sentence_blocks::each_controller_sacrifices(
+        filter,
+        execute.kind,
+    ) {
+        *execute = block;
+    }
 }
 
 /// Fork (MagicFinder) — CR 603.8 + CR 108.3 + CR 108.4: "when a player other

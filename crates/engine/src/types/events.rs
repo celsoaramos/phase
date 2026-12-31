@@ -977,6 +977,7 @@ impl EventObjectSnapshot {
             FilterProp::ChosenTargetCount { .. }
             | FilterProp::Targets { .. }
             | FilterProp::AbilitySourceMatches { .. }
+            | FilterProp::AttachmentMatches { .. }
             | FilterProp::TargetsOnly { .. }
             | FilterProp::Modal
             // CR 722.3d: a prepare spell is a Stack-zone object by definition, so a

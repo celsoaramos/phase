@@ -15574,6 +15574,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Clash
                 | Effect::ExileTopCardContest { .. }
                 | Effect::BidLife { .. }
+                | Effect::SplitBlockers { .. }
                 | Effect::Behold { .. }
                 | Effect::EndTheTurn
                 | Effect::EndCombatPhase
@@ -19106,6 +19107,7 @@ fn latched_property_kind(
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -21660,7 +21662,8 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => filter_binding_diverges(filter, reader),
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => filter_binding_diverges(filter, reader),
         // CR 701.3a: the filter-matched host axis resolves its host set from the
         // RESOLVING ability (the parent target) or from the trigger event
         // (`TriggeringSource`), so it diverges exactly when the nested filter

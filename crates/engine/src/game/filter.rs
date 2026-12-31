@@ -337,6 +337,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::HasAnyAttachmentOf { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -1028,7 +1029,8 @@ fn filter_prop_characteristic_reads_at(
         // CR 113.7: likewise the ability's source.
         FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => {
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => {
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 603.4: the shared quality names exactly which characteristic is
@@ -1365,6 +1367,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::HasAnyAttachmentOf { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -2030,6 +2033,12 @@ fn history_claim_holds(
         ObjectHistoryClaim::MoreColorsThanCostPaidObject { more } => ability
             .and_then(|ability| ability.cost_paid_object.as_ref())
             .is_some_and(|paid| object.color.len() == paid.lki.colors.len() + *more as usize),
+        ObjectHistoryClaim::Warped => object.casting_permissions.iter().any(|permission| {
+            matches!(
+                permission,
+                crate::types::ability::CastingPermission::WarpExile { .. }
+            )
+        }),
         ObjectHistoryClaim::AttackedBattleThisTurn => object
             .history
             .as_ref()
@@ -3551,7 +3560,8 @@ fn filter_prop_contains_input(
             }
             FilterProp::Targets { filter }
             | FilterProp::TargetsOnly { filter }
-            | FilterProp::AbilitySourceMatches { filter } => filter_contains_input(
+            | FilterProp::AbilitySourceMatches { filter }
+            | FilterProp::AttachmentMatches { filter } => filter_contains_input(
                 filter,
                 predicate,
                 raw_reference,
@@ -4626,6 +4636,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -5260,6 +5271,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -8129,6 +8141,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -11594,6 +11607,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::Transformed
             | FilterProp::TargetsOnly { .. }
             | FilterProp::AbilitySourceMatches { .. }
+            | FilterProp::AttachmentMatches { .. }
             | FilterProp::Targets { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost
@@ -12302,6 +12316,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         // CR 201.2: Source-/target-relative name predicates require
         // resolution context the spell-history scan doesn't currently plumb
@@ -15399,6 +15414,15 @@ fn matches_filter_prop(
         // itself; that case is answered by `matches_stack_entry_filter`. An
         // object (a card, a permanent, a spell) never matches.
         FilterProp::AbilitySourceMatches { .. } => false,
+        // CR 301.5 + CR 303.4: something attached to it matches (Artificer's Hex).
+        FilterProp::AttachmentMatches { filter } => {
+            let context = match source.ability {
+                Some(ability) => FilterContext::from_ability(ability),
+                None => FilterContext::from_source(state, source.id),
+            };
+            phased_in_attachments(state, obj)
+                .any(|attachment| matches_target_filter(state, attachment.id, filter, &context))
+        }
         // CR 105.2: shares a color with the most common color among all
         // permanents, ties included (Barrin's Unmaking, Tsabo's Assassin).
         FilterProp::SharesColorWithMostCommonColor => {
@@ -16444,6 +16468,7 @@ fn zone_change_record_matches_property(
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         // CR 107.3 + CR 202.1: X-in-cost is a spell-cast-time predicate; it has no
         // meaning for a zone-change record (the object has already left the stack
@@ -33424,6 +33449,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::Transformed
             | FilterProp::TargetsOnly { .. }
             | FilterProp::AbilitySourceMatches { .. }
+            | FilterProp::AttachmentMatches { .. }
             | FilterProp::Targets { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost

@@ -3394,6 +3394,17 @@ pub(crate) fn eligible_behold_choices(
             id != source && super::filter::matches_target_filter(state, id, filter, &ctx)
         }));
     }
+    // CR 702.185b: "or a warped creature card you own in exile" (Close Encounter) — a filter
+    // that names exile, and only such a filter, reaches the cards there.
+    if filter.extract_zones().contains(&Zone::Exile) {
+        choices.extend(state.exile.iter().copied().filter(|&id| {
+            state
+                .objects
+                .get(&id)
+                .is_some_and(|object| object.owner == player)
+                && super::filter::matches_target_filter(state, id, filter, &ctx)
+        }));
+    }
 
     choices
 }

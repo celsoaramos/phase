@@ -9069,6 +9069,9 @@ pub enum ObjectHistoryClaim {
     /// CR 508.1b: "attacked a battle this turn" (War Historian) — it was declared
     /// attacking a battle, not a player or a planeswalker.
     AttackedBattleThisTurn,
+    /// CR 702.185b: "a warped creature card you own in exile" (Close Encounter) — a card
+    /// the delayed trigger of a warp ability exiled.
+    Warped,
     /// CR 105.2 + CR 608.2k: "that's exactly that many colors plus one" (Evolving Door)
     /// — exactly `more` colors above those of the object the ability's cost took.
     MoreColorsThanCostPaidObject { more: u32 },
@@ -9559,6 +9562,12 @@ pub enum FilterProp {
     /// (CR 109.2), and a source that left its zone is read from its last known
     /// information (CR 113.7a).
     AbilitySourceMatches {
+        filter: Box<TargetFilter>,
+    },
+    /// CR 301.5 + CR 303.4: a permanent with something attached to it that matches `filter`
+    /// — "enchanted Equipment is attached to a creature, destroy that creature"
+    /// (Artificer's Hex). [`Self::HasAttachment`] asks only for the kind of attachment.
+    AttachmentMatches {
         filter: Box<TargetFilter>,
     },
     /// CR 105.2: the object shares a color with the most common color among
@@ -10131,6 +10140,7 @@ impl FilterProp {
             | FilterProp::SharesQuality { .. }
             | FilterProp::Targets { .. }
             | FilterProp::AbilitySourceMatches { .. }
+            | FilterProp::AttachmentMatches { .. }
             | FilterProp::TargetsOnly { .. }
             | FilterProp::CanEnchant { .. } => false,
             // Player-axis sub-structure: a controller quality
@@ -11596,6 +11606,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -11762,7 +11773,8 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         // CR 115.9b/9c: the stack entry's target-side filters.
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::AbilitySourceMatches { filter } => recurse(filter),
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => recurse(filter),
         // CR 608.2c: prop-level combinators.
         FilterProp::Not { prop } => filter_prop_contains(prop, leaf),
         FilterProp::AnyOf { props } => props.iter().any(|p| filter_prop_contains(p, leaf)),
@@ -12112,7 +12124,8 @@ pub fn filter_prop_grammar_any(
                 .is_some_and(|inner| filter_grammar_any(inner, visit)),
             FilterProp::Targets { filter }
             | FilterProp::TargetsOnly { filter }
-            | FilterProp::AbilitySourceMatches { filter } => filter_grammar_any(filter, visit),
+            | FilterProp::AbilitySourceMatches { filter }
+            | FilterProp::AttachmentMatches { filter } => filter_grammar_any(filter, visit),
             // The filter-matched host is part of the filter grammar: its inner
             // filter can itself name a target, event subject or typed quality.
             FilterProp::AttachedTo {
@@ -12834,7 +12847,8 @@ pub fn rewrite_filter_prop<C>(
         }
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::AbilitySourceMatches { filter } => rewrite_filter_props(
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => rewrite_filter_props(
             filter,
             rewrite_node,
             rewrite,
@@ -14269,6 +14283,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
@@ -15740,7 +15755,8 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         }
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::AbilitySourceMatches { filter } => {
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
         FilterProp::DifferentNameFrom { filter } => {
@@ -20385,6 +20401,7 @@ impl Effect {
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::EndCombatPhase
@@ -20707,6 +20724,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
@@ -23589,6 +23607,10 @@ pub const EXILE_COST_X: u32 = u32::MAX;
 /// or the ability activated, like literal `X`, but is distinct from it for
 /// parser/data clarity (mirrors [`REMOVE_COUNTER_COST_ANY_NUMBER`]).
 pub const EXILE_COST_ANY_NUMBER: u32 = u32::MAX - 1;
+/// Sentinel for "equal to the number of opponents you have" in exile costs (Araumi of the
+/// Dead Tide). CR 601.2f: the engine replaces it with the number as it reads the ability to
+/// be activated, so no payment ever sees it.
+pub const EXILE_COST_OPPONENT_COUNT: u32 = u32::MAX - 2;
 
 /// Serde adapter for `AbilityCost::Exile.count`.
 ///
@@ -23607,13 +23629,15 @@ pub mod exile_cost_count {
     use serde::de::{self, Visitor};
     use serde::{Deserializer, Serializer};
 
-    use super::{EXILE_COST_ANY_NUMBER, EXILE_COST_X};
+    use super::{EXILE_COST_ANY_NUMBER, EXILE_COST_OPPONENT_COUNT, EXILE_COST_X};
 
     pub fn serialize<S: Serializer>(count: &u32, serializer: S) -> Result<S::Ok, S::Error> {
         if *count == EXILE_COST_X {
             serializer.serialize_str("X")
         } else if *count == EXILE_COST_ANY_NUMBER {
             serializer.serialize_str("any-number")
+        } else if *count == EXILE_COST_OPPONENT_COUNT {
+            serializer.serialize_str("opponent-count")
         } else {
             serializer.serialize_u32(*count)
         }
@@ -23648,6 +23672,7 @@ pub mod exile_cost_count {
             match value {
                 "X" => Ok(EXILE_COST_X),
                 "any-number" => Ok(EXILE_COST_ANY_NUMBER),
+                "opponent-count" => Ok(EXILE_COST_OPPONENT_COUNT),
                 _ => Err(de::Error::unknown_variant(value, &["X", "any-number"])),
             }
         }
@@ -29515,6 +29540,16 @@ pub enum Effect {
     /// does not resolve when nobody wins.
     ExileTopCardContest {
         winner_effect: Box<AbilityDefinition>,
+    },
+    /// CR 700.3 + CR 509.1b: "Each defending player divides all creatures without flying they
+    /// control into a "left" pile and a "right" pile. Then, for each attacking creature you
+    /// control, choose "left" or "right." That creature can't be blocked this combat except
+    /// by creatures with flying and creatures in a pile with the chosen label." (Raging
+    /// River). `standing` is where the choices stand while one is awaited; a printed ability
+    /// has none.
+    SplitBlockers {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        standing: Option<Box<StandingSplit>>,
     },
     /// CR 608.2d + CR 101.4: a bidding for life (Mages' Contest, Illicit Auction, Pain's
     /// Reward). The ability's controller opens it; in turn order, each bidder may top the
@@ -35550,6 +35585,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::PairedWith { .. }
         | FilterProp::Targets { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::TargetsOnly { .. }
         // CR 701.3a: the filter-matched host axis resolves its host set from the
         // resolving ability's parent targets, the creation snapshot, or the
@@ -35986,6 +36022,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -36720,6 +36757,18 @@ pub enum BidPrize {
     HighBidder,
     /// "If you win the bidding, …"
     YouAlone,
+}
+
+/// Creatures being divided into two piles, then attackers being given a side
+/// ([`Effect::SplitBlockers`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingSplit {
+    /// Creatures still to be put into a pile, each with the player who puts it there.
+    pub undivided: Vec<(PlayerId, ObjectId)>,
+    pub left: Vec<ObjectId>,
+    pub right: Vec<ObjectId>,
+    /// Attacking creatures still to be given a side.
+    pub unlabelled: Vec<ObjectId>,
 }
 
 /// A bidding under way ([`Effect::BidLife`]).
@@ -39089,6 +39138,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -39356,6 +39406,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -40235,6 +40286,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             // CR 701.20a: RevealFromHand implicitly targets the controller's own hand;
             // it has no discrete `target` field for the generic targeting layer.
             | Effect::RevealFromHand { .. }
@@ -40806,6 +40858,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::RevealFromHand { .. }
             | Effect::EpicCopy { .. }
             | Effect::CreateDamageReplacement { .. }
@@ -40908,6 +40961,7 @@ impl Effect {
             // CR 701.13a: each contender exiles the top card of their library.
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             // Exiles one explicit object AND the top `count` cards of a library.
             | Effect::ExileFaceDownPile { .. }
             // CR 701.50a: connive "draws a card, then discards".
@@ -41607,6 +41661,7 @@ impl Effect {
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::RevealFromHand { .. }
             // CR 603.7a + CR 603.3: boundary carriers. Their payload resolves
             // later as a separate ability, so it never writes this resolution's
@@ -42458,6 +42513,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::Myriad
@@ -42878,7 +42934,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -43118,6 +43174,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -43404,6 +43461,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -43631,6 +43689,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Clash => "Clash",
         Effect::ExileTopCardContest { .. } => "ExileTopCardContest",
         Effect::BidLife { .. } => "BidLife",
+        Effect::SplitBlockers { .. } => "SplitBlockers",
         Effect::Behold { .. } => "Behold",
         Effect::Vote { .. } => "Vote",
         Effect::SeparateIntoPiles { .. } => "SeparateIntoPiles",
@@ -43909,6 +43968,7 @@ pub enum EffectKind {
     /// CR 701.13a + CR 202.3: a top-card exile contest won by greatest mana value.
     ExileTopCardContest,
     BidLife,
+    SplitBlockers,
     /// CR 608.2d + CR 608.2e: an opponent / the defending player guesses a
     /// committed value or proposition during resolution.
     OpponentGuess,
@@ -44193,6 +44253,7 @@ impl From<&Effect> for EffectKind {
             Effect::Clash => EffectKind::Clash,
             Effect::ExileTopCardContest { .. } => EffectKind::ExileTopCardContest,
             Effect::BidLife { .. } => EffectKind::BidLife,
+            Effect::SplitBlockers { .. } => EffectKind::SplitBlockers,
             Effect::Behold { .. } => EffectKind::Behold,
             Effect::Vote { .. } => EffectKind::Vote,
             Effect::SeparateIntoPiles { .. } => EffectKind::SeparateIntoPiles,
@@ -50107,6 +50168,11 @@ pub enum ReplacementCondition {
     /// Strong, the Brutish Thespian). RUNTIME-evaluated by
     /// `evaluate_replacement_condition` against `ProposedEvent::LifeLoss::cause`.
     LifeLossFrom { cause: LifeLossCause },
+    /// CR 119.3 + CR 614.1a: Replacement applies only to a life loss that would leave the
+    /// player at `at_most` life or less ("If your life total would be reduced to 0 or less,
+    /// instead …" — Enduring Angel). RUNTIME-evaluated by `evaluate_replacement_condition`
+    /// against `ProposedEvent::LifeLoss`, whose life paid as a cost is one too (CR 119.4).
+    LifeWouldFallTo { at_most: i32 },
     /// CR 500.7 + CR 614.10: Replacement applies only when the triggering
     /// event is an *extra* turn (granted by an effect, not a natural turn).
     /// Used by Stranglehold ("If a player would begin an extra turn...").
@@ -50286,6 +50352,7 @@ impl ReplacementCondition {
             | Self::UnlessCycled
             | Self::EffectCausedPlacement
             | Self::LifeLossFrom { .. }
+            | Self::LifeWouldFallTo { .. }
             | Self::OnlyExtraTurn
             | Self::TokenSubtypeMatches { .. }
             | Self::TokenCoreTypeMatches { .. }
