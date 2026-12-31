@@ -30375,16 +30375,14 @@ pub(crate) fn parse_post_spell_modifier(modifier: &str) -> Option<TargetFilter> 
         }
     }
 
-    // CR 115.9b: "with one or more targets" (Voracious Bibliophile).
-    if all_consuming(tag::<_, _, OracleError<'_>>("with one or more targets"))
-        .parse(modifier)
-        .is_ok()
+    // CR 115.9a: "with one or more targets" (Voracious Bibliophile), "with a
+    // single target" (Spinerock Tyrant) — counted as the spell was cast.
+    if let Ok((_, requirement)) =
+        all_consuming(super::oracle_nom::target::parse_chosen_target_count).parse(modifier)
     {
-        return Some(TargetFilter::Typed(TypedFilter::default().properties(
-            vec![FilterProp::Targets {
-                filter: Box::new(TargetFilter::Any),
-            }],
-        )));
+        return Some(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![requirement]),
+        ));
     }
 
     // CR 107.3a + CR 202.1: "with {X} in its mana cost" (Brass Infiniscope) /

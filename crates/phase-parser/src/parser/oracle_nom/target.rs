@@ -1125,8 +1125,15 @@ pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> 
 /// at least that many. The number counts what was chosen as a target when the
 /// spell or ability was put on the stack.
 pub fn parse_chosen_target_count_suffix(input: &str) -> OracleResult<'_, FilterProp> {
+    preceded(tag(" "), parse_chosen_target_count).parse(input)
+}
+
+/// CR 115.9a: "with [a number of] targets" — see [`parse_chosen_target_count_suffix`];
+/// this form starts at "with" (a cast trigger's spell qualifier, "Whenever you cast
+/// an instant or sorcery spell with a single target" — Spinerock Tyrant).
+pub fn parse_chosen_target_count(input: &str) -> OracleResult<'_, FilterProp> {
     preceded(
-        tag(" with "),
+        tag("with "),
         alt((
             value(FilterProp::single_target(), tag("a single target")),
             map(terminated(parse_number, tag(" or more targets")), |count| {

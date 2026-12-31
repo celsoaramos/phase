@@ -4,10 +4,10 @@ use std::sync::LazyLock;
 
 use crate::game::game_object::LinkedAbilitySource;
 use crate::types::ability::{
-    rewrite_filter_props, AbilityTag, BlockerCountThreshold, CoinFlipResult, ControllerRef,
-    DamageKindFilter, DamageReceivedGrouping, DestinationConstraint, DieResultFilter, EffectKind,
-    FilterProp, ManaAbilityProducedFilter, NaturalDieFace, OriginConstraint, PlayOriginQualifier,
-    TargetFilter, TargetRef, TriggerDefinition, TypedFilter,
+    rewrite_filter_props, AbilityTag, BlockerCountThreshold, CoinFlipResult, Comparator,
+    ControllerRef, DamageKindFilter, DamageReceivedGrouping, DestinationConstraint,
+    DieResultFilter, EffectKind, FilterProp, ManaAbilityProducedFilter, NaturalDieFace,
+    OriginConstraint, PlayOriginQualifier, TargetFilter, TargetRef, TriggerDefinition, TypedFilter,
 };
 use crate::types::events::{
     BoundActivationCost, ExertOrigin, GameEvent, PlayerActionKind, TriggeredAbilityOrigin,
@@ -1395,9 +1395,15 @@ pub(crate) fn count_batched_trigger_subjects(
 /// the number of targets the trigger's "that many".
 pub(crate) fn counts_spell_targets(filter: &TargetFilter) -> bool {
     match filter {
-        TargetFilter::Typed(typed) => typed.properties.iter().any(
-            |prop| matches!(prop, FilterProp::Targets { filter } if **filter == TargetFilter::Any),
-        ),
+        TargetFilter::Typed(typed) => typed.properties.iter().any(|prop| {
+            matches!(
+                prop,
+                FilterProp::ChosenTargetCount {
+                    comparator: Comparator::GE,
+                    count: 1,
+                }
+            )
+        }),
         TargetFilter::And { filters } => filters.iter().any(counts_spell_targets),
         _ => false,
     }

@@ -49715,3 +49715,90 @@ fn aspiring_champion_revealed_non_demon_deals_no_damage() {
         (17, 20, Zone::Battlefield, Zone::Graveyard)
     );
 }
+
+/// Wyll's Reversal com Worldspine Wurm (poder 15) em jogo: o d20 mais 15 cai
+/// sempre em 15+. O Shock de P0 mirando P0 ganha alvo novo (P1) e é copiado,
+/// e a cópia também vai em P1. Devolve a vida de P0 e de P1 no fim.
+fn wyll_redirects_and_copies_a_shock() -> (i32, i32) {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_real_card(P0, "Worldspine Wurm", Zone::Battlefield, db);
+    let shock = s.add_real_card(P0, "Shock", Zone::Hand, db);
+    let reversal = s.add_real_card(P0, "Wyll's Reversal", Zone::Hand, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    cast_with_target(&mut runner, shock, TargetRef::Player(P0)).expect("Shock");
+    cast_with_target(&mut runner, reversal, TargetRef::Object(shock)).expect("Wyll's Reversal");
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::RetargetChoice { .. } => GameAction::RetargetSpell {
+                new_targets: vec![Some(TargetRef::Player(P1))],
+            },
+            // CR 707.10c: a cópia já mira P1 (copiou o Shock redirecionado).
+            WaitingFor::CopyRetarget { target_slots, .. } => {
+                assert_eq!(target_slots[0].current, Some(TargetRef::Player(P1)));
+                GameAction::KeepAllCopyTargets
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    (life(&runner, P0), life(&runner, P1))
+}
+
+#[test]
+fn wyll_s_reversal_redirects_and_copies_the_chosen_spell_at_15_or_more() {
+    assert_eq!(wyll_redirects_and_copies_a_shock(), (20, 16));
+}
+
+/// CR 115.9a: "with one or more targets" — uma Divination na pilha não tem
+/// alvo, então Wyll's Reversal não tem alvo legal e não pode ser conjurada.
+#[test]
+fn wyll_s_reversal_cannot_choose_a_spell_without_targets() {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let divination = s.add_real_card(P0, "Divination", Zone::Hand, db);
+    let reversal = s.add_real_card(P0, "Wyll's Reversal", Zone::Hand, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Blue,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    assert!(
+        try_cast(&mut runner, divination),
+        "Divination vai para a pilha"
+    );
+    assert_eq!(runner.state().stack.len(), 1);
+    assert!(
+        cast_with_target(&mut runner, reversal, TargetRef::Object(divination)).is_err(),
+        "uma mágica sem alvos não é um alvo legal"
+    );
+}
