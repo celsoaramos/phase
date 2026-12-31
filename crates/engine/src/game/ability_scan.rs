@@ -2210,7 +2210,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 acc
             }
         },
-        Effect::NoteNumber { value } => scan_quantity_expr(value, mode),
+        Effect::NoteNumber { value, .. } => scan_quantity_expr(value, mode),
         Effect::AddTargetReplacement {
             replacement,
             target,
@@ -3852,7 +3852,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_object_scope(scope));
             acc
         }
-        QuantityRef::SelfManaValue | QuantityRef::NotedForSourceThisTurn { .. } => Axes::NONE,
+        QuantityRef::SelfManaValue | QuantityRef::NotedForSource { .. } => Axes::NONE,
         QuantityRef::TimesMutated => Axes::NONE,
         QuantityRef::CrewHistoryCount { .. } | QuantityRef::Devoured { .. } => Axes::NONE,
         QuantityRef::PropertyAggregate(aggregate) => {

@@ -109504,7 +109504,7 @@ fn boon_dragonborn_immolator() {
         "the intervening-if gates the trigger, not the note leg: {parsed:#?}"
     );
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::Ref {
@@ -109583,7 +109583,7 @@ fn note_fractional_possessive_in_non_self_trigger_binds_event_subject() {
     assert_eq!(trigger.mode, TriggerMode::ChangesZone);
     let note = trigger.execute.as_deref().expect("note leg");
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::DivideRounded {
@@ -109621,7 +109621,7 @@ fn note_fractional_self_possessive_in_trigger_keeps_source() {
     assert_eq!(trigger.mode, TriggerMode::ChangesZone);
     let note = trigger.execute.as_deref().expect("note leg");
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::DivideRounded {
@@ -109649,7 +109649,7 @@ fn note_fractional_self_possessive_in_trigger_keeps_source() {
 fn note_fractional_possessive_in_spell_keeps_source() {
     let effect = parse_effect("Note half its power, rounded up.");
     match &effect {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::DivideRounded {
@@ -109724,6 +109724,7 @@ fn each_quantity_expr_mut_rebinds_scopes_inside_note_and_perpetual() {
 
     let mut note = Effect::NoteNumber {
         value: anaphoric_power(),
+        holder: crate::types::ability::NoteHolder::ResolvingPlayer,
     };
     rebind(&mut note);
     assert!(
@@ -109735,7 +109736,8 @@ fn each_quantity_expr_mut_rebinds_scopes_inside_note_and_perpetual() {
                         scope: ObjectScope::EventSource,
                         ..
                     }
-                }
+                },
+                ..
             }
         ),
         "the note value must be rebound, got {note:?}"
@@ -109838,7 +109840,7 @@ fn boon_mephits_enthusiasm() {
     }
     let note = head.sub_ability.as_deref().expect("note leg");
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::Ref {
@@ -109921,7 +109923,7 @@ fn boon_molten_impact() {
     }
     let note = head.sub_ability.as_deref().expect("note leg");
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::Ref {
@@ -110105,7 +110107,7 @@ fn note_that_excess_damage_in_spell_binds_previous_effect_excess() {
     );
     let note = head.sub_ability.as_deref().expect("note leg");
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => match value {
+        Effect::NoteNumber { value, .. } => match value {
             QuantityExpr::Ref {
                 qty:
                     QuantityRef::PreviousEffectAmount {

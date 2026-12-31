@@ -2671,7 +2671,7 @@ pub enum StaticMode {
     /// by `StaticDefinition::affected` that is put into `zone` has its
     /// `property` — read as the object exists in `zone` — noted for the source.
     /// The source's linked ability ("the greatest number noted for it this
-    /// turn") reads those notes through `QuantityRef::NotedForSourceThisTurn`.
+    /// turn") reads those notes through `QuantityRef::NotedForSource`.
     /// The notes belong to that battlefield object: a new object (CR 400.7)
     /// has none.
     NoteAsPutInto {

@@ -8503,6 +8503,58 @@ impl ControllerRef {
 }
 
 #[cfg(test)]
+mod noted_for_source_wire_tests {
+    use super::*;
+
+    /// The pre-selection reader `NotedForSourceThisTurn { function }` still
+    /// decodes, as this turn's notes reduced by that function, and the
+    /// canonical form round-trips.
+    #[test]
+    fn legacy_this_turn_reader_decodes_as_a_this_turn_selection() {
+        let expected = QuantityRef::NotedForSource {
+            selection: NotedSelection::ThisTurn {
+                function: AggregateFunction::Max,
+            },
+        };
+        let legacy: QuantityRef =
+            serde_json::from_str(r#"{"type":"NotedForSourceThisTurn","function":"Max"}"#).unwrap();
+        assert_eq!(legacy, expected);
+        let latest = QuantityRef::NotedForSource {
+            selection: NotedSelection::Latest,
+        };
+        for reader in [expected, latest] {
+            let wire = serde_json::to_string(&reader).unwrap();
+            assert_eq!(serde_json::from_str::<QuantityRef>(&wire).unwrap(), reader);
+        }
+    }
+
+    /// A note with no holder is the resolving player's, and that default keeps
+    /// the old encoding; a source-held note names its holder.
+    #[test]
+    fn note_holder_defaults_to_the_resolving_player_on_the_wire() {
+        let value = QuantityExpr::Fixed { value: 3 };
+        let legacy: Effect =
+            serde_json::from_str(r#"{"type":"NoteNumber","value":{"type":"Fixed","value":3}}"#)
+                .unwrap();
+        assert_eq!(
+            legacy,
+            Effect::NoteNumber {
+                value: value.clone(),
+                holder: NoteHolder::ResolvingPlayer,
+            }
+        );
+        assert!(!serde_json::to_string(&legacy).unwrap().contains("holder"));
+        let source = Effect::NoteNumber {
+            value,
+            holder: NoteHolder::Source,
+        };
+        let wire = serde_json::to_string(&source).unwrap();
+        assert!(wire.contains(r#""holder":"Source""#), "{wire}");
+        assert_eq!(serde_json::from_str::<Effect>(&wire).unwrap(), source);
+    }
+}
+
+#[cfg(test)]
 mod attack_relation_reading_wire_tests {
     use super::*;
 
@@ -12217,7 +12269,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -13184,7 +13236,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -13901,7 +13953,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
             direction: _,
             floor: _,
         }
-        | Effect::NoteNumber { value: _ }
+        | Effect::NoteNumber { value: _, holder: _ }
         | Effect::NoOp => InstructionObjectReach::NoObject,
         // Instructions that act on what their one `target` names and on
         // nothing else. Moving that object (destroy, sacrifice, return, exile)
@@ -15993,7 +16045,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -17174,13 +17226,25 @@ pub enum QuantityRef {
     /// 0 outside cost/trigger resolution, whereas this one is correct any time
     /// the resolver has a `source_id` (cost payment, ability resolution, etc.).
     SelfManaValue,
-    /// CR 607.2e + CR 400.7: the numbers noted for the source this turn by its
-    /// linked noting ability (`StaticMode::NoteAsPutInto`), reduced by
-    /// `function` — "the greatest number noted for it this turn" (Bell Borca,
-    /// Spectral Sergeant) is `Max`. 0 when nothing was noted for it this turn,
-    /// or when the source is not the battlefield object the numbers were noted
-    /// for.
-    NotedForSourceThisTurn { function: AggregateFunction },
+    /// CR 607.2e + CR 400.7: a number noted for the source by its linked noting
+    /// ability (`StaticMode::NoteAsPutInto`, `Effect::NoteNumber` with
+    /// `NoteHolder::Source`), picked by `selection` — "the greatest number noted
+    /// for it this turn" (Bell Borca, Spectral Sergeant) is
+    /// `ThisTurn { function: Max }`; "the last noted life total for this
+    /// enchantment" (Sigarda's Splendor) is `Latest`. 0 when nothing selected
+    /// was noted for it, or when the source is not the battlefield object the
+    /// numbers were noted for.
+    ///
+    /// Older wire data names this `NotedForSourceThisTurn` with a bare
+    /// `function`; it decodes as `ThisTurn { function }`.
+    #[serde(alias = "NotedForSourceThisTurn")]
+    NotedForSource {
+        #[serde(
+            alias = "function",
+            deserialize_with = "deserialize_noted_selection_compat"
+        )]
+        selection: NotedSelection,
+    },
     /// CR 702.140: The number of times the source permanent has mutated —
     /// "where X is the number of times this creature has mutated" (Auspicious
     /// Starrix, Archipelagore, Huntmaster Liger, Insatiable Hemophage). Read
@@ -18255,7 +18319,7 @@ impl QuantityRef {
             | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
-            | QuantityRef::NotedForSourceThisTurn { .. }
+            | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
@@ -18441,7 +18505,7 @@ impl QuantityRef {
             | QuantityRef::TargetControllerCounter { .. }
             | QuantityRef::Variable { .. }
             | QuantityRef::SelfManaValue
-            | QuantityRef::NotedForSourceThisTurn { .. }
+            | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -18573,7 +18637,7 @@ impl QuantityRef {
             | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
-            | QuantityRef::NotedForSourceThisTurn { .. }
+            | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
@@ -18650,6 +18714,54 @@ impl QuantityRef {
 pub enum RoundingMode {
     Up,
     Down,
+}
+
+/// Who an `Effect::NoteNumber` notes its number for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum NoteHolder {
+    /// Digital-only Alchemy (no CR entry): the resolving player
+    /// (`Player::noted_number`), read by `QuantityRef::NotedNumber`.
+    #[default]
+    ResolvingPlayer,
+    /// CR 607.2e: the source object, read by its linked ability through
+    /// `QuantityRef::NotedForSource`.
+    Source,
+}
+
+impl NoteHolder {
+    pub fn is_resolving_player(&self) -> bool {
+        matches!(self, Self::ResolvingPlayer)
+    }
+}
+
+/// CR 607.2e: which of the numbers noted for an object its linked reader means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum NotedSelection {
+    /// The numbers noted for it this turn, reduced by `function` ("the
+    /// greatest number noted for it this turn").
+    ThisTurn { function: AggregateFunction },
+    /// The most recent note, whatever turn it was made on ("the last noted
+    /// life total for this enchantment").
+    Latest,
+}
+
+/// Decodes `QuantityRef::NotedForSource::selection`, accepting the legacy bare
+/// `function` of `NotedForSourceThisTurn` as `ThisTurn { function }`.
+fn deserialize_noted_selection_compat<'de, D>(deserializer: D) -> Result<NotedSelection, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Wire {
+        Selection(NotedSelection),
+        LegacyFunction(AggregateFunction),
+    }
+    Ok(match Wire::deserialize(deserializer)? {
+        Wire::Selection(selection) => selection,
+        Wire::LegacyFunction(function) => NotedSelection::ThisTurn { function },
+    })
 }
 
 /// Reduction applied when collapsing a set of per-object values (CR 208.1 power/
@@ -19799,7 +19911,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TargetCount { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -30516,15 +30628,25 @@ pub enum Effect {
         /// `execute` included. Always trigger-shaped on every printed card.
         trigger: Box<TriggerDefinition>,
     },
-    /// Digital-only Alchemy (no CR entry): "note <number>" — record a number
-    /// for the resolving player ("note its power", Dragonborn Immolator;
-    /// "note that excess damage", Mephit's Enthusiasm / Molten Impact),
-    /// overwriting any previous note. Read back by
-    /// `QuantityRef::NotedNumber` ("where X is the noted number"). Stored on
-    /// `Player::noted_number`, so the note survives zone changes and turns
-    /// until a later boon trigger reads it.
+    /// "note <number>" — record a number for `holder`.
+    ///
+    /// For the resolving player (digital-only Alchemy, no CR entry: "note its
+    /// power", Dragonborn Immolator; "note that excess damage", Mephit's
+    /// Enthusiasm / Molten Impact) the note overwrites any previous one, is
+    /// stored on `Player::noted_number`, survives zone changes and turns, and is
+    /// read back by `QuantityRef::NotedNumber` ("where X is the noted number").
+    ///
+    /// CR 607.2e: for the source object (Sigarda's Splendor: "As this
+    /// enchantment enters, note your life total" / "Then note your life
+    /// total"), the note is information noted for that object, read only by
+    /// its linked ability through `QuantityRef::NotedForSource`; it is kept
+    /// on the object and a new object has none (CR 400.7).
     NoteNumber {
         value: QuantityExpr,
+        /// Who the number is noted for. `ResolvingPlayer` preserves the
+        /// legacy wire shape.
+        #[serde(default, skip_serializing_if = "NoteHolder::is_resolving_player")]
+        holder: NoteHolder,
     },
     /// CR 118.1: Pay a cost during effect resolution. Carries the unified
     /// `AbilityCost` taxonomy directly (no parallel `PaymentCost` hierarchy) so
@@ -34724,7 +34846,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -41264,7 +41386,7 @@ macro_rules! define_effect_quantity_walk {
             }
             // Digital-only Alchemy (no CR entry): the noted `value` is a live
             // quantity — visit it so fixed-ness audits see through the note.
-            Effect::NoteNumber { value } => {
+            Effect::NoteNumber { value, .. } => {
                 f(value);
             }
             // Digital-only Alchemy (no CR entry): a perpetual P/T delta's
@@ -56918,6 +57040,7 @@ mod tests {
         };
         let effect = Effect::NoteNumber {
             value: noted.clone(),
+            holder: NoteHolder::ResolvingPlayer,
         };
         let mut visited = Vec::new();
         effect.for_each_quantity_expr(&mut |quantity| visited.push(quantity.clone()));

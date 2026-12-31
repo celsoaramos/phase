@@ -3216,7 +3216,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -4351,6 +4351,68 @@ fn retarget_creature_type_choice_trigger_filters(trigger: &mut TriggerDefinition
 /// CR 702.26a + CR 603.7c: Upgrade bare one-shot `PhaseOut` ETB effects that
 /// carry a host-bound re-entry rider ("Tap that creature as it phases in this
 /// way", Oubliette) into PhaseOut + CantPhaseIn + delayed PhaseIn/Tap.
+/// CR 607.2e: an ability printed on an object that notes information and an
+/// ability that refers to information noted for that object are linked. When
+/// any ability of the card reads a number noted for its source ("the last
+/// noted life total for this enchantment" — Sigarda's Splendor), every "note
+/// <number>" instruction of the card notes it for that source, so the reader
+/// sees only what its linked noting ability noted.
+fn bind_source_linked_notes(result: &mut ParsedAbilities) {
+    use crate::types::ability::NoteHolder;
+    use crate::types::ability_visit::{nodes, nodes_mut, DefinitionNodeMut};
+    let reads_source_note = |quantity: &QuantityExpr| {
+        quantity.any_ref(&mut |leaf| matches!(leaf, QuantityRef::NotedForSource { .. }))
+    };
+    let mut linked = false;
+    let mut probe = |node: DefinitionNode<'_>| {
+        if let DefinitionNode::Ability(def) = node {
+            def.effect.for_each_quantity_expr(&mut |quantity| {
+                linked |= reads_source_note(quantity);
+            });
+            linked |= def
+                .condition
+                .as_ref()
+                .is_some_and(|condition| condition.any_quantity_expr(&reads_source_note));
+        }
+        std::ops::ControlFlow::Continue(())
+    };
+    for def in &result.abilities {
+        let _ = nodes::visit_ability_def(def, &mut probe);
+    }
+    for trigger in &result.triggers {
+        let _ = nodes::visit_trigger(trigger, &mut probe);
+    }
+    for static_def in &result.statics {
+        let _ = nodes::visit_static(static_def, &mut probe);
+    }
+    for replacement in &result.replacements {
+        let _ = nodes::visit_replacement(replacement, &mut probe);
+    }
+    if !linked {
+        return;
+    }
+    let mut bind = |node: DefinitionNodeMut<'_>| {
+        if let DefinitionNodeMut::Ability(def) = node {
+            if let Effect::NoteNumber { holder, .. } = &mut *def.effect {
+                *holder = NoteHolder::Source;
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    };
+    for def in &mut result.abilities {
+        let _ = nodes_mut::visit_ability_def(def, &mut bind);
+    }
+    for trigger in &mut result.triggers {
+        let _ = nodes_mut::visit_trigger(trigger, &mut bind);
+    }
+    for static_def in &mut result.statics {
+        let _ = nodes_mut::visit_static(static_def, &mut bind);
+    }
+    for replacement in &mut result.replacements {
+        let _ = nodes_mut::visit_replacement(replacement, &mut bind);
+    }
+}
+
 fn reconcile_host_bound_phase_outs(result: &mut ParsedAbilities) {
     for ability in &mut result.abilities {
         reconcile_host_bound_phase_outs_in_ability(ability);
@@ -6560,6 +6622,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
         &replacement_ids,
         &trigger_ids,
     );
+    bind_source_linked_notes(&mut result);
 
     // Architectural rule: the parser must never silently discard Oracle text. Run
     // the swallow audit against the parsed result so any unrepresented clause

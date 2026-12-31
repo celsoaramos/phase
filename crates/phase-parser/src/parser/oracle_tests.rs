@@ -18529,6 +18529,75 @@ fn dig_keep_under_your_control_routes_through_a_controlled_move() {
     );
 }
 
+/// CR 607.2e + CR 400.7: "the last noted life total for this enchantment"
+/// reads the notes linked to the card's own "note your life total"
+/// instructions, so those notes are kept on the source object: the as-enters
+/// note (CR 614.1c) and the upkeep note both record on it, and the draw is
+/// gated on the controller's life against the latest of them.
+#[test]
+fn last_noted_for_this_permanent_binds_its_notes_to_the_source() {
+    let splendor = parse(
+        "As this enchantment enters, note your life total.\nAt the beginning of your upkeep, draw a card if your life total is greater than or equal to the last noted life total for this enchantment. Then note your life total.\nWhenever you cast a white spell, you gain 1 life.",
+        "Sigarda's Splendor",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    assert!(
+        !parsed_has_unimplemented(&splendor),
+        "Sigarda's Splendor must parse without an Unimplemented effect: {splendor:#?}"
+    );
+    let source_note = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::NoteNumber {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::LifeTotal { .. }
+                },
+                holder: crate::types::ability::NoteHolder::Source,
+            }
+        )
+    };
+    let entering = splendor
+        .replacements
+        .iter()
+        .find_map(|replacement| replacement.execute.as_deref())
+        .expect("the as-enters note is a replacement");
+    assert!(source_note(&entering.effect), "{entering:#?}");
+    let upkeep = splendor
+        .triggers
+        .iter()
+        .find(|trigger| trigger.phase == Some(Phase::Upkeep))
+        .and_then(|trigger| trigger.execute.as_deref())
+        .expect("the upkeep trigger draws");
+    assert!(
+        matches!(&*upkeep.effect, Effect::Draw { .. }),
+        "{upkeep:#?}"
+    );
+    assert!(
+        matches!(
+            &upkeep.condition,
+            Some(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::LifeTotal { .. }
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Ref {
+                    qty: QuantityRef::NotedForSource {
+                        selection: crate::types::ability::NotedSelection::Latest
+                    }
+                },
+            })
+        ),
+        "the draw is gated on the latest note: {upkeep:#?}"
+    );
+    let then_note = upkeep
+        .sub_ability
+        .as_deref()
+        .expect("then note your life total");
+    assert!(source_note(&then_note.effect), "{then_note:#?}");
+}
+
 /// SHAPE ONLY — Phyrexian Incubator's "incubate 2 that many times" now carries
 /// `repeat_for: EventContextAmount` on the Incubate (a side effect of the
 /// repeat-count suffix generalization; CR 608.2c + CR 701.53a). The card itself is

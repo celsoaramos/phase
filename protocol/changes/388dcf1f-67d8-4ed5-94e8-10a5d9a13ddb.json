@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Effect::NoteNumber gains a holder (resolving player or source object) and QuantityRef::NotedForSource replaces NotedForSourceThisTurn with a selection (this turn's notes or the latest note); old wire forms still deserialize"
+}

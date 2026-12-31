@@ -1,8 +1,12 @@
+use crate::game::game_object::NotedValue;
 use crate::game::quantity::resolve_quantity_with_targets;
-use crate::types::ability::{Effect, EffectError, ResolvedAbility};
+use crate::types::ability::{Effect, EffectError, NoteHolder, ResolvedAbility};
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
 
+/// CR 607.2e: `Effect::NoteNumber` with `NoteHolder::Source` records `value`
+/// as a number noted for the source object.
+///
 /// Digital-only Alchemy (no CR entry): `Effect::NoteNumber` — evaluate
 /// `value` and record it as the resolving player's noted number
 /// (`Player::noted_number`), overwriting any previous note ("note its
@@ -30,11 +34,23 @@ pub fn resolve(
     ability: &ResolvedAbility,
     _events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let Effect::NoteNumber { value } = &ability.effect else {
+    let Effect::NoteNumber { value, holder } = &ability.effect else {
         return Err(EffectError::MissingParam("NoteNumber".to_string()));
     };
 
     let noted = resolve_quantity_with_targets(state, value, ability);
+    if *holder == NoteHolder::Source {
+        // CR 607.2e: the number is noted for the source object, for its linked
+        // ability to read; a new object has no notes (CR 400.7), so the note
+        // lives on the object itself and leaves with it.
+        let turn = state.turn_number;
+        if let Some(source) = state.objects.get_mut(&ability.source_id) {
+            source.noted_values.push(NotedValue { turn, value: noted });
+        }
+        // CR 613.4a: a characteristic that reads the notes may change.
+        state.layers_dirty.mark_full();
+        return Ok(());
+    }
     let noting_player = ability.original_controller.unwrap_or(ability.controller);
     if let Some(player) = state.players.iter_mut().find(|p| p.id == noting_player) {
         player.noted_number = Some(noted);

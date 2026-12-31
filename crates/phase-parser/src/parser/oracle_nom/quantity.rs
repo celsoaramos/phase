@@ -47,10 +47,10 @@ use crate::types::ability::{
     CastManaObjectScope, CastManaSpentMetric, ColorTallyUnit, CombatRelation,
     CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
     DamageGroupKey, DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet,
-    ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate,
-    PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
-    ThisWayCause, TrackedAnaphorSource, TurnJournalKind, TurnStartValue, TypeFilter, TypedFilter,
-    ZoneRef,
+    NotedSelection, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope,
+    PropertyAggregate, PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality,
+    SubtypeExclusion, TargetFilter, ThisWayCause, TrackedAnaphorSource, TurnJournalKind,
+    TurnStartValue, TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
@@ -1340,10 +1340,37 @@ fn parse_noted_number_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     value(QuantityRef::NotedNumber, tag("the noted number")).parse(input)
 }
 
-/// CR 607.2e: "the greatest number noted for it this turn" (Bell Borca,
-/// Spectral Sergeant) — the numbers the source's linked noting ability noted
-/// for it this turn, reduced by the superlative.
+/// CR 607.2e: a number the source's linked noting ability noted for it —
+/// "the greatest number noted for it this turn" (Bell Borca, Spectral
+/// Sergeant: this turn's notes, reduced by the superlative) or "the last noted
+/// life total for ~" (Sigarda's Splendor: the most recent note).
 fn parse_noted_for_source_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    alt((
+        parse_noted_for_source_this_turn,
+        parse_last_noted_for_source,
+    ))
+    .parse(input)
+}
+
+/// CR 607.2e: "the last noted <number noun> for ~" — the most recent number
+/// the source's linked noting ability noted for it, whenever it was noted.
+fn parse_last_noted_for_source(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = (
+        tag("the last noted "),
+        alt((tag("life total"), tag("number"))),
+        tag(" for "),
+        alt((tag("it"), tag("~"))),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        QuantityRef::NotedForSource {
+            selection: NotedSelection::Latest,
+        },
+    ))
+}
+
+fn parse_noted_for_source_this_turn(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = tag("the ").parse(input)?;
     let (rest, function) = alt((
         value(
@@ -1362,7 +1389,12 @@ fn parse_noted_for_source_ref(input: &str) -> OracleResult<'_, QuantityRef> {
         tag(" this turn"),
     )
         .parse(rest)?;
-    Ok((rest, QuantityRef::NotedForSourceThisTurn { function }))
+    Ok((
+        rest,
+        QuantityRef::NotedForSource {
+            selection: NotedSelection::ThisTurn { function },
+        },
+    ))
 }
 
 /// CR 608.2c: The amount of energy paid in the immediately preceding

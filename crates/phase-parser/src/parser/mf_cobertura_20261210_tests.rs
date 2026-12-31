@@ -6642,8 +6642,10 @@ fn bell_borca_notes_exiled_mana_values_and_reads_the_greatest() {
     assert!(
         reads_notes.contains(&format!(
             "{:?}",
-            QuantityRef::NotedForSourceThisTurn {
-                function: AggregateFunction::Max,
+            QuantityRef::NotedForSource {
+                selection: crate::types::ability::NotedSelection::ThisTurn {
+                    function: AggregateFunction::Max,
+                },
             }
         )),
         "{reads_notes}"

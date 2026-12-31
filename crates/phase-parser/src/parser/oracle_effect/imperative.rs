@@ -24874,7 +24874,10 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         ImperativeFamilyAst::Investigate => Effect::Investigate,
         ImperativeFamilyAst::Learn => Effect::Learn,
         ImperativeFamilyAst::NoteManaSpent => Effect::NoteManaSpent,
-        ImperativeFamilyAst::NoteNumber { value } => Effect::NoteNumber { value },
+        ImperativeFamilyAst::NoteNumber { value } => Effect::NoteNumber {
+            value,
+            holder: crate::types::ability::NoteHolder::ResolvingPlayer,
+        },
         // CR 701.40a: Default subject is the controller ("you manifest..."). Subject
         // lowering for "its controller manifests..." routes through the dedicated
         // subject-predicate arm in `lower_subject_predicate_ast` below, which
