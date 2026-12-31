@@ -32,8 +32,8 @@ use crate::parser::oracle_nom::primitives::parse_number;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, AggregateFunction, CardSelectionMode, ControllerRef, Effect,
-    EffectScope, LibraryPosition, PileLayout, PilePick, PileSource, PlayerScope, QuantityExpr, SubAbilityLink,
-    TargetFilter, TypeFilter, TypedFilter, VoterScope, ZoneChoiceCandidateSource,
+    EffectScope, LibraryPosition, PileLayout, PilePick, PileSource, PlayerScope, QuantityExpr,
+    SubAbilityLink, TargetFilter, TypeFilter, TypedFilter, VoterScope, ZoneChoiceCandidateSource,
     ZoneChoiceChooser, ZoneOwner,
 };
 use crate::types::zones::{EtbTapState, Zone};
@@ -169,6 +169,7 @@ fn try_parse_target_player_separate(text: &str, kind: AbilityKind) -> Option<Eff
             chosen_pile_effect: Box::new(chosen_pile_effect),
             pile_source: PileSource::Battlefield,
             unchosen_pile_effect: None,
+            layout: PileLayout::default(),
         });
     }
     // "That player <verb> all <noun> in the pile of their choice." — the verb
