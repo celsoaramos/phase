@@ -26173,6 +26173,10 @@ pub enum RememberRetention {
     /// affected, so each record joins the earlier ones ("the Borg assimilated
     /// with this Saga" after a copied chapter I — The Best of Both Worlds).
     Accumulate,
+    /// CR 608.2c: records nothing (`target` is unread); drops every accumulated
+    /// record but the latest, so what follows reads "the last chosen card" of a
+    /// repeated process that remembered each one (Forgotten Lore).
+    KeepLatest,
 }
 
 impl RememberRetention {
@@ -36202,7 +36206,8 @@ pub enum PileSource {
     LookedAtLibraryTop { count: u32 },
     /// CR 700.3 + CR 406.3: earlier instructions of the same resolution exiled
     /// two piles the same way, one after the other (Hostile Negotiations), so
-    /// there is no partition step: pile A is the first `first_pile` cards exiled
+    /// there is no partition step. The controller looks at both before the pile
+    /// choice. Pile A is the first `first_pile` cards exiled
     /// this way and pile B the rest. The order they were exiled in is all that
     /// tells the piles apart.
     ExiledThisWayInOrder { first_pile: u32 },

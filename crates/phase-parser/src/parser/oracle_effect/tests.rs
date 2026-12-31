@@ -67595,18 +67595,44 @@ fn search_for_survivors_opponent_chooses_at_random_in_your_graveyard() {
     );
 }
 
-/// Forgotten Lore / Shrouded Lore — "Target opponent chooses a card in your
-/// graveyard." `parse_target` lowers "target opponent" to the same bare
-/// opponent filter as "an opponent", but the subject carries a target slot:
-/// the chooser is a chosen TARGET, not "an opponent of the controller's
-/// choice", and `Chooser::Opponent` cannot represent that binding. The
-/// chooser rebind is therefore gated on `subject.target.is_none()`, and the
-/// targeted form must keep its honest `Unimplemented` fall-through rather
-/// than silently collapsing the target identity.
+/// CR 601.2c + CR 608.2d: "Target opponent chooses a card in your graveyard."
+/// (Forgotten Lore, Shrouded Lore) announces the opponent as the target, and that
+/// opponent chooses from the controller's graveyard as the spell resolves.
 #[test]
-fn target_opponent_chooses_in_your_graveyard_keeps_honest_fall_through() {
+fn target_opponent_chooses_in_your_graveyard_announces_the_chooser() {
     let def = parse_effect_chain(
         "target opponent chooses a card in your graveyard.",
+        AbilityKind::Spell,
+    );
+    let Effect::TargetOnly { target } = &*def.effect else {
+        panic!("the opponent is the announced target, got {:?}", def.effect);
+    };
+    assert!(target.denotes_player_target(), "{target:?}");
+    let choice = def.sub_ability.as_deref().expect("the nested choice");
+    assert!(
+        matches!(
+            &*choice.effect,
+            Effect::ChooseFromZone {
+                count: 1,
+                zone: Zone::Graveyard,
+                zone_owner: crate::types::ability::ZoneOwner::Controller,
+                chooser: ZoneChoiceChooser::Opponent,
+                candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+                ..
+            }
+        ),
+        "{:?}",
+        choice.effect
+    );
+}
+
+/// "Target PLAYER chooses …" may name the controller, which
+/// `ZoneChoiceChooser::Opponent` cannot represent, so it keeps its honest
+/// `Unimplemented` fall-through.
+#[test]
+fn target_player_chooses_in_your_graveyard_keeps_honest_fall_through() {
+    let def = parse_effect_chain(
+        "target player chooses a card in your graveyard.",
         AbilityKind::Spell,
     );
     // Multi-authority: `"choose"` here is a CATEGORY key minted by this honesty gate,
@@ -67615,7 +67641,7 @@ fn target_opponent_chooses_in_your_graveyard_keeps_honest_fall_through() {
     // decode it — otherwise a later consumer would read the gate's key as a verdict.
     assert!(
         matches!(*def.effect, Effect::Unimplemented { ref name, .. } if name == "choose"),
-        "the targeted chooser form must stay on the honesty gate, got {:?}",
+        "got {:?}",
         def.effect
     );
     assert_eq!(

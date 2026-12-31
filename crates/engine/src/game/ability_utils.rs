@@ -2565,7 +2565,7 @@ pub(crate) fn add_announcement_requirements(
     let requirements: Vec<Vec<ObjectId>> =
         super::functioning_abilities::battlefield_active_statics(state)
             .filter_map(|(source, def)| match &def.mode {
-                StaticMode::TargetsMustInclude { filter }
+                crate::types::statics::StaticMode::TargetsMustInclude { filter }
                     if super::players::is_opponent(state, source.controller, player) =>
                 {
                     let ctx = super::filter::FilterContext::from_source(state, source.id);

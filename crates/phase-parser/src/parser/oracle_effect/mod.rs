@@ -69376,26 +69376,28 @@ fn faced_pile_choice_clauses(
     Some(Box::new(FacedPileChoice { choice, look }))
 }
 
-/// The reveal, the separation, the choice and the disposition.
-const CONTROLLER_SEPARATES_REVEALED_CHUNKS: usize = 4;
+/// The reveal, the separation, the choice and the disposition; "Look at … and separate
+/// them" (Riddles in the Dark) stays one chunk.
+const CONTROLLER_SEPARATES_REVEALED_CHUNKS: [usize; 2] = [4, 3];
 
 /// CR 700.3 + CR 608.2d: the whole "reveal … and separate them into two piles … Put that pile
-/// into …" block starting at this chunk. Kept out of `parse_effect_chain_ir_body`'s frame.
+/// into …" block starting at this chunk, with the number of chunks it spans. Kept out of `parse_effect_chain_ir_body`'s frame.
 #[inline(never)]
 fn controller_separates_revealed_clauses(
     chunks: &[ClauseChunk],
     chunk_idx: usize,
     normalized_text: &str,
     kind: AbilityKind,
-) -> Option<Box<Effect>> {
-    let joined = join_pile_chunks(
-        chunks,
-        chunk_idx,
-        normalized_text,
-        CONTROLLER_SEPARATES_REVEALED_CHUNKS,
-    )?;
-    crate::parser::oracle_separate_piles::try_parse_controller_separates_revealed(&joined, kind)
-        .map(Box::new)
+) -> Option<(Box<Effect>, usize)> {
+    CONTROLLER_SEPARATES_REVEALED_CHUNKS
+        .into_iter()
+        .find_map(|count| {
+            let joined = join_pile_chunks(chunks, chunk_idx, normalized_text, count)?;
+            crate::parser::oracle_separate_piles::try_parse_controller_separates_revealed(
+                &joined, kind,
+            )
+            .map(|effect| (Box::new(effect), count))
+        })
 }
 
 /// The reveal, the separation, the choice, the pick and the rest.
@@ -69417,8 +69419,7 @@ fn pick_from_chosen_pile_clause(
         normalized_text,
         PICK_FROM_CHOSEN_PILE_CHUNKS,
     )?;
-    let def =
-        crate::parser::oracle_separate_piles::try_parse_pick_from_chosen_pile(&joined, kind)?;
+    let def = crate::parser::oracle_separate_piles::try_parse_pick_from_chosen_pile(&joined, kind)?;
     Some(Box::new(clause_from_pile_def(def)))
 }
 
@@ -69431,14 +69432,16 @@ fn turn_a_pile_face_up_clause(
     normalized_text: &str,
     kind: AbilityKind,
 ) -> Option<Box<ParsedEffectClause>> {
-    let mut piles = clauses.iter().filter_map(|clause| match &clause.parsed.effect {
-        Effect::ExileTop {
-            count: QuantityExpr::Fixed { value },
-            face_down: true,
-            ..
-        } => u32::try_from(*value).ok(),
-        _ => None,
-    });
+    let mut piles = clauses
+        .iter()
+        .filter_map(|clause| match &clause.parsed.effect {
+            Effect::ExileTop {
+                count: QuantityExpr::Fixed { value },
+                face_down: true,
+                ..
+            } => u32::try_from(*value).ok(),
+            _ => None,
+        });
     let (Some(first_pile), Some(_), None) = (piles.next(), piles.next(), piles.next()) else {
         return None;
     };
@@ -70440,10 +70443,10 @@ fn parse_effect_chain_ir_body(
         // CR 700.3 + CR 608.2d: "Reveal the top five cards of your library and separate them
         // into two piles. An opponent chooses one of those piles. Put that pile into …"
         // (Intrude on the Mind) is one instruction read across four chunks.
-        if let Some(effect) =
+        if let Some((effect, count)) =
             controller_separates_revealed_clauses(&chunks, chunk_idx, normalized_text, kind)
         {
-            let last = chunk_idx + CONTROLLER_SEPARATES_REVEALED_CHUNKS - 1;
+            let last = chunk_idx + count - 1;
             builder
                 .clause(
                     normalized_text,
@@ -71385,8 +71388,8 @@ fn parse_effect_chain_ir_body(
         // CR 608.2c: "… except that opponent can't choose a card already chosen for
         // ~" changes how the process's own choice is made on each later pass.
         let (directive_text, fresh_choice) = strip_already_chosen_exception(normalized_text);
-        if let Some(outcome) =
-            try_parse_repeat_process_directive(directive_text, ctx).filter(|outcome| {
+        if let Some(outcome) = try_parse_repeat_process_directive(directive_text, ctx)
+            .filter(|outcome| {
                 !matches!(
                     outcome,
                     RepeatProcessOutcome::Continuation(

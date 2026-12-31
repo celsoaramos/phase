@@ -775,7 +775,11 @@ pub(crate) fn try_parse_faced_piles_choice(
     // "Put that pile into your hand and the other into your graveyard." (Hostile
     // Negotiations) disposes of both piles.
     if let Some(mut def) = opponent_chooses_disposed_pile(
-        &format!("{}. {}", choice.trim().trim_end_matches('.'), disposition.trim()),
+        &format!(
+            "{}. {}",
+            choice.trim().trim_end_matches('.'),
+            disposition.trim()
+        ),
         kind,
     ) {
         if let Effect::SeparateIntoPiles { pile_source, .. } = &mut *def.effect {
@@ -922,7 +926,6 @@ pub(crate) fn try_parse_turn_a_pile_face_up(
     first_pile: u32,
     kind: AbilityKind,
 ) -> Option<AbilityDefinition> {
-    use crate::types::ability::CardDisclosure;
     let res: nom::IResult<&str, (), OracleError<'_>> = value(
         (),
         (
@@ -933,14 +936,7 @@ pub(crate) fn try_parse_turn_a_pile_face_up(
     )
     .parse(text.trim());
     res.ok()?;
-    let mut look = AbilityDefinition::new(
-        kind,
-        Effect::Reveal {
-            target: TargetFilter::ExiledBySource,
-            disclosure: CardDisclosure::Look,
-        },
-    );
-    let mut turn = AbilityDefinition::new(
+    Some(AbilityDefinition::new(
         kind,
         Effect::SeparateIntoPiles {
             partition_subject: VoterScope::Controller,
@@ -955,10 +951,7 @@ pub(crate) fn try_parse_turn_a_pile_face_up(
             pile_source: PileSource::ExiledThisWayInOrder { first_pile },
             unchosen_pile_effect: None,
         },
-    );
-    turn.sub_link = SubAbilityLink::SequentialSibling;
-    look.sub_ability = Some(Box::new(turn));
-    Some(look)
+    ))
 }
 
 /// CR 701.20e + CR 406.3 + CR 608.2c: "Look at the cards in the other pile."

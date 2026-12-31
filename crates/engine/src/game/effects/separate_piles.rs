@@ -96,15 +96,16 @@ pub fn resolve(
         }
         PileSource::ExiledThisWayByFacing | PileSource::ExiledThisWayInOrder { .. } => {
             resolve_piles_already_exiled(
-            state,
-            ability,
-            events,
-            *pile_source,
-            chooser_id,
-            chooser_rule,
-            chosen_pile_effect,
-            unchosen_pile_effect,
-        )}
+                state,
+                ability,
+                events,
+                *pile_source,
+                chooser_id,
+                chooser_rule,
+                chosen_pile_effect,
+                unchosen_pile_effect,
+            )
+        }
         PileSource::ExiledThisWay => resolve_exiled_this_way(
             state,
             ability,
@@ -594,6 +595,7 @@ fn resolve_piles_already_exiled(
     let (pile_a, pile_b): (crate::im::Vector<ObjectId>, crate::im::Vector<ObjectId>) =
         match pile_source {
             PileSource::ExiledThisWayInOrder { first_pile } => {
+                super::reveal::look_at(state, ability.controller, ability.source_id, &exiled);
                 let split = (first_pile as usize).min(exiled.len());
                 let (first, second) = exiled.split_at(split);
                 (

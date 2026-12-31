@@ -218,12 +218,7 @@ fn coalition_flag_makes_the_enchanted_creature_a_flagbearer() {
     {
         let state = runner.state_mut();
         state.objects.get_mut(&flag).unwrap().attached_to = Some(AttachTarget::Object(host));
-        state
-            .objects
-            .get_mut(&host)
-            .unwrap()
-            .attachments
-            .push(flag);
+        state.objects.get_mut(&host).unwrap().attachments.push(flag);
         state.layers_dirty.mark_full();
     }
     // Com um só alvo possível, ele é escolhido sozinho.
@@ -300,7 +295,8 @@ fn imperiosaur_is_paid_for_by_basic_lands_only() {
     ]));
     assert!(!cast_with(IMPERIOSAUR, |s| vec![
         s.add_basic_land(P0, ManaColor::Green),
-        s.add_land_from_oracle(P0, "Quiet Field", TAP_FOR_GREEN).id()
+        s.add_land_from_oracle(P0, "Quiet Field", TAP_FOR_GREEN)
+            .id()
     ]));
     assert!(!cast_with(IMPERIOSAUR, |s| vec![
         s.add_basic_land(P0, ManaColor::Green),
@@ -318,9 +314,18 @@ fn imperiosaur_is_paid_for_by_basic_lands_only() {
 const FORGOTTEN_LORE: &str = "Target opponent chooses a card in your graveyard. You may pay {G}. If you do, repeat this process except that opponent can't choose a card already chosen for Forgotten Lore. Then put the last chosen card into your hand.";
 
 /// Três cartas no seu cemitério e uma no do oponente; `payments` pagamentos aceitos com `mana`
-/// disponível. O terceiro jogador é o alvo e escolhe sempre a primeira carta oferecida.
+/// disponível. O terceiro jogador é o alvo e escolhe sempre a última carta oferecida.
 /// Devolve as ofertas de cada rodada e a zona final das suas três cartas.
 fn forgotten_lore(payments: usize) -> (Vec<Vec<ObjectId>>, Vec<ObjectId>, Vec<Zone>) {
+    lore("Forgotten Lore", FORGOTTEN_LORE, ManaType::Green, payments)
+}
+
+fn lore(
+    name: &str,
+    text: &str,
+    color: ManaType,
+    payments: usize,
+) -> (Vec<Vec<ObjectId>>, Vec<ObjectId>, Vec<Zone>) {
     let third = PlayerId(2);
     let mut scenario = GameScenario::new_n_player(3, 7);
     scenario.at_phase(Phase::PreCombatMain);
@@ -332,12 +337,12 @@ fn forgotten_lore(payments: usize) -> (Vec<Vec<ObjectId>>, Vec<ObjectId>, Vec<Zo
         .add_creature_to_graveyard(P1, "Their Bear", 2, 2)
         .id();
     let lore = scenario
-        .add_spell_to_hand_from_oracle(P0, "Forgotten Lore", false, FORGOTTEN_LORE)
+        .add_spell_to_hand_from_oracle(P0, name, false, text)
         .id();
     scenario.with_mana_pool(
         P0,
         (0..payments)
-            .map(|_| ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]))
+            .map(|_| ManaUnit::new(color, ObjectId(0), false, vec![]))
             .collect(),
     );
     let mut runner = scenario.build();
@@ -354,7 +359,7 @@ fn forgotten_lore(payments: usize) -> (Vec<Vec<ObjectId>>, Vec<ObjectId>, Vec<Zo
             assert_eq!(*player, third, "the targeted opponent chooses");
             offers.push(cards.clone());
             Some(GameAction::SelectCards {
-                cards: vec![cards[0]],
+                cards: vec![*cards.last().expect("a card to choose")],
             })
         }
         WaitingFor::OptionalEffectChoice { player, .. } => {
@@ -378,14 +383,14 @@ fn forgotten_lore(payments: usize) -> (Vec<Vec<ObjectId>>, Vec<ObjectId>, Vec<Zo
 fn forgotten_lore_returns_the_only_card_chosen() {
     let (offers, mine, zones) = forgotten_lore(0);
     assert_eq!(offers, [mine]);
-    assert_eq!(zones, [Zone::Hand, Zone::Graveyard, Zone::Graveyard]);
+    assert_eq!(zones, [Zone::Graveyard, Zone::Graveyard, Zone::Hand]);
 }
 
 /// Cada pagamento repete a escolha sem as cartas já escolhidas, e só a última vai para a mão.
 #[test]
 fn forgotten_lore_repeats_without_the_cards_already_chosen() {
     let (offers, mine, zones) = forgotten_lore(1);
-    assert_eq!(offers, [mine.clone(), mine[1..].to_vec()]);
+    assert_eq!(offers, [mine.clone(), mine[..2].to_vec()]);
     assert_eq!(zones, [Zone::Graveyard, Zone::Hand, Zone::Graveyard]);
 }
 
@@ -395,9 +400,20 @@ fn forgotten_lore_keeps_the_last_card_when_none_is_left_to_choose() {
     let (offers, mine, zones) = forgotten_lore(3);
     assert_eq!(
         offers,
-        [mine.clone(), mine[1..].to_vec(), mine[2..].to_vec()]
+        [mine.clone(), mine[..2].to_vec(), mine[..1].to_vec()]
     );
-    assert_eq!(zones, [Zone::Graveyard, Zone::Graveyard, Zone::Hand]);
+    assert_eq!(zones, [Zone::Hand, Zone::Graveyard, Zone::Graveyard]);
+}
+
+/// A mesma carta em preto: repete por {B}.
+#[test]
+fn shrouded_lore_repeats_for_black_mana() {
+    let text = FORGOTTEN_LORE
+        .replace("{G}", "{B}")
+        .replace("Forgotten Lore", "Shrouded Lore");
+    let (offers, mine, zones) = lore("Shrouded Lore", &text, ManaType::Black, 1);
+    assert_eq!(offers, [mine.clone(), mine[..2].to_vec()]);
+    assert_eq!(zones, [Zone::Graveyard, Zone::Hand, Zone::Graveyard]);
 }
 
 const TRUTH_OR_TALE: &str = "Reveal the top five cards of your library and separate them into two piles. An opponent chooses one of those piles. Put a card from the chosen pile into your hand, then put all other cards revealed this way on the bottom of your library in any order.";
@@ -499,9 +515,13 @@ fn truth_or_tale(chosen: PileSide) -> (GameRunner, Vec<ObjectId>, Vec<ObjectId>)
 /// A ordem das cartas que vão para o fundo.
 fn arrange(waiting: &WaitingFor) -> Option<GameAction> {
     match waiting {
-        WaitingFor::DigRestSplitChoice { cards, .. } => Some(GameAction::SelectCards {
-            cards: cards.clone(),
-        }),
+        WaitingFor::EffectZoneChoice { player, cards, .. } => {
+            assert_eq!(*player, P0, "you order the rest");
+            assert_eq!(cards.len(), 4);
+            Some(GameAction::SelectCards {
+                cards: cards.clone(),
+            })
+        }
         _ => None,
     }
 }
@@ -616,4 +636,42 @@ fn hostile_negotiations_turns_the_pile_you_choose_face_up() {
     assert_eq!(zones_of(&runner, &library[..3]), [Zone::Graveyard; 3]);
     assert_eq!(zones_of(&runner, &library[3..6]), [Zone::Hand; 3]);
     assert_eq!(runner.state().players[0].life, 17);
+}
+
+const CURATOR: &str = "Flying\nWhen this creature enters, look at the top five cards of your library and separate them into a face-down pile and a face-up pile. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard.";
+
+/// A mesma separação numa habilidade desencadeada.
+#[test]
+fn curator_of_destinies_separates_a_face_down_and_a_face_up_pile() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6"]);
+    let curator = scenario
+        .add_creature_to_hand_from_oracle(P0, "Curator of Destinies", 5, 5, CURATOR)
+        .id();
+    let mut runner = scenario.build();
+    let library: Vec<ObjectId> = runner.state().players[0].library.iter().copied().collect();
+    begin_cast(&mut runner, curator);
+    settle_with(&mut runner, |waiting| match waiting {
+        WaitingFor::SeparatePilesPartition {
+            player, eligible, ..
+        } => {
+            assert_eq!(*player, P0);
+            assert_eq!(eligible.len(), 5);
+            Some(GameAction::SubmitPilePartition {
+                pile_a: library[..2].to_vec(),
+            })
+        }
+        WaitingFor::SeparatePilesChooseOpponent { .. } => {
+            Some(GameAction::ChoosePileOpponent { opponent: P1 })
+        }
+        WaitingFor::SeparatePilesChoice { player, .. } => {
+            assert_eq!(*player, P1);
+            Some(GameAction::ChoosePile { pile: PileSide::B })
+        }
+        _ => None,
+    });
+    assert_eq!(zones_of(&runner, &library[..2]), [Zone::Graveyard; 2]);
+    assert_eq!(zones_of(&runner, &library[2..5]), [Zone::Hand; 3]);
+    assert_eq!(runner.state().objects[&library[5]].zone, Zone::Library);
 }
