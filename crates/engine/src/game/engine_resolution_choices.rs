@@ -8509,6 +8509,22 @@ pub(super) fn handle_resolution_choice(
             },
             GameAction::ChooseBranch { index },
         ) => {
+            // CR 101.4 + CR 608.2d: an option of an open obligation poll is
+            // recorded, not resolved; the poll delivers every seat's action
+            // together.
+            if effects::simultaneous_unless::binds(state, player, source_id) {
+                let branch = branches.get(index).ok_or_else(|| {
+                    EngineError::InvalidAction(format!(
+                        "branch index {index} is outside 0..{}",
+                        branches.len()
+                    ))
+                })?;
+                let waiting_for =
+                    super::engine_payment_choices::answer_simultaneous_obligation_branch(
+                        state, branch, events,
+                    )?;
+                return Ok(action_result_outcome(events, waiting_for));
+            }
             // CR 614.6 + CR 616.1: a branch answer to a parked token substitute
             // applies the substitute to its decider's part of the event; any
             // other branch choice resolves as before.

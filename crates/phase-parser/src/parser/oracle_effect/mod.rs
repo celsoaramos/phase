@@ -48396,9 +48396,47 @@ fn seat_order_is_unobservable(body: &AbilityDefinition) -> bool {
             // coordinator, which announces every seat's choice in APNAP order
             // before any permanent is sacrificed.
             Effect::Sacrifice { .. } => lone_link,
+            // CR 101.4 + CR 608.2d: a lone choice among a chosen discard and a
+            // sacrifice ("discard a card or sacrifice a permanent") takes the
+            // obligation coordinator, which takes every seat's option and
+            // object in APNAP order before any of them happens.
+            Effect::ChooseOneOf {
+                chooser: PlayerFilter::Controller,
+                branches,
+                kind: ChooseOneOfKind::Ordinary,
+            } => {
+                lone_link
+                    && branches.len() >= 2
+                    && branches.iter().all(is_coordinated_obligation_option)
+            }
             _ => false,
         }
     })
+}
+
+/// CR 701.9a + CR 701.21a: an option the obligation coordinator collects — one
+/// chosen card discarded from hand, or one permanent sacrificed — with no rider
+/// of its own.
+fn is_coordinated_obligation_option(option: &AbilityDefinition) -> bool {
+    let mut bare = AbilityDefinition::new(option.kind, (*option.effect).clone());
+    bare.description = option.description.clone();
+    bare == *option
+        && match &*option.effect {
+            Effect::Discard {
+                count: QuantityExpr::Fixed { value: 1 },
+                target: TargetFilter::Controller | TargetFilter::ScopedPlayer,
+                selection: crate::types::ability::CardSelectionMode::Chosen,
+                unless_filter: None,
+                filter: None,
+            } => true,
+            Effect::Sacrifice {
+                count:
+                    crate::types::ability::SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
+                min_count: 0,
+                ..
+            } => true,
+            _ => false,
+        }
 }
 
 /// CR 608.2c: the instructions "target opponent does the same" repeats — every

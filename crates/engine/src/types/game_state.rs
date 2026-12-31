@@ -7806,6 +7806,12 @@ pub struct PendingSimultaneousUnless {
     /// The instruction's unless modifier, kept apart from the template; read
     /// only to build a seat's prompt cost.
     pub unless_pay: crate::types::ability::UnlessPayModifier,
+    /// CR 101.4: whether a seat may decline (an unless poll) or must take one of
+    /// the branches it can take (an obligation). An obligation's branches are
+    /// still read from `unless_pay.cost`, the one authority for each branch's
+    /// pool.
+    #[serde(default, skip_serializing_if = "SimultaneousChoiceTerms::is_unless")]
+    pub terms: SimultaneousChoiceTerms,
     /// CR 608.2h: the number of instances, fixed once when the poll began.
     pub instances: u32,
     /// Whether the poll is still collecting answers or is performing them.
@@ -7817,6 +7823,31 @@ pub struct PendingSimultaneousUnless {
     /// CR 608.2c: binds the carrier to the resolution that wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolving_entry: Option<ObjectId>,
+}
+
+/// CR 101.4: how a seat of a [`PendingSimultaneousUnless`] answers its instance.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum SimultaneousChoiceTerms {
+    /// CR 118.12a: the seat may pay one of the branches or decline; a decline
+    /// makes the instance's effect happen.
+    #[default]
+    Unless,
+    /// CR 101.4 + CR 608.2d: the seat must take one of the branches it can take
+    /// ("you and defending player each discard a card or sacrifice a
+    /// permanent"). `branches` are the printed options, in printed order, each
+    /// paired by index with the same branch of the carrier's `unless_pay.cost`;
+    /// they label the seat's branch choice. A seat that can take none takes no
+    /// action (CR 101.3), and every action is the effect's own (CR 701.9a).
+    Obligation {
+        branches: Vec<crate::types::ability::AbilityDefinition>,
+    },
+}
+
+impl SimultaneousChoiceTerms {
+    pub fn is_unless(&self) -> bool {
+        matches!(self, Self::Unless)
+    }
 }
 
 /// Where a choose-all-then-act unless poll is: the single authority for the
@@ -7870,6 +7901,8 @@ pub struct SimultaneousUnlessDelivery {
 struct PendingSimultaneousUnlessWire {
     ability: Box<ResolvedAbility>,
     unless_pay: crate::types::ability::UnlessPayModifier,
+    #[serde(default)]
+    terms: SimultaneousChoiceTerms,
     instances: u32,
     phase: SimultaneousUnlessPhase,
     #[serde(default)]
@@ -7937,6 +7970,7 @@ impl<'de> serde::Deserialize<'de> for PendingSimultaneousUnless {
         Ok(Self {
             ability: wire.ability,
             unless_pay: wire.unless_pay,
+            terms: wire.terms,
             instances: wire.instances,
             phase: wire.phase,
             trigger_event: wire.trigger_event,
@@ -83491,6 +83525,7 @@ mod restored_exact_attack_authority_tests {
                             cost: AbilityCost::Tap,
                             payer: crate::types::ability::TargetFilter::ScopedPlayer,
                         },
+                        terms: Default::default(),
                         instances: 1,
                         phase: SimultaneousUnlessPhase::Collecting(SimultaneousUnlessCollection {
                             current_player: P0,

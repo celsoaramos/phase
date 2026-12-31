@@ -57576,6 +57576,7 @@ pub mod tests {
         crate::types::game_state::PendingSimultaneousUnless {
             ability: template,
             unless_pay,
+            terms: Default::default(),
             instances: 2,
             phase: crate::types::game_state::SimultaneousUnlessPhase::Collecting(
                 crate::types::game_state::SimultaneousUnlessCollection {

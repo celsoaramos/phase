@@ -478,7 +478,7 @@ fn expand_extra_villainous_instances(state: &GameState, players: Vec<PlayerId>) 
     expanded
 }
 
-fn branch_descriptions(branches: &[AbilityDefinition]) -> Vec<String> {
+pub(crate) fn branch_descriptions(branches: &[AbilityDefinition]) -> Vec<String> {
     branches
         .iter()
         .enumerate()

@@ -33376,6 +33376,27 @@ fn resolve_chain_body(
             return Ok(progress);
         }
 
+        // CR 101.4 + CR 608.2d: an obligation among chosen discards and
+        // sacrifices ("you and defending player each discard a card or
+        // sacrifice a permanent") collects every seat's option and object in
+        // APNAP order before any of them happens; the instructions printed
+        // after it run once the actions have (CR 608.2c).
+        if simultaneous_unless::obligation_terms(&scoped_template).is_some() {
+            progress = simultaneous_unless::start_obligation(
+                state,
+                &scoped_template,
+                &matching_players,
+                events,
+                depth,
+            )?;
+            if progress.is_pending() {
+                append_to_pending_continuation(state, after_scope);
+            } else if let Some(tail) = after_scope {
+                return resolve_ability_chain_step(state, &tail, events, depth + 1);
+            }
+            return Ok(progress);
+        }
+
         // CR 101.4 + CR 608.2f: collect every choice before delivering any
         // discard. An optional discard's detached tail reads the settled batch;
         // a mandatory one's reads the delivered batch when it is one

@@ -13796,12 +13796,15 @@ fn effect_token_for_each_this_way_produces_graveyard_destination_card_count() {
                 count,
                 QuantityExpr::Ref {
                     qty: QuantityRef::FilteredTrackedSetSize {
-                        filter: Box::new(TargetFilter::Typed(TypedFilter::new(TypeFilter::Card))),
+                        filter: Box::new(TargetFilter::Typed(
+                            TypedFilter::new(TypeFilter::Card)
+                                .properties(vec![FilterProp::NonToken])
+                        )),
                         caused_by: None,
                         destination: Some(Zone::Graveyard),
                     }
                 },
-                "CR 614.6: counts the cards that actually reached a graveyard"
+                "CR 614.6 + CR 108.2b: counts the cards that actually reached a graveyard"
             );
         }
         other => panic!("expected Token, got {other:?}"),
@@ -107080,14 +107083,12 @@ fn coordinated_body_with_an_observable_seat_order_fails_closed() {
         };
         parse_effect_chain_with_context(text, AbilityKind::Spell, &mut ctx)
     };
-    for text in [
-        "you and defending player each discard a card or sacrifice a permanent",
-        // A chosen discard with a link after it: that link would run for one
-        // seat between the seats' choices.
-        "you and defending player each discard a card, then draw a card",
-    ] {
-        assert_coordinated_decline(&parse_effect_chain(text, AbilityKind::Spell), text);
-    }
+    // A chosen discard with a link after it: that link would run for one
+    // seat between the seats' choices. (A lone "discard a card or sacrifice a
+    // permanent" binds: the obligation coordinator collects it, see
+    // `compound_subject_each_over_a_disjunction_binds_the_obligation`.)
+    let text = "you and defending player each discard a card, then draw a card";
+    assert_coordinated_decline(&parse_effect_chain(text, AbilityKind::Spell), text);
     let text = "you and that player each sacrifice a creature, then draw a card";
     assert_coordinated_decline(&chosen(text), text);
 
@@ -107426,12 +107427,12 @@ fn coordinated_body_gap_surfaces_the_body_gap_name() {
     );
 }
 
-/// Row 9 (card level): Eumidian Wastewaker's coordinated `ChooseOneOf` body stays
-/// an honest gap — the fan-out would process the controller's chosen branch
-/// before the defending player chooses (CR 101.4 + CR 101.4a + CR 608.2e) — and
-/// its "this way" tail is unchanged.
+/// Row 9 (card level): Eumidian Wastewaker's coordinated `ChooseOneOf` body binds
+/// to "you and defending player" — the obligation coordinator collects both
+/// seats' options before either acts (CR 101.4 + CR 608.2d) — and its "this
+/// way" tail stays one unscoped draw.
 #[test]
-fn eumidian_wastewaker_coordinated_choice_stays_unbound() {
+fn eumidian_wastewaker_coordinated_choice_binds_both_seats() {
     let parsed = parse_oracle_text(
         "Whenever this creature attacks, you and defending player each discard a card or sacrifice a permanent. You draw a card for each land card put into a graveyard this way.\nEncore {6}{B}{B} ({6}{B}{B}, Exile this card from your graveyard: For each opponent, create a token copy that attacks that opponent this turn if able. They gain haste. Sacrifice them at the beginning of the next end step. Activate only as a sorcery.)",
         "Eumidian Wastewaker",
@@ -107445,11 +107446,19 @@ fn eumidian_wastewaker_coordinated_choice_stays_unbound() {
         .find(|trigger| trigger.mode == TriggerMode::Attacks)
         .and_then(|trigger| trigger.execute.as_deref())
         .expect("the attack trigger's execute");
-    assert_coordinated_decline_text(
-        execute,
-        "you and defending player each discard a card or sacrifice a permanent",
+    assert!(
+        matches!(&*execute.effect, Effect::ChooseOneOf { branches, .. } if branches.len() == 2),
+        "{execute:#?}"
+    );
+    assert_eq!(
+        execute.player_scope,
+        coordinated_set(PlayerFilter::DefendingPlayer)
     );
     let tail = execute.sub_ability.as_deref().expect("the draw tail");
+    assert_eq!(
+        tail.player_scope, None,
+        "the draw is the controller's alone"
+    );
     assert!(
         matches!(
             &*tail.effect,
@@ -107496,21 +107505,27 @@ fn compound_subject_each_defending_player_is_one_chunk() {
     assert_eq!(chunks.len(), 1, "{chunks:?}");
 }
 
-/// Paired negative reach guard: a distributive subject scoping over a two-way
-/// disjunction ("each discard a card or sacrifice a permanent") cannot be expressed
-/// by the two-branch splitter, so it stays an honest gap rather than giving only the
-/// first alternative the shared subject. A ", then" after a plain (non-compound)
-/// subject still splits as before.
+/// CR 101.4 + CR 608.2d: a distributive subject scoping over a choice between a
+/// chosen discard and a sacrifice ("each discard a card or sacrifice a
+/// permanent") binds the whole choice to every seat of the set; the obligation
+/// coordinator takes each seat's option and object in APNAP order before any
+/// happens. A ", then" after a plain (non-compound) subject still splits as
+/// before.
 #[test]
-fn compound_subject_each_over_a_disjunction_fails_closed() {
+fn compound_subject_each_over_a_disjunction_binds_the_obligation() {
     let def = parse_effect_chain(
         "you and defending player each discard a card or sacrifice a permanent",
         AbilityKind::Spell,
     );
-    assert!(
-        matches!(*def.effect, Effect::Unimplemented { .. }),
-        "{def:?}"
+    let Effect::ChooseOneOf { branches, .. } = &*def.effect else {
+        panic!("expected the scoped choice, got {def:#?}");
+    };
+    assert_eq!(
+        def.player_scope,
+        coordinated_set(PlayerFilter::DefendingPlayer)
     );
+    assert!(matches!(&*branches[0].effect, Effect::Discard { .. }));
+    assert!(matches!(&*branches[1].effect, Effect::Sacrifice { .. }));
     let chunks = super::sequence::split_clause_sequence("draw a card, then discard a card");
     assert_eq!(chunks.len(), 2, "{chunks:?}");
 }

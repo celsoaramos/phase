@@ -3358,25 +3358,48 @@ fn parse_destroyed_or_sacrificed_this_way_filter(
 /// - a controller-bearing prefix ("artifacts they controlled") expresses a
 ///   per-recipient scope that a fixed tracked-set filter cannot represent, so it
 ///   is rejected — Builder's Bane stays `Unimplemented` rather than mis-resolving.
+/// CR 108.2b: a "this way" count whose noun phrase (`lower` up to `remainder`)
+/// names cards ("land card put into a graveyard this way") counts only cards: a
+/// token that went there is not one (Eumidian Wastewaker's ruling: "If a player
+/// sacrifices a land token, you won't draw a card for it"). The folding type
+/// reader drops the noun, so it is restored here as `NonToken`.
+fn count_cards_only(lower: &str, remainder: &str, typed: &mut TypedFilter) {
+    let noun_phrase = &lower[..lower.len() - remainder.len()];
+    let names_card = nom_primitives::scan_at_word_boundaries(noun_phrase, |i| {
+        terminated(
+            alt((tag::<_, _, OracleError<'_>>("cards"), tag("card"))),
+            peek(alt((eof, tag(" ")))),
+        )
+        .parse(i)
+    })
+    .is_some();
+    if names_card && !typed.properties.contains(&FilterProp::NonToken) {
+        typed.properties.push(FilterProp::NonToken);
+    }
+}
+
 fn parse_filtered_landing_zone_this_way(lower: &str) -> Option<QuantityRef> {
     // Composed landing-zone tail grammar (one nom production, not a string-table
     // loop): `<type phrase> [that was|that were]? (returned | put into a
     // graveyard) this way`. `parse_type_phrase_folding` consumes the noun phrase; the
     // tail is a shared optional relative clause (`opt(alt(..))`) plus an `alt()`
     // over the landing-zone verb phrases, terminated by "this way".
-    let (filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(lower);
+    let (mut filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(lower);
 
     // Require a specific, controller-agnostic type filter. A typeless or generic
     // "card" filter is the unfiltered count; a controller-bearing filter is
     // per-recipient (Builder's Bane) — both stay unsupported.
-    match &filter {
+    match &mut filter {
         TargetFilter::Typed(typed)
             if typed.controller.is_none()
                 && !typed.type_filters.is_empty()
                 && !typed
                     .type_filters
                     .iter()
-                    .all(|t| matches!(t, TypeFilter::Card)) => {}
+                    .all(|t| matches!(t, TypeFilter::Card)) =>
+        {
+            count_cards_only(lower, remainder, typed);
+        }
         _ => return None,
     }
 
@@ -4683,7 +4706,7 @@ fn parse_this_way_destination_tail(input: &str) -> Option<Option<Zone>> {
 /// into a graveyard). `caused_by: None` counts every filtered member of the most
 /// recent tracked set (the cards moved "this way").
 fn parse_filtered_tracked_set_this_way(clause: &str) -> Option<QuantityRef> {
-    let (filter, rest) = parse_type_phrase_folding(clause);
+    let (mut filter, rest) = parse_type_phrase_folding(clause);
     // CR 120.1 + CR 608.2c: "<type> dealt damage this way" — the type phrase
     // itself already bound the published set; count its members of that type.
     if let TargetFilter::TrackedSetFiltered {
@@ -4716,6 +4739,9 @@ fn parse_filtered_tracked_set_this_way(clause: &str) -> Option<QuantityRef> {
     let names_cards = !typed.type_filters.is_empty();
     if !(names_specific_type || (names_cards && destination.is_some())) {
         return None;
+    }
+    if let TargetFilter::Typed(typed) = &mut filter {
+        count_cards_only(clause, rest, typed);
     }
     Some(QuantityRef::FilteredTrackedSetSize {
         filter: Box::new(filter),
@@ -11790,8 +11816,10 @@ mod tests {
             assert_eq!(destination, Some(Zone::Graveyard), "{clause:?}");
             assert_eq!(
                 *filter,
-                TargetFilter::Typed(TypedFilter::new(TypeFilter::Card)),
-                "{clause:?}: counts cards"
+                TargetFilter::Typed(
+                    TypedFilter::new(TypeFilter::Card).properties(vec![FilterProp::NonToken])
+                ),
+                "{clause:?}: counts cards, never tokens (CR 108.2b)"
             );
         }
     }
@@ -11820,8 +11848,8 @@ mod tests {
             assert_eq!(destination, Some(Zone::Graveyard), "{clause:?}");
             assert_eq!(
                 *filter,
-                TargetFilter::Typed(TypedFilter::creature()),
-                "{clause:?}"
+                TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::NonToken])),
+                "{clause:?}: a creature card, never a token (CR 108.2b)"
             );
         }
     }

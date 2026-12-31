@@ -1197,3 +1197,279 @@ fn clarion_ultimatum_declined_searches_fetch_nothing() {
     assert_eq!(p0_battlefield_named(runner, "Grizzly Bears").len(), 1);
     assert_eq!(runner.state().players[0].library.len(), 6);
 }
+
+// ---------------------------------------------------------------------------
+// Eumidian Wastewaker: every seat chooses discard or sacrifice, then all act
+// (CR 101.4, CR 608.2d)
+// ---------------------------------------------------------------------------
+
+const WASTEWAKER: &str = "Whenever this creature attacks, you and defending player each discard a card or sacrifice a permanent. You draw a card for each land card put into a graveyard this way.\nEncore {6}{B}{B} ({6}{B}{B}, Exile this card from your graveyard: For each opponent, create a token copy that attacks that opponent this turn if able. They gain haste. Sacrifice them at the beginning of the next end step. Activate only as a sorcery.)";
+
+struct WastewakerTable {
+    runner: GameRunner,
+    wastewaker: ObjectId,
+    p0_land_card: ObjectId,
+    p0_spell_card: ObjectId,
+    p1_land_card: Option<ObjectId>,
+    p1_bears: ObjectId,
+    p1_plains: ObjectId,
+    p2_card: ObjectId,
+    p2_land: ObjectId,
+}
+
+/// Three players. P0 attacks P1 with Eumidian Wastewaker. P0 holds a land card
+/// and a nonland card; P1 holds a land card (unless `p1_empty_hand`) and
+/// controls a creature and a land; P2 is not defending.
+fn wastewaker_table(p1_empty_hand: bool) -> WastewakerTable {
+    let mut sc = GameScenario::new_n_player(3, 38);
+    sc.at_phase(Phase::PreCombatMain);
+    let wastewaker = sc
+        .add_creature_from_oracle(P0, "Eumidian Wastewaker", 4, 4, WASTEWAKER)
+        .id();
+    sc.add_land(P0, "Swamp");
+    let p0_land_card = sc.add_land_to_hand(P0, "Mountain").id();
+    let p0_spell_card = sc.add_bolt_to_hand(P0);
+    let p1_land_card = (!p1_empty_hand).then(|| sc.add_land_to_hand(P1, "Island").id());
+    let p1_bears = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let p1_plains = sc.add_land(P1, "Plains").id();
+    let p2_card = sc.add_land_to_hand(P2, "Forest").id();
+    let p2_land = sc.add_land(P2, "Forest").id();
+    sc.with_library_top(P0, &["Swamp"; 10]);
+    sc.with_library_top(P1, &["Island"; 10]);
+    sc.with_library_top(P2, &["Forest"; 10]);
+    WastewakerTable {
+        runner: sc.build(),
+        wastewaker,
+        p0_land_card,
+        p0_spell_card,
+        p1_land_card,
+        p1_bears,
+        p1_plains,
+        p2_card,
+        p2_land,
+    }
+}
+
+/// What a seat does when its turn to answer comes.
+#[derive(Clone, Copy)]
+enum WasteAnswer {
+    Discard(ObjectId),
+    Sacrifice(ObjectId),
+}
+
+/// Attacks P1 with Wastewaker and answers each seat's prompts with `answers`
+/// (P0's, then P1's). `before_p1` runs when P1's first prompt appears. Returns
+/// how many option prompts each seat saw (P0, P1).
+fn attack_with_wastewaker(
+    table: &mut WastewakerTable,
+    answers: &[(engine::types::player::PlayerId, WasteAnswer)],
+    mut before_p1: impl FnMut(&GameRunner),
+) -> Vec<engine::types::player::PlayerId> {
+    use engine::game::combat::AttackTarget;
+    let runner = &mut table.runner;
+    let wastewaker = table.wastewaker;
+    let mut option_prompts = Vec::new();
+    let mut seen_p1 = false;
+    let answer_for = |player| {
+        answers
+            .iter()
+            .find(|(seat, _)| *seat == player)
+            .map(|(_, answer)| *answer)
+            .unwrap_or_else(|| panic!("no answer for {player:?}"))
+    };
+    for _ in 0..200 {
+        let state = runner.state();
+        if state.phase == Phase::CombatDamage || state.phase == Phase::EndCombat {
+            return option_prompts;
+        }
+        let waiting = state.waiting_for.clone();
+        let prompted = match &waiting {
+            WaitingFor::ChooseOneOfBranch { player, .. }
+            | WaitingFor::WardDiscardChoice { player, .. }
+            | WaitingFor::WardSacrificeChoice { player, .. } => Some(*player),
+            _ => None,
+        };
+        if prompted == Some(P1) && !seen_p1 {
+            seen_p1 = true;
+            before_p1(runner);
+        }
+        let action = match &waiting {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![(wastewaker, AttackTarget::Player(P1))],
+                bands: Vec::new(),
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: Vec::new(),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseOneOfBranch {
+                player,
+                branch_descriptions,
+                ..
+            } => {
+                option_prompts.push(*player);
+                let wanted = match answer_for(*player) {
+                    WasteAnswer::Discard(_) => "discard",
+                    WasteAnswer::Sacrifice(_) => "sacrifice",
+                };
+                let index = branch_descriptions
+                    .iter()
+                    .position(|label| label.to_lowercase().contains(wanted))
+                    .expect("both options are offered");
+                GameAction::ChooseBranch { index }
+            }
+            WaitingFor::WardDiscardChoice { player, cards, .. } => {
+                let WasteAnswer::Discard(card) = answer_for(*player) else {
+                    panic!("{player:?} was asked to discard");
+                };
+                assert!(cards.contains(&card));
+                GameAction::SelectCards { cards: vec![card] }
+            }
+            WaitingFor::WardSacrificeChoice {
+                player, permanents, ..
+            } => {
+                let WasteAnswer::Sacrifice(permanent) = answer_for(*player) else {
+                    panic!("{player:?} was asked to sacrifice");
+                };
+                assert!(permanents.contains(&permanent));
+                GameAction::SelectCards {
+                    cards: vec![permanent],
+                }
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(runner, action);
+    }
+    panic!("combat never reached damage");
+}
+
+fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+#[test]
+fn eumidian_wastewaker_both_choose_before_anything_happens_and_lands_draw() {
+    let mut table = wastewaker_table(false);
+    let p0_land = table.p0_land_card;
+    let p1_plains = table.p1_plains;
+    let hand_before = table.runner.state().players[0].hand.len();
+    let prompted = attack_with_wastewaker(
+        &mut table,
+        &[
+            (P0, WasteAnswer::Discard(p0_land)),
+            (P1, WasteAnswer::Sacrifice(p1_plains)),
+        ],
+        |runner| {
+            // CR 101.4: P0's choice is made but nothing has happened yet.
+            assert_eq!(runner.state().objects[&p0_land].zone, Zone::Hand);
+        },
+    );
+    let runner = &table.runner;
+    assert_eq!(
+        prompted,
+        vec![P0, P1],
+        "each seat chooses its own option, APNAP"
+    );
+    assert_eq!(zone_of(runner, p0_land), Zone::Graveyard);
+    assert_eq!(zone_of(runner, p1_plains), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.p1_bears), Zone::Battlefield);
+    assert_eq!(zone_of(runner, table.p0_spell_card), Zone::Hand);
+    // Two land cards went to graveyards: P0 drew two (and discarded one).
+    assert_eq!(runner.state().players[0].hand.len(), hand_before - 1 + 2);
+    // P2 is not defending and does nothing.
+    assert_eq!(zone_of(runner, table.p2_card), Zone::Hand);
+    assert_eq!(zone_of(runner, table.p2_land), Zone::Battlefield);
+    assert_eq!(
+        zone_of(runner, table.p1_land_card.expect("P1 holds a card")),
+        Zone::Hand
+    );
+}
+
+#[test]
+fn eumidian_wastewaker_draws_nothing_for_nonland_cards() {
+    // Control: a nonland discard and a creature sacrifice draw nothing.
+    let mut table = wastewaker_table(false);
+    let bolt = table.p0_spell_card;
+    let bears = table.p1_bears;
+    let hand_before = table.runner.state().players[0].hand.len();
+    attack_with_wastewaker(
+        &mut table,
+        &[
+            (P0, WasteAnswer::Discard(bolt)),
+            (P1, WasteAnswer::Sacrifice(bears)),
+        ],
+        |_| {},
+    );
+    let runner = &table.runner;
+    assert_eq!(zone_of(runner, bolt), Zone::Graveyard);
+    assert_eq!(zone_of(runner, bears), Zone::Graveyard);
+    assert_eq!(runner.state().players[0].hand.len(), hand_before - 1);
+}
+
+#[test]
+fn eumidian_wastewaker_defender_with_no_hand_must_sacrifice() {
+    let mut table = wastewaker_table(true);
+    let p0_land = table.p0_land_card;
+    let plains = table.p1_plains;
+    let hand_before = table.runner.state().players[0].hand.len();
+    let prompted = attack_with_wastewaker(
+        &mut table,
+        &[
+            (P0, WasteAnswer::Discard(p0_land)),
+            (P1, WasteAnswer::Sacrifice(plains)),
+        ],
+        |_| {},
+    );
+    let runner = &table.runner;
+    // P1 can't discard, so it is offered no option, only the sacrifice.
+    assert_eq!(prompted, vec![P0]);
+    assert_eq!(zone_of(runner, plains), Zone::Graveyard);
+    assert_eq!(runner.state().players[0].hand.len(), hand_before - 1 + 2);
+}
+
+#[test]
+fn eumidian_wastewaker_counts_both_discarded_land_cards() {
+    let mut table = wastewaker_table(false);
+    let p0_land = table.p0_land_card;
+    let p1_land = table.p1_land_card.expect("P1 holds a land card");
+    let hand_before = table.runner.state().players[0].hand.len();
+    attack_with_wastewaker(
+        &mut table,
+        &[
+            (P0, WasteAnswer::Discard(p0_land)),
+            (P1, WasteAnswer::Discard(p1_land)),
+        ],
+        |_| {},
+    );
+    let runner = &table.runner;
+    assert_eq!(zone_of(runner, p0_land), Zone::Graveyard);
+    assert_eq!(zone_of(runner, p1_land), Zone::Graveyard);
+    assert_eq!(runner.state().players[0].hand.len(), hand_before - 1 + 2);
+}
+
+#[test]
+fn eumidian_wastewaker_does_not_count_a_sacrificed_land_token() {
+    // Ruling: a sacrificed land token is not a land card in a graveyard.
+    let mut table = wastewaker_table(true);
+    let p0_spell = table.p0_spell_card;
+    let plains = table.p1_plains;
+    table
+        .runner
+        .state_mut()
+        .objects
+        .get_mut(&plains)
+        .unwrap()
+        .is_token = true;
+    let hand_before = table.runner.state().players[0].hand.len();
+    attack_with_wastewaker(
+        &mut table,
+        &[
+            (P0, WasteAnswer::Discard(p0_spell)),
+            (P1, WasteAnswer::Sacrifice(plains)),
+        ],
+        |_| {},
+    );
+    let runner = &table.runner;
+    assert!(!runner.state().battlefield.contains(&plains));
+    assert_eq!(runner.state().players[0].hand.len(), hand_before - 1);
+}
