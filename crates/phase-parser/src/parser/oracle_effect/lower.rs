@@ -3010,6 +3010,13 @@ pub(super) fn change_zone_target_choice_timing(
     let off_battlefield_origin = origin.is_some_and(|zone| zone != Zone::Battlefield)
         || (has_multi_target || target_zones.len() > 1)
             && target_zones.iter().any(|zone| *zone != Zone::Battlefield);
+    // CR 115.1 + CR 303.4f: in "return any number of Aura cards … to the
+    // battlefield attached to target creature" (Cass, Hand of Vengeance) the
+    // word "target" belongs to the host the Auras enter attached to, a target
+    // of its own, not to the cards that move. Only the moved-card phrase
+    // before the attached-host destination decides whether those cards are
+    // targets.
+    let fragment_lower = moved_object_phrase(fragment_lower);
     if off_battlefield_origin {
         // Off-BF non-"target " legs (Relic: "exiles a card from their graveyard")
         // are resolution picks; explicit "target cards …" (Memory's Journey) stay Stack.
@@ -3028,6 +3035,41 @@ pub(super) fn change_zone_target_choice_timing(
     } else {
         TargetChoiceTiming::Stack
     }
+}
+
+/// Splits a zone-change clause at an "… battlefield attached to <host>"
+/// destination: the moved-object phrase before it, and the host phrase after.
+fn split_attached_host_destination(fragment_lower: &str) -> Option<(&str, &str)> {
+    nom_primitives::scan_at_word_boundaries_with_offset(fragment_lower, |i| {
+        (
+            alt((tag("to the battlefield"), tag("onto the battlefield"))),
+            opt(preceded(
+                tag(" under "),
+                take_until::<_, _, OracleError<'_>>(" attached to "),
+            )),
+            tag(" attached to "),
+        )
+            .parse(i)
+    })
+    .map(|(offset, _, host)| (&fragment_lower[..offset], host))
+}
+
+/// The part of a zone-change clause that names the moved object: the text
+/// before an "… battlefield attached to <host>" destination, whose host is
+/// named (and may be targeted) apart from the object that moves.
+fn moved_object_phrase(fragment_lower: &str) -> &str {
+    split_attached_host_destination(fragment_lower).map_or(fragment_lower, |(moved, _)| moved)
+}
+
+/// The host phrase of an "… battlefield attached to <host>" destination, up to
+/// the end of its own instruction (", then …" begins the next one).
+fn attached_host_phrase(fragment_lower: &str) -> Option<&str> {
+    let (_, host) = split_attached_host_destination(fragment_lower)?;
+    Some(
+        alt((take_until::<_, _, OracleError<'_>>(","), take_until(".")))
+            .parse(host)
+            .map_or(host, |(_, phrase)| phrase),
+    )
 }
 
 #[cfg(test)]
@@ -3062,6 +3104,35 @@ mod r2_zone_union_timing_tests {
             ),
             TargetChoiceTiming::Stack
         );
+        // CR 115.1 + CR 303.4f: the host's "target" does not make the
+        // returned Auras targets; a "target" on the moved cards still does.
+        let auras = TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Subtype("Aura".into())],
+            controller: None,
+            properties: vec![FilterProp::InZone {
+                zone: Zone::Graveyard,
+            }],
+        });
+        for (fragment, timing) in [
+            (
+                "return any number of aura cards from your graveyard to the battlefield attached to target creature",
+                TargetChoiceTiming::Resolution,
+            ),
+            (
+                "put an aura card from your graveyard onto the battlefield under your control attached to target creature",
+                TargetChoiceTiming::Resolution,
+            ),
+            (
+                "return target aura card from your graveyard to the battlefield attached to target creature",
+                TargetChoiceTiming::Stack,
+            ),
+        ] {
+            assert_eq!(
+                change_zone_target_choice_timing(Some(Zone::Graveyard), &auras, true, fragment),
+                timing,
+                "{fragment}"
+            );
+        }
         for zone in [Zone::Hand, Zone::Library, Zone::Graveyard] {
             let scalar = TargetFilter::Typed(TypedFilter {
                 type_filters: vec![TypeFilter::Card],
@@ -3303,7 +3374,53 @@ pub(super) fn target_choice_timing_for_clause_sub(
     clause_ir: &ClauseIr,
     sub: &AbilityDefinition,
 ) -> TargetChoiceTiming {
-    accepting_player_object_timing(clause_ir, &sub.effect).unwrap_or(sub.target_choice_timing)
+    accepting_player_object_timing(clause_ir, &sub.effect)
+        .or_else(|| entry_attach_host_timing(clause_ir, sub))
+        .unwrap_or(sub.target_choice_timing)
+}
+
+/// CR 115.1 + CR 303.4f: the host a card enters "attached to" is a target only
+/// when its phrase says "target" ("… to the battlefield attached to target
+/// creature", Cass, Hand of Vengeance): it is then announced with the ability.
+/// A described host ("attached to creatures you control", Storm Herald) is no
+/// target; the Aura's controller chooses it as the Aura enters. Read for the
+/// cards chosen as the move resolves (the untargeted pick); a targeted move
+/// keeps its host's existing timing.
+fn entry_attach_host_timing(
+    clause_ir: &ClauseIr,
+    sub: &AbilityDefinition,
+) -> Option<TargetChoiceTiming> {
+    let Effect::Attach {
+        attachment: TargetFilter::SelfRef,
+        target,
+        ..
+    } = &*sub.effect
+    else {
+        return None;
+    };
+    if !crate::types::ability::attach_host_filter_needs_target_slot(target)
+        || !matches!(
+            clause_ir.parsed.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        )
+        || target_choice_timing_for_clause(clause_ir) != TargetChoiceTiming::Resolution
+    {
+        return None;
+    }
+    let fragment = clause_ir
+        .source
+        .fragment()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let host_phrase = attached_host_phrase(&fragment)?;
+    Some(if nom_primitives::scan_contains(host_phrase, "target ") {
+        TargetChoiceTiming::Stack
+    } else {
+        TargetChoiceTiming::Resolution
+    })
 }
 
 /// The clause's own sub chain with every node timed by
@@ -11855,6 +11972,26 @@ pub(super) fn next_main_phase_this_turn_condition() -> DelayedTriggerCondition {
     }
 }
 
+/// CR 505.1 + CR 603.7a + CR 603.7b: "at the beginning of your next main
+/// phase" fires ONCE, at whichever of the controller's two main phases begins
+/// first — the postcombat main phase of the current turn when the trigger is
+/// created during the controller's precombat main phase or combat (Mana
+/// Drain's ruling), otherwise the precombat main phase of their next turn. It
+/// has no stated duration, so it waits across turns until it fires. Each
+/// alternative is scoped to the controller's own turn.
+pub(super) fn your_next_main_phase_condition() -> DelayedTriggerCondition {
+    let main = |phase| {
+        crate::types::ability::TriggerDefinition::new(crate::types::triggers::TriggerMode::Phase)
+            .phase(phase)
+            .valid_target(TargetFilter::Controller)
+    };
+    DelayedTriggerCondition::WhenNextEvent {
+        trigger: Box::new(main(Phase::PostCombatMain)),
+        or_trigger: Some(Box::new(main(Phase::PreCombatMain))),
+        lifetime: crate::types::ability::DelayedTriggerLifetime::Persistent,
+    }
+}
+
 /// CR 608.2c: a "this way" gate that heads a coordinated instruction list ("If
 /// that player can't, they discard a card, they lose 2 life, …, then you
 /// sacrifice this enchantment" — Doom Foretold) is read once, about the
@@ -11976,16 +12113,11 @@ pub(super) fn strip_temporal_suffix(text: &str) -> (&str, Option<DelayedTriggerC
                 phase: Phase::EndCombat,
             },
         ),
-        // CR 505.1: Precombat main phase of the controller. "Your" binds
-        // `player` to the ability's controller; resolved at resolve time.
+        // CR 505.1: "your next main phase" is whichever of the controller's
+        // two main phases begins first (`your_next_main_phase_condition`).
         (
             " at the beginning of your next main phase",
-            DelayedTriggerCondition::AtNextPhaseForPlayer {
-                phase: Phase::PreCombatMain,
-                player: crate::types::player::PlayerId(0),
-                gate: crate::types::ability::TurnGate::None,
-                binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
-            },
+            your_next_main_phase_condition(),
         ),
         // CR 603.7a + CR 500.7: anaphoric "that turn's end step" — the extra
         // turn granted by an earlier clause of the chain. The parser leaves the
@@ -12073,10 +12205,11 @@ pub(super) fn strip_temporal_suffix(text: &str) -> (&str, Option<DelayedTriggerC
 /// keyed to the card, it would otherwise fire on a cast of that card by some
 /// other route this turn.
 ///
-/// Two prefixes, not three: `"if you cast it this way, "` has ZERO corpus
-/// members (26 cards print `"if you cast a spell this way, "`, 7 print
-/// `"when you cast that spell, "`), so it is not carried here on the strength of
-/// a sibling recognizer that happens to list it.
+/// Three prefixes: 26 cards print `"if you cast a spell this way, "`, 7 print
+/// `"when you cast that spell, "`, and The Ruinous Powers prints `"when you
+/// cast a spell this way, "` over an until-end-of-turn play permission.
+/// `"if you cast it this way, "` has ZERO corpus members, so it is not carried
+/// here on the strength of a sibling recognizer that happens to list it.
 ///
 /// EXCLUSION BY DELEGATION, not by a hand-typed list: the enters-with-counter
 /// rider peels the SAME prefix and is owned by
@@ -12093,6 +12226,9 @@ pub(crate) fn strip_cast_this_way_gate(text: &str) -> Option<(&str, DelayedTrigg
             (),
             alt((
                 tag::<_, _, OracleError<'_>>("if you cast a spell this way, "),
+                // CR 603.7: "when you cast a spell this way" (The Ruinous Powers)
+                // is the same back-reference to the chain's cast permission.
+                tag("when you cast a spell this way, "),
                 tag("when you cast that spell, "),
             )),
         )
@@ -12208,11 +12344,16 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
                 },
                 tag("at the beginning of that player's next end step, "),
             ),
-            // CR 505.1 + CR 603.7a: "your next main phase" → PreCombatMain.
-            // PlayerId(0) rewritten to ability.controller at resolve time
-            // in effects::delayed_trigger::resolve. Fork (MagicFinder) — CR
-            // 505.1: "first main phase" / "precombat main phase" name that same
-            // step explicitly (Plasm Capture: "your next first main phase").
+            // CR 505.1 + CR 603.7a: "your next main phase" is whichever of the
+            // controller's two main phases begins first.
+            value(
+                your_next_main_phase_condition(),
+                tag("at the beginning of your next main phase, "),
+            ),
+            // CR 505.1 + CR 603.7a: "first main phase" / "precombat main phase"
+            // name the precombat step explicitly (Plasm Capture: "your next
+            // first main phase"). PlayerId(0) rewritten to ability.controller
+            // at resolve time in effects::delayed_trigger::resolve.
             value(
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
@@ -12221,7 +12362,6 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
                 },
                 alt((
-                    tag("at the beginning of your next main phase, "),
                     tag("at the beginning of your next first main phase, "),
                     tag("at the beginning of your next precombat main phase, "),
                 )),
@@ -14498,7 +14638,14 @@ pub(super) fn try_parse_distribute_damage(
 
 /// CR 601.2d: Parse "distribute N [type] counters among [targets]"
 /// → Effect::PutCounter with distribute flag set.
-pub(super) fn try_parse_distribute_counters(lower: &str, text: &str) -> Option<ParsedEffectClause> {
+///
+/// "among it and any number of <permanents>" (Stumpsquall Hydra) names no target,
+/// so who receives counters is chosen as the effect resolves (CR 608.2d).
+pub(super) fn try_parse_distribute_counters(
+    lower: &str,
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
     // "distribute " = 11 bytes; "distributes " = 12 bytes. Capture matched length for
     // the expected_min sanity check. Both infinitive and 3rd-person forms appear in Oracle text.
     let (after_lower, verb_len): (&str, usize) = {
@@ -14575,9 +14722,17 @@ pub(super) fn try_parse_distribute_counters(lower: &str, text: &str) -> Option<P
 
     // CR 115.1d: Detect "any number of" quantifier before the target phrase.
     let target_text = &text[target_offset..];
-    let (stripped_target, multi_target) =
-        strip_distribute_among_target_quantifier(target_text, &count_expr);
-    let (target, _) = parse_target(stripped_target);
+    let (target, multi_target) = match parse_self_and_any_number_recipients(target_text) {
+        Some(population) => {
+            ctx.declared_target_choice_timing = Some(TargetChoiceTiming::Resolution);
+            (population, None)
+        }
+        None => {
+            let (stripped_target, multi_target) =
+                strip_distribute_among_target_quantifier(target_text, &count_expr);
+            (parse_target(stripped_target).0, multi_target)
+        }
+    };
 
     // Verify the "among" comes after the counter word (sanity guard against false matches).
     let expected_min =
@@ -14611,6 +14766,47 @@ pub(super) fn try_parse_distribute_counters(lower: &str, text: &str) -> Option<P
     })
 }
 
+/// CR 115.10a + CR 608.2d: "it and any number of <permanents>" as the untargeted
+/// recipients of a division: the ability's source and every such permanent.
+fn parse_self_and_any_number_recipients(text: &str) -> Option<TargetFilter> {
+    let lower = text.to_lowercase();
+    let ((), rest) = nom_on_lower(text, &lower, |i| {
+        value(
+            (),
+            (
+                alt((
+                    tag::<_, _, OracleError<'_>>("it"),
+                    tag("~"),
+                    tag("this creature"),
+                )),
+                tag(" and any number of "),
+                not(alt((tag("target "), tag("other target ")))),
+            ),
+        )
+        .parse(i)
+    })?;
+    let (filter, remainder) = parse_target(rest);
+    if !matches!(filter, TargetFilter::Typed(_)) || !remainder.trim_matches(['.', ' ']).is_empty() {
+        return None;
+    }
+    Some(TargetFilter::Or {
+        filters: vec![TargetFilter::SelfRef, filter],
+    })
+}
+
+/// CR 601.2d + CR 615.7: "that would be dealt [this turn] to <recipients>,
+/// divided as you choose[, where X is …]" after a counted prevention amount.
+/// Returns the recipients and whether the window is "this turn".
+fn parse_postnominal_prevent_division(input: &str) -> OracleResult<'_, (&str, bool)> {
+    let (input, _) = tag(" that would be dealt").parse(input)?;
+    let (input, before) = opt(tag(" this turn")).parse(input)?;
+    let (input, _) = tag(" to ").parse(input)?;
+    let (input, recipients) = take_until(", divided as you choose").parse(input)?;
+    let (input, _) = tag(", divided as you choose").parse(input)?;
+    peek(alt((eof, tag("."), tag(", where ")))).parse(input)?;
+    Ok((input, (recipients, before.is_some())))
+}
+
 /// CR 601.2d + CR 615.7: Parse "prevent [qty] damage divided/distributed among [targets]"
 /// → Effect::PreventDamage with distribute flag. Called from the Prevent intercept arm
 /// in `lower_imperative_family_ast` before the standard prevent resolver.
@@ -14618,7 +14814,7 @@ pub(super) fn try_parse_prevent_distribute(text: &str) -> Option<ParsedEffectCla
     let lower = text.to_lowercase();
     // Quick-reject: require a distribution marker before spending effort on parsing.
     if !scan_contains_phrase(&lower, "distributed among")
-        && !scan_contains_phrase(&lower, "divided as you choose among")
+        && !scan_contains_phrase(&lower, "divided as you choose")
     {
         return None;
     }
@@ -14638,10 +14834,22 @@ pub(super) fn try_parse_prevent_distribute(text: &str) -> Option<ParsedEffectCla
     let after_damage_offset = lower.len() - after_damage.len();
     let (_, after_damage_tp) = tp.split_at(after_damage_offset);
 
-    let target_tp = after_damage_tp
-        .strip_after("divided as you choose among ")
-        .or_else(|| after_damage_tp.strip_after("distributed among "))?;
-    let target_text = target_tp.original.trim();
+    // Postnominal division: "prevent the next 5 damage that would be dealt this
+    // turn to any number of targets, divided as you choose" (Remedy).
+    let postnominal = parse_postnominal_prevent_division(after_damage)
+        .ok()
+        .map(|(_, division)| division);
+    let (target_text, this_turn) = match postnominal {
+        Some(division) => division,
+        None => (
+            after_damage_tp
+                .strip_after("divided as you choose among ")
+                .or_else(|| after_damage_tp.strip_after("distributed among "))?
+                .original
+                .trim(),
+            false,
+        ),
+    };
 
     let (stripped_target, multi_target) =
         strip_distribute_among_target_quantifier(target_text, &qty);
@@ -14651,6 +14859,8 @@ pub(super) fn try_parse_prevent_distribute(text: &str) -> Option<ParsedEffectCla
     // CR 615.7: Fixed amounts use Next(n); dynamic amounts use amount_dynamic.
     let (amount, amount_dynamic) = match &qty {
         QuantityExpr::Fixed { value } => (PreventionAmount::Next(*value as u32), None),
+        // `Next(1)` leaves the amount open to a trailing "where X is" binder.
+        _ if postnominal.is_some() => (PreventionAmount::Next(1), Some(qty)),
         _ => (PreventionAmount::All, Some(qty)),
     };
 
@@ -14668,7 +14878,7 @@ pub(super) fn try_parse_prevent_distribute(text: &str) -> Option<ParsedEffectCla
             recipient_scope: EffectScope::Single,
             scope: PreventionScope::AllDamage,
             damage_source_filter: None,
-            prevention_duration: None,
+            prevention_duration: this_turn.then_some(Duration::UntilEndOfTurn),
         },
         duration: None,
         sub_ability: None,
@@ -16501,13 +16711,35 @@ pub(super) fn compute_sentence_where_x(chunks: &[ClauseChunk]) -> Vec<Option<Str
     // than or equal to the number of cards in your library, ...") resolve to
     // the earlier binding. A later sentence with its own binding shadows.
     let mut current: Option<String> = None;
-    for slot in out.iter_mut() {
+    for (slot, chunk) in out.iter_mut().zip(chunks) {
         match slot {
             Some(_) => current = slot.clone(),
             None => *slot = current.clone(),
         }
+        // CR 107.3f + CR 107.3i: "reveal X <type> cards in your hand" chooses X
+        // by the reveal itself (Nightshade Assassin: "you may reveal X black
+        // cards in your hand. If you do, target creature gets -X/-X"), so every
+        // later X is the number of cards revealed this way.
+        if current.is_none() && reveal_defines_x(&chunk.text) {
+            current = Some("the number of cards revealed this way".to_string());
+        }
     }
     out
+}
+
+/// CR 107.3f: an instruction that reveals X typed cards from a hand defines X
+/// as the number it reveals ("you may reveal X black cards in your hand").
+fn reveal_defines_x(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let defines = (
+        opt(tag::<_, _, OracleError<'_>>("you may ")),
+        alt((tag("reveal x "), tag("reveals x "))),
+        not(tag("cards")),
+        take_until(" cards "),
+        alt((tag(" cards in "), tag(" cards from "))),
+    )
+        .parse(lower.trim_start());
+    defines.is_ok()
 }
 
 /// CR 611.2a + CR 608.2c: Compute, for each chunk, the LEADING duration its
@@ -18775,6 +19007,7 @@ fn apply_where_x_continuous_modification(
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. }
         // No dynamic quantity to rebind: scalar designation payload only.
         | ContinuousModification::ChangeControllerToDesignation { .. } => {}
     }
@@ -18952,6 +19185,7 @@ fn rebind_target_anaphor_continuous_modification(
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. }
         // No dynamic quantity to rebind: scalar designation payload only.
         | ContinuousModification::ChangeControllerToDesignation { .. } => {}
     }
@@ -19449,7 +19683,7 @@ pub(crate) fn announce_locked_for_each_count(
     announce_locked_for_each_population(tail.trim_end_matches('.'), ctx)
 }
 
-fn strip_announce_lock(expression: &str) -> Option<&str> {
+pub(crate) fn strip_announce_lock(expression: &str) -> Option<&str> {
     let bare = expression.trim().trim_end_matches('.');
     // `to_ascii_lowercase` is length-preserving, so a byte offset found in the
     // lowercase copy transfers to the original-case slice returned to the caller.
@@ -21428,7 +21662,8 @@ mod tests {
         let text = "distributes 3 +1/+1 counters among any number of target creatures you control";
         let lower = text.to_lowercase();
         let clause =
-            super::try_parse_distribute_counters(&lower, text).expect("Gap 2 should parse");
+            super::try_parse_distribute_counters(&lower, text, &mut ParseContext::default())
+                .expect("Gap 2 should parse");
         // Counter distribution uses DistributionUnit::Counters, NOT Damage
         assert!(matches!(
             clause.distribute,
@@ -21445,7 +21680,8 @@ mod tests {
         let text = "distribute a number of +1/+1 counters equal to the number of +1/+1 counters on ~ among any number of creatures you control";
         let lower = text.to_lowercase();
         let clause =
-            super::try_parse_distribute_counters(&lower, text).expect("the equal-to count parses");
+            super::try_parse_distribute_counters(&lower, text, &mut ParseContext::default())
+                .expect("the equal-to count parses");
         assert!(matches!(
             clause.effect,
             Effect::PutCounter {
@@ -21458,7 +21694,12 @@ mod tests {
         assert!(clause.multi_target.is_some());
         let bare =
             "distribute a number of +1/+1 counters among any number of creatures you control";
-        assert!(super::try_parse_distribute_counters(&bare.to_lowercase(), bare).is_none());
+        assert!(super::try_parse_distribute_counters(
+            &bare.to_lowercase(),
+            bare,
+            &mut ParseContext::default()
+        )
+        .is_none());
     }
 
     #[test]

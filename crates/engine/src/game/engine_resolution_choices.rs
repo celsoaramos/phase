@@ -9339,6 +9339,26 @@ pub(super) fn handle_resolution_choice(
                     }
                 }
             }
+            // CR 608.2c + CR 609.3: a mandatory move with a choice ("put a card
+            // exiled with it into its owner's graveyard. If you do, investigate")
+            // is done when a card is chosen for it; the next instruction's "if you
+            // do" reads that, as it reads a mandatory move without a choice.
+            if !up_to && !is_cost_payment && matches!(effect_kind, EffectKind::ChangeZone) {
+                if let Some(frame) = state.active_ability_continuation_frame_mut() {
+                    if frame
+                        .pending
+                        .chain
+                        .condition
+                        .as_ref()
+                        .is_some_and(crate::types::ability::condition_depends_on_effect_performed)
+                    {
+                        frame
+                            .pending
+                            .chain
+                            .set_optional_effect_performed_recursive(!chosen.is_empty());
+                    }
+                }
+            }
 
             // CR 701.24c-e + CR 400.3: once the choice is validated, publish
             // its prospective owner population before any selected member enters

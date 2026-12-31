@@ -126,6 +126,9 @@ mod mf_flags_1229b;
 mod mf_flags_1229d;
 mod mf_flags_1230;
 mod mf_flags_1230b;
+mod mf_flags_1230d;
+mod mf_flags_1230e;
+mod mf_flags_1231;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -317,6 +320,8 @@ pub(crate) fn gate_prepared_candidates(
                 // Exquisite Blood.
                 if declining_strands_linked_exile_mana(&policy_ctx)
                     || mf_flags_1230b::declining_leaves_lethal_tapped_damage(&policy_ctx)
+                    // Flags 4e91bef0, accb88f0: Nether Void's {3} left unpaid.
+                    || mf_flags_1230e::abandons_its_own_spell(&policy_ctx)
                 {
                     GateDecision::Reject
                 } else {
@@ -685,6 +690,12 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         .or_else(|| mf_flags_1230::assess_last_body_for_a_ping(ctx))
         // 30/12/2026 (flag 1fe895a9): Spinerock Knoll with no damage dealt.
         .or_else(|| mf_flags_1230b::assess_payoff_condition_unmet(ctx))
+        .or_else(|| mf_flags_1230d::assess_spell_for_an_empty_group(ctx))
+        .or_else(|| mf_flags_1230d::assess_next_spell_grant_without_a_spell(ctx))
+        .or_else(|| mf_flags_1230d::assess_spell_paid_with_a_better_body(ctx))
+        .or_else(|| mf_flags_1230e::assess_spell_into_an_unpayable_tax(ctx))
+        .or_else(|| mf_flags_1230e::assess_borrowed_army_without_an_attack(ctx))
+        .or_else(|| mf_flags_1231::assess_unblockable_without_blockers(ctx))
     {
         return decision;
     }
@@ -1849,7 +1860,8 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     }
     // 23/12/2026 (flags 6d73a1eb, 738d5744): destroy/exile aimed at a textless
     // creature while a legal target of the same player is better in every way.
-    if mf_flags_1223c::reject_target(ctx, target) {
+    if mf_flags_1223c::reject_target(ctx, target) || mf_flags_1230d::reject_tuck_target(ctx, target)
+    {
         return Some(GateDecision::Reject);
     }
     // 25/12/2026 (flag fd7e9778): Chaos Warp on the robot's own commander while an

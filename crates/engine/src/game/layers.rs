@@ -44,7 +44,7 @@ use crate::types::ability::{
     CommanderOwnership, ContinuousModification, CopiableValues, DefinitionOrigin, Designation,
     Duration, Effect, FilterGrammarNode, FilterProp, ManaContribution, ManaProduction,
     PlayerFilter, PlayerScope, QuantityExpr, QuantityRef, StaticCondition, StaticDefinition,
-    TargetFilter, TriggerGrantProducerKey, TriggerProducerOrigin, TypedFilter,
+    TargetFilter, TriggerGrantProducerKey, TriggerProducerOrigin, TypeFilter, TypedFilter,
 };
 use crate::types::ability_visit::{
     each_granter_symbol, granter_symbols_mut, names_unbound_granter, own_fields_name_granter,
@@ -1222,6 +1222,14 @@ pub fn prune_controller_untap_step_effects(state: &mut GameState, active_player:
                 // Keep the effect if NOT controlled by active player (not their untap step yet)
                 !is_active_controlled
             }
+            // CR 611.2a: a description fixed on one player's permanents
+            // ("creatures that player controls don't untap during the player's
+            // next untap step", Pollen Lullaby) expires after that player's next
+            // untap step.
+            TargetFilter::Typed(TypedFilter {
+                controller: Some(crate::types::ability::ControllerRef::SpecificPlayer { id }),
+                ..
+            }) => *id != active_player,
             // CR 109.5 + CR 611.2a: A filter-scoped restriction such as
             // "Lands you control don't untap during your next untap step"
             // expires after the resolving spell controller's next untap.
@@ -5408,6 +5416,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -5843,6 +5852,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -6065,6 +6075,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -7512,6 +7523,9 @@ fn modification_characteristic_writes_at(
         // is unreachable through the layer pipeline (its apply site asserts), but
         // it is classified truthfully rather than as EMPTY.
         ContinuousModification::RemoveManaCost => CharacteristicKinds::MANA_COST,
+        ContinuousModification::CopyExceptionIf { modification, .. } => {
+            modification_characteristic_writes_at(modification, depth)
+        }
 
         // ---- Writes no characteristic. ----
         // CR 510.1a: combat damage ASSIGNMENT rules, not characteristics.
@@ -11336,7 +11350,8 @@ fn apply_cant_have_keyword_denials(
     }
     for (id, keyword) in denials {
         if let Some(obj) = state.objects.get_mut(&id) {
-            obj.retain_keywords(|k| k != &keyword);
+            // CR 702.11e: "hexproof" covers every "hexproof from [quality]".
+            obj.retain_keywords(|k| !super::keywords::keyword_matches_removal(k, &keyword));
         }
     }
 }
@@ -12991,12 +13006,38 @@ fn may_change_creature_type_ownership(modification: &ContinuousModification) -> 
 /// Check if a TargetFilter references a card type (used for dependency ordering).
 fn filter_references_type(filter: &TargetFilter) -> bool {
     match filter {
-        TargetFilter::Typed(TypedFilter { type_filters, .. }) => !type_filters.is_empty(),
+        TargetFilter::Typed(TypedFilter { type_filters, .. }) => {
+            type_filters.iter().any(type_filter_reads_type_line)
+        }
         TargetFilter::And { filters } | TargetFilter::Or { filters } => {
             filters.iter().any(filter_references_type)
         }
         TargetFilter::Not { filter } => filter_references_type(filter),
         _ => false,
+    }
+}
+
+/// CR 110.1 + CR 110.4c: whether matching `type_filter` reads the object's
+/// type line. "Permanent" does not: a permanent that loses all its permanent
+/// types is still a permanent, so no type change alters what an effect on
+/// "enchanted permanent" (Swift Reconfiguration) applies to. "Card" and "any"
+/// read no type either.
+fn type_filter_reads_type_line(type_filter: &TypeFilter) -> bool {
+    match type_filter {
+        TypeFilter::Permanent | TypeFilter::Card | TypeFilter::Any => false,
+        TypeFilter::Non(inner) => type_filter_reads_type_line(inner),
+        TypeFilter::AnyOf(filters) => filters.iter().any(type_filter_reads_type_line),
+        TypeFilter::Creature
+        | TypeFilter::Land
+        | TypeFilter::Artifact
+        | TypeFilter::Enchantment
+        | TypeFilter::Instant
+        | TypeFilter::Sorcery
+        | TypeFilter::Planeswalker
+        | TypeFilter::Battle
+        | TypeFilter::Kindred
+        | TypeFilter::Scheme
+        | TypeFilter::Subtype(_) => true,
     }
 }
 
@@ -13194,6 +13235,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDoesntCauseLifeLoss
         | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -13227,6 +13269,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantUntap
         | StaticMode::MustBeBlocked { by: None, .. }
         | StaticMode::MustBeBlockedByAll { blockers: None }
+        | StaticMode::MustBeBlockedByExactly { .. }
         | StaticMode::Goaded
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
@@ -15177,6 +15220,13 @@ fn apply_continuous_effect_filtered(
             // consumed at copy resolution (token_copy.rs bakes it into the token;
             // become_copy.rs strips it from the copied values), never via a
             // continuous effect. Reaching this arm means a wiring bug.
+            ContinuousModification::CopyExceptionIf { .. } => {
+                debug_assert!(
+                    false,
+                    "CopyExceptionIf must be settled at copy resolution time, \
+                     not via apply_continuous_effect"
+                );
+            }
             ContinuousModification::RemoveManaCost => {
                 debug_assert!(
                     false,
@@ -15316,8 +15366,9 @@ fn apply_continuous_effect_filtered(
             // modifications (e.g., Ragost parses the "have ..." clause twice)
             // or from multiple static sources giving the same definition —
             // is collapsed by `grant_ability_is_duplicate` when the full
-            // definitions match. A granter stamp (CR 201.5a) or a bound
-            // mana-spend concession keeps independent copies distinct (CR 113.2c).
+            // definitions match. A granter stamp (CR 201.5a), a bound mana-spend
+            // concession or a per-instance activation limit keeps independent
+            // copies distinct (CR 113.2c).
             ContinuousModification::GrantAbility { definition } => {
                 let mut granted = *definition.clone();
                 // CR 109.5 + CR 602.2: "Only you may activate this ability"
@@ -15339,10 +15390,16 @@ fn apply_continuous_effect_filtered(
                     }
                     // CR 113.2c + CR 613.1f: Bind the rider to this specific
                     // installed ability, including across identical grants.
-                    if let (Some(_), Some(transient_id)) = (
-                        granted.activation_mana_spend_concession,
-                        effect.transient_id,
-                    ) {
+                    // CR 602.5b + CR 602.5c: so does a limit on how often the
+                    // ability may be activated. Two resolutions that grant the
+                    // same "activate only once each turn" ability install two
+                    // instances, each with its own budget.
+                    let has_instance_state = granted.activation_mana_spend_concession.is_some()
+                        || granted
+                            .activation_restrictions
+                            .iter()
+                            .any(ActivationRestriction::limits_activation_count);
+                    if let (true, Some(transient_id)) = (has_instance_state, effect.transient_id) {
                         granted.activated_ability_grant =
                             Some(crate::types::ability::ActivatedAbilityGrant {
                                 transient_id,
@@ -15816,7 +15873,8 @@ pub(crate) fn apply_type_or_color_modification(
         | ContinuousModification::RetainAllOtherAbilitiesFromSource
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => return TypeColorModification::OtherLayer,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => return TypeColorModification::OtherLayer,
     }
     TypeColorModification::Applied
 }

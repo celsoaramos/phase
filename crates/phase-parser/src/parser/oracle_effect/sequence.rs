@@ -1498,6 +1498,7 @@ fn parse_reveal_until_matched_set_to_zone<'a>(
             rest_order: DigRestOrder::Preserve,
             enters_under: None,
             optional_decline: None,
+            attach: None,
         },
     ))
 }
@@ -1713,6 +1714,17 @@ fn parse_reveal_until_rest_zone(lower: &str) -> Option<Zone> {
     // "in any order", "shuffles ... into their library", and the bare
     // "and the rest" with no zone phrase.
     Some(Zone::Library)
+}
+
+/// CR 701.3a: the object of "put that card onto the battlefield and attach ⟨object⟩ to
+/// it" (Shifting Shadow). `None` without that clause or when the object is unread.
+#[inline(never)]
+fn parse_attach_to_kept_card(lower: &str) -> Option<TargetFilter> {
+    let (_, (_, rest)) =
+        nom_primitives::split_once_on(lower, " onto the battlefield and attach ").ok()?;
+    let (_, (object, _)) = nom_primitives::split_once_on(rest, " to it").ok()?;
+    let (attachment, unread) = parse_target(object);
+    (unread.trim().is_empty() && !matches!(attachment, TargetFilter::Any)).then_some(attachment)
 }
 
 /// CR 401.4 + CR 608.2c: Detect both rest-pile zone and rest ordering for RevealUntil.
@@ -2962,6 +2974,12 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
     if let Some(reordered) = reorder_self_and_named_graveyard_exile(text) {
         return split_clause_sequence(&reordered);
     }
+    if let Some(restated) = restate_elided_second_from_among_keep(text) {
+        return split_clause_sequence(&restated);
+    }
+    if let Some(restated) = restate_exile_until_found_card_and_rest(text) {
+        return split_clause_sequence(&restated);
+    }
     let mut chunks = Vec::new();
     let mut current = String::new();
     let mut chars = text.chars().peekable();
@@ -3708,6 +3726,106 @@ fn reorder_self_and_named_graveyard_exile(text: &str) -> Option<String> {
     Some(format!(
         "{head_text}exile {count_text}cards named {name_text} from your graveyard. If you do, exile ~{tail_text}"
     ))
+}
+
+/// CR 608.2c + CR 400.7: after an exile-until loop, "Put that card <zone> and
+/// the rest on the bottom of your library …" (Venture Forth) is two
+/// instructions over the exiled cards, followed in order: the found card moves
+/// first, then the rest. As one clause the positional "on the bottom of"
+/// placement swallows the found card's own destination, so restate the
+/// remainder as its own sentence ("… . Put the rest …"), the shape the
+/// exile-until continuation already reads when it is printed that way: the
+/// rest are the cards the loop exiled other than the found card.
+fn restate_exile_until_found_card_and_rest(text: &str) -> Option<String> {
+    type E<'a> = OracleError<'a>;
+    fn within_sentence(s: &str) -> bool {
+        all_consuming(take_till::<_, _, E>(|c| c == '.'))
+            .parse(s)
+            .is_ok()
+    }
+    let lower = text.to_ascii_lowercase();
+    let (_, before_rest, _) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+            let (input, _) = (
+                alt((
+                    tag::<_, _, E>("until you exile "),
+                    tag("until they exile "),
+                    tag("until that player exiles "),
+                )),
+                verify(take_until(". "), within_sentence),
+                tag(". "),
+                alt((tag("put "), tag("puts "))),
+                alt((tag("that card "), tag("it "))),
+                peek(alt((tag("onto "), tag("into ")))),
+            )
+                .parse(input)?;
+            let (after_and, dest) = terminated(
+                verify(take_until(" and the rest "), within_sentence),
+                tag(" and the rest "),
+            )
+            .parse(input)?;
+            Ok((after_and, lower.len() - input.len() + dest.len()))
+        })?;
+    // The lowering is ASCII-only, so offsets into `lower` hold in `text`.
+    let head = &text[..before_rest];
+    let tail = &text[before_rest + " and the rest ".len()..];
+    Some(format!("{head}. Put the rest {tail}"))
+}
+
+/// CR 608.2c + CR 701.20e: a from-among keep whose sentence names a second keep
+/// from the same cards with its verb elided ("You may put up to one land card
+/// from among them onto the battlefield tapped and up to one Elf card from among
+/// them into your hand" — Bounty of Skemfar) gives two instructions, followed in
+/// order. Restate the elided lead ("You may put") before the second keep so the
+/// chunker emits two from-among keeps; the second patches the Dig's second keep,
+/// the same shape as a second keep printed as its own sentence (Wakanda Forever!).
+fn restate_elided_second_from_among_keep(text: &str) -> Option<String> {
+    type E<'a> = OracleError<'a>;
+    fn within_sentence(s: &str) -> bool {
+        all_consuming(take_till::<_, _, E>(|c| c == '.'))
+            .parse(s)
+            .is_ok()
+    }
+    fn from_among_destination(input: &str) -> OracleResult<'_, &str> {
+        preceded(
+            (
+                verify(take_until(" from among them "), within_sentence),
+                tag(" from among them "),
+            ),
+            recognize(peek(alt((tag("into "), tag("onto "))))),
+        )
+        .parse(input)
+    }
+    let lower = text.to_ascii_lowercase();
+    let (lead_at, (after_lead, after_and, end), _) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+            let (after_lead, _) = parse_dig_keep_lead(input)?;
+            let (after_and, _) = (
+                from_among_destination,
+                verify(take_until(" and "), within_sentence),
+                tag(" and "),
+            )
+                .parse(after_lead)?;
+            let (end, _) = (
+                alt((
+                    value((), (tag("up to "), nom_primitives::parse_number)),
+                    value((), tag("any number of ")),
+                    value((), nom_primitives::parse_article),
+                    value((), nom_primitives::parse_number),
+                )),
+                from_among_destination,
+                take_till(|c| c == '.'),
+            )
+                .parse(after_and)?;
+            Ok((end, (after_lead, after_and, end)))
+        })?;
+    // The lowering is ASCII-only, so offsets into `lower` hold in `text`.
+    let offset = |rest: &str| lower.len() - rest.len();
+    let first = &text[..offset(after_and) - " and ".len()];
+    let lead = &text[lead_at..offset(after_lead)];
+    let second = &text[offset(after_and)..offset(end)];
+    let tail = &text[offset(end)..];
+    Some(format!("{first}. {lead}{second}{tail}"))
 }
 
 /// CR 608.2c: split a subject-elided "… and gains control of …" continuation
@@ -7874,7 +7992,10 @@ pub(super) fn parse_copy_retarget_clause(input: &str) -> OracleResult<'_, bool> 
         (
             opt(parse_inline_copy_retarget_connector),
             opt(alt((tag(", and "), tag("and ")))),
-            opt(tag("you ")),
+            // CR 707.10c: the permission is the copy's controller's, whoever the
+            // earlier instruction let make the copy ("They may choose new targets
+            // for that copy" — Parnesse, the Subtle Brush).
+            opt(alt((tag("you "), tag("they "), tag("that player ")))),
             tag("may choose "),
             alt((tag("a new target "), tag("new targets "))),
             tag("for "),
@@ -9344,6 +9465,7 @@ pub(super) fn apply_clause_continuation(
             let mut unsupported_double_keep = false;
             let mut unsupported_budget = false;
             let mut unsupported_entry = false;
+            let mut entry_under_routing: Option<Effect> = None;
             if let Effect::Dig {
                 player: dig_player,
                 count: dig_count,
@@ -9380,11 +9502,46 @@ pub(super) fn apply_clause_continuation(
                 // `ChangeZoneAll`/`ChangeZone { face_down_profile, enters_under }`
                 // reading `TrackedSetFiltered`, rather than patching the `Dig`.
                 // CR 110.2a + CR 608.2c: "onto the battlefield under your control"
-                // (Lonis, Cryptozoologist) names who controls the entering card;
-                // the `Dig` cannot carry it, so the clause stays an honest gap
-                // instead of entering under its owner's control.
-                if !dig_patch_represents_from_among(&enters_under, &face_down_profile) {
+                // (Lonis, Cryptozoologist) names who controls the entering card.
+                // The `Dig` routes kept cards under their owner's control, so it
+                // keeps the chosen card where it is and publishes it, and a
+                // following move over that set puts it onto the battlefield
+                // under the named controller (the routing shape of Zimone's
+                // Experiment). A face-down entry or a second keep has no such
+                // follow-up and stays an honest gap.
+                let routes_entry_under =
+                    !dig_patch_represents_from_among(&enters_under, &face_down_profile)
+                        && face_down_profile.is_none()
+                        && kept_dest == Some(Zone::Battlefield)
+                        && keep_count.is_none();
+                if !dig_patch_represents_from_among(&enters_under, &face_down_profile)
+                    && !routes_entry_under
+                {
                     unsupported_entry = true;
+                }
+                if routes_entry_under {
+                    entry_under_routing = Some(Effect::ChangeZoneAll {
+                        actor: crate::types::ability::LibraryInstructionActor::Controller,
+                        origin: None,
+                        destination: Zone::Battlefield,
+                        target: TargetFilter::TrackedSetFiltered {
+                            id: crate::types::identifiers::TrackedSetId(0),
+                            filter: Box::new(TargetFilter::Any),
+                            caused_by: None,
+                        },
+                        enters_under: enters_under.clone(),
+                        enter_tapped: crate::types::zones::EtbTapState::from_legacy_bool(
+                            enter_tapped,
+                        ),
+                        enters_attacking,
+                        enter_with_counters: enter_with_counters.clone(),
+                        conditional_enter_with_counters: vec![],
+                        face_down_profile: None,
+                        library_position: None,
+                        library_shuffle: Default::default(),
+                        random_order: false,
+                        host_restriction: None,
+                    });
                 }
                 // CR 701.20e: Map the typed `PutCount` onto the `Dig`'s
                 // `keep_count`/`up_to`. `u32::MAX` is an unbounded parser
@@ -9459,10 +9616,16 @@ pub(super) fn apply_clause_continuation(
                         // cards are NOT auto-routed by the Dig resolver; downstream sub_abilities
                         // read the tracked set and route by type. Also promote the
                         // Dig to reveal:true — "from among them" is a reveal-form.
-                        *destination = kept_dest;
-                        *dig_enter_tapped = enter_tapped;
-                        *dig_enters_attacking = enters_attacking;
-                        *dig_enter_with_counters = enter_with_counters;
+                        // The entry under another controller rides the
+                        // follow-up move, so the Dig keeps the card in place.
+                        if entry_under_routing.is_some() {
+                            *destination = None;
+                        } else {
+                            *destination = kept_dest;
+                            *dig_enter_tapped = enter_tapped;
+                            *dig_enters_attacking = enters_attacking;
+                            *dig_enter_with_counters = enter_with_counters;
+                        }
                         *constraint = budget;
                         // CR 608.2d + CR 701.20e: "a random <filter> from among
                         // them" — the game picks the kept cards.
@@ -9721,6 +9884,11 @@ pub(super) fn apply_clause_continuation(
                 previous.sub_ability = None;
                 previous.else_ability = None;
                 previous.forward_result = false;
+            }
+            if let Some(routing) = entry_under_routing
+                .filter(|_| !(unsupported_split || unsupported_entry || unsupported_double_keep))
+            {
+                defs.push(AbilityDefinition::new(kind, routing));
             }
             if unsupported_entry {
                 let previous = &mut defs[dig_pos];
@@ -10394,6 +10562,7 @@ pub(super) fn apply_clause_continuation(
             rest_order: rest_ord,
             enters_under,
             optional_decline,
+            attach,
         } => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -10461,6 +10630,17 @@ pub(super) fn apply_clause_continuation(
                 }
                 *rest_order = rest_ord;
                 *effect_enters_under = enters_under;
+                // CR 701.3a + CR 608.2c: the kept card is the attachment's host.
+                if let Some(attachment) = attach {
+                    defs.push(AbilityDefinition::new(
+                        kind,
+                        Effect::Attach {
+                            attachment,
+                            target: TargetFilter::ParentTarget,
+                            selection: AttachSelection::default(),
+                        },
+                    ));
+                }
             }
         }
         ContinuationAst::NextSpellRider { modifier } => {
@@ -14491,6 +14671,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 rest_order,
                 enters_under,
                 optional_decline: None,
+                attach: None,
             })
         }
         // CR 701.20a: "put that card into your hand / onto the battlefield" after RevealUntil
@@ -14554,6 +14735,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 rest_order,
                 enters_under,
                 optional_decline,
+                attach: parse_attach_to_kept_card(&lower),
             })
         }
         // CR 701.20a: "put the rest" / "the rest on the bottom" / "put the revealed cards"

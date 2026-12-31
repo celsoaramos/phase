@@ -98,7 +98,7 @@ use crate::parser::oracle_nom::error::{OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_until};
 use nom::character::complete::{char, space1};
-use nom::combinator::{all_consuming, eof, opt, peek, recognize, value};
+use nom::combinator::{all_consuming, eof, map, opt, peek, recognize, value};
 use nom::sequence::{preceded, terminated};
 use nom::Parser;
 
@@ -111,9 +111,11 @@ use super::super::oracle_util::{canonicalize_subtype_name, is_subtype_word};
 use super::animation::{core_type_from_animation_word, split_in_addition_tail};
 use crate::parser::oracle_ir::context::ParseContext;
 use crate::types::ability::{
-    ContinuousModification, ObjectScope, QuantityExpr, QuantityRef, RoundingMode,
+    ContinuousModification, CopyExceptionCondition, ObjectScope, QuantityExpr, QuantityRef,
+    RoundingMode,
 };
 use crate::types::card_type::{noncreature_subtype_set, CoreType, SubtypeSet, Supertype};
+use crate::types::keywords::KeywordKind;
 
 /// CR 707.9a: Split a mixed-case `"<head>[,] except <body>"` clause into its
 /// head and the typed modifications the except body declares.
@@ -246,6 +248,7 @@ fn parse_except_bodies<'a>(
         // body starts cleanly.
         if let Ok((after, _)) = alt((
             tag::<_, _, OracleError<'_>>(", and "),
+            tag(" and, "),
             tag(" and "),
             tag(", "),
         ))
@@ -298,6 +301,12 @@ pub(crate) fn parse_except_body<'a>(
     card_name: &str,
     ctx: &ParseContext,
 ) -> Option<(&'a str, Vec<ContinuousModification>)> {
+    if let Some((rest, mods)) = parse_embalmed_token_exceptions(input) {
+        return Some((rest, mods));
+    }
+    if let Some((rest, mods)) = parse_leading_if_type_bodies(input, card_name, ctx) {
+        return Some((rest, mods));
+    }
     if let Some((rest, name_mod)) = parse_name_override(input, card_name) {
         return Some((rest, vec![name_mod]));
     }
@@ -334,8 +343,8 @@ pub(crate) fn parse_except_body<'a>(
         }
         return Some((rest, modifications));
     }
-    if let Some((rest, modification)) = parse_is_supertype_in_addition(input) {
-        return Some((rest, vec![modification]));
+    if let Some((rest, modifications)) = parse_is_supertype_in_addition(input) {
+        return Some((rest, modifications));
     }
     if let Some((rest, modification)) = parse_is_supertype(input) {
         return Some((rest, vec![modification]));
@@ -376,10 +385,114 @@ pub(crate) fn parse_except_body<'a>(
     if let Some((rest, keywords)) = parse_it_has_keywords(input) {
         return Some((rest, keywords));
     }
+    if let Some((rest, modifications)) = parse_has_quoted_ability(input) {
+        return Some((rest, modifications));
+    }
     if let Some((rest, keywords)) = parse_has_keywords(input) {
         return Some((rest, keywords));
     }
     None
+}
+
+/// CR 707.9f: "if it's a creature, <body>[ and <body>]…" (Moritte of the Frost) —
+/// a leading type condition governs every body after it. An entry counter carries
+/// the condition in its own `if_type`; any other exception is wrapped in
+/// [`ContinuousModification::CopyExceptionIf`].
+#[inline(never)]
+fn parse_leading_if_type_bodies<'a>(
+    input: &'a str,
+    card_name: &str,
+    ctx: &ParseContext,
+) -> Option<(&'a str, Vec<ContinuousModification>)> {
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("if it's "),
+        tag("if it\u{2019}s "),
+        tag("if it is "),
+    ))
+    .parse(input)
+    .ok()?;
+    let (rest, _) = nom_primitives::parse_article(rest).ok()?;
+    let (rest, core_type) = descriptor_core_type_token(rest)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(", ").parse(rest).ok()?;
+    let (mut rest, mut bodies) = parse_except_body(rest, card_name, ctx)?;
+    while let Ok((after, _)) = tag::<_, _, OracleError<'_>>(" and ").parse(rest) {
+        let Some((after, more)) = parse_except_body(after, card_name, ctx) else {
+            break;
+        };
+        bodies.extend(more);
+        rest = after;
+    }
+    let modifications = bodies
+        .into_iter()
+        .map(|modification| match modification {
+            ContinuousModification::AddCounterOnEnter {
+                counter_type,
+                count,
+                if_type: None,
+            } => ContinuousModification::AddCounterOnEnter {
+                counter_type,
+                count,
+                if_type: Some(core_type),
+            },
+            other => ContinuousModification::CopyExceptionIf {
+                condition: CopyExceptionCondition::HasCoreType { core_type },
+                modification: Box::new(other),
+            },
+        })
+        .collect();
+    Some((rest, modifications))
+}
+
+/// A core type word at the head of `input`.
+fn descriptor_core_type_token(input: &str) -> Option<(&str, CoreType)> {
+    let (rest, word) = nom::bytes::complete::take_while1::<_, _, OracleError<'_>>(|c: char| {
+        c.is_ascii_alphabetic()
+    })
+    .parse(input)
+    .ok()?;
+    descriptor_core_type(word).map(|core_type| (rest, core_type))
+}
+
+/// CR 702.128a + CR 702.129a + CR 707.9a: "if this creature was embalmed, the token has no mana
+/// cost, it's white, and it's a Zombie in addition to its other types" (Vizier of
+/// Many Faces). The embalm ability already writes those exceptions on the token it
+/// creates and they stay on it when it enters as a copy, so the clause is read here
+/// and adds nothing: a copy that wasn't embalmed must not get any of them.
+#[inline(never)]
+fn parse_embalmed_token_exceptions(input: &str) -> Option<(&str, Vec<ContinuousModification>)> {
+    let (rest, _) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("if ~ was "),
+            tag("if this creature was "),
+        )),
+        alt((tag("embalmed, "), tag("eternalized, "))),
+        tag("the token has no mana cost, "),
+        alt((tag("it's "), tag("it\u{2019}s "))),
+        alt((tag("white"), tag("black"))),
+        tag(", and "),
+        alt((tag("it's a zombie"), tag("it\u{2019}s a zombie"))),
+        tag(" in addition to its other types"),
+    )
+        .parse(input)
+        .ok()?;
+    Some((rest, Vec::new()))
+}
+
+/// CR 707.9a: "except it's 1/4 and has \"This creature can't be blocked.\""
+/// (Cephalid Facetaker) — a quoted ability granted without the "it has "
+/// subject, once a prior body has consumed it. The plural "have" is the same
+/// continuation after a plural subject.
+fn parse_has_quoted_ability(input: &str) -> Option<(&str, Vec<ContinuousModification>)> {
+    let (rest, _) = alt((tag::<_, _, OracleError<'_>>("has "), tag("have ")))
+        .parse(input)
+        .ok()?;
+    let (quoted_text, remainder) = split_single_quoted_ability(rest)?;
+    let modifications = parse_quoted_ability_modifications(quoted_text);
+    if modifications.is_empty() {
+        None
+    } else {
+        Some((remainder, modifications))
+    }
 }
 
 /// CR 707.9a: "except … and has defender" — keyword grant without the "it has "
@@ -1532,16 +1645,21 @@ pub(super) fn parse_its_a_type_loses_others(
             .ok()
             .map(|(_, pair)| pair)?;
     // CR 707.9a: peel an optional `with <…>` clause off the head before the
-    // type list so its text is never mistaken for type words. Only the quoted
-    // form (Shelob's Food sacrifice ability) is granted: `split_single_quoted_ability`
-    // trims leading whitespace and requires a leading `"`, returning `None` for a
-    // non-quoted `with` clause (Imposter Mech's "with crew 3"), which is then
-    // dropped fail-soft via `unwrap_or_default` rather than parsed as bogus subtypes.
+    // type list so its text is never mistaken for type words. A quoted ability
+    // (Shelob's Food sacrifice ability) is granted as written; otherwise the
+    // clause is a keyword list (CR 702.122a: Imposter Mech's "with crew 3"),
+    // granted keyword by keyword. A fragment that reads as no keyword is
+    // dropped fail-soft rather than parsed as bogus subtypes.
     let (type_text, ability_mods) = match nom_primitives::split_once_on(head, " with ") {
         Ok((_, (types, after_with))) => {
-            let mods = split_single_quoted_ability(after_with)
-                .map(|(quoted_text, _)| parse_quoted_ability_modifications(quoted_text))
-                .unwrap_or_default();
+            let mods = match split_single_quoted_ability(after_with) {
+                Some((quoted_text, _)) => parse_quoted_ability_modifications(quoted_text),
+                None => split_keyword_list(after_with)
+                    .into_iter()
+                    .filter_map(|part| parse_granted_keyword_fragment(part.trim()))
+                    .map(|keyword| ContinuousModification::AddKeyword { keyword })
+                    .collect(),
+            };
             (types, mods)
         }
         Err(_) => (head, Vec::new()),
@@ -1754,15 +1872,9 @@ pub(super) fn parse_becomes_type_loses_all(
 /// "it has {keyword[, keyword, ...]}" — each keyword becomes `AddKeyword`.
 /// Terminates at the next body separator (" and it ", end-of-string, or '.').
 ///
-/// CR 702.63a: a numeric grant carrying a trailing condition (Flesh Duplicate's
-/// "vanishing 3 if that creature doesn't have vanishing") is emitted as an
-/// UNCONDITIONAL `AddKeyword { Vanishing(3) }`. `ContinuousModification` has no
-/// conditional-on-source-keywords wrapper, so the "if the source lacks vanishing"
-/// predicate is intentionally dropped. This is correct whenever the copy source
-/// lacks vanishing (the common case).
-/// CR 702.63c: Multiple vanishing instances each work separately, so in the rare
-/// copy-a-vanishing-creature case we only over-grant a redundant, benign
-/// instance rather than producing wrong behavior.
+/// CR 707.9f: a trailing "if that creature doesn't have <keyword>" (Flesh
+/// Duplicate's "vanishing 3 if that creature doesn't have vanishing") makes every
+/// keyword of the body conditional on the copied object lacking that keyword.
 fn parse_it_has_keywords(input: &str) -> Option<(&str, Vec<ContinuousModification>)> {
     // CR 707.9a: accept the same subject alternation the two quoted-ability arms
     // beside this one already use (`parse_it_has_quoted_ability`,
@@ -1782,16 +1894,41 @@ fn parse_it_has_keywords(input: &str) -> Option<(&str, Vec<ContinuousModificatio
     .ok()?;
     // Keyword list terminates at " and it " (next body), the period, or end.
     let (kw_text, remainder) = split_at_body_boundary(rest);
+    let (kw_text, lacks) = split_if_source_lacks_keyword(kw_text);
     let mut modifications = Vec::new();
     for part in split_keyword_list(kw_text) {
         if let Some(keyword) = parse_granted_keyword_fragment(part.trim()) {
-            modifications.push(ContinuousModification::AddKeyword { keyword });
+            let grant = ContinuousModification::AddKeyword { keyword };
+            modifications.push(match lacks {
+                Some(keyword) => ContinuousModification::CopyExceptionIf {
+                    condition: CopyExceptionCondition::LacksKeyword { keyword },
+                    modification: Box::new(grant),
+                },
+                None => grant,
+            });
         }
     }
     if modifications.is_empty() {
         return None;
     }
     Some((remainder, modifications))
+}
+
+/// CR 707.9f: splits a trailing "if that creature doesn't have <keyword>" off a
+/// keyword body. An unreadable keyword leaves the text whole.
+fn split_if_source_lacks_keyword(text: &str) -> (&str, Option<KeywordKind>) {
+    for subject in ["creature", "permanent"] {
+        for negation in ["doesn't", "doesn\u{2019}t"] {
+            let marker = format!(" if that {subject} {negation} have ");
+            let Ok((_, (body, keyword))) = nom_primitives::split_once_on(text, &marker) else {
+                continue;
+            };
+            if let Some(keyword) = parse_granted_keyword_fragment(keyword.trim()) {
+                return (&text[..body.len()], Some(keyword.kind()));
+            }
+        }
+    }
+    (text, None)
 }
 
 /// CR 707.9a: `"except it has \"<ability>\""` makes the quoted ability part
@@ -2100,7 +2237,7 @@ fn parse_isnt_supertype(input: &str) -> Option<(&str, ContinuousModification)> {
 ///
 /// Adagia, Windswept Bastion: `"… except it's legendary"` (no "in addition"
 /// suffix) is handled by [`parse_is_supertype`] instead.
-fn parse_is_supertype_in_addition(input: &str) -> Option<(&str, ContinuousModification)> {
+fn parse_is_supertype_in_addition(input: &str) -> Option<(&str, Vec<ContinuousModification>)> {
     let (rest, _) = alt((
         tag::<_, _, OracleError<'_>>("it's "),
         tag("it\u{2019}s "),
@@ -2111,7 +2248,17 @@ fn parse_is_supertype_in_addition(input: &str) -> Option<(&str, ContinuousModifi
     ))
     .parse(input)
     .ok()?;
-    let (rest, supertype) = parse_supertype_word(rest)?;
+    let (mut rest, supertype) = parse_supertype_word(rest)?;
+    let mut supertypes = vec![supertype];
+    // CR 205.4a: "legendary and snow" (Moritte of the Frost).
+    while let Some((after, supertype)) = tag::<_, _, OracleError<'_>>(" and ")
+        .parse(rest)
+        .ok()
+        .and_then(|(after, _)| parse_supertype_word(after))
+    {
+        supertypes.push(supertype);
+        rest = after;
+    }
     // CR 205.1b: delegate the "in addition to {its|their|his|her} other
     // [colors and ][creature ]types" carve-out marker to `split_in_addition_tail`
     // (`animation.rs`) — the single authority [`parse_subject_pt_and_types`] and
@@ -2128,7 +2275,10 @@ fn parse_is_supertype_in_addition(input: &str) -> Option<(&str, ContinuousModifi
     let after_marker = &after_prefix[marker.len()..];
     Some((
         after_marker,
-        ContinuousModification::AddSupertype { supertype },
+        supertypes
+            .into_iter()
+            .map(|supertype| ContinuousModification::AddSupertype { supertype })
+            .collect(),
     ))
 }
 
@@ -2220,34 +2370,48 @@ fn parse_enters_with_additional_counter(input: &str) -> Option<(&str, Continuous
         rest,
         ContinuousModification::AddCounterOnEnter {
             counter_type,
-            count: QuantityExpr::Fixed { value: count },
+            count,
             if_type,
         },
     ))
 }
 
-/// Parse `"an additional N "` / `"an additional "` (implicit N=1) leading the
-/// counter clause. Returns the count and remainder positioned at the start of
-/// the counter-type word.
-fn parse_additional_count(input: &str) -> Option<(&str, i32)> {
-    let (rest, _) = tag::<_, _, OracleError<'_>>("an additional ")
-        .parse(input)
-        .ok()?;
-    // Try a leading number first (covers Spark Double's "an additional +1/+1
-    // counter" — there is no number, so we fall through to the default of 1).
-    // For texts like "an additional 2 +1/+1 counters" the explicit-N branch
-    // grabs the count.
-    use nom::character::complete::digit1;
-    let digit_parser = |i| -> nom::IResult<&str, &str, OracleError<'_>> {
-        let (i, n) = digit1(i)?;
-        let (i, _) = tag::<_, _, OracleError<'_>>(" ").parse(i)?;
-        Ok((i, n))
+/// Parse the count leading the counter clause, up to the counter-type word:
+/// "an additional [N] " (N defaults to 1), "<number> additional " (Moritte of the
+/// Frost) or "x additional " (Altered Ego).
+///
+/// CR 107.3m: an entering permanent's X is the value chosen as it was cast, 0
+/// otherwise.
+fn parse_additional_count(input: &str) -> Option<(&str, QuantityExpr)> {
+    let fixed = |value: u32| QuantityExpr::Fixed {
+        value: value as i32,
     };
-    if let Ok((rest, n)) = digit_parser(rest) {
-        let count: i32 = n.parse().ok()?;
-        return Some((rest, count));
-    }
-    Some((rest, 1))
+    alt((
+        map(
+            preceded(
+                tag::<_, _, OracleError<'_>>("an additional "),
+                opt(terminated(digit_count, tag(" "))),
+            ),
+            move |count| fixed(count.unwrap_or(1)),
+        ),
+        value(
+            QuantityExpr::Ref {
+                qty: QuantityRef::CostXPaid,
+            },
+            tag("x additional "),
+        ),
+        map(
+            terminated(nom_primitives::parse_number, tag(" additional ")),
+            fixed,
+        ),
+    ))
+    .parse(input)
+    .ok()
+}
+
+/// A count written in digits, never the "+1" of a counter type.
+fn digit_count(input: &str) -> OracleResult<'_, u32> {
+    nom::combinator::map_res(nom::character::complete::digit1, str::parse::<u32>).parse(input)
 }
 
 /// CR 707.9b + CR 306.5b/c: Match "`its/their starting loyalty is N`" copy
@@ -2422,12 +2586,86 @@ mod tests {
         );
     }
 
+    /// CR 707.9a: "except it's 1/4 and has \"This creature can't be blocked.\""
+    /// (Cephalid Facetaker) — the subject-less quoted grant after a P/T body
+    /// keeps its ability. Control: a subject-less keyword list still reads as
+    /// keywords.
+    #[test]
+    fn subjectless_has_quoted_ability_is_granted() {
+        let (rest, mods) = parse_except_clause(
+            ", except it's 1/4 and has \"this creature can't be blocked.\"",
+            "Cephalid Facetaker",
+            &ParseContext::default(),
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert!(mods.contains(&ContinuousModification::SetPower { value: 1 }));
+        assert!(mods.contains(&ContinuousModification::SetToughness { value: 4 }));
+        assert!(
+            mods.iter()
+                .any(|m| matches!(m, ContinuousModification::GrantStaticAbility { .. })),
+            "the quoted ability is granted: {mods:?}"
+        );
+
+        let (_, keywords) = parse_except_clause(
+            ", except it's 1/4 and has flying",
+            "Test Card",
+            &ParseContext::default(),
+        )
+        .unwrap();
+        assert!(keywords.contains(&ContinuousModification::AddKeyword {
+            keyword: Keyword::Flying,
+        }));
+    }
+
+    /// CR 707.9b + CR 702.122a: "except it's a Vehicle artifact with crew 3 and
+    /// it loses all other card types" (Imposter Mech) grants the `with`
+    /// clause's crew alongside the replaced type line. Control: the quoted
+    /// form still grants its ability and no keyword.
+    #[test]
+    fn its_a_type_with_keyword_loses_others_grants_the_keyword() {
+        let (rest, mods) = parse_its_a_type_loses_others(
+            "it's a vehicle artifact with crew 3 and it loses all other card types",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            mods,
+            vec![
+                ContinuousModification::SetCardTypes {
+                    core_types: vec![CoreType::Artifact],
+                },
+                ContinuousModification::AddSubtype {
+                    subtype: "Vehicle".to_string(),
+                },
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Crew {
+                        power: 3,
+                        once_per_turn: None,
+                    },
+                },
+            ]
+        );
+
+        let (_, quoted) = parse_its_a_type_loses_others(
+            "it's a food artifact with \"{2}, {t}, sacrifice this artifact: you gain 3 life\" and it loses all other card types",
+        )
+        .unwrap();
+        assert!(!quoted
+            .iter()
+            .any(|m| matches!(m, ContinuousModification::AddKeyword { .. })));
+        assert!(
+            quoted.len() > 2,
+            "the quoted ability is granted: {quoted:?}"
+        );
+    }
+
     /// CR 702.63a: Vanishing N.
     /// CR 707.9a: Copy effects can add abilities to copiable values.
     ///
     /// Flesh Duplicate's except-clause path must carry the count 3 through
     /// `parse_granted_keyword_fragment` into an `AddKeyword { Vanishing(3) }`, not
-    /// lose it to the FromStr fallback (0).
+    /// lose it to the FromStr fallback (0), and keep its condition (CR 707.9f).
     #[test]
     fn except_it_has_vanishing_with_trailing_condition_keeps_count() {
         let (_, mods) = parse_except_clause(
@@ -2437,10 +2675,15 @@ mod tests {
         )
         .unwrap();
         assert!(
-            mods.contains(&ContinuousModification::AddKeyword {
-                keyword: Keyword::Vanishing(3),
+            mods.contains(&ContinuousModification::CopyExceptionIf {
+                condition: CopyExceptionCondition::LacksKeyword {
+                    keyword: KeywordKind::Vanishing,
+                },
+                modification: Box::new(ContinuousModification::AddKeyword {
+                    keyword: Keyword::Vanishing(3),
+                }),
             }),
-            "expected AddKeyword{{Vanishing(3)}}, got {mods:?}"
+            "expected a conditional AddKeyword{{Vanishing(3)}}, got {mods:?}"
         );
     }
 

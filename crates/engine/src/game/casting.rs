@@ -1426,6 +1426,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
@@ -17851,6 +17852,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::HasSupertype { .. }
                 | FilterProp::IsChosenCreatureType
                 | FilterProp::IsChosenPlaneswalkerType
+                | FilterProp::IsChosenLandType
                 | FilterProp::MostPrevalentCreatureTypeIn { .. }
                 | FilterProp::SharesColorWithMostCommonColor
                 | FilterProp::IsChosenColor
@@ -25766,11 +25768,10 @@ fn continue_with_prepared(
         // no decision and proceeds straight through. Each opponent-choice effect
         // is decided independently — `begin_deferred_target_selection` re-prompts
         // for every remaining group after this first one is recorded.
-        if let Some(choice) = casting_costs::next_announcing_opponent_choice(&resolved) {
+        if casting_costs::next_announcing_opponent_choice(&resolved).is_some() {
             // CR 601.2c + CR 115.10a: the announcer is CHOSEN, not targeted, so the
             // candidate list is the CHOOSABLE opponents.
-            let candidates = crate::game::players::choosable_opponents(state, player);
-            if candidates.len() >= 2 {
+            if crate::game::players::choosable_opponents(state, player).len() >= 2 {
                 let mut pending = PendingCast::new(
                     prepared.object_id,
                     prepared.card_id,
@@ -25793,15 +25794,9 @@ fn continue_with_prepared(
                     prepared.restore_face_down_in_origin_zone;
                 pending.target_constraints = target_constraints;
                 pending.deferred_target_selection = true;
-                return Ok(WaitingFor::ChooseAnnouncingOpponent {
-                    player,
-                    candidates,
-                    choice_index: choice.index,
-                    choice_count: choice.count,
-                    target_type: choice.target_type,
-                    pending_cast: Box::new(pending),
-                    resume_target_prefix: None,
-                });
+                return casting_costs::begin_deferred_target_selection(
+                    state, player, pending, events,
+                );
             }
         }
 
@@ -26727,7 +26722,8 @@ fn transient_preserves_cast_offer_targets(
             | RemoveSupertype { .. }
             | AddCounterOnEnter { .. }
             | SetStartingLoyalty { .. }
-            | RemoveManaCost => false,
+            | RemoveManaCost
+            | CopyExceptionIf { .. } => false,
         })
 }
 
@@ -39581,6 +39577,27 @@ fn activate_with_cost_carrier(
 
     let target_slots = build_target_slots(state, &resolved)?;
     if !target_slots.is_empty() {
+        // CR 602.2b + CR 601.2c: an activation with a target "of an opponent's
+        // choice" (Magus of the Arena, Cuombajj Witches) elects the announcing
+        // opponent before its targets, exactly as a spell does.
+        if casting_costs::next_announcing_opponent_choice(&resolved).is_some()
+            && crate::game::players::choosable_opponents(state, player).len() >= 2
+        {
+            let mut pending = PendingCast::for_activation(
+                source_id,
+                resolved,
+                ManaCost::NoCost,
+                ability_index,
+                carrier.clone(),
+                payment_mode,
+            );
+            pending.activation_phyrexian_intent = phyrexian_intent.clone();
+            pending.activation_cost = ability_def.cost.clone();
+            pending.target_constraints = target_constraints;
+            pending.distribute = ability_def.distribute.clone();
+            pending.deferred_target_selection = true;
+            return casting_costs::begin_deferred_target_selection(state, player, pending, events);
+        }
         if let Some(targets) =
             auto_select_targets_for_ability(state, &resolved, &target_slots, &target_constraints)?
         {
@@ -41203,6 +41220,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::EventContextActivationPayment { .. }
@@ -41614,6 +41632,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor

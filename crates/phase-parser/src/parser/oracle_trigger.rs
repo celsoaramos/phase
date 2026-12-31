@@ -1396,10 +1396,22 @@ fn parse_one_of_your_opponents(input: &str) -> OracleResult<'_, ()> {
     .parse(input)
 }
 
+/// CR 102.3 + CR 508.1b: an attacked opponent named as an attack destination —
+/// "one of your opponents" or "an opponent" (Kaalia of the Vast: "Whenever
+/// Kaalia attacks an opponent"). Both name a player who is an opponent of the
+/// trigger's controller, so a planeswalker attack does not qualify.
+fn parse_attacked_opponent(input: &str) -> OracleResult<'_, ()> {
+    alt((
+        parse_one_of_your_opponents,
+        value((), tag::<_, _, OracleError<'_>>("an opponent")),
+    ))
+    .parse(input)
+}
+
 /// CR 508.1b + CR 508.3a: both legs name attack destinations. The
 /// planeswalker leg carries the same opponent relation as the player leg.
 fn parse_opponent_attack_destination(input: &str) -> OracleResult<'_, AttackTargetFilter> {
-    let (rest, ()) = parse_one_of_your_opponents(input)?;
+    let (rest, ()) = parse_attacked_opponent(input)?;
     alt((
         value(
             AttackTargetFilter::PlayerOrPlaneswalker,
@@ -2020,6 +2032,7 @@ fn condition_introduces_casting_player(cond_lower: &str) -> bool {
                     tag::<_, _, OracleError<'_>>("a player"),
                     tag("another player"),
                     tag("an opponent"),
+                    tag("enchanted player"),
                 )),
                 tag(" casts "),
             ),
@@ -7472,6 +7485,14 @@ fn hoist_unless_pay_modifier(
     let Some(unless_pos) = tp.find(" unless ") else {
         return (text.to_string(), None);
     };
+    // CR 113.3 + CR 118.12: an "unless" inside a quoted ability belongs to the ability
+    // the effect gives ("create a … token with \"{1}, Sacrifice this token: Counter
+    // target noncreature spell unless its controller pays {1}.\"" — Mage's
+    // Attendant), never to the trigger that gives it.
+    let quotes_before = text[..unless_pos].chars().filter(|c| *c == '"').count();
+    if quotes_before % 2 == 1 {
+        return (text.to_string(), None);
+    }
 
     // CR 603.7a + CR 118.12a (issue #4369): when the "unless you pay" lives in a
     // DELAYED-trigger sentence ("At the beginning of [the/your] next ..., sacrifice
@@ -7596,7 +7617,8 @@ fn hoist_unless_pay_modifier(
     ))
     .parse(after_unless);
     if let Ok((after_payer, payer)) = declared_target_payer {
-        if let Some((cost, _)) = parse_unless_they_branch_by_verb(after_payer) {
+        if let Some((first, after_first)) = parse_unless_they_branch_by_verb(after_payer) {
+            let cost = parse_unless_cost_continuations(first, after_first);
             let cleaned = text[..unless_pos].trim().to_string();
             return (cleaned, Some(UnlessPayModifier { cost, payer }));
         }
@@ -8928,13 +8950,17 @@ pub(crate) fn parse_unless_they_alt_cost_chain(after_unless: &str) -> Option<Unl
     let (first, after_first) = parse_unless_they_single_alt_cost(after_unless)?;
     let payer = first.payer;
 
-    // CR 118.12a: Greedily consume " or {alt_cost}" continuations to build
-    // a disjunctive `OneOf`. English elides the second-clause subject
-    // pronoun ("unless they sacrifice X or discard Y" — the "they" before
-    // "discard" is implicit). `parse_unless_they_continuation` accepts
-    // either form, dispatching by verb.
-    let mut costs = vec![first.cost];
-    let mut remainder = after_first;
+    let cost = parse_unless_cost_continuations(first.cost, after_first);
+    Some(UnlessAltCost { cost, payer })
+}
+
+/// CR 118.12a: Greedily consume " or {alt_cost}" continuations after the
+/// `first` alternative to build a disjunctive `OneOf`. English elides the
+/// second-clause subject ("unless they sacrifice X or discard Y", "unless target
+/// opponent sacrifices X or pays 3 life"): the player named or referred to before
+/// the first verb pays whichever alternative they choose.
+fn parse_unless_cost_continuations(first: AbilityCost, mut remainder: &str) -> AbilityCost {
+    let mut costs = vec![first];
     while let Ok((after_or, _)) = tag::<_, _, OracleError<'_>>(" or ").parse(remainder) {
         let Some((next_cost, after_next)) = parse_unless_they_continuation(after_or) else {
             break;
@@ -8942,13 +8968,10 @@ pub(crate) fn parse_unless_they_alt_cost_chain(after_unless: &str) -> Option<Unl
         costs.push(next_cost);
         remainder = after_next;
     }
-
-    let cost = if costs.len() == 1 {
-        costs.pop()?
-    } else {
-        AbilityCost::OneOf { costs }
-    };
-    Some(UnlessAltCost { cost, payer })
+    match <[AbilityCost; 1]>::try_from(costs) {
+        Ok([only]) => only,
+        Err(costs) => AbilityCost::OneOf { costs },
+    }
 }
 
 /// CR 118.12a: An "unless [subject] [verb] …" alternative cost together with
@@ -22011,12 +22034,10 @@ fn try_parse_event(
         )
         .parse(after)
         .is_ok();
-        let attacks_one_of_your_opponents = preceded(
-            tag::<_, _, OracleError<'_>>(" "),
-            parse_one_of_your_opponents,
-        )
-        .parse(after)
-        .is_ok();
+        let attacks_one_of_your_opponents =
+            preceded(tag::<_, _, OracleError<'_>>(" "), parse_attacked_opponent)
+                .parse(after)
+                .is_ok();
         if attacks_one_of_your_opponents && attack_target_parsed.is_none() {
             return Some(unknown_trigger_definition(full_lower));
         }
@@ -22084,7 +22105,10 @@ fn try_parse_event(
         if subject_is_player(subject) {
             def.valid_source = Some(subject.clone());
         } else {
-            def.valid_card = Some(subject.clone());
+            // CR 303.4b + CR 301.5a: "an enchanted creature … attacks" names any
+            // enchanted creature, not the one this ability's source enchants
+            // (Kestia, the Cultivator, bestowed).
+            def.valid_card = Some(attack_rider_source_independent(subject.clone()));
         }
         def.attack_target_filter = attack_target_filter;
         // CR 603.2 + CR 508.1b: a `who`-headed relative clause narrows the
@@ -26424,7 +26448,15 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
         // "exactly one" / "one or fewer" (EQ/LE) must enforce the count exactly and
         // therefore fall through to the `AttackersDeclaredCount` path below instead
         // of firing on 2+ attackers.
-        def.valid_card = Some(filter);
+        // CR 508.3e + CR 508.1b: "attacks YOU with one or more creatures"
+        // (Struggle for Project Purity) gates on the creatures attacking you —
+        // which also makes the batch's subject count ("that many") the number
+        // of creatures attacking you, not every attacker declared.
+        def.valid_card = Some(if attacks_you {
+            attacking_you_filter(filter)?
+        } else {
+            filter
+        });
         return Some((mode, def));
     }
 
@@ -26462,6 +26494,20 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
     });
 
     Some((mode, def))
+}
+
+/// CR 508.1b: narrow an attacker head noun to the creatures attacking the
+/// trigger's controller directly (not a planeswalker or battle). `None` for a
+/// head noun that is not a typed filter, so the head declines.
+fn attacking_you_filter(filter: TargetFilter) -> Option<TargetFilter> {
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    typed.properties.push(FilterProp::Attacking {
+        defender: Some(ControllerRef::You),
+        scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
+    });
+    Some(TargetFilter::Typed(typed))
 }
 
 /// CR 508.3c + CR 603.2: "whenever [a player] attacks with [a creature]" triggers
@@ -27701,6 +27747,12 @@ fn try_parse_phase_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinitio
     if def.valid_target.is_none() {
         def.valid_target =
             nom_primitives::scan_at_word_boundaries(phase_text, parse_each_players_possessive);
+    }
+    if def.valid_target.is_none() {
+        def.valid_target = nom_primitives::scan_at_word_boundaries(
+            phase_text,
+            parse_designation_holder_possessive,
+        );
     }
     if scan_contains(phase_text, "chosen player's")
         || scan_contains(phase_text, "chosen player\u{2019}s ")
@@ -30323,6 +30375,18 @@ pub(crate) fn parse_post_spell_modifier(modifier: &str) -> Option<TargetFilter> 
         }
     }
 
+    // CR 115.9b: "with one or more targets" (Voracious Bibliophile).
+    if all_consuming(tag::<_, _, OracleError<'_>>("with one or more targets"))
+        .parse(modifier)
+        .is_ok()
+    {
+        return Some(TargetFilter::Typed(TypedFilter::default().properties(
+            vec![FilterProp::Targets {
+                filter: Box::new(TargetFilter::Any),
+            }],
+        )));
+    }
+
     // CR 107.3a + CR 202.1: "with {X} in its mana cost" (Brass Infiniscope) /
     // "with a mana cost that contains {X}" (Unbound Flourishing): the mana symbol
     // {X} literally appears in the spell's mana cost.
@@ -32913,6 +32977,23 @@ fn parse_each_players_possessive(input: &str) -> OracleResult<'_, TargetFilter> 
             value(TargetFilter::Opponent, tag("opponent")),
         )),
         alt((tag("'s "), tag("\u{2019}s "), tag("s "))),
+    )
+    .parse(input)
+}
+
+/// CR 725.1 + CR 603.2b: "the monarch's <step>" is a step of the turn of the
+/// player who holds the designation (Archivist of Gondor: "At the beginning of
+/// the monarch's end step, that player draws a card"). While no player holds
+/// the designation no turn matches, so nothing triggers.
+fn parse_designation_holder_possessive(input: &str) -> OracleResult<'_, TargetFilter> {
+    map(
+        terminated(
+            super::oracle_nom::target::parse_designation_holder,
+            alt((tag("'s "), tag("\u{2019}s "))),
+        ),
+        |designation| TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::DesignationHolder { designation }),
+        },
     )
     .parse(input)
 }

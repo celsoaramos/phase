@@ -54,7 +54,7 @@ use super::super::oracle_static::{
     parse_static_line_multi, parse_targeting_bypass_tail, peel_compound_all_quantified_conjuncts,
 };
 use super::super::oracle_target::{
-    bare_pronoun_names_ability_source, parse_block_filter_phrase, parse_target,
+    bare_pronoun_names_ability_source, parse_block_filter_phrase_in, parse_target,
     parse_target_with_ctx, parse_target_with_syntax, parse_type_phrase_folding,
     parse_type_phrase_folding_with_ctx, BlockFilterPhrase, TargetSyntax,
 };
@@ -277,19 +277,40 @@ pub(crate) fn active_player_may(lower: &str) -> bool {
         .is_ok()
 }
 
-pub(crate) fn parent_target_controller_may_sacrifice(lower: &str) -> bool {
-    preceded(
-        tag::<_, _, OracleError<'_>>("its controller may sacrifice "),
-        alt((
-            tag("it"),
-            tag("that permanent"),
-            tag("that creature"),
-            tag("that artifact"),
-            tag("that enchantment"),
-        )),
-    )
-    .parse(lower)
-    .is_ok()
+/// CR 608.2d + CR 109.4: true when `lower` begins with "its controller may
+/// sacrifice/exile <the chosen object>" — that object's controller announces the
+/// may (Star Athlete, Disorienting Choice, Livio, Oathsworn Sentinel).
+pub(crate) fn parent_target_controller_may_give_up_object(lower: &str) -> bool {
+    let subject_led = |input| {
+        value(
+            (),
+            (
+                tag::<_, _, OracleError<'_>>("its controller may "),
+                alt((tag("sacrifice "), tag("exile "))),
+                alt((
+                    tag("it"),
+                    tag("that permanent"),
+                    tag("that creature"),
+                    tag("that artifact"),
+                    tag("that enchantment"),
+                )),
+            ),
+        )
+        .parse(input)
+    };
+    // The clause opens with the subject, or with the "for each … chosen this
+    // way, " head that names what "its" refers to.
+    subject_led(lower).is_ok()
+        || preceded(
+            (
+                tag("for each "),
+                take_until(" this way, "),
+                tag(" this way, "),
+            ),
+            subject_led,
+        )
+        .parse(lower)
+        .is_ok()
 }
 
 pub(super) fn try_parse_subject_predicate_ast(
@@ -406,6 +427,14 @@ pub(super) fn try_parse_subject_predicate_ast(
     // drops the same-name mass debuff (issue #4727).
     if let Some(clause) = try_parse_target_and_same_name_pump_clause(text, ctx) {
         return Some(clause);
+    }
+
+    // CR 207.2c + CR 611.2c: "target creature and each other creature that
+    // shares a color with it gain haste until end of turn" (Radiance). The
+    // generic continuous clause would keep only the chosen target and drop the
+    // fan-out population.
+    if let Some(ast) = try_parse_target_and_fanout_continuous_clause(text, ctx) {
+        return Some(ast);
     }
 
     if let Some(clause) = try_parse_subject_additive_type_clause(text, ctx) {
@@ -2214,8 +2243,8 @@ fn try_parse_source_and_other_restriction_clause(
         parse_source_and_target_subjects(TextPair::new(subject, &subject_lower), &mut tentative)?;
     let secondary_multi = secondary_application.multi_target.clone();
 
-    let primary_clause = build_restriction_clause(primary_application.clone(), predicate)?;
-    let mut secondary_clause = build_restriction_clause(secondary_application, predicate)?;
+    let primary_clause = build_restriction_clause(primary_application.clone(), predicate, ctx)?;
+    let mut secondary_clause = build_restriction_clause(secondary_application, predicate, ctx)?;
     secondary_clause.multi_target = secondary_multi;
     let (secondary_def, history) =
         super::ability_definition_from_clause(AbilityKind::Spell, secondary_clause);
@@ -2646,6 +2675,96 @@ fn try_parse_target_and_same_name_pump_clause(
     })
 }
 
+/// CR 207.2c + CR 608.2c + CR 611.2c: "target `<X>` and each other `<X>` that
+/// shares a color with it `<continuous predicate>`" — Surge of Zeal ("gain
+/// haste until end of turn"), Bathe in Light ("gain protection from the chosen
+/// color"), Incite Hysteria ("gain \"This creature can't block.\""), Wojek
+/// Siren ("get +1/+1 until end of turn"). One instruction names two audiences:
+/// the announced target (CR 115.1) takes the predicate as the primary effect,
+/// and the population picked relative to it ([`super::parse_fanout_relation`],
+/// shared with the Radiance damage fan-out) takes the same predicate as a
+/// chained sub-ability. The population excludes the target itself, so a P/T
+/// change is not applied to it twice (CR 611.2a).
+fn try_parse_target_and_fanout_continuous_clause(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ClauseAst> {
+    let verb_start = find_predicate_start(text)?;
+    let subject = text[..verb_start].trim();
+    let predicate = text[verb_start..].trim();
+    let subject_lower = subject.to_lowercase();
+    let (primary_tp, secondary_tp) =
+        TextPair::new(subject, &subject_lower).split_around(" and ")?;
+    let (rest, relation) = preceded(
+        tag::<_, _, OracleError<'_>>("each other "),
+        super::parse_fanout_relation,
+    )
+    .parse(secondary_tp.lower.trim())
+    .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+
+    let mut tentative = ctx.clone();
+    let primary = parse_subject_application_for(
+        primary_tp.original.trim(),
+        &mut tentative,
+        AnaphorConsumer::AffectedObject,
+    )?;
+    let Some(TargetFilter::Typed(target_typed)) = primary.target.as_ref() else {
+        return None;
+    };
+    if primary.multi_target.is_some() || primary.is_optional {
+        return None;
+    }
+    let population = super::fanout_population(target_typed, relation);
+
+    let primary_clause = build_continuous_clause(primary.clone(), predicate, &tentative, false)?;
+    let secondary_application = SubjectApplication {
+        affected: TargetFilter::Typed(population),
+        target: None,
+        multi_target: None,
+        inherits_parent: false,
+        is_optional: false,
+        player_anaphor: None,
+    };
+    let secondary_clause =
+        build_continuous_clause(secondary_application, predicate, &tentative, false)?;
+    if primary_clause.sub_ability.is_some() || secondary_clause.sub_ability.is_some() {
+        return None;
+    }
+    // CR 608.2c: the population rides as a chained sub-ability. At resolution
+    // its `SharesQuality`/`DistinctFrom` references read the chain's chosen
+    // target, and the population is fixed then (CR 611.2c).
+    let (secondary_def, history) =
+        super::ability_definition_from_clause(AbilityKind::Spell, secondary_clause);
+    if !history.is_empty() {
+        return None;
+    }
+    // CR 611.2a: the link keeps the window its own clause parsed, verbatim
+    // (#7962); a windowless link takes the resolver's end-of-turn fallback, as
+    // the same-name recognizer's mass link does.
+    let sub_ability = Some(Box::new(secondary_def));
+    *ctx = tentative;
+
+    Some(ClauseAst::SubjectPredicate {
+        subject: Box::new(SubjectPhraseAst {
+            affected: Some(primary.affected),
+            target: primary.target,
+            multi_target: None,
+            inherits_parent: primary.inherits_parent,
+            is_optional: primary.is_optional,
+            player_anaphor: primary.player_anaphor,
+        }),
+        predicate: Box::new(PredicateAst::Continuous {
+            effect: primary_clause.effect,
+            duration: primary_clause.duration,
+            sub_ability,
+            onset: primary_clause.entry_onset,
+        }),
+    })
+}
+
 /// Walks a `TargetFilter` for `FilterProp::SameNameAsParentTarget` (parser-side
 /// mirror of the runtime `filter_refs_same_name_as_parent_target`).
 fn filter_carries_same_name_as_parent_target(filter: &TargetFilter) -> bool {
@@ -2812,7 +2931,7 @@ fn try_parse_subject_restriction_clause(
             is_optional: false,
             player_anaphor: None,
         };
-        return build_restriction_clause(application, predicate);
+        return build_restriction_clause(application, predicate, ctx);
     }
 
     // CR 608.2c + CR 615.1a: "A creature dealt damage this way can't block this
@@ -3487,7 +3606,7 @@ fn try_parse_subject_restriction_clause(
         return None;
     }
     let application = parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;
-    let mut clause = build_restriction_clause(application, predicate)?;
+    let mut clause = build_restriction_clause(application, predicate, ctx)?;
     // CR 611.2a: "this turn" on the cast-relative subject also bounds the
     // resolved rule effect; it is not an indefinite grant over future turns.
     if clause.duration.is_none() {
@@ -7178,7 +7297,7 @@ fn build_restriction_remainder_sub_ability(
     if !matches!(application.target, None | Some(TargetFilter::Typed(_))) {
         return None;
     }
-    let clause = build_restriction_clause(application.clone(), remainder)?;
+    let clause = build_restriction_clause(application.clone(), remainder, &mut ctx.clone())?;
     let (mut def, _) =
         super::ability_definition_from_clause(crate::types::ability::AbilityKind::Spell, clause);
     if let Effect::GenericEffect { target, .. } = def.effect.as_mut() {
@@ -7790,10 +7909,21 @@ fn build_continuous_clause(
         });
     }
 
-    let modifications = parse_continuous_modifications(predicate_text);
+    let mut modifications = parse_continuous_modifications(predicate_text);
     if modifications.is_empty() {
         return None;
     }
+    // CR 113.11: "… and can't have hexproof or shroud" (Arcane Lighthouse) keeps the
+    // keywords off for the duration, as well as removing them now.
+    modifications.extend(
+        crate::parser::oracle_static::parse_cant_have_or_gain_keywords(
+            &predicate_text.to_lowercase(),
+        )
+        .into_iter()
+        .map(|keyword| ContinuousModification::AddStaticMode {
+            mode: StaticMode::CantHaveKeyword { keyword },
+        }),
+    );
 
     let affected = static_affected_for_application(&application);
 
@@ -7965,41 +8095,21 @@ fn build_continuous_clause(
     })
 }
 
-/// CR 702.62a + CR 702.62b + CR 611.2a + CR 608.2c: Recognize the plural,
-/// set-referencing "cards exiled this way gain <kw>" continuous keyword grant.
-/// This is the plural / relative-clause sibling of the singular "If it doesn't
-/// have suspend, it gains suspend" grant (Jhoira of the Ghitu, The Tenth
-/// Doctor): the subject "cards exiled this way" is a back-reference (CR 608.2c
-/// "this way") to the chain's tracked set, which the `GenericEffect` resolver
-/// broadcasts the grant to via `ParentTarget`.
+/// CR 702.62a + CR 702.62b + CR 611.2a + CR 608.2c: Recognize the
+/// set-referencing "cards exiled this way gain <kw>" continuous keyword grant
+/// (and its distributive singular "each card exiled this way gains <kw>").
+/// "This way" is a back-reference (CR 608.2c) to the cards this ability's exile
+/// instructions moved: the subject lowers to the chain's tracked set bound to
+/// the exile action, so a card the ability exiled without targeting it (Sinister
+/// Concierge exiling itself) is named too.
 ///
-/// Parameterized on the keyword (never Suspend-hardcoded) so it covers the whole
-/// "cards exiled this way gain <kw>" class (only the "exiled this way" head is
-/// matched today — no "affected this way" arm). The produced clause is
-/// byte-for-byte the Jhoira/Tenth suspend-grant shape.
+/// Parameterized on the keyword, so it covers the whole class. Two qualifiers
+/// narrow the members, read once as the grant resolves (CR 611.2c): a card type
+/// ("creature cards exiled this way", Lukka, Coppercoat Outcast) and the
+/// restrictive "that don't have <kw>" (CR 702.62a), which keeps a card that
+/// already has suspend from gaining a second instance.
 ///
-/// The optional "that don't have <kw>" restrictive clause (CR 702.62a) is
-/// recognised by the parser but results in a strict-failure (`None`), because it
-/// is a PER-MEMBER predicate over a whole tracked set and no existing condition
-/// variant expresses that. The SINGULAR anaphor ("if it doesn't have <kw>") is
-/// covered — it lowers to `AbilityCondition::TargetMatchesFilter` with
-/// `FilterProp::WithoutKeywordKind`, re-anchored to
-/// `CostPaidObjectMatchesFilter` by clause context (see
-/// `rewrite_keyword_anaphor_for_cost_paid_parent`) — but both of those test ONE
-/// subject: the ability's first object target, or the single cost-paid snapshot.
-/// `AbilityCondition::ZoneChangedThisWay` covers the set, yet only as an
-/// EXISTENTIAL ("some card exiled this way matches"), which answers a different
-/// question than "exclude each member that already has the keyword".
-///
-/// Attaching any of the three therefore produces an unconditional overgrant for
-/// the plural form — already-<kw> cards would still receive a redundant grant,
-/// clobbering their printed parameters. Until a per-member predicate over a
-/// tracked set exists, "cards exiled this way that don't have <kw> gain <kw>"
-/// stays a documented strict-failure deferred to `Unimplemented`.
-///
-/// Returns `None` (strict-failure to `Unimplemented`) when the restrictive
-/// clause is present or when the predicate is not a recognised "gain <kw>"
-/// keyword grant.
+/// Returns `None` when the predicate is not a recognised "gain <kw>" grant.
 pub(super) fn try_parse_exiled_this_way_keyword_grant(
     text: &str,
     ctx: &ParseContext,
@@ -8014,6 +8124,10 @@ pub(super) fn try_parse_exiled_this_way_keyword_grant(
                 alt((
                     tag("the cards exiled this way"),
                     tag("a card exiled this way"),
+                    // CR 608.2c: the distributive singular names the same set
+                    // (Sinister Concierge: "Each card exiled this way that
+                    // doesn't have suspend gains suspend").
+                    tag("each card exiled this way"),
                     tag("cards exiled this way"),
                 )),
             ),
@@ -8031,12 +8145,8 @@ pub(super) fn try_parse_exiled_this_way_keyword_grant(
         .parse(i)
     })?;
 
-    // Detect the restrictive "that don't have <kw>" clause (CR 702.62a).
-    // When present, strict-fail: a PER-MEMBER predicate over the exiled tracked
-    // set is not yet expressible. The singular anaphor's two lowerings each test
-    // one subject and `ZoneChangedThisWay` is a set existential, so attaching any
-    // of them here would silently overgrant — see the fn doc for the full
-    // explanation.
+    // Detect the restrictive "that don't have <kw>" clause (CR 702.62a), a
+    // per-member predicate the set's members are read through.
     let after_head_lower = after_head.to_lowercase();
     let restrictive = nom_on_lower(after_head, &after_head_lower, |i| {
         let (i, _) = tag(" that do").parse(i)?;
@@ -8053,52 +8163,44 @@ pub(super) fn try_parse_exiled_this_way_keyword_grant(
     // CR 702.62a + CR 611.2c: "that don't have <kw>" is a per-member predicate,
     // read once as the grant resolves: only the members lacking the keyword
     // ability at that moment receive it, and the affected set stays fixed.
-    let (after_head, affected) = match restrictive {
+    let mut qualifiers = Vec::new();
+    let after_head = match restrictive {
         Some((keyword_text, rest)) => {
             let value = super::conditions::pronoun_keyword_presence_kind(keyword_text)?;
-            (
-                rest,
-                TargetFilter::And {
-                    filters: vec![
-                        TargetFilter::ParentTarget,
-                        TargetFilter::Typed(TypedFilter {
-                            properties: vec![FilterProp::WithoutKeywordKind { value }],
-                            ..Default::default()
-                        }),
-                    ],
-                },
-            )
+            qualifiers.push(TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::WithoutKeywordKind { value }],
+                ..Default::default()
+            }));
+            rest
         }
-        None => (after_head, TargetFilter::ParentTarget),
+        None => after_head,
     };
-    // The type qualifier joins the conjunction the set is read through, beside
-    // any "that don't have <kw>" one.
-    let affected = match member_type {
-        None => affected,
-        Some(core_type) => {
-            let member = TargetFilter::Typed(TypedFilter::new(
-                super::conditions::core_type_to_type_filter(core_type),
-            ));
-            let mut filters = match affected {
-                TargetFilter::And { filters } => filters,
-                set => vec![set],
-            };
-            filters.push(member);
-            TargetFilter::And { filters }
-        }
+    // CR 109.2a: the type qualifier ("creature cards exiled this way") joins the
+    // predicate the members are read through.
+    if let Some(core_type) = member_type {
+        qualifiers.push(TargetFilter::Typed(TypedFilter::new(
+            super::conditions::core_type_to_type_filter(core_type),
+        )));
+    }
+    let member_filter = match qualifiers.len() {
+        0 => TargetFilter::Any,
+        1 => qualifiers.remove(0),
+        _ => TargetFilter::And {
+            filters: qualifiers,
+        },
     };
-
-    // The predicate must be a "gain <kw>" continuous keyword grant; reuse the
-    // shared `build_continuous_clause` machinery (which applies the keyword-driven
-    // `Suspend → Permanent` duration rule per CR 611.2a). `target.is_some()` maps
-    // `affected` to the runtime-bound `ParentTarget` back-reference.
-    // A qualified set keeps its qualifier as the static's `affected`; the bare
-    // set binds through the `ParentTarget` back-reference.
-    let target =
-        matches!(affected, TargetFilter::ParentTarget).then_some(TargetFilter::ParentTarget);
+    // CR 608.2c: "exiled this way" names the cards this ability's exile
+    // instructions moved — the chain's set, bound to the exile action. The
+    // set holds every card the ability exiled (Sinister Concierge exiles itself
+    // and its target), which a declared target alone would not name.
+    let affected = TargetFilter::TrackedSetFiltered {
+        id: crate::types::identifiers::TrackedSetId(0),
+        filter: Box::new(member_filter),
+        caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+    };
     let application = SubjectApplication {
         affected,
-        target,
+        target: None,
         multi_target: None,
         inherits_parent: false,
         is_optional: false,
@@ -8269,6 +8371,45 @@ fn monarch_subject_target(application: &SubjectApplication) -> Option<TargetFilt
         Some(filter) => filter.is_player_scope().then(|| filter.clone()),
         None => Some(TargetFilter::Controller),
     }
+}
+
+/// The trailing "[until end of turn] and gains <keywords>" of a "becomes a copy of
+/// <object>" clause, as a grant to the copy's recipients; the window printed before
+/// the "and" becomes the copy's `duration`. `None` when `rest` has no
+/// such tail or any part of it is unread.
+#[inline(never)]
+fn copy_clause_keyword_grant(
+    application: &SubjectApplication,
+    rest: &str,
+    duration: &mut Option<Duration>,
+) -> Option<Effect> {
+    let (grant, (copy_window, ..)) = (
+        opt(tag::<_, _, OracleError<'_>>(" until end of turn")),
+        tag(" and "),
+        peek(alt((tag("gains "), tag("gain ")))),
+    )
+        .parse(rest)
+        .ok()?;
+    let modifications = parse_continuous_modifications(grant);
+    if modifications.is_empty()
+        || !modifications
+            .iter()
+            .all(|m| matches!(m, ContinuousModification::AddKeyword { .. }))
+    {
+        return None;
+    }
+    if copy_window.is_some() {
+        *duration = Some(Duration::UntilEndOfTurn);
+    }
+    Some(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(static_affected_for_application(application))
+            .modifications(modifications)
+            .description(grant.to_string())],
+        duration: duration.clone(),
+        target: application.target.clone(),
+        end_cost: None,
+    })
 }
 
 fn build_become_clause(
@@ -8566,7 +8707,7 @@ fn build_become_clause(
         // correctly. Falls through to (text.to_string(), None) when no
         // mid-sentence duration is present (Irma class).
         let (after_copy_owned, mid_sentence_duration) = strip_pre_except_duration(after_copy);
-        let duration = mid_sentence_duration.map(Some).unwrap_or(duration);
+        let mut duration = mid_sentence_duration.map(Some).unwrap_or(duration);
 
         // `parse_target` lower-cases internally; pass it the lowercase tail so
         // its returned remainder is also lowercase (we'll feed that to
@@ -8607,6 +8748,28 @@ fn build_become_clause(
                 .map(|(_, mods)| mods)
                 .unwrap_or_default();
         let recipient = copy_recipient_for_application(&application, &target);
+        if let Some(grant) = copy_clause_keyword_grant(&application, remainder, &mut duration) {
+            // CR 608.2c + CR 707.2: "… becomes a copy of target creature you control
+            // until end of turn and gains haste until end of turn" (March from Velis
+            // Vel) is one instruction. The grant isn't part of the copy, so it is a
+            // separate effect, and it goes first because the recipients stop matching
+            // their own description once they are copies.
+            let mut copy = AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::BecomeCopy {
+                    target,
+                    recipient,
+                    duration: duration.clone(),
+                    mana_value_limit: None,
+                    additional_modifications,
+                },
+            );
+            copy.duration = duration.clone();
+            let mut clause = super::parsed_clause(grant);
+            clause.duration = duration;
+            clause.sub_ability = Some(Box::new(copy));
+            return Some(clause);
+        }
         return Some(ParsedEffectClause {
             history: Vec::new(),
             damage_source_subject: None,
@@ -9508,6 +9671,7 @@ fn embedded_restriction_duration(lower: &str) -> Option<Duration> {
 fn build_restriction_clause(
     application: SubjectApplication,
     predicate: &str,
+    ctx: &mut ParseContext,
 ) -> Option<ParsedEffectClause> {
     let normalized = deconjugate_verb(predicate);
     let (predicate, duration) = super::strip_trailing_duration(&normalized);
@@ -9808,7 +9972,7 @@ fn build_restriction_clause(
 
     // CR 508.1d / CR 509.1a: Restriction predicates for attack/block/target.
     // Compound restrictions ("can't attack or block") produce multiple StaticDefinition entries.
-    let modes = parse_restriction_modes(&lower)?;
+    let modes = parse_restriction_modes_in(&lower, ctx)?;
 
     // CR 502.3: "doesn't untap during its controller's next untap step" —
     // override duration to UntilControllerNextUntapStep when the predicate
@@ -10264,6 +10428,12 @@ fn parse_cant_block_object_predicate(input: &str) -> OracleResult<'_, TargetFilt
 /// Parse restriction predicates into one or more `StaticMode` variants.
 /// Handles simple ("can't block") and compound ("can't attack or block") patterns.
 pub(crate) fn parse_restriction_modes(lower: &str) -> Option<Vec<StaticMode>> {
+    parse_restriction_modes_in(lower, &mut ParseContext::default())
+}
+
+/// [`parse_restriction_modes`] for a predicate whose filter may name a player the
+/// resolving instructions have in scope ("creatures that player controls").
+fn parse_restriction_modes_in(lower: &str, ctx: &mut ParseContext) -> Option<Vec<StaticMode>> {
     // Negation prefix × verb-phrase-list grammar (CLAUDE.md "Compose nom
     // combinators, don't enumerate permutations"): "can't"/"cannot" applies
     // once and distributes over a comma/or-separated list of
@@ -10347,7 +10517,7 @@ pub(crate) fn parse_restriction_modes(lower: &str) -> Option<Vec<StaticMode>> {
         // before and therefore never folds.
         let phrase = match parse_chosen_qualifier_subject(&filter_tp) {
             Some(chosen) => BlockFilterPhrase::from_whole_phrase_filter(chosen),
-            None => parse_block_filter_phrase(filter_text),
+            None => parse_block_filter_phrase_in(filter_text, ctx),
         };
         match phrase {
             BlockFilterPhrase::Filter { filter, .. } => {
@@ -10597,7 +10767,11 @@ fn try_parse_dealt_damage_this_way_subject_restriction(
         .parse(lower)
         .ok()?;
     let predicate = text[lower.len() - rest.len()..].trim();
-    build_restriction_clause(cant_be_regenerated_tracked_set_application(), predicate)
+    build_restriction_clause(
+        cant_be_regenerated_tracked_set_application(),
+        predicate,
+        &mut ParseContext::default(),
+    )
 }
 
 fn strip_dealt_damage_this_way_player_anaphor(lower: &str) -> Option<&str> {
@@ -10903,7 +11077,7 @@ fn build_goaded_restriction_clause(
     }
     let mut static_abilities = vec![goaded_designation_installer(affected)];
     for predicate in predicates {
-        let clause = build_restriction_clause(application.clone(), predicate)?;
+        let clause = build_restriction_clause(application.clone(), predicate, ctx)?;
         // A conjunct carrying its own duration is not this shape.
         if clause.duration.is_some() {
             return None;
@@ -12144,6 +12318,7 @@ mod tests {
         assert!(rest.is_empty());
         assert!(matches!(&target, TargetFilter::Or { filters } if filters.len() == 2));
         let slot = DeclaredSlotEntry {
+            chooser: None,
             index: Some(0),
             filter: target.clone(),
         };
@@ -12199,6 +12374,7 @@ mod tests {
             DeclaredSlotRegistry::Known(vec![
                 slot.clone(),
                 DeclaredSlotEntry {
+                    chooser: None,
                     index: Some(1),
                     ..slot
                 },
@@ -12951,12 +13127,12 @@ mod tests {
         assert!(try_parse_become_basic_land_type_modifications("black").is_none());
     }
 
-    // CR 702.62a + CR 702.62b + CR 611.2a: "Cards exiled this way gain suspend"
-    // (unconditional form — no "that don't have" clause) must produce the
-    // GenericEffect{AddKeyword(Suspend), ParentTarget, Permanent} shape that
-    // matches the singular Jhoira/Tenth suspend-grant, with no condition set.
+    // CR 702.62a + CR 702.62b + CR 611.2a + CR 608.2c: "Cards exiled this way
+    // gain suspend" (unconditional form — no "that don't have" clause) grants
+    // suspend permanently to every member of the chain's exile set, with no
+    // condition and no declared target.
     #[test]
-    fn exiled_this_way_suspend_grant_matches_singular_shape() {
+    fn exiled_this_way_suspend_grant_names_the_exiled_set() {
         use crate::types::keywords::Keyword;
         let ctx = ParseContext::default();
         let clause =
@@ -12975,8 +13151,16 @@ mod tests {
             panic!("expected GenericEffect, got {:?}", clause.effect);
         };
         assert_eq!(*duration, Some(Duration::Permanent));
-        assert_eq!(*target, Some(TargetFilter::ParentTarget));
+        assert_eq!(*target, None);
         assert_eq!(static_abilities.len(), 1);
+        assert_eq!(
+            static_abilities[0].affected,
+            Some(TargetFilter::TrackedSetFiltered {
+                id: crate::types::identifiers::TrackedSetId(0),
+                filter: Box::new(TargetFilter::Any),
+                caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+            })
+        );
         assert!(static_abilities[0].modifications.iter().any(|m| matches!(
             m,
             ContinuousModification::AddKeyword {
@@ -13012,8 +13196,10 @@ mod tests {
 
     // CR 608.2c + CR 611.2c: the "that don't have <kw>" restrictive clause
     // narrows the set at resolution — the grant's `affected` is the exiled set
-    // AND the keyword's absence, so a member that already has the keyword is
-    // not granted a second instance.
+    // read through the keyword's absence, so a member that already has the
+    // keyword is not granted a second instance. The distributive singular
+    // ("each card exiled this way that doesn't have <kw> gains <kw>") names
+    // the same set.
     #[test]
     fn exiled_this_way_with_restrictive_clause_narrows_the_set() {
         use crate::types::ability::{FilterProp, TypedFilter};
@@ -13028,6 +13214,10 @@ mod tests {
                 "Cards exiled this way that don't have flying gain flying",
                 KeywordKind::Flying,
             ),
+            (
+                "Each card exiled this way that doesn't have suspend gains suspend",
+                KeywordKind::Suspend,
+            ),
         ] {
             let clause = try_parse_exiled_this_way_keyword_grant(text, &ctx)
                 .unwrap_or_else(|| panic!("{text} must parse"));
@@ -13039,14 +13229,13 @@ mod tests {
             };
             assert_eq!(
                 static_abilities[0].affected,
-                Some(TargetFilter::And {
-                    filters: vec![
-                        TargetFilter::ParentTarget,
-                        TargetFilter::Typed(
-                            TypedFilter::default()
-                                .properties(vec![FilterProp::WithoutKeywordKind { value: kind }])
-                        ),
-                    ],
+                Some(TargetFilter::TrackedSetFiltered {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                    filter: Box::new(TargetFilter::Typed(
+                        TypedFilter::default()
+                            .properties(vec![FilterProp::WithoutKeywordKind { value: kind }])
+                    )),
+                    caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
                 }),
                 "{text}"
             );
@@ -13140,7 +13329,10 @@ mod tests {
         };
         assert!(matches!(
             &static_abilities[0].affected,
-            Some(TargetFilter::And { filters }) if filters[0] == TargetFilter::ParentTarget
+            Some(TargetFilter::TrackedSetFiltered {
+                caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+                ..
+            })
         ));
     }
 

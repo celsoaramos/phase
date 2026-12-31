@@ -4686,6 +4686,296 @@ fn bile_blight_target_and_same_name_creatures_emit_pump_plus_pumpall() {
     assert_eq!(sub.duration, None);
 }
 
+/// CR 508.3e + CR 508.1b: "a player attacks you with one or more creatures"
+/// gates on the creatures attacking you; "a player attacks with one or more
+/// creatures" stays a bare creature gate.
+#[test]
+fn player_attacks_you_with_creatures_gates_on_creatures_attacking_you() {
+    let def = crate::parser::oracle_trigger::parse_trigger_line(
+        "Whenever a player attacks you with one or more creatures, that player gets twice that many rad counters.",
+        "Struggle for Project Purity",
+    );
+    assert_eq!(def.mode, TriggerMode::Attacks);
+    assert!(
+        matches!(
+            &def.valid_card,
+            Some(TargetFilter::Typed(tf)) if tf.properties.contains(&FilterProp::Attacking {
+                defender: Some(ControllerRef::You),
+                scope: AttackDefenderMatch::DirectPlayer,
+            })
+        ),
+        "{:?}",
+        def.valid_card
+    );
+    let control = crate::parser::oracle_trigger::parse_trigger_line(
+        "Whenever a player attacks with one or more creatures, you gain 1 life.",
+        "Synthetic Watcher",
+    );
+    assert!(
+        matches!(&control.valid_card, Some(TargetFilter::Typed(tf)) if tf.properties.is_empty()),
+        "{:?}",
+        control.valid_card
+    );
+}
+
+/// CR 102.3 + CR 508.1b: "Whenever ~ attacks an opponent" scopes the trigger to
+/// a player attack on an opponent, like "attacks one of your opponents".
+#[test]
+fn attacks_an_opponent_scopes_the_trigger_to_an_attacked_opponent() {
+    for text in [
+        "Whenever ~ attacks an opponent, you gain 1 life.",
+        "Whenever ~ attacks one of your opponents, you gain 1 life.",
+    ] {
+        let def = crate::parser::oracle_trigger::parse_trigger_line(text, "Kaalia of the Vast");
+        assert_eq!(def.mode, TriggerMode::Attacks, "{text}");
+        assert_eq!(
+            def.attack_target_filter,
+            Some(AttackTargetFilter::Player),
+            "{text}"
+        );
+        assert!(
+            matches!(
+                &def.valid_target,
+                Some(TargetFilter::Typed(tf)) if tf.controller == Some(ControllerRef::Opponent)
+            ),
+            "{text}: {:?}",
+            def.valid_target
+        );
+    }
+}
+
+/// CR 608.2c + CR 608.2d: a search whose own sentence states no delivery does
+/// not borrow one from a later conditional sentence — "If an opponent controls
+/// more lands than you, you may put that card onto the battlefield tapped"
+/// moves the found card itself. Control: a later unconditional "Put that card
+/// onto the battlefield" is still the search's delivery.
+#[test]
+fn search_does_not_borrow_a_conditional_later_delivery() {
+    let def = parse_effect_chain(
+        "Search your library for a Plains card and reveal it. If an opponent controls more lands than you, you may put that card onto the battlefield tapped. If you don't put the card onto the battlefield, put it into your hand. Then shuffle.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::SearchLibrary { .. }),
+        "{:?}",
+        def.effect
+    );
+    let next = def
+        .sub_ability
+        .as_deref()
+        .expect("a step follows the search");
+    assert!(
+        matches!(
+            &*next.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ) && next.condition.is_some()
+            && next.optional,
+        "the conditional optional put follows the search directly, got {next:?}"
+    );
+
+    let def = parse_effect_chain(
+        "Search your library for a creature card. Put that card onto the battlefield, then shuffle.",
+        AbilityKind::Spell,
+    );
+    let next = def
+        .sub_ability
+        .as_deref()
+        .expect("a step follows the search");
+    assert!(
+        matches!(
+            &*next.effect,
+            Effect::ChangeZone {
+                origin: Some(Zone::Library),
+                destination: Zone::Battlefield,
+                ..
+            }
+        ),
+        "{:?}",
+        next.effect
+    );
+}
+
+/// CR 608.2d: "put that card onto the battlefield or into your hand" offers the
+/// two destinations as a choice. Control: one stated destination stays a move.
+#[test]
+fn put_with_two_destinations_becomes_a_zone_choice() {
+    let text = "Exile cards from the top of your library until you exile a nonland permanent card. Put that card onto the battlefield or into your hand.";
+    let def = parse_effect_chain(text, AbilityKind::Spell);
+    let put = def
+        .sub_ability
+        .as_deref()
+        .expect("the put step follows the exile");
+    let Effect::ChooseOneOf { branches, .. } = &*put.effect else {
+        panic!("expected a zone choice, got {:?}", put.effect);
+    };
+    let zones: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::ChangeZone {
+                destination,
+                target: TargetFilter::ParentTarget,
+                ..
+            } => *destination,
+            other => panic!("expected a move of that card, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(zones, vec![Zone::Battlefield, Zone::Hand]);
+
+    let text = "Exile cards from the top of your library until you exile a nonland permanent card. Put that card onto the battlefield.";
+    let def = parse_effect_chain(text, AbilityKind::Spell);
+    let put = def
+        .sub_ability
+        .as_deref()
+        .expect("the put step follows the exile");
+    assert!(
+        matches!(
+            &*put.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        ),
+        "{:?}",
+        put.effect
+    );
+}
+
+/// CR 401.4 + CR 608.2d: "put <cards> both on top of your library or both on
+/// the bottom of your library" lets the controller pick one end for all the
+/// cards: a two-branch choice over the same placement. Control: a placement on
+/// top alone stays a single placement.
+#[test]
+fn top_or_bottom_placement_becomes_a_choice_of_library_end() {
+    use crate::types::ability::LibraryPosition;
+
+    let def = parse_effect_chain(
+        "Put two cards from your hand both on top of your library or both on the bottom of your library.",
+        AbilityKind::Spell,
+    );
+    let Effect::ChooseOneOf { branches, .. } = &*def.effect else {
+        panic!("expected a library-end choice, got {:?}", def.effect);
+    };
+    let positions: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::PutAtLibraryPosition {
+                position, count, ..
+            } => {
+                assert_eq!(*count, QuantityExpr::Fixed { value: 2 });
+                position.clone()
+            }
+            other => panic!("expected a placement branch, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        positions,
+        vec![LibraryPosition::Top, LibraryPosition::Bottom]
+    );
+
+    let def = parse_effect_chain(
+        "Put two cards from your hand on top of your library in any order.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::PutAtLibraryPosition {
+                position: LibraryPosition::Top,
+                ..
+            }
+        ),
+        "{:?}",
+        def.effect
+    );
+}
+
+/// CR 207.2c + CR 611.2c: Radiance fan-out of a continuous predicate. The
+/// target takes the predicate (Surge of Zeal's haste, Incite Hysteria's quoted
+/// ability, Wojek Siren's +1/+1) and a chained sub-ability gives the same
+/// predicate to every other creature sharing a color with it. Control: a plain
+/// "and each creature you control" conjunct is not this recognizer's shape.
+#[test]
+fn radiance_continuous_fanout_reaches_every_creature_sharing_a_color() {
+    use crate::types::ability::SharedQuality;
+
+    let population = |filter: &TargetFilter| {
+        matches!(filter, TargetFilter::Typed(tf)
+            if tf.properties.iter().any(|p| matches!(p, FilterProp::SharesQuality {
+                quality: SharedQuality::Color,
+                reference: Some(reference),
+                ..
+            } if matches!(**reference, TargetFilter::ParentTarget)))
+            && tf.properties.iter().any(|p| matches!(p, FilterProp::DistinctFrom { .. })))
+    };
+
+    for text in [
+        "Target creature and each other creature that shares a color with it gain haste until end of turn.",
+        "Until end of turn, target creature and each other creature that shares a color with it gain \"This creature can't block.\"",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::GenericEffect {
+            static_abilities,
+            target: Some(TargetFilter::Typed(_)),
+            ..
+        } = &*def.effect
+        else {
+            panic!("expected a targeted GenericEffect for {text:?}, got {:?}", def.effect);
+        };
+        assert_eq!(static_abilities[0].affected, Some(TargetFilter::ParentTarget));
+        let sub = def.sub_ability.as_deref().expect("fan-out sub-ability");
+        let Effect::GenericEffect {
+            static_abilities: population_statics,
+            target: None,
+            ..
+        } = &*sub.effect
+        else {
+            panic!("expected an untargeted GenericEffect, got {:?}", sub.effect);
+        };
+        assert!(
+            population_statics[0].affected.as_ref().is_some_and(population),
+            "{:?}",
+            population_statics[0].affected
+        );
+        assert_eq!(
+            static_abilities[0].modifications,
+            population_statics[0].modifications
+        );
+    }
+
+    let siren = parse_effect_chain(
+        "Target creature and each other creature that shares a color with it get +1/+1 until end of turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*siren.effect, Effect::Pump { .. }),
+        "{:?}",
+        siren.effect
+    );
+    let sub = siren.sub_ability.as_deref().expect("fan-out PumpAll");
+    assert!(
+        matches!(&*sub.effect, Effect::PumpAll { target, .. } if population(target)),
+        "{:?}",
+        sub.effect
+    );
+
+    let control = parse_effect_chain(
+        "Target creature and each creature you control gain haste until end of turn.",
+        AbilityKind::Spell,
+    );
+    if let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*control.effect
+    {
+        assert!(!static_abilities
+            .iter()
+            .any(|s| s.affected.as_ref().is_some_and(population)));
+    }
+}
+
 /// Class coverage: the +N/+N sibling (Echoing Courage) takes the same recognizer,
 /// proving it is sign-agnostic and not a Bile-Blight one-off.
 #[test]
@@ -4927,6 +5217,83 @@ fn ochran_assassin_forced_block_is_permanent_static() {
         )),
         "no one-shot GenericEffect MustBeBlockedByAll ability should remain, got {:?}",
         r.abilities
+    );
+}
+
+/// CR 702.103a + CR 509.1c: Noble Quarry — "All creatures able to block this
+/// creature or enchanted creature do so" is a permanent lure whose subject is the
+/// union of both bodies a bestow card occupies, not a one-shot spell effect.
+#[test]
+fn noble_quarry_lure_covers_itself_or_the_enchanted_creature() {
+    use crate::types::ability::{FilterProp, TargetFilter, TypedFilter};
+    let r = parse(
+        "Bestow {5}{G} (If you cast this card for its bestow cost, it's an Aura spell with enchant creature. It becomes a creature again if it's not attached.)\nAll creatures able to block this creature or enchanted creature do so.\nEnchanted creature gets +1/+1.",
+        "Noble Quarry",
+        &[],
+        &["Enchantment", "Creature"],
+        &["Unicorn"],
+    );
+    let lure = r
+        .statics
+        .iter()
+        .find(|s| matches!(s.mode, StaticMode::MustBeBlockedByAll { blockers: None }))
+        .unwrap_or_else(|| panic!("expected a permanent lure static, got {:?}", r.statics));
+    assert_eq!(
+        lure.affected,
+        Some(TargetFilter::Or {
+            filters: vec![
+                TargetFilter::SelfRef,
+                TargetFilter::Typed(
+                    TypedFilter::creature().properties(vec![FilterProp::EnchantedBy])
+                ),
+            ],
+        })
+    );
+    assert!(
+        !r.abilities
+            .iter()
+            .any(|a| matches!(&*a.effect, Effect::GenericEffect { .. })),
+        "no one-shot GenericEffect lure remains: {:?}",
+        r.abilities
+    );
+}
+
+/// CR 603.2 + CR 608.2k: Holy Avenger — "attached to it" in an equipped
+/// creature's combat damage trigger names that creature (the triggering
+/// source); control: Academy Researchers' "attached to this creature" stays the
+/// source itself.
+#[test]
+fn put_aura_attached_to_it_in_equipped_creature_trigger_binds_the_trigger_source() {
+    use crate::types::ability::TargetFilter;
+    let attach_host = |oracle: &str, name: &str, types: &[&str], subtypes: &[&str]| {
+        let r = parse(oracle, name, &[], types, subtypes);
+        let execute = r
+            .triggers
+            .iter()
+            .find_map(|t| t.execute.as_ref())
+            .expect("trigger body");
+        match execute.sub_ability.as_deref().map(|s| &*s.effect) {
+            Some(Effect::Attach { target, .. }) => Some(target.clone()),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        attach_host(
+            "Equipped creature has double strike.\nWhenever equipped creature deals combat damage, you may put an Aura card from your hand onto the battlefield attached to it.\nEquip {2}{W}",
+            "Holy Avenger",
+            &["Artifact"],
+            &["Equipment"],
+        ),
+        Some(TargetFilter::TriggeringSource)
+    );
+    assert_eq!(
+        attach_host(
+            "When this creature enters, you may put an Aura card from your hand onto the battlefield attached to this creature.",
+            "Academy Researchers",
+            &["Creature"],
+            &["Human", "Wizard"],
+        ),
+        Some(TargetFilter::SelfRef)
     );
 }
 
@@ -18474,6 +18841,61 @@ fn that_many_times_investigate_class_parses_repeat_for() {
     assert_eq!(investigate_execute(counters).repeat_for, that_many);
 }
 
+/// CR 110.2a + CR 608.2c: a revealed-pile keep "onto the battlefield under
+/// your control" keeps the chosen card in place (the Dig publishes it) and a
+/// following move puts it onto the battlefield under the named controller —
+/// the Dig itself routes kept cards under their owner's control.
+#[test]
+fn dig_keep_under_your_control_routes_through_a_controlled_move() {
+    let lonis = parse(
+        "Whenever another nontoken creature you control enters, investigate.\n{T}, Sacrifice X Clues: Target opponent reveals the top X cards of their library. You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control. That player puts the rest on the bottom of their library in a random order.",
+        "Lonis, Cryptozoologist",
+        &[],
+        &["Creature"],
+        &["Snake", "Elf", "Scout"],
+    );
+    assert!(
+        !parsed_has_unimplemented(&lonis),
+        "Lonis must parse without an Unimplemented effect: {lonis:#?}"
+    );
+    let dig = lonis
+        .abilities
+        .iter()
+        .find(|ability| ability.cost.is_some())
+        .expect("Lonis keeps its activated ability");
+    let Effect::Dig {
+        destination,
+        keep_count,
+        up_to,
+        reveal,
+        rest_destination,
+        ..
+    } = &*dig.effect
+    else {
+        panic!("the activation reveals: {dig:#?}");
+    };
+    assert_eq!(*destination, None, "the kept card stays put for the move");
+    assert_eq!((*keep_count, *up_to, *reveal), (Some(1), true, true));
+    assert_eq!(*rest_destination, Some(Zone::Library));
+    let routing = dig
+        .sub_ability
+        .as_deref()
+        .expect("the controlled move follows");
+    assert!(
+        matches!(
+            &*routing.effect,
+            Effect::ChangeZoneAll {
+                destination: Zone::Battlefield,
+                target: TargetFilter::TrackedSetFiltered { .. },
+                enters_under: Some(crate::types::ability::ControllerRef::You),
+                face_down_profile: None,
+                ..
+            }
+        ),
+        "{routing:#?}"
+    );
+}
+
 /// SHAPE ONLY — Phyrexian Incubator's "incubate 2 that many times" now carries
 /// `repeat_for: EventContextAmount` on the Incubate (a side effect of the
 /// repeat-count suffix generalization; CR 608.2c + CR 701.53a). The card itself is
@@ -26545,6 +26967,125 @@ fn last_counter_self_trigger_casts_its_exiled_source() {
     );
 }
 
+/// CR 708.2a + CR 708.3: "put … onto the battlefield face down" keeps the
+/// face-down entry for a mass put (Death in Heaven) and a chosen put
+/// (Tezzeret, Cruel Machinist), and a trailing "They're …" sentence refines
+/// the profile. Control: the same put without "face down" enters face up.
+#[test]
+fn put_onto_the_battlefield_face_down_keeps_the_face_down_profile() {
+    let mass = parse_effect_chain(
+        "Put all creature cards exiled with this enchantment onto the battlefield face down under your control. They're 2/2 Cyberman artifact creatures.",
+        AbilityKind::Spell,
+    );
+    let Effect::ChangeZoneAll {
+        origin,
+        destination: Zone::Battlefield,
+        enters_under: Some(ControllerRef::You),
+        face_down_profile: Some(profile),
+        ..
+    } = mass.effect.as_ref()
+    else {
+        panic!("expected a face-down mass put, got {:?}", mass.effect);
+    };
+    assert_eq!(*origin, Some(Zone::Exile));
+    assert_eq!((profile.power, profile.toughness), (Some(2), Some(2)));
+    assert_eq!(profile.extra_core_types, vec![CoreType::Artifact]);
+    assert_eq!(profile.subtypes, vec!["Cyberman".to_string()]);
+    assert!(mass.sub_ability.is_none(), "the spec sentence is folded in");
+
+    let chosen = parse_effect_chain(
+        "Put any number of cards from your hand onto the battlefield face down. They're 5/5 artifact creatures.",
+        AbilityKind::Spell,
+    );
+    let Effect::ChangeZone {
+        origin: Some(Zone::Hand),
+        destination: Zone::Battlefield,
+        face_down_profile: Some(profile),
+        ..
+    } = chosen.effect.as_ref()
+    else {
+        panic!("expected a face-down chosen put, got {:?}", chosen.effect);
+    };
+    assert_eq!((profile.power, profile.toughness), (Some(5), Some(5)));
+    assert_eq!(profile.extra_core_types, vec![CoreType::Artifact]);
+
+    let face_up = parse_effect_chain(
+        "Put all creature cards exiled with this enchantment onto the battlefield under your control.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            face_up.effect.as_ref(),
+            Effect::ChangeZoneAll {
+                face_down_profile: None,
+                ..
+            }
+        ),
+        "no face down without the words, got {:?}",
+        face_up.effect
+    );
+}
+
+/// CR 107.3f + CR 107.3i + CR 701.20a: "reveal X <type> cards in your hand"
+/// chooses X by the reveal (Nightshade Assassin), so it is an any-number reveal
+/// of the typed cards and the later -X/-X reads the number revealed, not a cost
+/// X the trigger never had. Control: an untyped "X cards from their hand"
+/// stays a counted reveal.
+#[test]
+fn reveal_x_typed_cards_from_hand_defines_x_as_the_number_revealed() {
+    let parsed = parse_oracle_text(
+        "First strike\nWhen this creature enters, you may reveal X black cards in your hand. If you do, target creature gets -X/-X until end of turn.\nMadness {1}{B}",
+        "Nightshade Assassin",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Assassin".to_string()],
+    );
+    let reveal = parsed.triggers[0].execute.as_deref().expect("reveal");
+    let Effect::RevealHand {
+        target: TargetFilter::Controller,
+        card_filter: TargetFilter::Typed(filter),
+        cardinality: crate::types::ability::ObjectSelectionCardinality::AnyNumber,
+        ..
+    } = reveal.effect.as_ref()
+    else {
+        panic!(
+            "expected an any-number hand reveal, got {:?}",
+            reveal.effect
+        );
+    };
+    assert!(
+        filter.properties.contains(&FilterProp::HasColor {
+            color: ManaColor::Black
+        }),
+        "black cards, got {filter:?}"
+    );
+    let pump = reveal.sub_ability.as_deref().expect("-X/-X");
+    let Effect::Pump {
+        power, toughness, ..
+    } = pump.effect.as_ref()
+    else {
+        panic!("expected a pump, got {:?}", pump.effect);
+    };
+    for pt in [power, toughness] {
+        let shown = format!("{pt:?}");
+        assert!(
+            shown.contains("FilteredTrackedSetSize"),
+            "X is the revealed count: {shown}"
+        );
+        assert!(!shown.contains("CostXPaid"), "no cost X: {shown}");
+    }
+
+    let counted = crate::parser::oracle_effect::parse_effect_chain(
+        "Target opponent reveals X cards from their hand.",
+        AbilityKind::Spell,
+    );
+    let shown = format!("{:?}", counted.effect);
+    assert!(
+        !shown.contains("AnyNumber"),
+        "an untyped X stays a counted reveal: {shown}"
+    );
+}
+
 /// CR 608.2c + CR 109.2: "If that card is a land card" after a reveal gates on
 /// the revealed card, exactly as "If it's a land card" does — never on the
 /// Aura's enchanted creature that "that creature" later names.
@@ -26717,7 +27258,28 @@ fn zone_change_reflexive_after_otherwise_follows_each_branch() {
             } => assert_eq!(*d, destination),
             other => panic!("{other:?}"),
         }
-        let reflexive = branch.sub_ability.as_deref().expect("reflexive");
+        // CR 508.4: the put names what the creature attacks ("defending player
+        // or a planeswalker they control"), a step of that put; the reflexive
+        // follows it.
+        let mut reflexive = branch.sub_ability.as_deref().expect("reflexive");
+        if destination == Zone::Battlefield {
+            assert!(
+                matches!(
+                    &*reflexive.effect,
+                    Effect::BecomeAttacking {
+                        target: TargetFilter::ParentTarget,
+                        destination: crate::types::ability::EntryAttackDestination::Player {
+                            player: crate::types::ability::PlayerFilter::DefendingPlayer,
+                            scope: crate::types::ability::NamedDefenderScope::PlayerOrPlaneswalker,
+                        },
+                        attacked_by: None,
+                    }
+                ),
+                "{:?}",
+                reflexive.effect
+            );
+            reflexive = reflexive.sub_ability.as_deref().expect("reflexive");
+        }
         assert!(
             reflexive
                 .condition
@@ -37378,9 +37940,26 @@ fn excluded_attacking_that_player_positions_are_not_stolen() {
     else {
         unreachable!("matched above");
     };
+    // CR 508.4: "tapped and attacking that player" lands as the tapped entry
+    // flag plus the entered creature's named destination (the player The Vast
+    // Scrier attacks), never as a filter suffix.
     assert!(
-        matches!(enter_tapped, crate::types::zones::EtbTapState::Tapped) && *enters_attacking,
+        matches!(enter_tapped, crate::types::zones::EtbTapState::Tapped) && !*enters_attacking,
         "\"tapped and attacking that player\" must land as entry flags: {entry:#?}"
+    );
+    assert!(
+        matches!(
+            entry.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::BecomeAttacking {
+                target: TargetFilter::ParentTarget,
+                destination: crate::types::ability::EntryAttackDestination::Player {
+                    player: crate::types::ability::PlayerFilter::DefendingPlayer,
+                    scope: crate::types::ability::NamedDefenderScope::Player,
+                },
+                attacked_by: None,
+            })
+        ),
+        "the entered creature attacks that player: {entry:#?}"
     );
     assert!(
         !target_filter_has_defending_player_anaphor(target),

@@ -42,6 +42,7 @@ use crate::types::ability::{
     ZoneRef,
 };
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
+use crate::types::ability::{ContinuousModification, StaticDefinition};
 use crate::types::ability::{TurnStartValue, TurnWindow};
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
@@ -8364,6 +8365,46 @@ pub(crate) fn parse_graveyard_keyword_grant_sentence(input: &str) -> OracleResul
     Ok((input, ()))
 }
 
+/// CR 611.3a + CR 702.66a + CR 607.2q: "if a <type> card with <keyword> was exiled
+/// with this creature's delve ability, this creature has <keyword>." (Soulflayer) —
+/// a static grant gated on the cards linked to this permanent by its delve payment,
+/// the source's linked-exile pool. Lowercased input, as for
+/// [`parse_graveyard_keyword_grant_sentence`].
+pub(crate) fn parse_delve_exile_keyword_grant_sentence(
+    input: &str,
+) -> OracleResult<'_, StaticDefinition> {
+    let (rest, _) = tag("if ").parse(input)?;
+    let (rest, card_text) = take_until(" was exiled with ").parse(rest)?;
+    let (rest, _) = tag(" was exiled with ").parse(rest)?;
+    let (rest, _) = parse_exiled_with_source_self_ref(rest)?;
+    let (rest, _) = tag("'s delve ability, ").parse(rest)?;
+    let (rest, _) = parse_exiled_with_source_self_ref(rest)?;
+    let (rest, _) = tag(" has ").parse(rest)?;
+    let (rest, keyword) = parse_keyword_name(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    let (filter, unread) = parse_type_phrase_folding(card_text);
+    if matches!(filter, TargetFilter::Any) || !unread.trim().is_empty() {
+        return Err(oracle_err(input));
+    }
+    let Ok(keyword) = keyword.parse::<Keyword>();
+    if matches!(keyword, Keyword::Unknown(_)) {
+        return Err(oracle_err(input));
+    }
+    let pool = TargetFilter::And {
+        filters: vec![
+            TargetFilter::ExiledBySource,
+            add_filter_property(filter, FilterProp::InZone { zone: Zone::Exile }),
+        ],
+    };
+    Ok((
+        rest,
+        StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .condition(StaticCondition::IsPresent { filter: Some(pool) })
+            .modifications(vec![ContinuousModification::AddKeyword { keyword }]),
+    ))
+}
+
 fn add_filter_property(filter: TargetFilter, prop: FilterProp) -> TargetFilter {
     match filter {
         TargetFilter::Typed(mut typed) => {
@@ -16535,11 +16576,30 @@ pub fn parse_you_control_or_returned_this_way_condition(
 /// this way, put two +1/+1 counters …"). Reads the amount moved by the
 /// immediately preceding draw effect in the sub-ability chain via
 /// `QuantityRef::PreviousEffectAmount`, compared against the printed threshold.
+///
+/// The negated surface "you didn't draw [any] cards this way" (Mr. Foxglove:
+/// "If you didn't draw cards this way, you may put a creature card from your
+/// hand onto the battlefield") is the same count compared equal to zero, not
+/// the reflexive "you didn't" optional-effect signal: the draw it reads is
+/// mandatory.
 pub fn parse_you_draw_this_way_condition(input: &str) -> OracleResult<'_, AbilityCondition> {
-    let (rest, _) = tag("you draw ").parse(input)?;
-    // The shared comparator-aware threshold authority ("one or more", "at
-    // least one", "three or more", "two or fewer", …); its comparator is kept.
-    let (rest, (threshold, comparator)) = parse_count_threshold(rest)?;
+    let (rest, (threshold, comparator)) = alt((
+        preceded(
+            tag("you draw "),
+            // The shared comparator-aware threshold authority ("one or more",
+            // "at least one", "three or more", "two or fewer", …); its
+            // comparator is kept.
+            parse_count_threshold,
+        ),
+        value(
+            (0, Comparator::EQ),
+            (
+                alt((tag("you didn't draw "), tag("you did not draw "))),
+                opt(tag("any ")),
+            ),
+        ),
+    ))
+    .parse(input)?;
     let (rest, _) = alt((tag("cards this way"), tag("card this way"))).parse(rest)?;
     Ok((
         rest,
@@ -31834,6 +31894,9 @@ mod tests {
                 Comparator::LT,
                 3,
             ),
+            // Mr. Foxglove: the negated surface is the zero count.
+            ("you didn't draw cards this way", Comparator::EQ, 0),
+            ("you did not draw any cards this way", Comparator::EQ, 0),
         ] {
             let (rest, condition) = parse_you_draw_this_way_condition(text).unwrap();
             assert!(rest.is_empty(), "{text}: leftover {rest:?}");

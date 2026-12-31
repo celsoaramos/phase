@@ -2466,6 +2466,14 @@ pub struct SpellContext {
     /// branch prompt. Only marked branches read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_instruction_card_type: Option<InstructionCardTypeBinding>,
+    /// CR 608.2c: the players this resolution had chosen when a branch prompt
+    /// opened, so the branch taken still knows who "that player" is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branch_chosen_players: Vec<PlayerId>,
+    /// CR 107.3a + CR 608.2d: the announced X carried across a branch prompt, so
+    /// the chosen branch reads the value its ability was cast with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_chosen_x: Option<u32>,
     /// CR 608.2c + CR 701.20b: each participant's top card at the reveal.
     /// An empty entry records a participant who revealed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]

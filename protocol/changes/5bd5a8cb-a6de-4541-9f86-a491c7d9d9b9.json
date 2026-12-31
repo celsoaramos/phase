@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "ModalSelectionConstraint gains ChosenCountIsX: a Choose X modal binds the number of chosen modes to the spell's X"
+}

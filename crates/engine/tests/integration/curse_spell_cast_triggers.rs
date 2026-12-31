@@ -214,17 +214,16 @@ fn maddening_hex_fires_on_noncreature_spell_cast() {
         }
     }
 
-    // The trigger should have fired — check that the stack has a trigger from the curse,
-    // or we've hit TriggerTargetSelection (which means the trigger is being processed).
-    let trigger_on_stack = runner.state().stack.iter().any(|e| e.source_id == curse_id);
-    let at_trigger_target = matches!(
-        &runner.state().waiting_for,
-        WaitingFor::TriggerTargetSelection { .. }
-    );
-
+    // The trigger asks nobody anything (the opponent is chosen at random as it
+    // resolves), so it has resolved by now: the die roll's damage was dealt, and with
+    // no other opponent the Aura stays.
     assert!(
-        trigger_on_stack || at_trigger_target,
+        (14..=19).contains(&runner.life(P1)),
         "Maddening Hex must trigger when enchanted player casts a noncreature spell"
+    );
+    assert_eq!(
+        runner.state().objects[&curse_id].attached_to,
+        Some(engine::game::game_object::AttachTarget::Player(P1))
     );
 }
 

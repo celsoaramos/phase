@@ -10839,18 +10839,8 @@ fn jhoira_reads_a_suspend_granted_in_exile_after_the_cost_was_paid() {
 /// (a) the controller draws two cards; (b) the controller's nonland card is
 /// exiled with time counters = its mana value (CR 122.1).
 ///
-/// The "Cards exiled this way that don't have suspend gain suspend" clause
-/// (Defect C) is a *documented strict-failure* — the "that don't have <kw>"
-/// restrictive clause strict-fails to `Unimplemented` because it needs a
-/// PER-MEMBER predicate over the exiled tracked set. The singular anaphor's two
-/// lowerings (`TargetMatchesFilter` / `CostPaidObjectMatchesFilter`) each test
-/// exactly one subject, and `ZoneChangedThisWay` is a set existential, so none
-/// of them expresses "exclude each member that already has suspend". The exiled
-/// card therefore does NOT gain suspend at runtime — this is expected, not a
-/// regression. See `try_parse_exiled_this_way_keyword_grant` for details.
-///
-/// "Then target opponent does the same" is also a documented strict-failure
-/// (no opponent exile happens) pending cross-cutting engine targeting work.
+/// (c) "Cards exiled this way that don't have suspend gain suspend" grants
+/// suspend to the exiled card, which has none (CR 702.62a + CR 608.2c).
 #[test]
 fn wedding_of_river_song_exiles_card_and_draws_two() {
     use super::super::engine::apply_as_current;
@@ -10880,8 +10870,10 @@ fn wedding_of_river_song_exiles_card_and_draws_two() {
 
     // Controller's nonland card to exile (mana value 2 → 2 time counters).
     let p0_card = scenario.add_card_to_hand(p0, "Controller Nonland");
-    // P0 needs cards available to draw two.
+    // P0 needs cards available to draw two; so does the target opponent, who
+    // "does the same".
     scenario.with_library_top(p0, &["Top A", "Top B", "Top C"]);
+    scenario.with_library_top(PlayerId(1), &["Their A", "Their B", "Their C"]);
     // Mana for {2}{W}.
     scenario.with_mana_pool(
         p0,
@@ -10945,10 +10937,11 @@ fn wedding_of_river_song_exiles_card_and_draws_two() {
                 .expect("accepting the optional exile must succeed");
             }
             WaitingFor::EffectZoneChoice { cards, .. } => {
+                // The target opponent exiles one of the cards they drew.
                 let selection = if cards.contains(&p0_card) {
                     vec![p0_card]
                 } else {
-                    Vec::new()
+                    cards.iter().take(1).copied().collect()
                 };
                 apply_as_current(
                     runner.state_mut(),
@@ -10984,15 +10977,11 @@ fn wedding_of_river_song_exiles_card_and_draws_two() {
     // (b) The controller's nonland card was exiled.
     assert_eq!(state.objects[&p0_card].zone, Zone::Exile);
 
-    // (c) The "that don't have suspend" restrictive clause is a documented
-    // strict-failure: the exiled card must NOT gain suspend (the grant
-    // produces Unimplemented, not GenericEffect{AddKeyword(Suspend)}).
-    // This assertion locks in the strict-failure boundary so we notice if
-    // the overgrant is accidentally reintroduced.
+    // (c) The exiled card had no suspend, so it gains suspend.
     assert!(
-        !object_has_effective_keyword_kind(state, p0_card, KeywordKind::Suspend),
-        "the exiled card must NOT gain suspend: the 'that don't have' clause \
-             is a strict-failure until object-scoped condition support exists"
+        object_has_effective_keyword_kind(state, p0_card, KeywordKind::Suspend),
+        "the exiled card without suspend gains suspend (stopped at {:?})",
+        state.waiting_for
     );
 }
 

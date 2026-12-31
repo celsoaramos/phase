@@ -1365,6 +1365,16 @@ pub(crate) fn count_batched_trigger_subjects(
     source_context: &TriggerSourceContext,
     events: &[GameEvent],
 ) -> Option<u32> {
+    // CR 601.2c + CR 608.2h: "Whenever you cast a spell with one or more targets, …
+    // that many" (Voracious Bibliophile) counts the spell's targets as it was cast.
+    if let ([GameEvent::SpellCast { object_id, .. }], Some(filter)) =
+        (events, definition.valid_card.as_ref())
+    {
+        if counts_spell_targets(filter) {
+            return super::filter::stack_entry_target_count(state, *object_id)
+                .map(usize_to_u32_saturating);
+        }
+    }
     if definition.zone_change_clauses.is_empty() {
         return count_trigger_subjects_in_batch(
             state,
@@ -1379,6 +1389,18 @@ pub(crate) fn count_batched_trigger_subjects(
             .filter(|event| match_changes_zone(event, definition, source_context, state))
             .count(),
     ))
+}
+
+/// Whether a cast trigger's spell filter asks for "one or more targets", which makes
+/// the number of targets the trigger's "that many".
+pub(crate) fn counts_spell_targets(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => typed.properties.iter().any(
+            |prop| matches!(prop, FilterProp::Targets { filter } if **filter == TargetFilter::Any),
+        ),
+        TargetFilter::And { filters } => filters.iter().any(counts_spell_targets),
+        _ => false,
+    }
 }
 
 pub(crate) fn count_trigger_subjects_in_batch(

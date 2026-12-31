@@ -960,6 +960,7 @@ impl EventObjectSnapshot {
             | FilterProp::SharesQuality { .. }
             | FilterProp::IsChosenCreatureType
             | FilterProp::IsChosenPlaneswalkerType
+            | FilterProp::IsChosenLandType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::IsChosenCardType => Supported,
 

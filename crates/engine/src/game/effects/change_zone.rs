@@ -183,11 +183,13 @@ fn source_attachment_entry_host(
 /// card of those shapes reaches this route (their nodes announce their
 /// targets), and the targeted route enforces it.
 /// A host filter that claims a target slot (`Typed`, `Or`,
-/// `Player`) is a described host on this route, as in Storm Herald's "return
-/// any number of Aura cards from your graveyard to the battlefield attached to
-/// creatures you control": the effect does not specify the object, so the
-/// Aura's controller chooses one as it enters (CR 303.4f), and the slot the
-/// trigger announced never stands in for that choice. A host installed by an
+/// `Player`) and is chosen at resolution is a described host on this route, as
+/// in Storm Herald's "return any number of Aura cards from your graveyard to
+/// the battlefield attached to creatures you control": the effect does not
+/// specify the object, so the Aura's controller chooses one as it enters
+/// (CR 303.4f). A host the text calls a "target" ("attached to target
+/// creature", Cass, Hand of Vengeance) was announced with the ability
+/// (CR 115.1) and is the host the effect specifies. A host installed by an
 /// enclosing search or continuation drain is that authority's specified host
 /// and is delivered unchanged, except for the [`EntryHostSource`] shapes,
 /// whose own words name their host ([`forward_result_entry_host_request`]).
@@ -202,12 +204,19 @@ pub(crate) fn untargeted_pick_attach_host(
                 &sub.effect,
                 Effect::Attach { target, .. }
                     if crate::types::ability::attach_host_filter_needs_target_slot(target)
-            )
+            ) && !announced_attach_host(sub)
         });
     if described_host {
         return None;
     }
     forward_result_search_attach_host(state, ability)
+}
+
+/// CR 115.1: an entry host written as "target …" is announced with the
+/// ability, so the Attach node holds the chosen host as its target.
+fn announced_attach_host(sub: &ResolvedAbility) -> bool {
+    sub.target_choice_timing == crate::types::ability::TargetChoiceTiming::Stack
+        && !sub.targets.is_empty()
 }
 
 /// CR 303.4i + CR 608.2c: take the host a paused untargeted pick by
@@ -2379,10 +2388,15 @@ pub(super) fn resolve_with_arrivals(
         // the source zone supplies zero eligible cards.
         publish_finalized_owner_library_subjects(state, ability, &[]);
 
-        let from_public_tracked_set = matches!(
+        // CR 400.2 + CR 607.2a: the cards exiled with the source are a known set
+        // in a public zone too, so a mandatory "put a card exiled with it into
+        // its owner's graveyard" takes one whenever one is there; only a search
+        // of a hidden zone may find nothing (CR 701.23b).
+        let from_public_tracked_set = (matches!(
             target_filter,
             TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
-        ) && scan_zone.is_public();
+        ) || target_filter.references_exiled_by_source())
+            && scan_zone.is_public();
         let (choice_count, min_count, choice_up_to) = resolution_choice_cardinality(
             state,
             ability,

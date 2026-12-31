@@ -67,6 +67,7 @@ pub(super) fn assess_zero_toughness_x_creature(ctx: &PolicyContext<'_>) -> Optio
                 definition.valid_card,
                 Some(engine::types::ability::TargetFilter::SelfRef)
             ) && !dies_trigger_scales_with_own_power(definition)
+                && !cast_trigger_digs_zero_cards(definition)
         })
     {
         return None;
@@ -168,6 +169,26 @@ pub(super) fn keyword_is_inert_at_zero_toughness(keyword: &Keyword) -> bool {
             | Keyword::Shadow
             | Keyword::Horsemanship
     )
+}
+
+/// "When you cast this spell, reveal the top X cards of your library…" (Genesis Hydra,
+/// flag 5f0b6b1a, 30/12/2026). With X = 0 it reveals nothing (CR 107.3 + CR 601.2b).
+fn cast_trigger_digs_zero_cards(definition: &TriggerDefinition) -> bool {
+    definition.mode == TriggerMode::SpellCast
+        && definition.condition.is_none()
+        && definition.execute.as_deref().is_some_and(|execute| {
+            matches!(
+                execute.effect.as_ref(),
+                Effect::Dig {
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::Variable { name }
+                    },
+                    ..
+                } if name == "X"
+            ) && execute.sub_ability.as_deref().is_none_or(|next| {
+                matches!(next.effect.as_ref(), Effect::Shuffle { .. }) && next.sub_ability.is_none()
+            })
+        })
 }
 
 /// "When ~ dies, create a number of … tokens equal to its power" (Goldvein

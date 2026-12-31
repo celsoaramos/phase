@@ -46,7 +46,10 @@ use crate::types::triggers::TriggerMode;
 use crate::types::zones::Zone;
 
 use super::oracle_nom::bridge::{nom_on_lower, nom_parse_lower, split_once_on_lower};
-use super::oracle_nom::condition::{parse_graveyard_keyword_grant_sentence, parse_inner_condition};
+use super::oracle_nom::condition::{
+    parse_delve_exile_keyword_grant_sentence, parse_graveyard_keyword_grant_sentence,
+    parse_inner_condition,
+};
 use super::oracle_nom::prevention::has_each_time_event_relative_prevention;
 use super::oracle_nom::primitives::{
     parse_number as nom_parse_number, parse_object_recipient_pronoun, parse_period_sentences,
@@ -3239,6 +3242,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::EventContextActivationPayment { .. }
@@ -5213,6 +5217,9 @@ fn is_self_chosen_type_description(description: &str) -> bool {
 /// (`try_parse_same_is_true_continuation`) and keyword-rewrite building block
 /// (`rewrite_condition_keyword`) so it covers the whole class, not one card.
 ///
+/// The gate may also be the card pool exiled to pay for delve (Soulflayer:
+/// "If a creature card with flying was exiled with this creature's delve ability").
+///
 /// Returns `false` (leaving the line for the generic dispatch) when the modeled
 /// sentence, the keyword list, or the gated template cannot be recovered. Any
 /// continuation keyword that resolves to `Keyword::Unknown` (unqualified
@@ -5225,15 +5232,31 @@ fn push_graveyard_keyword_same_is_true_tail(
     line: &str,
     lower: &str,
 ) -> bool {
-    let Some((modeled_sentence, tail)) =
-        split_same_is_true_static_tail(line, lower, parse_graveyard_keyword_grant_sentence)
-    else {
-        return false;
-    };
     // No cant-cast gate applies to a graveyard-keyword grant, so the raw-line /
     // card-name gate params are None (matching the other non-cant-cast callers).
-    let mut statics =
-        parse_static_line_with_graveyard_keyword_continuation(modeled_sentence, None, None);
+    let (modeled_sentence, tail, mut statics) = if let Some((modeled_sentence, tail)) =
+        split_same_is_true_static_tail(line, lower, parse_graveyard_keyword_grant_sentence)
+    {
+        let statics =
+            parse_static_line_with_graveyard_keyword_continuation(modeled_sentence, None, None);
+        (modeled_sentence, tail, statics)
+    } else if let Some((modeled_sentence, tail)) =
+        split_same_is_true_static_tail(line, lower, |i| {
+            nom::combinator::value((), parse_delve_exile_keyword_grant_sentence).parse(i)
+        })
+    {
+        let modeled_lower = modeled_sentence.to_lowercase();
+        let Ok((_, template)) = parse_delve_exile_keyword_grant_sentence(&modeled_lower) else {
+            return false;
+        };
+        (
+            modeled_sentence,
+            tail,
+            vec![template.description(modeled_sentence.to_string())],
+        )
+    } else {
+        return false;
+    };
     // The modeled sentence must yield exactly the gated keyword grant to clone.
     let Some(template) = statics.first().cloned() else {
         return false;
@@ -13860,7 +13883,8 @@ fn resolve_guards_in_continuous_mod(modification: &mut ContinuousModification) {
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => {}
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => {}
     }
 }
 
@@ -15016,7 +15040,8 @@ fn demote_lifetimes_in_modification(modification: &mut ContinuousModification) {
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => {}
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => {}
     }
 }
 
@@ -15764,7 +15789,8 @@ pub fn render_modification_descriptions(
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => {}
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => {}
     }
 }
 

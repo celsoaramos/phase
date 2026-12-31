@@ -217,7 +217,9 @@ pub(crate) use shared::{
     is_tiered_enters_with_additional_counters_static,
     parse_tiered_enters_with_additional_counters_pattern,
 };
-pub(crate) use shared::{keyword_family_grant, unqualified_keyword_family};
+pub(crate) use shared::{
+    keyword_family_grant, parse_cant_have_or_gain_keywords, unqualified_keyword_family,
+};
 pub(crate) use static_helpers::apply_raw_parenthetical_cant_cast_gate;
 pub(crate) use static_helpers::parse_basic_land_type_plural;
 pub(crate) use static_helpers::parse_leading_turn_scope;

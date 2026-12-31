@@ -3128,9 +3128,14 @@ fn contextual_batched_trigger_event(
             TriggerMode::Attacks,
         ) => (
             *defending_player,
-            super::trigger_matchers::matching_attack_events(event, trig_def, source_context, state)
+            // CR 603.2c + CR 508.3d: a batched firing's subjects are its
+            // ADMITTED attackers. A player-led head ("whenever a player attacks
+            // you with one or more creatures") narrows each firing's context to
+            // one attacker per attacked player, while `admitted` keeps every
+            // attacker grouped under that player — the set "that many" counts.
+            super::trigger_matchers::attack_firings(event, trig_def, source_context, state)
                 .into_iter()
-                .flat_map(|event| match event {
+                .flat_map(|firing| match firing.admitted {
                     GameEvent::AttackersDeclared { attacks, .. } => attacks,
                     _ => Vec::new(),
                 })
@@ -4937,7 +4942,12 @@ fn collect_matching_triggers_inner(
                 // (CR 608.2c, `collect_completed_hand_discard`). `None` for
                 // non-batched triggers and for other batched triggers without
                 // a concrete `valid_card` filter.
-                let subject_match_count = if groups_simultaneous_occurrences(trig_def) {
+                let subject_match_count = if groups_simultaneous_occurrences(trig_def)
+                    || trig_def
+                        .valid_card
+                        .as_ref()
+                        .is_some_and(super::trigger_matchers::counts_spell_targets)
+                {
                     super::trigger_matchers::count_batched_trigger_subjects(
                         state,
                         trig_def,
@@ -15182,6 +15192,22 @@ pub(crate) fn seed_event_context_parent_targets(
             };
             (Some(*object_id), Some(pin))
         }
+        // CR 106.12a + CR 608.2k: "that land" / "that artifact" on a "taps ... for
+        // mana" trigger is the permanent that was tapped (Price of Glory,
+        // Treasure Nabber). CR 400.7: pin the object as it is when the trigger goes
+        // on the stack; by resolution the same storage id may be a new object.
+        GameEvent::TappedForMana { source_id, .. } => {
+            if timing == EventContextSeedTiming::ResolutionFallback {
+                return;
+            }
+            (
+                Some(*source_id),
+                state
+                    .objects
+                    .get(source_id)
+                    .map(ObjectIncarnationRef::from_object),
+            )
+        }
         GameEvent::Stationed { creature_id, .. } => (Some(*creature_id), None),
         GameEvent::VehicleCrewed { vehicle_id, .. } => (Some(*vehicle_id), None),
         GameEvent::Saddled { mount_id, .. } => (Some(*mount_id), None),
@@ -16298,9 +16324,8 @@ pub(crate) enum TriggerDispatchDisposition {
     /// `auto_select_targets_for_ability`, or `assign_selected_slots_in_chain` returned
     /// `Err`). For a genuine CR 115.1d target with no legal option this matches
     /// CR 603.3d removal; but `build_target_slots` also surfaces resolution-time
-    /// filter slots that are *not* CR 115.1d targets (e.g. Good King Mog's "a
-    /// token that's a copy of a non-Saga token you control" copy-source), and
-    /// those must still reach the stack per CR 603.3. The
+    /// filter slots that are *not* CR 115.1d targets, and those must still
+    /// reach the stack per CR 603.3. The
     /// `check_delayed_triggers` fallback re-pushes this case to preserve the
     /// pre-dispatch unconditional-push contract for delayed triggers; the
     /// regular collected-trigger paths treat it as a drop, matching their prior
@@ -18910,7 +18935,7 @@ fn latched_property_kind(
         FilterProp::Another => Some(LatchedRelativeProperty::Another),
         FilterProp::IsChosenCreatureType => Some(LatchedRelativeProperty::ChosenCreatureType),
         // Bound to a concrete subtype as the delayed trigger is created.
-        FilterProp::IsChosenPlaneswalkerType => return None,
+        FilterProp::IsChosenPlaneswalkerType | FilterProp::IsChosenLandType => return None,
         FilterProp::AttachedTo {
             to: AttachmentReferent::Source,
         } => Some(LatchedRelativeProperty::AttachedToDoubler),
@@ -21132,6 +21157,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // `OtherThanTriggerObject` exclusion.
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -21767,6 +21793,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // counterpart of `TargetFilter::HasChosenName`.
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor

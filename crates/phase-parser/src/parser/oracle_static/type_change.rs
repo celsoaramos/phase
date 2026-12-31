@@ -1151,6 +1151,26 @@ fn core_type_subtype_set(
     }
 }
 
+/// CR 702.122a: the keyword list of a "with <keywords>" clause that follows a
+/// granted type line ("with crew 5"), up to the "and [it] loses …" tail.
+/// A clause that names no keyword grants nothing.
+fn with_clause_keywords(text: &str) -> Vec<ContinuousModification> {
+    let Ok((after_with, _)) = tag::<_, _, OracleError<'_>>("with ").parse(text) else {
+        return Vec::new();
+    };
+    let keyword_text = nom_primitives::split_once_on(after_with, " and it loses ")
+        .or_else(|_| nom_primitives::split_once_on(after_with, " and loses "))
+        .map(|(_, (keywords, _))| keywords)
+        .unwrap_or(after_with);
+    super::keyword_grant::split_keyword_list(keyword_text)
+        .into_iter()
+        .filter_map(|part| {
+            crate::parser::oracle_keyword::parse_granted_keyword_fragment(part.trim())
+        })
+        .map(|keyword| ContinuousModification::AddKeyword { keyword })
+        .collect()
+}
+
 /// CR 613.1d + CR 205.1a: "Enchanted [permanent-type] is a/an [type] [with base P/T N/N]
 /// [in addition to its other types]"
 ///
@@ -1354,6 +1374,10 @@ pub(crate) fn parse_enchanted_is_type(
                 break;
             }
         }
+        // CR 702.122a: "is a Vehicle artifact with crew 5 and it loses all
+        // other card types" (Swift Reconfiguration) grants the keywords of
+        // its `with` clause alongside the new type line.
+        let with_keyword_mods = with_clause_keywords(extra);
 
         if let Some(retained) = retained_core_type {
             if !granted_core_types.contains(&retained) {
@@ -1525,6 +1549,7 @@ pub(crate) fn parse_enchanted_is_type(
         //    RemoveAllSubtypes) — RemoveAllSubtypes here must precede the
         //    AddSubtype emissions below so the granted creature type survives.
         modifications.extend(clause_mods);
+        modifications.extend(with_keyword_mods);
 
         // 5. Granted subtypes (e.g. AddSubtype(Insect)) — after any
         //    RemoveAllSubtypes wipe.

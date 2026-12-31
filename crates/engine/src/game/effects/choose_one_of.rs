@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use crate::game::ability_utils::build_resolved_from_def;
 use crate::game::players;
 use crate::types::ability::{
-    AbilityDefinition, ChooseOneOfKind, Effect, EffectError, EffectKind, ResolvedAbility,
-    TargetFilter, TargetRef,
+    AbilityDefinition, ChooseOneOfKind, ControllerRef, Effect, EffectError, EffectKind,
+    ResolvedAbility, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -66,6 +66,8 @@ pub fn resolve(
     let trigger_context = ResolvingTriggerContext::capture(state);
     let mut context = ability.context.clone();
     context.branch_instruction_card_type = ability.instruction_card_type;
+    context.branch_chosen_players = ability.chosen_players.clone();
+    context.branch_chosen_x = ability.chosen_x;
     prompt_next(
         state,
         PromptRequest {
@@ -241,6 +243,15 @@ pub(crate) fn resolve_branch(
     let mut resolved = build_resolved_from_def(branch, source_id, controller);
     resolved.context = context;
     let instruction_card_type = resolved.context.branch_instruction_card_type.take();
+    let chosen_players = std::mem::take(&mut resolved.context.branch_chosen_players);
+    if !chosen_players.is_empty() {
+        resolved.set_chosen_players_recursive(&chosen_players);
+    }
+    // CR 107.3a: X is one value for the whole spell, including the branch chosen
+    // now ("search … for a creature card with mana value X or less").
+    if let Some(x) = resolved.context.branch_chosen_x.take() {
+        resolved.set_chosen_x_recursive(x);
+    }
     if resolved.instruction_card_type.is_some() {
         resolved.instruction_card_type = instruction_card_type.or(resolved.instruction_card_type);
     }
@@ -277,7 +288,16 @@ pub(crate) fn resolve_branch(
             .iter()
             .any(|s| matches!(s.affected, Some(TargetFilter::TriggeringSource)))
     );
+    // CR 608.2c: a branch whose recipient is a player this resolution chose
+    // ("deals damage to that player", Vial Smasher the Fierce) already names it.
+    let branch_names_chosen_player = matches!(
+        branch.effect.target_filter(),
+        Some(TargetFilter::Typed(typed))
+            if typed.type_filters.is_empty()
+                && matches!(typed.controller, Some(ControllerRef::ChosenPlayer { .. }))
+    );
     if !branch_is_event_context_bound
+        && !branch_names_chosen_player
         && !resolved
             .targets
             .iter()

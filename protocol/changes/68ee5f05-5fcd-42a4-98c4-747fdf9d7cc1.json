@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "GameState gains tracked_sets_this_way_from: the first tracked-set id the current top-level resolution can allocate, so a grant naming the cards exiled this way reads every set that resolution published (Sinister Concierge, The Wedding of River Song)"
+}

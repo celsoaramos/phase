@@ -906,6 +906,19 @@ pub(crate) fn damage_dealt_as_though_source_had(
     )
 }
 
+/// CR 120.3a: whether damage dealt to `player` causes them to lose life. `false`
+/// under a functioning `DamageDoesntCauseLifeLoss` static (Archon of Coronation).
+fn damage_causes_life_loss(state: &GameState, player: PlayerId) -> bool {
+    !crate::game::static_abilities::check_static_ability(
+        state,
+        crate::types::statics::StaticMode::DamageDoesntCauseLifeLoss,
+        &crate::game::static_abilities::StaticCheckContext {
+            player_id: Some(player),
+            ..Default::default()
+        },
+    )
+}
+
 /// CR 120.3 + CR 702.80a + CR 702.90b + CR 702.90c: the source's damage
 /// characteristics as this damage is dealt to `recipient`. Damage dealt "as
 /// though its source had" wither or infect follows that keyword's damage
@@ -1184,7 +1197,7 @@ pub(crate) fn apply_damage_after_replacement(
                     }
                     return DamageResult::NeedsChoice;
                 }
-            } else {
+            } else if damage_causes_life_loss(state, *player_id) {
                 // CR 120.3a: Damage to a player causes life loss.
                 if super::life::apply_damage_life_loss(
                     state,

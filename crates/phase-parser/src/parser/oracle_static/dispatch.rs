@@ -1138,6 +1138,24 @@ pub(crate) fn parse_global_damage_cant_be_prevented(
     )
 }
 
+/// CR 120.3a: "Damage doesn't cause you to lose life." (Archon of Coronation's
+/// gated body).
+fn parse_damage_doesnt_cause_life_loss(tp: &TextPair, text: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("damage "),
+        alt((tag("doesn't"), tag("doesn\u{2019}t"))),
+        tag(" cause you to lose life"),
+        opt(tag(".")),
+    ))
+    .parse(tp.lower.trim_end())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::DamageDoesntCauseLifeLoss)
+            .affected(TargetFilter::Controller)
+            .description(text.to_string()),
+    )
+}
+
 /// CR 120.3 + CR 702.80a + CR 702.90b + CR 702.90c: "All damage is dealt
 /// [to you] as though its source had <wither|infect>." (Everlasting Torment;
 /// Phyrexian Unlife's gated body). `affected` names the damage RECIPIENT: every
@@ -1522,6 +1540,10 @@ pub(crate) fn parse_static_line_inner(
     if let Some(def) = parse_damage_dealt_as_though_source_had(&tp, &text) {
         return Some(def);
     }
+    // CR 120.3a: "Damage doesn't cause you to lose life."
+    if let Some(def) = parse_damage_doesnt_cause_life_loss(&tp, &text) {
+        return Some(def);
+    }
     // CR 120.6 + CR 704.5g: "Lethal damage dealt to [subject] is determined by their power
     // rather than their toughness." (Zilortha, Strength Incarnate).
     if let Some(def) = try_parse_lethal_damage_determined_by_power_static(&text, &lower) {
@@ -1782,9 +1804,13 @@ pub(crate) fn parse_static_line_inner(
                 let effect_lower = split.effect_text.to_lowercase();
                 let tp_effect = TextPair::new(&split.effect_text, &effect_lower);
                 if let Some(mut def) =
-                    parse_damage_dealt_as_though_source_had(&tp_effect, &split.effect_text).or_else(
-                        || parse_global_damage_cant_be_prevented(&tp_effect, &split.effect_text),
-                    )
+                    parse_damage_dealt_as_though_source_had(&tp_effect, &split.effect_text)
+                        .or_else(|| {
+                            parse_global_damage_cant_be_prevented(&tp_effect, &split.effect_text)
+                        })
+                        .or_else(|| {
+                            parse_damage_doesnt_cause_life_loss(&tp_effect, &split.effect_text)
+                        })
                 {
                     if let Some(condition) = parse_static_condition(&split.condition_text) {
                         attach_leading_condition(&mut def, condition);
@@ -4808,6 +4834,23 @@ pub(crate) fn parse_static_line_inner(
     // CR 601.2f + CR 118.9: "Blitz costs you pay cost {N} less …".
     if let Some(def) = super::cost_mod::parse_alternative_cost_keyword_modification(&text, &lower) {
         return Some(def);
+    }
+
+    // --- "~ must be blocked by exactly one creature if able" (CR 509.1c) ---
+    if let Ok((_, count)) = all_consuming(preceded(
+        alt((tag::<_, _, OracleError<'_>>("~ "), tag("this creature "))),
+        terminated(
+            super::shared::parse_must_be_blocked_by_exactly,
+            opt(tag(".")),
+        ),
+    ))
+    .parse(tp.lower.trim_end())
+    {
+        return Some(
+            StaticDefinition::new(StaticMode::MustBeBlockedByExactly { count })
+                .affected(TargetFilter::SelfRef)
+                .description(text.to_string()),
+        );
     }
 
     // --- "must be blocked [by <quality>] if able" (CR 509.1c) ---

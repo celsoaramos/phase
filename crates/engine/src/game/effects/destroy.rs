@@ -428,6 +428,13 @@ pub(super) fn destroyed_targets(state: &GameState, ability: &ResolvedAbility) ->
         {
             crate::game::targeting::resolved_targets(ability, filter, state)
         }
+        // CR 608.2c + CR 608.2b: "destroy the creature you chose" (Mogg Assassin)
+        // names one of several announced targets, by its place among them.
+        Some(TargetFilter::ParentTargetSlot { index }) => {
+            crate::game::targeting::resolve_live_parent_slot_from_root(state, ability, *index)
+                .into_iter()
+                .collect()
+        }
         _ => ability.live_object_targets(state),
     }
 }

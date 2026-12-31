@@ -469,6 +469,9 @@ fn left_only_its_effects(
     // ("those lands" of Tatyova's trigger), and `normalize_for_loop` drops it
     // as non-positional for the same reason.
     activated.chain_tracked_set_id = without.chain_tracked_set_id;
+    // Same reset group: the "this way" watermark into the tracked-set ids is
+    // moved to the allocator's position when the repeat starts resolving.
+    activated.tracked_sets_this_way_from = without.tracked_sets_this_way_from;
     activated.last_effect_amount = without.last_effect_amount;
     activated.last_zone_changed_ids = without.last_zone_changed_ids.clone();
     // CR 608.2c: the modal latch is cleared in the same reset group, so on

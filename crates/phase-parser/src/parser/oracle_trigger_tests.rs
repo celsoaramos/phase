@@ -26241,6 +26241,35 @@ fn phase_trigger_each_opponents_upkeep() {
     );
 }
 
+/// CR 725.1 + CR 603.2b: "the monarch's end step" is the end step of the
+/// player who holds the designation (Archivist of Gondor). Control: the
+/// unscoped "each end step" keeps no player scope.
+#[test]
+fn phase_trigger_monarchs_end_step_is_scoped_to_the_monarch() {
+    use crate::types::ability::{Designation, PlayerFilter};
+    let def = parse_trigger_line(
+        "At the beginning of the monarch's end step, that player draws a card.",
+        "Archivist of Gondor",
+    );
+    assert_eq!(def.mode, TriggerMode::Phase);
+    assert_eq!(def.phase, Some(Phase::End));
+    assert_eq!(
+        def.valid_target,
+        Some(TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::DesignationHolder {
+                designation: Designation::Monarch,
+            }),
+        })
+    );
+
+    let control = parse_trigger_line(
+        "At the beginning of each end step, you gain 1 life.",
+        "Test Card",
+    );
+    assert_eq!(control.phase, Some(Phase::End));
+    assert_eq!(control.valid_target, None);
+}
+
 /// CR 513.1 + CR 603.4: Keeper of the Accord — opponent end-step token trigger
 /// with intervening-if comparing that player's creatures to yours.
 #[test]
@@ -27705,8 +27734,8 @@ fn trigger_etb_from_exile_origin() {
 
 /// CR 508.4 + CR 614.1 — Kaalia of the Vast: the inline-tail patcher in
 /// `try_parse_put_zone_change` must lift "tapped and attacking that
-/// opponent" onto the produced `Effect::ChangeZone`, setting both
-/// `enter_tapped` and `enters_attacking`.
+/// opponent" onto the produced `Effect::ChangeZone`: it enters tapped, and the
+/// entered creature attacks the opponent Kaalia attacks (`BecomeAttacking`).
 #[test]
 fn trigger_attacks_inline_tail_kaalia_tapped_and_attacking() {
     let def = parse_trigger_line(
@@ -27727,10 +27756,24 @@ fn trigger_attacks_inline_tail_kaalia_tapped_and_attacking() {
                 enter_tapped.is_tapped(),
                 "expected enter_tapped.is_tapped()"
             );
-            assert!(*enters_attacking, "expected enters_attacking");
+            assert!(!*enters_attacking, "the named destination seats it");
         }
         other => panic!("expected ChangeZone, got {other:?}"),
     }
+    assert!(
+        matches!(
+            exec.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::BecomeAttacking {
+                target: TargetFilter::ParentTarget,
+                destination: crate::types::ability::EntryAttackDestination::Player {
+                    player: crate::types::ability::PlayerFilter::DefendingPlayer,
+                    scope: crate::types::ability::NamedDefenderScope::Player,
+                },
+                attacked_by: None,
+            })
+        ),
+        "{exec:?}"
+    );
 }
 
 /// CR 508.4 — Ilharg / Preeminent Captain bare form: tail without a
@@ -54836,4 +54879,33 @@ fn one_or_more_players_combat_damage_is_one_whole_step_occurrence() {
     );
     assert_eq!(control.mode, TriggerMode::DamageDoneOnceByController);
     assert_eq!(control.valid_target, Some(TargetFilter::Player));
+}
+
+/// CR 603.2 + CR 701.55a: "that player faces a villainous choice" names the trigger event's
+/// player (Damocles Base, Sword of Kang) unless the ability chose a player first (The
+/// Master, Gallifrey's End).
+#[test]
+fn that_player_facing_a_villainous_choice_is_the_nearest_antecedent() {
+    fn chooser(def: &AbilityDefinition) -> Option<PlayerFilter> {
+        match &*def.effect {
+            Effect::ChooseOneOf { chooser, .. } => Some(chooser.clone()),
+            _ => def.sub_ability.as_deref().and_then(chooser),
+        }
+    }
+    let damocles = parse_trigger_line(
+        "Whenever Damocles Base deals combat damage to a player, that player faces a villainous choice — They sacrifice a nontoken creature of their choice, or they lose 2 life and you draw two cards.",
+        "Damocles Base",
+    );
+    assert_eq!(
+        chooser(damocles.execute.as_deref().expect("an effect")),
+        Some(PlayerFilter::TriggeringPlayer)
+    );
+    let master = parse_trigger_line(
+        "Whenever a nontoken artifact creature you control dies, you may exile it. If you do, choose an opponent with the most life among your opponents. That player faces a villainous choice — They lose 4 life, or you create a token that's a copy of that card.",
+        "The Master, Gallifrey's End",
+    );
+    assert_eq!(
+        chooser(master.execute.as_deref().expect("an effect")),
+        Some(PlayerFilter::ChosenPlayer { index: 0 })
+    );
 }

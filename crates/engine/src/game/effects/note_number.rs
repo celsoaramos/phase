@@ -43,15 +43,15 @@ pub fn resolve(
     // player's entry (per-player keying keeps fan-out iterations apart).
     // Cleared at every top-level resolution, so a grant reads only a note
     // its own resolution wrote.
-    let notes = state
+    match state
         .noted_numbers_this_resolution
-        .get_or_insert_with(Box::default);
-    match notes
         .iter_mut()
         .find(|(player, _)| *player == noting_player)
     {
         Some(slot) => slot.1 = noted,
-        None => notes.push((noting_player, noted)),
+        None => state
+            .noted_numbers_this_resolution
+            .push((noting_player, noted)),
     }
 
     Ok(())

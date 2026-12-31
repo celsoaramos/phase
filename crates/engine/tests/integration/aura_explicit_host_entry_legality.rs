@@ -763,10 +763,8 @@ fn storm_herald_pick(
     let mut events = Vec::new();
     move_and_trigger(&mut runner, herald, Zone::Battlefield, &mut events);
     pass_until_prompt(&mut runner, &mut events);
-    // The parsed trigger announces one creature for its Attach host (the
-    // pre-existing `storm herald` misparse); the Herald and `bodies` are all
-    // legal, so it asks.
-    answer_target_prompt(&mut runner, TargetRef::Object(bodies[0]), &mut events);
+    // CR 115.1: "attached to creatures you control" says no "target", so the
+    // trigger announces nothing and goes straight to its pick.
     let WaitingFor::EffectZoneChoice { cards, .. } = &runner.state().waiting_for else {
         panic!(
             "Storm Herald's pick pauses for the zone choice; waiting_for = {:?}",
@@ -863,9 +861,10 @@ fn storm_herald_returned_aura_attached_to_own_creature_and_exiled_at_end_step() 
             aura.attached_to
         );
     };
-    assert!(
-        [herald, bodies[0]].contains(&host) && runner.state().objects[&host].controller == P0,
-        "attached to a creature P0 controls"
+    let _ = &bodies;
+    assert_eq!(
+        host, herald,
+        "attached to the creature P0 chose as it entered, with no second choice"
     );
 
     let _ = run_end_step(&mut runner);

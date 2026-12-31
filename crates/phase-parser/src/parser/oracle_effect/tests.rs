@@ -2068,6 +2068,39 @@ fn with_mana_value_constraint_fixed_and_comparators() {
     );
 }
 
+/// CR 202.3 + CR 603.2: an elliptic "with lesser mana value" (Rashmi,
+/// Eternities Crafter) compares against the trigger event's object; "with
+/// greater mana value" mirrors it. Control: a stated comparand ("than it") is
+/// not the elliptic form.
+#[test]
+fn elliptic_relative_mana_value_constraint_reads_the_trigger_object() {
+    let event_mv = QuantityExpr::Ref {
+        qty: QuantityRef::ObjectManaValue {
+            scope: ObjectScope::EventSource,
+        },
+    };
+    assert_eq!(
+        parse_cast_permission_constraint(
+            "you may cast it without paying its mana cost if it's a spell with lesser mana value"
+        ),
+        Some(CastPermissionConstraint::ManaValue {
+            comparator: Comparator::LT,
+            value: event_mv.clone(),
+        }),
+    );
+    assert_eq!(
+        parse_cast_permission_constraint("if it's a spell with greater mana value"),
+        Some(CastPermissionConstraint::ManaValue {
+            comparator: Comparator::GT,
+            value: event_mv,
+        }),
+    );
+    assert_eq!(
+        parse_cast_permission_constraint("each other card with lesser mana value than it"),
+        None,
+    );
+}
+
 /// A1 regression guard: the Beseech post-value suffix form is untouched by
 /// the refactor (still dispatched by `parse_beseech_mv_constraint`).
 #[test]
@@ -4209,9 +4242,25 @@ fn genesis_villainous_branch_splits_destroy_and_lose_life() {
     let mut ctx = ParseContext::default();
     let full = "Target opponent faces a villainous choice — Destroy all Dalek creatures and each of your opponents loses life equal to the total power of Daleks that died this turn, or destroy all non-Dalek creatures";
     let clause = parse_effect_clause(full, &mut ctx);
-    let Effect::ChooseOneOf { branches, .. } = &clause.effect else {
-        panic!("expected ChooseOneOf, got {:?}", clause.effect);
+    // CR 115.1: "target opponent" is declared by the head; the choice under it is
+    // that targeted player's.
+    assert_eq!(
+        clause.effect,
+        Effect::TargetOnly {
+            target: TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+        }
+    );
+    let choice = clause
+        .sub_ability
+        .as_ref()
+        .expect("the declared opponent faces the choice");
+    let Effect::ChooseOneOf {
+        branches, chooser, ..
+    } = &*choice.effect
+    else {
+        panic!("expected ChooseOneOf, got {:?}", choice.effect);
     };
+    assert_eq!(*chooser, PlayerFilter::TargetPlayer);
     assert_eq!(branches.len(), 2, "must keep both choice branches");
 
     // Branch 1: DestroyAll{Dalek} with a LoseLife sub_ability.
@@ -28604,11 +28653,10 @@ fn strip_temporal_suffix_next_turns_upkeep() {
     );
 }
 
-/// CR 505.1 + CR 603.7a: "at the beginning of your next main phase" produces
-/// `AtNextPhaseForPlayer` — controller-scoped variant. The `player` field
-/// is a `PlayerId(0)` placeholder rewritten by
-/// `effects::delayed_trigger::resolve` at resolution time. Used by Mana
-/// Sculpt's delayed mana generation.
+/// CR 505.1 + CR 603.7a: "at the beginning of your next main phase" fires at
+/// whichever of the controller's main phases begins first, precombat or
+/// postcombat (`your_next_main_phase_condition`). Used by Mana Sculpt's
+/// delayed mana generation.
 #[test]
 fn strip_temporal_suffix_your_next_main_phase() {
     let (text, cond) = strip_temporal_suffix(
@@ -28618,15 +28666,7 @@ fn strip_temporal_suffix_your_next_main_phase() {
         text,
         "add an amount of {C} equal to the amount of mana spent to cast that spell"
     );
-    assert_eq!(
-        cond,
-        Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
-            phase: Phase::PreCombatMain,
-            player: crate::types::player::PlayerId(0),
-            gate: crate::types::ability::TurnGate::None,
-            binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
-        })
-    );
+    assert_eq!(cond, Some(super::lower::your_next_main_phase_condition()));
 }
 
 /// CR 603.7a + CR 500.1: the player-relative next-step suffix composes the
@@ -28802,7 +28842,7 @@ fn strip_temporal_prefix_upkeep() {
 
 /// CR 505.1 + CR 603.7a: "At the beginning of your next main phase, …"
 /// prefix-position form used by Mana Drain. Mirrors the suffix-position
-/// arm in `strip_temporal_suffix`.
+/// arm in `strip_temporal_suffix`: either of the controller's main phases.
 #[test]
 fn strip_temporal_prefix_your_next_main_phase() {
     let (text, cond) = strip_temporal_prefix(
@@ -28812,14 +28852,19 @@ fn strip_temporal_prefix_your_next_main_phase() {
         text,
         "add an amount of {C} equal to that spell's mana value"
     );
-    assert_eq!(
-        cond,
-        Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
-            phase: Phase::PreCombatMain,
-            player: crate::types::player::PlayerId(0),
-            gate: crate::types::ability::TurnGate::None,
-            binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
-        })
+    assert_eq!(cond, Some(super::lower::your_next_main_phase_condition()));
+    // "your next first main phase" still names the precombat step alone.
+    let (_, first) =
+        strip_temporal_prefix("at the beginning of your next first main phase, add {C}");
+    assert!(
+        matches!(
+            first,
+            Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
+                phase: Phase::PreCombatMain,
+                ..
+            })
+        ),
+        "{first:?}"
     );
 }
 
@@ -29127,7 +29172,7 @@ fn subject_first_multi_untap_chooses_at_resolution() {
 ///   the OUTER level (the Wizard gate evaluates at spell resolution per
 ///   CR 608.2c, not at delayed-trigger firing),
 /// - sub_ability's effect is `CreateDelayedTrigger` with
-///   `AtNextPhaseForPlayer { PreCombatMain, PlayerId(0) /* placeholder */ }`,
+///   the controller's next main phase (`your_next_main_phase_condition`),
 /// - delayed trigger's inner effect is `Mana { Colorless { count:
 ///   Ref(triggering-spell spent-mana) } }`.
 #[test]
@@ -29171,7 +29216,7 @@ fn mana_sculpt_full_parse_tree() {
         other => panic!("expected QuantityCheck on outer sub_ability, got {other:?}"),
     }
 
-    // Sub_ability effect: CreateDelayedTrigger at PreCombatMain.
+    // Sub_ability effect: CreateDelayedTrigger at the next main phase.
     let Effect::CreateDelayedTrigger {
         condition: delayed_cond,
         effect: delayed_effect_def,
@@ -29183,15 +29228,10 @@ fn mana_sculpt_full_parse_tree() {
             sub.effect
         );
     };
-    assert!(
-        matches!(
-            delayed_cond,
-            DelayedTriggerCondition::AtNextPhaseForPlayer {
-                phase: Phase::PreCombatMain,
-                ..
-            }
-        ),
-        "expected AtNextPhaseForPlayer(PreCombatMain), got {delayed_cond:?}"
+    assert_eq!(
+        *delayed_cond,
+        super::lower::your_next_main_phase_condition(),
+        "either of the controller's main phases"
     );
 
     // Inner delayed effect: Mana(Colorless, Ref(triggering-spell spent-mana)).
@@ -29230,7 +29270,7 @@ fn mana_sculpt_full_parse_tree() {
 /// Asserts:
 /// - primary effect is `Counter` targeting stack spell,
 /// - sub_ability's effect is `CreateDelayedTrigger` with
-///   `AtNextPhaseForPlayer { PreCombatMain, PlayerId(0) /* placeholder */ }`,
+///   the controller's next main phase (`your_next_main_phase_condition`),
 /// - delayed trigger's inner effect is `Mana { Colorless { count:
 ///   Ref(ObjectManaValue{CostPaidObject}) } }`.
 #[test]
@@ -29247,7 +29287,7 @@ fn mana_drain_full_parse_tree() {
         def.effect
     );
 
-    // Sub_ability effect: CreateDelayedTrigger at PreCombatMain.
+    // Sub_ability effect: CreateDelayedTrigger at the next main phase.
     let sub = def.sub_ability.as_ref().expect("sub_ability must exist");
     let Effect::CreateDelayedTrigger {
         condition: delayed_cond,
@@ -29260,15 +29300,10 @@ fn mana_drain_full_parse_tree() {
             sub.effect
         );
     };
-    assert!(
-        matches!(
-            delayed_cond,
-            DelayedTriggerCondition::AtNextPhaseForPlayer {
-                phase: Phase::PreCombatMain,
-                ..
-            }
-        ),
-        "expected AtNextPhaseForPlayer(PreCombatMain), got {delayed_cond:?}"
+    assert_eq!(
+        *delayed_cond,
+        super::lower::your_next_main_phase_condition(),
+        "either of the controller's main phases"
     );
 
     // Inner delayed effect: Mana(Colorless, Ref(ObjectManaValue{Demonstrative})).
@@ -35245,6 +35280,7 @@ fn unique_declared_creature_slot_ctx() -> ParseContext {
     ParseContext {
         chain_declared_slots: crate::parser::oracle_ir::context::DeclaredSlotRegistry::Known(vec![
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: Some(0),
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
@@ -35297,6 +35333,7 @@ fn delayed_subject_filter_declines_without_a_unique_declared_slot() {
         TargetFilter::ParentTarget
     );
     let slot = |index| crate::parser::oracle_ir::context::DeclaredSlotEntry {
+        chooser: None,
         index: Some(index),
         filter: TargetFilter::Typed(TypedFilter::creature()),
     };
@@ -49216,6 +49253,90 @@ fn paid_chosen_target_cast_is_during_resolution_for_each_supported_zone() {
             "a no-duration chosen-target cast from {zone} must be during resolution; got {:?}",
             cast.effect
         );
+    }
+}
+
+/// CR 608.2c + CR 701.20e: a second keep whose verb is elided in the first
+/// keep's sentence ("… onto the battlefield tapped and up to one Elf card from
+/// among them into your hand" — Bounty of Skemfar) is the Dig's second keep, not
+/// dropped. Control: "… onto the battlefield and the rest into your hand"
+/// (Genesis Ultimatum) names the remainder, not a second keep.
+#[test]
+fn elided_second_from_among_keep_is_the_dig_second_keep() {
+    let parsed = parse_oracle_text(
+        "Reveal the top six cards of your library. You may put up to one land card from among them onto the battlefield tapped and up to one Elf card from among them into your hand. Put the rest on the bottom of your library in a random order.",
+        "Bounty of Skemfar",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 1, "{:?}", parsed.abilities);
+    match &*parsed.abilities[0].effect {
+        Effect::Dig {
+            destination,
+            keep_count,
+            up_to,
+            filter,
+            enter_tapped,
+            rest_destination,
+            rest_order,
+            second_keep,
+            ..
+        } => {
+            assert_eq!(*destination, Some(Zone::Battlefield));
+            assert_eq!(*keep_count, Some(1));
+            assert!(*up_to);
+            assert!(*enter_tapped, "the land enters tapped");
+            assert!(
+                matches!(filter, TargetFilter::Typed(f) if f.type_filters == vec![TypeFilter::Land]),
+                "first keep filters lands, got {filter:?}"
+            );
+            assert_eq!(*rest_destination, Some(Zone::Library));
+            assert_eq!(*rest_order, DigRestOrder::Random);
+            let second = second_keep
+                .as_ref()
+                .expect("the Elf keep must lower to the second keep");
+            assert_eq!(second.destination, Some(Zone::Hand));
+            assert_eq!(second.keep_count, Some(1));
+            assert!(second.up_to);
+            assert!(!second.enter_tapped, "the hand keep enters nothing tapped");
+            assert!(
+                matches!(&second.filter, TargetFilter::Typed(f)
+                    if f.get_subtype() == Some("Elf")),
+                "second keep filters Elf cards, got {:?}",
+                second.filter
+            );
+        }
+        other => panic!("must parse to a Dig, got {other:?}"),
+    }
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    for a in &parsed.abilities {
+        crate::parser::test_support::assert_no_unimplemented(a);
+    }
+
+    let control = parse_oracle_text(
+        "Look at the top five cards of your library. Put any number of permanent cards from among them onto the battlefield and the rest into your hand. Exile Genesis Ultimatum.",
+        "Genesis Ultimatum",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    match &*control.abilities[0].effect {
+        Effect::Dig {
+            destination,
+            rest_destination,
+            second_keep,
+            ..
+        } => {
+            assert_eq!(*destination, Some(Zone::Battlefield));
+            assert_eq!(*rest_destination, Some(Zone::Hand));
+            assert!(second_keep.is_none(), "got {second_keep:?}");
+        }
+        other => panic!("control must parse to a Dig, got {other:?}"),
     }
 }
 
@@ -84946,6 +85067,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenCardType
@@ -96152,6 +96274,8 @@ fn gate_a_requires_chain_context_head_and_reader() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "Gate A must recognize the Zenos head chunk"
     );
@@ -96201,6 +96325,8 @@ fn gate_a_requires_chain_context_head_and_reader() {
         min: 1,
         max: Some(1),
         selection: CardSelectionMode::Chosen,
+        chooser: TargetFilter::Controller,
+        cardinality: None,
     }) = tmb_head_led
     else {
         panic!("the head-led TMB chunk must fire, got {tmb_head_led:?}");
@@ -96349,6 +96475,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose another …\" must carry FilterProp::Another"
     );
@@ -96362,6 +96490,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose another …\" must reach EVERY typed leg of a composite class"
     );
@@ -96375,6 +96505,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose a …\" must stay a bare count of 1 with no source exclusion"
     );
@@ -96388,6 +96520,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose an …\" must stay a bare count of 1 with no source exclusion"
     );
@@ -105570,6 +105704,7 @@ fn p19_rf2_gate_admits_only_bound_or_trigger_referents() {
 #[test]
 fn p20_pronoun_entry_point_is_separate_from_the_shared_resolver() {
     let entries = vec![crate::parser::oracle_ir::context::DeclaredSlotEntry {
+        chooser: None,
         index: Some(0),
         filter: TargetFilter::Typed(TypedFilter::creature()),
     }];
@@ -105594,10 +105729,12 @@ fn p20_pronoun_entry_point_is_separate_from_the_shared_resolver() {
     several.chain_declared_slots =
         crate::parser::oracle_ir::context::DeclaredSlotRegistry::Known(vec![
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: Some(0),
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: Some(1),
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
@@ -105609,6 +105746,7 @@ fn p20_pronoun_entry_point_is_separate_from_the_shared_resolver() {
     unnumbered.chain_declared_slots =
         crate::parser::oracle_ir::context::DeclaredSlotRegistry::Known(vec![
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: None,
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
@@ -105626,10 +105764,12 @@ fn p20_pronoun_entry_point_is_separate_from_the_shared_resolver() {
     mixed.chain_declared_slots =
         crate::parser::oracle_ir::context::DeclaredSlotRegistry::Known(vec![
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: Some(0),
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: None,
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
@@ -105667,10 +105807,12 @@ fn p20b_parent_target_fallback_declines_incomplete_registries() {
     mixed.chain_declared_slots =
         crate::parser::oracle_ir::context::DeclaredSlotRegistry::Known(vec![
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: Some(0),
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: None,
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
@@ -106750,6 +106892,7 @@ fn coordinated_member_declines_after_a_declared_player() {
 #[test]
 fn targeted_coordinated_member_declines_after_a_player_capable_slot() {
     let slot = |filter: TargetFilter| DeclaredSlotEntry {
+        chooser: None,
         index: Some(0),
         filter,
     };
@@ -121149,7 +121292,9 @@ fn incite_hysteria_grant_has_characteristic_origin() {
         &[],
     );
     let grants = parsed_static_grants(&parsed);
-    assert_eq!(grants.len(), 1);
+    // CR 207.2c + CR 611.2c: one grant for the target, one for every other
+    // creature sharing a color with it.
+    assert_eq!(grants.len(), 2);
     for (_, definition) in grants {
         assert!(matches!(definition.mode, StaticMode::CantBlock));
         assert_eq!(definition.origin, DefinitionOrigin::Characteristic);
@@ -130567,4 +130712,176 @@ fn instead_damage_to_that_permanent_or_player_with_unpreventable_rider() {
         assert_eq!(damage.declares_chosen_group, None, "{name}");
         assert!(damage.sub_ability.is_none(), "{name}");
     }
+}
+
+/// CR 608.2c + CR 400.7: after an exile-until loop, "Put that card <zone> and
+/// the rest on the bottom of your library …" (Venture Forth) moves the found
+/// card to its own zone first and then bottoms the rest; the positional
+/// "on the bottom of" placement must not swallow the found card's destination.
+#[test]
+fn exile_until_found_card_and_rest_keep_both_destinations() {
+    fn chain(text: &str) -> Vec<Effect> {
+        let parsed = parse_oracle_text(text, "Seeker", &[], &["Sorcery".to_string()], &[]);
+        assert_eq!(parsed.abilities.len(), 1, "{:?}", parsed.abilities);
+        let mut out = Vec::new();
+        let mut node = Some(&parsed.abilities[0]);
+        while let Some(def) = node {
+            out.push((*def.effect).clone());
+            node = def.sub_ability.as_deref();
+        }
+        out
+    }
+    for (dest, text) in [
+        (
+            Zone::Battlefield,
+            "Exile cards from the top of your library until you exile a land card. Put that card onto the battlefield and the rest on the bottom of your library in a random order.",
+        ),
+        (
+            Zone::Hand,
+            "Exile cards from the top of your library until you exile a nonland card. Put that card into your hand and the rest on the bottom of your library in a random order.",
+        ),
+    ] {
+        let effects = chain(text);
+        assert!(
+            matches!(effects[0], Effect::ExileFromTopUntil { .. }),
+            "{effects:?}"
+        );
+        assert!(
+            matches!(&effects[1], Effect::ChangeZone { destination, target: TargetFilter::ParentTarget, .. }
+                if *destination == dest),
+            "the found card goes to {dest:?}: {effects:?}"
+        );
+        assert!(
+            matches!(
+                &effects[2],
+                Effect::PutAtLibraryPosition {
+                    position: LibraryPosition::Bottom,
+                    ..
+                }
+            ),
+            "the rest go to the bottom: {effects:?}"
+        );
+    }
+    // Control: a bare positional put of the found card is still one reposition.
+    let effects = chain(
+        "Exile cards from the top of your library until you exile a land card. Put that card on the bottom of your library.",
+    );
+    assert!(
+        matches!(
+            &effects[1],
+            Effect::PutAtLibraryPosition {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{effects:?}"
+    );
+    assert_eq!(effects.len(), 2, "{effects:?}");
+}
+
+/// CR 101.4 + CR 608.2d + CR 609.3: "each player chooses N <objects> they
+/// control" is each seat's exact counted choice while the ability resolves,
+/// published as the chain's set; the "them" that follows acts on every seat's
+/// pick at once. The singular "a <object>" keeps its own one-object reading.
+#[test]
+fn each_player_counted_choice_is_a_seat_choice_and_them_names_the_whole_set() {
+    let execute = |text: &str| {
+        let face = parse_named_face(text, "Counted Choice", &["Artifact"]);
+        face.triggers[0]
+            .execute
+            .clone()
+            .expect("the trigger has an effect")
+    };
+    for (text, count) in [
+        (
+            "When this artifact enters, each player chooses two nontoken, non-Vehicle creatures they control. Exile them until this artifact leaves the battlefield.",
+            2,
+        ),
+        (
+            "When this artifact enters, each player chooses three creatures they control. Destroy them.",
+            3,
+        ),
+    ] {
+        let def = execute(text);
+        assert_eq!(def.player_scope, Some(PlayerFilter::All), "{text}");
+        let Effect::ChooseObjectsIntoTrackedSet {
+            chooser,
+            filter,
+            cardinality,
+            ..
+        } = &*def.effect
+        else {
+            panic!("{text}: {:?}", def.effect);
+        };
+        assert_eq!(*chooser, TargetFilter::ScopedPlayer, "{text}");
+        assert_eq!(
+            *cardinality,
+            Some(ObjectSelectionCardinality::Exactly { count }),
+            "{text}"
+        );
+        assert!(
+            matches!(filter, TargetFilter::Typed(tf) if tf.controller == Some(ControllerRef::ScopedPlayer)),
+            "{text}: {filter:?}"
+        );
+        let sub = def.sub_ability.as_deref().expect("the follow-up instruction");
+        let chosen = TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        };
+        match &*sub.effect {
+            Effect::ChangeZoneAll {
+                origin,
+                destination,
+                target,
+                ..
+            } => {
+                assert_eq!(*origin, Some(Zone::Battlefield), "{text}");
+                assert_eq!(*destination, Zone::Exile, "{text}");
+                assert_eq!(*target, chosen, "{text}");
+                assert_eq!(sub.duration, Some(Duration::UntilHostLeavesPlay), "{text}");
+            }
+            Effect::DestroyAll { target, .. } => assert_eq!(*target, chosen, "{text}"),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+    let single = execute(
+        "When this artifact enters, each player chooses a nontoken creature they control. Exile it until this artifact leaves the battlefield.",
+    );
+    assert!(
+        matches!(&*single.effect, Effect::TargetOnly { .. }),
+        "the singular choice keeps its reading: {:?}",
+        single.effect
+    );
+}
+
+/// CR 601.2b + CR 107.3i: a count slot whose "where X is … as you cast this
+/// spell" is measured at casting keeps reading X; the def's `announced_x`
+/// carries the measurement, so the count is not measured again as the spell
+/// resolves. Without the lock the slot binds the count itself.
+#[test]
+fn announce_locked_where_x_count_slot_reads_the_announced_x() {
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    for text in [
+        "Draw X cards, where X is the greatest power among creatures you controlled as you cast this spell.",
+        "Draw X cards, where X is the number of creatures you control as you cast this spell.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::Draw { count, .. } = &*def.effect else {
+            panic!("{text}: {:?}", def.effect);
+        };
+        assert_eq!(*count, x, "{text}");
+        assert!(def.announced_x.is_some(), "{text}: the count is measured at casting");
+    }
+    let unlocked = parse_effect_chain(
+        "Draw X cards, where X is the number of creatures you control.",
+        AbilityKind::Spell,
+    );
+    let Effect::Draw { count, .. } = &*unlocked.effect else {
+        panic!("{:?}", unlocked.effect);
+    };
+    assert_ne!(*count, x, "an unlocked count is bound in the slot");
+    assert!(unlocked.announced_x.is_none());
 }
