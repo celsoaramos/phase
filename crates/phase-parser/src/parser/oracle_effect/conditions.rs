@@ -7979,6 +7979,20 @@ pub(super) fn strip_routed_suffix_conditional(
     // a described object. Lowered like the leading form ("If it has the same
     // name as …, …") to `RevealedHasCardType` over the revealed card. "it has "
     // is in NON_REHOMEABLE_CONDITION_PREFIXES, so this runs before that bail.
+    // CR 608.2c + CR 701.20a: a trailing "if you revealed it this way" after an
+    // optional reveal (Fisher's Talent) gates the instruction on that reveal
+    // having been performed, the postfix form of "If you revealed it this way,".
+    // Only a later instruction has a preceding reveal to read.
+    if matches!(position, GatedInstructionPosition::AfterInstruction)
+        && all_consuming(nom_condition::parse_you_revealed_it_this_way)
+            .parse(condition_text)
+            .is_ok()
+    {
+        return (
+            general(AbilityCondition::effect_performed()),
+            text[..if_pos].trim().to_string(),
+        );
+    }
     if let Some(cond) = parse_revealed_card_same_name_suffix(&lower[..if_pos], condition_text) {
         return (general(cond), text[..if_pos].trim().to_string());
     }

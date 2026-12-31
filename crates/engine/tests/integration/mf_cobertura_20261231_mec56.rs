@@ -3,6 +3,7 @@
 //! control case, on a three-player table.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -114,4 +115,110 @@ fn elsha_flash_does_not_reach_the_hand_or_creature_cards() {
         "creatures are not covered"
     );
     assert_eq!(runner.state().objects[&top_bear].zone, Zone::Library);
+}
+
+// ---------------------------------------------------------------------------
+// Fisher's Talent
+// ---------------------------------------------------------------------------
+
+const FISHERS_TALENT: &str = "(Gain the next level as a sorcery to add its ability.)\nAt the beginning of your upkeep, look at the top card of your library. You may reveal it if it's a land card. Create a 1/1 blue Fish creature token if you revealed it this way. Then draw a card.\n{G}{U}: Level 2\nIf you would create a Fish token, create a 3/3 blue Shark creature token instead.\n{2}{G}{U}: Level 3\nIf you would create a Shark token, create an 8/8 blue Octopus creature token instead.";
+
+/// Three players; P0 controls Fisher's Talent at `level` and has `top_is_land`
+/// deciding the top card of the library. Runs P0's upkeep, answering the
+/// reveal offer with `reveal`, and returns the names of P0's tokens and
+/// whether a reveal was offered at all.
+fn fishers_talent_upkeep(level: u8, top_is_land: bool, reveal: bool) -> (Vec<String>, bool, usize) {
+    let mut s = GameScenario::new_n_player(3, 58);
+    s.at_phase(Phase::Untap);
+    // The Class subtype must be in place before the text is parsed: it is
+    // what turns the "Level N" sections into level-gated abilities.
+    let talent = s
+        .add_creature(P0, "Fisher's Talent", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Class"])
+        .from_oracle_text(FISHERS_TALENT)
+        .id();
+    for _ in 0..3 {
+        s.add_land_to_library_top(P0, "Deep Land");
+    }
+    if top_is_land {
+        s.add_land_to_library_top(P0, "Top Island");
+    } else {
+        let mut top = s.add_spell_to_library_top(P0, "Top Sorcery", false);
+        top.from_oracle_text(GAIN_THREE).with_mana_cost(blue());
+    }
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&talent)
+        .unwrap()
+        .class_level = Some(level);
+    let hand = runner.state().players[0].hand.len();
+    runner.advance_to_upkeep();
+    let mut offered = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                offered = true;
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: reveal })
+                    .expect("answer the reveal offer");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::Upkeep);
+    let tokens = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.controller == P0 && o.is_token)
+        .map(|o| {
+            format!(
+                "{} {}/{}",
+                o.name,
+                o.power.unwrap_or(0),
+                o.toughness.unwrap_or(0)
+            )
+        })
+        .collect();
+    let drawn = runner.state().players[0].hand.len() - hand;
+    (tokens, offered, drawn)
+}
+
+/// CR 701.20a + CR 608.2c: at level 1 a revealed land makes one 1/1 Fish,
+/// and a card is drawn either way.
+#[test]
+fn fishers_talent_level_one_makes_a_fish_only_for_a_revealed_land() {
+    let (tokens, offered, drawn) = fishers_talent_upkeep(1, true, true);
+    assert!(offered, "a land on top can be revealed");
+    assert_eq!(tokens, vec!["Fish 1/1".to_string()]);
+    assert_eq!(drawn, 1);
+
+    let (tokens, _, drawn) = fishers_talent_upkeep(1, true, false);
+    assert!(tokens.is_empty(), "not revealed, no Fish: {tokens:?}");
+    assert_eq!(drawn, 1);
+
+    let (tokens, _, drawn) = fishers_talent_upkeep(1, false, true);
+    assert!(
+        tokens.is_empty(),
+        "a nonland card cannot be revealed: {tokens:?}"
+    );
+    assert_eq!(drawn, 1);
+}
+
+/// CR 614.1a + CR 716.2a: each level's replacement applies only from that
+/// level up: level 2 turns the Fish into a 3/3 Shark, level 3 turns that
+/// Shark into an 8/8 Octopus.
+#[test]
+fn fishers_talent_levels_two_and_three_replace_the_token() {
+    let (tokens, _, _) = fishers_talent_upkeep(2, true, true);
+    assert_eq!(tokens, vec!["Shark 3/3".to_string()]);
+    let (tokens, _, _) = fishers_talent_upkeep(3, true, true);
+    assert_eq!(tokens, vec!["Octopus 8/8".to_string()]);
 }

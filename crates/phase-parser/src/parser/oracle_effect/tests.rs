@@ -130885,3 +130885,47 @@ fn announce_locked_where_x_count_slot_reads_the_announced_x() {
     assert_ne!(*count, x, "an unlocked count is bound in the slot");
     assert!(unlocked.announced_x.is_none());
 }
+
+/// CR 608.2c + CR 701.20a: a trailing "if you revealed it this way" after an
+/// optional reveal gates the instruction on the reveal (Fisher's Talent), the
+/// same gate the leading "If you revealed it this way," form builds; the
+/// following "Then draw a card" stays unconditional.
+#[test]
+fn trailing_revealed_it_this_way_gates_on_the_optional_reveal() {
+    let text = "At the beginning of your upkeep, look at the top card of your library. You may reveal it if it's a land card. Create a 1/1 blue Fish creature token if you revealed it this way. Then draw a card.";
+    for leading in [false, true] {
+        let text = if leading {
+            text.replace(
+                "Create a 1/1 blue Fish creature token if you revealed it this way.",
+                "If you revealed it this way, create a 1/1 blue Fish creature token.",
+            )
+        } else {
+            text.to_string()
+        };
+        let parsed = parse_oracle_text(
+            &text,
+            "Fisher Probe",
+            &[],
+            &["Enchantment".to_string()],
+            &[],
+        );
+        let mut node = parsed.triggers[0].execute.as_deref();
+        let mut token = None;
+        let mut draw = None;
+        while let Some(def) = node {
+            match def.effect.as_ref() {
+                Effect::Token { .. } => token = Some(def),
+                Effect::Draw { .. } => draw = Some(def),
+                _ => {}
+            }
+            node = def.sub_ability.as_deref();
+        }
+        let token = token.expect("the Fish token instruction");
+        assert_eq!(
+            token.condition,
+            Some(AbilityCondition::effect_performed()),
+            "leading={leading}"
+        );
+        assert_eq!(draw.expect("the draw").condition, None, "leading={leading}");
+    }
+}
