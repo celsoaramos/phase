@@ -6299,12 +6299,13 @@ fn life_and_limb_real_text_dual_subject_animation() {
         "Forest must never be reinterpreted as a creature subject: {:?}",
         def.affected
     );
-    // Saproling conjunct: a CREATURE with subtype Saproling.
+    // CR 109.2 + CR 205.3m: Saproling conjunct: EVERY permanent with subtype
+    // Saproling ("all Saprolings" carries no "creatures" head noun), so no core
+    // type pin — a noncreature Saproling is one too.
     assert!(
         filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
-            if tf.type_filters.contains(&TypeFilter::Creature)
-                && tf.type_filters.iter().any(|t| matches!(t, TypeFilter::Subtype(s) if s == "Saproling")))),
-        "Saproling conjunct must be a creature subtype: {:?}",
+            if tf.type_filters == [TypeFilter::Subtype("Saproling".to_string())])),
+        "Saproling conjunct must be the bare subtype: {:?}",
         def.affected
     );
 
@@ -6357,18 +6358,18 @@ fn compound_subject_animation_replacement_predicate() {
         panic!("affected must be Or of both subjects: {:?}", def.affected);
     };
     assert_eq!(filters.len(), 2, "one disjunct per subject: {filters:?}");
+    // CR 109.2: "all Elfs" names every permanent with that subtype.
     assert!(
         filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
-            if tf.type_filters.contains(&TypeFilter::Creature)
-                && tf.type_filters.iter().any(|t| matches!(t, TypeFilter::Subtype(s) if s == "Elf")))),
-        "Elf conjunct must be creature subtype Elf: {:?}",
+            if tf.type_filters == [TypeFilter::Subtype("Elf".to_string())])),
+        "Elf conjunct must be the bare subtype Elf: {:?}",
         def.affected
     );
+    // CR 109.2: "all Goblins" names every permanent with that subtype.
     assert!(
         filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
-            if tf.type_filters.contains(&TypeFilter::Creature)
-                && tf.type_filters.iter().any(|t| matches!(t, TypeFilter::Subtype(s) if s == "Goblin")))),
-        "Goblin conjunct must be creature subtype Goblin: {:?}",
+            if tf.type_filters == [TypeFilter::Subtype("Goblin".to_string())])),
+        "Goblin conjunct must be the bare subtype Goblin: {:?}",
         def.affected
     );
 

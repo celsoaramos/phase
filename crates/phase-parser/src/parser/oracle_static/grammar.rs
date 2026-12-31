@@ -381,6 +381,26 @@ pub(crate) fn typed_filter_for_subtype(subtype: &str) -> TypedFilter {
     }
 }
 
+/// CR 109.2 + CR 205.3m: Build the filter for a subtype NOUN that is a whole
+/// subject on its own ("Cats you control", "Other Zombies", "Goblins"), with no
+/// "creatures" head noun. Such a description means every permanent with that
+/// subtype (CR 109.2), and creatures share their creature types with kindreds
+/// (CR 205.3m), so a creature type here does not imply the creature card type:
+/// a noncreature Cat (a Kindred enchantment, a changeling artifact) is one of
+/// "Cats you control". Noncreature subtypes keep the core type their pool pins
+/// (via `typed_filter_for_subtype`), and so does any descriptor that is not a
+/// lone known creature type.
+pub(crate) fn typed_filter_for_bare_subtype_noun(subtype: &str) -> TypedFilter {
+    let names_creature_type = infer_core_type_for_subtype(subtype).is_none()
+        && crate::parser::oracle_util::parse_creature_subtype(subtype)
+            .is_some_and(|(canonical, consumed)| consumed == subtype.len() && canonical == subtype);
+    if names_creature_type {
+        TypedFilter::default().subtype(subtype.to_string())
+    } else {
+        typed_filter_for_subtype(subtype)
+    }
+}
+
 /// CR 110.5a + CR 506.3: Recognize a bare battlefield descriptor ("untapped",
 /// "tapped", "attacking", "blocking", "transformed", "suspected") used as a whole
 /// creature descriptor and resolve it to a creature filter carrying the matching

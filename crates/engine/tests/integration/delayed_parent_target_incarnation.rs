@@ -528,8 +528,7 @@ fn exercise_watchers_with_existing_payload_gaps(live_card: Option<&str>) {
         assert_eq!(runner.state().objects[&victim].zone, Zone::Graveyard);
         if !late {
             // Other payload gaps are tracked in confirmed-misparses.toml:
-            // "heroic sacrifice" / trigger_wrong, "reincarnation" / wrong_player,
-            // and "rushed rebirth" / wrong_object.
+            // "heroic sacrifice" / trigger_wrong and "rushed rebirth" / wrong_object.
             if matches!(
                 runner.state().waiting_for,
                 WaitingFor::TriggerTargetSelection { .. }

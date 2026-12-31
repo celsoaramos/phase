@@ -8935,3 +8935,50 @@ fn another_player_casts_scopes_the_caster_to_not_you() {
         "{trigger:#?}"
     );
 }
+
+/// CR 903.3: "from another legendary source that's not a commander" excludes a
+/// commander from the SOURCE filter of the copied ability.
+#[test]
+fn ability_source_not_a_commander_restricts_the_source() {
+    let parsed = parse(
+        "{1}, {T}: Copy target activated or triggered ability you control from another legendary source that's not a commander. You may choose new targets for the copy. (Mana abilities can't be targeted.)",
+        "The Peregrine Dynamo",
+        &[],
+        &["Artifact", "Creature"],
+        &["Construct"],
+    );
+    let debug = format!("{:?}", parsed.abilities[0].effect);
+    assert!(
+        debug.contains("AbilitySourceMatches")
+            && debug.contains("IsCommander")
+            && debug.contains("Legendary"),
+        "{debug}"
+    );
+}
+
+/// CR 608.2d: "that player may A or B" — the subject's may covers the whole
+/// choice, and that player (not the controller) chooses the option.
+#[test]
+fn that_player_may_a_or_b_is_one_optional_choice_by_that_player() {
+    use crate::types::ability::PlayerFilter;
+    let parsed = parse(
+        "At the beginning of each player's upkeep, that player may put a doom counter on this artifact or remove a doom counter from it. Then if it has three or more doom counters on it, sacrifice this artifact. When you do, it deals 6 damage to each creature.",
+        "Lavabrink Floodgates",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(execute.optional, "{execute:#?}");
+    let Effect::ChooseOneOf {
+        chooser, branches, ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("{execute:#?}");
+    };
+    assert_eq!(*chooser, PlayerFilter::ScopedPlayer);
+    assert!(
+        branches.iter().all(|branch| !branch.optional),
+        "{branches:#?}"
+    );
+}

@@ -14397,6 +14397,10 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         return Some(parsed);
     }
 
+    if let Some(parsed) = parse_commander_relative_clause_suffix(trimmed, leading_ws) {
+        return Some(parsed);
+    }
+
     if let Some(parsed) = parse_historic_relative_clause_suffix(trimmed, leading_ws) {
         return Some(parsed);
     }
@@ -15120,6 +15124,37 @@ fn parse_historic_relative_clause_suffix(
         FilterProp::NotHistoric
     } else {
         FilterProp::Historic
+    };
+    Some((vec![prop], consumed))
+}
+
+/// CR 903.3: "that's / that is a commander" → `IsCommander`; "that isn't /
+/// that's not / that is not a commander" (and the plural "that aren't
+/// commanders") → `Not(IsCommander)`. Commander is a deck designation carried
+/// by the `IsCommander` flag, not a type, so it reads as its own relative-clause
+/// predicate ("another legendary source that's not a commander", The Peregrine
+/// Dynamo).
+pub(crate) fn parse_commander_relative_clause_suffix(
+    trimmed: &str,
+    leading_ws: usize,
+) -> Option<(Vec<FilterProp>, usize)> {
+    let (after_intro, intro_len, negated) = parse_relative_clause_intro(trimmed)?;
+    let (rest, _) = (
+        opt(alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))),
+        alt((tag("commanders"), tag("commander"))),
+        not(satisfy(|c: char| {
+            c.is_alphanumeric() || c == '\'' || c == '_'
+        })),
+    )
+        .parse(after_intro)
+        .ok()?;
+    let consumed = leading_ws + intro_len + after_intro.len() - rest.len();
+    let prop = if negated {
+        FilterProp::Not {
+            prop: Box::new(FilterProp::IsCommander),
+        }
+    } else {
+        FilterProp::IsCommander
     };
     Some((vec![prop], consumed))
 }
@@ -16509,7 +16544,7 @@ enum ZoneQual {
     Owner(ControllerRef),
     /// "your " — sets `ControllerRef::You` on the parent filter.
     You,
-    /// "its owner's ", "that player's ", "each player's ", "a player's ".
+    /// "that player's ", "each player's ", "a player's ".
     /// No ownership constraint emitted; referent is resolved by context upstream.
     OtherPoss,
     /// "the chosen player's " — the player persisted on the source via an earlier
@@ -16679,7 +16714,7 @@ fn zone_qualifier_owner(qual: &ZoneQual) -> Option<ControllerRef> {
         ZoneQual::Owner(owner) => Some(owner.clone()),
         ZoneQual::You => Some(ControllerRef::You),
         ZoneQual::ChosenPlayer => Some(ControllerRef::SourceChosenPlayer),
-        // "its owner's" / "that player's" / "each player's" do not bind one
+        // "that player's" / "each player's" do not bind one
         // concrete ControllerRef, so a mixed list cannot prove the noun phrase
         // and the qualifier name the same player.
         ZoneQual::OtherPoss | ZoneQual::Plain => None,
@@ -16764,7 +16799,8 @@ pub(crate) fn parse_exile_graveyard_source(text: &str) -> Option<(Vec<FilterProp
     match qualifier {
         ZoneQual::OtherPoss
         | ZoneQual::Owner(ControllerRef::TargetPlayer)
-        | ZoneQual::Owner(ControllerRef::TargetOpponent) => return None,
+        | ZoneQual::Owner(ControllerRef::TargetOpponent)
+        | ZoneQual::Owner(ControllerRef::ParentTargetOwner) => return None,
         ZoneQual::Plain => {
             // This adapter admits only the singular unowned object form. The
             // shared grammar still owns adjective/plural/selection spellings.
@@ -17330,11 +17366,17 @@ fn parse_zone_qual(i: &str) -> super::oracle_nom::error::OracleResult<'_, ZoneQu
             }),
             tag("defending player's "),
         ),
+        // CR 108.3 + CR 608.2c: "from its owner's graveyard" on a noun phrase
+        // ("return a creature card from its owner's graveyard", Reincarnation)
+        // names the zone of the PRIOR object's owner — the noun phrase cannot be
+        // its own antecedent — so the population is owned by that player.
+        value(
+            ZoneQual::Owner(ControllerRef::ParentTargetOwner),
+            alt((tag("its owner's "), tag("its owner’s "))),
+        ),
         value(
             ZoneQual::OtherPoss,
             alt((
-                tag("its owner's "),
-                tag("its owner’s "),
                 nom::combinator::recognize(parse_demonstrative_player_possessive),
                 tag("each player's "),
                 tag("each player’s "),

@@ -3949,6 +3949,18 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         if let Some(ability) = execute.as_deref_mut() {
             if ability.optional_player.is_none() && ability.optional_for.is_none() {
                 ability.optional_player = Some(optional_player.clone());
+                // CR 608.2d: the player the may offers the instruction to also
+                // makes the choice that instruction contains — "that player may
+                // put a doom counter on this artifact or remove a doom counter
+                // from it" (Lavabrink Floodgates) is the upkeep player's choice,
+                // not the controller's. Only a still-default chooser is rebound.
+                if let Effect::ChooseOneOf { chooser, .. } = ability.effect.as_mut() {
+                    if matches!(chooser, PlayerFilter::Controller) {
+                        if let Some(announcer) = chooser_for_optional_announcer(optional_player) {
+                            *chooser = announcer;
+                        }
+                    }
+                }
                 // CR 608.2d + CR 118.12: the stamped announcer is also the payer
                 // when the head is a still-default-payer `PayCost` — the "they
                 // may <cost>" shape in a trigger whose subject names no player
@@ -20319,6 +20331,18 @@ fn parse_single_player_damage_recipient(input: &str) -> OracleResult<'_, Batched
         ),
     ))
     .parse(input)
+}
+
+/// CR 608.2d: the `PlayerFilter` chooser that names the same player as a
+/// trigger's stamped optional announcer. `None` for an announcer no chooser
+/// filter can name, which keeps the default chooser.
+fn chooser_for_optional_announcer(announcer: &TargetFilter) -> Option<PlayerFilter> {
+    match announcer {
+        TargetFilter::ScopedPlayer => Some(PlayerFilter::ScopedPlayer),
+        TargetFilter::ParentTargetController => Some(PlayerFilter::ParentObjectTargetController),
+        TargetFilter::ParentTargetOwner => Some(PlayerFilter::ParentObjectTargetOwner),
+        _ => None,
+    }
 }
 
 fn opponent_player_filter() -> TargetFilter {
