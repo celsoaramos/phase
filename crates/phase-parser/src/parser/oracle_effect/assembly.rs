@@ -3928,7 +3928,20 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                                 if has_explicit_player_target(root.effect.as_ref()) {
                                     rewrite_player_anaphor_targets_in_definition(&mut instead);
                                 }
-                                instead.else_ability = root.sub_ability.take();
+                                let tail = root.sub_ability.take();
+                                // CR 614.15: an override of a later delivery ("put that
+                                // card onto the battlefield instead of putting it into
+                                // your hand") replaces only that instruction; the ones
+                                // after it ("then shuffle") run in both branches.
+                                let body = instead_override_body_mut(&mut instead);
+                                if base_index > 0
+                                    && (redelivers_found_cards(body.effect.as_ref())
+                                        || redelivers_chosen_cards(body.effect.as_ref()))
+                                {
+                                    offer_the_replaced_delivery(body, root.effect.as_ref());
+                                    append_to_deepest_sub_ability(body, tail.clone());
+                                }
+                                instead.else_ability = tail;
                                 root.sub_ability = Some(Box::new(instead));
                             }
                             defs.push(root);
@@ -7521,6 +7534,55 @@ fn redelivers_found_cards(effect: &Effect) -> bool {
             ..
         }
     )
+}
+
+/// CR 614.15 + CR 608.2d: "You may put that card onto the battlefield instead
+/// of putting it into your hand" (Caravan Vigil) lets the player keep the
+/// delivery it replaces: when the override applies, the player chooses between
+/// the two destinations. Declining is not a skip — the card still goes where
+/// the replaced instruction puts it.
+fn offer_the_replaced_delivery(body: &mut AbilityDefinition, base: &Effect) {
+    let Effect::ChangeZone {
+        destination: replaced,
+        ..
+    } = base
+    else {
+        return;
+    };
+    let Effect::ChangeZone {
+        destination: replacing,
+        target: TargetFilter::ParentTarget,
+        ..
+    } = body.effect.as_ref()
+    else {
+        return;
+    };
+    if !body.optional || replaced == replacing {
+        return;
+    }
+    let branch = |zone: Zone| {
+        let mut effect = body.effect.as_ref().clone();
+        if let Effect::ChangeZone { destination, .. } = &mut effect {
+            *destination = zone;
+        }
+        let mut def = AbilityDefinition::new(body.kind, effect);
+        def.description = Some(
+            match zone {
+                Zone::Battlefield => "Put it onto the battlefield.",
+                Zone::Hand => "Put it into your hand.",
+                _ => "Put it where it was going.",
+            }
+            .to_string(),
+        );
+        def
+    };
+    let branches = vec![branch(*replacing), branch(*replaced)];
+    *body.effect = Effect::ChooseOneOf {
+        chooser: crate::types::ability::PlayerFilter::Controller,
+        branches,
+        kind: crate::types::ability::ChooseOneOfKind::Ordinary,
+    };
+    body.optional = false;
 }
 
 /// CR 608.2d: a delivery of the chosen cards, or a choice among such

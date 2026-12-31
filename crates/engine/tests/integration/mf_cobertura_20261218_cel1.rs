@@ -50441,3 +50441,70 @@ fn in_the_presence_of_ages_may_keep_only_the_land() {
 fn in_the_presence_of_ages_rejects_a_land_twice() {
     in_the_presence_of_ages_keeps(&["Forest", "Island"]);
 }
+
+/// Caravan Vigil: "Search your library for a basic land card, reveal it, put it
+/// into your hand, then shuffle. Morbid — You may put that card onto the
+/// battlefield instead of putting it into your hand if a creature died this
+/// turn." `morbid` destrói uma criatura antes; `accept` escolhe o campo de
+/// batalha. Devolve a zona da Forest encontrada e se a escolha foi perguntada.
+fn caravan_vigil(morbid: bool, accept: bool) -> (Zone, bool) {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s.add_real_card(P0, "Caravan Vigil", Zone::Hand, db);
+    let forest = s.add_real_card(P0, "Forest", Zone::Library, db);
+    s.add_real_card(P0, "Lightning Bolt", Zone::Library, db);
+    s.add_creature(P1, "Vítima", 2, 2);
+    let wrath = s
+        .add_spell_to_hand(P0, "Ira", false)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy all creatures.")
+        .id();
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    if morbid {
+        assert!(try_cast(&mut runner, wrath), "conjura a Ira");
+        resolve_stack(&mut runner);
+    }
+    give_mana(&mut runner, 0, &[ManaType::Green]);
+    assert!(try_cast(&mut runner, spell), "conjura Caravan Vigil");
+    let mut asked = false;
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::SearchChoice { cards, .. } => {
+                assert_eq!(cards, vec![forest], "só a Forest é um terreno básico");
+                GameAction::SelectCards { cards }
+            }
+            // "You may put that card onto the battlefield instead of putting
+            // it into your hand": com Morbid, escolhe entre campo e mão.
+            WaitingFor::ChooseOneOfBranch { branches, .. } => {
+                asked = true;
+                assert_eq!(branches.len(), 2, "campo ou mão");
+                GameAction::ChooseBranch {
+                    index: if accept { 0 } else { 1 },
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (runner.state().objects[&forest].zone, asked)
+}
+
+#[test]
+fn caravan_vigil_puts_the_land_into_the_hand_without_morbid() {
+    assert_eq!(caravan_vigil(false, true), (Zone::Hand, false));
+}
+
+#[test]
+fn caravan_vigil_with_morbid_may_put_the_land_onto_the_battlefield() {
+    assert_eq!(caravan_vigil(true, true), (Zone::Battlefield, true));
+}
+
+#[test]
+fn caravan_vigil_with_morbid_may_keep_the_land_in_the_hand() {
+    assert_eq!(caravan_vigil(true, false), (Zone::Hand, true));
+}

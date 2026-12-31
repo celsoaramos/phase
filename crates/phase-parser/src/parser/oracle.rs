@@ -11617,7 +11617,17 @@ fn parse_normalized_oracle_ir(
                     break;
                 };
 
-                if next_prepared.has_ability_word_prefix
+                // CR 207.2c + CR 614.15: an ability word has no rules meaning, so an
+                // ability-word paragraph that replaces a delivery of this paragraph
+                // by name ("Morbid — You may put that card onto the battlefield
+                // instead of putting it into your hand if a creature died this
+                // turn") is read as the next instruction of this paragraph, where
+                // the override binds to the delivery it names.
+                let joins_as_delivery_override = next_prepared.has_ability_word_prefix
+                    && crate::parser::oracle_effect::conditions::replaces_named_hand_delivery(
+                        &next_prepared.effect_text,
+                    );
+                if (next_prepared.has_ability_word_prefix && !joins_as_delivery_override)
                     || starts_with_until_duration(&next_prepared.effect_text)
                     || ends_with_quoted_activated_ability(&prepared_line.effect_text)
                     || is_self_exile_cleanup_line(&next_prepared.effect_text, card_name)

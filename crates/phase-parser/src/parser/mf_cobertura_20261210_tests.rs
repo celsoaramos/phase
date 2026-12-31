@@ -9690,3 +9690,76 @@ fn mill_then_a_card_and_or_another_card_chooses_one_of_each_milled() {
         put.effect
     );
 }
+
+/// CR 614.15 + CR 608.2c: "You may put that card onto the battlefield instead
+/// of putting it into your hand if <condition>" names the delivery it replaces
+/// before its trailing condition; it overrides the search's hand delivery.
+#[test]
+fn caravan_vigil_may_put_the_found_land_onto_the_battlefield_instead() {
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Search your library for a basic land card, reveal it, put it into your hand, then shuffle.\nMorbid — You may put that card onto the battlefield instead of putting it into your hand if a creature died this turn.",
+        "Caravan Vigil",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert_eq!(
+        parsed.abilities.len(),
+        1,
+        "the override joins the search: {json}"
+    );
+    let search = &parsed.abilities[0];
+    assert!(matches!(&*search.effect, Effect::SearchLibrary { .. }));
+    let to_hand = search.sub_ability.as_ref().expect("put it into your hand");
+    assert!(
+        matches!(
+            &*to_hand.effect,
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                ..
+            }
+        ),
+        "{:?}",
+        to_hand.effect
+    );
+    let instead = to_hand
+        .sub_ability
+        .iter()
+        .chain(
+            to_hand
+                .sub_ability
+                .as_ref()
+                .and_then(|s| s.sub_ability.as_ref()),
+        )
+        .find(|node| {
+            node.condition
+                .as_ref()
+                .is_some_and(crate::types::ability::AbilityCondition::is_instead_override)
+        })
+        .unwrap_or_else(|| panic!("the morbid override: {json}"));
+    // CR 614.15 + CR 608.2d: "you may … instead of putting it into your hand"
+    // is a choice between the two destinations, not a skippable move.
+    assert!(!instead.optional, "declining still delivers the card");
+    let Effect::ChooseOneOf { branches, .. } = &*instead.effect else {
+        panic!("expected a choice of destination, got {:?}", instead.effect);
+    };
+    let zones: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::ChangeZone { destination, .. } => *destination,
+            other => panic!("expected a move, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(zones, [Zone::Battlefield, Zone::Hand]);
+    assert!(
+        matches!(
+            instead.sub_ability.as_deref().map(|s| &*s.effect),
+            Some(Effect::Shuffle { .. })
+        ),
+        "the shuffle follows either destination: {:?}",
+        instead.sub_ability
+    );
+}
