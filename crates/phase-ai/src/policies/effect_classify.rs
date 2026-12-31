@@ -1297,6 +1297,44 @@ pub(crate) fn targets_creatures(effect: &Effect) -> bool {
     extract_target_filter(effect).is_some_and(filter_admits_creature)
 }
 
+/// "Target player returns each commander they control …. Draw a card." (Leadership Vacuum):
+/// the target is declared on a `TargetOnly` head, a mass move takes that player's own
+/// permanents, and everything else goes to the caster. Without this the caster's card read
+/// as a gift to the target, and the robot aimed the spell at itself (MagicFinder flag
+/// aeddd6b3, 30/12/2026). Any other rider keeps the general reading.
+pub(crate) fn only_takes_the_target_players_permanents(effects: &[&Effect]) -> bool {
+    let [Effect::TargetOnly {
+        target: TargetFilter::Player,
+    }, rest @ ..] = effects
+    else {
+        return false;
+    };
+    rest.iter()
+        .any(|effect| takes_that_players_permanents(effect))
+        && rest.iter().all(|effect| {
+            takes_that_players_permanents(effect)
+                || exact_player_effect_filter(effect) == Some(&TargetFilter::Controller)
+        })
+}
+
+/// A mass effect that removes permanents "they"/"that player" controls from the battlefield.
+fn takes_that_players_permanents(effect: &Effect) -> bool {
+    let target = match effect {
+        Effect::ChangeZoneAll {
+            origin: None | Some(Zone::Battlefield),
+            destination,
+            target,
+            ..
+        } if *destination != Zone::Battlefield => target,
+        Effect::DestroyAll { target, .. } | Effect::BounceAll { target, .. } => target,
+        _ => return false,
+    };
+    matches!(target, TargetFilter::Typed(filter) if matches!(
+        filter.controller,
+        Some(ControllerRef::ScopedPlayer | ControllerRef::TargetPlayer)
+    ))
+}
+
 /// Returns true if the pending spell's dominant effect is beneficial to its target.
 /// Defaults to false (assume harmful) when uncertain — safe fallback since most
 /// targeted spells in MTG are removal/damage.
@@ -1308,6 +1346,10 @@ pub(crate) fn is_spell_beneficial(ctx: &PolicyContext<'_>) -> bool {
         if pending_cast.casting_variant == CastingVariant::Mutate {
             return true;
         }
+    }
+
+    if only_takes_the_target_players_permanents(&ctx.effects()) {
+        return false;
     }
 
     let player_impact = aggregate_player_impact(ctx);
@@ -1880,6 +1922,9 @@ fn quantity_weight(
     factor * f64::from(magnitude)
 }
 
+/// Base power from which "loses all abilities and is N/N" makes a creature better.
+const BIG_BASE_POWER: i32 = 5;
+
 /// Determines whether an Aura is beneficial or harmful to its target by inspecting
 /// both static modes (CantAttack, CantBeBlocked, etc.) and continuous modifications.
 pub(crate) fn aura_polarity(source: &GameObject) -> EffectPolarity {
@@ -1889,6 +1934,23 @@ pub(crate) fn aura_polarity(source: &GameObject) -> EffectPolarity {
             EffectPolarity::Contextual => continue,
             polarity => return polarity,
         }
+    }
+
+    // CR 613.1f: an Aura that strips every ability is removal, whatever it gives back
+    // (Minimus Containment's Treasure ability, Darksteel Mutation's indestructible), unless
+    // it leaves a big body behind (Almost Perfect's 9/10).
+    let modifications = || {
+        source
+            .static_definitions
+            .iter_unchecked()
+            .flat_map(|sd| &sd.modifications)
+    };
+    if modifications().any(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. }))
+        && !modifications().any(
+            |m| matches!(m, ContinuousModification::SetPower { value } if *value >= BIG_BASE_POWER),
+        )
+    {
+        return EffectPolarity::Harmful;
     }
 
     // Then check continuous modifications (AddPower, AddKeyword, etc.).
