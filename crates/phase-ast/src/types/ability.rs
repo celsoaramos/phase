@@ -29262,6 +29262,12 @@ pub enum Effect {
         /// for Fact or Fiction (unchosen pile goes to graveyard).
         #[serde(default)]
         unchosen_pile_effect: Option<Box<AbilityDefinition>>,
+        /// CR 700.3 + CR 700.3a: How many piles each subject separates into, and
+        /// how the pile acted on is picked. Two piles chosen by `chooser` unless
+        /// the card says otherwise (Whims of the Fates: three piles, one chosen
+        /// at random).
+        #[serde(default, skip_serializing_if = "PileLayout::is_two_chosen")]
+        layout: PileLayout,
     },
     /// CR 613.4d: Switch a creature's power and toughness. Applied in layer 7d.
     SwitchPT {
@@ -36265,6 +36271,47 @@ pub enum PileSource {
 /// Default pile source is Battlefield (backward-compatible with Make an Example).
 fn default_pile_source_battlefield() -> PileSource {
     PileSource::Battlefield
+}
+
+/// CR 700.3 + CR 700.3a: The shape of a pile separation — how many piles each
+/// subject's objects are put into, and how the one pile acted on is picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PileLayout {
+    /// CR 700.3a: the number of piles (at least two). Each object goes into
+    /// exactly one of them; CR 700.3d: any of them may be empty.
+    pub count: u8,
+    /// Whether the pile acted on is chosen by a player or picked at random.
+    pub pick: PilePick,
+}
+
+impl PileLayout {
+    /// The printed default: two piles, one of them chosen.
+    pub const TWO_CHOSEN: Self = Self {
+        count: 2,
+        pick: PilePick::Chosen,
+    };
+
+    pub fn is_two_chosen(&self) -> bool {
+        *self == Self::TWO_CHOSEN
+    }
+}
+
+impl Default for PileLayout {
+    fn default() -> Self {
+        Self::TWO_CHOSEN
+    }
+}
+
+/// How the pile an instruction acts on is picked from a subject's piles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum PilePick {
+    /// A player chooses the pile (the effect's chooser).
+    #[default]
+    Chosen,
+    /// "chooses one of their piles at random" (Whims of the Fates): no player
+    /// decides; the pile is picked uniformly at random.
+    AtRandom,
 }
 
 /// CR 701.38a + CR 800.4g: Which players cast votes for an `Effect::Vote`.

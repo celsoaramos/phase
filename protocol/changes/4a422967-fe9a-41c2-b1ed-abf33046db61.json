@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Pile separation gains a layout (pile count and random pick): SeparatePilesPartition carries pile_count/set_aside, PileResult carries further piles, PileChooser gains AtRandom"
+}

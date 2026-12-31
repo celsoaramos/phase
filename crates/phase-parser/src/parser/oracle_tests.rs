@@ -39340,6 +39340,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         chosen_pile_effect: Box::new(ability("piles_chosen")),
         pile_source: crate::types::ability::PileSource::Battlefield,
         unchosen_pile_effect: Some(Box::new(ability("piles_unchosen"))),
+        layout: Default::default(),
     }));
     tags.extend(["piles_chosen", "piles_unchosen"]);
 

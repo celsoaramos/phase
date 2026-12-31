@@ -90422,6 +90422,7 @@ fn counter_gate_rebind_reaches_separate_into_piles_both_sides() {
             AbilityKind::Spell,
             event_context_put_counter(TargetFilter::Any),
         ))),
+        layout: Default::default(),
     };
     rebind_event_context_amount_counts(&mut effect, &gate_qty);
     let Effect::SeparateIntoPiles {

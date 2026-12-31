@@ -68790,6 +68790,7 @@ mod tests {
                     chosen_pile_effect: payload(),
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: None,
+                    layout: Default::default(),
                 },
             ),
             (
@@ -68804,6 +68805,7 @@ mod tests {
                     )),
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(payload()),
+                    layout: Default::default(),
                 },
             ),
             (
@@ -69447,6 +69449,7 @@ mod tests {
                     )),
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: None,
+                    layout: Default::default(),
                 }),
             ),
             (

@@ -1473,3 +1473,185 @@ fn eumidian_wastewaker_does_not_count_a_sacrificed_land_token() {
     assert!(!runner.state().battlefield.contains(&plains));
     assert_eq!(runner.state().players[0].hand.len(), hand_before - 1);
 }
+
+// ---------------------------------------------------------------------------
+// Whims of the Fates
+// ---------------------------------------------------------------------------
+
+const WHIMS: &str = "Starting with you, each player separates all permanents they control into three piles. Then each player chooses one of their piles at random and sacrifices those permanents. (Piles can be empty.)";
+
+/// Each player's permanents, in seat order.
+type SeatPermanents = [Vec<ObjectId>; 3];
+
+/// The three piles of one player: the two set aside and the rest.
+type ThreePiles = [Vec<ObjectId>; 3];
+
+/// Three players (P0 casts): P0 controls three creatures, P1 two, P2 one.
+fn whims_table(seed: u64) -> (GameRunner, ObjectId, SeatPermanents) {
+    let mut scenario = GameScenario::new_n_player(3, seed);
+    scenario.at_phase(Phase::PreCombatMain);
+    let permanents = [
+        ["Ox A", "Ox B", "Ox C"]
+            .map(|name| scenario.add_creature(P0, name, 2, 2).id())
+            .to_vec(),
+        ["Wolf A", "Wolf B"]
+            .map(|name| scenario.add_creature(P1, name, 2, 2).id())
+            .to_vec(),
+        vec![scenario.add_creature(P2, "Elk", 2, 2).id()],
+    ];
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Whims of the Fates", false, WHIMS)
+        .id();
+    (scenario.build(), spell, permanents)
+}
+
+/// Cast Whims of the Fates and answer each separation prompt. `plan[seat]`
+/// names the first two piles that seat sets aside; the third is the rest.
+/// Returns every prompt as (seat, objects left to separate) and checks that
+/// nothing is sacrificed before every player has separated.
+fn cast_whims(
+    runner: &mut GameRunner,
+    spell: ObjectId,
+    permanents: &SeatPermanents,
+    plan: &[[Vec<ObjectId>; 2]; 3],
+) -> Vec<(engine::types::player::PlayerId, usize)> {
+    cast(runner, spell);
+    let mut prompts = Vec::new();
+    let mut round = [0usize; 3];
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::SeparatePilesPartition {
+                player, eligible, ..
+            } => {
+                // CR 700.3c: nothing leaves the battlefield while piles form.
+                for id in permanents.iter().flatten() {
+                    assert_eq!(runner.state().objects[id].zone, Zone::Battlefield);
+                }
+                let seat = player.0 as usize;
+                prompts.push((*player, eligible.len()));
+                let pile = plan[seat][round[seat]].clone();
+                round[seat] += 1;
+                GameAction::SubmitPilePartition { pile_a: pile }
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(runner, action);
+    }
+    prompts
+}
+
+/// The piles of each seat under `plan` (third pile = the rest).
+fn whims_piles(permanents: &SeatPermanents, plan: &[[Vec<ObjectId>; 2]; 3]) -> [ThreePiles; 3] {
+    std::array::from_fn(|seat| {
+        let [first, second] = plan[seat].clone();
+        let rest = permanents[seat]
+            .iter()
+            .copied()
+            .filter(|id| !first.contains(id) && !second.contains(id))
+            .collect();
+        [first, second, rest]
+    })
+}
+
+/// The piles of `piles` whose members are exactly the permanents that left
+/// the battlefield: the candidates for the pile picked at random.
+fn sacrificed_piles(runner: &GameRunner, piles: &ThreePiles) -> Vec<usize> {
+    let gone = |id: &ObjectId| runner.state().objects[id].zone == Zone::Graveyard;
+    piles
+        .iter()
+        .enumerate()
+        .filter(|(index, pile)| {
+            pile.iter().all(gone)
+                && piles
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, _)| other != index)
+                    .all(|(_, other)| other.iter().all(|id| !gone(id)))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn whims_plan(permanents: &SeatPermanents) -> [[Vec<ObjectId>; 2]; 3] {
+    [
+        // P0: one creature per pile.
+        [vec![permanents[0][0]], vec![permanents[0][1]]],
+        // P1: Wolf A, an empty pile, then Wolf B.
+        [vec![permanents[1][0]], vec![]],
+        // P2: two empty piles, then the Elk.
+        [vec![], vec![]],
+    ]
+}
+
+/// CR 101.4 + CR 700.3a + CR 700.3d: starting with the caster, each player
+/// separates all their permanents into three piles (any may be empty); only
+/// then is one pile of each player picked, and exactly that pile is sacrificed.
+#[test]
+fn whims_of_the_fates_each_player_loses_exactly_one_of_three_piles() {
+    let (mut runner, spell, permanents) = whims_table(7);
+    let plan = whims_plan(&permanents);
+    let prompts = cast_whims(&mut runner, spell, &permanents, &plan);
+    assert_eq!(
+        prompts,
+        vec![(P0, 3), (P0, 2), (P1, 2), (P1, 1), (P2, 1), (P2, 1)],
+        "each player sets aside two piles from what is left, in turn order from the caster"
+    );
+    for (seat, piles) in whims_piles(&permanents, &plan).iter().enumerate() {
+        let picked = sacrificed_piles(&runner, piles);
+        assert!(
+            !picked.is_empty(),
+            "seat {seat}: what was sacrificed must be exactly one of its piles {piles:?}"
+        );
+    }
+}
+
+/// CR 700.3: the pile is picked at random among all THREE piles — across
+/// games, each of the caster's three piles is the one sacrificed, and never
+/// more than one.
+#[test]
+fn whims_of_the_fates_picks_any_of_the_three_piles() {
+    let mut seen = [false; 3];
+    for seed in 0..48 {
+        let (mut runner, spell, permanents) = whims_table(seed);
+        let plan = whims_plan(&permanents);
+        cast_whims(&mut runner, spell, &permanents, &plan);
+        let caster_piles = &whims_piles(&permanents, &plan)[0];
+        let picked = sacrificed_piles(&runner, caster_piles);
+        assert_eq!(
+            picked.len(),
+            1,
+            "seed {seed}: one creature pile is sacrificed"
+        );
+        seen[picked[0]] = true;
+    }
+    assert_eq!(seen, [true; 3], "every pile can be the one picked");
+}
+
+/// Control: a player who puts every permanent in one pile keeps them all or
+/// loses them all — the permanents are never picked one by one.
+#[test]
+fn whims_of_the_fates_one_full_pile_is_kept_or_lost_whole() {
+    let mut outcomes = std::collections::HashSet::new();
+    for seed in 0..24 {
+        let (mut runner, spell, permanents) = whims_table(seed);
+        let plan = [
+            [permanents[0].clone(), vec![]],
+            [vec![], vec![]],
+            [vec![], vec![]],
+        ];
+        cast_whims(&mut runner, spell, &permanents, &plan);
+        let lost = permanents[0]
+            .iter()
+            .filter(|id| runner.state().objects[*id].zone == Zone::Graveyard)
+            .count();
+        assert!(lost == 0 || lost == 3, "seed {seed}: lost {lost} of 3");
+        outcomes.insert(lost);
+    }
+    assert_eq!(
+        outcomes.len(),
+        2,
+        "the full pile is sometimes kept, sometimes lost"
+    );
+}

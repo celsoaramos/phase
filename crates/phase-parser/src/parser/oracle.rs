@@ -18271,6 +18271,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 chosen_pile_effect: Box::new(failure()),
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: None,
+                layout: Default::default(),
             },
         );
         assert!(
@@ -18287,6 +18288,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 chosen_pile_effect: Box::new(clean()),
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: Some(Box::new(failure())),
+                layout: Default::default(),
             },
         );
         assert!(
@@ -18364,6 +18366,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 chosen_pile_effect: Box::new(clean()),
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: Some(Box::new(clean())),
+                layout: Default::default(),
             },
         );
         assert!(!has_unimplemented(&separate), "SeparateIntoPiles");
@@ -18437,6 +18440,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 chosen_pile_effect: payload("chosen"),
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: Some(payload("unchosen")),
+                layout: Default::default(),
             },
             Effect::RevealFromHand {
                 filter: TargetFilter::Any,

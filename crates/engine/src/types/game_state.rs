@@ -18581,8 +18581,38 @@ pub struct PileResult {
     pub subject: PlayerId,
     /// CR 700.3a: The partitioner-selected subset.
     pub pile_a: im::Vector<ObjectId>,
-    /// CR 700.3a: `eligible \ pile_a`, derived by the partition handler.
+    /// CR 700.3a: `eligible \ pile_a`, derived by the partition handler —
+    /// or, when the effect separates into more than two piles, the second
+    /// pile the partitioner set aside.
     pub pile_b: im::Vector<ObjectId>,
+    /// CR 700.3 + CR 700.3a: the piles past the second, in the order they were
+    /// separated (the last holds every object not set aside earlier). Empty
+    /// for a two-pile separation.
+    #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
+    pub further_piles: im::Vector<im::Vector<ObjectId>>,
+}
+
+impl PileResult {
+    /// A two-pile partition.
+    pub fn two(
+        subject: PlayerId,
+        pile_a: im::Vector<ObjectId>,
+        pile_b: im::Vector<ObjectId>,
+    ) -> Self {
+        Self {
+            subject,
+            pile_a,
+            pile_b,
+            further_piles: im::Vector::new(),
+        }
+    }
+
+    /// CR 700.3a: every pile of the partition, in separation order.
+    pub fn piles(&self) -> impl Iterator<Item = &im::Vector<ObjectId>> {
+        [&self.pile_a, &self.pile_b]
+            .into_iter()
+            .chain(self.further_piles.iter())
+    }
 }
 
 /// CR 700.3: Who chooses between a subject's two piles.
@@ -18596,12 +18626,24 @@ pub enum PileChooser {
     /// subject's choice, and no pile is acted on until every pile has been
     /// chosen (Bend or Break).
     OpponentOfSubject,
+    /// "Then each player chooses one of their piles at random" (Whims of the
+    /// Fates): once every subject has separated, each subject's pile is picked
+    /// at random, with no player prompted.
+    AtRandom,
 }
 
 impl PileChooser {
     fn is_fixed(&self) -> bool {
         matches!(self, Self::Fixed)
     }
+}
+
+fn two_piles() -> u8 {
+    2
+}
+
+fn is_two_piles(count: &u8) -> bool {
+    *count == 2
 }
 
 /// CR 608.2c: the pile choices still to make when a subject is asked which
@@ -29513,6 +29555,15 @@ pub enum WaitingFor {
         /// CR 700.3: who picks a pile once every subject has separated theirs.
         #[serde(default, skip_serializing_if = "PileChooser::is_fixed")]
         chooser_rule: PileChooser,
+        /// CR 700.3a: how many piles the subject separates `eligible` into.
+        /// With more than two, the subject sets aside one pile per
+        /// `SubmitPilePartition` from what is left in `eligible`; the last
+        /// pile is whatever remains.
+        #[serde(default = "two_piles", skip_serializing_if = "is_two_piles")]
+        pile_count: u8,
+        /// CR 700.3a: the piles this subject has already set aside, in order.
+        #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
+        set_aside: im::Vector<im::Vector<ObjectId>>,
     },
     /// CR 700.3 + CR 101.4c: The chooser picks one pile (A or B) per
     /// completed `PileResult`. CR 101.4c allows the chooser to make

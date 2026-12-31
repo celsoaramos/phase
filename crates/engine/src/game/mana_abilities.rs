@@ -9026,6 +9026,7 @@ mod tests {
                     chosen_pile_effect: Box::new(link(draw_one())),
                     pile_source: crate::types::ability::PileSource::Battlefield,
                     unchosen_pile_effect: None,
+                    layout: Default::default(),
                 },
             ),
             (
@@ -9071,6 +9072,7 @@ mod tests {
                 chosen_pile_effect: Box::new(link(Effect::NoOp)),
                 pile_source: crate::types::ability::PileSource::Battlefield,
                 unchosen_pile_effect: None,
+                layout: Default::default(),
             },
             Effect::Vote {
                 choices: vec!["a".to_string(), "b".to_string()],
