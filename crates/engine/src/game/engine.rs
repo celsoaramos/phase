@@ -20389,6 +20389,7 @@ fn apply_non_priority_pass_action(
                 destinations,
                 pending_effect,
                 gather,
+                min_total,
                 ..
             },
             GameAction::ChooseCounterMoveDistribution { selections },
@@ -20415,6 +20416,7 @@ fn apply_non_priority_pass_action(
                     *source_id,
                     available,
                     destinations,
+                    *min_total,
                     pending_effect,
                 )
                 .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
@@ -20423,7 +20425,27 @@ fn apply_non_priority_pass_action(
             if finished {
                 state.waiting_for = WaitingFor::Priority { player: p };
                 state.priority_player = p;
+                let moves_start = events.len();
                 effects::counters::drain_pending_counter_moves(state, &mut events);
+                // CR 608.2c: the next instruction's "if you do" reads whether the
+                // chosen move put a counter anywhere (Goldberry, River-Daughter).
+                let moved = events[moves_start..]
+                    .iter()
+                    .any(|event| matches!(event, GameEvent::CounterAdded { .. }));
+                if let Some(frame) = state.active_ability_continuation_frame_mut() {
+                    if frame
+                        .pending
+                        .chain
+                        .condition
+                        .as_ref()
+                        .is_some_and(crate::types::ability::condition_depends_on_effect_performed)
+                    {
+                        frame
+                            .pending
+                            .chain
+                            .set_optional_effect_performed_recursive(moved);
+                    }
+                }
                 resume_pending_continuation_if_priority(state, &mut events)?;
             }
             state.waiting_for.clone()

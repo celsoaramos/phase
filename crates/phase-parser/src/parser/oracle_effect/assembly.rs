@@ -2984,6 +2984,7 @@ fn optional_decline_exile_origin(
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }

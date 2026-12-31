@@ -4149,11 +4149,32 @@ impl CounterAdjustment {
     }
 }
 
+/// CR 122.1 + CR 122.5: which kinds of counter a "move a counter of each kind"
+/// effect reads off the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CounterKindScope {
+    /// Every kind on the source ("a counter of each kind").
+    Every,
+    /// Only the kinds the destination doesn't already have ("a counter of each
+    /// kind not on Goldberry"), read as the effect resolves.
+    AbsentFromDestination,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum CounterMoveSelection {
     #[default]
     StackTarget,
     StackTargetAnyNumber,
+    /// CR 122.5 + CR 608.2d: "move one or more counters from <source> onto
+    /// <target>" — the controller's choice of `StackTargetAnyNumber`, but at
+    /// least one counter whenever the source has one (Goldberry,
+    /// River-Daughter).
+    StackTargetOneOrMore,
+    /// CR 122.1 + CR 122.5: "move a counter of each kind [not on <destination>]"
+    /// — exactly one counter of each kind in `kinds` that the source has.
+    OneOfEachKind {
+        kinds: CounterKindScope,
+    },
     ResolutionDistributionAnyNumber,
     /// CR 122.5 + CR 608.2d: "move any number of counters from among
     /// <population> onto <one recipient>" (Slippery Bogbonder) — `source` is an
@@ -14131,6 +14152,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -20233,6 +20255,7 @@ impl Effect {
             | Effect::ExileTopCardContest { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -20553,6 +20576,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -29269,6 +29293,18 @@ pub enum Effect {
     /// to the cleanup step. Time Stop, Sundial of the Infinite, Obeka,
     /// Glorious End, Discontinuity, Day's Undoing.
     EndTheTurn,
+    /// CR 727.1: Restart the game. The game ends with no winner, loser or draw,
+    /// and every player in it starts a new game whose starting player is this
+    /// effect's controller (CR 727.1a). `exempt` names the cards the effect
+    /// leaves out of the procedure (CR 727.5): they stay in exile and are not
+    /// in their owner's deck (Karn Liberated: "leaving in exile all non-Aura
+    /// permanent cards exiled with ~"). The instructions after this effect are
+    /// followed just before the new game's first untap step (CR 727.4); there
+    /// "those cards" names the exempt cards.
+    RestartGame {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exempt: Option<TargetFilter>,
+    },
     /// CR 724.2: End the combat phase. Exile every object on the stack, check
     /// state-based actions, remove everything from combat, expire "until end of
     /// combat" effects, and skip straight to the postcombat main phase. Does
@@ -33496,9 +33532,10 @@ pub fn move_counter_stack_target_filters<'a>(
     selection: CounterMoveSelection,
 ) -> Vec<&'a TargetFilter> {
     match selection {
-        CounterMoveSelection::StackTarget | CounterMoveSelection::StackTargetAnyNumber => {
-            vec![source, target]
-        }
+        CounterMoveSelection::StackTarget
+        | CounterMoveSelection::StackTargetAnyNumber
+        | CounterMoveSelection::StackTargetOneOrMore
+        | CounterMoveSelection::OneOfEachKind { .. } => vec![source, target],
         CounterMoveSelection::ResolutionDistributionAnyNumber => vec![source],
         // The gathered-from population names no target; only the recipient can.
         CounterMoveSelection::ResolutionGatherAnyNumber => vec![target],
@@ -38751,6 +38788,7 @@ impl Effect {
             | Effect::PhysicalContest { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -39016,6 +39054,7 @@ impl Effect {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -39762,6 +39801,7 @@ impl Effect {
             // declared stack target — target_filter() is None (like Clash/Populate).
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::Cleanup { .. }
@@ -40367,6 +40407,7 @@ impl Effect {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::Cleanup { .. }
@@ -41098,6 +41139,7 @@ impl Effect {
             | Effect::Encore
             | Effect::EndCombatPhase
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::Endure { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
@@ -41358,6 +41400,7 @@ impl Effect {
             | Effect::EachSourceDealsDamage { .. }
             | Effect::EndCombatPhase
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EpicCopy { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
@@ -42105,6 +42148,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::PhysicalContest { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -42433,6 +42477,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
@@ -42757,6 +42802,7 @@ impl Effect {
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Populate { .. }
             | Effect::Clash
@@ -43041,6 +43087,7 @@ impl Effect {
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Populate { .. }
             | Effect::Clash
@@ -43270,6 +43317,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Proliferate => "Proliferate",
         Effect::ProliferateTarget { .. } => "ProliferateTarget",
         Effect::EndTheTurn => "EndTheTurn",
+        Effect::RestartGame { .. } => "RestartGame",
         Effect::EndCombatPhase => "EndCombatPhase",
         Effect::Populate { .. } => "Populate",
         Effect::Clash => "Clash",
@@ -43556,6 +43604,8 @@ pub enum EffectKind {
     /// CR 701.4a: Behold a [quality] (choose-or-reveal keyword action).
     Behold,
     EndTheTurn,
+    /// CR 727.1: Restart the game.
+    RestartGame,
     /// CR 724.2: End the combat phase — skip to the postcombat main phase.
     EndCombatPhase,
     /// CR 701.38: Vote — interactive APNAP-ordered choice with per-choice tally effects.
@@ -43828,6 +43878,7 @@ impl From<&Effect> for EffectKind {
             Effect::Proliferate => EffectKind::Proliferate,
             Effect::ProliferateTarget { .. } => EffectKind::ProliferateTarget,
             Effect::EndTheTurn => EffectKind::EndTheTurn,
+            Effect::RestartGame { .. } => EffectKind::RestartGame,
             Effect::EndCombatPhase => EffectKind::EndCombatPhase,
             Effect::Populate { .. } => EffectKind::Populate,
             Effect::Clash => EffectKind::Clash,

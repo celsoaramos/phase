@@ -5553,6 +5553,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::SolveCase
         | Effect::Cleanup { .. }

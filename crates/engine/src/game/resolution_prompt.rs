@@ -344,6 +344,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         // when 2+ candidates) — fail-closed MayPrompt.
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }

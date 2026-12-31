@@ -9315,6 +9315,7 @@ mod tests {
                     destinations: Vec::new(),
                     pending_effect: effect(),
                     gather: None,
+                    min_total: 0,
                 }),
             ),
             (

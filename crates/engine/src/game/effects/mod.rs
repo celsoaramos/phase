@@ -240,6 +240,7 @@ pub mod remove_all_damage;
 pub mod remove_from_combat;
 pub mod renown;
 pub mod reselect_attack_target;
+pub mod restart_game;
 pub mod return_as_aura;
 pub mod reveal;
 pub mod reveal_chosen_numbers;
@@ -8415,6 +8416,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -9071,6 +9073,7 @@ impl MovedObjectsSource {
             | Effect::ExileTopCardContest { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -9568,6 +9571,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -10073,6 +10077,7 @@ fn node_with_entry_modifications(
         | Effect::Encore
         | Effect::EndCombatPhase
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::Endure { .. }
         | Effect::EpicCopy { .. }
         | Effect::ExchangeControl { .. }
@@ -12773,6 +12778,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -13923,6 +13929,7 @@ fn effect_fields_read_filter_population(
         Effect::BecomeMonarch { target } => has_filter(target),
         Effect::ProliferateTarget { target } => has_filter(target),
         Effect::Behold { filter } => has_filter(filter),
+        Effect::RestartGame { exempt } => exempt.as_ref().is_some_and(has_filter),
         Effect::SeparateIntoPiles { object_filter, .. } => has_filter(object_filter),
         Effect::SwitchPT { target } => has_filter(target),
         Effect::CopySpell {
@@ -18840,6 +18847,7 @@ fn resolve_legacy_effect(
         Effect::Proliferate => proliferate::resolve(state, ability, events),
         Effect::ProliferateTarget { .. } => proliferate::resolve_target(state, ability, events),
         Effect::EndTheTurn => end_the_turn::resolve(state, ability, events),
+        Effect::RestartGame { .. } => restart_game::resolve(state, ability, events),
         Effect::EndCombatPhase => end_combat_phase::resolve(state, ability, events),
         Effect::Populate { .. } => populate::resolve(state, ability, events),
         Effect::Clash => unreachable!("native Clash dispatch precedes the legacy adapter"),

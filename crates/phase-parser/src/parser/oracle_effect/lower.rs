@@ -4592,6 +4592,7 @@ impl ReflexiveGateParent {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }

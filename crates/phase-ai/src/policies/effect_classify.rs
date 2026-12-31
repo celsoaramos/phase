@@ -585,6 +585,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::Encore
         | Effect::EndCombatPhase
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::Endure { .. }
         | Effect::EpicCopy { .. }
         | Effect::ExchangeLifeWithStat { .. }

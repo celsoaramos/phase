@@ -4214,6 +4214,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Myriad
         | Effect::Encore
@@ -7368,6 +7369,7 @@ fn rw_effect(
         }
         | Effect::NoOp
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase => (RwProfile::empty(), None),
 
         // CR 603.10a (PR-6.75 c5): a PERSISTED choice writes per-source storage

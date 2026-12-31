@@ -465,6 +465,7 @@ fn redundancy_delta(
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Populate { .. }
         | Effect::Clash

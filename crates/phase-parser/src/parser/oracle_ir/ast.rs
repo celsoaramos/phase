@@ -3885,6 +3885,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }

@@ -13633,6 +13633,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::SwitchPT { .. }
         | Effect::EpicCopy { .. }
@@ -14854,6 +14855,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::SwitchPT { .. }
         | Effect::EpicCopy { .. }

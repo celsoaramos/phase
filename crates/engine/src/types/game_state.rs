@@ -30015,6 +30015,11 @@ pub enum WaitingFor {
         /// gather "from among" a population onto one recipient.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gather: Option<CounterMoveGather>,
+        /// CR 608.2d: the fewest counters the answer may move in total — 1 for
+        /// "move one or more counters" while the source has one, else 0.
+        /// Engine-computed so no client derives it.
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        min_total: u32,
     },
     /// CR 107.1c + CR 608.2d: "Remove any number of counters from [source]"
     /// chooses which counter types and how many of each to remove as the ability
@@ -34268,10 +34273,33 @@ fn resolution_payment_transaction_wire_version() -> u32 {
 }
 
 /// CR 104.1: the result of a game that has ended. `winner: None` is a draw (CR 104.4).
-/// Written only by `elimination::end_game`; see [`GameState::game_end`].
+/// Written by `elimination::end_game`; see [`GameState::game_end`]. A restarted game
+/// (CR 727.1) also ends with no winner, and `GameState::pending_game_restart` tells it
+/// apart from a draw before the match sees the result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GameEnd {
     pub winner: Option<PlayerId>,
+}
+
+/// CR 727.1 + CR 727.5: a restart requested by a resolving effect.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingGameRestart {
+    /// CR 727.1a: the restarting effect's controller takes the first turn.
+    pub controller: PlayerId,
+    /// CR 727.5: the cards the effect exempts; they begin the new game in exile
+    /// and are not in their owner's deck.
+    pub exempt: Vec<ObjectId>,
+    /// CR 727.4: the instructions that follow the restart.
+    pub continuation: Option<Box<ResolvedAbility>>,
+}
+
+/// CR 727.4: the instructions a restarting effect still has to follow in the new
+/// game. `exempt` holds the new game's objects for the exempted cards: "those
+/// cards" in the instructions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RestartContinuation {
+    pub ability: ResolvedAbility,
+    pub exempt: Vec<ObjectId>,
 }
 
 /// Serde skip predicate for `GameState::stack_bound_reveals`: an empty lease
@@ -34773,6 +34801,18 @@ declare_game_state! {
     /// keeps it. A new game is a fresh `GameState::new`, so it cannot leak into game 2.
     #[serde(skip)]
     pub game_end: Option<GameEnd>,
+    /// CR 727.1: a restart this action requested. The restarting effect ends the
+    /// game (`game_end` with no winner, so every resolution driver stops) and
+    /// leaves this record; `match_flow::handle_game_over_transition` consumes it
+    /// in the same apply and builds the new game instead of scoring a draw.
+    /// `#[serde(skip)]` for the same reason as `game_end`.
+    #[serde(skip)]
+    pub pending_game_restart: Option<Box<PendingGameRestart>>,
+    /// CR 727.4: the instructions that followed a restarting effect, followed
+    /// just before the restarted game's first untap step, after the pregame
+    /// procedure. Persisted: mulligans run between the restart and this point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_continuation: Option<Box<RestartContinuation>>,
     /// Persisted allocation source for Resolve All consent epochs. Starts at
     /// one for legacy saves and is minted only by `BeginResolveAll`.
     #[serde(default = "initial_resolve_all_consent_epoch")]
@@ -35815,8 +35855,10 @@ declare_game_state! {
     pub deck_pools: Vec<PlayerDeckPool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside_game_cards_brought_in: Vec<OutsideGameCardUse>,
-    #[serde(default)]
-    pub sideboard_submitted: Vec<PlayerId>,
+    /// Boxed to keep `GameState`'s inline size under its stack budget
+    /// (`game_state_size.rs`): it is filled only between the games of a match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sideboard_submitted: Box<Vec<PlayerId>>,
 
     // Trigger constraint tracking keyed by exact source incarnation + occurrence.
     /// CR 603.2: once-each-turn limits spent by triggering
@@ -47730,6 +47772,8 @@ impl GameState {
                 player: starting_player,
             },
             game_end: None,
+            pending_game_restart: None,
+            restart_continuation: None,
             next_resolve_all_consent_epoch: initial_resolve_all_consent_epoch(),
             viewer_projection: None,
             resolve_all_consent_run: None,
@@ -47847,7 +47891,7 @@ impl GameState {
             next_game_chooser: None,
             deck_pools: Vec::new(),
             outside_game_cards_brought_in: Vec::new(),
-            sideboard_submitted: Vec::new(),
+            sideboard_submitted: Box::default(),
             triggers_fired_this_turn: HashSet::new(),
             trigger_fire_counts_this_turn: HashMap::new(),
             triggers_fired_this_turn_per_opponent: HashSet::new(),
@@ -52078,6 +52122,11 @@ impl GameState {
             // prompt; every loop sample is taken at `WaitingFor::Priority`, so it cannot be
             // live in one.
             active_library_searches: _,
+            // CR 727: a restart's records live only between the restarting effect and
+            // the restarted game's first turn (the pending one within a single apply,
+            // the continuation across the mulligans), never at a Priority sample.
+            pending_game_restart: _,
+            restart_continuation: _,
             pending_scoped_library_search: _,
             pending_player_scope_reveal: _,
             pending_library_search_delivery: _,
@@ -54280,6 +54329,13 @@ fn _gamestate_partition_is_total(s: &GameState) {
         // it can never suppress a legitimate loop's detection.
         pending_single_discard: _,
         pending_exile_from_top_until: _,
+        // `pending_game_restart`: NOT COMPARED, for the reasons `game_end` gives: it is
+        // `#[serde(skip)]`, written when a restarting effect ends the game and taken by the
+        // match flow at the same action boundary, so no loop sample ever carries it.
+        pending_game_restart: _,
+        // `restart_continuation`: COMPARED (fail-safe) — `None` outside the restarted
+        // game's pregame procedure, so comparing it cannot suppress a loop's detection.
+        restart_continuation: _,
         pending_mass_library_order_choice: _,
         pending_scoped_library_search: _,
         pending_player_scope_reveal: _,
@@ -54844,6 +54900,7 @@ impl PartialEq for GameState {
             && self.pending_combat_lifelink == other.pending_combat_lifelink
             && self.pending_mass_library_order_choice
                 == other.pending_mass_library_order_choice
+            && self.restart_continuation == other.restart_continuation
             && self.pending_scoped_library_search == other.pending_scoped_library_search
             && self.pending_player_scope_reveal == other.pending_player_scope_reveal
             && self.pending_library_search_delivery == other.pending_library_search_delivery

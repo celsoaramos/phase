@@ -15546,6 +15546,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::ExileTopCardContest { .. }
                 | Effect::Behold { .. }
                 | Effect::EndTheTurn
+                | Effect::RestartGame { .. }
                 | Effect::EndCombatPhase
                 | Effect::Vote { .. }
                 | Effect::SeparateIntoPiles { .. }

@@ -1281,6 +1281,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }

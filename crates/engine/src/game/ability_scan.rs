@@ -1506,6 +1506,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         // reveal-or-choose keyword action.
         Effect::Behold { .. } => Axes::NONE,
         Effect::EndTheTurn => Axes::NONE,
+        Effect::RestartGame { .. } => Axes::NONE,
         Effect::EndCombatPhase => Axes::NONE,
         Effect::Vote {
             choices: _,
@@ -7944,6 +7945,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::ExileTopCardContest { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -10480,6 +10482,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -10937,6 +10940,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }

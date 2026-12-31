@@ -5,6 +5,7 @@
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaType, ManaUnit};
@@ -49800,5 +49801,316 @@ fn wyll_s_reversal_cannot_choose_a_spell_without_targets() {
     assert!(
         cast_with_target(&mut runner, reversal, TargetRef::Object(divination)).is_err(),
         "uma mágica sem alvos não é um alvo legal"
+    );
+}
+
+/// Goldberry, River-Daughter (carta real) e um Urso de P0 em jogo, cada um com
+/// os marcadores dados; a mão de P0 tem uma carta.
+fn goldberry_board(
+    goldberry_counters: &[(CounterType, u32)],
+    bear_counters: &[(CounterType, u32)],
+) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Comprada"]);
+    let goldberry = s.add_real_card(P0, "Goldberry, River-Daughter", Zone::Battlefield, db);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    for (id, counters) in [(goldberry, goldberry_counters), (bear, bear_counters)] {
+        let object = runner.state_mut().objects.get_mut(&id).expect("objeto");
+        for (kind, count) in counters {
+            object.counters.insert(kind.clone(), *count);
+        }
+    }
+    (runner, goldberry, bear)
+}
+
+fn counters_on(runner: &GameRunner, id: ObjectId, kind: &CounterType) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(kind)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 122.5: "{T}: Move a counter of each kind not on Goldberry from another
+/// target permanent you control onto Goldberry." Goldberry já tem um marcador
+/// +1/+1, então do Urso (dois +1/+1 e três de óleo) sai só um de óleo.
+#[test]
+fn goldberry_moves_one_counter_of_each_kind_she_lacks() {
+    let oil = CounterType::Generic("oil".to_string());
+    let (mut runner, goldberry, bear) = goldberry_board(
+        &[(CounterType::Plus1Plus1, 1)],
+        &[(CounterType::Plus1Plus1, 2), (oil.clone(), 3)],
+    );
+    activate_targeting(&mut runner, goldberry, bear).expect("primeira habilidade");
+    assert_eq!(counters_on(&runner, goldberry, &CounterType::Plus1Plus1), 1);
+    assert_eq!(counters_on(&runner, goldberry, &oil), 1);
+    assert_eq!(counters_on(&runner, bear, &CounterType::Plus1Plus1), 2);
+    assert_eq!(counters_on(&runner, bear, &oil), 2);
+}
+
+/// "{U}, {T}: Move one or more counters from Goldberry onto another target
+/// permanent you control. If you do, draw a card." Mover zero é recusado
+/// enquanto Goldberry tem marcador; movendo um, P0 compra.
+#[test]
+fn goldberry_moves_at_least_one_counter_and_draws() {
+    let (mut runner, goldberry, bear) = goldberry_board(&[(CounterType::Plus1Plus1, 2)], &[]);
+    give_mana(&mut runner, 0, &[ManaType::Blue]);
+    let hand_before = hand_size(&runner, P0);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: goldberry,
+            ability_index: 1,
+            payment_mode: Default::default(),
+        })
+        .expect("segunda habilidade");
+    while let WaitingFor::TargetSelection { .. } = &runner.state().waiting_for {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bear)),
+            })
+            .expect("mira o Urso");
+    }
+    let mut prompted = false;
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::MoveCountersDistribution { min_total, .. } => {
+                prompted = true;
+                assert_eq!(min_total, 1);
+                assert!(
+                    runner
+                        .act(GameAction::ChooseCounterMoveDistribution { selections: vec![] })
+                        .is_err(),
+                    "mover zero marcador é ilegal"
+                );
+                runner
+                    .act(GameAction::ChooseCounterMoveDistribution {
+                        selections: vec![engine::types::game_state::CounterMoveChoice {
+                            destination_id: bear,
+                            counter_type: CounterType::Plus1Plus1,
+                            count: 1,
+                        }],
+                    })
+                    .expect("move um marcador");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    assert!(prompted, "a escolha dos marcadores é perguntada");
+    assert_eq!(counters_on(&runner, goldberry, &CounterType::Plus1Plus1), 1);
+    assert_eq!(counters_on(&runner, bear, &CounterType::Plus1Plus1), 1);
+    assert_eq!(
+        hand_size(&runner, P0),
+        hand_before + 1,
+        "P0 compra uma carta"
+    );
+}
+
+/// Sem marcador em Goldberry nada se move e ninguém compra.
+#[test]
+fn goldberry_without_counters_draws_nothing() {
+    let (mut runner, goldberry, bear) = goldberry_board(&[], &[]);
+    give_mana(&mut runner, 0, &[ManaType::Blue]);
+    let hand_before = hand_size(&runner, P0);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: goldberry,
+            ability_index: 1,
+            payment_mode: Default::default(),
+        })
+        .expect("segunda habilidade");
+    while let WaitingFor::TargetSelection { .. } = &runner.state().waiting_for {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bear)),
+            })
+            .expect("mira o Urso");
+    }
+    resolve_stack(&mut runner);
+    assert_eq!(hand_size(&runner, P0), hand_before);
+}
+
+/// Karn Liberated: o −3 exila Grizzly Bears da P1 e o +4 de antes tirou da mão
+/// da P1 um Lightning Bolt (card que não é de permanente). O −14 reinicia o
+/// jogo: a P0, que controlou a habilidade, começa; cada um compra 7 do próprio
+/// grimório refeito com todos os seus cards (Karn volta para o da P0, o Bolt
+/// para o da P1), e só o Bears, permanente exilado com Karn, fica de fora e
+/// entra no campo sob controle da P0 antes do primeiro passo de desvirar.
+/// Mesa de 3 jogadores ("target player"): a P2 só recomeça com o próprio baralho.
+fn karn_restart() -> engine::types::game_state::GameState {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::actions::MulliganChoice;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let karn = s.add_real_card(P0, "Karn Liberated", Zone::Battlefield, db);
+    s.with_counter(karn, CounterType::Loyalty, 20);
+    let bears = s.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let bolt = s.add_real_card(P1, "Lightning Bolt", Zone::Hand, db);
+    for _ in 0..10 {
+        s.add_real_card(P0, "Forest", Zone::Library, db);
+        s.add_real_card(P1, "Forest", Zone::Library, db);
+        s.add_real_card(P2, "Forest", Zone::Library, db);
+    }
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    let faces: Vec<_> = [
+        "Karn Liberated",
+        "Grizzly Bears",
+        "Lightning Bolt",
+        "Forest",
+    ]
+    .iter()
+    .map(|name| db.get_face_by_name(name).expect("face").clone())
+    .collect();
+    super::support::install_synthetic_card_db(runner.state_mut(), &faces);
+
+    let activate = |runner: &mut GameRunner, index: usize, target: Option<TargetRef>| {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: karn,
+                ability_index: index,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa Karn");
+        if let Some(target) = target {
+            while let WaitingFor::TargetSelection { .. } = &runner.state().waiting_for {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(target.clone()),
+                    })
+                    .expect("escolhe o alvo");
+            }
+        }
+        for _ in 0..20 {
+            let st = runner.state();
+            if st.stack.is_empty() || !matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("passa");
+        }
+    };
+    // O +4 com a P1 de alvo: ela exila o único card da mão, o Bolt.
+    activate(&mut runner, 0, Some(TargetRef::Player(P1)));
+    assert_eq!(
+        runner.state().objects[&bolt].zone,
+        Zone::Exile,
+        "o +4 exila o Bolt"
+    );
+    let reset = |runner: &mut GameRunner| {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&karn)
+            .expect("Karn")
+            .loyalty_activations_this_turn = 0;
+    };
+    reset(&mut runner);
+    activate(&mut runner, 1, Some(TargetRef::Object(bears)));
+    assert_eq!(
+        runner.state().objects[&bears].zone,
+        Zone::Exile,
+        "o −3 exila o Bears"
+    );
+    reset(&mut runner);
+    activate(&mut runner, 2, None);
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::MulliganDecision { .. } => {
+                runner
+                    .act(GameAction::MulliganDecision {
+                        choice: MulliganChoice::Keep,
+                    })
+                    .expect("mantém a mão");
+            }
+            _ => break,
+        }
+    }
+    runner.state().clone()
+}
+
+fn names_in(
+    state: &engine::types::game_state::GameState,
+    owner: PlayerId,
+    zone: Zone,
+) -> Vec<String> {
+    let mut names: Vec<String> = state
+        .objects
+        .values()
+        .filter(|obj| obj.owner == owner && obj.zone == zone)
+        .map(|obj| obj.name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn karn_liberated_restarts_the_game_keeping_the_exiled_permanents() {
+    let state = karn_restart();
+    assert_eq!(state.turn_number, 1, "o jogo novo está no primeiro turno");
+    assert_eq!(state.active_player, P0, "quem controlou o −14 começa");
+    let bears: Vec<_> = state
+        .objects
+        .values()
+        .filter(|obj| obj.name == "Grizzly Bears")
+        .collect();
+    assert_eq!(bears.len(), 1, "o Bears existe uma vez só");
+    assert_eq!(bears[0].zone, Zone::Battlefield, "o Bears entra no campo");
+    assert_eq!(bears[0].controller, P0, "sob controle da P0");
+    assert_eq!(bears[0].owner, P1, "e continua sendo da P1");
+    // Grimório + mão de cada um: todos os cards que possui, menos o Bears.
+    let cards = |owner| {
+        let mut all = names_in(&state, owner, Zone::Library);
+        all.extend(names_in(&state, owner, Zone::Hand));
+        all.sort();
+        all
+    };
+    let mut p0 = vec!["Forest".to_string(); 10];
+    p0.push("Karn Liberated".to_string());
+    p0.sort();
+    assert_eq!(cards(P0), p0, "o Karn volta para o baralho da P0");
+    let mut p1 = vec!["Forest".to_string(); 10];
+    p1.push("Lightning Bolt".to_string());
+    p1.sort();
+    assert_eq!(
+        cards(P1),
+        p1,
+        "o Bolt, que não é de permanente, volta para a P1"
+    );
+    assert_eq!(
+        names_in(&state, P0, Zone::Hand).len(),
+        7,
+        "mão inicial da P0"
+    );
+    assert_eq!(
+        names_in(&state, P1, Zone::Hand).len(),
+        7,
+        "mão inicial da P1"
+    );
+    assert_eq!(
+        cards(P2),
+        vec!["Forest".to_string(); 10],
+        "a P2 recomeça com os seus"
+    );
+    assert_eq!(
+        names_in(&state, P2, Zone::Hand).len(),
+        7,
+        "mão inicial da P2"
+    );
+    assert!(
+        names_in(&state, P0, Zone::Exile).is_empty(),
+        "nada fica no exílio"
+    );
+    assert!(
+        names_in(&state, P1, Zone::Exile).is_empty(),
+        "nada fica no exílio"
     );
 }

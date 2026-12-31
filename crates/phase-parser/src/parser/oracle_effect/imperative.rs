@@ -1441,6 +1441,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::ExileTopCardContest { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -20719,6 +20720,11 @@ pub(super) fn parse_imperative_family_ast(
         return Some(ImperativeFamilyAst::GainKeyword(Effect::EndTheTurn));
     }
 
+    // CR 727.1 + CR 727.5: "restart the game" (Karn Liberated).
+    if let Some(effect) = parse_restart_game(lower.trim()) {
+        return Some(ImperativeFamilyAst::GainKeyword(effect));
+    }
+
     // CR 724.2: "end the combat phase" (Mandate of Peace). Whole-phrase
     // imperative with no target; anchored nom production mirroring the
     // "end the turn" parse so unrelated clauses cannot accidentally match it.
@@ -26915,6 +26921,29 @@ fn try_parse_bolster(lower: &str) -> Option<Effect> {
     Some(Effect::Bolster { count })
 }
 
+/// CR 727.1 + CR 727.5: "restart the game", optionally followed by
+/// ", leaving in exile <cards>" — the cards the effect exempts from the
+/// restart procedure (Karn Liberated: "all non-Aura permanent cards exiled
+/// with ~"). The exempt phrase must be read whole.
+fn parse_restart_game(lower: &str) -> Option<Effect> {
+    let (rest, ()) = value((), tag::<_, _, OracleError<'_>>("restart the game"))
+        .parse(lower)
+        .ok()?;
+    let rest = rest.strip_suffix('.').unwrap_or(rest);
+    if rest.is_empty() {
+        return Some(Effect::RestartGame { exempt: None });
+    }
+    let (cards, ()) = value((), tag::<_, _, OracleError<'_>>(", leaving in exile "))
+        .parse(rest)
+        .ok()?;
+    let (exempt, remainder) = parse_target(cards);
+    if !remainder.trim().is_empty() || matches!(exempt, TargetFilter::Any) {
+        return None;
+    }
+    Some(Effect::RestartGame {
+        exempt: Some(exempt),
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;

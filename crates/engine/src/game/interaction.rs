@@ -3000,6 +3000,7 @@ fn amount_assignment_projection(
         WaitingFor::MoveCountersDistribution {
             available,
             destinations,
+            min_total,
             ..
         } => {
             let count = available
@@ -3028,7 +3029,7 @@ fn amount_assignment_projection(
                             })
                     })
                     .collect(),
-                min_total: 0,
+                min_total: *min_total,
                 max_total,
                 exact_total: None,
                 require_all: false,

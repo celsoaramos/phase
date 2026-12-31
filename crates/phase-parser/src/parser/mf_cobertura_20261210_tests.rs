@@ -9395,3 +9395,101 @@ fn chosen_stack_object_with_one_or_more_targets_is_the_retarget_subject() {
         assert_eq!(*target, TargetFilter::ParentTarget);
     }
 }
+
+/// CR 122.1 + CR 122.5 + CR 608.2d: "a counter of each kind not on <the
+/// destination>" and "one or more counters" are counter-move selections.
+#[test]
+fn counter_moves_of_each_kind_and_one_or_more_are_selections() {
+    use crate::types::ability::{CounterKindScope, CounterMoveSelection};
+
+    let def = parse(
+        "{T}: Move a counter of each kind not on Goldberry from another target permanent you control onto Goldberry.\n{U}, {T}: Move one or more counters from Goldberry onto another target permanent you control. If you do, draw a card.",
+        "Goldberry, River-Daughter",
+        &[],
+        &["Creature"],
+        &["Nymph"],
+    );
+    let Effect::MoveCounters {
+        source,
+        counter_type: None,
+        count: None,
+        selection,
+        target: TargetFilter::SelfRef,
+        ..
+    } = &*def.abilities[0].effect
+    else {
+        panic!(
+            "expected a move onto Goldberry, got {:?}",
+            def.abilities[0].effect
+        );
+    };
+    assert_eq!(
+        *selection,
+        CounterMoveSelection::OneOfEachKind {
+            kinds: CounterKindScope::AbsentFromDestination,
+        }
+    );
+    assert!(
+        matches!(source, TargetFilter::Typed(_)),
+        "the source is the targeted permanent: {source:?}"
+    );
+
+    let second = &def.abilities[1];
+    let Effect::MoveCounters {
+        source: TargetFilter::SelfRef,
+        selection,
+        target: TargetFilter::Typed(_),
+        ..
+    } = &*second.effect
+    else {
+        panic!("expected a move off Goldberry, got {:?}", second.effect);
+    };
+    assert_eq!(*selection, CounterMoveSelection::StackTargetOneOrMore);
+    let draw = second
+        .sub_ability
+        .as_deref()
+        .expect("\"If you do, draw a card\" follows");
+    assert!(matches!(&*draw.effect, Effect::Draw { .. }), "{draw:?}");
+}
+
+/// CR 727.1 + CR 727.5: Karn Liberated's −14 restarts the game, exempting the
+/// non-Aura permanent cards exiled with Karn; "those cards" afterwards are the
+/// exempt cards, put onto the battlefield under Karn's controller.
+#[test]
+fn restart_the_game_carries_its_exempt_cards() {
+    use crate::types::zones::Zone;
+
+    let def = parse(
+        "[+4]: Target player exiles a card from their hand.\n[−3]: Exile target permanent.\n[−14]: Restart the game, leaving in exile all non-Aura permanent cards exiled with Karn. Then put those cards onto the battlefield under your control.",
+        "Karn Liberated",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Karn"],
+    );
+    let restart = &def.abilities[2];
+    let Effect::RestartGame {
+        exempt: Some(exempt),
+    } = &*restart.effect
+    else {
+        panic!("expected a restart, got {:?}", restart.effect);
+    };
+    let text = format!("{exempt:?}");
+    assert!(
+        text.contains("ExiledBySource") || text.contains("ExiledWithSource"),
+        "the exempt cards are the ones exiled with Karn: {text}"
+    );
+    assert!(text.contains("Aura"), "Auras are not exempt: {text}");
+    let then = restart.sub_ability.as_ref().expect("then put those cards");
+    assert!(
+        matches!(
+            &*then.effect,
+            Effect::ChangeZoneAll {
+                destination: Zone::Battlefield,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "those cards come onto the battlefield: {:?}",
+        then.effect
+    );
+}
