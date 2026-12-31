@@ -118,6 +118,137 @@ fn elsha_flash_does_not_reach_the_hand_or_creature_cards() {
 }
 
 // ---------------------------------------------------------------------------
+// Quintorius, Loremaster
+// ---------------------------------------------------------------------------
+
+const QUINTORIUS_LOREMASTER: &str = "Vigilance\nAt the beginning of your end step, exile target noncreature, nonland card from your graveyard. Create a 3/2 red and white Spirit creature token.\n{1}{R}{W}, {T}, Sacrifice a Spirit: Choose target card exiled with Quintorius. You may cast that card this turn without paying its mana cost. If that spell would be put into a graveyard, put it on the bottom of its owner's library instead.";
+
+/// Answer every prompt on the way to an empty stack, aiming each target
+/// choice at `target`.
+fn drive_with_target(runner: &mut GameRunner, target: ObjectId) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(target)),
+                    })
+                    .expect("choose the target");
+            }
+            WaitingFor::PayCost { choices, count, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: choices.into_iter().take(count).collect(),
+                    })
+                    .expect("pay the cost");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::Priority { .. } => return,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the prompts never settled");
+}
+
+/// Three players; P0 controls Quintorius in its postcombat main phase with
+/// an instant in the graveyard, and mana for the activation. The end step
+/// trigger exiles the instant with Quintorius and makes the Spirit to
+/// sacrifice. Returns the runner in the end step with P0 holding priority.
+fn quintorius_board() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new_n_player(3, 57);
+    s.at_phase(Phase::PostCombatMain);
+    let quintorius = s
+        .add_creature_from_oracle(P0, "Quintorius, Loremaster", 4, 5, QUINTORIUS_LOREMASTER)
+        .id();
+    let lost = {
+        let mut card = s.add_spell_to_graveyard(P0, "Lost Lore", true);
+        card.from_oracle_text(GAIN_THREE).with_mana_cost(blue());
+        card.id()
+    };
+    let stranger = {
+        let mut card = s.add_spell_to_exile(P0, "Stranger Lore", true);
+        card.from_oracle_text(GAIN_THREE).with_mana_cost(blue());
+        card.id()
+    };
+    let mut runner = s.build();
+    for _ in 0..12 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pass to the end step");
+    }
+    drive_with_target(&mut runner, lost);
+    assert_eq!(runner.state().phase, Phase::End);
+    assert_eq!(runner.state().objects[&lost].zone, Zone::Exile);
+    // CR 500.5: mana empties between steps, so the activation's mana is added
+    // in the end step itself.
+    for color in [ManaType::Red, ManaType::White, ManaType::Red] {
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            color,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    }
+    (runner, quintorius, lost, stranger)
+}
+
+fn activate_quintorius(runner: &mut GameRunner, quintorius: ObjectId, target: ObjectId) {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: quintorius,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Quintorius activates");
+    drive_with_target(runner, target);
+}
+
+/// CR 607.2a + CR 608.2n + CR 614.1a: the card the end step trigger exiled
+/// with Quintorius becomes castable for free this turn, and the spell goes
+/// to the bottom of its owner's library instead of the graveyard.
+#[test]
+fn quintorius_casts_the_card_it_exiled_and_bottoms_it() {
+    let (mut runner, quintorius, lost, _) = quintorius_board();
+    activate_quintorius(&mut runner, quintorius, lost);
+    assert_eq!(runner.state().objects[&lost].zone, Zone::Exile);
+    let life = runner.state().players[0].life;
+    cast(&mut runner, lost).expect("the exiled card is castable this turn");
+    resolve(&mut runner);
+    assert_eq!(runner.state().players[0].life, life + 3);
+    assert_eq!(runner.state().objects[&lost].zone, Zone::Library);
+    assert_eq!(
+        runner.state().players[0].library.last().copied(),
+        Some(lost),
+        "the spell is on the bottom of its owner's library"
+    );
+}
+
+/// The permission reaches only a card exiled with Quintorius: a card that
+/// merely sits in exile cannot be chosen.
+#[test]
+fn quintorius_cannot_choose_a_card_it_did_not_exile() {
+    let (mut runner, quintorius, _, stranger) = quintorius_board();
+    let result = runner.act(GameAction::ActivateAbility {
+        source_id: quintorius,
+        ability_index: 0,
+        payment_mode: CastPaymentMode::Auto,
+    });
+    if result.is_ok() {
+        let chosen = runner.act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(stranger)),
+        });
+        assert!(chosen.is_err(), "the stranger card is not a legal target");
+    }
+    assert!(cast(&mut runner, stranger).is_err());
+    assert_eq!(runner.state().objects[&stranger].zone, Zone::Exile);
+}
+
+// ---------------------------------------------------------------------------
 // Fisher's Talent
 // ---------------------------------------------------------------------------
 
