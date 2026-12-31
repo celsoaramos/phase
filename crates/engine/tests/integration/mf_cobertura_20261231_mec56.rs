@@ -1120,3 +1120,97 @@ fn disciple_of_caelus_nin_keeps_phased_out_permanents_out() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Cephalid Shrine
+// ---------------------------------------------------------------------------
+
+const CEPHALID_SHRINE: &str = "Whenever a player casts a spell, counter that spell unless that player pays {X}, where X is the number of cards in all graveyards with the same name as the spell.";
+
+/// Casts `spell` for P1 and answers the Shrine's payment prompt with `pay`.
+/// Returns whether P1 was asked.
+fn cast_at_cephalid_shrine(runner: &mut GameRunner, spell: ObjectId, pay: bool) -> bool {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the spell can be cast");
+    let mut asked = false;
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::UnlessPayment { player, .. } => {
+                assert_eq!(player, P1, "the caster pays");
+                asked = true;
+                runner
+                    .act(GameAction::PayUnlessCost { pay })
+                    .expect("the payment prompt is answered");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return asked,
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority can be passed");
+            }
+            other => panic!("unexpected prompt: {}", other.variant_name()),
+        }
+    }
+    panic!("the spell never resolved");
+}
+
+/// CR 118.12a + CR 201.2a: Cephalid Shrine taxes a spell by the number of
+/// same-named cards in every graveyard; the spell itself is on the stack, so
+/// it does not count. A spell no graveyard card shares a name with costs {0}.
+#[test]
+fn cephalid_shrine_taxes_each_spell_by_its_namesakes_in_graveyards() {
+    let mut s = GameScenario::new_n_player(3, 75);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Cephalid Shrine", CEPHALID_SHRINE);
+    let free = || ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    };
+    let echo = s
+        .add_creature_to_hand(P1, "Echo", 1, 1)
+        .with_mana_cost(free())
+        .id();
+    let second_echo = s
+        .add_creature_to_hand(P1, "Echo", 1, 1)
+        .with_mana_cost(free())
+        .id();
+    let lonely = s
+        .add_creature_to_hand(P1, "Lonely", 1, 1)
+        .with_mana_cost(free())
+        .id();
+    s.add_creature_to_graveyard(P0, "Echo", 1, 1);
+    s.add_creature_to_graveyard(P2, "Echo", 1, 1);
+    s.add_creature_to_graveyard(P2, "Unrelated", 1, 1);
+    s.with_mana_pool(
+        P1,
+        (0..3)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    let pool = |r: &GameRunner| r.state().players[1].mana_pool.total();
+    let zone = |r: &GameRunner, id: ObjectId| r.state().objects[&id].zone;
+
+    // Two Echoes in the graveyards: paying {2} lets the spell resolve.
+    assert!(cast_at_cephalid_shrine(&mut runner, echo, true));
+    assert_eq!(zone(&runner, echo), Zone::Battlefield);
+    assert_eq!(pool(&runner), 1, "X was 2");
+
+    // Control: no graveyard card is named Lonely, so X is 0.
+    cast_at_cephalid_shrine(&mut runner, lonely, true);
+    assert_eq!(zone(&runner, lonely), Zone::Battlefield);
+    assert_eq!(pool(&runner), 1, "X was 0");
+
+    // Declining counters the spell.
+    assert!(cast_at_cephalid_shrine(&mut runner, second_echo, false));
+    assert_eq!(zone(&runner, second_echo), Zone::Graveyard);
+}

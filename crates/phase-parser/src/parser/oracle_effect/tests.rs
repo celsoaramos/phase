@@ -11584,22 +11584,44 @@ fn effect_counter_unless_rejects_unparsed_dynamic_x_tail() {
     );
 }
 
+/// CR 118.12a + CR 201.2a: a trigger-relative {X} unless rider (Cephalid
+/// Shrine) counts the cards in every graveyard sharing a name with the
+/// triggering spell, so the counter carries the dynamic payment instead of
+/// degrading to a plain counter.
 #[test]
-fn effect_counter_unless_rejects_that_player_unparsed_dynamic_x_tail() {
+fn effect_counter_unless_reads_that_player_same_name_dynamic_x_tail() {
     let text = "counter that spell unless that player pays {X}, where X is the number of cards in all graveyards with the same name as the spell";
     let def = parse_effect_chain(text, AbilityKind::Spell);
-    let Effect::Unimplemented { name, .. } = def.effect.as_ref() else {
+    assert!(
+        matches!(def.effect.as_ref(), Effect::Counter { .. }),
+        "{:?}",
+        def.effect
+    );
+    let unless_pay = def.unless_pay.expect("the {X} payment rides the counter");
+    let AbilityCost::ManaDynamic {
+        quantity:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::ObjectCount {
+                        filter: TargetFilter::Typed(filter),
+                    },
+            },
+        ..
+    } = &unless_pay.cost
+    else {
         panic!(
-            "unparsed trigger-relative X unless rider must not become a plain counter: {:?}",
-            def.effect
+            "expected a graveyard name census, got {:?}",
+            unless_pay.cost
         );
     };
-    assert_eq!(name, "unless_payment");
-    assert!(
-        def.unless_pay.is_none(),
-        "unparsed trigger-relative X unless rider must not attach a partial cost: {:?}",
-        def.unless_pay
-    );
+    assert!(filter.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::SharesQuality {
+            quality: crate::types::ability::SharedQuality::Name,
+            reference: Some(r),
+            ..
+        } if **r == TargetFilter::TriggeringSource
+    )));
 }
 
 #[test]
