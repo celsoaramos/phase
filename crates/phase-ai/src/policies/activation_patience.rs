@@ -709,6 +709,7 @@ fn condition_reads_a_hand(condition: &ParsedCondition) -> bool {
         | ParsedCondition::SourceHasNoCounter { .. }
         | ParsedCondition::SourceEnteredThisTurn
         | ParsedCondition::SourceAttackedThisTurn
+        | ParsedCondition::PermanentLostCounterThisTurn { .. }
         | ParsedCondition::SourceIsCreature
         | ParsedCondition::SourceAttachedTo { .. }
         | ParsedCondition::SourceUntappedAttachedTo { .. }

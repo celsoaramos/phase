@@ -13320,6 +13320,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnCastLimit { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::SuppressTriggers { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedExceptBy { .. }

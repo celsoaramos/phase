@@ -19122,6 +19122,12 @@ pub enum PayCostKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum CostResume {
+    /// CR 116.2d: the cards or permanents given up to ignore a static ability's effect
+    /// until end of turn (Lost in Thought).
+    IgnoreStaticEffect {
+        source: ObjectIncarnationRef,
+        objects: crate::types::ability::StaticIgnoreObjects,
+    },
     Spell {
         #[serde(rename = "Spell")]
         spell: Box<PendingCast>,
@@ -31472,6 +31478,7 @@ impl WaitingFor {
                 | CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
                 | CostResume::AttackDeclaration { .. }
+                | CostResume::IgnoreStaticEffect { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
@@ -31515,6 +31522,7 @@ impl WaitingFor {
                 | CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
                 | CostResume::AttackDeclaration { .. }
+                | CostResume::IgnoreStaticEffect { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
@@ -31790,6 +31798,7 @@ impl WaitingFor {
                 | CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
                 | CostResume::AttackDeclaration { .. }
+                | CostResume::IgnoreStaticEffect { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
@@ -39603,6 +39612,7 @@ fn visit_cost_resume_chains<'a>(
         CostResume::Resolution
         | CostResume::TeamTapPayment { .. }
         | CostResume::AttackDeclaration { .. }
+        | CostResume::IgnoreStaticEffect { .. }
         | CostResume::TurnFaceUp { .. } => Ok(()),
         // CR 118.12: the guarded effect waits on the payer's interactive
         // unless-cost choice.
@@ -65058,6 +65068,7 @@ mod tests {
             amount: -2,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         state.current_trigger_events = vec![event.clone()];
 

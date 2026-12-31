@@ -2869,6 +2869,7 @@ pub fn fallback_action(
                 CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
                 | CostResume::AttackDeclaration { .. }
+                | CostResume::IgnoreStaticEffect { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. },
             ..

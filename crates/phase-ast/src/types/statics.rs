@@ -2451,6 +2451,12 @@ pub enum StaticMode {
         who: ProhibitionScope,
         max: u32,
     },
+    /// CR 101.2 + CR 701.49: "Each opponent can't venture into the dungeon more than
+    /// once each turn." (Keen-Eared Sentry).
+    PerTurnVentureLimit {
+        who: ProhibitionScope,
+        max: u32,
+    },
     /// CR 603.2g: "An event that's prevented or replaced won't trigger anything."
     /// Generalizes this rule into a typed prohibition: for a permanent matching
     /// `source_filter`, declare that the listed trigger events (ETB / Dies) never
@@ -3272,6 +3278,7 @@ pub enum StaticModeKind {
     CantActivateDuring,
     PerTurnCastLimit,
     PerTurnDrawLimit,
+    PerTurnVentureLimit,
     SuppressTriggers,
     CantBeBlocked,
     CantBeBlockedExceptBy,
@@ -3494,6 +3501,7 @@ impl StaticMode {
             StaticMode::CantActivateDuring { .. } => StaticModeKind::CantActivateDuring,
             StaticMode::PerTurnCastLimit { .. } => StaticModeKind::PerTurnCastLimit,
             StaticMode::PerTurnDrawLimit { .. } => StaticModeKind::PerTurnDrawLimit,
+            StaticMode::PerTurnVentureLimit { .. } => StaticModeKind::PerTurnVentureLimit,
             StaticMode::SuppressTriggers { .. } => StaticModeKind::SuppressTriggers,
             StaticMode::CantBeBlocked => StaticModeKind::CantBeBlocked,
             StaticMode::CantBeBlockedExceptBy { .. } => StaticModeKind::CantBeBlockedExceptBy,
@@ -3695,6 +3703,7 @@ impl StaticMode {
             | StaticMode::CantActivateDuring { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::SuppressTriggers { .. }
             | StaticMode::CantBeBlocked
             | StaticMode::CantBeBlockedExceptBy { .. }
@@ -4026,6 +4035,7 @@ impl Hash for StaticMode {
             | StaticMode::DrawFromBottom { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::MaximumHandSize { .. }
             | StaticMode::CastWithKeyword { .. }
             | StaticMode::CastWithAlternativeCost { .. }
@@ -4145,6 +4155,7 @@ impl StaticMode {
             | StaticMode::CantActivateDuring { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::SuppressTriggers { .. }
             | StaticMode::CantBeBlocked
             | StaticMode::CantBeBlockedExceptBy { .. }
@@ -4590,6 +4601,9 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::PerTurnDrawLimit { who, max } => {
                 write!(f, "PerTurnDrawLimit({who},{max})")
+            }
+            StaticMode::PerTurnVentureLimit { who, max } => {
+                write!(f, "PerTurnVentureLimit({who},{max})")
             }
             StaticMode::ExtraBlockers { count } => match count {
                 None => write!(f, "ExtraBlockers(any)"),
@@ -5660,6 +5674,18 @@ impl FromStr for StaticMode {
                             (ProhibitionScope::from_str(who_str), max_str.parse::<u32>())
                         {
                             return Ok(StaticMode::PerTurnDrawLimit { who, max });
+                        }
+                    }
+                    return Ok(StaticMode::Other(other.to_string()));
+                } else if let Some(inner) = other
+                    .strip_prefix("PerTurnVentureLimit(")
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    if let Some((who_str, max_str)) = inner.split_once(',') {
+                        if let (Ok(who), Ok(max)) =
+                            (ProhibitionScope::from_str(who_str), max_str.parse::<u32>())
+                        {
+                            return Ok(StaticMode::PerTurnVentureLimit { who, max });
                         }
                     }
                     return Ok(StaticMode::Other(other.to_string()));

@@ -84,6 +84,7 @@ impl PaymentSelectionPolicy {
             CostResume::Resolution
             | CostResume::UnlessPayment { .. }
             | CostResume::AttackDeclaration { .. }
+            | CostResume::IgnoreStaticEffect { .. }
             | CostResume::TeamTapPayment { .. } => 1.0,
             CostResume::ManaAbility { .. } => 0.8,
             CostResume::TurnFaceUp { .. } => 1.0,

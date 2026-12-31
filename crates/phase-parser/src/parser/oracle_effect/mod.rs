@@ -63156,7 +63156,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
                 rebind_event_context_amount_counts_in_ability(outcome_template, gate_qty);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             rebind_event_context_amount_counts_in_ability(winner_effect, gate_qty);
         }
         Effect::SeparateIntoPiles {
@@ -70620,6 +70620,16 @@ fn parse_effect_chain_ir_body(
     if let Some(ir) = parse_exile_top_each_library_with_collection_counter_ir(text, kind, ctx) {
         return ir;
     }
+    if let Some(bidding) = sentence_blocks::try_parse_bidding(text, kind) {
+        return EffectChainIr::single_clause(
+            text,
+            kind,
+            clause_from_pile_def(bidding),
+            None,
+            ctx.actor.clone(),
+            ctx.in_trigger,
+        );
+    }
     if let Some(ir) = top_card_contest::parse_exile_top_card_contest_ir(text, kind, ctx) {
         return ir;
     }
@@ -71374,7 +71384,7 @@ fn parse_effect_chain_ir_body(
                 })
             })
             .or_else(|| {
-                (1..=5).rev().find_map(|count| {
+                (1..=8).rev().find_map(|count| {
                     let joined = join_pile_chunks(&chunks, chunk_idx, normalized_text, count)?;
                     let def = sentence_blocks::try_parse(&joined, kind)?;
                     Some((Box::new(clause_from_pile_def(def)), chunk_idx + count - 1))

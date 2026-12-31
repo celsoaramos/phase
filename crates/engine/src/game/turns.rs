@@ -2643,6 +2643,8 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
         player.life_lost_this_turn = 0;
         player.energy_paid_or_lost_this_turn = 0;
         player.descended_this_turn = false;
+        player.counters_lost_this_turn.clear();
+        player.ventures_this_turn = 0;
         // CR 603.4: Snapshot draws before reset for "if you drew a card last
         // turn" conditions, mirroring the life-lost snapshot above.
         player.cards_drawn_last_turn = player.cards_drawn_this_turn;
@@ -4948,6 +4950,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnCastLimit { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::SuppressTriggers { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedExceptBy { .. }

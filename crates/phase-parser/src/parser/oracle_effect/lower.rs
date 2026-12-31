@@ -4331,6 +4331,15 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     let Some(mut rider) = def.sub_ability.take() else {
         return;
     };
+    let folds = rider
+        .condition
+        .as_ref()
+        .is_some_and(|condition| entry_rider_folds_into(&def.effect, condition));
+    if folds && gate_tapped_entry(&mut def.effect, &rider) {
+        def.sub_ability = rider.sub_ability.take();
+        fold_enters_this_way_counter_rider(def);
+        return;
+    }
 
     // CR 122.6: counters given as an object enters the battlefield use the
     // same entry-counter representation as counters put on a battlefield object.
@@ -4389,6 +4398,41 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 614.12: "If a land enters this way, it enters tapped." (Silver Surfer, Cosmic
+/// Voyager) — how some of the moved objects enter, so it gates the move's own
+/// tapped entry. Returns whether `rider` is that sentence and the move took it.
+fn gate_tapped_entry(mover: &mut Effect, rider: &AbilityDefinition) -> bool {
+    let (
+        Effect::ChangeZone {
+            enter_tapped,
+            enters_attacking: false,
+            enters_modified_if: gate @ None,
+            ..
+        },
+        Effect::Unimplemented {
+            description: Some(text),
+            ..
+        },
+        Some(AbilityCondition::ZoneChangedThisWay { filter, .. }),
+    ) = (mover, &*rider.effect, &rider.condition)
+    else {
+        return false;
+    };
+    let text = text.trim().to_lowercase();
+    let is_rider = all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>("it enters tapped"),
+        opt(tag(".")),
+    ))
+    .parse(text.as_str())
+    .is_ok();
+    if !is_rider || !enter_tapped.is_unspecified() {
+        return false;
+    }
+    *enter_tapped = crate::types::zones::EtbTapState::Tapped;
+    *gate = Some(filter.clone());
+    true
+}
+
 /// Folds an entry-counter rider that directly follows a delayed "return … to
 /// the battlefield" into that delayed move. Returns whether it folded.
 fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
@@ -4411,6 +4455,11 @@ fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
     };
     if !entry_rider_folds_into(&delayed.effect, condition) {
         return false;
+    }
+    if gate_tapped_entry(&mut delayed.effect, sub) {
+        let mut sub = def.sub_ability.take().expect("checked above");
+        def.sub_ability = sub.sub_ability.take();
+        return true;
     }
     let Effect::PutCounter {
         counter_type,
@@ -4747,6 +4796,7 @@ impl ReflexiveGateParent {
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }

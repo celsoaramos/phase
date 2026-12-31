@@ -1165,6 +1165,8 @@ export type CostResume =
   | { type: "Resolution" }
   | { type: "UnlessPayment"; UnlessPayment: { pending_effect: { source_id?: ObjectId } } }
   | { type: "ManaAbility"; ManaAbility: unknown }
+  // CR 116.2d: the cards or permanents given up to ignore a static ability's effect.
+  | { type: "IgnoreStaticEffect"; source: ObjectIncarnationRef; objects: unknown }
   | {
       type: "TurnFaceUp";
       source?: ObjectIncarnationRef;

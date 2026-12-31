@@ -8799,6 +8799,11 @@ pub(super) fn commit_attack_declaration(
         CombatDeed::Attacked,
         attacker_ids.iter().copied(),
     );
+    for (attacker, target) in attacks {
+        if let (AttackTarget::Battle(_), Some(object)) = (target, state.objects.get_mut(attacker)) {
+            object.history.get_or_insert_default().attacked_battle_on = Some(state.turn_number);
+        }
+    }
     // Mirrors the `clear()` of the combat-scoped ledgers above: this
     // declaration is the whole of this combat's attacks.
     let combat_player = state.active_player;

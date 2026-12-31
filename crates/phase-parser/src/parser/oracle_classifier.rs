@@ -586,6 +586,8 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "can't cast spells with",
     "can't cast spells of the chosen",
     "can't draw more than",
+    "can't venture into the dungeon more than",
+    "chooses how each creature blocks each combat",
     "can't draw cards",
     // CR 502.3: Smoke / Damping Field / Winter Orb class — "Players can't untap
     // more than one <type> during their untap steps." Routes to the static

@@ -1053,6 +1053,20 @@ pub(crate) fn static_ability_match_applies(
         return false;
     }
 
+    // CR 116.2d: the player it would bind — the one asked about, or the controller of
+    // the creature asked about — may be ignoring the effect this turn.
+    if def.ignore_permission.is_some() {
+        let bound = context.player_id.or_else(|| {
+            let subject = state.objects.get(&context.target_id?)?;
+            Some(subject.controller)
+        });
+        if bound.is_some_and(|player| {
+            super::ignore_static_effect::player_ignores_static_effect(state, player, obj.id, def)
+        }) {
+            return false;
+        }
+    }
+
     // CR 508.1c: Scoped attack prohibitions (Eriette, Propaganda-family flat
     // restrictions) only apply when the declared target matches `attack_defended`.
     // When no target is in context (eligibility queries), skip scoped statics so
@@ -1208,6 +1222,21 @@ pub(crate) fn combat_declaration_chooser(
                 .map(|tce| (tce.timestamp, player.id))
                 .max()
         })
+        // CR 611.3a: a permanent's "The attacking player chooses how each creature
+        // blocks each combat" (Invasion Plans) names whoever is attacking.
+        .chain(
+            super::functioning_abilities::battlefield_active_statics(state)
+                .filter(|(_, def)| {
+                    def.mode == mode
+                        && matches!(
+                            &def.affected,
+                            Some(TargetFilter::Typed(affected))
+                                if affected.controller
+                                    == Some(crate::types::ability::ControllerRef::ActivePlayer)
+                        )
+                })
+                .map(|(source, _)| (source.timestamp, state.active_player)),
+        )
         .max()
         .map(|(_, chooser)| chooser)
 }
@@ -3148,6 +3177,17 @@ fn check_static_other_by_name_exempting(
                     })
                 })
             {
+                continue;
+            }
+            // CR 116.2d: that player may be ignoring the effect this turn.
+            if context.player_id.is_some_and(|player| {
+                super::ignore_static_effect::player_ignores_static_effect(
+                    state,
+                    player,
+                    source_obj.id,
+                    def,
+                )
+            }) {
                 continue;
             }
             if let Some(ref affected) = def.affected {

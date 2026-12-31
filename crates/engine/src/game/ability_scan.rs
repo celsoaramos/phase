@@ -1533,7 +1533,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 |acc, e| acc.or(ability_definition_axes(e, mode)),
             )
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             Axes::CONSERVATIVE.or(ability_definition_axes(winner_effect, mode))
         }
         Effect::SeparateIntoPiles {
@@ -5194,6 +5194,14 @@ fn scan_parsed_condition(x: &ParsedCondition, mode: ScanMode) -> Axes<'_> {
         } => Axes::zone_count(*zone).or(scan_count_scope(&CountScope::Controller)),
         ParsedCondition::HandSizeExact { count: _ }
         | ParsedCondition::HandSizeOneOf { counts: _ } => scan_count_scope(&CountScope::Controller),
+        ParsedCondition::PermanentLostCounterThisTurn { .. } => Axes {
+            event: false,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
         ParsedCondition::SourceAttackedThisTurn => {
             Axes::history_of(HistoryMember::CreaturesAttackedThisTurn)
         }
@@ -6253,6 +6261,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         TriggerCondition::SourceIsFaceUp => Axes::NONE,
         TriggerCondition::SourceIsFaceDown => Axes::NONE,
         TriggerCondition::SourceInZone { zone: _ } => Axes::NONE,
+        TriggerCondition::SacrificedWhileCastingEmergeSpell => Axes::NONE,
         TriggerCondition::CounterAddedThisTurn => Axes {
             event: false,
             sibling: SiblingReads::None,
@@ -7955,6 +7964,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::EndCombatPhase
@@ -9864,6 +9874,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantCastDuring { .. }
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedByMoreThan { .. }
         | StaticMode::CantBeBlockedUnlessAllBlock
@@ -10501,6 +10512,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::ModifyAnnouncedX { .. }
@@ -10959,6 +10971,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::ModifyAnnouncedX { .. }

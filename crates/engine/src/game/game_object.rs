@@ -935,6 +935,9 @@ pub struct ObjectHistory {
     /// CR 702.47c: the names of the cards spliced onto it as it was last cast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spliced_names: Vec<String>,
+    /// CR 508.1b: the last turn in which it was declared attacking a battle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attacked_battle_on: Option<u32>,
 }
 
 impl ObjectHistory {
@@ -956,6 +959,7 @@ impl ObjectHistory {
         [bool; 3],
         Option<(u32, u32)>,
         &[(ObjectIncarnationRef, CounterType)],
+        Option<u32>,
     ) {
         (
             self.tapped_as_turn_began,
@@ -966,6 +970,7 @@ impl ObjectHistory {
             ],
             self.regenerated,
             &self.marked_by,
+            self.attacked_battle_on,
         )
     }
 }

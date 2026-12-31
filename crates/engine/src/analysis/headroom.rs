@@ -338,6 +338,7 @@ mod tests {
             amount,
             new_total: Default::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         }
     }
 

@@ -8193,6 +8193,7 @@ fn detect_duration_this_turn(
             x,
             ParsedCondition::SourceEnteredThisTurn
                 | ParsedCondition::SourceAttackedThisTurn
+                | ParsedCondition::PermanentLostCounterThisTurn { .. }
                 | ParsedCondition::OpponentSearchedLibraryThisTurn
                 | ParsedCondition::YouAttackedThisTurn
                 | ParsedCondition::YouAttackedSourceControllerThisTurn
@@ -8388,6 +8389,7 @@ fn detect_duration_this_turn(
             m,
             StaticMode::PerTurnCastLimit { .. }
                 | StaticMode::PerTurnDrawLimit { .. }
+                | StaticMode::PerTurnVentureLimit { .. }
                 | StaticMode::ExileCastPermission { .. }
         )
     }) {

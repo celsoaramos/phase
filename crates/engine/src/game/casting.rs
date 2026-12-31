@@ -41128,6 +41128,7 @@ fn parsed_condition_reads_targets(condition: &ParsedCondition, read: TargetRead)
         | ParsedCondition::SourceHasNoCounter { .. }
         | ParsedCondition::SourceEnteredThisTurn
         | ParsedCondition::SourceAttackedThisTurn
+        | ParsedCondition::PermanentLostCounterThisTurn { .. }
         | ParsedCondition::SourceIsCreature
         | ParsedCondition::SourceAttachedTo { .. }
         | ParsedCondition::SourceUntappedAttachedTo { .. }
@@ -44407,7 +44408,9 @@ fn cant_be_activated_static_hits(
         return false;
     };
     // CR 109.5: The "who" axis — is the caster within the scope?
-    if !casting_prohibition_scope_matches(who, caster, bf_obj, state) {
+    if !casting_prohibition_scope_matches(who, caster, bf_obj, state)
+        || super::ignore_static_effect::player_ignores_static_effect(state, caster, bf_id, def)
+    {
         return false;
     }
     // CR 606.1 + CR 606.2: The ability-KIND axis. A loyalty-only prohibition
@@ -45021,7 +45024,14 @@ fn is_blocked_by_cant_be_cast_with(
         };
 
         // CR 101.2: Check if the caster is in the affected scope.
-        if !casting_prohibition_scope_matches(who, caster, source_obj, state) {
+        if !casting_prohibition_scope_matches(who, caster, source_obj, state)
+            || super::ignore_static_effect::player_ignores_static_effect(
+                state,
+                caster,
+                source_obj.id,
+                def,
+            )
+        {
             continue;
         }
 

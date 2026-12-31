@@ -2027,6 +2027,13 @@ fn history_claim_holds(
                 TargetRef::Player(_) => None,
             })
             .any(|history| history.spliced_names.contains(&object.name)),
+        ObjectHistoryClaim::MoreColorsThanCostPaidObject { more } => ability
+            .and_then(|ability| ability.cost_paid_object.as_ref())
+            .is_some_and(|paid| object.color.len() == paid.lki.colors.len() + *more as usize),
+        ObjectHistoryClaim::AttackedBattleThisTurn => object
+            .history
+            .as_ref()
+            .is_some_and(|history| history.attacked_battle_on == Some(state.turn_number)),
         // CR 502.3: on the battlefield, untapped, before this turn's untap step.
         ObjectHistoryClaim::StartedTurnUntapped => {
             object.zone == Zone::Battlefield
@@ -15910,6 +15917,44 @@ fn zone_change_record_matches_property(
                         )
                     })
                 }
+                // CR 608.2c: "a card that shares a card type with the card you
+                // discarded" (Creeping Dread) — the discards of this resolution, each
+                // read as it was discarded.
+                Some(TargetFilter::TrackedSetFiltered {
+                    filter,
+                    caused_by: Some(crate::types::ability::ThisWayCause::Discarded),
+                    ..
+                }) => state.settled_discards_this_way.as_ref().is_some_and(|discards| {
+                    let values =
+                        record_shared_quality_values(record, quality, &state.all_creature_types);
+                    // CR 109.5: "you" stays the instruction's controller while it is
+                    // carried out for each opponent in turn.
+                    let context = match source.ability {
+                        Some(ability) => FilterContext::from_ability_with_controller(
+                            ability,
+                            ability.original_controller.unwrap_or(ability.controller),
+                        ),
+                        None => FilterContext::from_source(state, source.id),
+                    };
+                    discards
+                        .iter()
+                        .filter_map(|discard| discard.public_departure.as_deref())
+                        .filter(|other| {
+                            matches_target_filter_on_zone_change_record(
+                                state, other, filter, &context,
+                            )
+                        })
+                        .any(|other| {
+                            quality_sets_overlap(
+                                &values,
+                                &record_shared_quality_values(
+                                    other,
+                                    quality,
+                                    &state.all_creature_types,
+                                ),
+                            )
+                        })
+                }),
                 Some(_) => return false,
             };
             match relation {

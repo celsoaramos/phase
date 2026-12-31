@@ -1291,6 +1291,29 @@ impl PartialEq for DamageResultSource {
 
 impl Eq for DamageResultSource {}
 
+/// The controller of the spell or ability whose effect caused a life loss (CR 119.3),
+/// read by "a spell or ability you control causes you to lose life".
+///
+/// Equality-transparent like [`DamageResultSource`], for the same reason.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LifeLossEffect(pub Option<PlayerId>);
+
+impl LifeLossEffect {
+    /// Whether no effect is named, so serialization can leave the key out entirely.
+    pub fn is_unreported(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+impl PartialEq for LifeLossEffect {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for LifeLossEffect {}
+
 /// CR 701.43: the way a permanent came to be exerted. CR 701.43d links an attack
 /// exert to its own "when you do" trigger (CR 607.2h), so that trigger must not
 /// see an exert paid as part of an activated ability's cost.
@@ -1581,6 +1604,10 @@ pub enum GameEvent {
         /// other life change.
         #[serde(default, skip_serializing_if = "DamageResultSource::is_unreported")]
         damage_source: DamageResultSource,
+        /// CR 119.3: the controller of the spell or ability whose resolution made the
+        /// player lose the life. Unset on gains, on damage's result and on costs.
+        #[serde(default, skip_serializing_if = "LifeLossEffect::is_unreported")]
+        effect_source: LifeLossEffect,
     },
     ManaAdded {
         player_id: PlayerId,
@@ -3802,6 +3829,7 @@ mod damage_result_source_tests {
             amount,
             new_total: Default::default(),
             damage_source: DamageResultSource(source),
+            effect_source: Default::default(),
         };
         assert_eq!(loss(-2, Some(ObjectId(7))), loss(-2, Some(ObjectId(8))));
         assert_eq!(loss(-2, Some(ObjectId(7))), loss(-2, None));
@@ -3821,6 +3849,7 @@ mod damage_result_source_tests {
             amount: 2,
             new_total: Default::default(),
             damage_source: DamageResultSource(source),
+            effect_source: Default::default(),
         };
         let unnamed = serde_json::to_value(gain(None)).expect("an unnamed change serializes");
         assert!(

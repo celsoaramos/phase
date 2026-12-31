@@ -16261,6 +16261,7 @@ fn apply_non_priority_pass_action(
             CostResume::Resolution
             | CostResume::UnlessPayment { .. }
             | CostResume::AttackDeclaration { .. }
+            | CostResume::IgnoreStaticEffect { .. }
             | CostResume::TeamTapPayment { .. }
             | CostResume::TurnFaceUp { .. } => {
                 return Err(EngineError::InvalidAction(
@@ -16656,6 +16657,17 @@ fn apply_non_priority_pass_action(
                     ));
                 }
             },
+            CostResume::IgnoreStaticEffect { source, objects } => {
+                super::ignore_static_effect::answer_object_payment(
+                    state,
+                    *player,
+                    *source,
+                    *objects,
+                    choices,
+                    &chosen,
+                    &mut events,
+                )?
+            }
             CostResume::AttackDeclaration { attack } => {
                 engine_combat::handle_attack_payment_selection(
                     state,
@@ -16734,6 +16746,15 @@ fn apply_non_priority_pass_action(
             },
             GameAction::CancelCast,
         ) if !attack.mana_paid => super::combat::build_declare_attackers_waiting_for(state),
+        // CR 116.2d: nothing has been paid, so the player may still think better of it.
+        (
+            WaitingFor::PayCost {
+                player,
+                resume: CostResume::IgnoreStaticEffect { .. },
+                ..
+            },
+            GameAction::CancelCast,
+        ) => WaitingFor::Priority { player: *player },
         // CR 116.2b + CR 702.37e: A turn-face-up special action is only backed out
         // before any cost component is paid. `supported_for_turn_face_up` admits
         // single-leaf costs only (Composite is rejected at the scope gate in
