@@ -1990,7 +1990,8 @@ export type ChooseFromZoneConstraint =
   | { type: "TotalManaValue"; comparator: string; value: number }
   // Mirrors Rust `SameOwner` (cards from a single graveyard); the engine
   // validates the selected set on submission.
-  | { type: "SameOwner" };
+  | { type: "SameOwner" }
+  | { type: "SameNumberPerController" };
 
 // Mirrors Rust `SharedQualityRelation` (relation among the chosen cards).
 export type SharedQualityRelation = "Shares" | "DoesNotShare";

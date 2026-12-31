@@ -11388,7 +11388,8 @@ pub(super) fn unsupported_budgeted_keep(
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. }
-        | ChooseFromZoneConstraint::SameOwner => true,
+        | ChooseFromZoneConstraint::SameOwner
+        | ChooseFromZoneConstraint::SameNumberPerController => true,
     }
 }
 

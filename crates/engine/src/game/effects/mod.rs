@@ -20149,6 +20149,12 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
             return true;
         }
     }
+    // CR 701.12a: an exchange has two subjects and so no primary target filter.
+    if let Effect::ExchangeControl { target_a, target_b } = effect {
+        if filter_references_tracked_set(target_a) || filter_references_tracked_set(target_b) {
+            return true;
+        }
+    }
     // CR 607.1d: a triggered ability this effect grants whose "the exiled card"
     // names what this resolution exiled (Timothar's Bat, Hofri Ghostforge's copy
     // token) reads the chain's set when it is granted.

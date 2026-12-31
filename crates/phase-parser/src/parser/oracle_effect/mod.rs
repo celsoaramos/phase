@@ -4,6 +4,7 @@ pub mod become_copy_except;
 pub mod conditions;
 pub mod counter;
 pub mod gap_diagnosis;
+mod group_exchange;
 pub mod imperative;
 pub(super) mod lower;
 pub mod mana;
@@ -69857,6 +69858,9 @@ fn controller_separates_revealed_clauses(
 /// The reveal, the separation, the choice, the pick and the rest.
 const PICK_FROM_CHOSEN_PILE_CHUNKS: usize = 5;
 
+/// The sentences of an exchange of chosen permanents (`group_exchange`).
+const GROUP_EXCHANGE_CHUNKS: usize = 3;
+
 /// CR 700.3 + CR 608.2c: the "… Put a card from the chosen pile into your hand,
 /// then put all other cards revealed this way on the bottom …" block starting at
 /// this chunk (Truth or Tale). Kept out of `parse_effect_chain_ir_body`'s frame.
@@ -71076,6 +71080,15 @@ fn parse_effect_chain_ir_body(
                     kind,
                     ctx.chosen_player_count,
                 )
+            })
+            .or_else(|| {
+                let joined =
+                    join_pile_chunks(&chunks, chunk_idx, normalized_text, GROUP_EXCHANGE_CHUNKS)?;
+                let def = group_exchange::try_parse(&joined, kind)?;
+                Some((
+                    Box::new(clause_from_pile_def(def)),
+                    chunk_idx + GROUP_EXCHANGE_CHUNKS - 1,
+                ))
             });
         if let Some((clause, last)) = pile_block {
             ctx.chosen_player_count = ctx

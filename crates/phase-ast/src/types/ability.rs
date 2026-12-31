@@ -940,6 +940,10 @@ pub enum PerPlayerScope {
     /// ability. CR 601.2c: an "up to N" selection may be empty, which disposes
     /// the iteration immediately.
     TargetedPlayers,
+    /// CR 109.5 + CR 115.1: the ability's controller and every player chosen as
+    /// a `Player` target of it ("you and target player … you each control" —
+    /// Juxtapose). A controller who targets themself is walked once.
+    ControllerAndTargetedPlayers,
 }
 
 /// CR 400.1 + CR 608.2c: Which player's zone supplies cards for a direct
@@ -1344,6 +1348,12 @@ pub enum ChooseFromZoneConstraint {
     /// "from a single graveyard" (Night Soil), as each card in a graveyard is
     /// in its owner's graveyard. The engine validates it on submission.
     SameOwner,
+    /// CR 608.2d + CR 701.12a: two players control the chosen permanents, the
+    /// same number each — "choose any number of creatures target player
+    /// controls. Choose the same number of creatures another target player
+    /// controls" (Cultural Exchange) — or none are chosen. The engine
+    /// validates it on submission.
+    SameNumberPerController,
 }
 
 /// Serialize a `Fixed` quantity as its bare number and any other quantity in

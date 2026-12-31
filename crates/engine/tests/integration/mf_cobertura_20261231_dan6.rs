@@ -539,3 +539,158 @@ fn brilliant_ultimatum_plays_one_pile_for_free() {
     assert_eq!(zone(bear), Zone::Battlefield);
     assert_eq!([zone(second_land), zone(ox), zone(elk)], [Zone::Exile; 3]);
 }
+
+// ---------------------------------------------------------------------------
+// Troca de controle do que cada lado escolheu
+// ---------------------------------------------------------------------------
+
+const JUXTAPOSE: &str = "You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them.";
+const CULTURAL: &str = "Choose any number of creatures target player controls. Choose the same number of creatures another target player controls. Those players exchange control of those creatures. (This effect lasts indefinitely.)";
+
+/// Põe em campo uma permanente com valor de mana dado.
+fn costed(
+    scenario: &mut GameScenario,
+    player: PlayerId,
+    name: &str,
+    mana_value: u32,
+    creature: bool,
+) -> ObjectId {
+    let cost = ManaCost::Cost {
+        generic: mana_value,
+        shards: vec![],
+    };
+    if creature {
+        scenario
+            .add_creature(player, name, 2, 2)
+            .with_mana_cost(cost)
+            .id()
+    } else {
+        scenario
+            .add_artifact_from_oracle(player, name, "")
+            .with_mana_cost(cost)
+            .id()
+    }
+}
+
+fn cast_plain(runner: &mut GameRunner, spell: ObjectId) {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("casts");
+}
+
+/// CR 701.12a: cada lado leva a maior criatura do outro; no empate, quem controla escolhe;
+/// sem artefato de um dos lados, nenhum artefato troca. O terceiro jogador não participa.
+#[test]
+fn juxtapose_swaps_the_greatest_creatures_then_artifacts() {
+    let third = PlayerId(2);
+    for with_artifact in [true, false] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        let mine = costed(&mut scenario, P0, "Quiet Bear", 3, true);
+        let my_small = costed(&mut scenario, P0, "Quiet Cub", 1, true);
+        let tied = costed(&mut scenario, third, "Quiet Ox", 5, true);
+        let chosen = costed(&mut scenario, third, "Quiet Elk", 5, true);
+        let bystander = costed(&mut scenario, P1, "Quiet Wurm", 9, true);
+        let my_relic = costed(&mut scenario, P0, "Quiet Relic", 2, false);
+        let their_relic =
+            with_artifact.then(|| costed(&mut scenario, third, "Loud Relic", 4, false));
+        let juxtapose = scenario
+            .add_spell_to_hand_from_oracle(P0, "Juxtapose", false, JUXTAPOSE)
+            .id();
+        let mut runner = scenario.build();
+        cast_plain(&mut runner, juxtapose);
+        let mut pickers = vec![];
+        settle_with(&mut runner, |waiting| match waiting {
+            WaitingFor::TargetSelection { .. } => Some(GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(third)],
+            }),
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                pickers.push(*player);
+                let pick = if cards.contains(&chosen) {
+                    assert_eq!(cards.len(), 2, "only the tied ones: {tied:?}, {chosen:?}");
+                    chosen
+                } else {
+                    assert_eq!(cards.len(), 1);
+                    cards[0]
+                };
+                Some(GameAction::SelectCards { cards: vec![pick] })
+            }
+            _ => None,
+        });
+        let holder = |id: ObjectId| runner.state().objects[&id].controller;
+        assert_eq!([holder(mine), holder(chosen)], [third, P0]);
+        assert_eq!([holder(my_small), holder(tied)], [P0, third]);
+        assert_eq!(holder(bystander), P1);
+        assert!(!pickers.contains(&P1));
+        match their_relic {
+            Some(relic) => assert_eq!([holder(my_relic), holder(relic)], [third, P0]),
+            None => assert_eq!(holder(my_relic), P0, "nothing to exchange it for"),
+        }
+    }
+}
+
+/// CR 608.2d + CR 701.12a: o mesmo número de cada um dos dois jogadores alvo, que podem ser
+/// os seus dois oponentes; número desigual é recusado.
+#[test]
+fn cultural_exchange_swaps_as_many_from_each_player() {
+    let third = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let own = costed(&mut scenario, P0, "Quiet Cub", 1, true);
+    let first: Vec<_> = ["Quiet Bear", "Quiet Ox", "Quiet Elk"]
+        .map(|name| costed(&mut scenario, P1, name, 2, true))
+        .to_vec();
+    let second: Vec<_> = ["Quiet Wurm", "Quiet Crab"]
+        .map(|name| costed(&mut scenario, third, name, 2, true))
+        .to_vec();
+    let exchange = scenario
+        .add_spell_to_hand_from_oracle(P0, "Cultural Exchange", false, CULTURAL)
+        .id();
+    let mut runner = scenario.build();
+    cast_plain(&mut runner, exchange);
+    let mut stage = 0;
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P1), TargetRef::Player(third)],
+            },
+            WaitingFor::ChooseFromZoneChoice {
+                player,
+                cards,
+                count,
+                ..
+            } => {
+                assert_eq!(*player, P0);
+                assert_eq!(*count, 4, "two of each at most");
+                assert!(!cards.contains(&own));
+                assert_eq!(cards.len(), 5);
+                break;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        stage += 1;
+        runner.act(action).expect("legal");
+    }
+    assert!(stage > 0);
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![first[0], first[1], second[0]],
+        })
+        .expect_err("two against one is not the same number");
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![first[0], first[2], second[0], second[1]],
+        })
+        .expect("two against two");
+    let holder = |id: ObjectId| runner.state().objects[&id].controller;
+    assert_eq!([holder(first[0]), holder(first[2])], [third; 2]);
+    assert_eq!([holder(second[0]), holder(second[1])], [P1; 2]);
+    assert_eq!([holder(first[1]), holder(own)], [P1, P0]);
+}
