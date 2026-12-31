@@ -9736,6 +9736,7 @@ fn project_out_resources(state: &GameState) -> ResourceProjectedFrame {
 
     for (_, object) in s.objects.iter_mut() {
         project_object_for_loop(object);
+        object.forget_history_of_other_turns(state.turn_number);
     }
 
     // Per-turn / per-game *bookkeeping* accumulators the dynamic Engine-A path perturbs each

@@ -56167,22 +56167,37 @@ fn damage_each_opponent_who_discarded_their_hand_this_way() {
     );
 }
 
-/// CR 608.2c / CR 701.20a: Thought Dissector — "{X}, {T}: Target opponent reveals
-/// cards from the top of their library until an artifact card or X cards are revealed,
-/// whichever comes first. If an artifact card is revealed this way, put it onto the
-/// battlefield under your control and sacrifice this artifact. Put the rest of the
-/// revealed cards into that player's graveyard."
-///
-/// Compound stopping conditions ("until an artifact card or X cards are revealed,
-/// whichever comes first") cannot be represented by RevealUntil (which accepts only
-/// a single stopping filter/count and would drop the "or X cards" second condition).
-/// The passive reveal-until parser must reject this compound condition, failing closed
-/// as Effect::Unimplemented rather than falling into a partial RevealTop execution.
+/// CR 608.2c / CR 701.20a: Thought Dissector's compound stopping condition ("until an
+/// artifact card or X cards are revealed, whichever comes first") is read with the whole
+/// printed instruction, whose reveal carries the cap.
 #[test]
-fn reveal_until_passive_compound_stopping_rejected_thought_dissector() {
+fn reveal_until_capped_by_x_reads_thought_dissector_whole() {
     let parsed = crate::parser::oracle::parse_oracle_text(
         "{X}, {T}: Target opponent reveals cards from the top of their library until an artifact card or X cards are revealed, whichever comes first. If an artifact card is revealed this way, put it onto the battlefield under your control and sacrifice this artifact. Put the rest of the revealed cards into that player's graveyard.",
         "Thought Dissector",
+        &[],
+        &["Artifact".to_string()],
+        &[],
+    );
+    assert!(matches!(
+        &*parsed.abilities[0].effect,
+        Effect::RevealUntil {
+            matched_disposition: RevealUntilDisposition::KeepEachOfFirstX,
+            kept_destination: Zone::Battlefield,
+            rest_destination: Zone::Graveyard,
+            ..
+        }
+    ));
+}
+
+/// CR 608.2c / CR 701.20a: any other instruction with a compound stopping condition cannot
+/// be represented by RevealUntil, which would drop the "or X cards" half. It must fail
+/// closed as Effect::Unimplemented rather than fall into a partial RevealTop execution.
+#[test]
+fn reveal_until_passive_compound_stopping_rejected() {
+    let parsed = crate::parser::oracle::parse_oracle_text(
+        "{X}, {T}: Target opponent reveals cards from the top of their library until an artifact card or X cards are revealed, whichever comes first. If an artifact card is revealed this way, put it into your hand. Put the rest of the revealed cards into that player's graveyard.",
+        "Quiet Dissector",
         &[],
         &["Artifact".to_string()],
         &[],
