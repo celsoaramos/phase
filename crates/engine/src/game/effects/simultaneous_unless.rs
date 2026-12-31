@@ -37,12 +37,12 @@ use crate::types::ability::{
     ResolvedAbility, SacrificeCost, SacrificeRequirement, SacrificeSelection, TargetFilter,
     TargetRef, UnlessPayModifier,
 };
-use crate::types::events::GameEvent;
+use crate::types::events::{GameEvent, PlayerActionKind};
 use crate::types::game_state::{
-    DiscardCause, GameState, ParentTargetOccurrences, PendingPlayerScopeSacrificeCompletion,
-    PendingSimultaneousUnless, SimultaneousChoiceTerms, SimultaneousUnlessAnswer,
-    SimultaneousUnlessCollection, SimultaneousUnlessDelivery, SimultaneousUnlessPhase,
-    SimultaneousUnlessSeatAnswer, WaitingFor,
+    DiscardCause, GameState, ObligationTaking, ParentTargetOccurrences,
+    PendingPlayerScopeSacrificeCompletion, PendingSimultaneousUnless, SimultaneousChoiceTerms,
+    SimultaneousUnlessAnswer, SimultaneousUnlessCollection, SimultaneousUnlessDelivery,
+    SimultaneousUnlessPhase, SimultaneousUnlessSeatAnswer, WaitingFor,
 };
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
@@ -107,7 +107,7 @@ fn per_instance_template(ability: &ResolvedAbility) -> Option<ResolvedAbility> {
 /// the printed options themselves.
 pub(super) fn obligation_terms(
     template: &ResolvedAbility,
-) -> Option<(AbilityCost, Vec<AbilityDefinition>)> {
+) -> Option<(AbilityCost, Vec<AbilityDefinition>, ObligationTaking)> {
     let Effect::ChooseOneOf {
         chooser: PlayerFilter::Controller,
         branches,
@@ -119,7 +119,6 @@ pub(super) fn obligation_terms(
     let plain = template.sub_ability.is_none()
         && template.else_ability.is_none()
         && template.condition.is_none()
-        && !template.optional
         && template.optional_for.is_none()
         && template.optional_player.is_none()
         && template.unless_pay.is_none()
@@ -136,7 +135,14 @@ pub(super) fn obligation_terms(
         .iter()
         .map(obligation_branch_cost)
         .collect::<Option<Vec<_>>>()?;
-    Some((AbilityCost::OneOf { costs }, branches.clone()))
+    // CR 608.2d: "each opponent may discard a card or sacrifice a permanent"
+    // lets every seat decline both options.
+    let taking = if template.optional {
+        ObligationTaking::Optional
+    } else {
+        ObligationTaking::Required
+    };
+    Some((AbilityCost::OneOf { costs }, branches.clone(), taking))
 }
 
 /// CR 701.9a + CR 701.21a: a printed option of an obligation as the cost whose
@@ -184,7 +190,7 @@ pub(super) fn start_obligation(
     events: &mut Vec<GameEvent>,
     depth: u32,
 ) -> Result<ResolutionProgress, EffectError> {
-    let Some((cost, branches)) = obligation_terms(template) else {
+    let Some((cost, branches, taking)) = obligation_terms(template) else {
         return Err(EffectError::InvalidParam(
             "CR 101.4: an obligation poll lost its admitted shape".to_string(),
         ));
@@ -193,13 +199,17 @@ pub(super) fn start_obligation(
     let Some(first) = seats.next() else {
         return Ok(ResolutionProgress::Complete);
     };
+    // CR 608.2d: the "may" is the seat's own choice in the poll, so the seat's
+    // instruction carries no second optional gate.
+    let mut ability = template.clone();
+    ability.optional = false;
     state.pending_simultaneous_unless = Some(Box::new(PendingSimultaneousUnless {
-        ability: Box::new(template.clone()),
+        ability: Box::new(ability),
         unless_pay: UnlessPayModifier {
             cost,
             payer: TargetFilter::ScopedPlayer,
         },
-        terms: SimultaneousChoiceTerms::Obligation { branches },
+        terms: SimultaneousChoiceTerms::Obligation { branches, taking },
         instances: 1,
         phase: SimultaneousUnlessPhase::Collecting(SimultaneousUnlessCollection {
             current_player: first,
@@ -237,7 +247,7 @@ pub(crate) fn obligation_branch_answer(
 ) -> Option<AbilityCost> {
     let carrier = state.pending_simultaneous_unless.as_deref()?;
     carrier.collection()?;
-    let SimultaneousChoiceTerms::Obligation { branches } = &carrier.terms else {
+    let SimultaneousChoiceTerms::Obligation { branches, .. } = &carrier.terms else {
         return None;
     };
     let index = branches.iter().position(|printed| printed == branch)?;
@@ -611,7 +621,13 @@ fn seat_prompt(
     let seat = collection.current_player;
     let bound = seat_instruction(carrier, seat);
     let mut available = available_branches(state, carrier, collection, &bound);
-    if let SimultaneousChoiceTerms::Obligation { branches } = &carrier.terms {
+    // CR 608.2d: an optional obligation's seat may decline, which is the
+    // unless prompt's own decline; a required one must choose among its options.
+    if let SimultaneousChoiceTerms::Obligation {
+        branches,
+        taking: ObligationTaking::Required,
+    } = &carrier.terms
+    {
         return obligation_prompt(state, carrier, collection, branches, available);
     }
     let cost = match available.len() {
@@ -810,6 +826,21 @@ pub(crate) fn deliver(
             "CR 101.4: a delivery was asked to deliver twice".to_string(),
         ));
     };
+    // CR 608.2c + CR 608.2d: a seat that took an option of an optional
+    // obligation accepted the offer; "each opponent who didn't" reads the rest.
+    if let SimultaneousChoiceTerms::Obligation {
+        taking: ObligationTaking::Optional,
+        ..
+    } = carrier.terms
+    {
+        for SimultaneousUnlessSeatAnswer { player, answer } in &collection.answers {
+            if !matches!(answer, SimultaneousUnlessAnswer::Declined) {
+                state
+                    .player_actions_this_way
+                    .insert((*player, PlayerActionKind::AcceptedOptionalEffect));
+            }
+        }
+    }
     let delivery = begin_delivery(collection, &carrier.terms);
     carrier.phase = SimultaneousUnlessPhase::Delivering(delivery);
     // Nothing of the delivery is in the buffer yet.
@@ -827,8 +858,8 @@ fn begin_delivery(
     let mut sacrifices = Vec::new();
     for SimultaneousUnlessSeatAnswer { player, answer } in &collection.answers {
         match answer {
-            // CR 101.3: an obligation seat records no option only when it
-            // could take none, so it has nothing to deliver.
+            // CR 101.3 + CR 608.2d: an obligation seat that could take no
+            // option, or declined an optional one, has nothing to deliver.
             SimultaneousUnlessAnswer::Declined => match terms {
                 SimultaneousChoiceTerms::Unless => unpaid.push(*player),
                 SimultaneousChoiceTerms::Obligation { .. } => {}
@@ -1258,7 +1289,7 @@ fn refresh_live_prompt(state: &mut GameState) -> Option<SimultaneousUnlessReconc
         WaitingFor::ChooseOneOfBranch {
             branches: offered, ..
         } => match &carrier.terms {
-            SimultaneousChoiceTerms::Obligation { branches } => {
+            SimultaneousChoiceTerms::Obligation { branches, .. } => {
                 let available = available_branches(state, carrier, collection, &bound);
                 let live = obligation_offered_branches(carrier, branches, &available);
                 (!same_members(offered, &live)).then_some(StalePrompt::Branches)

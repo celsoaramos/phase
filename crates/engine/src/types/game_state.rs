@@ -7833,20 +7833,44 @@ pub enum SimultaneousChoiceTerms {
     /// makes the instance's effect happen.
     #[default]
     Unless,
-    /// CR 101.4 + CR 608.2d: the seat must take one of the branches it can take
+    /// CR 101.4 + CR 608.2d: the seat takes one of the branches it can take
     /// ("you and defending player each discard a card or sacrifice a
-    /// permanent"). `branches` are the printed options, in printed order, each
+    /// permanent"), or may decline them all when `taking` is optional. `branches` are the printed options, in printed order, each
     /// paired by index with the same branch of the carrier's `unless_pay.cost`;
     /// they label the seat's branch choice. A seat that can take none takes no
     /// action (CR 101.3), and every action is the effect's own (CR 701.9a).
     Obligation {
         branches: Vec<crate::types::ability::AbilityDefinition>,
+        /// CR 608.2d: whether the seat may take none of the options ("each
+        /// opponent may discard a card or sacrifice a permanent").
+        #[serde(default, skip_serializing_if = "ObligationTaking::is_required")]
+        taking: ObligationTaking,
     },
 }
 
 impl SimultaneousChoiceTerms {
     pub fn is_unless(&self) -> bool {
         matches!(self, Self::Unless)
+    }
+}
+
+/// CR 608.2d: whether a seat of an obligation must take one of the options it
+/// can take, or may take none of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ObligationTaking {
+    /// The seat takes one of the options it can take ("each player discards a
+    /// card or sacrifices a permanent").
+    #[default]
+    Required,
+    /// The seat may decline every option ("each opponent may discard a card or
+    /// sacrifice a permanent"). A seat that takes one accepted the offer, which
+    /// a later "each opponent who didn't" reads.
+    Optional,
+}
+
+impl ObligationTaking {
+    pub fn is_required(&self) -> bool {
+        matches!(self, Self::Required)
     }
 }
 

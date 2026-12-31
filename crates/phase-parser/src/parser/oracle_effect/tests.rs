@@ -110860,6 +110860,52 @@ mod bare_pronoun_after_object_creation_tests {
         }
     }
 
+    /// CR 608.2d + CR 109.5: "each opponent who didn't" after an offer to each opponent
+    /// names the opponents who declined it, bare or with the offer restated.
+    #[test]
+    fn damage_to_each_opponent_who_didnt_reads_the_declined_offer() {
+        for text in [
+            "Each opponent may discard a card or sacrifice a permanent of their choice. Row deals 3 damage to each opponent who didn't.",
+            "Each opponent may sacrifice a nonland permanent of their choice or discard a card. Then Row deals 2 damage to each opponent who didn't sacrifice a permanent or discard a card this way.",
+        ] {
+            let json = chain_json(text);
+            let mut damage = Vec::new();
+            effect_nodes(&json, "DamageEachPlayer", &mut damage);
+            assert_eq!(damage.len(), 1, "reach guard: the damage node: {text}: {json}");
+            assert_eq!(
+                damage[0]["player_filter"],
+                serde_json::json!({
+                    "type": "AllExcept",
+                    "exclude": {
+                        "type": "PerformedActionThisWay",
+                        "relation": { "type": "All" },
+                        "action": "AcceptedOptionalEffect"
+                    },
+                    "relation": { "type": "Opponent" }
+                }),
+                "{text}: {json}"
+            );
+            assert_eq!(json[0]["optional"], true, "the offer stays a may: {text}: {json}");
+        }
+    }
+
+    /// Without an offer right before it, "who didn't" names no one and fails closed.
+    #[test]
+    fn damage_to_each_opponent_who_didnt_without_an_offer_fails_closed() {
+        for text in [
+            "Each opponent discards a card. Row deals 3 damage to each opponent who didn't.",
+            "Row deals 3 damage to each opponent who didn't.",
+        ] {
+            let json = chain_json(text);
+            let mut damage = Vec::new();
+            effect_nodes(&json, "DamageEachPlayer", &mut damage);
+            assert!(damage.is_empty(), "{text}: {json}");
+            let mut gaps = Vec::new();
+            effect_nodes(&json, "Unimplemented", &mut gaps);
+            assert!(!gaps.is_empty(), "the clause stays a gap: {text}: {json}");
+        }
+    }
+
     /// CR 115.1 + CR 608.2d: a target opponent narrowed by a relative clause is still one
     /// player, so a following "they may" names that opponent and offers the may to them.
     #[test]

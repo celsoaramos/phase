@@ -11051,6 +11051,50 @@ fn damage_recipient_performed_this_way(
     ))
 }
 
+/// CR 608.2d + CR 109.5: "each opponent who didn't" after an offer made to each
+/// player of a scope ("each opponent may discard a card or sacrifice a
+/// permanent … Zoyowa deals 3 damage to each opponent who didn't" — Zoyowa
+/// Lava-Tongue): the recipients are the players who declined it. The offer may
+/// be restated ("who didn't sacrifice a permanent or discard a card this way" —
+/// Osseous Sticktwister). Declines when no offer comes right before.
+fn damage_recipient_declined_offer<'a>(
+    input: &'a str,
+    relation: crate::types::ability::PlayerRelation,
+    offer_scope: Option<&PlayerFilter>,
+) -> OracleResult<'a, PlayerFilter> {
+    if offer_scope.is_none() {
+        return Err(oracle_err(input));
+    }
+    let restated_option = (
+        alt((tag("sacrifice "), tag("discard "))),
+        separated_list1(
+            tag(" "),
+            verify(nom::character::complete::alpha1, |word: &str| {
+                !matches!(word, "or" | "this")
+            }),
+        ),
+    );
+    let (rest, _) = (
+        tag("who didn't"),
+        opt((
+            tag(" "),
+            separated_list1(tag(" or "), restated_option),
+            tag(" this way"),
+        )),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::PerformedActionThisWay {
+                relation: crate::types::ability::PlayerRelation::All,
+                action: crate::types::event_kinds::PlayerActionKind::AcceptedOptionalEffect,
+            }),
+            relation,
+        },
+    ))
+}
+
 pub(super) fn parse_damage_player_scope(
     input: &str,
 ) -> nom::IResult<&str, PlayerFilter, OracleError<'_>> {
@@ -15986,11 +16030,19 @@ fn try_parse_damage_with_remainder_body<'a>(
                 .parse(rem)
                 .is_ok()
             {
+                let offer_scope = ctx.chain_prior_offer_scope.clone();
                 let narrowed = damage_player_relation(&player_filter).and_then(|relation| {
                     all_consuming(terminated(
                         preceded(
                             multispace0,
                             alt((
+                                |input| {
+                                    damage_recipient_declined_offer(
+                                        input,
+                                        relation,
+                                        offer_scope.as_ref(),
+                                    )
+                                },
                                 |input| damage_recipient_performed_this_way(input, relation),
                                 |input| super::parse_player_relative_clause(input, relation, ctx),
                             )),

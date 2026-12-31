@@ -43636,6 +43636,15 @@ fn chain_reflexive_follows_player_iteration(clauses: &[ClauseIr]) -> bool {
     })
 }
 
+/// CR 608.2d + CR 109.5: the player scope of the last clause of the chain when
+/// it offers each player of that scope an optional instruction, unconditioned.
+fn chain_prior_offer_scope(clauses: &[ClauseIr]) -> Option<PlayerFilter> {
+    let prev = clauses.last()?;
+    (prev.condition.is_none() && (prev.is_optional || prev.parsed.optional))
+        .then(|| prev.player_scope.clone())
+        .flatten()
+}
+
 fn chain_prior_targeted_player(clauses: &[ClauseIr]) -> bool {
     for prev in clauses.iter().rev() {
         if let Some(cond) = &prev.condition {
@@ -74421,6 +74430,7 @@ fn parse_effect_chain_ir_body(
             // "you may cast that card" driver to a graveyard-chosen target.
             chain_prior_chosen_target: chain_prior_chosen_target_filter,
             chain_prior_targeted_player,
+            chain_prior_offer_scope: chain_prior_offer_scope(builder.clauses()),
             chain_prior_controller_target: chain_prior_controller_target(builder.clauses()),
             prior_clause_publishes_tracked_set: builder
                 .clauses()
