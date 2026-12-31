@@ -10499,7 +10499,7 @@ fn anthem_global_with_no_abilities_qualifier_carries_has_no_abilities() {
 }
 
 #[test]
-fn lost_in_thought_ignore_effect_rider_fails_closed() {
+fn lost_in_thought_ignore_effect_rider_is_carried_by_every_static() {
     let r = parse(
         "Enchant creature\n\
          Enchanted creature can't attack or block, and its activated abilities can't be activated. \
@@ -10510,21 +10510,19 @@ fn lost_in_thought_ignore_effect_rider_fails_closed() {
         &["Aura"],
     );
 
-    assert!(
-        r.statics.is_empty(),
-        "unimplemented CR 116.2d ignore-effect rider must not export unconditional statics: {:?}",
-        r.statics
-    );
-    assert!(
-        r.abilities.iter().any(|a| {
-            matches!(
-                &*a.effect,
-                Effect::Unimplemented { name, .. } if name == "static_structure"
-            )
-        }),
-        "expected static_structure Unimplemented for ignore-effect rider, got {:?}",
-        r.abilities
-    );
+    // CR 116.2d: both halves of the sentence are ignored by the one payment.
+    assert_eq!(r.statics.len(), 2, "{:?}", r.statics);
+    for def in &r.statics {
+        let permission = def.ignore_permission.as_ref().expect("the rider");
+        assert_eq!(
+            permission.objects,
+            Some(crate::types::ability::StaticIgnoreObjects::ExileFromGraveyard { count: 3 })
+        );
+    }
+    assert!(!r
+        .abilities
+        .iter()
+        .any(|ability| matches!(&*ability.effect, Effect::Unimplemented { .. })));
 }
 
 #[test]
