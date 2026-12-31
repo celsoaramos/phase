@@ -346,6 +346,7 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::NotSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor

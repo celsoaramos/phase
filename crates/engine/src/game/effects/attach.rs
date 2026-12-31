@@ -1228,6 +1228,36 @@ fn excluded_host_operand_ids(
     resolve_attachment_ids(state, ability, attachment_filter, &mut no_slots)
 }
 
+/// Whether `attachment` is one of the cards the previous instruction put onto
+/// the battlefield (its forwarded result) and is attached to a host matching
+/// `host_filter`.
+fn entered_attached_by_parent(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    host_filter: &TargetFilter,
+    attachment: ObjectId,
+) -> bool {
+    let arrived = ability
+        .context
+        .forwarded_result_context
+        .as_ref()
+        .is_some_and(|result| {
+            result
+                .object_incarnations
+                .iter()
+                .any(|entry| entry.object_id == attachment && entry.is_current(state))
+        });
+    arrived
+        && attachment_current_host(state, attachment).is_some_and(|host| {
+            matches_target_filter(
+                state,
+                host,
+                host_filter,
+                &FilterContext::from_ability(ability),
+            )
+        })
+}
+
 /// CR 115.1d + CR 608.2d + CR 609.3 + CR 702.5a + CR 303.4j: choose the host of
 /// a described attach instruction while it resolves. Zero offerable hosts ⇒ the
 /// instruction does nothing (the transform/sibling instructions have already
@@ -1253,6 +1283,17 @@ fn prompt_described_host_choice(
         if attachment_referent_departed(state, ability, attachment_filter) {
             return Ok(AttachPromptOutcome::Execute);
         }
+        return Ok(AttachPromptOutcome::Completed);
+    }
+    // CR 303.4f + CR 701.3a: the previous instruction put these cards onto the
+    // battlefield "attached to <host>" ("return any number of Aura cards … to
+    // the battlefield attached to creatures you control", Storm Herald): each
+    // entered attached to a host this instruction allows, chosen as it entered.
+    // The instruction is carried out; no second host is chosen.
+    if attachment_ids
+        .iter()
+        .all(|&id| entered_attached_by_parent(state, ability, host_filter, id))
+    {
         return Ok(AttachPromptOutcome::Completed);
     }
     // CR 115.1d + CR 608.2d: the host candidates are the BATTLEFIELD objects

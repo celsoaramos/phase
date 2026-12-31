@@ -6053,6 +6053,10 @@ fn parse_type_phrase_folding_unbound<'a>(
         let chosen_prop = if is_card_typed_base || preceding_card_type_choice {
             match ctx.pending_choice_type.as_ref() {
                 Some(ChoiceType::CreatureType { .. }) => FilterProp::IsChosenCreatureType,
+                // CR 205.3i: "choose a land type" names a land subtype.
+                Some(
+                    ChoiceType::LandType | ChoiceType::NonbasicLandType | ChoiceType::BasicLandType,
+                ) if matches!(card_type, Some(TypeFilter::Land)) => FilterProp::IsChosenLandType,
                 _ => FilterProp::IsChosenCardType,
             }
         } else {
@@ -8054,6 +8058,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
             | SharedQuality::CreatureType
             | SharedQuality::Color
             | SharedQuality::CardType
+            | SharedQuality::CardTypeSet
             | SharedQuality::LandType
             | SharedQuality::PermanentType => false,
         },
@@ -8132,6 +8137,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor

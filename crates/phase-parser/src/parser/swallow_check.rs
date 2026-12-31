@@ -3136,7 +3136,8 @@ impl ConditionalModalOverride {
             },
             ModalSelectionConstraint::DifferentTargetPlayers
             | ModalSelectionConstraint::NoRepeatThisTurn
-            | ModalSelectionConstraint::NoRepeatThisGame => false,
+            | ModalSelectionConstraint::NoRepeatThisGame
+            | ModalSelectionConstraint::ChosenCountIsX => false,
         }
     }
 }
@@ -7006,6 +7007,7 @@ fn detect_condition_if(
                 | StaticMode::MustAttackWithAtLeastOneCreature { .. }
                 | StaticMode::MustBlock
                 | StaticMode::MustBeBlocked { .. }
+                | StaticMode::MustBeBlockedByExactly { .. }
                 | StaticMode::TopOfLibraryCastPermission { .. }
                 | StaticMode::LinkedCollectionCounterPlayPermission
                 | StaticMode::DefilerCostReduction { .. }

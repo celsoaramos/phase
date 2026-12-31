@@ -199,10 +199,9 @@ fn calix_declining_one_combat_trigger_leaves_the_second_instance_to_prompt() {
 /// an enchantment), so P0 controls no nonlegendary enchantment; do not add
 /// `as_enchantment()` to it without also making it legendary.
 ///
-/// Passes today because the copy is modeled as a stack-time target, so the
-/// trigger is removed for lack of a legal target (CR 603.3d). It must keep
-/// passing after the copied enchantment is re-modeled as chosen on resolution,
-/// at which point a CR 608.2d feasibility arm becomes required.
+/// The copied enchantment names no target, so it is chosen as the trigger
+/// resolves (CR 115.1 + CR 608.2d); with none to choose, the optional choice is
+/// impossible and never offered.
 #[test]
 fn calix_with_no_nonlegendary_enchantment_offers_nothing_and_spends_nothing() {
     let mut scenario = GameScenario::new();

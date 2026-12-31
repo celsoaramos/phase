@@ -1391,6 +1391,19 @@ pub fn modal_choice_for_player(
                     effective.selection = *selection;
                 }
             }
+            // CR 601.2b + CR 107.3a: "Choose X" — each chosen mode adds one to
+            // the announced X, so the caster can choose no more modes than the
+            // largest X they could pay for (the X prompt's own upper bound).
+            ModalSelectionConstraint::ChosenCountIsX => {
+                effective.max_choices = state.objects.get(&source_id).map_or(0, |obj| {
+                    super::casting_costs::max_x_value(
+                        state,
+                        player,
+                        &obj.mana_cost,
+                        Some(source_id),
+                    ) as usize
+                });
+            }
             ModalSelectionConstraint::DifferentTargetPlayers
             | ModalSelectionConstraint::NoRepeatThisTurn
             | ModalSelectionConstraint::NoRepeatThisGame => {}
@@ -1498,7 +1511,8 @@ pub fn compute_unavailable_modes(
                 }
             }
             ModalSelectionConstraint::ConditionalMaxChoices { .. }
-            | ModalSelectionConstraint::ConditionalSelection { .. } => {}
+            | ModalSelectionConstraint::ConditionalSelection { .. }
+            | ModalSelectionConstraint::ChosenCountIsX => {}
             _ => {} // Other constraints (e.g. DifferentTargetPlayers) are handled elsewhere
         }
     }
@@ -7953,6 +7967,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor

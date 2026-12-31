@@ -1596,6 +1596,39 @@ fn bind_transient_effect(
                 );
             }
         }
+        // CR 608.2c + CR 611.2c: "each card exiled this way that doesn't have
+        // suspend gains suspend" — the objects the named action produced this
+        // resolution, wherever they now are (exile, for a suspend grant), read
+        // once as the grant resolves: only the members matching the qualifier
+        // then receive it, and that set stays fixed.
+        Some(TargetFilter::TrackedSetFiltered {
+            filter: qualifier,
+            caused_by: Some(cause),
+            ..
+        }) => {
+            // CR 608.2c: "<verb>ed this way" names every object this resolution's
+            // instructions moved by that action, across all the sets it
+            // published (Sinister Concierge exiles itself, then a target; The
+            // Wedding of River Song's caster and target opponent each exile).
+            let members = state.tracked_members_this_way(cause);
+            let ctx = filter::FilterContext::from_ability(ability);
+            for obj_id in members {
+                if !filter::matches_target_filter(state, obj_id, qualifier, &ctx) {
+                    continue;
+                }
+                install_transient(
+                    state,
+                    end_permission,
+                    ability,
+                    duration.clone(),
+                    TargetFilter::SpecificObject { id: obj_id },
+                    modifications.clone(),
+                    static_def.condition.clone(),
+                    bound_actor,
+                    None,
+                );
+            }
+        }
         // CR 608.2k + CR 400.7: "it doesn't untap ..." after "tap that
         // creature" names the trigger event's recipient — an untargeted referent, not
         // a battlefield population. Bind only the incarnation the event recorded and
@@ -2164,7 +2197,8 @@ pub(crate) fn snapshot_transient_modifications(
 
     modifications
         .iter()
-        .flat_map(|modification| latch_referent_color_protection(state, ability, modification))
+        .flat_map(|modification| latch_keyword_family(state, ability, modification))
+        .flat_map(|modification| latch_referent_color_protection(state, ability, &modification))
         .map(|modification| match &modification {
             ContinuousModification::AddDynamicPower { value }
                 if !quantity_expr_uses_recipient(value) =>
@@ -2469,6 +2503,39 @@ pub(crate) fn snapshot_transient_modifications(
             }
             _ => modification.clone(),
         })
+        .collect()
+}
+
+/// CR 608.2h + CR 611.2c: "creatures you control gain landwalk [if a creature you
+/// control has it]" (Concerted Effort) grants each keyword of the family the
+/// matching objects have as the effect is applied. Which ones is determined once,
+/// so a provider that later leaves or loses its keyword changes nothing. Every
+/// other modification passes through unchanged.
+fn latch_keyword_family(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    modification: &ContinuousModification,
+) -> Vec<ContinuousModification> {
+    let ContinuousModification::GrantKeywordsOfKind { kind, source } = modification else {
+        return vec![modification.clone()];
+    };
+    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    let mut providers: Vec<_> = state.objects.keys().copied().collect();
+    providers.sort_unstable_by_key(|id| id.0);
+    let mut keywords: Vec<crate::types::keywords::Keyword> = Vec::new();
+    for id in providers {
+        if !crate::game::filter::matches_target_filter(state, id, source, &ctx) {
+            continue;
+        }
+        for keyword in state.objects[&id].keywords.iter() {
+            if keyword.kind() == *kind && !keywords.contains(keyword) {
+                keywords.push(keyword.clone());
+            }
+        }
+    }
+    keywords
+        .into_iter()
+        .map(|keyword| ContinuousModification::AddKeyword { keyword })
         .collect()
 }
 

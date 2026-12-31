@@ -2,6 +2,7 @@
 //! que pediam peça nova no motor. Cada teste joga a carta pelo motor com o
 //! texto Oracle verbatim, em mesa de três jogadores.
 
+use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::{DigRestOrder, Effect, TargetRef};
 use engine::types::actions::GameAction;
@@ -521,6 +522,41 @@ fn calix_minus_seven_returns_only_your_enchantment_cards() {
     assert_eq!(state.objects[&rival_rune].zone, Zone::Graveyard);
 }
 
+/// Drives the game: declares `attacks`, no blocks, passes priority, and asks
+/// `answer` for every other prompt until `done` holds.
+fn drive(
+    runner: &mut GameRunner,
+    attacks: &[(ObjectId, AttackTarget)],
+    mut answer: impl FnMut(&GameState, &WaitingFor) -> Option<GameAction>,
+    done: impl Fn(&GameState) -> bool,
+) {
+    for _ in 0..300 {
+        if done(runner.state()) {
+            return;
+        }
+        let waiting = runner.state().waiting_for.clone();
+        let action = match &waiting {
+            WaitingFor::DeclareAttackers { player, .. } => GameAction::DeclareAttackers {
+                attacks: attacks
+                    .iter()
+                    .filter(|(id, _)| runner.state().objects[id].controller == *player)
+                    .filter(|(id, _)| runner.state().battlefield.contains(id))
+                    .cloned()
+                    .collect(),
+                bands: Vec::new(),
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: Vec::new(),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => answer(runner.state(), other)
+                .unwrap_or_else(|| panic!("unexpected prompt {other:?}")),
+        };
+        act(runner, action);
+    }
+    panic!("the game never reached the expected point");
+}
+
 // ---------------------------------------------------------------------------
 // Sinister Waltz
 // ---------------------------------------------------------------------------
@@ -599,4 +635,348 @@ fn sinister_waltz_returns_two_of_three_at_random_and_bottoms_the_other() {
         "the third card is on the bottom"
     );
     assert_eq!(state.objects[&rival_corpse].zone, Zone::Graveyard);
+}
+
+// ---------------------------------------------------------------------------
+// Foreboding Steamboat
+// ---------------------------------------------------------------------------
+
+const STEAMBOAT: &str = "When this Vehicle enters, each player chooses two nontoken, non-Vehicle creatures they control. Exile them until this Vehicle leaves the battlefield.\nWhenever this Vehicle attacks, put a card exiled with it into its owner's graveyard. If you do, investigate.\nCrew 2";
+
+struct SteamboatTable {
+    runner: GameRunner,
+    steamboat: ObjectId,
+    own: [ObjectId; 2],
+    own_tokens: [ObjectId; 2],
+    rivals: [ObjectId; 3],
+    rival_skiff: ObjectId,
+    lone_wolf: ObjectId,
+    shatter: ObjectId,
+}
+
+/// A three-player table: Foreboding Steamboat (a 5/7 Vehicle) and free
+/// artifact removal in P0's hand; P0 controls two nontoken creatures and two
+/// 1/1 creature tokens, P1 three nontoken creatures and a Vehicle that is a
+/// creature, P2 a single creature.
+fn steamboat_table() -> SteamboatTable {
+    let mut sc = GameScenario::new_n_player(3, 4113);
+    sc.at_phase(Phase::PreCombatMain);
+    let steamboat = sc
+        .add_artifact_to_hand_from_oracle(P0, "Foreboding Steamboat", STEAMBOAT)
+        .with_subtypes(vec!["Vehicle"])
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let shatter = sc
+        .add_spell_to_hand_from_oracle(P0, "Shatter", true, "Destroy target artifact.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let own = [
+        sc.add_creature(P0, "Own Ox", 2, 2).id(),
+        sc.add_creature(P0, "Own Elk", 3, 3).id(),
+    ];
+    let own_tokens = [
+        sc.add_creature(P0, "Spirit Token", 1, 1).id(),
+        sc.add_creature(P0, "Spirit Token", 1, 1).id(),
+    ];
+    let rivals = [
+        sc.add_creature(P1, "Rival Ant", 2, 2).id(),
+        sc.add_creature(P1, "Rival Bat", 2, 2).id(),
+        sc.add_creature(P1, "Rival Cat", 2, 2).id(),
+    ];
+    let rival_skiff = sc
+        .add_creature(P1, "Rival Skiff", 3, 3)
+        .as_artifact_creature()
+        .with_subtypes(vec!["Vehicle"])
+        .id();
+    let lone_wolf = sc.add_creature(P2, "Lone Wolf", 2, 2).id();
+    let mut runner = sc.build();
+    for token in own_tokens {
+        runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
+    }
+    let boat = runner.state_mut().objects.get_mut(&steamboat).unwrap();
+    boat.power = Some(5);
+    boat.base_power = Some(5);
+    boat.toughness = Some(7);
+    boat.base_toughness = Some(7);
+    SteamboatTable {
+        runner,
+        steamboat,
+        own,
+        own_tokens,
+        rivals,
+        rival_skiff,
+        lone_wolf,
+        shatter,
+    }
+}
+
+/// Answers each seat's choice of objects with `picks[seat]` (its whole offer
+/// when `None`), records what each seat was offered and how many it had to
+/// pick, and returns once the stack is empty.
+fn answer_seat_choices(
+    runner: &mut GameRunner,
+    picks: &[(PlayerId, Option<Vec<ObjectId>>)],
+) -> Vec<(PlayerId, Vec<ObjectId>, u32)> {
+    let mut offered = Vec::new();
+    for _ in 0..80 {
+        let waiting = runner.state().waiting_for.clone();
+        match waiting {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return offered,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            WaitingFor::ChooseObjectsSelection {
+                player,
+                eligible,
+                min,
+                ..
+            } => {
+                let ids: Vec<ObjectId> = eligible
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                offered.push((player, ids.clone(), min));
+                let pick = picks
+                    .iter()
+                    .find(|(seat, _)| *seat == player)
+                    .and_then(|(_, pick)| pick.clone())
+                    .unwrap_or(ids);
+                engine::game::engine::apply(
+                    runner.state_mut(),
+                    player,
+                    GameAction::SelectTargets {
+                        targets: pick.into_iter().map(TargetRef::Object).collect(),
+                    },
+                )
+                .unwrap_or_else(|err| panic!("{player:?}'s choice was refused: {err:?}"));
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the stack never emptied");
+}
+
+/// CR 101.4 + CR 609.3 + CR 610.3: when Foreboding Steamboat enters, each
+/// player in turn chooses two nontoken, non-Vehicle creatures they control; a
+/// player with only one chooses it. All the chosen creatures are exiled until
+/// the Steamboat leaves the battlefield, and then return under their owners'
+/// control. Tokens, Vehicles and the creatures not chosen stay.
+#[test]
+fn foreboding_steamboat_exiles_two_creatures_of_each_player_until_it_leaves() {
+    let SteamboatTable {
+        mut runner,
+        steamboat,
+        own,
+        own_tokens,
+        rivals,
+        rival_skiff,
+        lone_wolf,
+        shatter,
+    } = steamboat_table();
+    runner.cast(steamboat).resolve();
+    let offered = answer_seat_choices(&mut runner, &[(P1, Some(vec![rivals[0], rivals[2]]))]);
+    let seats: Vec<PlayerId> = offered.iter().map(|(seat, _, _)| *seat).collect();
+    assert!(
+        seats.contains(&P1),
+        "P1 has three candidates and chooses: {offered:?}"
+    );
+    for (seat, ids, min) in &offered {
+        let mut ids = ids.clone();
+        ids.sort();
+        let mut expected = match *seat {
+            P0 => own.to_vec(),
+            P1 => rivals.to_vec(),
+            _ => vec![lone_wolf],
+        };
+        expected.sort();
+        assert_eq!(
+            ids, expected,
+            "{seat:?} chooses among its own nontoken, non-Vehicle creatures"
+        );
+        assert_eq!(
+            *min,
+            ids.len().min(2) as u32,
+            "{seat:?} must choose two, or all it has"
+        );
+    }
+    let exiled = [own[0], own[1], rivals[0], rivals[2], lone_wolf];
+    for id in exiled {
+        assert_eq!(zone(&runner, id), Zone::Exile, "{id:?} was chosen");
+    }
+    for id in [
+        own_tokens[0],
+        own_tokens[1],
+        rivals[1],
+        rival_skiff,
+        steamboat,
+    ] {
+        assert_eq!(
+            zone(&runner, id),
+            Zone::Battlefield,
+            "{id:?} was not chosen"
+        );
+    }
+
+    runner.cast(shatter).target_object(steamboat).resolve();
+    settle(&mut runner);
+    assert_eq!(zone(&runner, steamboat), Zone::Graveyard);
+    for id in exiled {
+        assert_eq!(
+            zone(&runner, id),
+            Zone::Battlefield,
+            "{id:?} returns when it leaves"
+        );
+    }
+    let state = runner.state();
+    for (id, owner) in [
+        (own[0], P0),
+        (own[1], P0),
+        (rivals[0], P1),
+        (rivals[2], P1),
+        (lone_wolf, P2),
+    ] {
+        assert_eq!(
+            state.objects[&id].controller, owner,
+            "{id:?} returns to its owner"
+        );
+    }
+}
+
+/// Crews the Steamboat with P0's two 1/1 tokens and attacks P1 with it,
+/// answering the attack trigger's choice of an exiled card with `pick`.
+/// Returns the cards offered.
+fn steamboat_attacks(
+    runner: &mut GameRunner,
+    steamboat: ObjectId,
+    crew: [ObjectId; 2],
+    pick: Option<ObjectId>,
+) -> Vec<ObjectId> {
+    // The Steamboat has been under P0's control since their turn began.
+    let boat = runner.state_mut().objects.get_mut(&steamboat).unwrap();
+    boat.summoning_sick = false;
+    boat.entered_battlefield_turn = Some(0);
+    act(
+        runner,
+        GameAction::CrewVehicle {
+            vehicle_id: steamboat,
+            creature_ids: vec![],
+        },
+    );
+    act(
+        runner,
+        GameAction::CrewVehicle {
+            vehicle_id: steamboat,
+            creature_ids: crew.to_vec(),
+        },
+    );
+    settle(runner);
+    let mut offered = Vec::new();
+    drive(
+        runner,
+        &[(steamboat, AttackTarget::Player(P1))],
+        |_, waiting| match waiting {
+            WaitingFor::EffectZoneChoice {
+                cards, min_count, ..
+            } => {
+                offered = cards.clone();
+                assert_eq!(*min_count, 1, "putting a card exiled with it is mandatory");
+                Some(GameAction::SelectCards {
+                    cards: vec![pick.expect("a card to put into the graveyard")],
+                })
+            }
+            WaitingFor::ChooseObjectsSelection { eligible, .. } => {
+                offered = eligible
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                Some(GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(
+                        pick.expect("a card to put into the graveyard"),
+                    )],
+                })
+            }
+            _ => None,
+        },
+        |state| state.phase == Phase::CombatDamage || state.phase == Phase::EndCombat,
+    );
+    offered
+}
+
+/// CR 610.3 + CR 701.16a: whenever the Steamboat attacks, its controller puts
+/// one card exiled with it into its owner's graveyard and investigates; the
+/// other exiled cards stay in exile.
+#[test]
+fn foreboding_steamboat_attack_buries_one_exiled_card_and_investigates() {
+    let SteamboatTable {
+        mut runner,
+        steamboat,
+        own,
+        own_tokens,
+        rivals,
+        lone_wolf,
+        ..
+    } = steamboat_table();
+    runner.cast(steamboat).resolve();
+    answer_seat_choices(&mut runner, &[(P1, Some(vec![rivals[0], rivals[2]]))]);
+    let offered = steamboat_attacks(&mut runner, steamboat, own_tokens, Some(rivals[2]));
+    let mut offered_sorted = offered.clone();
+    offered_sorted.sort();
+    let mut exiled = vec![own[0], own[1], rivals[0], rivals[2], lone_wolf];
+    exiled.sort();
+    assert_eq!(
+        offered_sorted, exiled,
+        "only cards exiled with the Steamboat are offered"
+    );
+    assert_eq!(zone(&runner, rivals[2]), Zone::Graveyard);
+    assert!(
+        runner.state().players[1].graveyard.contains(&rivals[2]),
+        "its owner's graveyard"
+    );
+    for id in [own[0], own[1], rivals[0], lone_wolf] {
+        assert_eq!(zone(&runner, id), Zone::Exile, "{id:?} stays exiled");
+    }
+    assert_eq!(
+        tokens_named(runner.state(), "Clue").len(),
+        1,
+        "P0 investigates once"
+    );
+    assert!(tokens_named(runner.state(), "Clue")
+        .iter()
+        .all(|clue| runner.state().objects[clue].controller == P0));
+}
+
+/// Control: a Steamboat put onto the battlefield without its enter trigger has
+/// exiled nothing, so its attack puts no card into a graveyard and its
+/// controller doesn't investigate.
+#[test]
+fn foreboding_steamboat_attack_with_nothing_exiled_does_not_investigate() {
+    let mut sc = GameScenario::new_n_player(3, 4114);
+    sc.at_phase(Phase::PreCombatMain);
+    let steamboat = sc
+        .add_artifact_from_oracle(P0, "Foreboding Steamboat", STEAMBOAT)
+        .with_subtypes(vec!["Vehicle"])
+        .id();
+    let crew = [
+        sc.add_creature(P0, "Spirit Token", 1, 1).id(),
+        sc.add_creature(P0, "Spirit Token", 1, 1).id(),
+    ];
+    let bystander = sc.add_creature(P1, "Rival Ant", 2, 2).id();
+    let mut runner = sc.build();
+    let boat = runner.state_mut().objects.get_mut(&steamboat).unwrap();
+    boat.power = Some(5);
+    boat.base_power = Some(5);
+    boat.toughness = Some(7);
+    boat.base_toughness = Some(7);
+    let offered = steamboat_attacks(&mut runner, steamboat, crew, None);
+    assert!(offered.is_empty(), "nothing to choose: {offered:?}");
+    assert!(runner.state().exile.is_empty());
+    assert_eq!(zone(&runner, bystander), Zone::Battlefield);
+    assert!(
+        tokens_named(runner.state(), "Clue").is_empty(),
+        "no card was put into a graveyard"
+    );
 }

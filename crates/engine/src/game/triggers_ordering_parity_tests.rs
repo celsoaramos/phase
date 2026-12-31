@@ -132,6 +132,10 @@ const CATEGORY_1_ROWS: &[&str] = &[
     // Springheart Nantuko: a copied Champion of the Parish only gets a counter
     // from the other Nantuko's Human copy if Champion enters first (CR 603.3b + CR 603.6a).
     "springheart nantuko",
+    // Demonic Covenant: each copy mills the current top two cards and sacrifices
+    // ITSELF if those two share all their card types — the first to resolve takes the
+    // first pair, so WHICH copy is sacrificed depends on order (CR 603.3b + CR 608.2c).
+    "demonic covenant",
 ];
 
 /// §7 documented-conservative over-prompts: cards whose sweep decision-diff is a

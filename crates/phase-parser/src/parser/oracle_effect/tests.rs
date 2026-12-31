@@ -85049,6 +85049,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenCardType
@@ -96255,6 +96256,8 @@ fn gate_a_requires_chain_context_head_and_reader() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "Gate A must recognize the Zenos head chunk"
     );
@@ -96304,6 +96307,8 @@ fn gate_a_requires_chain_context_head_and_reader() {
         min: 1,
         max: Some(1),
         selection: CardSelectionMode::Chosen,
+        chooser: TargetFilter::Controller,
+        cardinality: None,
     }) = tmb_head_led
     else {
         panic!("the head-led TMB chunk must fire, got {tmb_head_led:?}");
@@ -96452,6 +96457,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose another …\" must carry FilterProp::Another"
     );
@@ -96465,6 +96472,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose another …\" must reach EVERY typed leg of a composite class"
     );
@@ -96478,6 +96487,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose a …\" must stay a bare count of 1 with no source exclusion"
     );
@@ -96491,6 +96502,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose an …\" must stay a bare count of 1 with no source exclusion"
     );
@@ -130737,4 +130750,111 @@ fn exile_until_found_card_and_rest_keep_both_destinations() {
         "{effects:?}"
     );
     assert_eq!(effects.len(), 2, "{effects:?}");
+}
+
+/// CR 101.4 + CR 608.2d + CR 609.3: "each player chooses N <objects> they
+/// control" is each seat's exact counted choice while the ability resolves,
+/// published as the chain's set; the "them" that follows acts on every seat's
+/// pick at once. The singular "a <object>" keeps its own one-object reading.
+#[test]
+fn each_player_counted_choice_is_a_seat_choice_and_them_names_the_whole_set() {
+    let execute = |text: &str| {
+        let face = parse_named_face(text, "Counted Choice", &["Artifact"]);
+        face.triggers[0]
+            .execute
+            .clone()
+            .expect("the trigger has an effect")
+    };
+    for (text, count) in [
+        (
+            "When this artifact enters, each player chooses two nontoken, non-Vehicle creatures they control. Exile them until this artifact leaves the battlefield.",
+            2,
+        ),
+        (
+            "When this artifact enters, each player chooses three creatures they control. Destroy them.",
+            3,
+        ),
+    ] {
+        let def = execute(text);
+        assert_eq!(def.player_scope, Some(PlayerFilter::All), "{text}");
+        let Effect::ChooseObjectsIntoTrackedSet {
+            chooser,
+            filter,
+            cardinality,
+            ..
+        } = &*def.effect
+        else {
+            panic!("{text}: {:?}", def.effect);
+        };
+        assert_eq!(*chooser, TargetFilter::ScopedPlayer, "{text}");
+        assert_eq!(
+            *cardinality,
+            Some(ObjectSelectionCardinality::Exactly { count }),
+            "{text}"
+        );
+        assert!(
+            matches!(filter, TargetFilter::Typed(tf) if tf.controller == Some(ControllerRef::ScopedPlayer)),
+            "{text}: {filter:?}"
+        );
+        let sub = def.sub_ability.as_deref().expect("the follow-up instruction");
+        let chosen = TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        };
+        match &*sub.effect {
+            Effect::ChangeZoneAll {
+                origin,
+                destination,
+                target,
+                ..
+            } => {
+                assert_eq!(*origin, Some(Zone::Battlefield), "{text}");
+                assert_eq!(*destination, Zone::Exile, "{text}");
+                assert_eq!(*target, chosen, "{text}");
+                assert_eq!(sub.duration, Some(Duration::UntilHostLeavesPlay), "{text}");
+            }
+            Effect::DestroyAll { target, .. } => assert_eq!(*target, chosen, "{text}"),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+    let single = execute(
+        "When this artifact enters, each player chooses a nontoken creature they control. Exile it until this artifact leaves the battlefield.",
+    );
+    assert!(
+        matches!(&*single.effect, Effect::TargetOnly { .. }),
+        "the singular choice keeps its reading: {:?}",
+        single.effect
+    );
+}
+
+/// CR 601.2b + CR 107.3i: a count slot whose "where X is … as you cast this
+/// spell" is measured at casting keeps reading X; the def's `announced_x`
+/// carries the measurement, so the count is not measured again as the spell
+/// resolves. Without the lock the slot binds the count itself.
+#[test]
+fn announce_locked_where_x_count_slot_reads_the_announced_x() {
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    for text in [
+        "Draw X cards, where X is the greatest power among creatures you controlled as you cast this spell.",
+        "Draw X cards, where X is the number of creatures you control as you cast this spell.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::Draw { count, .. } = &*def.effect else {
+            panic!("{text}: {:?}", def.effect);
+        };
+        assert_eq!(*count, x, "{text}");
+        assert!(def.announced_x.is_some(), "{text}: the count is measured at casting");
+    }
+    let unlocked = parse_effect_chain(
+        "Draw X cards, where X is the number of creatures you control.",
+        AbilityKind::Spell,
+    );
+    let Effect::Draw { count, .. } = &*unlocked.effect else {
+        panic!("{:?}", unlocked.effect);
+    };
+    assert_ne!(*count, x, "an unlocked count is bound in the slot");
+    assert!(unlocked.announced_x.is_none());
 }

@@ -14385,6 +14385,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::NumberRange { .. }
         | ChoiceType::Labeled { .. }
         | ChoiceType::LandType
+        | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
@@ -15293,6 +15294,8 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDoesntCauseLifeLoss
+        | StaticMode::MustBeBlockedByExactly { .. }
         | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -15451,7 +15454,8 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => false,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => false,
     }
 }
 
@@ -21712,10 +21716,15 @@ fn moved_object_step_keeps_ledger_for_this_way_head(ability: &ResolvedAbility) -
         };
         unwrapped.zone_changed_this_way_head().is_some()
     };
+    // CR 508.4: making the entered creature attack the destination the put
+    // named ("… tapped and attacking that player") is part of that put.
     matches!(
         ability.effect,
         Effect::GenericEffect {
             target: Some(TargetFilter::ParentTarget),
+            ..
+        } | Effect::BecomeAttacking {
+            target: TargetFilter::ParentTarget,
             ..
         }
     ) && ability
@@ -28544,7 +28553,8 @@ fn target_choice_positions_read_created_referent(
                     }
                     | ModalSelectionConstraint::DifferentTargetPlayers
                     | ModalSelectionConstraint::NoRepeatThisTurn
-                    | ModalSelectionConstraint::NoRepeatThisGame => false,
+                    | ModalSelectionConstraint::NoRepeatThisGame
+                    | ModalSelectionConstraint::ChosenCountIsX => false,
                 })
         },
     );
@@ -32009,6 +32019,9 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     // CR 120.1 + CR 608.2c: "dealt damage this way" reads only the damage this
     // resolution deals.
     state.damage_this_way_from = state.damage_dealt_this_turn.len();
+    // CR 608.2c: "cards exiled this way" reads only the sets this resolution
+    // publishes.
+    state.tracked_sets_this_way_from = state.next_tracked_set_id;
 }
 
 /// The per-resolution counters `resolve_ability_chain` keeps for a top-level

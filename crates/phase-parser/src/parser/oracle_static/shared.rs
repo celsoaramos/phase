@@ -1175,7 +1175,8 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::RetainAllOtherAbilitiesFromSource
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
-        | ContinuousModification::RemoveManaCost => None,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => None,
     }
 }
 
@@ -1528,6 +1529,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -1859,6 +1861,7 @@ fn rule_static_predicate_to_activation_compound_mode(
         | RuleStaticPredicate::MustAttack
         | RuleStaticPredicate::MustBlock
         | RuleStaticPredicate::MustBeBlocked { .. }
+        | RuleStaticPredicate::MustBeBlockedByExactly { .. }
         | RuleStaticPredicate::Goaded
         | RuleStaticPredicate::BlockOnlyCreaturesWithFlying
         | RuleStaticPredicate::Shroud
@@ -4864,24 +4867,25 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
 /// in `layers.rs`). Emit it as a sibling of the continuous static, reusing that
 /// static's `affected`/`condition` so it covers exactly the same objects.
 fn append_cant_have_keyword_denials(text: &str, defs: &mut Vec<StaticDefinition>) {
-    // Identify the SPECIFIC keyword the line denies, parsed from the clause
+    // Identify the SPECIFIC keywords the line denies, parsed from the clause
     // "... can't have or gain [keyword]" / "... can't have [keyword]". Keying the
     // emission off any `RemoveKeyword` alone would mis-target a line that removes
     // one keyword but denies a different one ("lose flying ... can't have or gain
     // trample"); the denied keyword must come from the can't-have clause itself.
-    let Some(denied) = parse_cant_have_or_gain_keyword(&text.to_lowercase()) else {
-        return;
-    };
+    let denied_keywords = parse_cant_have_or_gain_keywords(&text.to_lowercase());
     let mut siblings: Vec<StaticDefinition> = Vec::new();
-    for def in defs.iter() {
+    for (def, denied) in defs
+        .iter()
+        .flat_map(|def| denied_keywords.iter().map(move |denied| (def, denied)))
+    {
         if !matches!(def.mode, StaticMode::Continuous) {
             continue;
         }
         // Reuse the affected/condition scope of the continuous static that strips
         // the denied keyword now, so the forward denial covers identical objects.
-        let strips_denied = def.modifications.iter().any(|m| {
-            matches!(m, ContinuousModification::RemoveKeyword { keyword } if *keyword == denied)
-        });
+        let strips_denied = def.modifications.iter().any(
+            |m| matches!(m, ContinuousModification::RemoveKeyword { keyword } if keyword == denied),
+        );
         if strips_denied {
             siblings.push(StaticDefinition {
                 mode: StaticMode::CantHaveKeyword {
@@ -4895,19 +4899,29 @@ fn append_cant_have_keyword_denials(text: &str, defs: &mut Vec<StaticDefinition>
     defs.extend(siblings);
 }
 
-/// Extract the keyword denied by a "... can't have or gain [keyword]" /
-/// "... can't have [keyword]" clause from the already-lowercased line, using the
-/// canonical keyword combinator rather than coincidentally matching a removal.
-fn parse_cant_have_or_gain_keyword(lower: &str) -> Option<Keyword> {
-    let tail =
-        if let Ok((_, (_, after))) = nom_primitives::split_once_on(lower, "can't have or gain ") {
-            after
-        } else if let Ok((_, (_, after))) = nom_primitives::split_once_on(lower, "can't have ") {
-            after
-        } else {
-            return None;
+/// CR 113.11: the keywords denied by a "... can't have or gain <keywords>" /
+/// "... can't have <keywords>" clause ("hexproof or shroud") of the
+/// already-lowercased line, read by the canonical keyword combinator rather than by
+/// coincidentally matching a removal.
+pub(crate) fn parse_cant_have_or_gain_keywords(lower: &str) -> Vec<Keyword> {
+    let Some(tail) = ["can't have or gain ", "can't have "]
+        .iter()
+        .find_map(|marker| nom_primitives::split_once_on(lower, marker).ok())
+        .map(|(_, (_, after))| after)
+    else {
+        return Vec::new();
+    };
+    let mut rest = tail.trim().trim_end_matches('.');
+    let mut keywords = Vec::new();
+    while !rest.is_empty() {
+        let (part, after) = match nom_primitives::split_once_on(rest, " or ") {
+            Ok((_, pair)) => pair,
+            Err(_) => (rest, ""),
         };
-    crate::parser::oracle_keyword::parse_granted_keyword_fragment(tail.trim().trim_end_matches('.'))
+        keywords.extend(crate::parser::oracle_keyword::parse_granted_keyword_fragment(part.trim()));
+        rest = after;
+    }
+    keywords
 }
 
 pub(crate) fn push_or_filter_branch(filters: &mut Vec<TargetFilter>, filter: TargetFilter) {
@@ -8586,6 +8600,9 @@ pub(crate) fn parse_combat_rule_static_predicate_with_defended_nom(
         map(parse_must_be_blocked_requirement, |min_blockers| {
             (RuleStaticPredicate::MustBeBlocked { min_blockers }, None)
         }),
+        map(parse_must_be_blocked_by_exactly, |count| {
+            (RuleStaticPredicate::MustBeBlockedByExactly { count }, None)
+        }),
         value(
             (RuleStaticPredicate::Goaded, None),
             alt((tag("is goaded"), tag("are goaded"))),
@@ -8614,6 +8631,16 @@ pub(crate) fn parse_must_be_blocked_requirement(input: &str) -> OracleResult<'_,
             tag(" or more creatures if able"),
         ),
     ))
+    .parse(input)
+}
+
+/// CR 509.1c: "must be blocked by exactly one creature if able" (Nacatl War-Pride).
+pub(crate) fn parse_must_be_blocked_by_exactly(input: &str) -> OracleResult<'_, u32> {
+    nom::sequence::delimited(
+        tag("must be blocked by exactly "),
+        nom_primitives::parse_number,
+        (alt((tag(" creatures"), tag(" creature"))), tag(" if able")),
+    )
     .parse(input)
 }
 

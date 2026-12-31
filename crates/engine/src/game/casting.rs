@@ -1426,6 +1426,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
@@ -17778,6 +17779,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::HasSupertype { .. }
                 | FilterProp::IsChosenCreatureType
                 | FilterProp::IsChosenPlaneswalkerType
+                | FilterProp::IsChosenLandType
                 | FilterProp::MostPrevalentCreatureTypeIn { .. }
                 | FilterProp::SharesColorWithMostCommonColor
                 | FilterProp::IsChosenColor
@@ -26592,7 +26594,8 @@ fn transient_preserves_cast_offer_targets(
             | RemoveSupertype { .. }
             | AddCounterOnEnter { .. }
             | SetStartingLoyalty { .. }
-            | RemoveManaCost => false,
+            | RemoveManaCost
+            | CopyExceptionIf { .. } => false,
         })
 }
 
@@ -41065,6 +41068,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::EventContextActivationPayment { .. }
@@ -41476,6 +41480,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor

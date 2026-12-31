@@ -29,7 +29,8 @@ use super::subject::parse_chosen_controller_target;
 use super::token::try_parse_token;
 use super::{
     attach_controller_if_absent, hand_reveal_target_to_controller_ref, is_bare_object_pronoun,
-    is_bare_plural_object_pronoun, resolve_it_pronoun, ParseContext, PriorZoneChoicePartition,
+    is_bare_plural_object_pronoun, resolve_it_pronoun, resolve_subject_only_it_pronoun,
+    ParseContext, PriorZoneChoicePartition,
 };
 use crate::parser::oracle_cost::parse_fixed_blight;
 use crate::parser::oracle_ir::ast::*;
@@ -7503,6 +7504,69 @@ fn try_parse_choose_counter_put_this_way(
         min,
         max,
         selection,
+        chooser: TargetFilter::Controller,
+        cardinality: None,
+    })
+}
+
+/// CR 101.4 + CR 608.2d + CR 609.3: "each player chooses two nontoken creatures
+/// they control" — under a per-player subject, each seat in turn picks an exact
+/// number of the objects it controls while the ability resolves. The pick is not
+/// a target, and it is published as the chain's tracked set so a following
+/// "them" names exactly those objects. A seat with fewer eligible objects picks
+/// all it has (CR 609.3). The singular "a <object>" keeps its own reading; this
+/// reader owns the counted plural that reading cannot carry.
+fn try_parse_choose_scoped_counted_objects(
+    rest: &str,
+    rest_lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ChooseImperativeAst> {
+    ctx.clause_player_scope.as_ref()?;
+    let (after_lower, count) = terminated(
+        nom_primitives::parse_number,
+        tag::<_, _, OracleError<'_>>(" "),
+    )
+    .parse(rest_lower)
+    .ok()?;
+    if count < 2 {
+        return None;
+    }
+    let after = &rest[rest.len() - after_lower.len()..];
+    let mut tentative = ctx.clone();
+    let (filter, remainder) = parse_target_with_ctx(after.trim_end(), &mut tentative);
+    // A random pick is a different selection; this reader owns the chosen one.
+    if tentative.target_selection_mode != ctx.target_selection_mode {
+        return None;
+    }
+    let remainder = opt(tag::<_, _, OracleError<'_>>("."))
+        .parse(remainder.trim())
+        .ok()?
+        .0;
+    if !remainder.trim().is_empty() {
+        return None;
+    }
+    // CR 109.5: "they control" names the seat the per-player subject binds;
+    // apart from that controller the noun must name a battlefield object class.
+    let TargetFilter::Typed(typed) = &filter else {
+        return None;
+    };
+    if typed.controller != Some(ControllerRef::ScopedPlayer) {
+        return None;
+    }
+    let mut class = typed.clone();
+    class.controller = None;
+    if !is_battlefield_object_class_filter(&TargetFilter::Typed(class)) {
+        return None;
+    }
+    let (min, max, selection) = (count, Some(count), CardSelectionMode::Chosen);
+    *ctx = tentative;
+    Some(ChooseImperativeAst::BattlefieldObject {
+        filter,
+        min,
+        max,
+        selection,
+        chooser: TargetFilter::ScopedPlayer,
+        cardinality: Some(ObjectSelectionCardinality::Exactly { count }),
     })
 }
 
@@ -7710,6 +7774,8 @@ fn try_parse_choose_battlefield_object(
         min,
         max,
         selection,
+        chooser: TargetFilter::Controller,
+        cardinality: None,
     })
 }
 
@@ -7958,6 +8024,10 @@ pub(super) fn parse_choose_ast(
         // Galvus). Gate A: chain present (fail-closed) + chain-head + reader +
         // the shared core. Must precede `is_choose_as_targeting`, which would
         // otherwise take the clause as the degraded targeting fallback.
+        if let Some(ast) = try_parse_choose_scoped_counted_objects(rest, rest_lower, ctx) {
+            return Some(ast);
+        }
+
         if let Some(ast) = try_parse_choose_battlefield_object(rest, rest_lower, lower, ctx) {
             return Some(ast);
         }
@@ -8232,6 +8302,8 @@ fn try_parse_choose_unclaimed_battlefield_object(
         min,
         max,
         selection,
+        chooser: TargetFilter::Controller,
+        cardinality: None,
     })
 }
 
@@ -11059,6 +11131,8 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
             min,
             max,
             selection,
+            chooser,
+            cardinality,
         } => {
             // CR 608.2d (override): "at random" — the game picks `max` of the
             // eligible objects; nobody is prompted.
@@ -11066,10 +11140,10 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
                 (CardSelectionMode::Random, Some(count)) => {
                     Some(crate::types::ability::ObjectSelectionCardinality::AtRandom { count })
                 }
-                _ => None,
+                _ => cardinality,
             };
             Effect::ChooseObjectsIntoTrackedSet {
-                chooser: TargetFilter::Controller,
+                chooser,
                 filter,
                 min,
                 max,
@@ -11699,33 +11773,38 @@ pub(super) fn parse_utility_imperative_ast(
         Ok((input, (multi_target, anaphoric)))
     }) {
         let (multi_target, anaphoric) = multi_target;
+        // CR 608.2c: "to that creature" names the chosen Aura host from the prior
+        // return/attach clause (Cass), not the dying creature. Force ParentTarget
+        // for that demonstrative; other recipients keep attach-recipient dispatch.
+        let recipient_lower = recipient_text.trim().to_ascii_lowercase();
+        let recipient_is_parent = tag::<_, _, OracleError<'_>>("that creature")
+            .parse(recipient_lower.as_str())
+            .ok()
+            .is_some_and(|(rest, _)| rest.trim().is_empty());
         // CR 400.7f + CR 603.10a: an anaphoric "it" naming the trigger object
         // ("Whenever Cass or another creature you control dies, … Equipment that
         // were attached to it") reads THAT object's attachments as it left, not
         // the ability source's — the source is Cass even when another creature
-        // died.
-        let former_host = if anaphoric && resolve_it_pronoun(ctx) == TargetFilter::TriggeringSource
-        {
+        // died. The Equipment move to "that creature", so "it" cannot name that
+        // same creature: a continuation's pinned ParentTarget yields to the
+        // trigger subject.
+        let antecedent = match resolve_it_pronoun(ctx) {
+            TargetFilter::ParentTarget if recipient_is_parent => {
+                resolve_subject_only_it_pronoun(ctx)
+            }
+            other => other,
+        };
+        let former_host = if anaphoric && antecedent == TargetFilter::TriggeringSource {
             AttachmentReferent::Host {
                 filter: Box::new(TargetFilter::TriggeringSource),
             }
         } else {
             AttachmentReferent::Source
         };
-        // CR 608.2c: "to that creature" names the chosen Aura host from the prior
-        // return/attach clause (Cass), not the dying creature. Force ParentTarget
-        // for that demonstrative; other recipients keep attach-recipient dispatch.
-        let (target, _target_rem) = {
-            let recipient_lower = recipient_text.trim().to_ascii_lowercase();
-            if tag::<_, _, OracleError<'_>>("that creature")
-                .parse(recipient_lower.as_str())
-                .ok()
-                .is_some_and(|(rest, _)| rest.trim().is_empty())
-            {
-                (TargetFilter::ParentTarget, "")
-            } else {
-                parse_attach_recipient(recipient_text, ctx)
-            }
+        let (target, _target_rem) = if recipient_is_parent {
+            (TargetFilter::ParentTarget, "")
+        } else {
+            parse_attach_recipient(recipient_text, ctx)
         };
         #[cfg(debug_assertions)]
         assert_no_compound_remainder(_target_rem, text);
@@ -19571,6 +19650,7 @@ pub(super) fn parse_become_attacking(
         value(
             EntryAttackDestination::Player {
                 player: PlayerFilter::DefendingPlayer,
+                scope: crate::types::ability::NamedDefenderScope::Player,
             },
             tag(" attacking that player"),
         ),
@@ -28770,10 +28850,45 @@ mod tests {
         assert_eq!(multi_target, None);
     }
 
+    /// CR 400.7f + CR 603.10a: in a trigger whose subject is "Cass or another
+    /// creature you control", "it" in "Equipment that were attached to it" is
+    /// the trigger object, even where a continuation pins "it" to the chosen
+    /// host — the Equipment move to that host, so "it" cannot be it.
+    #[test]
+    fn equipment_attached_to_it_in_a_trigger_names_the_trigger_object() {
+        let input = "attach any number of Equipment that were attached to it to that creature";
+        let lower = input.to_lowercase();
+        let mut ctx = ParseContext {
+            subject: Some(TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::SelfRef,
+                    TargetFilter::Typed(TypedFilter::creature()),
+                ],
+            }),
+            object_pronoun_ref: Some(TargetFilter::ParentTarget),
+            in_trigger: true,
+            ..Default::default()
+        };
+        let Some(UtilityImperativeAst::Attach {
+            attachment: TargetFilter::Typed(tf),
+            target,
+            ..
+        }) = parse_utility_imperative_ast(input, &lower, &mut ctx)
+        else {
+            panic!("{input}: expected a typed Attach");
+        };
+        assert!(tf.properties.contains(&FilterProp::AttachedTo {
+            to: AttachmentReferent::Host {
+                filter: Box::new(TargetFilter::TriggeringSource),
+            }
+        }));
+        assert_eq!(target, TargetFilter::ParentTarget);
+    }
+
     #[test]
     fn parse_attach_any_number_equipment_were_attached_to_it_to_parent_target() {
-        // Cass, Hand of Vengeance — dies-trigger "that creature" is the chosen
-        // Aura host (ParentTarget), not TriggeringSource.
+        // Outside a trigger "it" is the source; "that creature" is the chosen
+        // host (ParentTarget).
         let input = "attach any number of Equipment that were attached to it to that creature";
         let lower = input.to_lowercase();
         let mut ctx = ParseContext {

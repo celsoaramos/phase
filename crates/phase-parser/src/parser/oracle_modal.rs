@@ -890,12 +890,29 @@ pub(crate) fn parse_modal_header_ast(
     // at runtime from `qty` (cast {X} for CostXPaid, the resolution-local
     // repeated-payment count for TimesCostPaidThisResolution, or the redefining
     // where-X-is quantity for Bumi/Riku).
+    // CR 601.2b + CR 107.3a: "Choose X." — the caster chooses any number of
+    // modes, and that number is the spell's X (Doomsday Confluence). The live
+    // cap is the X the caster can pay for, applied at casting time.
+    let chosen_count_is_x = tag::<_, _, OracleError<'_>>("choose x")
+        .parse(header_lower.as_str())
+        .is_ok_and(|(rest, _)| rest.is_empty());
+    let count_spec = if chosen_count_is_x {
+        ModalCountSpec::Fixed {
+            min: 0,
+            max: usize::MAX,
+        }
+    } else {
+        count_spec
+    };
     let (min_choices, max_choices, dynamic_max_choices) = match count_spec {
         ModalCountSpec::Fixed { min, max } => (min, max, None),
         ModalCountSpec::Dynamic { qty } => (0, usize::MAX, Some(qty)),
     };
     let mut allow_repeat_modes = false;
     let mut constraints = Vec::new();
+    if chosen_count_is_x {
+        constraints.push(ModalSelectionConstraint::ChosenCountIsX);
+    }
 
     // CR 700.2: Detect cross-resolution mode restrictions from Oracle text.
     // The constraint phrase is part of the header sentence, not a period-delimited sub-sentence.
@@ -4325,6 +4342,30 @@ mod tests {
         )
         .expect("header should parse");
         assert!(header.allow_repeat_modes);
+    }
+
+    /// CR 601.2b + CR 107.3a: "Choose X." binds the number of chosen modes to
+    /// the spell's X: any number of modes (the live cap is the payable X),
+    /// none required. "Choose up to X" keeps its own dynamic cap.
+    #[test]
+    fn modal_header_choose_x_binds_the_mode_count_to_x() {
+        let header = parse_modal_header_ast(
+            "Choose X. You may choose the same mode more than once.",
+            None,
+        )
+        .expect("header should parse");
+        assert_eq!(header.min_choices, 0);
+        assert_eq!(header.max_choices, usize::MAX);
+        assert!(header.allow_repeat_modes);
+        assert_eq!(header.dynamic_max_choices, None);
+        assert_eq!(
+            header.constraints,
+            vec![ModalSelectionConstraint::ChosenCountIsX]
+        );
+
+        let up_to = parse_modal_header_ast("Choose up to X —", None).expect("header should parse");
+        assert!(up_to.constraints.is_empty());
+        assert!(up_to.dynamic_max_choices.is_some());
     }
 
     #[test]

@@ -24147,6 +24147,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectCount
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::TrackedSetSize
         | QuantityRef::FilteredTrackedSetSize { .. } => true,
         QuantityRef::PropertyAggregate(aggregate) => source_reads_chain_set(aggregate.source()),
@@ -32078,6 +32079,83 @@ fn bind_subjectless_zone_owner(effect: &mut Effect, ctx: &ParseContext, original
     }
 }
 
+/// CR 508.4 + CR 506.2: the player a "put … onto the battlefield … tapped and
+/// attacking" instruction names after "attacking": "that player", "that
+/// opponent" or "defending player", optionally "or a planeswalker they control".
+/// In every such instruction the named player is the one the attack trigger's
+/// creature is attacking (Kaalia of the Vast, The Vast Scrier, Zara, Renegade
+/// Recruiter, Hans Eriksson). Input starts at the space after "attacking"; the
+/// phrase must end the clause.
+pub(super) fn parse_named_entry_attack_destination(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::EntryAttackDestination> {
+    let (rest, _) = preceded(
+        tag(" "),
+        alt((
+            preceded(tag("that "), alt((tag("player"), tag("opponent")))),
+            tag("defending player"),
+        )),
+    )
+    .parse(input)?;
+    let (rest, scope) = alt((
+        value(
+            crate::types::ability::NamedDefenderScope::PlayerOrPlaneswalker,
+            tag(" or a planeswalker they control"),
+        ),
+        success(crate::types::ability::NamedDefenderScope::Player),
+    ))
+    .parse(rest)?;
+    let (rest, ()) = nom_primitives::peek_clause_terminator(rest)?;
+    Ok((
+        rest,
+        crate::types::ability::EntryAttackDestination::Player {
+            player: PlayerFilter::DefendingPlayer,
+            scope,
+        },
+    ))
+}
+
+/// CR 508.4: "put … onto the battlefield … tapped and attacking that player [or
+/// a planeswalker they control]" specifies what the creature attacks, so its
+/// controller chooses only among the destinations the instruction names. The
+/// entry keeps its tapped rider and the named destination is carried by an
+/// `Effect::BecomeAttacking` on the entered object, which offers exactly those
+/// destinations (and none when the creature can't attack, CR 506.3b / CR
+/// 508.4a).
+fn name_entry_attack_destination(clause: &mut ParsedEffectClause, text: &str) {
+    if clause.sub_ability.is_some() {
+        return;
+    }
+    let Effect::ChangeZone {
+        destination: Zone::Battlefield,
+        enters_attacking,
+        ..
+    } = &mut clause.effect
+    else {
+        return;
+    };
+    if !*enters_attacking {
+        return;
+    }
+    let lower = text.to_lowercase();
+    let Some((_, destination, _)) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |i| {
+            preceded(tag("attacking"), parse_named_entry_attack_destination).parse(i)
+        })
+    else {
+        return;
+    };
+    *enters_attacking = false;
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::BecomeAttacking {
+            target: TargetFilter::ParentTarget,
+            destination,
+            attacked_by: None,
+        },
+    )));
+}
+
 /// One stated destination of a "put" instruction: "onto the battlefield",
 /// "into your hand", "into your graveyard" (the possessive may be "their" or
 /// "its owner's", and the second of two may drop its "into <possessive>").
@@ -32231,6 +32309,7 @@ fn lower_clause_ast_with_damage_context(
     match ast {
         ClauseAst::Imperative { text } => {
             let mut clause = lower_imperative_clause(&text, ctx, damage_context);
+            name_entry_attack_destination(&mut clause, &text);
             // CR 608.2c: the controller of the spell or ability follows an
             // imperative instruction.
             let placement_target_set = refine_put_at_library_position(
@@ -32658,6 +32737,13 @@ fn lower_imperative_clause(
     // discipline as the `ctx.target_chooser = None;` resets in the damage-chain
     // splitter.
     ctx.pending_damage_multi_target = None;
+
+    // CR 608.2d + CR 701.26a-b: "that attacking player may tap or untap target
+    // permanent" (Curse of Inertia) — the same shared-target choice under a subject.
+    let text_lower = text.to_lowercase();
+    if let Some(clause) = try_parse_tap_or_untap_choice(TextPair::new(text, &text_lower), ctx) {
+        return clause;
+    }
 
     if let Some(effect) = try_parse_drawn_this_turn_choice(text) {
         return parsed_clause(effect);
@@ -36058,6 +36144,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::Speed { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
+            | QuantityRef::TriggeringDamageAmount
             | QuantityRef::EventContextPlayerCount { .. }
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
@@ -46055,6 +46142,26 @@ fn scoped_player_bare_object_choice(
     })
 }
 
+/// CR 608.2d: the subject of "that attacking player may tap or untap target
+/// permanent" (Curse of Inertia) also chooses between tapping and untapping.
+#[inline(never)]
+fn bind_tap_or_untap_chooser(clause: &mut ParsedEffectClause, subject: &TargetFilter) {
+    let player = match subject {
+        TargetFilter::TriggeringPlayer => PlayerFilter::TriggeringPlayer,
+        TargetFilter::ParentTargetController => PlayerFilter::ParentObjectTargetController,
+        _ => return,
+    };
+    if let Some(Effect::ChooseOneOf { chooser, .. }) = clause
+        .sub_ability
+        .as_deref_mut()
+        .map(|sub| &mut *sub.effect)
+    {
+        if *chooser == PlayerFilter::Controller {
+            *chooser = player;
+        }
+    }
+}
+
 fn target_announcer_from_subject(
     effect: &Effect,
     predicate_lower: &str,
@@ -47114,6 +47221,7 @@ fn lower_subject_predicate_ast_body(
             if let Some(chooser) =
                 target_announcer_from_subject(&clause.effect, &pred_lower, &affected)
             {
+                bind_tap_or_untap_chooser(&mut clause, &chooser);
                 ctx.target_chooser = Some(chooser);
             }
             if clause.multi_target.is_none() {
@@ -55748,6 +55856,14 @@ fn attach_same_is_true_keywords(def: &mut AbilityDefinition, keywords: &[Keyword
         return;
     };
     for keyword in keywords {
+        // CR 702.14a + CR 702.16a: a family word ("landwalk", "protection" —
+        // Concerted Effort) grants each keyword of that family a gating object has.
+        if let Some(family) = crate::parser::oracle_static::unqualified_keyword_family(keyword)
+            .and_then(|kind| crate::parser::oracle_static::keyword_family_grant(&template, kind))
+        {
+            static_abilities.push(family);
+            continue;
+        }
         let mut new_def = template.clone();
         for modification in &mut new_def.modifications {
             if let ContinuousModification::AddKeyword { keyword: kw } = modification {
@@ -56282,6 +56398,39 @@ fn parse_imperative_effect_inner(tp: TextPair, ctx: &mut ParseContext) -> Parsed
                     gather_role: None,
                     up_to: false,
                     selection: crate::types::ability::CardSelectionMode::Chosen,
+                    constraint: None,
+                };
+                let mut copy = AbilityDefinition::new(
+                    AbilityKind::Spell,
+                    std::mem::replace(&mut clause.effect, choose),
+                );
+                copy.sub_ability = clause.sub_ability.take();
+                clause.sub_ability = Some(Box::new(copy));
+            } else if token::chooses_indefinite_copy_source(tp.lower)
+                && matches!(target, TargetFilter::Typed(_))
+                && target.extract_zones().is_empty()
+            {
+                // CR 115.1 + CR 608.2d: "a copy of a <permanent> you control"
+                // names no target: the controller chooses the permanent as the
+                // effect resolves, then copies it. The copy is a continuation
+                // of the choice, so declining an optional choice ("you may
+                // create …") creates nothing, and a choice with no candidate
+                // copies nothing (CR 609.3).
+                let filter = std::mem::replace(
+                    target,
+                    TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    },
+                );
+                let choose = Effect::ChooseObjectsIntoTrackedSet {
+                    chooser: TargetFilter::Controller,
+                    filter,
+                    min: 1,
+                    max: Some(1),
+                    cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly {
+                        count: 1,
+                    }),
+                    eligibility: None,
                     constraint: None,
                 };
                 let mut copy = AbilityDefinition::new(
@@ -57137,11 +57286,13 @@ pub(crate) fn parse_named_choice_object_with_text(
             max: None,
             distinctness: parse_number_distinctness(tail),
         })
-    } else if alt((tag::<_, _, E>("a land type"), tag("a nonbasic land type")))
-        .parse(rest)
-        .is_ok()
+    } else if let Ok((_, choice)) = alt((
+        value(ChoiceType::LandType, tag::<_, _, E>("a land type")),
+        value(ChoiceType::NonbasicLandType, tag("a nonbasic land type")),
+    ))
+    .parse(rest)
     {
-        Some(ChoiceType::LandType)
+        Some(choice)
     } else if let Ok((after_opponent, _)) = tag::<_, _, E>("an opponent").parse(rest) {
         // CR 608.2c + CR 608.2d: "choose an opponent WITH THE HIGHEST NUMBER"
         // (Itazura, Lingering Wick). The restriction is part of the instruction

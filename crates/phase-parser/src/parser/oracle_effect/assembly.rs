@@ -137,10 +137,19 @@ fn is_multi_target_player_subject_definition(def: &AbilityDefinition) -> bool {
 
 /// CR 701.3a + CR 303.4f: Stamp `forward_result` on a ChangeZone→Battlefield that
 /// nests Attach, including when that return sits under TargetOnly (Necrotic Plague).
+/// CR 508.4: likewise for the `BecomeAttacking` that names what the entered
+/// creature attacks ("… tapped and attacking that player"): it acts on the
+/// object the move put onto the battlefield.
 fn stamp_forward_result_on_battlefield_attach_return(def: &mut AbilityDefinition) {
     let nests_attach = matches!(
         def.sub_ability.as_deref().map(|s| &*s.effect),
-        Some(Effect::Attach { .. })
+        Some(
+            Effect::Attach { .. }
+                | Effect::BecomeAttacking {
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+        )
     );
     if nests_attach
         && matches!(
@@ -4684,18 +4693,25 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 def.optional_player = Some(super::subject::active_player_ref());
             } else if def.optional_for.is_none()
                 && def.optional_player.is_none()
-                && matches!(
+                && (matches!(
                     &*def.effect,
                     Effect::ChangeTargets {
                         forced_to: None,
                         ..
                     }
-                )
+                ) || (matches!(&*def.effect, Effect::TargetOnly { .. })
+                    && clause_ir
+                        .parsed
+                        .sub_ability
+                        .as_deref()
+                        .is_some_and(|sub| matches!(&*sub.effect, Effect::ChooseOneOf { .. }))))
                 && def.target_chooser.is_some()
             {
                 // CR 115.7d + CR 608.2d: "<player> may choose new targets for it"
                 // — the player who chooses the new targets (the node's
-                // `target_chooser`) is the one the may offers the choice to.
+                // `target_chooser`) is the one the may offers the choice to. "That
+                // attacking player may tap or untap target permanent" (Curse of
+                // Inertia) is the same: one player announces, decides and chooses.
                 def.optional_player = def.target_chooser.clone();
             } else if def.optional_for.is_none() && def.optional_player.is_none() {
                 def.optional_player =
@@ -6098,6 +6114,23 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // CR 608.2c: an independent sentence after an if/otherwise choice
             // resolves after either branch (for example, Wedding Announcement's
             // three-counter transform also follows its Human-token branch).
+            // CR 608.2c: continuation steps belong to the gated branch's own
+            // instruction ("put it onto the battlefield tapped and attacking
+            // defending player …", Hans Eriksson); the independent sentence after
+            // them still resolves after either branch, so the "Otherwise" branch
+            // takes it too.
+            if chain.sub_link == SubAbilityLink::ContinuationStep {
+                if let (Some(else_chain), Some(sibling)) = (
+                    prev.else_ability.as_mut(),
+                    sequential_sibling_after_continuation(&chain),
+                ) {
+                    // A branch that already carries the shared tail (the
+                    // additional-cost search fold) keeps the one copy.
+                    if !sub_chain_contains(else_chain, sibling) {
+                        append_to_deepest_sub_ability(else_chain, Some(Box::new(sibling.clone())));
+                    }
+                }
+            }
             if chain.sub_link == SubAbilityLink::SequentialSibling {
                 // CR 603.12: a "When you do" reflexive is not independent — it
                 // keys off the action the resolution offered. When only the
@@ -6913,6 +6946,31 @@ pub(super) fn bind_repeat_directives(root: &mut AbilityDefinition) -> bool {
 /// CR 603.12: whether a branch's own instruction chain (its `sub_ability`
 /// links, not its otherwise branch) offers an action a "When you do" reflexive
 /// can key off: an optional instruction or a cost payment.
+/// Whether `node` is `def` or one of the nodes of its `sub_ability` chain.
+fn sub_chain_contains(def: &AbilityDefinition, node: &AbilityDefinition) -> bool {
+    let mut cursor = Some(def);
+    while let Some(current) = cursor {
+        if current == node {
+            return true;
+        }
+        cursor = current.sub_ability.as_deref();
+    }
+    false
+}
+
+/// The first independent sentence (`SequentialSibling`) below a run of
+/// continuation steps headed by `def`, if any.
+fn sequential_sibling_after_continuation(def: &AbilityDefinition) -> Option<&AbilityDefinition> {
+    let mut cursor = def.sub_ability.as_deref();
+    while let Some(node) = cursor {
+        match node.sub_link {
+            SubAbilityLink::SequentialSibling => return Some(node),
+            SubAbilityLink::ContinuationStep => cursor = node.sub_ability.as_deref(),
+        }
+    }
+    None
+}
+
 fn branch_offers_reflexive_action(def: &AbilityDefinition) -> bool {
     let mut cursor = Some(def);
     while let Some(node) = cursor {
@@ -7019,6 +7077,13 @@ fn same_revealed_card_type_condition(
 /// afresh, so each player's instruction marks the permanent that player chose.
 /// A choice of several objects is named by "them"/"those", which already read
 /// the set.
+///
+/// CR 101.4 + CR 608.2c: a seat's exact counted choice under a per-player subject
+/// ("each player chooses two creatures they control. Exile them …") is named by
+/// the plural "them" of the next instruction. That pronoun has no announced
+/// target or triggering object to name — the trigger's own source is one object
+/// — so whichever of those the generic pronoun reading gave it, it reads the
+/// set the seat's choice published.
 fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
     let mut node = def;
     loop {
@@ -7030,16 +7095,95 @@ fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
                 ..
             }
         );
+        let seat_counted_choice = matches!(
+            &*node.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                chooser: TargetFilter::ScopedPlayer,
+                cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly { count }),
+                ..
+            } if *count >= 2
+        );
         let Some(sub) = node.sub_ability.as_deref_mut() else {
             return;
         };
-        if single_choice
-            && sub.condition.is_none()
-            && matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget))
-        {
-            super::rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
+        if sub.condition.is_none() {
+            if single_choice
+                && matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget))
+            {
+                super::rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
+            } else if seat_counted_choice {
+                bind_seat_choice_plural_anaphor(&mut sub.effect);
+            }
         }
         node = sub;
+    }
+}
+
+/// CR 101.4 + CR 608.2c: "them" after each seat's counted choice names every
+/// object the seats chose, so the instruction acts on the whole set at once: a
+/// move becomes the mass move of that set and a destruction the destruction of
+/// all of it. Only a plain move (no entry modifications or library placement)
+/// and a plain destruction are rebuilt; any other instruction keeps its reading.
+fn bind_seat_choice_plural_anaphor(effect: &mut Effect) {
+    let chosen = || TargetFilter::TrackedSet {
+        id: crate::types::identifiers::TrackedSetId(0),
+    };
+    let names_choice = |target: &TargetFilter| {
+        matches!(
+            target,
+            TargetFilter::ParentTarget | TargetFilter::TriggeringSource
+        )
+    };
+    let rebuilt = match &*effect {
+        Effect::ChangeZone {
+            actor,
+            origin,
+            destination,
+            target,
+            owner_library: false,
+            enter_transformed: false,
+            enters_under,
+            enter_tapped,
+            enters_attacking,
+            up_to: false,
+            enter_with_counters,
+            conditional_enter_with_counters,
+            face_down_profile: None,
+            enters_modified_if: None,
+            ..
+        } if names_choice(target)
+            && enter_with_counters.is_empty()
+            && conditional_enter_with_counters.is_empty()
+            && *destination != Zone::Library =>
+        {
+            Some(Effect::ChangeZoneAll {
+                actor: actor.clone(),
+                origin: origin.or(Some(Zone::Battlefield)),
+                destination: *destination,
+                target: chosen(),
+                enters_under: enters_under.clone(),
+                enter_tapped: *enter_tapped,
+                enters_attacking: *enters_attacking,
+                enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
+                face_down_profile: None,
+                library_position: None,
+                library_shuffle: Default::default(),
+                random_order: false,
+                host_restriction: None,
+            })
+        }
+        Effect::Destroy {
+            target,
+            cant_regenerate,
+        } if names_choice(target) => Some(Effect::DestroyAll {
+            target: chosen(),
+            cant_regenerate: *cant_regenerate,
+        }),
+        _ => None,
+    };
+    if let Some(rebuilt) = rebuilt {
+        *effect = rebuilt;
     }
 }
 
