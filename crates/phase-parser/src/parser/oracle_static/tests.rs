@@ -49707,3 +49707,41 @@ fn quoted_grant_reads_only_you_may_activate_as_the_granting_effect_controller() 
         None
     );
 }
+
+/// CR 611.3a: "they [also] have/get" after "As long as <condition>," names the
+/// objects the previous sentence's static affects (Radiant Destiny), so the
+/// gated grant applies to the same creatures, not to the source. Control: a
+/// continuation whose subject is the source itself keeps the source.
+#[test]
+fn plural_pronoun_continuation_reuses_the_previous_affected_set() {
+    let defs = parse_static_line_multi(
+        "Creatures you control of the chosen type get +1/+1. As long as you have the city's blessing, they also have vigilance.",
+    );
+    assert_eq!(defs.len(), 2, "{defs:#?}");
+    assert!(defs[0].affected.is_some());
+    assert_eq!(
+        defs[1].affected, defs[0].affected,
+        "they = the anthem's creatures"
+    );
+    assert_eq!(defs[1].condition, Some(StaticCondition::HasCityBlessing));
+    assert!(
+        defs[1]
+            .modifications
+            .contains(&ContinuousModification::AddKeyword {
+                keyword: Keyword::Vigilance
+            }),
+        "vigilance is granted: {:?}",
+        defs[1].modifications
+    );
+
+    let ungated = parse_static_line_multi("Creatures you control get +1/+0. They have haste.");
+    assert_eq!(ungated.len(), 2, "{ungated:#?}");
+    assert_eq!(ungated[1].affected, ungated[0].affected);
+
+    let control = parse_static_line_multi(
+        "Creatures you control get +1/+0. As long as you control an artifact, ~ has flying.",
+    );
+    assert_eq!(control.len(), 2, "{control:#?}");
+    assert_eq!(control[1].affected, Some(TargetFilter::SelfRef));
+}
+

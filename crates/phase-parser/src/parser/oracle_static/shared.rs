@@ -2092,6 +2092,32 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
     let mut defs = Vec::new();
     let mut attached_scope: Option<TargetFilter> = None;
     for segment in &segments {
+        // CR 611.3a: a plural "they [also] have/get" continuation after an
+        // optional "As long as <condition>," names the objects the previous
+        // sentence's static affects (Radiant Destiny: "Creatures you control of
+        // the chosen type get +1/+1. As long as you have the city's blessing,
+        // they also have vigilance."). Parse it with a self subject, then give
+        // it that affected set.
+        if let (Some(restated), Some(antecedent)) = (
+            restate_plural_pronoun_continuation(segment),
+            defs.last()
+                .and_then(|def: &StaticDefinition| def.affected.clone())
+                .filter(|f| *f != TargetFilter::SelfRef),
+        ) {
+            let mut segment_defs = parse_static_line_multi_inner(&restated);
+            if segment_defs.is_empty()
+                || segment_defs
+                    .iter()
+                    .any(|def| def.affected.as_ref() != Some(&TargetFilter::SelfRef))
+            {
+                return None;
+            }
+            for def in &mut segment_defs {
+                def.affected = Some(antecedent.clone());
+            }
+            defs.extend(segment_defs);
+            continue;
+        }
         let mut segment_defs = parse_static_line_multi_inner(segment);
         // CR 608.2c: In an Aura/Equipment, a continuation sentence whose subject is
         // the pronoun "It" refers to the enchanted/equipped creature, not the
@@ -2148,6 +2174,35 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
         defs.extend(segment_defs);
     }
     Some(defs)
+}
+
+/// CR 611.3a: restate "[As long as <condition>, ]they [also] have|get <grant>."
+/// with a self subject ("… ~ has|gets <grant>."), so the sentence parses as
+/// the ordinary self static whose affected set the caller then replaces with
+/// the previous sentence's. `None` when the sentence is not such a
+/// continuation.
+fn restate_plural_pronoun_continuation(segment: &str) -> Option<String> {
+    let trimmed = segment.trim();
+    let lower = trimmed.to_lowercase();
+    if lower.len() != trimmed.len() {
+        return None;
+    }
+    let (rest, (condition, verb)) = (
+        opt(recognize((
+            tag::<_, _, OracleError<'_>>("as long as "),
+            take_until(", "),
+            tag(", "),
+        ))),
+        preceded(
+            (tag("they "), opt(tag("also "))),
+            alt((value("has ", tag("have ")), value("gets ", tag("get ")))),
+        ),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let condition = condition.map_or("", |c| &trimmed[..c.len()]);
+    let grant = &trimmed[trimmed.len() - rest.len()..];
+    Some(format!("{condition}~ {verb}{grant}"))
 }
 
 /// CR 608.2c: rebind a pronoun continuation's self-reference to the attached

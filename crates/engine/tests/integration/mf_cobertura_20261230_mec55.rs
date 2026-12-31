@@ -380,3 +380,76 @@ fn death_in_heaven_chapter_three_returns_its_creatures_face_down() {
         "sacrificed after III"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Radiant Destiny
+// ---------------------------------------------------------------------------
+
+const RADIANT_DESTINY: &str = "Ascend (If you control ten or more permanents, you get the city's blessing for the rest of the game.)\nAs this enchantment enters, choose a creature type.\nCreatures you control of the chosen type get +1/+1. As long as you have the city's blessing, they also have vigilance.";
+
+/// Three players; P0 controls Radiant Destiny (Elf chosen), a 2/2 Elf and a
+/// 2/2 Goblin, and P1 controls a 2/2 Elf. Returns (runner, P0's Elf, P0's
+/// Goblin, P1's Elf).
+fn radiant_board(blessing: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new_n_player(3, 55);
+    s.at_phase(Phase::PreCombatMain);
+    let destiny = s
+        .add_enchantment_from_oracle(P0, "Radiant Destiny", RADIANT_DESTINY)
+        .id();
+    let elf = s
+        .add_creature(P0, "Elf Scout", 2, 2)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let goblin = s
+        .add_creature(P0, "Goblin Raider", 2, 2)
+        .with_subtypes(vec!["Goblin"])
+        .id();
+    let their_elf = s
+        .add_creature(P1, "Elf Rival", 2, 2)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let mut runner = s.build();
+    // The enchantment is already on the battlefield, so its as-enters choice
+    // is written as the value it recorded then.
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&destiny)
+        .unwrap()
+        .chosen_attributes = vec![ChosenAttribute::CreatureType("Elf".to_string())];
+    if blessing {
+        runner.state_mut().city_blessing.insert(P0);
+    }
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+    (runner, elf, goblin, their_elf)
+}
+
+/// CR 611.3a + CR 702.131c: with the city's blessing, "they" are the
+/// creatures of the chosen type its controller controls: they get +1/+1 and
+/// vigilance; a Goblin and an opponent's Elf get neither.
+#[test]
+fn radiant_destiny_gives_its_creatures_vigilance_with_the_blessing() {
+    let (runner, elf, goblin, their_elf) = radiant_board(true);
+    let state = runner.state();
+    let elf = &state.objects[&elf];
+    assert_eq!((elf.power, elf.toughness), (Some(3), Some(3)));
+    assert!(
+        elf.has_keyword(&Keyword::Vigilance),
+        "the Elf has vigilance"
+    );
+    let goblin = &state.objects[&goblin];
+    assert_eq!((goblin.power, goblin.toughness), (Some(2), Some(2)));
+    assert!(!goblin.has_keyword(&Keyword::Vigilance));
+    let their_elf = &state.objects[&their_elf];
+    assert_eq!((their_elf.power, their_elf.toughness), (Some(2), Some(2)));
+    assert!(!their_elf.has_keyword(&Keyword::Vigilance));
+}
+
+#[test]
+fn radiant_destiny_without_the_blessing_is_only_the_anthem() {
+    let (runner, elf, _, _) = radiant_board(false);
+    let elf = &runner.state().objects[&elf];
+    assert_eq!((elf.power, elf.toughness), (Some(3), Some(3)));
+    assert!(!elf.has_keyword(&Keyword::Vigilance));
+}
