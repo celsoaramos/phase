@@ -1222,6 +1222,14 @@ pub fn prune_controller_untap_step_effects(state: &mut GameState, active_player:
                 // Keep the effect if NOT controlled by active player (not their untap step yet)
                 !is_active_controlled
             }
+            // CR 611.2a: a description fixed on one player's permanents
+            // ("creatures that player controls don't untap during the player's
+            // next untap step", Pollen Lullaby) expires after that player's next
+            // untap step.
+            TargetFilter::Typed(TypedFilter {
+                controller: Some(crate::types::ability::ControllerRef::SpecificPlayer { id }),
+                ..
+            }) => *id != active_player,
             // CR 109.5 + CR 611.2a: A filter-scoped restriction such as
             // "Lands you control don't untap during your next untap step"
             // expires after the resolving spell controller's next untap.

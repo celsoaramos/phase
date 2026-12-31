@@ -618,6 +618,9 @@ pub struct DeclaredSlotEntry {
     pub index: Option<usize>,
     /// The slot's target filter, matched against a demonstrative's noun.
     pub filter: TargetFilter,
+    /// CR 601.2c: the player the text makes choose this target ("that opponent
+    /// chooses target creature"); `None` for the ability's controller.
+    pub chooser: Option<TargetFilter>,
 }
 
 /// CR 608.2c: how the immediately preceding instruction produced the chain's

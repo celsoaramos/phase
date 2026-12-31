@@ -3574,8 +3574,15 @@ pub(crate) fn parse_combat_tax_body(input: &str) -> OracleResult<'_, CombatTaxPa
                 )),
             ),
         ),
+        // CR 508.1h + CR 509.1d: "for each attacking/blocking creature they
+        // control" (War Tax, War Cadence). The cost is determined from the
+        // creatures being declared, before any of them is attacking or blocking,
+        // so it is one payment per declared creature and never a board count.
         preceded(
-            tag_no_case(" for each attacking creature "),
+            alt((
+                tag_no_case(" for each attacking creature "),
+                tag_no_case(" for each blocking creature "),
+            )),
             controller_phrase_among_mixed_case(&[ControllerPhrase::THEY_CONTROL]),
         ),
     )))
@@ -3601,8 +3608,9 @@ pub(crate) fn parse_combat_tax_body(input: &str) -> OracleResult<'_, CombatTaxPa
     let dynamic_qty = dynamic_qty.or(for_each_qty);
 
     // Subject-driven affected filter:
-    //   - `Creatures` (Ghostly Prison family): opponents' creatures. `ControllerRef::Opponent`
-    //     resolves against the static's controller (the player benefiting from the tax).
+    //   - `Creatures` (Ghostly Prison family): opponents' creatures when the tax defends its
+    //     controller, every creature otherwise. `ControllerRef::Opponent` resolves against the
+    //     static's controller (the player benefiting from the tax).
     //   - `EnchantedCreature` (Brainwash): the attached-to creature — property `EnchantedBy`
     //     matches the aura's enchant target at runtime.
     //   - `EachCreatureWithCounters` (Nils): any creature carrying one or more counters of
@@ -3611,11 +3619,16 @@ pub(crate) fn parse_combat_tax_body(input: &str) -> OracleResult<'_, CombatTaxPa
     //     choose not to pay..." implying the static targets opponents in practice, but the
     //     rules text is controller-agnostic ("Each creature with one or more counters...").
     let affected = match subject {
-        // CR 105.2: opponents' creatures, optionally narrowed by a
-        // color predicate ("Nonblack creatures" → NotColor, etc.).
+        // CR 105.2: creatures, optionally narrowed by a color predicate
+        // ("Nonblack creatures" → NotColor, etc.). CR 508.1a: only an opponent's
+        // creature can attack "you" or "a planeswalker you control", so a tax
+        // that names what it defends covers the opponents' creatures. One that
+        // names nothing ("creatures can't block unless their controller pays",
+        // War Cadence, War Tax) covers every creature, its controller's own
+        // included.
         CombatTaxSubject::Creatures(color_prop) => TargetFilter::Typed(TypedFilter {
             type_filters: vec![TypeFilter::Creature],
-            controller: Some(ControllerRef::Opponent),
+            controller: defended.is_some().then_some(ControllerRef::Opponent),
             properties: color_prop.into_iter().collect(),
         }),
         CombatTaxSubject::EnchantedCreature => TargetFilter::Typed(TypedFilter {

@@ -2020,6 +2020,7 @@ fn condition_introduces_casting_player(cond_lower: &str) -> bool {
                     tag::<_, _, OracleError<'_>>("a player"),
                     tag("another player"),
                     tag("an opponent"),
+                    tag("enchanted player"),
                 )),
                 tag(" casts "),
             ),

@@ -240,6 +240,15 @@ pub(crate) fn player_damage_filter(player: PlayerId) -> DamageTargetFilter {
     }
 }
 
+/// CR 601.2d: the portion of a divided effect announced for `target`.
+fn divided_portion(ability: &ResolvedAbility, target: &TargetRef) -> Option<u32> {
+    ability
+        .distribution
+        .as_ref()?
+        .iter()
+        .find_map(|(recipient, portion)| (recipient == target).then_some(*portion))
+}
+
 fn any_player_damage_filter() -> DamageTargetFilter {
     DamageTargetFilter::Player {
         player: DamageTargetPlayerScope::Any,
@@ -815,6 +824,18 @@ pub fn resolve(
         && recipient_scope == EffectScope::Single;
     if host_on_targets {
         for selected_target in &targets_to_host {
+            // CR 601.2d + CR 615.7: a divided prevention shields each target with
+            // the portion announced for it (Angel of Salvation).
+            let shield = match divided_portion(ability, selected_target) {
+                Some(portion) => {
+                    let mut divided = shield.clone();
+                    divided.shield_kind = crate::types::ability::ShieldKind::Prevention {
+                        amount: PreventionAmount::Next(portion),
+                    };
+                    divided
+                }
+                None => shield.clone(),
+            };
             match selected_target {
                 TargetRef::Object(obj_id) => {
                     if !ability.target_pin_is_current(*obj_id, state) {

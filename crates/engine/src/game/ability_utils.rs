@@ -4948,11 +4948,27 @@ pub(crate) fn flatten_specified_targets_in_chain(ability: &ResolvedAbility) -> V
 /// top-level `ability.effect`; a divided effect only reaches the
 /// `WaitingFor::DistributeAmong` sites when it is the top-level node.
 fn distributing_node(ability: &ResolvedAbility) -> Option<&ResolvedAbility> {
-    matches!(
-        ability.effect,
-        Effect::DealDamage { .. } | Effect::PutCounter { .. }
-    )
-    .then_some(ability)
+    divisible_pool(&ability.effect).map(|_| ability)
+}
+
+/// CR 601.2d + CR 615.7: the amount an effect can divide among its recipients:
+/// the damage it deals, the counters it puts, or the damage it prevents.
+pub(crate) fn divisible_pool(effect: &Effect) -> Option<QuantityExpr> {
+    match effect {
+        Effect::DealDamage { amount, .. } => Some(amount.clone()),
+        Effect::PutCounter { count, .. } => Some(count.clone()),
+        Effect::PreventDamage {
+            amount,
+            amount_dynamic,
+            ..
+        } => amount_dynamic.clone().or(match amount {
+            PreventionAmount::Next(n) => Some(QuantityExpr::Fixed {
+                value: i32::try_from(*n).unwrap_or(i32::MAX),
+            }),
+            _ => None,
+        }),
+        _ => None,
+    }
 }
 
 /// CR 601.2d: The targets a division is distributed among — the distributing
@@ -4980,10 +4996,19 @@ pub fn distribution_targets(ability: &ResolvedAbility) -> Vec<TargetRef> {
 /// node (Shatterskull Smashing, Fight with Fire, Death to Our Enemies) — is
 /// among targets and was announced when the spell/ability was put on the stack
 /// (CR 601.2d; CR 603.12). An even split has no choice.
+///
+/// A counters division is chosen on resolution when the instruction states its
+/// recipients without "target" (Stumpsquall Hydra: "distribute X +1/+1 counters
+/// among it and any number of commanders"), which it carries as its choice timing.
 pub(crate) fn resolution_time_division(
     ability: &ResolvedAbility,
 ) -> Option<&crate::types::game_state::DistributionUnit> {
     let unit = ability.distribute.as_ref()?;
+    if matches!(unit, DistributionUnit::Counters(_)) {
+        return (ability.target_choice_timing == TargetChoiceTiming::Resolution
+            && matches!(ability.effect, Effect::PutCounter { .. }))
+        .then_some(unit);
+    }
     if !ability
         .effect
         .target_filter()
@@ -4991,9 +5016,9 @@ pub(crate) fn resolution_time_division(
     {
         return None;
     }
-    // Only the damage resolver pauses for a resolution-time division; a counters
-    // or life division among a tracked set has no resolver that offers the
-    // choice, so it is not classified as one (fail closed, not silently).
+    // The damage resolver is the only one that pauses for a division among a
+    // tracked set; a life division has no resolver that offers the choice, so it
+    // is not classified as one (fail closed, not silently).
     match unit {
         DistributionUnit::Damage => Some(unit),
         DistributionUnit::Counters(_)
@@ -6788,6 +6813,45 @@ pub(crate) fn target_announcer(state: &GameState, ability: &ResolvedAbility) -> 
     crate::game::targeting::resolve_effect_player_ref(state, ability, &TargetFilter::Opponent)
 }
 
+/// CR 601.2c + CR 109.4: the player who announces the slot now being answered when
+/// its text names them through a target announced just before it ("you choose target
+/// creature an opponent controls, and THAT OPPONENT chooses target creature", Mogg
+/// Assassin). They are unknown when the slots are built. `None` when the current
+/// slot belongs to no such instruction.
+pub(crate) fn announcer_named_by_earlier_target(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    selection: &TargetSelectionProgress,
+) -> Option<PlayerId> {
+    let mut before = ability.clone();
+    let mut link = &mut before;
+    // Cut the chain before the first instruction announced by the controller of an
+    // earlier target; the slots left are the ones answered ahead of its own.
+    loop {
+        let next_is_named = link
+            .sub_ability
+            .as_deref()?
+            .target_chooser
+            .as_ref()
+            .is_some_and(|chooser| matches!(chooser, TargetFilter::ParentTargetController));
+        if next_is_named {
+            link.sub_ability = None;
+            break;
+        }
+        link = link.sub_ability.as_deref_mut()?;
+    }
+    let first_slot = build_target_slots(state, &before).ok()?.len();
+    if selection.current_slot != first_slot {
+        return None;
+    }
+    let named = selection.selected_slots.get(first_slot.checked_sub(1)?)?;
+    match named {
+        Some(TargetRef::Object(id)) => state.objects.get(id).map(|object| object.controller),
+        Some(TargetRef::Player(player)) => Some(*player),
+        None => None,
+    }
+}
+
 /// CR 601.2c + CR 115.1: Collect the target slots contributed by `ability` (and
 /// its chained sub-abilities), stamping each slot's announcing player from the
 /// link's own `target_chooser`. The chooser is scoped per link: it is set before
@@ -7597,11 +7661,7 @@ pub(crate) fn distribution_pool_cap(
     distribute: Option<&crate::types::game_state::DistributionUnit>,
 ) -> Option<usize> {
     distribute?;
-    let amount = match &ability.effect {
-        Effect::DealDamage { amount, .. } => amount,
-        Effect::PutCounter { count, .. } => count,
-        _ => return None,
-    };
+    let amount = divisible_pool(&ability.effect)?;
     // CR 601.2d: "up to N divided as you choose" still divides the *resolved*
     // amount; peel the cap so the pool is the concrete number to distribute.
     let (inner, _) = amount.peel_up_to();

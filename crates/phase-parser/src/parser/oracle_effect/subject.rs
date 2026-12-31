@@ -12155,6 +12155,7 @@ mod tests {
         assert!(rest.is_empty());
         assert!(matches!(&target, TargetFilter::Or { filters } if filters.len() == 2));
         let slot = DeclaredSlotEntry {
+            chooser: None,
             index: Some(0),
             filter: target.clone(),
         };
@@ -12210,6 +12211,7 @@ mod tests {
             DeclaredSlotRegistry::Known(vec![
                 slot.clone(),
                 DeclaredSlotEntry {
+                    chooser: None,
                     index: Some(1),
                     ..slot
                 },

@@ -776,10 +776,7 @@ const FORK: &str = "Copy target instant or sorcery spell. You may choose new tar
 /// P0 copies their own Shock aimed at P1 and Parnesse triggers. P0 targets
 /// `target`, who copies it too when `accepts` and points that copy at P1's wall.
 /// Returns (who was asked to copy, who retargeted, P1's life, damage on the wall).
-fn parnesse(
-    target: Option<PlayerId>,
-    accepts: bool,
-) -> (Vec<PlayerId>, Vec<PlayerId>, i32, u32) {
+fn parnesse(target: Option<PlayerId>, accepts: bool) -> (Vec<PlayerId>, Vec<PlayerId>, i32, u32) {
     let mut s = GameScenario::new_n_player(3, 1);
     s.at_phase(Phase::PreCombatMain);
     s.add_creature_from_oracle(P0, "Parnesse, the Subtle Brush", 4, 4, PARNESSE);

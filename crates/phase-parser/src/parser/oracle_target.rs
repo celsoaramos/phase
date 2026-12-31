@@ -1370,6 +1370,39 @@ fn parse_another_target_player_than_event_player<'a>(
     ))
 }
 
+/// CR 102.2 + CR 603.2: "another one of your opponents" inside a trigger whose
+/// event names a player ("Whenever enchanted player casts …, attach this Aura to
+/// another one of your opponents chosen at random", Maddening Hex): any opponent
+/// but the event's player.
+#[inline(never)]
+fn parse_another_opponent_than_event_player<'a>(
+    text: &'a str,
+    ctx: &ParseContext,
+) -> Option<(TargetFilter, &'a str)> {
+    let event_player_named = ctx.trigger_event_player == Some(ControllerRef::TriggeringPlayer)
+        || ctx.relative_player_scope == Some(ControllerRef::TriggeringPlayer);
+    if !ctx.in_trigger || !event_player_named {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let ((), rest) = nom_on_lower(text, &lower, |i| {
+        value(
+            (),
+            terminated(
+                tag("another one of your opponents"),
+                peek(alt((eof, tag(" "), tag(","), tag(".")))),
+            ),
+        )
+        .parse(i)
+    })?;
+    Some((
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::OpponentOtherThanTriggering),
+        },
+        rest,
+    ))
+}
+
 fn parse_target_with_referent<'a>(
     text: &'a str,
     ctx: &mut ParseContext,
@@ -1898,6 +1931,10 @@ fn parse_target_with_referent<'a>(
     if let Some((filter, rest)) = parse_another_target_player_than_event_player(text, ctx) {
         return (filter, rest, TargetSyntax::TargetKeyword);
     }
+    // CR 102.2 + CR 603.2: "another one of your opponents" in the same position.
+    if let Some((filter, rest)) = parse_another_opponent_than_event_player(text, ctx) {
+        return (filter, rest, syntax);
+    }
 
     // "target" group — longest-match-first within
     if let Ok((after_target, _)) = tag::<_, _, OracleError<'_>>("target ").parse(lower.as_str()) {
@@ -2349,6 +2386,15 @@ fn parse_target_with_referent<'a>(
             syntax,
         );
     }
+    if let Some((slot, rest)) =
+        super::oracle_effect::resolve_slot_named_by_its_chooser(lower.as_str(), ctx)
+    {
+        return (
+            TargetFilter::ParentTargetSlot { index: slot },
+            &text[lower.len() - rest.len()..],
+            syntax,
+        );
+    }
     if let Some((filter, rest)) =
         parse_definite_parent_reference(lower.as_str(), &ctx.declared_target_slots)
     {
@@ -2514,6 +2560,16 @@ fn parse_target_with_referent<'a>(
             // for longest-match-first dispatch.
             value(TargetFilter::ParentTarget, tag("the permanent or player")),
             value(TargetFilter::ParentTarget, tag("the permanent")),
+            // CR 603.12 + CR 608.2c: "the copied creature" in the rider of an
+            // enters-as-a-copy choice (Wall of Stolen Identity) is the object that
+            // was copied, which the rider inherits as its parent target.
+            value(
+                TargetFilter::ParentTarget,
+                preceded(
+                    tag("the copied "),
+                    alt((tag("creature"), tag("permanent"), tag("card"))),
+                ),
+            ),
             // CR 608.2c: Cross-clause ordinal player anaphors. When a prior
             // sentence binds two distinct players via "<subject> chooses
             // target player ...", later sentences refer to them by ordinal:

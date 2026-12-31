@@ -1075,6 +1075,10 @@ fn bind_transient_effect(
             // populations independently, even when one definition contains both.
             let (rules, characteristics): (Vec<_>, Vec<_>) =
                 modifications.into_iter().partition(stays_live);
+            // CR 608.2h: the description stays live, but a player this resolution
+            // chose is fixed now (Pollen Lullaby: "creatures that player controls").
+            let mut affected = affected.clone();
+            pin_resolution_players(state, ability, &mut affected);
             install_transient(
                 state,
                 end_permission,
@@ -2210,7 +2214,8 @@ pub(crate) fn snapshot_transient_modifications(
 
     modifications
         .iter()
-        .flat_map(|modification| latch_referent_color_protection(state, ability, modification))
+        .map(|modification| latch_announced_x_tax(ability, modification))
+        .flat_map(|modification| latch_referent_color_protection(state, ability, &modification))
         .map(|modification| match &modification {
             ContinuousModification::AddDynamicPower { value }
                 if !quantity_expr_uses_recipient(value) =>
@@ -2525,6 +2530,31 @@ pub(crate) fn snapshot_transient_modifications(
 /// (Samite Elder); gone, its colors as it last existed there (Éowyn's ruling).
 /// A referent with no colors, or none at all, adds nothing (CR 609.3). Every
 /// other modification passes through unchanged.
+/// CR 107.3a + CR 107.3i: an attack or block tax this ability creates ("creatures
+/// can't block unless their controller pays {X} for each …", War Cadence) uses the X
+/// announced for the ability, which is known only while it resolves.
+fn latch_announced_x_tax(
+    ability: &ResolvedAbility,
+    modification: &ContinuousModification,
+) -> ContinuousModification {
+    let mut latched = modification.clone();
+    if let (Some(x), ContinuousModification::GrantStaticAbility { definition }) =
+        (ability.chosen_x, &mut latched)
+    {
+        if let Some(StaticCondition::UnlessPay {
+            cost,
+            scaling:
+                crate::types::ability::UnlessPayScaling::Flat
+                | crate::types::ability::UnlessPayScaling::PerAffectedCreature,
+            ..
+        }) = &mut definition.condition
+        {
+            cost.concretize_x(x);
+        }
+    }
+    latched
+}
+
 fn latch_referent_color_protection(
     state: &GameState,
     ability: &ResolvedAbility,

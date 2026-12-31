@@ -20493,7 +20493,7 @@ fn parse_effect_clause_inner_with_damage_context(
         && scan_contains_phrase(&lower, "counter")
         && scan_contains_phrase(&lower, "among")
     {
-        if let Some(clause) = try_parse_distribute_counters(&lower, text) {
+        if let Some(clause) = try_parse_distribute_counters(&lower, text, ctx) {
             return clause;
         }
     }
@@ -38940,7 +38940,8 @@ fn try_parse_targeted_player_may_copy_spell(
     copy.optional = true;
     copy.optional_player = Some(TargetFilter::Player);
     let mut clause = parsed_clause(Effect::TargetOnly { target: player });
-    clause.multi_target = up_to_one.map(|_| MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 }));
+    clause.multi_target =
+        up_to_one.map(|_| MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 }));
     clause.sub_ability = Some(Box::new(copy));
     Some(clause)
 }
@@ -43473,8 +43474,20 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
             .multi_target
             .as_ref()
             .or(clause.parsed.multi_target.as_ref());
-        let mut nodes: Vec<(&Effect, Option<&MultiTargetSpec>, bool, TargetChoiceTiming)> =
-            vec![(&clause.parsed.effect, head_multi, false, head_timing)];
+        #[allow(clippy::type_complexity)]
+        let mut nodes: Vec<(
+            &Effect,
+            Option<&MultiTargetSpec>,
+            bool,
+            TargetChoiceTiming,
+            Option<&TargetFilter>,
+        )> = vec![(
+            &clause.parsed.effect,
+            head_multi,
+            false,
+            head_timing,
+            clause.target_chooser.as_ref(),
+        )];
         let mut sub = clause.parsed.sub_ability.as_deref();
         while let Some(def) = sub {
             nodes.push((
@@ -43488,10 +43501,11 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
                     def.sub_ability.is_some(),
                     lower::target_choice_timing_for_clause_sub(clause, def),
                 ),
+                def.target_chooser.as_ref(),
             ));
             sub = def.sub_ability.as_deref();
         }
-        for (effect, multi, optional_targeting, timing) in nodes {
+        for (effect, multi, optional_targeting, timing, chooser) in nodes {
             // CR 701.14a + CR 601.2c: a fight announces its declared fighters
             // in order (`fight_declared_slot_filters`, the authority the cast
             // pipeline's slot collection mirrors), one slot each.
@@ -43510,6 +43524,7 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
                 }
                 for filter in fighters {
                     entries.push(DeclaredSlotEntry {
+                        chooser: chooser.cloned(),
                         index: next_index,
                         filter: filter.clone(),
                     });
@@ -43533,6 +43548,7 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
             let Some(count) = count else {
                 // Variable count: this node's slot and every later one are unnumbered.
                 entries.push(DeclaredSlotEntry {
+                    chooser: chooser.cloned(),
                     index: None,
                     filter: filter.clone(),
                 });
@@ -43541,6 +43557,7 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
             };
             for _ in 0..count {
                 entries.push(DeclaredSlotEntry {
+                    chooser: chooser.cloned(),
                     index: next_index,
                     filter: filter.clone(),
                 });
@@ -43598,6 +43615,7 @@ pub(crate) fn lowered_spell_declared_slot_registry(
                         Some(count) => {
                             for _ in 0..count {
                                 entries.push(DeclaredSlotEntry {
+                                    chooser: def.target_chooser.clone(),
                                     index: next_index,
                                     filter: filter.clone(),
                                 });
@@ -43606,6 +43624,7 @@ pub(crate) fn lowered_spell_declared_slot_registry(
                         }
                         None => {
                             entries.push(DeclaredSlotEntry {
+                                chooser: def.target_chooser.clone(),
                                 index: None,
                                 filter: filter.clone(),
                             });
@@ -43644,6 +43663,7 @@ fn seeded_declared_slot_registry(
     let mut entries = seed.clone();
     entries.extend(own.into_iter().map(|entry| {
         DeclaredSlotEntry {
+            chooser: entry.chooser,
             index: entry
                 .index
                 .zip(offset)
@@ -43675,6 +43695,48 @@ pub(crate) fn resolve_declared_slot_anaphor<'a>(
         return None;
     }
     declared_slot_named_by(&anaphor, &ctx.chain_declared_slots).map(|slot| (slot, rest))
+}
+
+/// CR 601.2c + CR 608.2c: "the creature you chose" / "the creature your opponent
+/// chose" (Mogg Assassin) names the declared slot by who chose it: the one the
+/// ability's controller announced, or the one another player did. Zero or several
+/// matching slots, or an unnumbered one, give `None`.
+pub(crate) fn resolve_slot_named_by_its_chooser<'a>(
+    phrase_lower: &'a str,
+    ctx: &ParseContext,
+) -> Option<(usize, &'a str)> {
+    let DeclaredSlotRegistry::Known(entries) = &ctx.chain_declared_slots else {
+        return None;
+    };
+    let (rest, anaphor) = parse_definite_anaphor(phrase_lower).ok()?;
+    let (rest, by_controller) = terminated(
+        alt((
+            value(true, tag::<_, _, OracleError<'_>>(" you chose")),
+            value(
+                false,
+                alt((tag(" your opponent chose"), tag(" that opponent chose"))),
+            ),
+        )),
+        not(satisfy(|c: char| c.is_alphanumeric())),
+    )
+    .parse(rest)
+    .ok()?;
+    let mut named = entries.iter().filter(|entry| {
+        entry.chooser.is_none() == by_controller && anaphor.names_slot(&entry.filter)
+    });
+    match (named.next(), named.next()) {
+        (Some(entry), None) => entry.index.map(|slot| (slot, rest)),
+        _ => None,
+    }
+}
+
+/// Whether the ability's controller and another player each announced a target.
+fn targets_have_several_choosers(registry: &DeclaredSlotRegistry) -> bool {
+    let DeclaredSlotRegistry::Known(entries) = registry else {
+        return false;
+    };
+    entries.iter().any(|entry| entry.chooser.is_none())
+        && entries.iter().any(|entry| entry.chooser.is_some())
 }
 
 /// CR 601.2c + CR 608.2c: the declared-slot index the anaphor's noun phrase
@@ -65978,6 +66040,7 @@ pub(crate) fn finalize_effect_chain(def: &mut AbilityDefinition) {
     fold_speed_floor_sentences(def);
     rewrite_choose_tracked_set_exclusion(def);
     lower_random_player_recipient_to_choice(def);
+    offer_player_or_their_planeswalker_as_damage_recipient(def);
     fold_additional_combat_attacker_restriction(def);
     normalize_each_player_search_shuffle(def);
     normalize_optional_scoped_search_shuffle(def);
@@ -66043,8 +66106,104 @@ fn lower_random_player_recipient_to_choice(def: &mut AbilityDefinition) {
     }
 }
 
-/// The player choice a random player recipient makes: any opponent, or any
-/// player.
+/// CR 608.2d + CR 120.3: "deals N damage to that player or a planeswalker that
+/// player controls" (Vial Smasher the Fierce, Curse of the Pierced Heart) names no
+/// target; the controller picks the recipient as the damage is dealt. While the
+/// player controls a planeswalker the instruction is a choice between them and
+/// one of their planeswalkers; otherwise it deals the damage to the player.
+fn offer_player_or_their_planeswalker_as_damage_recipient(def: &mut AbilityDefinition) {
+    let mut node = Some(def);
+    while let Some(current) = node {
+        if let Some((player, planeswalker)) = player_or_their_planeswalker(current) {
+            let mut to_player = current.clone();
+            if let Some(target) = to_player.effect.target_filter_mut() {
+                *target = player;
+            }
+            to_player.sub_link = SubAbilityLink::default();
+            to_player.description = Some("Deal the damage to that player".to_string());
+            let mut to_planeswalker = AbilityDefinition::new(
+                current.kind,
+                Effect::TargetOnly {
+                    target: planeswalker.clone(),
+                },
+            );
+            to_planeswalker.target_choice_timing = TargetChoiceTiming::Resolution;
+            to_planeswalker.description =
+                Some("Deal the damage to a planeswalker they control".to_string());
+            let mut damage = to_player.clone();
+            damage.description = None;
+            if let Some(target) = damage.effect.target_filter_mut() {
+                *target = TargetFilter::ParentTarget;
+            }
+            to_planeswalker.sub_ability = Some(Box::new(damage));
+            current.condition = Some(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount {
+                        filter: planeswalker,
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            });
+            current.else_ability = Some(Box::new(to_player.clone()));
+            *current.effect = Effect::ChooseOneOf {
+                chooser: PlayerFilter::Controller,
+                branches: vec![to_player, to_planeswalker],
+                kind: ChooseOneOfKind::Ordinary,
+            };
+        }
+        node = current.sub_ability.as_deref_mut();
+    }
+}
+
+/// The two recipients of an untargeted "that player or a planeswalker that player
+/// controls" damage instruction with nothing after it.
+fn player_or_their_planeswalker(def: &AbilityDefinition) -> Option<(TargetFilter, TargetFilter)> {
+    let Effect::DealDamage {
+        target: TargetFilter::Or { filters },
+        ..
+    } = &*def.effect
+    else {
+        return None;
+    };
+    let [player, TargetFilter::Typed(permanent)] = filters.as_slice() else {
+        return None;
+    };
+    let controller = match player {
+        TargetFilter::TriggeringPlayer => ControllerRef::TriggeringPlayer,
+        TargetFilter::Typed(TypedFilter {
+            type_filters,
+            controller: Some(controller @ ControllerRef::ChosenPlayer { .. }),
+            properties,
+        }) if type_filters.is_empty() && properties.is_empty() => controller.clone(),
+        _ => return None,
+    };
+    // The second leg's "that player" is the first leg's; the type-phrase reader
+    // leaves it at its unbound default.
+    let same_player = permanent.controller.as_ref() == Some(&controller)
+        || permanent.controller == Some(ControllerRef::You);
+    let plain = def.sub_ability.is_none()
+        && def.else_ability.is_none()
+        && def.condition.is_none()
+        && def.multi_target.is_none()
+        && def.distribute.is_none()
+        && !def.optional
+        && !def.optional_targeting;
+    if !plain
+        || !same_player
+        || permanent.type_filters != [TypeFilter::Planeswalker]
+        || !permanent.properties.is_empty()
+    {
+        return None;
+    }
+    Some((
+        player.clone(),
+        TargetFilter::Typed(TypedFilter::new(TypeFilter::Planeswalker).controller(controller)),
+    ))
+}
+
+/// The player choice a random player recipient makes: any opponent, any opponent
+/// but the one the trigger event names, or any player.
 fn random_player_choice_type(target: &TargetFilter) -> Option<ChoiceType> {
     match target {
         TargetFilter::Player => Some(ChoiceType::Player {
@@ -66056,6 +66215,15 @@ fn random_player_choice_type(target: &TargetFilter) -> Option<ChoiceType> {
         {
             Some(ChoiceType::Opponent {
                 restriction: None,
+                distinctness: PlayerChoiceDistinctness::Independent,
+            })
+        }
+        // "another one of your opponents chosen at random" (Maddening Hex).
+        TargetFilter::PlayerMatching { player }
+            if matches!(**player, PlayerFilter::OpponentOtherThanTriggering) =>
+        {
+            Some(ChoiceType::Opponent {
+                restriction: Some(player.clone()),
                 distinctness: PlayerChoiceDistinctness::Independent,
             })
         }
@@ -67930,6 +68098,12 @@ fn parse_coin_flip_outcome(
     damage_context: DamageTargetContext,
 ) -> (Box<AbilityDefinition>, bool) {
     let parse = |text: &str, ctx: &mut ParseContext| {
+        // CR 601.2c + CR 608.2c: an outcome that destroys "the creature your
+        // opponent chose" (Mogg Assassin) reads the targets announced before the
+        // flip, which only a chain with more than one chooser tells apart.
+        if targets_have_several_choosers(&ctx.chain_declared_slots) {
+            ctx.spell_line_slot_seed = Some(ctx.chain_declared_slots.clone());
+        }
         let ir = match scope {
             Some(scope) => ctx.with_player_scope(scope.clone(), |ctx| {
                 parse_effect_chain_ir_with_damage_context(
@@ -68023,10 +68197,12 @@ fn clause_player_choice_count(clause: &ParsedEffectClause) -> u8 {
         .fold(0u8, |count, effect| {
             count.saturating_add(u8::from(matches!(
                 effect,
-                Effect::Choose {
-                    choice_type: ChoiceType::Player { .. } | ChoiceType::Opponent { .. },
-                    ..
-                }
+                // CR 701.30b: "clash with an opponent" means "choose an opponent".
+                Effect::Clash
+                    | Effect::Choose {
+                        choice_type: ChoiceType::Player { .. } | ChoiceType::Opponent { .. },
+                        ..
+                    }
             )))
         })
 }
@@ -68044,6 +68220,7 @@ fn disjunctive_target_type_guard(
     let [DeclaredSlotEntry {
         index: Some(0),
         filter: slot @ TargetFilter::Or { filters },
+        ..
     }] = slots.as_slice()
     else {
         return None;
@@ -70022,17 +70199,32 @@ fn parse_effect_chain_ir_body(
             if else_inherits_parent && ctx.object_pronoun_ref.is_none() {
                 ctx.object_pronoun_ref = Some(TargetFilter::ParentTarget);
             }
-            let mut else_def = gated_rest_otherwise_def(builder.clauses(), else_text, kind, ctx)
-                .unwrap_or_else(|| {
-                    let ir = parse_effect_chain_ir_with_damage_context(
-                        else_text,
-                        kind,
-                        ctx,
-                        0,
-                        Some(damage_context),
-                    );
-                    lower_effect_chain_ir(&ir)
-                });
+            // CR 608.2c: "that player" in the else names the player the chain chose
+            // (Captivating Glance: the opponent clashed with), unless a later
+            // instruction targeted a player (Pulling Teeth).
+            let chosen_player = chain_chosen_player_scope.clone().filter(|_| {
+                !builder.clauses().iter().any(|clause| {
+                    clause.parsed.effect.target_filter() == Some(&TargetFilter::Player)
+                })
+            });
+            let parse_else = |ctx: &mut ParseContext| {
+                gated_rest_otherwise_def(builder.clauses(), else_text, kind, ctx).unwrap_or_else(
+                    || {
+                        let ir = parse_effect_chain_ir_with_damage_context(
+                            else_text,
+                            kind,
+                            ctx,
+                            chain_chosen_player_count,
+                            Some(damage_context),
+                        );
+                        lower_effect_chain_ir(&ir)
+                    },
+                )
+            };
+            let mut else_def = match chosen_player {
+                Some(scope) => ctx.with_player_scope(scope, parse_else),
+                None => parse_else(ctx),
+            };
             ctx.object_pronoun_ref = saved_object_pronoun_ref;
             ctx.parent_target_available = saved_parent_target_available;
             // CR 611.2a + CR 400.7: an else that returns an object then animates it
@@ -74361,6 +74553,13 @@ fn parse_effect_chain_ir_body(
 
         // CR 608.2c: advance once per finalized chunk, including player choices
         // nested in its own sub-ability chain. Speculative parses only read it.
+        // CR 701.30b + CR 608.2c: the opponent a clash chooses is "that player" in
+        // the rest of the text (Pollen Lullaby, Captivating Glance).
+        if matches!(clause.effect, Effect::Clash) {
+            ctx.relative_player_scope = Some(ControllerRef::ChosenPlayer {
+                index: ctx.chosen_player_count,
+            });
+        }
         ctx.chosen_player_count = ctx
             .chosen_player_count
             .saturating_add(clause_player_choice_count(&clause));

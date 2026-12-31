@@ -18465,6 +18465,13 @@ pub(crate) fn finish_clash_resolution(
             tail.mirror_targets_from(ability);
         }
         apply_parent_chain_context(&mut tail, ability, None, state);
+        // CR 701.30b + CR 608.2c: the opponent the clash chose is a player this
+        // resolution has chosen, so "that player" in the tail names them.
+        if let Some(opponent) = clash.opponent {
+            let mut chosen = ability.chosen_players.clone();
+            chosen.push(opponent);
+            tail.set_chosen_players_recursive(&chosen);
+        }
         tail.context.optional_effect_performed = clash.result == Some(ClashResult::Won);
         // CR 701.30d + CR 608.2c: this immediate rider reads THIS clash,
         // not an enclosing ETB trigger retained in the continuation context.
@@ -19314,6 +19321,8 @@ pub(crate) fn awaits_resolution_object_choice(ability: &ResolvedAbility) -> bool
     ability.target_choice_timing == TargetChoiceTiming::Resolution
         && needs_resolution_object_choice
         && ability.distribution.is_none()
+        // A division names its recipients and their portions in one choice.
+        && crate::game::ability_utils::resolution_time_division(ability).is_none()
 }
 
 /// CR 115.10 + CR 115.10a + CR 608.2d: the battlefield objects a resolution-time object
@@ -25941,12 +25950,17 @@ fn resolve_chosen_target_loop_then_tail(
     let boundary = state.resolution_stack.capture_child_boundary();
     let progress = resolve_chain_body(state, &repeated, events, depth, payment_choice)?;
     if progress.is_pending() {
-        state
-            .insert_ability_continuation_parent_at_child_boundary(
-                PendingContinuation::new(tail, state),
-                boundary,
-            )
-            .expect("the paused repetition's frames sit above the tail's boundary");
+        let pending = PendingContinuation::new(tail, state);
+        match state.insert_ability_continuation_parent_at_child_boundary(pending.clone(), boundary)
+        {
+            Ok(()) => {}
+            // The last repetition paused on a prompt that parked nothing (the one
+            // target of Change of Plans connives), so the tail is all that is left.
+            Err(crate::types::resolution::ResolutionStackError::NoActiveChild) => {
+                state.park_ability_continuation(pending)
+            }
+            Err(error) => return Err(EffectError::InvalidParam(error.to_string())),
+        }
         return Ok(progress);
     }
     resolve_ability_chain_step(state, &tail, events, depth + 1)

@@ -20212,9 +20212,13 @@ fn apply_non_priority_pass_action(
                             )
                             .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
                         }
-                        DistributionUnit::EvenSplitDamage
-                        | DistributionUnit::Counters(_)
-                        | DistributionUnit::Life => {
+                        DistributionUnit::Counters(_) => {
+                            let mut divided = (*pending_effect).clone();
+                            divided.distribution = Some(distribution.clone());
+                            effects::counters::resolve_add(state, &divided, &mut events)
+                                .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                        }
+                        DistributionUnit::EvenSplitDamage | DistributionUnit::Life => {
                             return Err(EngineError::InvalidAction(
                                 "no resolver pauses for this division unit at resolution"
                                     .to_string(),

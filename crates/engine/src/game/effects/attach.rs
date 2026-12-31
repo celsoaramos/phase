@@ -7,9 +7,9 @@ use crate::game::targeting::is_phased_in_battlefield_permanent;
 use crate::game::targeting::resolved_object_ids_for_filter;
 use crate::game::targeting::EventReferentBinding;
 use crate::types::ability::{
-    AbilityCondition, AttachCardinality, AttachSelection, AttachmentReferent, DamageSource, Effect,
-    EffectError, EffectKind, FilterProp, MultiTargetSpec, QuantityExpr, ResolvedAbility,
-    TargetChoiceTiming, TargetFilter, TargetRef, TypedFilter,
+    AbilityCondition, AttachCardinality, AttachSelection, AttachmentReferent, ControllerRef,
+    DamageSource, Effect, EffectError, EffectKind, FilterProp, MultiTargetSpec, QuantityExpr,
+    ResolvedAbility, TargetChoiceTiming, TargetFilter, TargetRef, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
@@ -432,8 +432,29 @@ fn resolve_attachment_members(
     // CR 702.5d + CR 303.4b: a player host ("attach this Aura to that player")
     // is read from the resolving trigger's context, never from the object-host
     // tiers below.
-    if matches!(target_filter, TargetFilter::TriggeringPlayer) {
-        let host = resolve_triggering_player_attach_host(state, ability);
+    let player_host = match target_filter {
+        TargetFilter::TriggeringPlayer => {
+            Some(resolve_triggering_player_attach_host(state, ability))
+        }
+        // CR 608.2c + CR 303.4b: the player an earlier instruction of this
+        // resolution chose ("attach this Aura to another one of your opponents
+        // chosen at random", Maddening Hex). Nobody chosen, nowhere to go.
+        TargetFilter::Typed(TypedFilter {
+            type_filters,
+            controller: Some(controller @ ControllerRef::ChosenPlayer { .. }),
+            properties,
+        }) if type_filters.is_empty() && properties.is_empty() => {
+            Some(crate::game::filter::controller_ref_player(
+                state,
+                ability.source_id,
+                Some(ability.controller),
+                Some(ability),
+                controller,
+            ))
+        }
+        _ => None,
+    };
+    if let Some(host) = player_host {
         deliver_player_host_attach(
             state,
             ability,
