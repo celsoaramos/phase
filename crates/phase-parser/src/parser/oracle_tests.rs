@@ -26912,6 +26912,66 @@ fn last_counter_self_trigger_casts_its_exiled_source() {
     );
 }
 
+/// CR 107.3f + CR 107.3i + CR 701.20a: "reveal X <type> cards in your hand"
+/// chooses X by the reveal (Nightshade Assassin), so it is an any-number reveal
+/// of the typed cards and the later -X/-X reads the number revealed, not a cost
+/// X the trigger never had. Control: an untyped "X cards from their hand"
+/// stays a counted reveal.
+#[test]
+fn reveal_x_typed_cards_from_hand_defines_x_as_the_number_revealed() {
+    let parsed = parse_oracle_text(
+        "First strike\nWhen this creature enters, you may reveal X black cards in your hand. If you do, target creature gets -X/-X until end of turn.\nMadness {1}{B}",
+        "Nightshade Assassin",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Assassin".to_string()],
+    );
+    let reveal = parsed.triggers[0].execute.as_deref().expect("reveal");
+    let Effect::RevealHand {
+        target: TargetFilter::Controller,
+        card_filter: TargetFilter::Typed(filter),
+        cardinality: crate::types::ability::ObjectSelectionCardinality::AnyNumber,
+        ..
+    } = reveal.effect.as_ref()
+    else {
+        panic!(
+            "expected an any-number hand reveal, got {:?}",
+            reveal.effect
+        );
+    };
+    assert!(
+        filter.properties.contains(&FilterProp::HasColor {
+            color: ManaColor::Black
+        }),
+        "black cards, got {filter:?}"
+    );
+    let pump = reveal.sub_ability.as_deref().expect("-X/-X");
+    let Effect::Pump {
+        power, toughness, ..
+    } = pump.effect.as_ref()
+    else {
+        panic!("expected a pump, got {:?}", pump.effect);
+    };
+    for pt in [power, toughness] {
+        let shown = format!("{pt:?}");
+        assert!(
+            shown.contains("FilteredTrackedSetSize"),
+            "X is the revealed count: {shown}"
+        );
+        assert!(!shown.contains("CostXPaid"), "no cost X: {shown}");
+    }
+
+    let counted = crate::parser::oracle_effect::parse_effect_chain(
+        "Target opponent reveals X cards from their hand.",
+        AbilityKind::Spell,
+    );
+    let shown = format!("{:?}", counted.effect);
+    assert!(
+        !shown.contains("AnyNumber"),
+        "an untyped X stays a counted reveal: {shown}"
+    );
+}
+
 /// CR 608.2c + CR 109.2: "If that card is a land card" after a reveal gates on
 /// the revealed card, exactly as "If it's a land card" does — never on the
 /// Aura's enchanted creature that "that creature" later names.

@@ -16449,13 +16449,35 @@ pub(super) fn compute_sentence_where_x(chunks: &[ClauseChunk]) -> Vec<Option<Str
     // than or equal to the number of cards in your library, ...") resolve to
     // the earlier binding. A later sentence with its own binding shadows.
     let mut current: Option<String> = None;
-    for slot in out.iter_mut() {
+    for (slot, chunk) in out.iter_mut().zip(chunks) {
         match slot {
             Some(_) => current = slot.clone(),
             None => *slot = current.clone(),
         }
+        // CR 107.3f + CR 107.3i: "reveal X <type> cards in your hand" chooses X
+        // by the reveal itself (Nightshade Assassin: "you may reveal X black
+        // cards in your hand. If you do, target creature gets -X/-X"), so every
+        // later X is the number of cards revealed this way.
+        if current.is_none() && reveal_defines_x(&chunk.text) {
+            current = Some("the number of cards revealed this way".to_string());
+        }
     }
     out
+}
+
+/// CR 107.3f: an instruction that reveals X typed cards from a hand defines X
+/// as the number it reveals ("you may reveal X black cards in your hand").
+fn reveal_defines_x(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let defines = (
+        opt(tag::<_, _, OracleError<'_>>("you may ")),
+        alt((tag("reveal x "), tag("reveals x "))),
+        not(tag("cards")),
+        take_until(" cards "),
+        alt((tag(" cards in "), tag(" cards from "))),
+    )
+        .parse(lower.trim_start());
+    defines.is_ok()
 }
 
 /// CR 611.2a + CR 608.2c: Compute, for each chunk, the LEADING duration its

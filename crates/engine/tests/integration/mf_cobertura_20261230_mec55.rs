@@ -153,3 +153,104 @@ fn bounty_of_skemfar_both_keeps_are_optional() {
     );
     assert!(state.stack.is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Nightshade Assassin
+// ---------------------------------------------------------------------------
+
+const NIGHTSHADE_ASSASSIN: &str = "First strike\nWhen this creature enters, you may reveal X black cards in your hand. If you do, target creature gets -X/-X until end of turn.\nMadness {1}{B}";
+
+/// Three players. P0 casts Nightshade Assassin with two black cards and a red
+/// card left in hand; P1 controls a 4/4. P0 reveals `reveal(black)` of the
+/// black cards. Returns the runner, the 4/4 and the cards revealable.
+fn cast_assassin(
+    reveal: impl Fn(&[ObjectId]) -> Vec<ObjectId>,
+) -> (GameRunner, ObjectId, Vec<ObjectId>, Vec<ObjectId>) {
+    let mut s = GameScenario::new_n_player(3, 55);
+    s.at_phase(Phase::PreCombatMain);
+    let brute = s.add_creature(P1, "Brute", 4, 4).id();
+    let mut black = Vec::new();
+    for name in ["Night Card A", "Night Card B"] {
+        black.push(
+            s.add_creature_to_hand(P0, name, 1, 1)
+                .with_color(vec![ManaColor::Black])
+                .id(),
+        );
+    }
+    let red = s
+        .add_creature_to_hand(P0, "Ember Card", 1, 1)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let assassin = s
+        .add_creature_to_hand_from_oracle(P0, "Nightshade Assassin", 2, 1, NIGHTSHADE_ASSASSIN)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Black; 2],
+        })
+        .with_color(vec![ManaColor::Black])
+        .id();
+    s.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![]); 4],
+    );
+    let mut runner = s.build();
+    runner.cast(assassin).commit();
+    runner.resolve_top();
+    let mut offered = Vec::new();
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(brute)),
+                    })
+                    .expect("target the 4/4");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("reveal");
+            }
+            WaitingFor::RevealChoice { cards, .. } => {
+                offered = cards.clone();
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: reveal(&cards),
+                    })
+                    .expect("choose the cards to reveal");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    let _ = red;
+    (runner, brute, black, offered)
+}
+
+#[test]
+fn nightshade_assassin_shrinks_by_the_black_cards_revealed() {
+    let (runner, brute, black, offered) = cast_assassin(|cards| cards.to_vec());
+    let mut offered = offered;
+    offered.sort();
+    let mut expected = black.clone();
+    expected.sort();
+    assert_eq!(offered, expected, "only the black cards can be revealed");
+    let state = runner.state();
+    assert_eq!(state.objects[&brute].power, Some(2), "4/4 gets -2/-2");
+    assert_eq!(state.objects[&brute].toughness, Some(2));
+    assert!(state.stack.is_empty());
+}
+
+#[test]
+fn nightshade_assassin_x_is_the_number_chosen() {
+    let (runner, brute, _, _) = cast_assassin(|cards| cards[..1].to_vec());
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&brute].power,
+        Some(3),
+        "one card revealed: -1/-1"
+    );
+    assert_eq!(state.objects[&brute].toughness, Some(3));
+}

@@ -6702,6 +6702,21 @@ fn parse_hand_reveal_target_and_card_filter(
             ),
             tag::<_, _, OracleError<'_>>("any number of "),
         ),
+        // CR 107.3f + CR 701.20a: "reveal X <type> cards in your hand" — X is not
+        // defined anywhere else, so its controller chooses it as the reveal
+        // happens, by choosing which matching cards to reveal (Nightshade
+        // Assassin); later instructions read X as the number revealed
+        // (`compute_sentence_where_x`). An untyped "X cards from <hand>" keeps the
+        // counted reveal below.
+        value(
+            (
+                ObjectSelectionCardinality::AnyNumber,
+                " cards",
+                " cards in ",
+                " cards from ",
+            ),
+            terminated(tag("x "), not(tag("cards"))),
+        ),
         // CR 608.2d: "up to <N> [type] cards from your hand" (Vault 21: House
         // Gambit) — the bounded form of "any number": zero through N matching
         // cards, and only the chosen ones are revealed.
