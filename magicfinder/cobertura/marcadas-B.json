@@ -87,8 +87,8 @@
    "trechos": [
     "If a noncreature permanent under your control was destroyed this turn by a spell or ability an opponent controlled, you may pay {G} rather than pay this spell's mana cost."
    ],
-   "resultado": "defeito",
-   "nota": "O custo alternativo {G} virou um efeito PayCost na resolução; falta o custo alternativo com a condição de permanente destruída por oponente."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261231-cel65: O custo alternativo {G} virou um casting option com condição: uma permanente não criatura sua destruída neste turno por mágica ou habilidade de um oponente (CR 701.8a + CR 609.1 + CR 118.9). O motor passou a guardar cada destruição do turno (com quem a causou) e a nova QuantityRef DestroyedThisTurn lê esse registro. No teste, o Shatter de P1 destrói o Sol Ring de P0 e o Cobra Trap sai por {G} e cria quatro Snakes; com o Shatter conjurado pelo próprio P0, a condição falha e {G} não basta. Testes cobra_trap_costs_g_after_an_opponent_destroys_your_noncreature_permanent e trap_alternative_cost_reads_a_destroyed_this_turn_condition."
   },
   {
    "carta": "Death's Presence",
@@ -235,8 +235,8 @@
    "trechos": [
     "If that creature is a Demon, it deals damage equal to its power to each opponent."
    ],
-   "resultado": "defeito",
-   "nota": "O dano usa o poder da própria Champion (Source) e sai dela; deveria ser a criatura revelada, se for Demon."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261231-cel65: \"That creature\" e \"it\" agora são a carta revelada que entrou no campo: a condição Demon testa essa carta, ela causa o dano e o valor é o poder dela (CR 608.2c + CR 120.1). Teste aspiring_champion_revealed_demon_deals_its_power_to_each_opponent (3 jogadores): revelado um Demon of Death's Gate, P1 fica com 8 (3 do combate + 9) e P2 com 11; controle aspiring_champion_revealed_non_demon_deals_no_damage com Grizzly Bears. Parser: revealed_permanent_is_the_subject_of_the_gated_damage."
   },
   {
    "carta": "Behemoth of Vault 0",
@@ -262,8 +262,8 @@
    "trechos": [
     "When this creature is turned face up, you may choose new targets for any number of other spells and/or abilities."
    ],
-   "resultado": "defeito",
-   "nota": "O filtro StackSpell aceita só mágicas; \"and/or abilities\" fica de fora."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261231-cel65: Ao ser virada para cima, a habilidade não escolhe mais uma única mágica como alvo: oferece novos alvos a cada mágica e habilidade na pilha, uma por vez, sem mirar nenhuma, e o jogador mantém os alvos das que não quer mudar (CR 115.7d). No teste, P0 conjura Shock em P1 e Giant Growth no próprio Grizzly Bears, vira Boltbender para cima, mantém o alvo do Giant Growth e passa o Shock para o Grizzly Bears de P1: P1 fica com 20 de vida, o urso dele morre e o de P0 fica 5/5. Teste boltbender_offers_new_targets_for_each_spell_on_the_stack. O registro de protocolo 6ec3064b cobre o campo novo do efeito."
   },
   {
    "carta": "Breathkeeper Seraph",
@@ -503,8 +503,8 @@
    "trechos": [
     "You may cast spells from the top of your library by sacrificing a nonland permanent in addition to paying their other costs."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: a habilidade de conjurar do topo não leva o custo de sacrificar uma criatura."
+   "resultado": "corrigida",
+   "nota": "Corrigida em card/mf-cobertura-20261231-cel65: A permissão de conjurar do topo do grimório passa a levar o custo adicional de sacrificar uma permanente que não seja terreno (CR 601.2f): ao conjurar a carta do topo, P0 escolhe entre as permanentes que não são terreno (o próprio Into the Pit e um Hill Giant; o Mountain não é oferecido), sacrifica o Hill Giant e a carta resolve. Teste into_the_pit_casts_from_the_top_by_sacrificing_a_nonland_permanent. O registro de protocolo 830d0d5f cobre o campo renomeado."
   },
   {
    "carta": "Ior Ruin Expedition",
