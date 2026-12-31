@@ -14820,15 +14820,15 @@
   },
   {
    "carta": "Lonis, Cryptozoologist",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; a escavação não guarda quem controla a carta que entra (\"onto the battlefield under your control\" com a revelação de outro jogador); o parser agora deixa a lacuna honesta (dig_from_among_entry_control). Precisa de campo de controle de entrada no Dig, com mudança de protocolo",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "a carta revelada entra sob o controle de quem ativou (CR 110.2a) e mantém o dono; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-jog36"
   },
   {
    "carta": "Doomsday Confluence",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; \"Choose X\" exige anunciar X antes dos modos (CR 601.2b); o fluxo de conjuração escolhe os modos antes do X, então a contagem de modos sairia 0",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "\"Choose X\" amarra o número de modos a X (CR 601.2b), limitado ao X pagável; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261230-jog36"
   },
   {
    "carta": "Night Soil",
@@ -14874,9 +14874,9 @@
   },
   {
    "carta": "Cass, Hand of Vengeance",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou jogando; as Auras voltam de qualquer origem (sem \"that were attached to it\") e os Equipamentos são lidos como presos à Cass, não à criatura que morreu",
-   "branch": "card/mf-cobertura-20261229-jog30"
+   "estado": "corrigida",
+   "motivo": "só Auras e Equipamentos que estavam presos à criatura que morreu voltam, presos à criatura alvo; teste do motor",
+   "branch": "card/mf-cobertura-20261230-jog36"
   },
   {
    "carta": "Gollum, Obsessed Stalker",
@@ -15302,6 +15302,16 @@
    "estado": "corrigida",
    "motivo": "a triagem achou o defeito jogando; lido e jogado: a contagem é lida na criatura encantada, e a Aura (não a criatura) é sacrificada no terceiro marcador; teste ordeal_of_nylea_sacrifices_at_three_counters_on_the_creature",
    "branch": "card/mf-cobertura-20261230-cel62"
+  },
+  {
+   "carta": "TARDIS",
+   "marca": "wrong_duration",
+   "trechos": [
+    "Whenever this Vehicle attacks, if you control a Time Lord, the next spell you cast this turn has cascade and you may planeswalk."
+   ],
+   "estado": "bloqueada",
+   "motivo": "\"you may planeswalk\": o motor não tem Planechase",
+   "branch": "card/mf-cobertura-20261230-jog36"
   }
  ]
 }
