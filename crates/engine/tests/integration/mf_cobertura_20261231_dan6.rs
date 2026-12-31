@@ -1,12 +1,13 @@
 //! Cobertura de cartas, 31/12/2026: fichas com nome de carta e mana de uso restrito.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::zones::create_object;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType};
-use engine::types::game_state::{CastPaymentMode, WaitingFor};
-use engine::types::identifiers::ObjectId;
+use engine::types::game_state::{CastOfferKind, CastPaymentMode, PileSide, WaitingFor};
+use engine::types::identifiers::{CardId, ObjectId};
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -428,4 +429,113 @@ fn stardew_valley_offers_the_permanent_to_the_player_you_choose() {
             if accept { third } else { P0 }
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Jogar uma das pilhas durante a resolução
+// ---------------------------------------------------------------------------
+
+const BRILLIANT: &str = "Exile the top five cards of your library. An opponent separates those cards into two piles. You may play lands and cast spells from one of those piles. If you cast a spell this way, you cast it without paying its mana cost.";
+
+/// CR 700.3 + CR 608.2g: um oponente à sua escolha separa; você joga terreno e mágicas da
+/// pilha escolhida, de graça, e o resto fica exilado.
+#[test]
+fn brilliant_ultimatum_plays_one_pile_for_free() {
+    let third = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let ultimatum = scenario
+        .add_spell_to_hand_from_oracle(P0, "Brilliant Ultimatum", false, BRILLIANT)
+        .id();
+    let mut runner = scenario.build();
+    let mut cards = vec![];
+    for (name, land) in [
+        ("Quiet Land", true),
+        ("Second Land", true),
+        ("Quiet Bear", false),
+        ("Quiet Ox", false),
+        ("Quiet Elk", false),
+    ] {
+        let state = runner.state_mut();
+        let id = create_object(
+            state,
+            CardId(state.next_object_id),
+            P0,
+            name.to_string(),
+            Zone::Library,
+        );
+        let object = state.objects.get_mut(&id).unwrap();
+        if land {
+            object.card_types.core_types = vec![CoreType::Land];
+        } else {
+            object.card_types.core_types = vec![CoreType::Creature];
+            object.power = Some(2);
+            object.toughness = Some(2);
+            object.base_power = Some(2);
+            object.base_toughness = Some(2);
+            object.mana_cost = ManaCost::Cost {
+                generic: 4,
+                shards: vec![],
+            };
+            object.base_mana_cost = object.mana_cost.clone();
+        }
+        object.base_card_types = object.card_types.clone();
+        cards.push(id);
+    }
+    let [land, second_land, bear, ox, elk] = cards[..] else {
+        unreachable!()
+    };
+    let card_id = runner.state().objects[&ultimatum].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: ultimatum,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("casts");
+    let mut offers = vec![];
+    let mut separated_by = None;
+    settle_with(&mut runner, |waiting| match waiting {
+        WaitingFor::SeparatePilesChooseOpponent { player, .. } => {
+            assert_eq!(*player, P0);
+            Some(GameAction::ChoosePileOpponent { opponent: third })
+        }
+        WaitingFor::SeparatePilesPartition {
+            player, eligible, ..
+        } => {
+            separated_by = Some(*player);
+            assert_eq!(eligible.len(), 5);
+            Some(GameAction::SubmitPilePartition {
+                pile_a: vec![land, second_land, bear, ox],
+            })
+        }
+        WaitingFor::SeparatePilesChoice { player, .. } => {
+            assert_eq!(*player, P0);
+            Some(GameAction::ChoosePile { pile: PileSide::A })
+        }
+        WaitingFor::CastOffer {
+            kind: CastOfferKind::FreeCastWindow { candidates, .. },
+            ..
+        } => {
+            let mut offer = candidates.clone();
+            offer.sort_by_key(|id| id.0);
+            offers.push(offer);
+            let picks = [land, bear];
+            Some(GameAction::FreeCastWindowChoice {
+                selection: picks.get(offers.len() - 1).copied(),
+            })
+        }
+        _ => None,
+    });
+    assert_eq!(separated_by, Some(third));
+    assert_eq!(
+        offers,
+        [vec![land, second_land, bear, ox], vec![bear, ox], vec![ox]],
+        "one land for the turn; the other pile is never offered"
+    );
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(land), Zone::Battlefield);
+    assert_eq!(zone(bear), Zone::Battlefield);
+    assert_eq!([zone(second_land), zone(ox), zone(elk)], [Zone::Exile; 3]);
 }

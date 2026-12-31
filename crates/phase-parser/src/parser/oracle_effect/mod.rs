@@ -71133,7 +71133,7 @@ fn parse_effect_chain_ir_body(
                     builder
                         .clause(
                             normalized_text,
-                            parsed_clause((*pile_def.effect).clone()),
+                            clause_from_pile_def(pile_def),
                             chunks.last().and_then(|c| c.boundary_after),
                             ClauseDisposition::Emit {
                                 followup: None,
