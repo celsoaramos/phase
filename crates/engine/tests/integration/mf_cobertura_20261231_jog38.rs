@@ -773,3 +773,201 @@ fn keeper_of_the_dead_destroys_a_nonblack_creature_of_the_chosen_opponent() {
     assert_eq!(runner.state().objects[&shade].zone, Zone::Battlefield);
     assert_eq!(runner.state().objects[&distant].zone, Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Haphazard Bombardment: an untargeted choice of four permanents and a random
+// destruction among the ones the intervening-if counted (CR 115.10a, 603.4)
+// ---------------------------------------------------------------------------
+
+const HAPHAZARD: &str = "When this enchantment enters, choose four nonenchantment permanents you don't control and put an aim counter on each of them.\nAt the beginning of your end step, if two or more permanents you don't control have an aim counter on them, destroy one of those permanents at random.";
+
+fn aim() -> engine::types::counter::CounterType {
+    engine::types::counter::CounterType::Generic("aim".to_string())
+}
+
+fn aim_counters(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(&aim())
+        .copied()
+        .unwrap_or(0)
+}
+
+fn on_battlefield(runner: &GameRunner, id: ObjectId) -> bool {
+    runner.state().battlefield.contains(&id)
+}
+
+#[test]
+fn haphazard_bombardment_puts_aim_counters_on_four_chosen_opposing_nonenchantments() {
+    use engine::types::ability::TargetRef;
+
+    let mut sc = GameScenario::new_n_player(3, 38);
+    sc.at_phase(Phase::PreCombatMain);
+    let mine = sc.add_creature(P0, "Home Guard", 2, 2).id();
+    let bear = sc.add_creature(P1, "Rival Bear", 2, 2).id();
+    // CR 115.10a: choosing is not targeting, so hexproof does not stop the pick.
+    let shade = {
+        let mut builder = sc.add_creature(P1, "Rival Shade", 1, 1);
+        builder.hexproof();
+        builder.id()
+    };
+    let totem = sc.add_enchantment_from_oracle(P1, "Rival Totem", "").id();
+    let giant = sc.add_creature(P2, "Far Giant", 5, 5).id();
+    let land = sc.add_land(P2, "Far Field").id();
+    let bombardment = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Haphazard Bombardment", HAPHAZARD)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 5,
+        })
+        .id();
+    let mut runner = sc.build();
+    fund(
+        &mut runner,
+        &[
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    cast(&mut runner, bombardment);
+    let pick = [bear, shade, giant, land];
+    let mut offered = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::ChooseObjectsSelection {
+                player,
+                eligible,
+                min,
+                max,
+                ..
+            } => {
+                assert_eq!(player, P0, "the enchantment's controller chooses");
+                let mut ids: Vec<ObjectId> = eligible
+                    .iter()
+                    .filter_map(|choice| match choice {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                ids.sort();
+                offered = Some((ids, min, max));
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: pick.iter().map(|id| TargetRef::Object(*id)).collect(),
+                    },
+                );
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    let mut expected = pick.to_vec();
+    expected.sort();
+    assert_eq!(
+        offered,
+        Some((expected, 4, Some(4))),
+        "only the opponents' nonenchantment permanents are offered, four of them"
+    );
+    for id in pick {
+        assert_eq!(
+            aim_counters(&runner, id),
+            1,
+            "each chosen permanent gets an aim counter"
+        );
+    }
+    assert_eq!(aim_counters(&runner, mine), 0);
+    assert_eq!(aim_counters(&runner, totem), 0);
+}
+
+struct HaphazardTable {
+    runner: GameRunner,
+    rival_aimed: ObjectId,
+    distant_aimed: ObjectId,
+    distant_plain: ObjectId,
+    own_aimed: ObjectId,
+}
+
+/// Haphazard Bombardment on P0's battlefield in P0's second main phase. P1 and
+/// P2 each control a creature; `distant_aimed` gets an aim counter only when
+/// `two_opposing` is set. P0's own creature always carries one.
+fn haphazard_table(two_opposing: bool) -> HaphazardTable {
+    let mut sc = GameScenario::new_n_player(3, 38);
+    sc.at_phase(Phase::PostCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Haphazard Bombardment", HAPHAZARD);
+    let own_aimed = sc.add_creature(P0, "Home Guard", 2, 2).id();
+    let rival_aimed = sc.add_creature(P1, "Rival Bear", 2, 2).id();
+    let distant_aimed = sc.add_creature(P2, "Far Giant", 5, 5).id();
+    let distant_plain = sc.add_creature(P2, "Far Wurm", 6, 6).id();
+    sc.with_counter(own_aimed, aim(), 1);
+    sc.with_counter(rival_aimed, aim(), 1);
+    if two_opposing {
+        sc.with_counter(distant_aimed, aim(), 1);
+    }
+    sc.with_library_top(P0, &["Mountain"; 10]);
+    sc.with_library_top(P1, &["Island"; 10]);
+    sc.with_library_top(P2, &["Swamp"; 10]);
+    HaphazardTable {
+        runner: sc.build(),
+        rival_aimed,
+        distant_aimed,
+        distant_plain,
+        own_aimed,
+    }
+}
+
+/// Passes priority through P0's end step until P1's turn begins.
+fn finish_p0_turn(runner: &mut GameRunner) {
+    for _ in 0..80 {
+        if runner.state().active_player != P0 {
+            return;
+        }
+        act(runner, GameAction::PassPriority);
+    }
+    panic!("P0's turn never ended");
+}
+
+#[test]
+fn haphazard_bombardment_destroys_one_aimed_opposing_permanent_at_random() {
+    let mut table = haphazard_table(true);
+    finish_p0_turn(&mut table.runner);
+    let runner = &table.runner;
+    let destroyed = [table.rival_aimed, table.distant_aimed]
+        .into_iter()
+        .filter(|id| !on_battlefield(runner, *id))
+        .count();
+    assert_eq!(
+        destroyed, 1,
+        "exactly one aimed opposing permanent is destroyed"
+    );
+    assert!(
+        on_battlefield(runner, table.distant_plain),
+        "a permanent without an aim counter is safe"
+    );
+    assert!(
+        on_battlefield(runner, table.own_aimed),
+        "your own aimed permanent is not among them"
+    );
+}
+
+#[test]
+fn haphazard_bombardment_does_nothing_with_one_aimed_opposing_permanent() {
+    // Control: P0's own aimed creature does not count, so only one permanent
+    // you don't control has an aim counter and the intervening "if" fails.
+    let mut table = haphazard_table(false);
+    finish_p0_turn(&mut table.runner);
+    let runner = &table.runner;
+    for id in [
+        table.rival_aimed,
+        table.distant_aimed,
+        table.distant_plain,
+        table.own_aimed,
+    ] {
+        assert!(on_battlefield(runner, id), "nothing is destroyed");
+    }
+}

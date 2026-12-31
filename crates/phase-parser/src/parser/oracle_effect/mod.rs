@@ -33970,11 +33970,29 @@ fn try_parse_verb_and_target<'a>(
             TargetedImperativeAst::ZoneCounterProxy(Box::new(ZoneCounterImperativeAst::Destroy {
                 target,
                 all: true,
+                selection: None,
             })),
             rem,
         ));
     }
     if let Some((_, rest)) = nom_on_lower(text, lower, |i| value((), tag("destroy ")).parse(i)) {
+        // CR 608.2c + CR 608.2d: "one of those permanents at random" (Haphazard
+        // Bombardment) — a member of the intervening-if population, picked as
+        // the effect resolves (`parse_chosen_intervening_population`).
+        if let Some((target, selection, rem)) =
+            imperative::parse_chosen_intervening_population(rest, ctx)
+        {
+            return Some((
+                TargetedImperativeAst::ZoneCounterProxy(Box::new(
+                    ZoneCounterImperativeAst::Destroy {
+                        target,
+                        all: false,
+                        selection: Some(selection),
+                    },
+                )),
+                rem,
+            ));
+        }
         let (target, rem) = parse_target_with_ctx(rest, ctx);
         // CR 608.2c: mirror of the Entry-35 return-verb guard, scoped to
         // the primary span this arm consumed: a trailing "and <instruction>"
@@ -33987,6 +34005,7 @@ fn try_parse_verb_and_target<'a>(
             TargetedImperativeAst::ZoneCounterProxy(Box::new(ZoneCounterImperativeAst::Destroy {
                 target,
                 all: false,
+                selection: None,
             })),
             rem,
         ));

@@ -95853,11 +95853,21 @@ fn bare_choose_exact_count_does_not_declare_resolution_timing() {
     );
 
     let clarion = "Choose five permanents you control. For each of those permanents, you may search your library for a card with the same name as that permanent. Put those cards onto the battlefield tapped, then shuffle.";
-    // Reach guard only; count-preserving resolution-time selection remains unsupported.
+    // Fork (MagicFinder) — CR 608.2d + CR 609.3: the counted head is a
+    // count-preserving resolution-time choice (`try_parse_choose_exactly_counted_objects`),
+    // never the single-object chooser, and arms no exact-choice gate.
     let ir = parse_effect_chain_ir(clarion, AbilityKind::Spell, &mut ParseContext::default());
     assert!(
-        matches!(ir.clauses[0].parsed.effect, Effect::TargetOnly { .. }),
-        "Clarion Ultimatum's quantified head must reach TargetOnly: {:#?}",
+        matches!(
+            ir.clauses[0].parsed.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                min: 5,
+                max: Some(5),
+                cardinality: Some(ObjectSelectionCardinality::Exactly { count: 5 }),
+                ..
+            }
+        ),
+        "Clarion Ultimatum's counted head must keep its count: {:#?}",
         ir.clauses[0].parsed.effect
     );
     assert_eq!(ir.clauses[0].declared_target_choice_timing, None);

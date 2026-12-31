@@ -374,6 +374,40 @@ pub(super) fn patch_counter_put_choice_follower(def: &mut AbilityDefinition) {
     }
 }
 
+/// Fork (MagicFinder) — CR 608.2c + CR 608.2d: a chain that OPENS with the
+/// controller's untargeted object choice ("choose four nonenchantment
+/// permanents you don't control and put an aim counter on each of them" —
+/// Haphazard Bombardment) declares no target before the choice, so the next
+/// instruction's bare object anaphor ("each of them", "them") can only name the
+/// chosen objects: rebind it to the tracked set the choice publishes. Only the
+/// chain root and only its immediate follower are rebound; a choice deeper in a
+/// chain may follow a real target, which keeps its `ParentTarget`.
+pub(super) fn patch_root_object_choice_follower(def: &mut AbilityDefinition) {
+    // A counted plural choice ("choose four …") is the only shape whose
+    // follower reads a bare plural anaphor; a singular choice keeps the
+    // follower the lowering that owns it expects.
+    if !matches!(
+        &*def.effect,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly { count }),
+            ..
+        } if *count >= 2
+    ) {
+        return;
+    }
+    let Some(sub) = def.sub_ability.as_deref_mut() else {
+        return;
+    };
+    if let Some(target) = sub.effect.target_filter_mut() {
+        if matches!(target, TargetFilter::ParentTarget) {
+            *target = TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            };
+        }
+    }
+}
+
 /// CR 608.2c: After a head that FREEZES a broadcast population, a chained
 /// "then untap them" continuation refers to that population (Lulu, Loyal
 /// Hollyphant; Jeskai Ascendancy, issue #6857). Phase-trigger bodies carry

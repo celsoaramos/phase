@@ -6437,6 +6437,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 608.2d: "those permanents" after a choice among a
     // counter-recipient set names the chosen set (Ripples of Potential).
     super::lower::patch_counter_put_choice_follower(&mut result);
+    super::lower::patch_root_object_choice_follower(&mut result);
     super::lower::patch_redivided_cast_variant_override(&mut result);
     // CR 608.2c: bind a "choose a card …, then {put|remove} counters {on|from} it"
     // continuation's "it" anaphor to the chosen card (Amy Pond). The standalone

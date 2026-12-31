@@ -11963,7 +11963,7 @@ pub(crate) fn parse_counter_suffix(text: &str) -> Option<(FilterProp, usize)> {
 /// (`parse_counter_suffix`) and the relative-clause entry
 /// (`parse_that_clause_suffix`'s "that has a … counter on it" arm) share this
 /// body and produce identical `FilterProp::Counters` shapes.
-fn parse_counter_spec_after_lead(
+pub(crate) fn parse_counter_spec_after_lead(
     rest: &str,
     comparator: Comparator,
 ) -> Option<(FilterProp, usize)> {
