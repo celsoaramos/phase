@@ -420,6 +420,9 @@ pub(super) enum CharacteristicView<'a> {
     Lki(&'a crate::types::game_state::LKISnapshot),
     AttackDeclaration(Box<crate::types::game_state::AttackDeclarationRecord>),
     SpellRecord(&'a crate::types::game_state::SpellCastRecord),
+    /// CR 701.21a: a sacrifice-journal record, read as the permanent was
+    /// sacrificed.
+    ZoneChange(&'a crate::types::game_state::ZoneChangeRecord),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -429,6 +432,9 @@ enum CharacteristicMember {
     AttackDeclaration {
         event_index: usize,
         record_index: usize,
+    },
+    Sacrificed {
+        journal_index: usize,
     },
 }
 
@@ -440,6 +446,7 @@ impl<'a> CharacteristicView<'a> {
             CharacteristicView::Lki(lki) => &lki.card_types,
             CharacteristicView::AttackDeclaration(record) => &record.lki.card_types,
             CharacteristicView::SpellRecord(record) => &record.core_types,
+            CharacteristicView::ZoneChange(record) => &record.core_types,
         }
     }
 
@@ -450,6 +457,7 @@ impl<'a> CharacteristicView<'a> {
             CharacteristicView::Lki(lki) => &lki.subtypes,
             CharacteristicView::AttackDeclaration(record) => &record.lki.subtypes,
             CharacteristicView::SpellRecord(record) => &record.subtypes,
+            CharacteristicView::ZoneChange(record) => &record.subtypes,
         }
     }
 
@@ -460,6 +468,7 @@ impl<'a> CharacteristicView<'a> {
             CharacteristicView::Lki(lki) => &lki.colors,
             CharacteristicView::AttackDeclaration(record) => &record.lki.colors,
             CharacteristicView::SpellRecord(record) => &record.colors,
+            CharacteristicView::ZoneChange(record) => &record.colors,
         }
     }
 
@@ -500,6 +509,12 @@ impl<'a> CharacteristicView<'a> {
                 Some(u32_to_i32_saturating(record.mana_value))
             }
             (CharacteristicView::SpellRecord(_), ObjectProperty::ManaSymbolCount(_)) => None,
+            (CharacteristicView::ZoneChange(record), ObjectProperty::Power) => record.power,
+            (CharacteristicView::ZoneChange(record), ObjectProperty::Toughness) => record.toughness,
+            (CharacteristicView::ZoneChange(record), ObjectProperty::ManaValue) => {
+                Some(u32_to_i32_saturating(record.mana_value))
+            }
+            (CharacteristicView::ZoneChange(_), ObjectProperty::ManaSymbolCount(_)) => None,
         }
     }
 }
@@ -932,6 +947,31 @@ fn visit_characteristic_leaf<'s>(
                                 excludes_current,
                             );
                         }
+                    }
+                }
+            }
+            // CR 701.21a: the per-turn sacrifice journal for the scoped
+            // players, read from each record's sacrifice-time snapshot — the
+            // permanent is in the graveyard now and may have left it.
+            TurnJournalKind::PermanentsSacrificed => {
+                let players: Vec<PlayerId> = scoped_players(state, scope, ctx, controller)
+                    .map(|player| player.id)
+                    .collect();
+                for (journal_index, record) in
+                    state.sacrificed_permanents_this_turn.iter().enumerate()
+                {
+                    let in_scope = players.contains(&record.controller);
+                    let matches = filter.as_ref().is_none_or(|filter| {
+                        matches_target_filter_on_zone_change_record(
+                            state, record, filter, filter_ctx,
+                        )
+                    });
+                    if in_scope && matches {
+                        visit(
+                            CharacteristicMember::Sacrificed { journal_index },
+                            CharacteristicView::ZoneChange(record),
+                            false,
+                        );
                     }
                 }
             }

@@ -4622,6 +4622,13 @@ fn characteristic_source_read(source: &CardTypeSetSource) -> RwProfile {
         // records; it does not describe reading the record afterwards.
         CardTypeSetSource::TurnJournal { journal, .. } => match journal {
             TurnJournalKind::SpellsCast => reads_player_of(StateKind::JournalCast),
+            // CR 701.21a: a sacrifice moves the permanent to its owner's
+            // graveyard; mirrors `QuantityRef::SacrificedThisTurn`'s read.
+            TurnJournalKind::PermanentsSacrificed => {
+                let mut p = board_membership_read(&TargetFilter::Any);
+                p.reads_membership_zones = ZoneSpan::one(Zone::Graveyard);
+                p
+            }
         },
         // CR 608.2c + CR 115.1: the resolving ability's announcement-bound
         // targets (CR 601.2c), read by identity with an LKI fallback. Reports

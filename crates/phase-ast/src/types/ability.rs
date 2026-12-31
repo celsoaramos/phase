@@ -15254,19 +15254,20 @@ pub enum ObjectScope {
 /// journal axis cannot grow an X / X′ sibling cluster on
 /// `CardTypeSetSource` itself.
 ///
-/// NEXT MEMBER, ALREADY IDENTIFIED: `PermanentsSacrificed` (Korvold, Gleeful
-/// Glutton — "for each card type among permanents you've sacrificed this turn").
-/// BLOCKER: `GameState` has no sacrifice journal. Verified absent — the only
-/// per-turn journals today are `spells_cast_this_turn_by_player` and its
-/// game-scoped mirror. Adding Korvold costs one variant here plus its state and
-/// write site; it costs NOTHING in `CardTypeSetSource`, whose shape absorbs it
-/// unchanged.
+/// `PermanentsSacrificed` reads the per-turn sacrifice journal
+/// (`GameState::sacrificed_permanents_this_turn`), so it costs nothing in
+/// `CardTypeSetSource`, whose shape absorbs it unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum TurnJournalKind {
     /// CR 601.2a + CR 112.1: spells cast this turn, as recorded in
     /// `GameState::spells_cast_this_turn_by_player` at `finalize_cast`.
     SpellsCast,
+    /// CR 701.21a: permanents sacrificed this turn, as recorded in
+    /// `GameState::sacrificed_permanents_this_turn` with their characteristics
+    /// as they were sacrificed (Korvold, Gleeful Glutton: "for each card type
+    /// among permanents you've sacrificed this turn").
+    PermanentsSacrificed,
 }
 
 /// Source set (population) whose members' characteristics are counted.

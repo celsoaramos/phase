@@ -3550,6 +3550,9 @@ fn fmt_characteristic_population(source: &CardTypeSetSource) -> String {
                 crate::types::ability::TurnJournalKind::SpellsCast => {
                     format!("spells {} cast this turn", fmt_count_scope(scope))
                 }
+                crate::types::ability::TurnJournalKind::PermanentsSacrificed => {
+                    format!("permanents {} sacrificed this turn", fmt_count_scope(scope))
+                }
             };
             match filter {
                 Some(filter) => format!("{base} matching {}", fmt_target(filter)),
