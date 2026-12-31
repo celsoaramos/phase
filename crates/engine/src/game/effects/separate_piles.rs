@@ -350,24 +350,6 @@ fn resolve_revealed_from_library_top(
         card_names,
     });
 
-    // CR 700.3 + CR 608.2d: "separate them into two piles. An opponent chooses one of those
-    // piles" (Intrude on the Mind) — the controller partitions the revealed cards.
-    if matches!(partition_subject, VoterScope::Controller) {
-        state.waiting_for = WaitingFor::SeparatePilesPartition {
-            player: controller,
-            eligible: revealed_ids.into_iter().collect(),
-            remaining_subjects: crate::im::Vector::new(),
-            completed: crate::im::Vector::new(),
-            chooser: chooser_id,
-            chosen_pile_effect: Box::new(chosen_pile_effect.clone()),
-            unchosen_pile_effect: unchosen_pile_effect.clone(),
-            source_id: ability.source_id,
-            pile_source: PileSource::RevealedFromLibraryTop { count },
-            chooser_rule,
-        };
-        return Ok(());
-    }
-
     // CR 608.2d + CR 700.3: "An opponent" — the controller chooses which opponent
     // performs the partition. With a single opponent the choice is trivial. A CHOICE,
     // not a target (CR 115.10a): existence authority only, no targeting exclusions.
@@ -385,8 +367,9 @@ fn resolve_revealed_from_library_top(
 
     let ps = PileSource::RevealedFromLibraryTop { count };
     // CR 700.3 + CR 608.2d: "separate them into two piles. An opponent chooses
-    // one of those piles" (Steam Augury) — the controller partitions; under
-    // `OpponentOfSubject` the controller then picks which opponent chooses.
+    // one of those piles" (Steam Augury, Intrude on the Mind) — the controller
+    // partitions; under `OpponentOfSubject` the controller then picks which
+    // opponent chooses.
     if matches!(partition_subject, VoterScope::Controller) {
         state.waiting_for = WaitingFor::SeparatePilesPartition {
             player: controller,

@@ -788,6 +788,7 @@ pub(crate) fn try_parse_controller_separates_revealed(
             chooser,
             chosen_pile_effect,
             unchosen_pile_effect,
+            layout,
             ..
         } => Some(Effect::SeparateIntoPiles {
             partition_subject,
@@ -796,6 +797,7 @@ pub(crate) fn try_parse_controller_separates_revealed(
             chosen_pile_effect,
             pile_source: PileSource::RevealedFromLibraryTop { count },
             unchosen_pile_effect,
+            layout,
         }),
         _ => None,
     }
