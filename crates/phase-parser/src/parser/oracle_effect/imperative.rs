@@ -8168,6 +8168,23 @@ pub(super) fn parse_choose_ast(
     // "an opponent chooses N of them" — anaphoric reference to a previously
     // revealed/exiled set, producing ChooseFromZone.
     if let Some((count, chooser, selection)) = parse_choose_anaphoric(lower) {
+        // CR 607.2a + CR 608.2c: "if there are four or more cards exiled with
+        // this artifact, choose one of them" (River Song's Diary) — the pronoun
+        // names the source's linked exile pile its intervening-if counted,
+        // whoever owns those cards, unless an earlier clause of this ability
+        // produced a nearer set.
+        if super::intervening_if_linked_exile_pool(ctx) {
+            return Some(ChooseImperativeAst::FromZone {
+                count,
+                zones: vec![Zone::Exile],
+                zone_owner: ZoneOwner::AllOwners,
+                filter: TargetFilter::ExiledBySource,
+                chooser,
+                up_to: false,
+                selection,
+                candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+            });
+        }
         return Some(ChooseImperativeAst::FromTrackedSet {
             count,
             chooser,

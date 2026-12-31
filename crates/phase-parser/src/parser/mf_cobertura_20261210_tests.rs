@@ -8820,3 +8820,118 @@ fn that_spell_has_keyword_rides_the_exile_cast_grant() {
         "{def:#?}"
     );
 }
+
+/// CR 115.1a + CR 109.1: "target creatures and/or other planeswalkers" is a
+/// union of both classes; the planeswalker leg excludes the source.
+#[test]
+fn and_or_other_type_leg_joins_the_target_union() {
+    use crate::types::ability::{FilterProp, TypeFilter};
+    let def = crate::parser::oracle_effect::parse_effect_chain(
+        "Destroy up to three target creatures and/or other planeswalkers.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let Effect::Destroy { target, .. } = def.effect.as_ref() else {
+        panic!("{def:#?}");
+    };
+    let TargetFilter::Or { filters } = target else {
+        panic!("{target:#?}");
+    };
+    let legs: Vec<_> = filters
+        .iter()
+        .map(|leg| match leg {
+            TargetFilter::Typed(typed) => (
+                typed.type_filters.clone(),
+                typed.properties.contains(&FilterProp::Another),
+            ),
+            other => panic!("{other:#?}"),
+        })
+        .collect();
+    assert_eq!(
+        legs,
+        vec![
+            (vec![TypeFilter::Creature], false),
+            (vec![TypeFilter::Planeswalker], true)
+        ]
+    );
+}
+
+/// CR 603.2c + CR 608.2d: "become a copy of an artifact or creature card from
+/// among those cards" in a batched trigger picks one of the trigger's cards as
+/// the copy resolves — a batch-member filter chosen at resolution, not a
+/// stack target over the battlefield.
+#[test]
+fn copy_from_among_those_cards_is_a_resolution_choice_of_the_batch() {
+    use crate::types::ability::{FilterProp, TargetChoiceTiming};
+    let parsed = parse(
+        "Whenever one or more cards leave your graveyard, put a +1/+1 counter on this creature, then you may have this creature become a copy of an artifact or creature card from among those cards until end of turn.",
+        "Spirit of Resilience",
+        &[],
+        &["Creature"],
+        &["Spirit", "Warrior"],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let copy = execute.sub_ability.as_deref().expect("copy");
+    let Effect::BecomeCopy { target, .. } = copy.effect.as_ref() else {
+        panic!("{copy:#?}");
+    };
+    assert!(
+        crate::types::ability::filter_contains_filter_prop(target, &|prop| matches!(
+            prop,
+            FilterProp::TriggerBatchMember
+        )),
+        "{target:#?}"
+    );
+    assert_eq!(copy.target_choice_timing, TargetChoiceTiming::Resolution);
+}
+
+/// CR 607.2a + CR 608.2c: "if there are four or more cards exiled with this
+/// artifact, choose one of them at random" picks from the artifact's linked
+/// exile pile, whoever owns those cards — not from every card its controller
+/// owns in exile.
+#[test]
+fn one_of_them_after_linked_exile_count_reads_the_linked_pile() {
+    use crate::types::ability::{CardSelectionMode, ZoneChoiceCandidateSource, ZoneOwner};
+    let parsed = parse(
+        "Imprint — Whenever a player casts an instant or sorcery spell from their hand, exile it instead of putting it into a graveyard as it resolves.\nAt the beginning of your upkeep, if there are four or more cards exiled with this artifact, choose one of them at random. You may cast it without paying its mana cost.",
+        "River Song's Diary",
+        &[],
+        &["Artifact"],
+        &["Book"],
+    );
+    let upkeep = parsed.triggers[1].execute.as_deref().expect("execute");
+    let Effect::ChooseFromZone {
+        zone_owner,
+        filter,
+        candidate_source,
+        selection,
+        ..
+    } = upkeep.effect.as_ref()
+    else {
+        panic!("{upkeep:#?}");
+    };
+    assert_eq!(*zone_owner, ZoneOwner::AllOwners);
+    assert_eq!(filter.as_ref(), Some(&TargetFilter::ExiledBySource));
+    assert_eq!(*candidate_source, ZoneChoiceCandidateSource::Direct);
+    assert_eq!(*selection, CardSelectionMode::Random);
+}
+
+/// CR 102.1 + CR 601.2: "Whenever another player casts a spell from anywhere
+/// other than their hand" scopes the caster to every player but you.
+#[test]
+fn another_player_casts_scopes_the_caster_to_not_you() {
+    let parsed = parse(
+        "Whenever another player casts a spell from anywhere other than their hand, draw a card.",
+        "Aerial Extortionist",
+        &[],
+        &["Creature"],
+        &["Bird", "Soldier"],
+    );
+    let trigger = &parsed.triggers[0];
+    assert_eq!(
+        trigger.valid_target,
+        Some(TargetFilter::Not {
+            filter: Box::new(TargetFilter::Controller)
+        }),
+        "{trigger:#?}"
+    );
+}
