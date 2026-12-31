@@ -5041,6 +5041,11 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         {
             def = def.target_constraint(constraint);
         }
+        if let Some(constraint) = super::lower::parse_minimum_distinct_category_constraint(
+            clause_ir.source.fragment().unwrap_or_default(),
+        ) {
+            def = def.target_constraint(constraint);
+        }
         if let Some(constraint) = super::lower::parse_equal_quality_target_constraint(
             clause_ir.source.fragment().unwrap_or_default(),
         ) {

@@ -10,6 +10,7 @@ use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 
 // ---------------------------------------------------------------------------
 // Korvold, Gleeful Glutton
@@ -350,4 +351,138 @@ fn valgavoth_entering_after_the_first_loss_does_not_trigger() {
     activate_and_settle(&mut runner, P1, drains[1], None);
     assert_eq!(valgavoth_counters(&runner, valgavoth), 0);
     assert_eq!(runner.state().players[0].hand.len(), hand);
+}
+
+// ---------------------------------------------------------------------------
+// Winter, Cynical Opportunist
+// ---------------------------------------------------------------------------
+
+const WINTER_CYNICAL_OPPORTUNIST: &str = "Deathtouch\nWhenever Winter attacks, mill three cards.\nDelirium \u{2014} At the beginning of your end step, you may exile any number of cards from your graveyard with four or more card types among them. If you do, put a permanent card from among them onto the battlefield with a finality counter on it.";
+
+struct WinterBoard {
+    runner: GameRunner,
+    bear: ObjectId,
+    forest: ObjectId,
+    shock: ObjectId,
+    divination: ObjectId,
+}
+
+/// P0 controls Winter with a creature, a land, an instant and a sorcery in
+/// their graveyard (four card types), and reaches their end step with Winter's
+/// trigger offered.
+fn winter_end_step() -> WinterBoard {
+    let mut sc = GameScenario::new_n_player(3, 57);
+    sc.at_phase(Phase::PostCombatMain);
+    sc.add_creature_from_oracle(
+        P0,
+        "Winter, Cynical Opportunist",
+        2,
+        5,
+        WINTER_CYNICAL_OPPORTUNIST,
+    );
+    let bear = sc.add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2).id();
+    let forest = sc.add_land_to_graveyard(P0, "Forest").id();
+    let shock = sc.add_spell_to_graveyard(P0, "Shock", true).id();
+    let divination = sc.add_spell_to_graveyard(P0, "Divination", false).id();
+    sc.add_creature_to_graveyard(P1, "Hill Giant", 3, 3);
+    let mut runner = sc.build();
+    runner.advance_to_end_step();
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { .. } => break,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept Winter's trigger");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt before Winter's exile: {other:?}"),
+        }
+    }
+    WinterBoard {
+        runner,
+        bear,
+        forest,
+        shock,
+        divination,
+    }
+}
+
+/// CR 608.2d + CR 205.2a: the exiled set needs four card types among its
+/// cards. Three types are refused; the four-type set is exiled, and the
+/// permanent card P0 picks from among them enters with a finality counter.
+#[test]
+fn winter_exiles_four_card_types_and_returns_a_permanent_with_finality() {
+    let WinterBoard {
+        mut runner,
+        bear,
+        forest,
+        shock,
+        divination,
+    } = winter_end_step();
+    let WaitingFor::EffectZoneChoice { cards, .. } = runner.state().waiting_for.clone() else {
+        panic!("Winter offers the exile choice");
+    };
+    assert_eq!(cards.len(), 4, "only P0's own graveyard is offered");
+
+    assert!(
+        runner
+            .act(GameAction::SelectCards {
+                cards: vec![bear, forest, shock],
+            })
+            .is_err(),
+        "three card types are not enough"
+    );
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![bear, forest, shock, divination],
+        })
+        .expect("four card types among them");
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                assert!(cards.contains(&bear) && !cards.contains(&shock));
+                runner
+                    .act(GameAction::SelectCards { cards: vec![bear] })
+                    .expect("Grizzly Bears is a permanent card from among them");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    let state = runner.state();
+    assert_eq!(state.objects[&bear].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&bear]
+            .counters
+            .get(&engine::types::counter::CounterType::Finality)
+            .copied(),
+        Some(1)
+    );
+    for card in [forest, shock, divination] {
+        assert_eq!(state.objects[&card].zone, Zone::Exile);
+    }
+}
+
+/// Control: P0 may choose to exile nothing, and then nothing comes back.
+#[test]
+fn winter_exiling_nothing_returns_nothing() {
+    let WinterBoard {
+        mut runner,
+        bear,
+        forest,
+        shock,
+        divination,
+    } = winter_end_step();
+    runner
+        .act(GameAction::SelectCards { cards: vec![] })
+        .expect("choosing no card performs nothing");
+    let state = runner.state();
+    for card in [bear, forest, shock, divination] {
+        assert_eq!(state.objects[&card].zone, Zone::Graveyard);
+    }
 }

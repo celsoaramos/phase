@@ -2896,6 +2896,9 @@ export type TargetSelectionConstraint =
   // CR 115.1 + CR 601.2c: one target per member of a category (card type,
   // CR 205.2a; color, CR 105.1). Legality comes in `current_legal_targets`.
   | { type: "DistinctCategoryMembers"; category: "Color" | "CardType" }
+  // CR 608.2d: the chosen cards have at least `minimum` distinct card types
+  // (CR 205.2a) or colors (CR 105.1) among them. The engine validates it.
+  | { type: "MinimumDistinctCategories"; category: "Color" | "CardType"; minimum: number }
   // CR 115.1 + CR 601.2c: the chosen object targets must share (or must not
   // share) a value of every listed quality. Legality comes in
   // `current_legal_targets`.

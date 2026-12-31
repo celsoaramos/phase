@@ -13078,6 +13078,39 @@ pub(super) fn parse_distinct_category_target_constraint(
     )
 }
 
+/// CR 608.2d + CR 205.2a / CR 105.1: "with four or more card types among them"
+/// (Winter, Cynical Opportunist) — the chosen set must have at least N distinct
+/// card types (or colors) among its cards.
+fn minimum_distinct_category_bound(
+    input: &str,
+) -> OracleResult<'_, (u32, crate::types::ability::IterationCategory)> {
+    use crate::types::ability::IterationCategory;
+    (
+        preceded(tag("with "), nom_primitives::parse_number),
+        preceded(
+            alt((tag(" or more "), tag(" or greater "))),
+            terminated(
+                alt((
+                    value(IterationCategory::CardType, tag("card types")),
+                    value(IterationCategory::Color, tag("colors")),
+                )),
+                tag(" among them"),
+            ),
+        ),
+    )
+        .parse(input)
+}
+
+/// CR 608.2d: attach the chosen-set minimum to the selection it describes.
+pub(super) fn parse_minimum_distinct_category_constraint(
+    text: &str,
+) -> Option<TargetSelectionConstraint> {
+    let lower = text.to_lowercase();
+    let (_, (minimum, category), _) =
+        nom_primitives::scan_preceded(&lower, minimum_distinct_category_bound)?;
+    Some(TargetSelectionConstraint::MinimumDistinctCategories { category, minimum })
+}
+
 pub(super) fn parse_controlled_by_same_player_target_constraint(text: &str) -> bool {
     let lower = text.to_lowercase();
     let mut parser = preceded(
@@ -24311,6 +24344,38 @@ mod where_x_tests {
                 comparator: Comparator::LE,
                 value: QuantityExpr::Fixed { value: 6 },
             })
+        );
+    }
+
+    #[test]
+    fn parse_minimum_distinct_category_constraint_reads_the_chosen_set_minimum() {
+        use crate::types::ability::IterationCategory;
+        use crate::types::game_state_kinds::TargetSelectionConstraint;
+
+        assert_eq!(
+            super::parse_minimum_distinct_category_constraint(
+                "you may exile any number of cards from your graveyard with four or more card types among them"
+            ),
+            Some(TargetSelectionConstraint::MinimumDistinctCategories {
+                category: IterationCategory::CardType,
+                minimum: 4,
+            })
+        );
+        assert_eq!(
+            super::parse_minimum_distinct_category_constraint(
+                "exile any number of cards with two or more colors among them"
+            ),
+            Some(TargetSelectionConstraint::MinimumDistinctCategories {
+                category: IterationCategory::Color,
+                minimum: 2,
+            })
+        );
+        // NEGATIVE: a population count is not a chosen-set relation.
+        assert_eq!(
+            super::parse_minimum_distinct_category_constraint(
+                "if there are four or more card types among cards in your graveyard"
+            ),
+            None
         );
     }
 

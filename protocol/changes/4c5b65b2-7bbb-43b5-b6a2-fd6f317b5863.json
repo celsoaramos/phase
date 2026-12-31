@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "TargetSelectionConstraint gains MinimumDistinctCategories (a chosen set's minimum distinct card types or colors)"
+}

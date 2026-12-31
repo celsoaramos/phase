@@ -122,6 +122,17 @@ pub enum TargetSelectionConstraint {
     /// ability itself; added as its targets are announced, and only when a legal
     /// set of targets can meet it.
     IncludesOneOf { objects: Vec<ObjectId> },
+    /// CR 608.2d + CR 205.2a / CR 105.1: the chosen cards have at least
+    /// `minimum` distinct members of `category` among them — "exile any number
+    /// of cards from your graveyard with four or more card types among them"
+    /// (Winter, Cynical Opportunist). A relation of the whole chosen set, read
+    /// once the choice is complete: a smaller set can still grow into a legal
+    /// one, so no prefix of a choice is refused for it. Choosing no card at all
+    /// performs nothing and is not held to the minimum.
+    MinimumDistinctCategories {
+        category: IterationCategory,
+        minimum: u32,
+    },
 }
 
 #[derive(Deserialize)]
@@ -160,6 +171,10 @@ enum TargetSelectionConstraintWire {
     IncludesOneOf {
         objects: Vec<ObjectId>,
     },
+    MinimumDistinctCategories {
+        category: IterationCategory,
+        minimum: u32,
+    },
 }
 
 impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
@@ -192,6 +207,9 @@ impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
             },
             TargetSelectionConstraintWire::IncludesOneOf { objects } => {
                 Self::IncludesOneOf { objects }
+            }
+            TargetSelectionConstraintWire::MinimumDistinctCategories { category, minimum } => {
+                Self::MinimumDistinctCategories { category, minimum }
             }
             TargetSelectionConstraintWire::SharesQualities {
                 qualities,
