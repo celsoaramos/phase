@@ -57861,19 +57861,42 @@ pub(crate) fn parse_open_card_name_choice(
     alt((
         value(None, tag("any card name")),
         preceded(
-            tag("a "),
+            alt((tag("a "), tag("an "))),
             terminated(
-                opt(terminated(
-                    alt((
-                        value(TypeFilter::Non(Box::new(TypeFilter::Land)), tag("nonland")),
-                        value(TypeFilter::Creature, tag("creature")),
-                        value(TypeFilter::Land, tag("land")),
-                    )),
-                    tag(" "),
-                )),
+                opt(terminated(parse_card_name_characteristic, tag(" "))),
                 tag("card name"),
             ),
         ),
+    ))
+    .parse(input)
+}
+
+/// CR 201.4a + CR 205.2a: the characteristic of "choose a <characteristic>
+/// card name": one card type ("an artifact card name"), one negated card type
+/// ("a nonland card name"), or a list of negated card types that all hold
+/// ("a nonartifact, nonland card name" — neither an artifact nor a land, i.e.
+/// not any of them). A list that mixes a plain type in has no single
+/// `TypeFilter` and fails, leaving the choice an honest gap.
+fn parse_card_name_characteristic(input: &str) -> nom::IResult<&str, TypeFilter, OracleError<'_>> {
+    let type_word = || {
+        verify(
+            crate::types::text_grammar::parse_type_filter_word,
+            |filter| !matches!(filter, TypeFilter::Card | TypeFilter::Any),
+        )
+    };
+    alt((
+        map(
+            separated_list1(tag(", "), preceded(tag("non"), type_word())),
+            |mut negated| {
+                let inner = if negated.len() == 1 {
+                    negated.remove(0)
+                } else {
+                    TypeFilter::AnyOf(negated)
+                };
+                TypeFilter::Non(Box::new(inner))
+            },
+        ),
+        type_word(),
     ))
     .parse(input)
 }

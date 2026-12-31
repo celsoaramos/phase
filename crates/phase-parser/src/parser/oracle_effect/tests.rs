@@ -131136,3 +131136,44 @@ fn one_of_those_players_gate_reads_the_prior_player_scope() {
         "{bare:?}"
     );
 }
+
+/// CR 201.4a + CR 205.2a: the characteristic of "choose a <characteristic> card
+/// name" — one card type, one negated card type, or negated card types that
+/// must all hold. A supertype or a list mixing a plain type has no single type
+/// filter and is refused.
+#[test]
+fn card_name_choice_characteristic_reads_card_type_lists() {
+    use crate::types::ability::TypeFilter;
+    let read = |text: &str| {
+        super::parse_open_card_name_choice(text)
+            .ok()
+            .filter(|(rest, _)| rest.is_empty())
+            .map(|(_, characteristic)| characteristic)
+    };
+    assert_eq!(
+        read("an artifact card name"),
+        Some(Some(TypeFilter::Artifact))
+    );
+    assert_eq!(
+        read("a nonland card name"),
+        Some(Some(TypeFilter::Non(Box::new(TypeFilter::Land))))
+    );
+    assert_eq!(
+        read("a nonartifact, nonland card name"),
+        Some(Some(TypeFilter::Non(Box::new(TypeFilter::AnyOf(vec![
+            TypeFilter::Artifact,
+            TypeFilter::Land,
+        ])))))
+    );
+    assert_eq!(
+        read("a noncreature, nonland card name"),
+        Some(Some(TypeFilter::Non(Box::new(TypeFilter::AnyOf(vec![
+            TypeFilter::Creature,
+            TypeFilter::Land,
+        ])))))
+    );
+    assert_eq!(read("a card name"), Some(None));
+    assert_eq!(read("any card name"), Some(None));
+    assert_eq!(read("a nonbasic land card name"), None);
+    assert_eq!(read("a creature, nonland card name"), None);
+}

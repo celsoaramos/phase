@@ -9,6 +9,7 @@ use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
+use engine::types::{CardFace, CardType, CoreType};
 
 const P2: PlayerId = PlayerId(2);
 
@@ -1111,4 +1112,286 @@ fn menacing_ogre_grows_when_everyone_chooses_zero() {
     let (runner, ogre, _) = menacing_ogre(["0", "0", "0"]);
     assert_eq!(lives(&runner), vec![20, 20, 20]);
     assert_eq!(plus_one_counters(&runner, ogre), 2);
+}
+
+// ── Card-name choices with a printed characteristic ─────────────────────────
+
+/// The Oracle card reference this game names cards from (CR 201.4): every
+/// name in `faces` is a legal card name, with the type its face prints.
+fn install_card_reference(runner: &mut GameRunner, faces: &[(&str, CoreType)]) {
+    let state = runner.state_mut();
+    state.all_card_names = faces
+        .iter()
+        .map(|(name, _)| name.to_string())
+        .collect::<Vec<_>>()
+        .into();
+    state.card_face_registry = std::sync::Arc::new(
+        faces
+            .iter()
+            .map(|(name, core_type)| {
+                (
+                    name.to_lowercase(),
+                    CardFace {
+                        name: name.to_string(),
+                        card_type: CardType {
+                            core_types: vec![*core_type],
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>(),
+    );
+}
+
+const NAME_REFERENCE: &[(&str, CoreType)] = &[
+    ("Lanterna Rubra", CoreType::Artifact),
+    ("Urso Pardo", CoreType::Creature),
+    ("Bosque Antigo", CoreType::Land),
+    ("Choque Rubro", CoreType::Instant),
+    ("Fluxo Arcano", CoreType::Instant),
+    ("Fluxo Sombrio", CoreType::Instant),
+];
+
+/// Drives a resolution: answers the player target with `target`, the name
+/// prompt by first offering each of `refused` (each must be rejected, leaving
+/// the prompt open) and then `name`, and selects every card a search offers.
+fn drive_name_choice(
+    runner: &mut GameRunner,
+    target: Option<PlayerId>,
+    refused: &[&str],
+    name: &str,
+) {
+    let mut named = false;
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => act(
+                runner,
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Player(
+                        target.expect("a player target"),
+                    )),
+                },
+            ),
+            WaitingFor::NamedChoice { .. } => {
+                for wrong in refused {
+                    assert!(
+                        runner
+                            .act(GameAction::ChooseOption {
+                                choice: wrong.to_string(),
+                            })
+                            .is_err(),
+                        "CR 201.4a: {wrong} lacks the printed characteristic"
+                    );
+                    assert!(matches!(
+                        runner.state().waiting_for,
+                        WaitingFor::NamedChoice { .. }
+                    ));
+                }
+                act(
+                    runner,
+                    GameAction::ChooseOption {
+                        choice: name.to_string(),
+                    },
+                );
+                named = true;
+            }
+            WaitingFor::SearchChoice { cards, .. } => {
+                act(runner, GameAction::SelectCards { cards });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert!(named, "the name was chosen");
+}
+
+const DISPOSSESS: &str = "Choose an artifact card name. Search target opponent's graveyard, hand, and library for any number of cards with the chosen name and exile them. Then that player shuffles.";
+
+/// CR 201.4a + CR 701.23a: Dispossess refuses a creature's name, then exiles
+/// every card with the chosen artifact name from the target opponent's
+/// graveyard, hand and library; the other opponent's copy and the other cards
+/// stay.
+#[test]
+fn dispossess_names_only_an_artifact_and_exiles_its_copies() {
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Dispossess", false, DISPOSSESS)
+        .id();
+    let in_yard = sc.add_artifact_to_graveyard(P1, "Lanterna Rubra").id();
+    let in_hand = sc.add_card_to_hand(P1, "Lanterna Rubra");
+    let filler = sc.add_card_to_library_top(P1, "Bosque Antigo");
+    let in_library = sc.add_card_to_library_top(P1, "Lanterna Rubra");
+    let elsewhere = sc.add_card_to_hand(P2, "Lanterna Rubra");
+    let mut runner = sc.build();
+    install_card_reference(&mut runner, NAME_REFERENCE);
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive_name_choice(&mut runner, Some(P1), &["Urso Pardo"], "Lanterna Rubra");
+    for id in [in_yard, in_hand, in_library] {
+        assert_eq!(runner.state().objects[&id].zone, Zone::Exile);
+    }
+    assert_eq!(runner.state().objects[&filler].zone, Zone::Library);
+    assert_eq!(runner.state().objects[&elsewhere].zone, Zone::Hand);
+}
+
+const LOST_LEGACY: &str = "Choose a nonartifact, nonland card name. Search target player's graveyard, hand, and library for any number of cards with that name and exile them. That player shuffles, then draws a card for each card exiled from their hand this way.";
+
+/// CR 201.4a: "a nonartifact, nonland card name" refuses an artifact's and a
+/// land's name. The chosen name's copies leave all three zones, and the
+/// player draws one card for each of the two exiled from their hand.
+#[test]
+fn lost_legacy_names_neither_artifact_nor_land_and_draws_for_the_hand_copies() {
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Lost Legacy", false, LOST_LEGACY)
+        .id();
+    let hand_a = sc.add_card_to_hand(P1, "Choque Rubro");
+    let hand_b = sc.add_card_to_hand(P1, "Choque Rubro");
+    let kept = sc.add_card_to_hand(P1, "Bosque Antigo");
+    let yard = sc.add_spell_to_graveyard(P1, "Choque Rubro", true).id();
+    for _ in 0..3 {
+        sc.add_card_to_library_top(P1, "Bosque Antigo");
+    }
+    let library = sc.add_card_to_library_top(P1, "Choque Rubro");
+    let mut runner = sc.build();
+    install_card_reference(&mut runner, NAME_REFERENCE);
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive_name_choice(
+        &mut runner,
+        Some(P1),
+        &["Lanterna Rubra", "Bosque Antigo"],
+        "Choque Rubro",
+    );
+    for id in [hand_a, hand_b, yard, library] {
+        assert_eq!(runner.state().objects[&id].zone, Zone::Exile);
+    }
+    assert_eq!(runner.state().objects[&kept].zone, Zone::Hand);
+    assert_eq!(hands(&runner)[1], 3, "the kept card plus two draws");
+    assert_eq!(runner.state().players[1].library.len(), 1);
+}
+
+const COUNCIL_OF_THE_ABSOLUTE: &str = "As this creature enters, choose a noncreature, nonland card name.\nYour opponents can't cast spells with the chosen name.\nSpells with the chosen name you cast cost {2} less to cast.";
+
+/// CR 201.4a + CR 601.2f: Council of the Absolute refuses a creature's and a
+/// land's name. Afterward an opponent can't cast a spell with the chosen name
+/// (but can cast another), and your spell with that name costs {2} less.
+#[test]
+fn council_of_the_absolute_names_a_noncreature_nonland_card_and_locks_it() {
+    use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    let council = sc
+        .add_creature_to_hand_from_oracle(
+            P0,
+            "Council of the Absolute",
+            2,
+            4,
+            COUNCIL_OF_THE_ABSOLUTE,
+        )
+        .id();
+    let mine = sc
+        .add_spell_to_hand_from_oracle(P0, "Fluxo Arcano", true, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue],
+        })
+        .id();
+    let theirs = sc
+        .add_spell_to_hand_from_oracle(P1, "Fluxo Arcano", true, "Draw a card.")
+        .id();
+    let other = sc
+        .add_spell_to_hand_from_oracle(P1, "Fluxo Sombrio", true, "Draw a card.")
+        .id();
+    for player in [P0, P1] {
+        for _ in 0..3 {
+            sc.add_card_to_library_top(player, "Bosque Antigo");
+        }
+    }
+    let mut runner = sc.build();
+    install_card_reference(&mut runner, NAME_REFERENCE);
+    let card_id = runner.state().objects[&council].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: council,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive_name_choice(
+        &mut runner,
+        None,
+        &["Urso Pardo", "Bosque Antigo"],
+        "Fluxo Arcano",
+    );
+    assert!(runner.state().battlefield.contains(&council));
+
+    // Your spell with the chosen name: {2}{U} costs {U}.
+    let _ = runner.state_mut().add_mana_to_pool(
+        P0,
+        ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]),
+    );
+    let hand_before = hands(&runner)[0];
+    let card_id = runner.state().objects[&mine].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: mine,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().objects[&mine].zone, Zone::Graveyard);
+    assert_eq!(hands(&runner)[0], hand_before, "cast one, drew one");
+
+    // An opponent can't cast a spell with the chosen name, but casts another.
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    let card_id = runner.state().objects[&theirs].card_id;
+    assert!(runner
+        .act(GameAction::CastSpell {
+            object_id: theirs,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_err());
+    assert_eq!(runner.state().objects[&theirs].zone, Zone::Hand);
+    let card_id = runner.state().objects[&other].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: other,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    assert_eq!(runner.state().objects[&other].zone, Zone::Stack);
 }
