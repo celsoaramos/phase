@@ -229,7 +229,6 @@ pub(crate) fn check_swallowed_clauses(
         }
 
         let lower_owned = fragment.to_ascii_lowercase();
-        let cleaned = strip_parens(&lower_owned);
 
         // Typed evidence probe over this item's definitions: the tree the detectors
         // interrogate for "is a carrier for semantic S present?". Replaces the
@@ -237,6 +236,7 @@ pub(crate) fn check_swallowed_clauses(
         // marker is unsound (it can name a type that does not exist, or silently match
         // a LONGER type's name and discharge an unrelated rule's fact).
         let evidence = UnitEvidence::of(&scoped);
+        let cleaned = strip_restated_clauses(strip_parens(&lower_owned), &evidence);
 
         let mut found = Vec::new();
         detect_replacement(&cleaned, fragment, &scoped, &evidence, &mut found);
@@ -252,8 +252,12 @@ pub(crate) fn check_swallowed_clauses(
         // markers here (as `detect_combat_history_relation` always read this
         // text); every other detector, and the probes inside
         // `detect_dynamic_qty`, keep reading `cleaned`.
-        let name_normalized = strip_parens(
-            &super::oracle_util::normalize_card_name_refs(fragment, card_name).to_ascii_lowercase(),
+        let name_normalized = strip_restated_clauses(
+            strip_parens(
+                &super::oracle_util::normalize_card_name_refs(fragment, card_name)
+                    .to_ascii_lowercase(),
+            ),
+            &evidence,
         );
         detect_dynamic_qty(
             &cleaned,
@@ -286,6 +290,68 @@ pub(crate) fn check_swallowed_clauses(
         stamp_provenance(&mut found, &unit);
         diagnostics.append(&mut found);
     }
+}
+
+/// Clauses whose whole meaning one typed carrier states, removed before any detector reads
+/// the unit: a word in them ("if", "twice") is no expectation of its own. Each is matched in
+/// full and only beside its carrier, so a carrier lost still reports.
+///
+/// - CR 301.5b + CR 614.12a: "if you do, it enters attached to that creature" (Grifter's
+///   Blade) — the host picked among those that could carry it as it enters;
+/// - CR 606.3: "twice this turn rather than only once" (Urza Assembles the Titans) — the
+///   raised cap on loyalty activations;
+/// - CR 707.12: "for each copy, the player may cast the copy …" (Eye of the Storm) — the
+///   copies cast one by one;
+/// - CR 608.2d: the rules of a bidding, which are all its ability says (Illicit Auction).
+fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
+    let picks_host = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::ChooseObjectsIntoTrackedSet {
+                    eligibility: Some(
+                        crate::types::ability::ObjectSelectionEligibility::CouldHostSource
+                    ),
+                    ..
+                }
+            )
+        })
+    };
+    let raised_cap = || {
+        evidence.any::<ContinuousModification>(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantStaticAbility { definition }
+                    if matches!(definition.mode, StaticMode::ModifyActivationLimit { .. })
+            )
+        })
+    };
+    let bids = || evidence.any_effect(|effect| matches!(effect, Effect::BidLife { .. }));
+    let casts_copies =
+        || evidence.any_effect(|effect| matches!(effect, Effect::CastCopyOfCard { .. }));
+    let restated: [(&str, &dyn Fn() -> bool); 3] = [
+        (
+            "if you do, it enters attached to that creature",
+            &picks_host,
+        ),
+        ("twice this turn rather than only once", &raised_cap),
+        (
+            "for each copy, the player may cast the copy without paying its mana cost",
+            &casts_copies,
+        ),
+    ];
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" bid life") && bids() {
+        return String::new();
+    }
+    let mut cleaned = cleaned;
+    for (clause, carried) in restated {
+        // allow-noncombinator: swallow detector marker scan on classified text
+        if cleaned.contains(clause) && carried() {
+            cleaned = cleaned.replace(clause, "");
+        }
+    }
+    cleaned
 }
 
 /// CR 603.2: true when this line's "enters with" is the TRIGGER's event filter
