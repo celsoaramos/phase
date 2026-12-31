@@ -96,6 +96,17 @@ jobs:
     steps:
       - name: Liberar disco
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
+      # O rustc que compila os testes do `--lib` do motor passa sozinho da RAM do runner (13,5 GB
+      # e subindo quando morreu numa máquina de 16 GB, 2026-12-31): o runner cai com "lost
+      # communication with the server" (runs 604, 643 e 646). Com swap a mesma compilação termina,
+      # usando ~1,4 GB dele. É um processo só, então limitar os jobs do cargo não resolve.
+      - name: Swap extra (compilação dos testes do motor)
+        run: |
+          sudo fallocate -l 16G /swap-mf
+          sudo chmod 600 /swap-mf
+          sudo mkswap /swap-mf
+          sudo swapon /swap-mf
+          free -h; swapon --show
       - uses: actions/checkout@v4
         with: { path: ci }
       - uses: actions/checkout@v4
