@@ -460,6 +460,7 @@ fn spry_and_mighty_with_one_creature_does_nothing() {
 
 const KEEPER_LIGHT: &str = "{W}, {T}: Choose target opponent who has more life than you do as you activate this ability. You gain 3 life.";
 const KEEPER_FLAME: &str = "{R}, {T}: Choose target opponent who has more life than you do as you activate this ability. This creature deals 2 damage to that player.";
+const KEEPER_MIND: &str = "{U}, {T}: Choose target opponent who has at least two more cards in hand than you do as you activate this ability. Draw a card.";
 
 /// A three-player table with P0's Keeper on the battlefield and stocked
 /// libraries; `setup` adds the rest before the game starts.
@@ -624,4 +625,48 @@ fn keeper_of_the_flame_deals_two_to_the_chosen_richer_opponent() {
     assert_eq!(player_life(&runner, P2), 13);
     assert_eq!(player_life(&runner, P1), 9);
     assert_eq!(player_life(&runner, P0), 12);
+}
+
+/// "At least two more cards in hand than you": P0 holds 1 card, P1 holds 3
+/// (legal) and P2 holds 2 (one short). P0 draws a card.
+#[test]
+fn keeper_of_the_mind_needs_an_opponent_with_two_more_cards_in_hand() {
+    use engine::types::ability::TargetRef;
+
+    let (mut runner, keeper) = keeper_table("Keeper of the Mind", KEEPER_MIND, |sc| {
+        sc.add_creature_to_hand(P0, "Own Card", 1, 1);
+        for name in ["Rival A", "Rival B", "Rival C"] {
+            sc.add_creature_to_hand(P1, name, 1, 1);
+        }
+        for name in ["Distant A", "Distant B"] {
+            sc.add_creature_to_hand(P2, name, 1, 1);
+        }
+    });
+    let offered = activate_keeper(&mut runner, keeper, ManaType::Blue, |_, legal| {
+        legal[0].clone()
+    });
+    if let Some(first) = offered.first() {
+        assert_eq!(first, &vec![TargetRef::Player(P1)]);
+    }
+    assert_eq!(
+        announced_targets(&runner),
+        vec![TargetRef::Player(P1)],
+        "the only opponent the comparison admits"
+    );
+    settle(&mut runner);
+    assert_eq!(hand_size(&runner), 2, "P0 drew a card");
+}
+
+/// Control: with P1 at exactly one more card than P0 and P2 at the same count,
+/// no opponent qualifies.
+#[test]
+fn keeper_of_the_mind_refuses_an_opponent_only_one_card_ahead() {
+    let (mut runner, keeper) = keeper_table("Keeper of the Mind", KEEPER_MIND, |sc| {
+        sc.add_creature_to_hand(P0, "Own Card", 1, 1);
+        for name in ["Rival A", "Rival B"] {
+            sc.add_creature_to_hand(P1, name, 1, 1);
+        }
+        sc.add_creature_to_hand(P2, "Distant A", 1, 1);
+    });
+    assert!(activation_refused(&mut runner, keeper, ManaType::Blue));
 }
