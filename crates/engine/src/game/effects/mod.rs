@@ -33550,12 +33550,20 @@ fn resolve_chain_body(
         // A tail the sidecar carries reads the sidecar's own record instead.
         let seats_extend_clause_set = remaining_seats_join_clause_set
             && !after_scope_owned_by_sidecar
-            && matches!(
-                scoped_template.effect,
-                Effect::SearchLibrary { .. }
-                    | Effect::ChangeZone { .. }
-                    | Effect::ChooseObjectsIntoTrackedSet { .. }
-            );
+            && match &scoped_template.effect {
+                Effect::SearchLibrary { .. } | Effect::ChangeZone { .. } => true,
+                // CR 101.4 + CR 608.2c: a seat choice of an object "that hasn't
+                // been chosen this way" continues the population chosen earlier
+                // in this resolution ("Choose a nonland permanent …, then each
+                // other player chooses one … that hasn't been chosen this way" —
+                // Fortunate Few), so the clause extends that set instead of
+                // starting its own.
+                Effect::ChooseObjectsIntoTrackedSet { eligibility, .. } => !matches!(
+                    eligibility,
+                    Some(crate::types::ability::ObjectSelectionEligibility::NotChosenThisWay)
+                ),
+                _ => false,
+            };
 
         if should_collect_player_scope_sacrifice_choices(&scoped_template) {
             progress = start_player_scope_sacrifice_choices(
