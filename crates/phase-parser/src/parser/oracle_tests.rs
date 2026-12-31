@@ -18598,6 +18598,96 @@ fn last_noted_for_this_permanent_binds_its_notes_to_the_source() {
     assert!(source_note(&then_note.effect), "{then_note:#?}");
 }
 
+/// CR 608.2c + CR 608.2d + CR 115.1: "choose exactly two creatures you
+/// control" is a resolution-time choice of exactly two (not targets), the next
+/// instruction is gated on two having been chosen, "the chosen creatures"
+/// names the chosen set, and "the difference between the chosen creatures'
+/// powers" is the greatest chosen power minus the least.
+#[test]
+fn choose_exactly_n_objects_gates_and_binds_the_chosen_set() {
+    let spry = parse(
+        "Choose exactly two creatures you control. You draw X cards and the chosen creatures get +X/+X and gain trample until end of turn, where X is the difference between the chosen creatures' powers.",
+        "Spry and Mighty",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(
+        !parsed_has_unimplemented(&spry),
+        "Spry and Mighty must parse without an Unimplemented effect: {spry:#?}"
+    );
+    let head = &spry.abilities[0];
+    assert!(
+        matches!(
+            &*head.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                chooser: TargetFilter::Controller,
+                min: 2,
+                max: Some(2),
+                cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly {
+                    count: 2
+                }),
+                ..
+            }
+        ),
+        "{head:#?}"
+    );
+    let draw = head.sub_ability.as_deref().expect("you draw X cards");
+    let tracked_size = QuantityExpr::Ref {
+        qty: QuantityRef::TrackedSetSize,
+    };
+    assert_eq!(
+        draw.condition,
+        Some(AbilityCondition::QuantityCheck {
+            lhs: tracked_size,
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 2 },
+        }),
+        "the draw acts only when two were chosen"
+    );
+    let Effect::Draw {
+        count: QuantityExpr::Difference { left, right },
+        ..
+    } = &*draw.effect
+    else {
+        panic!("X is a difference: {draw:#?}");
+    };
+    let aggregate = |expr: &QuantityExpr| match expr {
+        QuantityExpr::Ref {
+            qty: QuantityRef::PropertyAggregate(aggregate),
+        } => Some((aggregate.function(), aggregate.property())),
+        _ => None,
+    };
+    assert_eq!(
+        (aggregate(left), aggregate(right)),
+        (
+            Some((AggregateFunction::Max, ObjectProperty::Power)),
+            Some((AggregateFunction::Min, ObjectProperty::Power))
+        )
+    );
+    let pump = draw
+        .sub_ability
+        .as_deref()
+        .expect("the chosen creatures get +X/+X");
+    assert_eq!(
+        pump.sub_link,
+        SubAbilityLink::ContinuationStep,
+        "gated with the draw"
+    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*pump.effect
+    else {
+        panic!("a continuous grant: {pump:#?}");
+    };
+    assert!(static_abilities.iter().all(|grant| {
+        grant.affected
+            == Some(TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            })
+    }));
+}
+
 /// SHAPE ONLY — Phyrexian Incubator's "incubate 2 that many times" now carries
 /// `repeat_for: EventContextAmount` on the Incubate (a side effect of the
 /// repeat-count suffix generalization; CR 608.2c + CR 701.53a). The card itself is

@@ -2625,6 +2625,46 @@ pub(crate) fn parse_aggregate_property(input: &str) -> OracleResult<'_, ObjectPr
     .parse(input)
 }
 
+/// CR 608.2c: "the difference between the chosen creatures' powers" (Spry and
+/// Mighty) — the spread of one property across the objects a preceding choice
+/// published as the chain set: the greatest value minus the least, which for
+/// two objects is the larger minus the smaller. The plural property noun
+/// ("powers", "toughnesses", "mana values") names one value per object.
+pub(crate) fn parse_chosen_set_property_difference(input: &str) -> OracleResult<'_, QuantityExpr> {
+    let (rest, (_, _, _, property)) = (
+        tag("the difference between the chosen "),
+        alt((tag("creatures"), tag("permanents"))),
+        alt((tag("' "), tag("\u{2019} "))),
+        alt((
+            value(ObjectProperty::Power, tag("powers")),
+            value(ObjectProperty::Toughness, tag("toughnesses")),
+            value(ObjectProperty::ManaValue, tag("mana values")),
+        )),
+    )
+        .parse(input)?;
+    let aggregate = |function| QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(
+            PropertyAggregate::new(
+                function,
+                property,
+                CardTypeSetSource::TrackedSet {
+                    set: TrackedAnaphorSource::ChainSet,
+                    caused_by: None,
+                    filter: None,
+                },
+            )
+            .expect("tracked populations support every aggregate property"),
+        ),
+    };
+    Ok((
+        rest,
+        QuantityExpr::Difference {
+            left: Box::new(aggregate(AggregateFunction::Max)),
+            right: Box::new(aggregate(AggregateFunction::Min)),
+        },
+    ))
+}
+
 /// CR 608.2c: The nouns a chain-set anaphor can name. Plurals precede their
 /// singulars — otherwise `tag("card")` would match the prefix of "cards" and
 /// strand a trailing "s".

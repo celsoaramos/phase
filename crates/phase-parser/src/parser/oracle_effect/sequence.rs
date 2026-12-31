@@ -6356,6 +6356,11 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
                     tag::<_, _, OracleError<'_>>("those creatures "),
                     tag("those permanents "),
                     tag("those tokens "),
+                    // CR 608.2c: the objects an earlier "choose" instruction
+                    // picked (Spry and Mighty: "you draw X cards and the
+                    // chosen creatures get +X/+X").
+                    tag("the chosen creatures "),
+                    tag("the chosen permanents "),
                 )),
                 alt((tag("gain "), tag("get "), tag("have "), tag("lose "))),
             ),

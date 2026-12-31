@@ -7555,6 +7555,59 @@ fn try_parse_choose_scoped_counted_objects(
     })
 }
 
+/// CR 608.2c + CR 608.2d: "choose exactly two creatures you control" (Spry and
+/// Mighty) — the controller picks that many objects while the ability resolves.
+/// No "target" word, so the pick is not a target (CR 115.1). It is published as
+/// the chain's tracked set for "the chosen <objects>" to read, and the printed
+/// "exactly" makes the instructions after it act only on that many: the choice
+/// arms [`ParseContext::exact_choice_gate`], which the effect-chain loop turns
+/// into a condition on the next instruction.
+fn try_parse_choose_exactly_counted_objects(
+    rest: &str,
+    rest_lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ChooseImperativeAst> {
+    if ctx.clause_player_scope.is_some() {
+        return None;
+    }
+    let (after_lower, count) = preceded(
+        tag::<_, _, OracleError<'_>>("exactly "),
+        terminated(nom_primitives::parse_number, tag(" ")),
+    )
+    .parse(rest_lower)
+    .ok()?;
+    if count < 2 {
+        return None;
+    }
+    let after = &rest[rest.len() - after_lower.len()..];
+    let mut tentative = ctx.clone();
+    let (filter, remainder) = parse_target_with_ctx(after.trim_end(), &mut tentative);
+    // A random pick is a different selection; this reader owns the chosen one.
+    if tentative.target_selection_mode != ctx.target_selection_mode {
+        return None;
+    }
+    let remainder = opt(tag::<_, _, OracleError<'_>>("."))
+        .parse(remainder.trim())
+        .ok()?
+        .0;
+    if !remainder.trim().is_empty()
+        || !matches!(filter, TargetFilter::Typed(_))
+        || !is_battlefield_object_class_filter(&filter)
+    {
+        return None;
+    }
+    tentative.exact_choice_gate = Some(count);
+    *ctx = tentative;
+    Some(ChooseImperativeAst::BattlefieldObject {
+        filter,
+        min: count,
+        max: Some(count),
+        selection: CardSelectionMode::Chosen,
+        chooser: TargetFilter::Controller,
+        cardinality: Some(ObjectSelectionCardinality::Exactly { count }),
+    })
+}
+
 /// CR 115.1d + CR 608.2d: The single recognition authority for the standalone
 /// battlefield-object choice core — the quantifier axis, the object filter, and
 /// the class predicate. Shared verbatim by Gate A
@@ -8010,6 +8063,10 @@ pub(super) fn parse_choose_ast(
         // the shared core. Must precede `is_choose_as_targeting`, which would
         // otherwise take the clause as the degraded targeting fallback.
         if let Some(ast) = try_parse_choose_scoped_counted_objects(rest, rest_lower, ctx) {
+            return Some(ast);
+        }
+
+        if let Some(ast) = try_parse_choose_exactly_counted_objects(rest, rest_lower, ctx) {
             return Some(ast);
         }
 

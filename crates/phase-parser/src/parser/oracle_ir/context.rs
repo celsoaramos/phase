@@ -1460,6 +1460,12 @@ pub struct ParseContext {
     /// `parse_effect_chain_ir`. The producer kind decides whether a bare
     /// pronoun may name the set ([`Self::chosen_tracked_set_pending`]).
     pub pending_tracked_set: Option<PendingTrackedSet>,
+    /// CR 608.2c: the count of a "choose exactly N <objects>" instruction. The
+    /// instructions after it act on exactly that many chosen objects, so they
+    /// do nothing when fewer could be chosen. Set by the choice's producer and
+    /// carried by the effect-chain loop to the next instruction it assembles.
+    /// Never serialized.
+    pub exact_choice_gate: Option<u32>,
     /// CR 701.42a: The partner card name extracted from a meld instigator's
     /// own/control gate ("if you both own and control [self] and a [type] named
     /// [partner], exile them, then meld them into [result]"). The gate is parsed

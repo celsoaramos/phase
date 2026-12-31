@@ -248,3 +248,208 @@ fn sigardas_splendor_gains_life_only_for_white_spells() {
     settle(&mut runner);
     assert_eq!(life(&runner), 21);
 }
+
+// ---------------------------------------------------------------------------
+// Spry and Mighty: an exact choice and the spread of the chosen powers
+// ---------------------------------------------------------------------------
+
+const SPRY: &str = "Choose exactly two creatures you control. You draw X cards and the chosen creatures get +X/+X and gain trample until end of turn, where X is the difference between the chosen creatures' powers.";
+
+const P2: engine::types::player::PlayerId = engine::types::player::PlayerId(2);
+
+struct SpryTable {
+    runner: GameRunner,
+    spry: ObjectId,
+    own: Vec<ObjectId>,
+    rivals: Vec<ObjectId>,
+}
+
+/// A three-player table: P0 controls `own` creatures and holds Spry and Mighty
+/// ({4}{G}); P1 and P2 each control a bigger creature.
+fn spry_table(own: &[(&str, i32, i32)]) -> SpryTable {
+    let mut sc = GameScenario::new_n_player(3, 38);
+    sc.at_phase(Phase::PreCombatMain);
+    let own = own
+        .iter()
+        .map(|(name, power, toughness)| sc.add_creature(P0, name, *power, *toughness).id())
+        .collect();
+    let rivals = vec![
+        sc.add_creature(P1, "Rival Giant", 7, 7).id(),
+        sc.add_creature(P2, "Distant Wurm", 6, 6).id(),
+    ];
+    let spry = sc
+        .add_spell_to_hand_from_oracle(P0, "Spry and Mighty", false, SPRY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 4,
+        })
+        .id();
+    sc.with_library_top(P0, &["Forest"; 20]);
+    sc.with_library_top(P1, &["Island"; 20]);
+    sc.with_library_top(P2, &["Swamp"; 20]);
+    let mut runner = sc.build();
+    fund(
+        &mut runner,
+        &[
+            ManaType::Green,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    SpryTable {
+        runner,
+        spry,
+        own,
+        rivals,
+    }
+}
+
+/// Casts Spry and Mighty and picks `pick` when the choice is offered. Returns
+/// the objects offered and the bounds of the choice, if one was offered.
+fn resolve_spry(
+    table: &mut SpryTable,
+    pick: &[ObjectId],
+) -> Option<(Vec<ObjectId>, u32, Option<u32>)> {
+    use engine::types::ability::TargetRef;
+
+    let runner = &mut table.runner;
+    cast(runner, table.spry);
+    let mut offered = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return offered,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            WaitingFor::ChooseObjectsSelection {
+                player,
+                eligible,
+                min,
+                max,
+                ..
+            } => {
+                assert_eq!(player, P0, "the caster chooses");
+                let ids = eligible
+                    .iter()
+                    .filter_map(|choice| match choice {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                offered = Some((ids, min, max));
+                act(
+                    runner,
+                    GameAction::SelectTargets {
+                        targets: pick.iter().map(|id| TargetRef::Object(*id)).collect(),
+                    },
+                );
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the stack never emptied");
+}
+
+fn pt(runner: &GameRunner, id: ObjectId) -> (Option<i32>, Option<i32>) {
+    let obj = &runner.state().objects[&id];
+    (obj.power, obj.toughness)
+}
+
+fn tramples(runner: &GameRunner, id: ObjectId) -> bool {
+    runner.state().objects[&id].has_keyword(&engine::types::keywords::Keyword::Trample)
+}
+
+/// CR 608.2d + CR 115.1: the two creatures are chosen as the spell resolves,
+/// among P0's creatures only, and are not targets. X is the larger chosen
+/// power minus the smaller: 5 - 2 = 3 cards, +3/+3 and trample on both chosen
+/// creatures until end of turn (CR 611.2a, CR 514.2); the unchosen creature
+/// and the opponents' creatures are untouched.
+#[test]
+fn spry_and_mighty_draws_the_power_spread_and_pumps_the_chosen_pair() {
+    let mut table = spry_table(&[("Bear", 2, 2), ("Ogre", 5, 3), ("Elf", 1, 1)]);
+    let (bear, ogre, elf) = (table.own[0], table.own[1], table.own[2]);
+    let hand_before = hand_size(&table.runner);
+    let (offered, min, max) =
+        resolve_spry(&mut table, &[bear, ogre]).expect("the creatures are chosen on resolution");
+    let mut offered = offered;
+    offered.sort();
+    let mut own = table.own.clone();
+    own.sort();
+    assert_eq!(offered, own, "only P0's creatures can be chosen");
+    assert_eq!((min, max), (2, Some(2)), "exactly two");
+
+    let runner = &table.runner;
+    assert_eq!(
+        hand_size(runner),
+        hand_before - 1 + 3,
+        "X = 5 - 2 = 3 cards"
+    );
+    assert_eq!(pt(runner, bear), (Some(5), Some(5)));
+    assert_eq!(pt(runner, ogre), (Some(8), Some(6)));
+    assert!(tramples(runner, bear) && tramples(runner, ogre));
+    assert_eq!(pt(runner, elf), (Some(1), Some(1)), "the unchosen creature");
+    assert!(!tramples(runner, elf));
+    for rival in table.rivals.clone() {
+        assert!(!tramples(&table.runner, rival));
+    }
+    assert_eq!(pt(&table.runner, table.rivals[0]), (Some(7), Some(7)));
+
+    advance_to_next_p0_main(&mut table.runner);
+    assert_eq!(
+        pt(&table.runner, bear),
+        (Some(2), Some(2)),
+        "until end of turn"
+    );
+    assert!(!tramples(&table.runner, ogre));
+}
+
+/// Control: the other pair. 2 - 1 = 1 card and +1/+1; the Ogre stays a 5/3.
+#[test]
+fn spry_and_mighty_reads_the_pair_actually_chosen() {
+    let mut table = spry_table(&[("Bear", 2, 2), ("Ogre", 5, 3), ("Elf", 1, 1)]);
+    let (bear, ogre, elf) = (table.own[0], table.own[1], table.own[2]);
+    let hand_before = hand_size(&table.runner);
+    resolve_spry(&mut table, &[elf, bear]).expect("the creatures are chosen on resolution");
+    let runner = &table.runner;
+    assert_eq!(hand_size(runner), hand_before - 1 + 1, "X = 2 - 1 = 1 card");
+    assert_eq!(pt(runner, bear), (Some(3), Some(3)));
+    assert_eq!(pt(runner, elf), (Some(2), Some(2)));
+    assert!(tramples(runner, bear) && tramples(runner, elf));
+    assert_eq!(pt(runner, ogre), (Some(5), Some(3)));
+    assert!(!tramples(runner, ogre));
+}
+
+/// Equal powers: the difference is 0, so nothing is drawn and the pump adds
+/// nothing, but the chosen creatures still gain trample.
+#[test]
+fn spry_and_mighty_with_equal_powers_only_grants_trample() {
+    let mut table = spry_table(&[("Bear", 2, 2), ("Wolf", 2, 4)]);
+    let (bear, wolf) = (table.own[0], table.own[1]);
+    let hand_before = hand_size(&table.runner);
+    resolve_spry(&mut table, &[bear, wolf]);
+    let runner = &table.runner;
+    assert_eq!(hand_size(runner), hand_before - 1, "X = 0");
+    assert_eq!(pt(runner, bear), (Some(2), Some(2)));
+    assert_eq!(pt(runner, wolf), (Some(2), Some(4)));
+    assert!(tramples(runner, bear) && tramples(runner, wolf));
+}
+
+/// Ruling: if you don't control two creatures as Spry and Mighty resolves, the
+/// spell won't do anything — the lone creature gains nothing and no card is
+/// drawn.
+#[test]
+fn spry_and_mighty_with_one_creature_does_nothing() {
+    let mut table = spry_table(&[("Ogre", 5, 3)]);
+    let ogre = table.own[0];
+    let hand_before = hand_size(&table.runner);
+    resolve_spry(&mut table, &[ogre]);
+    let runner = &table.runner;
+    assert_eq!(hand_size(runner), hand_before - 1, "no card is drawn");
+    assert_eq!(pt(runner, ogre), (Some(5), Some(3)));
+    assert!(!tramples(runner, ogre));
+    assert_eq!(
+        runner.state().objects[&table.spry].zone,
+        Zone::Graveyard,
+        "the spell still resolves"
+    );
+}

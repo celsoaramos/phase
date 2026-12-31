@@ -64023,6 +64023,7 @@ fn rewrite_choose_tracked_set_exclusion(def: &mut AbilityDefinition) {
     // `try_parse_choose_objects_into_tracked_set` handles the un-stripped case).
     maybe_convert_choose_head_into_tracked_set(def);
     maybe_convert_choose_head_with_set_reader(def);
+    bind_exact_choice_readers(def);
     if maybe_convert_one_per_distinct_quality_choice(def) {
         bind_not_chosen_mass_effect(def);
         return;
@@ -64158,6 +64159,56 @@ fn maybe_convert_choose_head_with_set_reader(def: &mut AbilityDefinition) {
     def.multi_target = None;
     if let Some(sub) = def.sub_ability.as_deref_mut() {
         rebind_parent_target_subject_to_tracked_set(&mut sub.effect);
+    }
+}
+
+/// CR 608.2c: the condition an exact choice ("choose exactly N <objects>")
+/// puts on the instruction after it — that many objects were chosen.
+fn exact_choice_gate_condition(count: u32) -> AbilityCondition {
+    AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::TrackedSetSize,
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed {
+            value: i32::try_from(count).unwrap_or(i32::MAX),
+        },
+    }
+}
+
+/// CR 608.2c: after a "choose exactly N <objects>" head, "the chosen
+/// <objects>" in the instructions that follow names the chosen set. The head
+/// is recognized by its shape: an exact tracked-set choice by the controller
+/// whose next instruction carries the exact-choice gate. The binding stops at
+/// the first instruction that names objects of its own (CR 115.1), after which
+/// a parent-target reference names those.
+fn bind_exact_choice_readers(def: &mut AbilityDefinition) {
+    let Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::Controller,
+        cardinality: Some(ObjectSelectionCardinality::Exactly { count }),
+        ..
+    } = *def.effect
+    else {
+        return;
+    };
+    let gate = exact_choice_gate_condition(count);
+    if def
+        .sub_ability
+        .as_deref()
+        .and_then(|sub| sub.condition.as_ref())
+        != Some(&gate)
+    {
+        return;
+    }
+    let mut node = def.sub_ability.as_deref_mut();
+    while let Some(sub) = node {
+        if sub.multi_target.is_some()
+            || matches!(sub.effect.target_filter(), Some(TargetFilter::Typed(_)))
+        {
+            return;
+        }
+        rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
+        node = sub.sub_ability.as_deref_mut();
     }
 }
 
@@ -68913,6 +68964,9 @@ fn parse_effect_chain_ir_body(
     // two distinct printed abilities (CR 607.2d). Seeded into each `chunk_ctx`
     // and read back after, mirroring `chain_chosen_player_count`.
     let mut chain_pending_choice_type: Option<ChoiceType> = None;
+    // CR 608.2c: the count a "choose exactly N <objects>" chunk armed; the next
+    // chunk's instruction acts only when that many objects were chosen.
+    let mut chain_exact_choice_gate: Option<u32> = None;
     // CR 201.4a + CR 608.2c: Chain-spanning characteristic of the most recent
     // "choose a <characteristic> card name" clause, carried to a later "… with
     // that name" consumer. Seeded from the incoming ctx (not `None`) so a chain
@@ -76888,6 +76942,20 @@ fn parse_effect_chain_ir_body(
         // chunk leaves the seeded copy untouched — so taking it back either
         // publishes new slots or preserves the existing ones for the next chunk.
         chain_declared_target_slots = std::mem::take(&mut chunk_ctx.declared_target_slots);
+
+        // CR 608.2c: "choose exactly two creatures you control. You draw X cards
+        // and the chosen creatures get +X/+X ..." (Spry and Mighty) — the
+        // instruction after an exact choice acts on exactly that many chosen
+        // objects, so it does nothing when fewer could be chosen. The gate the
+        // choice armed lands on the instruction this chunk assembled.
+        if let Some(count) = chain_exact_choice_gate.take() {
+            if let Some(reader) = builder.last_mut() {
+                if reader.condition.is_none() {
+                    reader.condition = Some(exact_choice_gate_condition(count));
+                }
+            }
+        }
+        chain_exact_choice_gate = chunk_ctx.exact_choice_gate.take();
 
         // CR 608.2c + CR 109.4 (issue #1670): Arm the chain-spanning "its
         // controller" antecedent. The consuming-chunk CLEAR was hoisted above to

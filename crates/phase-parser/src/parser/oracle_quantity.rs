@@ -1313,6 +1313,12 @@ pub(crate) fn parse_cda_quantity_with_context(
         return Some(expr);
     }
 
+    if let Ok((_, expr)) =
+        all_consuming(nom_quantity::parse_chosen_set_property_difference).parse(text)
+    {
+        return Some(expr);
+    }
+
     // CR 208.1 / CR 107.1: General "the difference between A and B" over any
     // two independently parsed quantity expressions. The unsigned `.abs()`
     // resolution is an Oracle templating convention (cf. the P/T arm above).
