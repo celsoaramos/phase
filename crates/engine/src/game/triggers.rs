@@ -1110,12 +1110,14 @@ impl TriggerCollectionSession {
                 reconcile_off_zone_keyword_triggers(state);
                 observe_object_taps(state, &events);
                 observe_object_counter_placements(state, &events);
+                observe_life_losses(state, &events);
                 observe_creatures_exploited(state, &events);
                 None
             }
             TriggerCollectionOperation::ObserveEventBatch { events } => {
                 observe_object_taps(state, &events);
                 observe_object_counter_placements(state, &events);
+                observe_life_losses(state, &events);
                 observe_creatures_exploited(state, &events);
                 None
             }
@@ -7223,6 +7225,41 @@ fn observe_object_counter_placements(state: &mut GameState, events: &[GameEvent]
             }
         }
     }
+}
+
+/// CR 119.3 + CR 603.2: bump each player's life-loss OCCURRENCE count once per
+/// batch in which they lost life. Simultaneous losses (combat damage from several
+/// sources, one effect that drains a player twice) arrive in one batch and count
+/// as one occurrence, so the first loss of the turn reads 1 for every `LifeChanged`
+/// of that batch. Runs from the same `collect_pending_triggers` chokepoint as the
+/// tap and counter siblings, before trigger matching.
+fn observe_life_losses(state: &mut GameState, events: &[GameEvent]) {
+    let mut bumped: HashSet<PlayerId> = HashSet::new();
+    for event in events {
+        if let GameEvent::LifeChanged {
+            player_id, amount, ..
+        } = event
+        {
+            if *amount < 0 && bumped.insert(*player_id) {
+                if let Some(player) = state.players.iter_mut().find(|p| p.id == *player_id) {
+                    player.life_loss_occurrences_this_turn =
+                        player.life_loss_occurrences_this_turn.saturating_add(1);
+                }
+            }
+        }
+    }
+}
+
+/// CR 119.3 + CR 603.2: whether the life loss that `player` just had is the first
+/// life-loss occurrence of their turn — read from the turn's history, not from the
+/// trigger's own firings, so a source that arrives after the player already lost
+/// life this turn does not treat a later loss as the first.
+fn is_first_life_loss_this_turn(state: &GameState, player: PlayerId) -> bool {
+    state
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .is_some_and(|p| p.life_loss_occurrences_this_turn == 1)
 }
 
 /// CR 702.110b: Record exploit occurrences this turn for resolution-time riders.
@@ -24155,7 +24192,10 @@ fn check_trigger_constraint_with_ref(
                 Some(GameEvent::LifeChanged { player_id, .. }) => *player_id,
                 _ => return false,
             };
-            if opponent_id == controller || !super::players::is_turn_player(state, opponent_id) {
+            if opponent_id == controller
+                || !super::players::is_turn_player(state, opponent_id)
+                || !is_first_life_loss_this_turn(state, opponent_id)
+            {
                 return false;
             }
             let Some(key) = ledger_ref else {
@@ -24371,6 +24411,7 @@ fn matched_trigger_constraint_allows_admission(
             };
             *player_id != matched.pending.controller
                 && super::players::is_turn_player(state, *player_id)
+                && is_first_life_loss_this_turn(state, *player_id)
                 && matched.ledger_ref.as_ref().is_none_or(|key| {
                     !state
                         .triggers_fired_this_turn_per_opponent

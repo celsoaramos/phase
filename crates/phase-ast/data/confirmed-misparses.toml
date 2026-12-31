@@ -2045,7 +2045,6 @@ face = [
   { key = "urza, planeswalker [c396db03-bf11-4e20-b630-4f9aa8fd78da]", class = "dropped_qualifier", clauses = ["[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast."] },
   { key = "urza, planeswalker [df2af646-3e5b-43a3-8f3e-50565889f456]", class = "dropped_qualifier", clauses = ["[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast."] },
   { key = "v.a.t.s.", class = "dropped_qualifier", clauses = ["Choose any number of target creatures with equal toughness."] },
-  { key = "valgavoth, harrower of souls", class = "trigger_wrong", clauses = ["Whenever an opponent loses life for the first time during each of their turns, put a +1/+1 counter on Valgavoth and draw a card."] },
   { key = "valgavoth, terror eater", class = "dropped_qualifier", clauses = ["If a card you didn't control would be put into an opponent's graveyard from anywhere, exile it instead."] },
   { key = "valiant changeling", class = "wrong_count", clauses = ["This spell costs {1} less to cast for each creature type among creatures you control.", "This effect can't reduce the amount of mana this spell costs by more than {5}."] },
   { key = "valiant emberkin", class = "condition_wrong", clauses = ["If a creature you control becoming the target of a spell or ability causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time."] },

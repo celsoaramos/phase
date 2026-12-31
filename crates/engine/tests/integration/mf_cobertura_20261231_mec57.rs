@@ -187,3 +187,167 @@ fn korvold_ignores_repeated_types_and_opponents_sacrifices() {
     resolve(runner);
     assert_eq!(korvold_generic(runner, P0, board.korvold), 2);
 }
+
+// ---------------------------------------------------------------------------
+// Valgavoth, Harrower of Souls — "Whenever an opponent loses life for the first
+// time during each of their turns, ..." (CR 603.2: the first time is read from
+// the turn's history; ruling: if Valgavoth enters after that opponent already
+// lost life this turn, a later loss doesn't trigger it.)
+// ---------------------------------------------------------------------------
+
+const VALGAVOTH_HARROWER_OF_SOULS: &str = "Flying\nWard—Pay 2 life.\nWhenever an opponent loses life for the first time during each of their turns, put a +1/+1 counter on Valgavoth and draw a card.";
+
+const SELF_DRAIN: &str = "{T}: You lose 1 life.";
+
+const REANIMATOR: &str = "{T}: Return target creature card from your graveyard to the battlefield.";
+
+fn give_priority(runner: &mut GameRunner, player: PlayerId) {
+    runner.state_mut().priority_player = player;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player };
+}
+
+/// Activate `source`'s first ability for its controller and settle the stack,
+/// aiming any target choice at `target`.
+fn activate_and_settle(
+    runner: &mut GameRunner,
+    player: PlayerId,
+    source: ObjectId,
+    target: Option<ObjectId>,
+) {
+    give_priority(runner, player);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the ability can be activated");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                let target = target.expect("no target was expected");
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(engine::types::ability::TargetRef::Object(target)),
+                    })
+                    .expect("choose the target");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::Priority { .. } => return,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the stack never emptied");
+}
+
+struct ValgavothBoard {
+    runner: GameRunner,
+    valgavoth: ObjectId,
+    drains: [ObjectId; 2],
+    reanimator: ObjectId,
+}
+
+/// Three players, during P1's precombat main phase. P1 controls two
+/// "{T}: You lose 1 life." artifacts; P0 controls Valgavoth (on the
+/// battlefield or in its graveyard) and a reanimation artifact.
+fn valgavoth_board(on_battlefield: bool) -> ValgavothBoard {
+    let mut s = GameScenario::new_n_player(3, 58);
+    s.at_phase(Phase::PreCombatMain);
+    let valgavoth = if on_battlefield {
+        s.add_creature_from_oracle(
+            P0,
+            "Valgavoth, Harrower of Souls",
+            4,
+            5,
+            VALGAVOTH_HARROWER_OF_SOULS,
+        )
+        .id()
+    } else {
+        let mut card = s.add_creature_to_graveyard(P0, "Valgavoth, Harrower of Souls", 4, 5);
+        card.from_oracle_text(VALGAVOTH_HARROWER_OF_SOULS);
+        card.id()
+    };
+    let reanimator = s
+        .add_artifact_from_oracle(P0, "Reanimator", REANIMATOR)
+        .id();
+    let drains = [
+        s.add_artifact_from_oracle(P1, "Drain A", SELF_DRAIN).id(),
+        s.add_artifact_from_oracle(P1, "Drain B", SELF_DRAIN).id(),
+    ];
+    s.add_card_to_library_top(P0, "Library Card");
+    s.add_card_to_library_top(P0, "Library Card");
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    give_priority(&mut runner, P1);
+    ValgavothBoard {
+        runner,
+        valgavoth,
+        drains,
+        reanimator,
+    }
+}
+
+fn valgavoth_counters(runner: &GameRunner, valgavoth: ObjectId) -> u32 {
+    runner
+        .state()
+        .objects
+        .get(&valgavoth)
+        .and_then(|object| {
+            object
+                .counters
+                .get(&engine::types::counter::CounterType::Plus1Plus1)
+                .copied()
+        })
+        .unwrap_or(0)
+}
+
+/// Control: Valgavoth is on the battlefield all turn. The opponent's first
+/// loss of their turn triggers it once; the second loss does not.
+#[test]
+fn valgavoth_triggers_on_the_opponents_first_loss_of_their_turn_only() {
+    let ValgavothBoard {
+        mut runner,
+        valgavoth,
+        drains,
+        ..
+    } = valgavoth_board(true);
+    let hand = runner.state().players[0].hand.len();
+
+    activate_and_settle(&mut runner, P1, drains[0], None);
+    assert_eq!(valgavoth_counters(&runner, valgavoth), 1);
+    assert_eq!(runner.state().players[0].hand.len(), hand + 1);
+
+    activate_and_settle(&mut runner, P1, drains[1], None);
+    assert_eq!(valgavoth_counters(&runner, valgavoth), 1, "second loss");
+    assert_eq!(runner.state().players[0].hand.len(), hand + 1);
+}
+
+/// Ruling: Valgavoth enters during the opponent's turn after that opponent
+/// already lost life, so the opponent's next loss is not their first and
+/// doesn't trigger it.
+#[test]
+fn valgavoth_entering_after_the_first_loss_does_not_trigger() {
+    let ValgavothBoard {
+        mut runner,
+        valgavoth,
+        drains,
+        reanimator,
+    } = valgavoth_board(false);
+
+    activate_and_settle(&mut runner, P1, drains[0], None);
+    activate_and_settle(&mut runner, P0, reanimator, Some(valgavoth));
+    let valgavoth = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Valgavoth, Harrower of Souls")
+        .expect("Valgavoth returned to the battlefield");
+    let hand = runner.state().players[0].hand.len();
+
+    activate_and_settle(&mut runner, P1, drains[1], None);
+    assert_eq!(valgavoth_counters(&runner, valgavoth), 0);
+    assert_eq!(runner.state().players[0].hand.len(), hand);
+}

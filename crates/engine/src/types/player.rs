@@ -173,6 +173,15 @@ pub struct Player {
     pub life_gained_this_turn: u32,
     #[serde(default)]
     pub life_lost_this_turn: u32,
+    /// CR 119.3 + CR 603.2: how many separate life-loss occurrences this player
+    /// has had this turn. Bumped once per player per event batch (simultaneous
+    /// losses, such as combat damage from several creatures, are one occurrence)
+    /// in `observe_life_losses`, before trigger matching, and reset at turn start.
+    /// A value of 1 means the triggering loss is the player's first this turn,
+    /// whether or not the trigger's source saw the earlier ones ("loses life for
+    /// the first time during each of their turns").
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub life_loss_occurrences_this_turn: u32,
     /// CR 107.14 + CR 122.1: Energy counters this player has paid or otherwise
     /// lost this turn. Bumped on every energy decrement in
     /// `GameState::apply_resolved_player_edit` and reset at turn start. Read by
@@ -350,6 +359,7 @@ impl Default for Player {
             energy: 0,
             life_gained_this_turn: 0,
             life_lost_this_turn: 0,
+            life_loss_occurrences_this_turn: 0,
             energy_paid_or_lost_this_turn: 0,
             turn_start: TurnStartRecord::default(),
             life_lost_last_turn: 0,
