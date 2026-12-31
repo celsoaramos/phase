@@ -1111,3 +1111,69 @@ fn extrapolate_lets_an_opponent_pick_between_two_cards() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Mordenkainen
+// ---------------------------------------------------------------------------
+
+const MORDENKAINEN: &str = "[+2]: Draw two cards, then put a card from your hand on the bottom of your library.\n[−2]: Create a blue Dog Illusion creature token with \"This token's power and toughness are each equal to twice the number of cards in your hand.\"\n[−10]: Exchange your hand and library, then shuffle. You get an emblem with \"You have no maximum hand size.\"";
+
+/// [+2]: compra duas e devolve uma ao fundo. [−2]: a ficha acompanha o dobro da mão.
+#[test]
+fn mordenkainen_draws_two_and_makes_a_dog_the_size_of_the_hand() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    libraries(&mut scenario, &[P0, P1]);
+    scenario.with_cards_in_hand(P0, &["Held One", "Held Two"]);
+    let wizard = scenario
+        .add_planeswalker_from_oracle(P0, "Mordenkainen", "Mordenkainen", 5, MORDENKAINEN)
+        .id();
+    let mut runner = scenario.build();
+    let held = runner.state().players[0].hand[0];
+    let answer = |runner: &GameRunner| match &runner.state().waiting_for {
+        WaitingFor::EffectZoneChoice { .. } => Some(GameAction::SelectCards { cards: vec![held] }),
+        _ => None,
+    };
+    assert!(activate(&mut runner, wizard, 0));
+    settle(&mut runner, answer);
+    let player = &runner.state().players[0];
+    assert_eq!((player.hand.len(), player.library.len()), (3, 11));
+    assert_eq!(player.library.last(), Some(&held));
+    play_until(
+        &mut runner,
+        |runner| runner.state().turn_number > 2 && at(P0, Phase::PreCombatMain)(runner),
+        answer,
+    );
+    assert!(activate(&mut runner, wizard, 1));
+    settle(&mut runner, answer);
+    let state = runner.state();
+    let hand = i32::try_from(state.players[0].hand.len()).expect("small hand");
+    let dog = state
+        .objects
+        .values()
+        .find(|object| object.is_token && object.zone == Zone::Battlefield)
+        .expect("a dog");
+    assert_eq!((dog.power, dog.toughness), (Some(2 * hand), Some(2 * hand)));
+}
+
+/// CR 701.12f: a mão e o grimório trocam inteiros; com o emblema a mão enorme não é descartada.
+#[test]
+fn mordenkainen_swaps_hand_and_library_for_good() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    libraries(&mut scenario, &[P0, P1]);
+    scenario.with_cards_in_hand(P0, &["Held One", "Held Two"]);
+    let wizard = scenario
+        .add_planeswalker_from_oracle(P0, "Mordenkainen", "Mordenkainen", 10, MORDENKAINEN)
+        .id();
+    let mut runner = scenario.build();
+    let held: Vec<ObjectId> = runner.state().players[0].hand.iter().copied().collect();
+    assert!(activate(&mut runner, wizard, 2));
+    settle(&mut runner, |_| None);
+    let player = &runner.state().players[0];
+    assert_eq!((player.hand.len(), player.library.len()), (12, 2));
+    assert!(held.iter().all(|id| player.library.contains(id)));
+    assert_eq!(zone(&runner, wizard), Zone::Graveyard);
+    play_until(&mut runner, at(P1, Phase::Upkeep), |_| None);
+    assert_eq!(runner.state().players[0].hand.len(), 12);
+}
