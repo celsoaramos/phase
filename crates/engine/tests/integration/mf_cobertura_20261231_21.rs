@@ -522,3 +522,58 @@ fn exhaust_creature_has_no_haste_without_sala() {
     engine::game::layers::evaluate_layers(runner.state_mut());
     assert!(!has_haste(&runner, exhauster));
 }
+
+// ---------------------------------------------------------------------------
+// "Discard a card, then seek a nonland card. When you discard a card this
+// way, ~ deals damage equal to the discarded card's mana value to any target."
+// ---------------------------------------------------------------------------
+
+const CHOMPING_MASTASAUR: &str = "Whenever this creature enters or attacks, discard a card, then seek a nonland card. When you discard a card this way, this creature deals damage equal to the discarded card's mana value to any target.";
+
+fn mastasaur_enters(discard_mv: Option<u32>) -> (GameRunner, Seen) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saur = s
+        .add_creature_to_hand_from_oracle(P0, "Chomping Mastasaur", 5, 5, CHOMPING_MASTASAUR)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    if let Some(mv) = discard_mv {
+        s.add_spell_to_hand_from_oracle(P0, "Fodder", false, "Draw a card.")
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: mv,
+            });
+    }
+    s.add_spell_to_library_top(P0, "Sought", false);
+    let mut runner = s.build();
+    cast(&mut runner, saur);
+    let seen = drive(&mut runner, TargetRef::Player(P1), |r| {
+        matches!(r.state().waiting_for, WaitingFor::Priority { .. }) && r.state().stack.is_empty()
+    });
+    (runner, seen)
+}
+
+#[test]
+fn chomping_mastasaur_deals_the_discarded_cards_mana_value() {
+    let (runner, _) = mastasaur_enters(Some(4));
+    assert_eq!(runner.state().players[1].life, 16);
+    assert!(runner.state().players[0]
+        .hand
+        .iter()
+        .any(|id| runner.state().objects[id].name == "Sought"), "seek happened");
+}
+
+/// Control: with an empty hand nothing is discarded, so no damage; the seek
+/// still happens.
+#[test]
+fn chomping_mastasaur_deals_nothing_without_a_discard() {
+    let (runner, _) = mastasaur_enters(None);
+    assert_eq!(runner.state().players[1].life, 20);
+    assert!(runner.state().players[0]
+        .hand
+        .iter()
+        .any(|id| runner.state().objects[id].name == "Sought"));
+}

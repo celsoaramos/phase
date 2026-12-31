@@ -21790,6 +21790,11 @@ fn keeps_this_way_ledger_for_following_head(ability: &ResolvedAbility) -> bool {
             ability.effect,
             Effect::GrantCastingPermission { .. }
                 | Effect::Draw { .. }
+                // A digital seek into the hand moves cards like a draw does.
+                | Effect::Seek {
+                    destination: crate::types::zones::Zone::Hand,
+                    ..
+                }
                 | Effect::CastFromZone {
                     driver: crate::types::ability::CastFromZoneDriver::LingeringPermission { .. },
                     ..
