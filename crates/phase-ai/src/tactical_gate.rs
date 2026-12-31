@@ -128,6 +128,7 @@ mod mf_flags_1230;
 mod mf_flags_1230b;
 mod mf_flags_1230d;
 mod mf_flags_1230e;
+mod mf_flags_1231;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -694,6 +695,7 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         .or_else(|| mf_flags_1230d::assess_spell_paid_with_a_better_body(ctx))
         .or_else(|| mf_flags_1230e::assess_spell_into_an_unpayable_tax(ctx))
         .or_else(|| mf_flags_1230e::assess_borrowed_army_without_an_attack(ctx))
+        .or_else(|| mf_flags_1231::assess_unblockable_without_blockers(ctx))
     {
         return decision;
     }
