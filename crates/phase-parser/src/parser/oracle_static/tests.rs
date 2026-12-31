@@ -3607,6 +3607,117 @@ fn cant_be_sacrificed_static_splits_from_grant() {
     );
 }
 
+/// CR 508.1c: a "can't attack …" restriction in the MIDDLE of a serial list
+/// keeps its own static once the trailing restriction is cut off (Assault Suit:
+/// "…, has haste, can't attack you or planeswalkers you control, and can't be
+/// sacrificed"). Control: the same list with a grant as its middle item keeps
+/// one continuous static and no attack restriction.
+#[test]
+fn mid_list_cant_attack_keeps_its_static_after_the_trailing_cut() {
+    use crate::types::triggers::AttackTargetFilter;
+    let defs = parse_static_line_multi(
+        "Equipped creature gets +2/+2, has haste, can't attack you or planeswalkers you control, and can't be sacrificed.",
+    );
+    let cant_attack = defs
+        .iter()
+        .find(|d| d.mode == StaticMode::CantAttack)
+        .unwrap_or_else(|| panic!("expected a CantAttack static, got {defs:?}"));
+    assert_eq!(
+        cant_attack.attack_defended,
+        Some(AttackTargetFilter::PlayerOrPlaneswalker)
+    );
+    let continuous = defs
+        .iter()
+        .find(|d| matches!(d.mode, StaticMode::Continuous))
+        .expect("the +2/+2 and haste grant stays");
+    assert_eq!(cant_attack.affected, continuous.affected);
+    assert!(defs
+        .iter()
+        .any(|d| d.mode == StaticMode::Other("CantBeSacrificed".to_string())));
+
+    let control = parse_static_line_multi(
+        "Equipped creature gets +2/+2, has haste, has vigilance, and can't be sacrificed.",
+    );
+    assert!(
+        control.iter().all(|d| d.mode != StaticMode::CantAttack),
+        "a grant in the middle adds no attack restriction: {control:?}"
+    );
+    assert!(control
+        .iter()
+        .any(|d| d.mode == StaticMode::Other("CantBeSacrificed".to_string())));
+}
+
+/// CR 702.33d + CR 702.61a + CR 113.6: "If this spell was kicked, it has split
+/// second." (Molten Disaster) — the spell grants itself split second on the
+/// stack while kicked. Control: an untyped condition declines this arm.
+#[test]
+fn kicked_spell_grants_itself_split_second_on_the_stack() {
+    let defs = parse_static_line_multi("If this spell was kicked, it has split second.");
+    assert_eq!(defs.len(), 1, "{defs:?}");
+    let def = &defs[0];
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::AddKeyword {
+            keyword: Keyword::SplitSecond,
+        }]
+    );
+    assert_eq!(def.active_zones, vec![Zone::Stack]);
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::card().properties(vec![FilterProp::WasKicked])
+            ),
+        })
+    );
+
+    let tp = TextPair::new(
+        "If the moon is full, it has split second.",
+        "if the moon is full, it has split second.",
+    );
+    assert!(super::restriction::parse_gated_self_spell_keyword(&tp).is_none());
+}
+
+/// CR 205.1a + CR 702.122a: "Enchanted permanent is a Vehicle artifact with
+/// crew 5 and it loses all other card types" (Swift Reconfiguration) grants
+/// crew 5 with the new type line. Control: without the `with` clause no
+/// keyword is granted.
+#[test]
+fn enchanted_is_a_vehicle_with_crew_grants_the_keyword() {
+    let def = parse_static_line(
+        "Enchanted permanent is a Vehicle artifact with crew 5 and it loses all other card types.",
+    )
+    .expect("type-changing aura");
+    assert!(def
+        .modifications
+        .contains(&ContinuousModification::SetCardTypes {
+            core_types: vec![CoreType::Artifact],
+        }));
+    assert!(def
+        .modifications
+        .contains(&ContinuousModification::AddKeyword {
+            keyword: Keyword::Crew {
+                power: 5,
+                once_per_turn: None,
+            },
+        }));
+    assert!(def
+        .modifications
+        .contains(&ContinuousModification::AddSubtype {
+            subtype: "Vehicle".to_string(),
+        }));
+
+    let control = parse_static_line(
+        "Enchanted permanent is a Vehicle artifact and it loses all other card types.",
+    )
+    .expect("type-changing aura");
+    assert!(!control
+        .modifications
+        .iter()
+        .any(|m| matches!(m, ContinuousModification::AddKeyword { .. })));
+}
+
 /// CR 701.21: A simple pump compounded with the sacrifice prohibition also
 /// splits, with `CantBeSacrificed` sharing the grant's affected set.
 #[test]
@@ -38464,10 +38575,27 @@ fn compound_source_prefixed_subject_keeps_they_gate_unbound_and_source_only_bind
     };
 
     // Restriction arms (CantBlock / CantAttack / CantAttackOrBlock).
-    // NOTE: these arms collapse `affected` to SelfRef for ANY printed subject,
-    // compound ones included. That is a pre-existing defect outside this test's
-    // scope; the `affected == SelfRef` assertion on compound rows pins today's
-    // collapse so a later fix updates it deliberately.
+    // NOTE: these arms collapse `affected` to SelfRef for most compound printed
+    // subjects. That is a pre-existing defect outside this test's scope; the
+    // `affected == SelfRef` assertion on compound rows pins today's collapse so a
+    // later fix updates it deliberately. CR 702.103a: the self-or-enchanted union
+    // ("~ or enchanted creature", a bestow card's two bodies) is now read whole on
+    // the "unless" path, which reads its subject through the rule-static subject
+    // parser; the "as long as" / "if" paths still collapse it.
+    let compound_affected = |subject: &str, marker: &str| {
+        if subject == "~ or enchanted creature" && marker == "unless" {
+            TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::SelfRef,
+                    TargetFilter::Typed(
+                        TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
+                    ),
+                ],
+            }
+        } else {
+            TargetFilter::SelfRef
+        }
+    };
     for (restriction, mode) in [
         ("can't block", StaticMode::CantBlock),
         ("can't attack", StaticMode::CantAttack),
@@ -38499,7 +38627,11 @@ fn compound_source_prefixed_subject_keeps_they_gate_unbound_and_source_only_bind
                     // Reach-guard: the restriction arm that would bind the gate
                     // recognised the line.
                     assert_eq!(def.mode, mode, "{line}");
-                    assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{line}");
+                    assert_eq!(
+                        def.affected,
+                        Some(compound_affected(subject, marker)),
+                        "{line}"
+                    );
                     assert!(!contains_source_damage_gate(&def.condition), "{line}");
                     if marker == "unless" {
                         assert_eq!(

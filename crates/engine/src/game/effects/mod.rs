@@ -25116,8 +25116,17 @@ fn optional_instruction_is_infeasible(
                             state, ability, id,
                         );
                     }
+                    // CR 608.2h: a dynamic bound ("with lesser mana value" than
+                    // the triggering spell — Rashmi, Eternities Crafter) is read
+                    // once as the effect applies, so the offer judges the card
+                    // against the same frozen value the cast will.
+                    let frozen = cast_from_zone::freeze_cast_permission_constraint(
+                        state,
+                        ability,
+                        constraint.clone(),
+                    );
                     if !crate::game::casting::cast_permission_constraint_allows_cast(
-                        state, object, constraint, None,
+                        state, object, &frozen, None,
                     ) {
                         return false;
                     }

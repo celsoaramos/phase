@@ -661,8 +661,10 @@ fn grants_extra_vote_session_offers_a_declinable_extra_ballot() {
 
 /// Elrond of the White Council left this table: its vote is now supported
 /// (each Fellowship voter chooses a creature they control at resolution).
+/// Incite Hysteria left it too: Radiance now grants the quoted ability to the
+/// target and each other creature that shares a color with it.
 #[test]
-fn published_coverage_keeps_the_four_existing_quoted_grant_gaps() {
+fn published_coverage_keeps_the_three_existing_quoted_grant_gaps() {
     use engine::database::{
         card_db::CardDatabase, mtgjson::AtomicCard, synthesis::build_oracle_face,
     };
@@ -670,11 +672,6 @@ fn published_coverage_keeps_the_four_existing_quoted_grant_gaps() {
     use engine::types::confirmed_misparse::ConfirmedMisparses;
     use std::collections::BTreeMap;
     let cases = [
-        (
-            "incite hysteria",
-            "Misparse:wrong_object",
-            r#"{"colorIdentity": ["R"], "colors": ["R"], "identifiers": {"scryfallOracleId": "0a992ad5-136f-482d-8390-fdfe745fe764"}, "layout": "normal", "manaCost": "{2}{R}", "manaValue": 3.0, "name": "Incite Hysteria", "subtypes": [], "supertypes": [], "text": "Radiance — Until end of turn, target creature and each other creature that shares a color with it gain \"This creature can't block.\"", "type": "Sorcery", "types": ["Sorcery"]}"#,
-        ),
         (
             "richlau, headmaster",
             "unbound_subject",

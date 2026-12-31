@@ -44,7 +44,7 @@ use crate::types::ability::{
     CommanderOwnership, ContinuousModification, CopiableValues, DefinitionOrigin, Designation,
     Duration, Effect, FilterGrammarNode, FilterProp, ManaContribution, ManaProduction,
     PlayerFilter, PlayerScope, QuantityExpr, QuantityRef, StaticCondition, StaticDefinition,
-    TargetFilter, TriggerGrantProducerKey, TriggerProducerOrigin, TypedFilter,
+    TargetFilter, TriggerGrantProducerKey, TriggerProducerOrigin, TypeFilter, TypedFilter,
 };
 use crate::types::ability_visit::{
     each_granter_symbol, granter_symbols_mut, names_unbound_granter, own_fields_name_granter,
@@ -12991,12 +12991,38 @@ fn may_change_creature_type_ownership(modification: &ContinuousModification) -> 
 /// Check if a TargetFilter references a card type (used for dependency ordering).
 fn filter_references_type(filter: &TargetFilter) -> bool {
     match filter {
-        TargetFilter::Typed(TypedFilter { type_filters, .. }) => !type_filters.is_empty(),
+        TargetFilter::Typed(TypedFilter { type_filters, .. }) => {
+            type_filters.iter().any(type_filter_reads_type_line)
+        }
         TargetFilter::And { filters } | TargetFilter::Or { filters } => {
             filters.iter().any(filter_references_type)
         }
         TargetFilter::Not { filter } => filter_references_type(filter),
         _ => false,
+    }
+}
+
+/// CR 110.1 + CR 110.4c: whether matching `type_filter` reads the object's
+/// type line. "Permanent" does not: a permanent that loses all its permanent
+/// types is still a permanent, so no type change alters what an effect on
+/// "enchanted permanent" (Swift Reconfiguration) applies to. "Card" and "any"
+/// read no type either.
+fn type_filter_reads_type_line(type_filter: &TypeFilter) -> bool {
+    match type_filter {
+        TypeFilter::Permanent | TypeFilter::Card | TypeFilter::Any => false,
+        TypeFilter::Non(inner) => type_filter_reads_type_line(inner),
+        TypeFilter::AnyOf(filters) => filters.iter().any(type_filter_reads_type_line),
+        TypeFilter::Creature
+        | TypeFilter::Land
+        | TypeFilter::Artifact
+        | TypeFilter::Enchantment
+        | TypeFilter::Instant
+        | TypeFilter::Sorcery
+        | TypeFilter::Planeswalker
+        | TypeFilter::Battle
+        | TypeFilter::Kindred
+        | TypeFilter::Scheme
+        | TypeFilter::Subtype(_) => true,
     }
 }
 

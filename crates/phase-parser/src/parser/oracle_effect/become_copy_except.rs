@@ -376,10 +376,30 @@ pub(crate) fn parse_except_body<'a>(
     if let Some((rest, keywords)) = parse_it_has_keywords(input) {
         return Some((rest, keywords));
     }
+    if let Some((rest, modifications)) = parse_has_quoted_ability(input) {
+        return Some((rest, modifications));
+    }
     if let Some((rest, keywords)) = parse_has_keywords(input) {
         return Some((rest, keywords));
     }
     None
+}
+
+/// CR 707.9a: "except it's 1/4 and has \"This creature can't be blocked.\""
+/// (Cephalid Facetaker) — a quoted ability granted without the "it has "
+/// subject, once a prior body has consumed it. The plural "have" is the same
+/// continuation after a plural subject.
+fn parse_has_quoted_ability(input: &str) -> Option<(&str, Vec<ContinuousModification>)> {
+    let (rest, _) = alt((tag::<_, _, OracleError<'_>>("has "), tag("have ")))
+        .parse(input)
+        .ok()?;
+    let (quoted_text, remainder) = split_single_quoted_ability(rest)?;
+    let modifications = parse_quoted_ability_modifications(quoted_text);
+    if modifications.is_empty() {
+        None
+    } else {
+        Some((remainder, modifications))
+    }
 }
 
 /// CR 707.9a: "except … and has defender" — keyword grant without the "it has "
@@ -1532,16 +1552,21 @@ pub(super) fn parse_its_a_type_loses_others(
             .ok()
             .map(|(_, pair)| pair)?;
     // CR 707.9a: peel an optional `with <…>` clause off the head before the
-    // type list so its text is never mistaken for type words. Only the quoted
-    // form (Shelob's Food sacrifice ability) is granted: `split_single_quoted_ability`
-    // trims leading whitespace and requires a leading `"`, returning `None` for a
-    // non-quoted `with` clause (Imposter Mech's "with crew 3"), which is then
-    // dropped fail-soft via `unwrap_or_default` rather than parsed as bogus subtypes.
+    // type list so its text is never mistaken for type words. A quoted ability
+    // (Shelob's Food sacrifice ability) is granted as written; otherwise the
+    // clause is a keyword list (CR 702.122a: Imposter Mech's "with crew 3"),
+    // granted keyword by keyword. A fragment that reads as no keyword is
+    // dropped fail-soft rather than parsed as bogus subtypes.
     let (type_text, ability_mods) = match nom_primitives::split_once_on(head, " with ") {
         Ok((_, (types, after_with))) => {
-            let mods = split_single_quoted_ability(after_with)
-                .map(|(quoted_text, _)| parse_quoted_ability_modifications(quoted_text))
-                .unwrap_or_default();
+            let mods = match split_single_quoted_ability(after_with) {
+                Some((quoted_text, _)) => parse_quoted_ability_modifications(quoted_text),
+                None => split_keyword_list(after_with)
+                    .into_iter()
+                    .filter_map(|part| parse_granted_keyword_fragment(part.trim()))
+                    .map(|keyword| ContinuousModification::AddKeyword { keyword })
+                    .collect(),
+            };
             (types, mods)
         }
         Err(_) => (head, Vec::new()),
@@ -2419,6 +2444,80 @@ mod tests {
             vec![ContinuousModification::SetName {
                 name: "Irma, Part-Time Mutant".to_string(),
             }]
+        );
+    }
+
+    /// CR 707.9a: "except it's 1/4 and has \"This creature can't be blocked.\""
+    /// (Cephalid Facetaker) — the subject-less quoted grant after a P/T body
+    /// keeps its ability. Control: a subject-less keyword list still reads as
+    /// keywords.
+    #[test]
+    fn subjectless_has_quoted_ability_is_granted() {
+        let (rest, mods) = parse_except_clause(
+            ", except it's 1/4 and has \"this creature can't be blocked.\"",
+            "Cephalid Facetaker",
+            &ParseContext::default(),
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert!(mods.contains(&ContinuousModification::SetPower { value: 1 }));
+        assert!(mods.contains(&ContinuousModification::SetToughness { value: 4 }));
+        assert!(
+            mods.iter()
+                .any(|m| matches!(m, ContinuousModification::GrantStaticAbility { .. })),
+            "the quoted ability is granted: {mods:?}"
+        );
+
+        let (_, keywords) = parse_except_clause(
+            ", except it's 1/4 and has flying",
+            "Test Card",
+            &ParseContext::default(),
+        )
+        .unwrap();
+        assert!(keywords.contains(&ContinuousModification::AddKeyword {
+            keyword: Keyword::Flying,
+        }));
+    }
+
+    /// CR 707.9b + CR 702.122a: "except it's a Vehicle artifact with crew 3 and
+    /// it loses all other card types" (Imposter Mech) grants the `with`
+    /// clause's crew alongside the replaced type line. Control: the quoted
+    /// form still grants its ability and no keyword.
+    #[test]
+    fn its_a_type_with_keyword_loses_others_grants_the_keyword() {
+        let (rest, mods) = parse_its_a_type_loses_others(
+            "it's a vehicle artifact with crew 3 and it loses all other card types",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            mods,
+            vec![
+                ContinuousModification::SetCardTypes {
+                    core_types: vec![CoreType::Artifact],
+                },
+                ContinuousModification::AddSubtype {
+                    subtype: "Vehicle".to_string(),
+                },
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Crew {
+                        power: 3,
+                        once_per_turn: None,
+                    },
+                },
+            ]
+        );
+
+        let (_, quoted) = parse_its_a_type_loses_others(
+            "it's a food artifact with \"{2}, {t}, sacrifice this artifact: you gain 3 life\" and it loses all other card types",
+        )
+        .unwrap();
+        assert!(!quoted
+            .iter()
+            .any(|m| matches!(m, ContinuousModification::AddKeyword { .. })));
+        assert!(
+            quoted.len() > 2,
+            "the quoted ability is granted: {quoted:?}"
         );
     }
 

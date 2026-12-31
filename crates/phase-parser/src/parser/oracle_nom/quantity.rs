@@ -6816,8 +6816,26 @@ fn parse_life_lost_ref(input: &str) -> OracleResult<'_, QuantityRef> {
 /// "the amount of life you gained this turn" (Hope Estheim class) parse uniformly.
 fn parse_life_gained_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     // CR 119.3: Optional "the amount of " / "amount of " prefix; see parse_life_lost_ref.
-    let (input, _) =
+    let (input, amount_of) =
         nom::combinator::opt(alt((tag("the amount of "), tag("amount of ")))).parse(input)?;
+    // CR 603.2 + CR 119.3: "the amount of life you gained" with no window names
+    // the triggering life gain ("Whenever you gain life, … where X is the amount
+    // of life you gained" — Field-Tested Frying Pan, The Archimandrite, Golden
+    // Sidekick, Well of Lost Dreams), not the turn's total; the windowed
+    // "… this turn" form stays `LifeGainedThisTurn` below.
+    if amount_of.is_some() {
+        if let Ok((rest, _)) = terminated(
+            alt((
+                tag::<_, _, OracleError<'_>>("life you gained"),
+                tag("life you've gained"),
+            )),
+            not(tag(" this turn")),
+        )
+        .parse(input)
+        {
+            return Ok((rest, QuantityRef::EventContextAmount));
+        }
+    }
     if let Ok((rest, ())) = parse_third_person_life_change(input, "gained") {
         return Ok((
             rest,

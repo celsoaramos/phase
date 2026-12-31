@@ -178,12 +178,18 @@ pub fn object_has_effective_keyword_kind(
 
 /// CR 702.61a: True when any spell on the stack has split second. While true,
 /// players can't cast spells or activate abilities that aren't mana abilities.
+/// CR 113.6: the spell's keywords are read with its statics that function on
+/// the stack, so a split second the spell grants itself while a condition
+/// holds (Molten Disaster: "If this spell was kicked, it has split second.")
+/// counts.
 pub fn stack_has_split_second(state: &GameState) -> bool {
     state.stack.iter().any(|entry| {
         state
             .objects
             .get(&entry.id)
             .is_some_and(|obj| has_keyword(obj, &Keyword::SplitSecond))
+            || crate::game::off_zone_characteristics::effective_off_zone_keywords(state, entry.id)
+                .contains(&Keyword::SplitSecond)
     })
 }
 

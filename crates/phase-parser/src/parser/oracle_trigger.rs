@@ -1396,10 +1396,22 @@ fn parse_one_of_your_opponents(input: &str) -> OracleResult<'_, ()> {
     .parse(input)
 }
 
+/// CR 102.3 + CR 508.1b: an attacked opponent named as an attack destination —
+/// "one of your opponents" or "an opponent" (Kaalia of the Vast: "Whenever
+/// Kaalia attacks an opponent"). Both name a player who is an opponent of the
+/// trigger's controller, so a planeswalker attack does not qualify.
+fn parse_attacked_opponent(input: &str) -> OracleResult<'_, ()> {
+    alt((
+        parse_one_of_your_opponents,
+        value((), tag::<_, _, OracleError<'_>>("an opponent")),
+    ))
+    .parse(input)
+}
+
 /// CR 508.1b + CR 508.3a: both legs name attack destinations. The
 /// planeswalker leg carries the same opponent relation as the player leg.
 fn parse_opponent_attack_destination(input: &str) -> OracleResult<'_, AttackTargetFilter> {
-    let (rest, ()) = parse_one_of_your_opponents(input)?;
+    let (rest, ()) = parse_attacked_opponent(input)?;
     alt((
         value(
             AttackTargetFilter::PlayerOrPlaneswalker,
@@ -21981,12 +21993,10 @@ fn try_parse_event(
         )
         .parse(after)
         .is_ok();
-        let attacks_one_of_your_opponents = preceded(
-            tag::<_, _, OracleError<'_>>(" "),
-            parse_one_of_your_opponents,
-        )
-        .parse(after)
-        .is_ok();
+        let attacks_one_of_your_opponents =
+            preceded(tag::<_, _, OracleError<'_>>(" "), parse_attacked_opponent)
+                .parse(after)
+                .is_ok();
         if attacks_one_of_your_opponents && attack_target_parsed.is_none() {
             return Some(unknown_trigger_definition(full_lower));
         }
@@ -26394,7 +26404,15 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
         // "exactly one" / "one or fewer" (EQ/LE) must enforce the count exactly and
         // therefore fall through to the `AttackersDeclaredCount` path below instead
         // of firing on 2+ attackers.
-        def.valid_card = Some(filter);
+        // CR 508.3e + CR 508.1b: "attacks YOU with one or more creatures"
+        // (Struggle for Project Purity) gates on the creatures attacking you —
+        // which also makes the batch's subject count ("that many") the number
+        // of creatures attacking you, not every attacker declared.
+        def.valid_card = Some(if attacks_you {
+            attacking_you_filter(filter)?
+        } else {
+            filter
+        });
         return Some((mode, def));
     }
 
@@ -26432,6 +26450,20 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
     });
 
     Some((mode, def))
+}
+
+/// CR 508.1b: narrow an attacker head noun to the creatures attacking the
+/// trigger's controller directly (not a planeswalker or battle). `None` for a
+/// head noun that is not a typed filter, so the head declines.
+fn attacking_you_filter(filter: TargetFilter) -> Option<TargetFilter> {
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    typed.properties.push(FilterProp::Attacking {
+        defender: Some(ControllerRef::You),
+        scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
+    });
+    Some(TargetFilter::Typed(typed))
 }
 
 /// CR 508.3c + CR 603.2: "whenever [a player] attacks with [a creature]" triggers
@@ -27671,6 +27703,12 @@ fn try_parse_phase_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinitio
     if def.valid_target.is_none() {
         def.valid_target =
             nom_primitives::scan_at_word_boundaries(phase_text, parse_each_players_possessive);
+    }
+    if def.valid_target.is_none() {
+        def.valid_target = nom_primitives::scan_at_word_boundaries(
+            phase_text,
+            parse_designation_holder_possessive,
+        );
     }
     if scan_contains(phase_text, "chosen player's")
         || scan_contains(phase_text, "chosen player\u{2019}s ")
@@ -32872,6 +32910,23 @@ fn parse_each_players_possessive(input: &str) -> OracleResult<'_, TargetFilter> 
             value(TargetFilter::Opponent, tag("opponent")),
         )),
         alt((tag("'s "), tag("\u{2019}s "), tag("s "))),
+    )
+    .parse(input)
+}
+
+/// CR 725.1 + CR 603.2b: "the monarch's <step>" is a step of the turn of the
+/// player who holds the designation (Archivist of Gondor: "At the beginning of
+/// the monarch's end step, that player draws a card"). While no player holds
+/// the designation no turn matches, so nothing triggers.
+fn parse_designation_holder_possessive(input: &str) -> OracleResult<'_, TargetFilter> {
+    map(
+        terminated(
+            super::oracle_nom::target::parse_designation_holder,
+            alt((tag("'s "), tag("\u{2019}s "))),
+        ),
+        |designation| TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::DesignationHolder { designation }),
+        },
     )
     .parse(input)
 }
