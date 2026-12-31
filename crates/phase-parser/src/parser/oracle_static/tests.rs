@@ -49745,3 +49745,43 @@ fn plural_pronoun_continuation_reuses_the_previous_affected_set() {
     assert_eq!(control[1].affected, Some(TargetFilter::SelfRef));
 }
 
+/// CR 401.2 + CR 613.1f: "As long as the top card of your library is a Goblin
+/// card, ~ has all activated abilities of that card" (Conspicuous Snoop) —
+/// "that card" is the condition's top card, so the grant reads the card on
+/// top of its owner's library. Control: another condition leaves "that card"
+/// unbound (no grant is emitted from it).
+#[test]
+fn top_card_condition_binds_that_card_in_an_ability_grant() {
+    let defs = parse_static_line_multi(
+        "As long as the top card of your library is a Goblin card, ~ has all activated abilities of that card.",
+    );
+    assert_eq!(defs.len(), 1, "{defs:#?}");
+    assert!(matches!(
+        defs[0].condition,
+        Some(StaticCondition::TopOfLibraryMatches { .. })
+    ));
+    let Some(ContinuousModification::GrantAllActivatedAbilitiesOf {
+        source: TargetFilter::Typed(source),
+        ..
+    }) = defs[0].modifications.first()
+    else {
+        panic!("expected the grant, got {:?}", defs[0].modifications);
+    };
+    assert!(source.properties.contains(&FilterProp::TopOfLibrary));
+    assert!(source.properties.contains(&FilterProp::InZone {
+        zone: Zone::Library
+    }));
+
+    let control = parse_static_line_multi(
+        "As long as you control a Goblin, ~ has all activated abilities of that card.",
+    );
+    assert!(
+        control
+            .iter()
+            .all(|def| !def.modifications.iter().any(|m| matches!(
+                m,
+                ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
+            ))),
+        "{control:#?}"
+    );
+}

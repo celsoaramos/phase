@@ -1284,6 +1284,21 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
             },
             tag("the last chosen card"),
         ),
+        // CR 401.2 + CR 613.1f: "the top card of your library" (Conspicuous
+        // Snoop, after `bind_condition_top_card_anaphor` restates "that card")
+        // — only the card currently on top of its owner's library donates.
+        value(
+            TargetFilter::Typed(TypedFilter::default().properties(vec![
+                FilterProp::Owned {
+                    controller: ControllerRef::You,
+                },
+                FilterProp::InZone {
+                    zone: Zone::Library,
+                },
+                FilterProp::TopOfLibrary,
+            ])),
+            tag("the top card of your library"),
+        ),
     ))
     .parse(input)
 }

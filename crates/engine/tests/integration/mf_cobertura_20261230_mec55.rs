@@ -453,3 +453,75 @@ fn radiant_destiny_without_the_blessing_is_only_the_anthem() {
     assert_eq!((elf.power, elf.toughness), (Some(3), Some(3)));
     assert!(!elf.has_keyword(&Keyword::Vigilance));
 }
+
+// ---------------------------------------------------------------------------
+// Conspicuous Snoop
+// ---------------------------------------------------------------------------
+
+const CONSPICUOUS_SNOOP: &str = "Play with the top card of your library revealed.\nYou may cast Goblin spells from the top of your library.\nAs long as the top card of your library is a Goblin card, this creature has all activated abilities of that card.";
+
+/// Three players; P0 controls Conspicuous Snoop, and the top card of P0's
+/// library is a creature card of `subtype` whose text is "{T}: Draw a card.",
+/// with a plain card under it.
+fn snoop_board(subtype: &str) -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new_n_player(3, 55);
+    s.at_phase(Phase::PreCombatMain);
+    let snoop = s
+        .add_creature_from_oracle(P0, "Conspicuous Snoop", 2, 2, CONSPICUOUS_SNOOP)
+        .with_subtypes(vec!["Goblin", "Rogue"])
+        .id();
+    s.with_library_top(P0, &["Plain Card"]);
+    s.add_creature_to_library_top(P0, "Archivist", 1, 1)
+        .with_subtypes(vec![subtype])
+        .from_oracle_text("{T}: Draw a card.");
+    let mut runner = s.build();
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+    (runner, snoop)
+}
+
+fn granted_draw(runner: &GameRunner, snoop: ObjectId) -> Option<usize> {
+    runner.state().objects[&snoop]
+        .abilities
+        .iter()
+        .position(|a| {
+            matches!(a.kind, AbilityKind::Activated)
+                && matches!(a.effect.as_ref(), Effect::Draw { .. })
+        })
+}
+
+/// CR 613.1f + CR 401.2: with a Goblin card on top, the Snoop has its
+/// activated ability and can use it; once that card is drawn and a non-Goblin
+/// card is on top, the ability is gone.
+#[test]
+fn conspicuous_snoop_has_the_top_goblin_cards_activated_abilities() {
+    let (mut runner, snoop) = snoop_board("Goblin");
+    let index = granted_draw(&runner, snoop).expect("the Snoop has {T}: Draw a card");
+    let hand = runner.state().players[0].hand.len();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: snoop,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the granted ability is activatable");
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        hand + 1,
+        "drew a card"
+    );
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+    assert_eq!(
+        granted_draw(&runner, snoop),
+        None,
+        "a non-Goblin card is on top now"
+    );
+}
+
+#[test]
+fn conspicuous_snoop_ignores_a_non_goblin_top_card() {
+    let (runner, snoop) = snoop_board("Elf");
+    assert_eq!(granted_draw(&runner, snoop), None);
+}

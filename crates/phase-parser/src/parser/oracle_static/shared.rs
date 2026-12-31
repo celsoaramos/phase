@@ -2176,6 +2176,38 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
     Some(defs)
 }
 
+/// CR 401.2 + CR 611.3a: in "As long as the top card of your library is
+/// <quality>, <effect> … that card …" (Conspicuous Snoop: "… this creature has
+/// all activated abilities of that card"), "that card" is the condition's
+/// subject. Restate it as "the top card of your library" so the effect names
+/// the card it reads. `None` when the line is not of that shape.
+fn bind_condition_top_card_anaphor(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    if lower.len() != text.len() {
+        return None;
+    }
+    const SUBJECT: &str = "the top card of your library";
+    let (anaphor_at, _) = (
+        tag::<_, _, OracleError<'_>>("as long as "),
+        tag(SUBJECT),
+        tag(" is "),
+        take_until(", "),
+        tag(", "),
+        take_until("that card"),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let start = lower.len() - anaphor_at.len();
+    let (after, _) = terminated(
+        tag::<_, _, OracleError<'_>>("that card"),
+        peek(alt((eof, tag(" "), tag("."), tag(",")))),
+    )
+    .parse(anaphor_at)
+    .ok()?;
+    let end = lower.len() - after.len();
+    Some(format!("{}{SUBJECT}{}", &text[..start], &text[end..]))
+}
+
 /// CR 611.3a: restate "[As long as <condition>, ]they [also] have|get <grant>."
 /// with a self subject ("… ~ has|gets <grant>."), so the sentence parses as
 /// the ordinary self static whose affected set the caller then replaces with
@@ -4096,6 +4128,9 @@ fn parse_each_player_look_and_play_exiled(
 
 fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
+    if let Some(restated) = bind_condition_top_card_anaphor(&stripped) {
+        return parse_static_line_multi_dispatch(&restated);
+    }
     let lower = stripped.to_lowercase();
     let tp = TextPair::new(&stripped, &lower);
 

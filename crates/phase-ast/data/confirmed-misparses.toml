@@ -335,7 +335,6 @@ face = [
   { key = "conductive current", class = "missing_effect", clauses = ["Conductive Current deals 3 damage to each creature.", "Choose an instant or sorcery card in your hand.", "It perpetually gains \"If this spell would deal noncombat damage to a permanent or player, it deals that much damage plus 2 instead.\""] },
   { key = "cone of flame", class = "target_wrong", clauses = ["Cone of Flame deals 1 damage to any target, 2 damage to another target, and 3 damage to a third target."] },
   { key = "consecrate land", class = "dropped_qualifier", clauses = ["and can't be enchanted by other Auras."] },
-  { key = "conspicuous snoop", class = "missing_effect", clauses = ["As long as the top card of your library is a Goblin card, this creature has all activated abilities of that card."] },
   { key = "consulate surveillance", class = "dropped_qualifier", clauses = ["Pay {E}{E}: Prevent all damage that would be dealt to you this turn by a source of your choice."] },
   { key = "consuming oni", class = "wrong_count", clauses = ["At the beginning of your end step, a random nonland card in your hand perpetually gains \"When you cast this spell, you lose 3 life.\""] },
   { key = "convulsing licid", class = "missing_effect", clauses = ["{R}, {T}: This creature loses this ability and becomes an Aura enchantment with enchant creature."] },
