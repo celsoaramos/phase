@@ -3316,7 +3316,7 @@ mod tests {
                     );
                     assert_eq!(
                         state.baxter_set_aside,
-                        vec![event_id],
+                        Box::new(vec![event_id]),
                         "resolving Baxter banks it for the next event"
                     );
                 }
