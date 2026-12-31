@@ -511,3 +511,105 @@ fn kaalia_attacking_a_planeswalker_does_not_trigger() {
     assert!(!run.asked, "no trigger for a planeswalker attack");
     assert_eq!(run.runner.state().objects[&run.dragon].zone, Zone::Hand);
 }
+
+// ---------------------------------------------------------------------------
+// Finale of Devastation
+// ---------------------------------------------------------------------------
+
+const FINALE_OF_DEVASTATION: &str = "Search your library and/or graveyard for a creature card with mana value X or less and put it onto the battlefield. If you search your library this way, shuffle. If X is 10 or more, creatures you control get +X/+X and gain haste until end of turn.";
+
+/// Three players; P0 casts Finale of Devastation for X = 4 with a 4-drop on
+/// top of the library and a 4-drop in the graveyard, picks search branch
+/// `branch` and takes the first card offered. Returns the cards offered, the
+/// creature put onto the battlefield, and whether P0 shuffled.
+fn finale_of_devastation(branch: usize) -> (Vec<ObjectId>, Option<ObjectId>, bool) {
+    use engine::types::events::{GameEvent, PlayerActionKind};
+    let mut sc = GameScenario::new_n_player(3, 59);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Finale of Devastation", false, FINALE_OF_DEVASTATION)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Green, ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    let in_library = sc
+        .add_creature_to_library_top(P0, "Library Giant", 3, 3)
+        .with_mana_cost(ManaCost::generic(4))
+        .id();
+    let in_graveyard = sc
+        .add_creature_to_graveyard(P0, "Graveyard Giant", 3, 3)
+        .with_mana_cost(ManaCost::generic(4))
+        .id();
+    sc.with_mana_pool(
+        P0,
+        (0..6)
+            .map(|_| ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    let mut events = runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("castable")
+        .events;
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 4 },
+            WaitingFor::ChooseOneOfBranch { .. } => GameAction::ChooseBranch { index: branch },
+            WaitingFor::SearchChoice { cards, .. } => {
+                offered = cards.clone();
+                GameAction::SelectCards {
+                    cards: vec![cards[0]],
+                }
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                GameAction::PassPriority
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        events.extend(runner.act(action).expect("legal").events);
+    }
+    let entered = [in_library, in_graveyard]
+        .into_iter()
+        .find(|id| runner.state().objects[id].zone == Zone::Battlefield);
+    let shuffled = events.iter().any(|event| {
+        matches!(
+            event,
+            GameEvent::PlayerPerformedAction {
+                player_id,
+                action: PlayerActionKind::ShuffledLibrary,
+                ..
+            } if *player_id == P0
+        )
+    });
+    (offered, entered, shuffled)
+}
+
+/// CR 701.23a + CR 701.24a: searching the library and graveyard finds the
+/// creature in either zone, puts the chosen one onto the battlefield, and
+/// the library is shuffled because it was searched.
+#[test]
+fn finale_of_devastation_searching_the_library_shuffles_it() {
+    let (offered, entered, shuffled) = finale_of_devastation(0);
+    assert_eq!(offered.len(), 2, "both zones are searched: {offered:?}");
+    assert_eq!(entered, Some(offered[0]));
+    assert!(shuffled, "the library was searched, so it is shuffled");
+}
+
+/// CR 701.23a: searching only the graveyard leaves the library unsearched,
+/// so it is not shuffled.
+#[test]
+fn finale_of_devastation_searching_only_the_graveyard_does_not_shuffle() {
+    let (offered, entered, shuffled) = finale_of_devastation(1);
+    assert_eq!(offered.len(), 1, "only the graveyard: {offered:?}");
+    assert_eq!(entered, Some(offered[0]));
+    assert!(!shuffled, "the library was not searched");
+}

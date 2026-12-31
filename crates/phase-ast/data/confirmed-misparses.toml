@@ -605,7 +605,6 @@ face = [
   { key = "fight with fire", class = "target_wrong", clauses = ["If this spell was kicked, it deals 10 damage divided as you choose among any number of targets instead."] },
   { key = "fighting chance", class = "wrong_object", clauses = ["If you win the flip, prevent all combat damage that would be dealt by that creature this turn."] },
   { key = "figure of destiny avatar", class = "target_wrong", clauses = ["{X}: Put a +1/+1 counter on target creature with fewer than X +1/+1 counters on it."] },
-  { key = "finale of devastation", class = "condition_wrong", clauses = ["If you search your library this way, shuffle."] },
   { key = "finest hour", class = "target_wrong", clauses = ["Whenever a creature you control attacks alone, if it's the first combat phase of the turn, untap that creature."] },
   { key = "fire and brimstone", class = "missing_effect", clauses = ["Fire and Brimstone deals 4 damage to target player who attacked this turn", "and 4 damage to you."] },
   { key = "fire lord sozin", class = "wrong_player", clauses = ["When you do, put any number of target creature cards with total mana value X or less from that player's graveyard onto the battlefield under your control."] },
