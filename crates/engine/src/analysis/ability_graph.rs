@@ -393,6 +393,7 @@ fn scoped_players(scope: &PlayerFilter) -> Option<&'static [PlayerId]> {
         | PlayerFilter::OpponentAttacked { .. }
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::AllExcept { .. }
+        | PlayerFilter::AtAnnouncement { .. }
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
@@ -1224,6 +1225,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

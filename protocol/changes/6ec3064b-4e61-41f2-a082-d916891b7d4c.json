@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Effect::ChangeTargets gains subjects: EffectScope; with All its target becomes a non-targeting population of stack objects, each offered new targets (Boltbender), which an older peer would read as a single targeted retarget"
+}

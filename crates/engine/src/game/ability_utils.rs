@@ -2546,6 +2546,52 @@ fn constraint_can_prune_prefix(constraint: &TargetSelectionConstraint) -> bool {
         | TargetSelectionConstraint::SameZoneOwner { .. }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => true,
+        // A later target can still be the required one.
+        TargetSelectionConstraint::IncludesOneOf { .. } => false,
+    }
+}
+
+/// CR 601.2c + CR 602.2b: adds to `constraints` what permanents require of the targets
+/// `player` is about to announce for the spell or activated ability `ability` ("must choose at
+/// least one Flagbearer on the battlefield if able"). A requirement no legal set of targets
+/// can meet is left out, and one already added isn't added again.
+pub(crate) fn add_announcement_requirements(
+    state: &GameState,
+    player: PlayerId,
+    ability: &ResolvedAbility,
+    target_slots: &[TargetSelectionSlot],
+    constraints: &mut Vec<TargetSelectionConstraint>,
+) {
+    let requirements: Vec<Vec<ObjectId>> =
+        super::functioning_abilities::battlefield_active_statics(state)
+            .filter_map(|(source, def)| match &def.mode {
+                crate::types::statics::StaticMode::TargetsMustInclude { filter }
+                    if super::players::is_opponent(state, source.controller, player) =>
+                {
+                    let ctx = super::filter::FilterContext::from_source(state, source.id);
+                    Some(
+                        state
+                            .battlefield
+                            .iter()
+                            .copied()
+                            .filter(|id| {
+                                super::filter::matches_target_filter(state, *id, filter, &ctx)
+                            })
+                            .collect(),
+                    )
+                }
+                _ => None,
+            })
+            .collect();
+    for objects in requirements {
+        let requirement = TargetSelectionConstraint::IncludesOneOf { objects };
+        if constraints.contains(&requirement) {
+            continue;
+        }
+        constraints.push(requirement);
+        if begin_target_selection_for_ability(state, ability, target_slots, constraints).is_err() {
+            constraints.pop();
+        }
     }
 }
 
@@ -5206,17 +5252,20 @@ fn slot_legal_targets(
     slot: AbilityTargetSlot<'_>,
     ability: &ResolvedAbility,
 ) -> Vec<TargetRef> {
+    // CR 608.2b + CR 601.2c: a restriction fixed to the moment the ability was
+    // announced held when the target was chosen and is not tested again.
+    let filter = slot.filter().without_announcement_restrictions();
     let mut legal = match view {
-        Some(view) if crate::types::ability::filter_reads_declared_slot(slot.filter()) => {
+        Some(view) if crate::types::ability::filter_reads_declared_slot(&filter) => {
             targeting::find_legal_targets_for_ability_with_view(
                 state,
-                slot.filter(),
+                &filter,
                 ability,
                 ability.controller,
                 view,
             )
         }
-        _ => targeting::find_legal_targets_for_ability(state, slot.filter(), ability),
+        _ => targeting::find_legal_targets_for_ability(state, &filter, ability),
     };
     if let Some(domain) = damage_any_target_legal_targets(state, ability, slot) {
         legal.retain(|target| domain.contains(target));
@@ -8051,7 +8100,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -14641,6 +14690,15 @@ fn validate_occurrence_constraints(
                     return Err(EngineError::InvalidAction(format!(
                         "Selected targets must each stand for a different {category:?}"
                     )));
+                }
+            }
+            TargetSelectionConstraint::IncludesOneOf { objects } => {
+                if !targets()
+                    .any(|target| matches!(target, TargetRef::Object(id) if objects.contains(id)))
+                {
+                    return Err(EngineError::InvalidAction(
+                        "Selected targets must include a required permanent".to_string(),
+                    ));
                 }
             }
             TargetSelectionConstraint::SameZoneOwner { zone } => {

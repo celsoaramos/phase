@@ -1514,7 +1514,8 @@ export interface TopOfLibraryCastLatch {
   spell_id: ObjectId;
   source: ObjectId;
   frequency: CastFrequency;
-  alt_cost?: SerializedAbilityCost;
+  /** CR 118.9 + CR 601.2f: the permission's alternative or additional cost rider. */
+  extra_cost?: CastExtraCost | null;
   // Mirrors the engine `ManaSpendPermission` enum (fieldless variants,
   // serialized as bare strings).
   mana_spend_permission?: "AnyTypeOrColor" | "AnyColor";
@@ -3693,6 +3694,7 @@ export type WaitingFor =
       completed: PileResult[];
       chooser: PlayerId;
       source_id: ObjectId;
+      pile_source?: SeparatedPileSource;
     } }
   // CR 700.3 + CR 101.4c: Chooser picks pile A or pile B per completed
   // subject partition.
@@ -3701,7 +3703,16 @@ export type WaitingFor =
       pending: PileResult[];
       current: PileResult;
       source_id: ObjectId;
+      pile_source?: SeparatedPileSource;
     } };
+
+// CR 700.3: Where the separated objects come from. "LookedAtLibraryTop" makes
+// pile A the face-down pile and pile B the face-up one; under
+// "ExiledThisWayInOrder" the choice picks the face-down pile to turn face up.
+export type SeparatedPileSource =
+  | { type: "Battlefield" | "ExiledThisWay" | "ExiledThisWayByFacing" }
+  | { type: "RevealedFromLibraryTop" | "LookedAtLibraryTop"; data: { count: number } }
+  | { type: "ExiledThisWayInOrder"; data: { first_pile: number } };
 
 // CR 700.3 + CR 700.3a + CR 700.3d: One subject's completed pile partition.
 export interface PileResult {

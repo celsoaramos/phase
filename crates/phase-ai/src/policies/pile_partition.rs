@@ -115,7 +115,9 @@ impl TacticalPolicy for PilePartitionPolicy {
             }
             PileSource::RevealedFromLibraryTop { .. }
             | PileSource::ExiledThisWay
-            | PileSource::ExiledThisWayByFacing => intrinsic_value(ctx.state, id),
+            | PileSource::ExiledThisWayByFacing
+            | PileSource::LookedAtLibraryTop { .. }
+            | PileSource::ExiledThisWayInOrder { .. } => intrinsic_value(ctx.state, id),
         };
 
         // CR 700.3a: pile B is `eligible \ pile_a`, so `value(B) = total - a`
@@ -215,6 +217,8 @@ mod tests {
                 source_id: ObjectId(1),
                 pile_source,
                 chooser_rule: engine::types::game_state::PileChooser::Fixed,
+                pile_count: 2,
+                set_aside: Default::default(),
             },
             candidates: Vec::new(),
         }

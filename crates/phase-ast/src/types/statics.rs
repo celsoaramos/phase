@@ -723,8 +723,8 @@ impl FromStr for CastCostMode {
 /// replaced or still due. The single building block covering the whole
 /// "cast-from-zone for a non-mana cost" class (Valgavoth alternative pay-life;
 /// Festival of Embers additional pay-life; Dawnhand Dissident additional
-/// remove-counters). Mirrors `TopOfLibraryCastPermission.alt_cost`, which is
-/// always `Alternative` and so needs no `mode` axis.
+/// remove-counters; Into the Pit's top-of-library additional sacrifice; Bolas's
+/// Citadel's top-of-library alternative pay-life).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CastExtraCost {
     /// CR 118.9 / CR 601.2f: The cost to pay. Routed through
@@ -2014,8 +2014,9 @@ pub enum StaticMode {
     /// play/cast the top card of the controller's library when it matches
     /// `StaticDefinition.affected`. Class members: Realmwalker (creature spells
     /// of the chosen type), Future Sight + Magus of the Future (any spell or
-    /// land), Bolas's Citadel (any, with `alt_cost = pay life equal to its mana
-    /// value`), Vivien on the Hunt static, etc.
+    /// land), Bolas's Citadel (any, with an alternative `extra_cost`: pay life
+    /// equal to its mana value), Into the Pit (spells, with an additional
+    /// sacrifice), Vivien on the Hunt static, etc.
     ///
     /// Distinct from `GraveyardCastPermission`: the source object is the
     /// continually-changing top of `Player.library`, not a graveyard card.
@@ -2046,14 +2047,16 @@ pub enum StaticMode {
         /// `GameState::top_of_library_cast_permissions_used`.
         #[serde(default)]
         frequency: CastFrequency,
-        /// CR 118.9 + CR 119.4: Optional alternative cost paid in lieu of the
-        /// spell's mana cost when cast via this permission. Bolas's Citadel
-        /// uses `Some(AbilityCost::PayLife { amount: SelfManaValue })`.
-        /// `None` for permissions that pay the normal mana cost
-        /// (Realmwalker, Future Sight). When `Some(_)`, the casting pipeline
-        /// zeros the spell's mana cost and routes this cost through
-        /// `pay_additional_cost` (mirrors the `ExileWithAltAbilityCost` flow).
-        alt_cost: Option<AbilityCost>,
+        /// CR 118.9 + CR 601.2f: Optional non-mana cost rider paid when
+        /// casting a spell via this permission, as on the graveyard and exile
+        /// permissions. `Alternative` replaces the spell's mana cost (Bolas's
+        /// Citadel: "pay life equal to its mana value rather than pay its mana
+        /// cost"); `Additional` is paid on top of it (Into the Pit: "by
+        /// sacrificing a nonland permanent in addition to paying their other
+        /// costs"). `None` for permissions that pay the normal mana cost
+        /// (Realmwalker, Future Sight). Routed through `pay_additional_cost`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra_cost: Option<CastExtraCost>,
         /// CR 611.3d + CR 400.7b + CR 400.7h: "If you cast a <quality> spell this way,
         /// it gains <modifications> [<duration>]" (Thundermane Dragon). Latched at
         /// announcement and applied at finalization by the same rider loop as
@@ -2226,8 +2229,8 @@ pub enum StaticMode {
         /// normal mana cost (Dawnhand Dissident: "by removing three counters …
         /// in addition to paying their other costs"). `None` (default)
         /// preserves the existing shapes (Maralen, The Matrix of Time, Azula).
-        /// Routed through `pay_additional_cost` at cast time (mirrors
-        /// `TopOfLibraryCastPermission.alt_cost`).
+        /// Routed through `pay_additional_cost` at cast time (as
+        /// `TopOfLibraryCastPermission.extra_cost`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extra_cost: Option<CastExtraCost>,
         /// CR 122.1 + CR 614.1c + CR 607.1: Optional enters-with counter rider
@@ -2688,7 +2691,7 @@ pub enum StaticMode {
     /// by `StaticDefinition::affected` that is put into `zone` has its
     /// `property` — read as the object exists in `zone` — noted for the source.
     /// The source's linked ability ("the greatest number noted for it this
-    /// turn") reads those notes through `QuantityRef::NotedForSourceThisTurn`.
+    /// turn") reads those notes through `QuantityRef::NotedForSource`.
     /// The notes belong to that battlefield object: a new object (CR 400.7)
     /// has none.
     NoteAsPutInto {
@@ -2983,6 +2986,15 @@ pub enum StaticMode {
     /// Runtime: `turns::execute_draw` queues each granted draw after the active
     /// player's (team's) draws, in turn order (CR 121.2c + CR 805.6a).
     DrawsDuringEachOtherPlayersDrawStep,
+    /// CR 601.2c + CR 602.2b: while an opponent of this permanent's controller is
+    /// choosing targets for a spell they cast or an ability they activate, that
+    /// player must choose at least one permanent matching `filter` if able (the
+    /// Flagbearers: "that player must choose at least one Flagbearer on the
+    /// battlefield if able"). Triggered abilities, copies and new targets are not
+    /// announced this way and are free of it.
+    TargetsMustInclude {
+        filter: TargetFilter,
+    },
     /// CR 502.3: "Players can't untap more than `max` `filter` during their
     /// untap steps." A continuous restriction on the untap turn-based action:
     /// while any source with this static is on the battlefield, the active
@@ -3269,6 +3281,7 @@ pub enum StaticModeKind {
     UntapsDuringEachOtherPlayersUntapStep,
     DrawsDuringEachOtherPlayersDrawStep,
     MaxUntapPerType,
+    TargetsMustInclude,
     EntersWithAdditionalCounters,
     CountersCantBeRemoved,
     CountsAsNamed,
@@ -3503,6 +3516,7 @@ impl StaticMode {
                 StaticModeKind::DrawsDuringEachOtherPlayersDrawStep
             }
             StaticMode::MaxUntapPerType { .. } => StaticModeKind::MaxUntapPerType,
+            StaticMode::TargetsMustInclude { .. } => StaticModeKind::TargetsMustInclude,
             StaticMode::EntersWithAdditionalCounters { .. } => {
                 StaticModeKind::EntersWithAdditionalCounters
             }
@@ -3670,6 +3684,7 @@ impl StaticMode {
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             | StaticMode::EntersWithAdditionalCounters { .. }
             | StaticMode::CountersCantBeRemoved { .. }
@@ -3791,6 +3806,7 @@ impl Hash for StaticMode {
             // CR 502.3: filter is a non-Hash TargetFilter; hash the enum
             // discriminant alongside the cap so creature/artifact/land caps
             // with the same max don't collide.
+            StaticMode::TargetsMustInclude { filter } => std::mem::discriminant(filter).hash(state),
             StaticMode::MaxUntapPerType { filter, max } => {
                 std::mem::discriminant(filter).hash(state);
                 max.hash(state);
@@ -3845,19 +3861,21 @@ impl Hash for StaticMode {
                 cast_limit.hash(state);
                 mana_spend_permission.hash(state);
                 // `AbilityCost` (inside `CastExtraCost`) lacks `Hash` — hash the
-                // mode marker only (mirrors the `alt_cost` treatment) so the
-                // alternative/additional shapes don't collide.
+                // mode marker only so the alternative/additional shapes don't
+                // collide.
                 extra_cost.as_ref().map(|e| e.mode).hash(state);
             }
             StaticMode::TopOfLibraryCastPermission {
                 play_mode,
                 frequency,
+                extra_cost,
                 ..
             } => {
-                // alt_cost contains AbilityCost which lacks Hash; discriminant +
-                // play_mode + frequency only.
+                // `AbilityCost` (inside `CastExtraCost`) lacks `Hash` — hash the
+                // mode marker only, as for the graveyard permission.
                 play_mode.hash(state);
                 frequency.hash(state);
+                extra_cost.as_ref().map(|e| e.mode).hash(state);
             }
             StaticMode::CastFromHandFree {
                 frequency,
@@ -4114,6 +4132,7 @@ impl StaticMode {
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             | StaticMode::EntersWithAdditionalCounters { .. }
             | StaticMode::CountersCantBeRemoved { .. }
@@ -4336,7 +4355,7 @@ impl fmt::Display for StaticMode {
             StaticMode::TopOfLibraryCastPermission {
                 play_mode,
                 frequency,
-                alt_cost,
+                extra_cost,
                 library,
                 mana_spend_permission,
                 // CR 611.3d: the gains-rider payload rides on serde, not the
@@ -4353,7 +4372,7 @@ impl fmt::Display for StaticMode {
                         frequency,
                         library,
                         mana_spend_permission,
-                        alt_cost,
+                        extra_cost,
                     ))
                     .map_err(|_| fmt::Error)?;
                     return write!(f, "TopOfLibraryCastPermission(data={payload})");
@@ -4366,13 +4385,18 @@ impl fmt::Display for StaticMode {
                 } else {
                     format!(",freq={frequency}")
                 };
-                if alt_cost.is_some() {
-                    write!(
+                // CR 118.9 vs CR 601.2f: the historical "alt_cost" marker names
+                // an alternative rider; an additional one is tagged by mode.
+                match extra_cost.as_ref().map(|e| e.mode) {
+                    None => write!(f, "TopOfLibraryCastPermission({play_mode}{freq_seg})"),
+                    Some(CastCostMode::Alternative) => write!(
                         f,
                         "TopOfLibraryCastPermission({play_mode}{freq_seg},alt_cost)"
-                    )
-                } else {
-                    write!(f, "TopOfLibraryCastPermission({play_mode}{freq_seg})")
+                    ),
+                    Some(mode @ CastCostMode::Additional) => write!(
+                        f,
+                        "TopOfLibraryCastPermission({play_mode}{freq_seg},extra_cost={mode})"
+                    ),
                 }
             }
             // CR 702.170a grant + CR 702.170f permission markers; both nullary —
@@ -4712,6 +4736,9 @@ impl fmt::Display for StaticMode {
             }
             // CR 502.3: Debug format, one-way (mirrors BlockRestriction). The
             // `filter` carries a TargetFilter, so no from_str reconstruction.
+            StaticMode::TargetsMustInclude { filter } => {
+                write!(f, "TargetsMustInclude({filter:?})")
+            }
             StaticMode::MaxUntapPerType { filter, max } => {
                 write!(f, "MaxUntapPerType({max},{filter:?})")
             }
@@ -5038,14 +5065,14 @@ impl FromStr for StaticMode {
                 }
             }
             // CR 401.5 + CR 118.9: Top-of-library cast permission. The Display
-            // form omits the alt_cost payload (it's preserved through serde,
-            // not the FromStr round-trip), so FromStr defaults alt_cost to None.
+            // form omits the extra_cost payload (it's preserved through serde,
+            // not the FromStr round-trip), so FromStr defaults extra_cost to None.
             "TopOfLibraryCastPermission" => StaticMode::TopOfLibraryCastPermission {
                 library: ControllerRef::You,
                 mana_spend_permission: None,
                 play_mode: CardPlayMode::Cast,
                 frequency: CastFrequency::Unlimited,
-                alt_cost: None,
+                extra_cost: None,
                 enters_modifications: Default::default(),
                 enters_with_counter: None,
                 when_used: None,
@@ -5064,13 +5091,13 @@ impl FromStr for StaticMode {
                 if let Some(payload) = inner.strip_prefix("data=") {
                     return Ok(serde_json::from_str(payload).map_or_else(
                         |_| StaticMode::Other(s.to_owned()),
-                        |(play_mode, frequency, library, mana_spend_permission, alt_cost)| {
+                        |(play_mode, frequency, library, mana_spend_permission, extra_cost)| {
                             StaticMode::TopOfLibraryCastPermission {
                                 play_mode,
                                 frequency,
                                 library,
                                 mana_spend_permission,
-                                alt_cost,
+                                extra_cost,
                                 enters_modifications: Default::default(),
                                 enters_with_counter: None,
                                 when_used: None,
@@ -5094,9 +5121,9 @@ impl FromStr for StaticMode {
                     mana_spend_permission: None,
                     play_mode,
                     frequency,
-                    // CR 118.9: the alt_cost payload is preserved through serde,
+                    // CR 118.9: the extra_cost payload is preserved through serde,
                     // not the FromStr round-trip, so FromStr defaults to None.
-                    alt_cost: None,
+                    extra_cost: None,
                     enters_modifications: Default::default(),
                     enters_with_counter: None,
                     when_used: None,
@@ -5866,7 +5893,7 @@ mod tests {
             library: ControllerRef::SpecificPlayer { id: PlayerId(1) },
             play_mode: CardPlayMode::Play,
             frequency: CastFrequency::Unlimited,
-            alt_cost: None,
+            extra_cost: None,
             mana_spend_permission: Some(ManaSpendPermission::AnyColor),
             enters_modifications: Default::default(),
             enters_with_counter: None,
@@ -6306,8 +6333,8 @@ mod tests {
             // CR 601.2f: Festival of Embers — graveyard cast with an additional
             // pay-life cost. NOTE: `extra_cost`-bearing variants are NOT in this
             // Display round-trip list — the `AbilityCost` payload rides on serde,
-            // not Display (FromStr defaults `extra_cost` to None, mirroring
-            // `TopOfLibraryCastPermission.alt_cost`). The payload round-trip is
+            // not Display (FromStr defaults `extra_cost` to None, as for
+            // `TopOfLibraryCastPermission.extra_cost`). The payload round-trip is
             // covered by `serde_roundtrip` instead.
             // Cast-from-hand-free permissions (Omniscience; Zaffai).
             StaticMode::CastFromHandFree {

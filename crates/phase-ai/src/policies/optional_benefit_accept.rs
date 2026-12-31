@@ -1,10 +1,12 @@
 use engine::game::filter::{matches_target_filter, FilterContext};
+use engine::game::functioning_abilities::active_static_definitions;
 use engine::types::ability::{
-    Effect, EffectScope, PlayerFilter, QuantityExpr, ResolvedAbility, SacrificeSelection,
-    TapStateChange, TargetFilter,
+    ContinuousModification, Effect, EffectScope, PlayerFilter, QuantityExpr, ResolvedAbility,
+    SacrificeSelection, StaticCondition, TapStateChange, TargetFilter,
 };
 use engine::types::actions::GameAction;
-use engine::types::counter::CounterType;
+use engine::types::card_type::CoreType;
+use engine::types::counter::{CounterMatch, CounterType};
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::player::PlayerId;
 use engine::types::resolution::ResolutionFrame;
@@ -263,12 +265,56 @@ fn spare_token_verdict(
 fn chain_is_beneficial(state: &GameState, ai: PlayerId, ability: &ResolvedAbility) -> bool {
     let mut link = Some(ability);
     while let Some(a) = link {
-        if a.else_ability.is_some() || !effect_is_beneficial(state, ai, &a.effect) {
+        if a.else_ability.is_some()
+            || !(effect_is_beneficial(state, ai, &a.effect) || wakes_the_source(state, a))
+        {
             return false;
         }
         link = a.sub_ability.as_deref();
     }
     true
+}
+
+/// CR 122.1 + CR 613.1d: "you may remove a slumber counter from ~", where the counter is
+/// what keeps the source from being a creature ("As long as Arixmethes has a slumber counter
+/// on it, it's a land."). MagicFinder report 4dfce8f3 (31/12/2026): the projection does not
+/// see a counter that is still one of several, so the robot declined on every spell and its
+/// 12/12 commander slept the whole game.
+fn wakes_the_source(state: &GameState, ability: &ResolvedAbility) -> bool {
+    let Effect::RemoveCounter {
+        counter_type: Some(removed),
+        target: TargetFilter::SelfRef,
+        scope: EffectScope::Single,
+        ..
+    } = &ability.effect
+    else {
+        return false;
+    };
+    state.objects.get(&ability.source_id).is_some_and(|source| {
+        active_static_definitions(state, source).any(|definition| {
+            definition.affected == Some(TargetFilter::SelfRef)
+                && matches!(
+                    &definition.condition,
+                    Some(StaticCondition::HasCounters {
+                        counters: CounterMatch::OfType(kind),
+                        maximum: None,
+                        ..
+                    }) if kind == removed
+                )
+                && definition
+                    .modifications
+                    .iter()
+                    .any(|modification| match modification {
+                        ContinuousModification::SetCardTypes { core_types } => {
+                            !core_types.contains(&CoreType::Creature)
+                        }
+                        ContinuousModification::RemoveType { core_type } => {
+                            *core_type == CoreType::Creature
+                        }
+                        _ => false,
+                    })
+        })
+    })
 }
 
 /// The chain only runs for an ability the AI controls (`verdict`), so these

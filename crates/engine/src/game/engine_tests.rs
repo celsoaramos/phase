@@ -11293,7 +11293,7 @@ fn once_per_turn_library_land_play_consumes_slot_and_blocks_second_play() {
             mana_spend_permission: None,
             play_mode: crate::types::ability::CardPlayMode::Play,
             frequency: CastFrequency::OncePerTurn,
-            alt_cost: None,
+            extra_cost: None,
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,

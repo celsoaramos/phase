@@ -12229,8 +12229,7 @@ fn paid_unless_reflexive_continuation_keeps_its_condition() {
 /// with-arm via TapAll and must keep HasManaAbility on the tap target instead
 /// of silently dropping it; "they control" resolves to the declining
 /// unless-payer (the counter target's controller), not the caster. The "lose
-/// all unspent mana" tail stays an explicit Unimplemented node (honest gap, not
-/// a silent drop).
+/// all unspent mana" tail is the same player's (CR 106.4).
 #[test]
 fn power_sink_plural_mana_abilities_keeps_qualifier() {
     let parsed = parse_card(
@@ -12277,18 +12276,18 @@ fn power_sink_plural_mana_abilities_keeps_qualifier() {
         "Power Sink: CR 608.2c resolves \"they control\" to the declining \
          unless-payer (the counter target's controller, CR 109.4), not the caster"
     );
-    // Honesty reach-guard (deliberate non-fix): "and lose all unspent mana" has
-    // no mana-drain effect, so it must stay an explicit Unimplemented node —
-    // the suite would catch a re-silencing, and coverage stays red through the
-    // gap channel rather than confirmed_misparse.
     assert!(
-        parsed.abilities.iter().flat_map(chain_defs).any(
-            |def| matches!(def.effect.as_ref(), Effect::Unimplemented { description, .. }
-                if description
-                    .as_deref()
-                    .is_some_and(|d| d.contains("lose all unspent mana")))
-        ),
-        "Power Sink: the mana-drain tail must stay an explicit gap: {:#?}",
+        parsed
+            .abilities
+            .iter()
+            .flat_map(chain_defs)
+            .any(|def| matches!(
+                def.effect.as_ref(),
+                Effect::LoseUnspentMana {
+                    target: TargetFilter::ParentTargetController
+                }
+            )),
+        "Power Sink: the declining player loses the mana: {:#?}",
         parsed.abilities
     );
 }
@@ -13834,12 +13833,15 @@ fn effect_token_for_each_this_way_produces_graveyard_destination_card_count() {
                 count,
                 QuantityExpr::Ref {
                     qty: QuantityRef::FilteredTrackedSetSize {
-                        filter: Box::new(TargetFilter::Typed(TypedFilter::new(TypeFilter::Card))),
+                        filter: Box::new(TargetFilter::Typed(
+                            TypedFilter::new(TypeFilter::Card)
+                                .properties(vec![FilterProp::NonToken])
+                        )),
                         caused_by: None,
                         destination: Some(Zone::Graveyard),
                     }
                 },
-                "CR 614.6: counts the cards that actually reached a graveyard"
+                "CR 614.6 + CR 108.2b: counts the cards that actually reached a graveyard"
             );
         }
         other => panic!("expected Token, got {other:?}"),
@@ -41456,7 +41458,7 @@ fn change_targets_spell_or_ability_with_single_target() {
     assert!(forced_to.is_none());
     let single = || {
         TargetFilter::Typed(TypedFilter {
-            properties: vec![FilterProp::HasSingleTarget],
+            properties: vec![FilterProp::single_target()],
             ..TypedFilter::default()
         })
     };
@@ -59357,7 +59359,7 @@ fn perpetual_parser_maps_modify_pt() {
                 power: QuantityExpr::Fixed { value: -1 },
                 toughness: QuantityExpr::Fixed { value: -2 },
                 ..
-            },
+            }, ..
         } if filter.type_filters.contains(&crate::types::ability::TypeFilter::Creature)
             && filter.controller == Some(crate::types::ability::ControllerRef::Opponent)
     ));
@@ -59371,7 +59373,7 @@ fn perpetual_parser_maps_modify_pt() {
                 power: QuantityExpr::Fixed { value: 1 },
                 toughness: QuantityExpr::Fixed { value: 0 },
                 ..
-            },
+            }, ..
         } if filter.type_filters.contains(&crate::types::ability::TypeFilter::Creature)
             && filter.controller == Some(crate::types::ability::ControllerRef::You)
     ));
@@ -59539,7 +59541,7 @@ fn perpetual_parser_maps_modify_cost() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(2)
         ),
         "expected Reduce generic(2), got {e:?}"
@@ -59555,7 +59557,7 @@ fn perpetual_parser_maps_modify_cost() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Raise,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
         ),
         "expected Raise generic(1), got {e:?}"
@@ -59571,7 +59573,7 @@ fn perpetual_parser_maps_modify_cost() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(2)
         ),
         "expected ParentTarget Reduce generic(2), got {e:?}"
@@ -59605,7 +59607,7 @@ fn perpetual_parser_maps_modify_cost() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
         ),
         "period-inside-quote must parse as Reduce generic(1), got {e:?}"
@@ -59665,6 +59667,7 @@ fn perpetual_parser_maps_grant_ability_single_static_mode() {
         Effect::ApplyPerpetual {
             target: TargetFilter::Any,
             modification: PerpetualModification::GrantAbility { modifications },
+            ..
         } => {
             assert_eq!(
                 modifications,
@@ -59692,6 +59695,7 @@ fn perpetual_parser_maps_grant_ability_multiple_quoted_bodies() {
         Effect::ApplyPerpetual {
             target: TargetFilter::Any,
             modification: PerpetualModification::GrantAbility { modifications },
+            ..
         } => {
             assert_eq!(
                 modifications,
@@ -59722,6 +59726,7 @@ fn perpetual_grant_ability_accepts_supported_triggered_body() {
         Effect::ApplyPerpetual {
             target: TargetFilter::Any,
             modification: PerpetualModification::GrantAbility { modifications },
+            ..
         } => {
             assert!(
                 matches!(
@@ -59858,6 +59863,7 @@ fn perpetual_they_subject_binds_last_created_after_conjure() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -59911,6 +59917,7 @@ fn perpetual_they_subject_binds_parent_target_after_choice() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -59977,6 +59984,7 @@ fn perpetual_they_subject_with_trigger_body_composes() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -60022,6 +60030,7 @@ fn perpetual_quoted_trigger_rider_binds_last_created() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -60068,6 +60077,7 @@ fn perpetual_self_alt_cost_two_quote_rider_installs_both() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -60133,6 +60143,7 @@ fn perpetual_self_alt_cost_period_inside_quote_installs() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -60508,7 +60519,7 @@ fn perpetual_modify_cost_anaphor_that_card() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
         ),
         "'that card' anaphor must map to ParentTarget Reduce generic(1), got {e:?}"
@@ -60537,7 +60548,7 @@ fn perpetual_anaphor_after_chosen_card_targets_parent_target() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
         ),
         "chosen-card 'it' must map to ParentTarget ApplyPerpetual, got {:?}",
@@ -60560,7 +60571,7 @@ fn perpetual_anaphor_after_chosen_card_targets_parent_target() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Raise,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(2)
         ),
         "chosen-card 'it' must map to ParentTarget Raise generic(2), got {:?}",
@@ -60585,6 +60596,7 @@ fn perpetual_anaphor_after_chosen_card_targets_parent_target() {
                     toughness: QuantityExpr::Fixed { value: 0 },
                     ..
                 },
+                ..
             }
         ),
         "chosen-card P/T 'it' must map to ParentTarget ApplyPerpetual, got {:?}",
@@ -60607,6 +60619,7 @@ fn perpetual_modify_cost_bound_it_uses_prior_referent() {
                         mode: actual_mode,
                         amount: actual_amount,
                     },
+                ..
             } if *actual_mode == mode && *actual_amount == amount => {}
             other => panic!(
                 "expected bound-it ApplyPerpetual ParentTarget {mode:?} {amount:?}, got {other:?}"
@@ -60678,7 +60691,7 @@ fn perpetual_mass_hand_cost_arm_parses_typed_hand_filter() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
                 && *target
                     == cards_in_hand_filter(
@@ -60698,7 +60711,7 @@ fn perpetual_mass_hand_cost_arm_parses_typed_hand_filter() {
             &e,
             Effect::ApplyPerpetual {
                 target,
-                modification: PerpetualModification::ModifyCost { mode: CostModifyMode::Reduce, .. },
+                modification: PerpetualModification::ModifyCost { mode: CostModifyMode::Reduce, .. }, ..
             } if *target
                 == cards_in_hand_filter(
                     TypeFilter::AnyOf(vec![TypeFilter::Instant, TypeFilter::Sorcery]),
@@ -60737,7 +60750,7 @@ fn perpetual_mass_hand_cost_arm_parses_typed_hand_filter() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
                 && *target
                     == cards_in_hand_filter(
@@ -60862,7 +60875,7 @@ fn perpetual_gains_keyword_still_routes_to_grant_keywords() {
             &e,
             Effect::ApplyPerpetual {
                 target: TargetFilter::Any,
-                modification: PerpetualModification::GrantKeywords { keywords },
+                modification: PerpetualModification::GrantKeywords { keywords }, ..
             } if *keywords == vec![Keyword::Flying]
         ),
         "expected GrantKeywords flying, got {e:?}"
@@ -67618,18 +67631,44 @@ fn search_for_survivors_opponent_chooses_at_random_in_your_graveyard() {
     );
 }
 
-/// Forgotten Lore / Shrouded Lore — "Target opponent chooses a card in your
-/// graveyard." `parse_target` lowers "target opponent" to the same bare
-/// opponent filter as "an opponent", but the subject carries a target slot:
-/// the chooser is a chosen TARGET, not "an opponent of the controller's
-/// choice", and `Chooser::Opponent` cannot represent that binding. The
-/// chooser rebind is therefore gated on `subject.target.is_none()`, and the
-/// targeted form must keep its honest `Unimplemented` fall-through rather
-/// than silently collapsing the target identity.
+/// CR 601.2c + CR 608.2d: "Target opponent chooses a card in your graveyard."
+/// (Forgotten Lore, Shrouded Lore) announces the opponent as the target, and that
+/// opponent chooses from the controller's graveyard as the spell resolves.
 #[test]
-fn target_opponent_chooses_in_your_graveyard_keeps_honest_fall_through() {
+fn target_opponent_chooses_in_your_graveyard_announces_the_chooser() {
     let def = parse_effect_chain(
         "target opponent chooses a card in your graveyard.",
+        AbilityKind::Spell,
+    );
+    let Effect::TargetOnly { target } = &*def.effect else {
+        panic!("the opponent is the announced target, got {:?}", def.effect);
+    };
+    assert!(target.denotes_player_target(), "{target:?}");
+    let choice = def.sub_ability.as_deref().expect("the nested choice");
+    assert!(
+        matches!(
+            &*choice.effect,
+            Effect::ChooseFromZone {
+                count: 1,
+                zone: Zone::Graveyard,
+                zone_owner: crate::types::ability::ZoneOwner::Controller,
+                chooser: ZoneChoiceChooser::Opponent,
+                candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+                ..
+            }
+        ),
+        "{:?}",
+        choice.effect
+    );
+}
+
+/// "Target PLAYER chooses …" may name the controller, which
+/// `ZoneChoiceChooser::Opponent` cannot represent, so it keeps its honest
+/// `Unimplemented` fall-through.
+#[test]
+fn target_player_chooses_in_your_graveyard_keeps_honest_fall_through() {
+    let def = parse_effect_chain(
+        "target player chooses a card in your graveyard.",
         AbilityKind::Spell,
     );
     // Multi-authority: `"choose"` here is a CATEGORY key minted by this honesty gate,
@@ -67638,7 +67677,7 @@ fn target_opponent_chooses_in_your_graveyard_keeps_honest_fall_through() {
     // decode it — otherwise a later consumer would read the gate's key as a verdict.
     assert!(
         matches!(*def.effect, Effect::Unimplemented { ref name, .. } if name == "choose"),
-        "the targeted chooser form must stay on the honesty gate, got {:?}",
+        "got {:?}",
         def.effect
     );
     assert_eq!(
@@ -71632,7 +71671,7 @@ fn thundermane_static_route_carries_duration_rider() {
         });
     let StaticMode::TopOfLibraryCastPermission {
         play_mode,
-        alt_cost,
+        extra_cost: alt_cost,
         enters_modifications,
         ..
     } = &permission.mode
@@ -85095,7 +85134,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::SharesColorWithMostCommonColor
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -85178,6 +85217,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
             source.as_deref().is_some_and(filter_has_chosen_color)
         }
         PlayerFilter::AllExcept { exclude, .. } => player_filter_has_chosen_color(exclude),
+        PlayerFilter::AtAnnouncement { player } => player_filter_has_chosen_color(player),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(player_filter_has_chosen_color),
@@ -85635,6 +85675,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -90529,6 +90570,7 @@ fn counter_gate_rebind_reaches_separate_into_piles_both_sides() {
             AbilityKind::Spell,
             event_context_put_counter(TargetFilter::Any),
         ))),
+        layout: Default::default(),
     };
     rebind_event_context_amount_counts(&mut effect, &gate_qty);
     let Effect::SeparateIntoPiles {
@@ -95963,11 +96005,21 @@ fn bare_choose_exact_count_does_not_declare_resolution_timing() {
     );
 
     let clarion = "Choose five permanents you control. For each of those permanents, you may search your library for a card with the same name as that permanent. Put those cards onto the battlefield tapped, then shuffle.";
-    // Reach guard only; count-preserving resolution-time selection remains unsupported.
+    // Fork (MagicFinder) — CR 608.2d + CR 609.3: the counted head is a
+    // count-preserving resolution-time choice (`try_parse_choose_exactly_counted_objects`),
+    // never the single-object chooser, and arms no exact-choice gate.
     let ir = parse_effect_chain_ir(clarion, AbilityKind::Spell, &mut ParseContext::default());
     assert!(
-        matches!(ir.clauses[0].parsed.effect, Effect::TargetOnly { .. }),
-        "Clarion Ultimatum's quantified head must reach TargetOnly: {:#?}",
+        matches!(
+            ir.clauses[0].parsed.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                min: 5,
+                max: Some(5),
+                cardinality: Some(ObjectSelectionCardinality::Exactly { count: 5 }),
+                ..
+            }
+        ),
+        "Clarion Ultimatum's counted head must keep its count: {:#?}",
         ir.clauses[0].parsed.effect
     );
     assert_eq!(ir.clauses[0].declared_target_choice_timing, None);
@@ -103641,8 +103693,6 @@ fn bottom_card_per_player_library_fails_closed() {
 #[test]
 fn perpetual_pt_unmodelable_subject_or_amount_is_unimplemented() {
     for text in [
-        "Creature cards in your graveyard perpetually get +1/+1.",
-        "Creature cards in your hand perpetually get +2/+0.",
         "Creature cards in your graveyard perpetually get +X/+X, where X is the number of lands you control.",
         "Creatures you control perpetually get +1/+1.",
         "Creatures you control and creature cards in your hand perpetually get +1/+1.",
@@ -107189,14 +107239,12 @@ fn coordinated_body_with_an_observable_seat_order_fails_closed() {
         };
         parse_effect_chain_with_context(text, AbilityKind::Spell, &mut ctx)
     };
-    for text in [
-        "you and defending player each discard a card or sacrifice a permanent",
-        // A chosen discard with a link after it: that link would run for one
-        // seat between the seats' choices.
-        "you and defending player each discard a card, then draw a card",
-    ] {
-        assert_coordinated_decline(&parse_effect_chain(text, AbilityKind::Spell), text);
-    }
+    // A chosen discard with a link after it: that link would run for one
+    // seat between the seats' choices. (A lone "discard a card or sacrifice a
+    // permanent" binds: the obligation coordinator collects it, see
+    // `compound_subject_each_over_a_disjunction_binds_the_obligation`.)
+    let text = "you and defending player each discard a card, then draw a card";
+    assert_coordinated_decline(&parse_effect_chain(text, AbilityKind::Spell), text);
     let text = "you and that player each sacrifice a creature, then draw a card";
     assert_coordinated_decline(&chosen(text), text);
 
@@ -107535,12 +107583,12 @@ fn coordinated_body_gap_surfaces_the_body_gap_name() {
     );
 }
 
-/// Row 9 (card level): Eumidian Wastewaker's coordinated `ChooseOneOf` body stays
-/// an honest gap — the fan-out would process the controller's chosen branch
-/// before the defending player chooses (CR 101.4 + CR 101.4a + CR 608.2e) — and
-/// its "this way" tail is unchanged.
+/// Row 9 (card level): Eumidian Wastewaker's coordinated `ChooseOneOf` body binds
+/// to "you and defending player" — the obligation coordinator collects both
+/// seats' options before either acts (CR 101.4 + CR 608.2d) — and its "this
+/// way" tail stays one unscoped draw.
 #[test]
-fn eumidian_wastewaker_coordinated_choice_stays_unbound() {
+fn eumidian_wastewaker_coordinated_choice_binds_both_seats() {
     let parsed = parse_oracle_text(
         "Whenever this creature attacks, you and defending player each discard a card or sacrifice a permanent. You draw a card for each land card put into a graveyard this way.\nEncore {6}{B}{B} ({6}{B}{B}, Exile this card from your graveyard: For each opponent, create a token copy that attacks that opponent this turn if able. They gain haste. Sacrifice them at the beginning of the next end step. Activate only as a sorcery.)",
         "Eumidian Wastewaker",
@@ -107554,11 +107602,19 @@ fn eumidian_wastewaker_coordinated_choice_stays_unbound() {
         .find(|trigger| trigger.mode == TriggerMode::Attacks)
         .and_then(|trigger| trigger.execute.as_deref())
         .expect("the attack trigger's execute");
-    assert_coordinated_decline_text(
-        execute,
-        "you and defending player each discard a card or sacrifice a permanent",
+    assert!(
+        matches!(&*execute.effect, Effect::ChooseOneOf { branches, .. } if branches.len() == 2),
+        "{execute:#?}"
+    );
+    assert_eq!(
+        execute.player_scope,
+        coordinated_set(PlayerFilter::DefendingPlayer)
     );
     let tail = execute.sub_ability.as_deref().expect("the draw tail");
+    assert_eq!(
+        tail.player_scope, None,
+        "the draw is the controller's alone"
+    );
     assert!(
         matches!(
             &*tail.effect,
@@ -107605,21 +107661,27 @@ fn compound_subject_each_defending_player_is_one_chunk() {
     assert_eq!(chunks.len(), 1, "{chunks:?}");
 }
 
-/// Paired negative reach guard: a distributive subject scoping over a two-way
-/// disjunction ("each discard a card or sacrifice a permanent") cannot be expressed
-/// by the two-branch splitter, so it stays an honest gap rather than giving only the
-/// first alternative the shared subject. A ", then" after a plain (non-compound)
-/// subject still splits as before.
+/// CR 101.4 + CR 608.2d: a distributive subject scoping over a choice between a
+/// chosen discard and a sacrifice ("each discard a card or sacrifice a
+/// permanent") binds the whole choice to every seat of the set; the obligation
+/// coordinator takes each seat's option and object in APNAP order before any
+/// happens. A ", then" after a plain (non-compound) subject still splits as
+/// before.
 #[test]
-fn compound_subject_each_over_a_disjunction_fails_closed() {
+fn compound_subject_each_over_a_disjunction_binds_the_obligation() {
     let def = parse_effect_chain(
         "you and defending player each discard a card or sacrifice a permanent",
         AbilityKind::Spell,
     );
-    assert!(
-        matches!(*def.effect, Effect::Unimplemented { .. }),
-        "{def:?}"
+    let Effect::ChooseOneOf { branches, .. } = &*def.effect else {
+        panic!("expected the scoped choice, got {def:#?}");
+    };
+    assert_eq!(
+        def.player_scope,
+        coordinated_set(PlayerFilter::DefendingPlayer)
     );
+    assert!(matches!(&*branches[0].effect, Effect::Discard { .. }));
+    assert!(matches!(&*branches[1].effect, Effect::Sacrifice { .. }));
     let chunks = super::sequence::split_clause_sequence("draw a card, then discard a card");
     assert_eq!(chunks.len(), 2, "{chunks:?}");
 }
@@ -109657,7 +109719,7 @@ fn boon_dragonborn_immolator() {
         "the intervening-if gates the trigger, not the note leg: {parsed:#?}"
     );
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::Ref {
@@ -109685,6 +109747,7 @@ fn boon_dragonborn_immolator() {
     let Effect::ApplyPerpetual {
         target,
         modification,
+        ..
     } = body.effect.as_ref()
     else {
         panic!("expected ApplyPerpetual, got {:?}", body.effect);
@@ -109736,7 +109799,7 @@ fn note_fractional_possessive_in_non_self_trigger_binds_event_subject() {
     assert_eq!(trigger.mode, TriggerMode::ChangesZone);
     let note = trigger.execute.as_deref().expect("note leg");
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::DivideRounded {
@@ -109774,7 +109837,7 @@ fn note_fractional_self_possessive_in_trigger_keeps_source() {
     assert_eq!(trigger.mode, TriggerMode::ChangesZone);
     let note = trigger.execute.as_deref().expect("note leg");
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::DivideRounded {
@@ -109802,7 +109865,7 @@ fn note_fractional_self_possessive_in_trigger_keeps_source() {
 fn note_fractional_possessive_in_spell_keeps_source() {
     let effect = parse_effect("Note half its power, rounded up.");
     match &effect {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::DivideRounded {
@@ -109877,6 +109940,7 @@ fn each_quantity_expr_mut_rebinds_scopes_inside_note_and_perpetual() {
 
     let mut note = Effect::NoteNumber {
         value: anaphoric_power(),
+        holder: crate::types::ability::NoteHolder::ResolvingPlayer,
     };
     rebind(&mut note);
     assert!(
@@ -109888,7 +109952,8 @@ fn each_quantity_expr_mut_rebinds_scopes_inside_note_and_perpetual() {
                         scope: ObjectScope::EventSource,
                         ..
                     }
-                }
+                },
+                ..
             }
         ),
         "the note value must be rebound, got {note:?}"
@@ -109901,6 +109966,7 @@ fn each_quantity_expr_mut_rebinds_scopes_inside_note_and_perpetual() {
             toughness: QuantityExpr::Fixed { value: 0 },
             keywords: Vec::new(),
         },
+        selection: Default::default(),
     };
     rebind(&mut perpetual);
     assert!(
@@ -109991,7 +110057,7 @@ fn boon_mephits_enthusiasm() {
     }
     let note = head.sub_ability.as_deref().expect("note leg");
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::Ref {
@@ -110015,6 +110081,7 @@ fn boon_mephits_enthusiasm() {
     let Effect::ApplyPerpetual {
         target,
         modification,
+        ..
     } = body.effect.as_ref()
     else {
         panic!("expected ApplyPerpetual, got {:?}", body.effect);
@@ -110074,7 +110141,7 @@ fn boon_molten_impact() {
     }
     let note = head.sub_ability.as_deref().expect("note leg");
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => assert!(
+        Effect::NoteNumber { value, .. } => assert!(
             matches!(
                 value,
                 QuantityExpr::Ref {
@@ -110178,6 +110245,7 @@ fn boon_rothga_bonded_engulfer() {
     let Effect::ApplyPerpetual {
         target,
         modification,
+        ..
     } = body.effect.as_ref()
     else {
         panic!("expected ApplyPerpetual, got {:?}", body.effect);
@@ -110258,7 +110326,7 @@ fn note_that_excess_damage_in_spell_binds_previous_effect_excess() {
     );
     let note = head.sub_ability.as_deref().expect("note leg");
     match note.effect.as_ref() {
-        Effect::NoteNumber { value } => match value {
+        Effect::NoteNumber { value, .. } => match value {
             QuantityExpr::Ref {
                 qty:
                     QuantityRef::PreviousEffectAmount {
@@ -110400,6 +110468,7 @@ fn boon_jaheira_stirring_harper() {
                 toughness,
                 keywords,
             },
+        ..
     } = body.effect.as_ref()
     else {
         panic!("expected a perpetual P/T root, got {:?}", body.effect);
@@ -110836,6 +110905,28 @@ mod bare_pronoun_after_object_creation_tests {
                 serde_json::json!({ "type": "DeclaredPlayer", "group": group })
             };
             assert_eq!(*reference, expected, "{text}: {json}");
+        }
+    }
+
+    /// CR 115.1 + CR 608.2d: a target opponent narrowed by a relative clause is still one
+    /// player, so a following "they may" names that opponent and offers the may to them.
+    #[test]
+    fn they_may_after_a_relative_clause_target_opponent_names_that_opponent() {
+        for text in [
+            "Target player draws a card. Choose target opponent. They may discard a card.",
+            "Target player draws a card. Choose target opponent who has more life than you do. They may discard a card.",
+            "Target player draws a card. Choose target opponent who has more life than you do as you cast this spell. They may discard a card.",
+        ] {
+            let json = chain_json(text);
+            let mut readers = Vec::new();
+            effect_nodes(&json, "Discard", &mut readers);
+            assert_eq!(readers.len(), 1, "reach guard: the Discard node: {text}: {json}");
+            let group = &json[0]["sub_ability"]["declares_chosen_group"];
+            assert!(group.is_number(), "reach: the declaring node: {text}: {json}");
+            let expected = serde_json::json!({ "type": "DeclaredPlayer", "group": group });
+            assert_eq!(readers[0]["target"], expected, "{text}: {json}");
+            let discard_node = &json[0]["sub_ability"]["sub_ability"];
+            assert_eq!(discard_node["optional_player"], expected, "{text}: {json}");
         }
     }
 

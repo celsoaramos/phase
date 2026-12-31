@@ -97,7 +97,7 @@
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, ContinuousModification, CopiableValues,
     CounterSourceRider, Effect, NestedDefinitionEdge, ReplacementDefinition, ReplacementMode,
-    StaticDefinition, TargetFilter, TriggerDefinition, VoteSubject,
+    RulesText, StaticDefinition, TargetFilter, TriggerDefinition, VoteSubject,
 };
 use std::ops::ControlFlow;
 
@@ -551,6 +551,9 @@ where
         ContinuousModification::CopyValues { values, .. } => {
             visit_copiable_values_scoped(values, scope, visit)?
         }
+        ContinuousModification::SetRulesText { text } => {
+            visit_rules_text_scoped(text, scope, visit)?
+        }
         ContinuousModification::CopyExceptionIf { modification, .. } => {
             visit_continuous_mod_scoped(modification, scope, visit)?
         }
@@ -652,6 +655,30 @@ where
         visit_static_scoped(static_def, scope, visit)?;
     }
     for replacement in $arc_iter!(values.replacement_definitions) {
+        visit_replacement_scoped(replacement, scope, visit)?;
+    }
+    ControlFlow::Continue(())
+}
+
+pub(crate) fn visit_rules_text_scoped<F>(
+    text: &$($mut_)? RulesText,
+    scope: WalkScope,
+    visit: &mut F,
+) -> ControlFlow<()>
+where
+    F: $($bound)+,
+{
+    debug_assert_own_resolution_unreachable(scope.resolution, "visit_rules_text_scoped");
+    for ability in $arc_iter!(text.abilities) {
+        walk_ability_def(ability, scope, visit)?;
+    }
+    for trigger in $arc_iter!(text.trigger_definitions) {
+        visit_trigger_scoped(trigger, scope, visit)?;
+    }
+    for static_def in $arc_iter!(text.static_definitions) {
+        visit_static_scoped(static_def, scope, visit)?;
+    }
+    for replacement in $arc_iter!(text.replacement_definitions) {
         visit_replacement_scoped(replacement, scope, visit)?;
     }
     ControlFlow::Continue(())
@@ -999,6 +1026,7 @@ where
         | Effect::GainLife { .. }
         | Effect::LoseLife { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         // CR 701.26a/b: all tap/untap scopes are leaf effects here.

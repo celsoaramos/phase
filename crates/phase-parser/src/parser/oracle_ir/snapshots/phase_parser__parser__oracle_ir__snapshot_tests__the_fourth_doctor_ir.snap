@@ -73,7 +73,6 @@ expression: "&ir"
                 "library": "You",
                 "play_mode": "Play",
                 "frequency": "OncePerTurn",
-                "alt_cost": null,
                 "when_used": {
                   "kind": "Spell",
                   "effect": {

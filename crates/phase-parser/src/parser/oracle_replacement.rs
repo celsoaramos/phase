@@ -61,7 +61,6 @@ use super::oracle_util::{
     parse_ordinal, rewrite_quantity_expr_rounding, strip_after, strip_reminder_text, TextPair,
 };
 use crate::types::ability::filter_contains_filter_prop;
-use crate::types::ability::ObjectScope;
 use crate::types::ability::TargetChoiceTiming;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{AbilityCondition, SiblingCondition, ThisWayCause};
@@ -80,9 +79,11 @@ use crate::types::ability::{
     TriggerDefinition, TypeFilter, TypedFilter,
 };
 use crate::types::ability::{CardPlayMode, CastingPermission, PlayerScope};
+use crate::types::ability::{ExchangedQuality, ObjectScope, ObjectSelectionCardinality};
 use crate::types::ability_visit::{visit_ability_def_scoped, ResolutionScope};
 use crate::types::card_type::Supertype;
 use crate::types::counter::{CounterMatch, CounterType, KEYWORD_COUNTERS};
+use crate::types::identifiers::TrackedSetId;
 use crate::types::keywords::Keyword;
 use crate::types::mana::{ManaColor, ManaCost, ManaType};
 use crate::types::replacements::ReplacementEvent;
@@ -177,6 +178,9 @@ fn parse_replacement_line_inner(
     // … . If you do, it enters with twice that many +1/+1 counters on it.")
     // reads both sentences into one replacement, so it dispatches above the
     // enters-with gate below.
+    if let Some(def) = parse_as_enters_exchange_text_box(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_mill(&norm_lower, &text) {
         return Some(def);
     }
@@ -1685,6 +1689,65 @@ fn parse_as_enters_exile_from_graveyards(
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
             .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// Classifier probe for [`parse_as_enters_exchange_text_box`].
+pub(crate) fn is_as_enters_exchange_text_box(lower: &str) -> bool {
+    parse_as_enters_exchange_text_box(lower, lower).is_some()
+}
+
+/// CR 614.1c + CR 614.12a + CR 701.12h: "As ~ enters, you may exchange his text box and another
+/// creature's" (Deadpool, Trading Card) — the other creature is chosen, not targeted (CR 115.10a),
+/// so the choice is the replacement's effect and the exchange follows it.
+fn parse_as_enters_exchange_text_box(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, creature) = all_consuming(delimited(
+        (
+            tag::<_, _, OracleError<'_>>("as ~ enters, you may exchange "),
+            alt((tag("his"), tag("her"), tag("its"), tag("their"), tag("~'s"))),
+            tag(" text box and "),
+        ),
+        take_until("'s"),
+        (tag("'s"), opt(tag(" text box")), opt(char('.'))),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    let (filter, unread) = parse_type_phrase_folding(creature);
+    if !matches!(filter, TargetFilter::Typed(_)) || !unread.trim().is_empty() {
+        return None;
+    }
+    let execute = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter,
+            min: 1,
+            max: Some(1),
+            cardinality: Some(ObjectSelectionCardinality::Exactly { count: 1 }),
+            eligibility: None,
+            constraint: None,
+        },
+    )
+    .sub_ability(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ExchangeStat {
+            target: TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+            other: TargetFilter::SelfRef,
+            quality: ExchangedQuality::TextBox,
+        },
+    ));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .mode(ReplacementMode::Optional { decline: None })
             .description(original_text.to_string()),
     )
 }
@@ -7625,6 +7688,7 @@ fn quoted_rider_grant_is_unsupported(modification: &ContinuousModification) -> b
         | ContinuousModification::SetName { .. }
         | ContinuousModification::SetTextName { .. }
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::SetChosenName
         | ContinuousModification::AddPower { .. }
         | ContinuousModification::AddToughness { .. }
@@ -16476,7 +16540,7 @@ pub(crate) fn parse_as_enters_discard_keyword_counters(
 /// choice arms. No choice-bearing kind is admitted.
 ///
 /// Allowlist: a kind is admitted only with a runtime test under the drain
-/// (`CreateEmblem`, `LoseLife`, `GainLife`). Unimplemented, conditional,
+/// (`CreateEmblem`, `LoseLife`, `GainLife`, `NoteNumber`). Unimplemented, conditional,
 /// optional and non-admitted bodies decline so coverage stays honest.
 fn as_enters_one_shot_is_admissible(execute: &AbilityDefinition) -> bool {
     // Node leg: walk `execute` and its `sub_ability` chain.
@@ -16539,6 +16603,10 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
             amount,
             player: TargetFilter::Controller,
         } => amount_reads_only_controller_life(amount),
+        // CR 607.2e + CR 614.1c: "As ~ enters, note your life total" (Sigarda's
+        // Splendor) — a number noted for the entrant, read by its linked
+        // ability; your life total is not changed by the entry.
+        Effect::NoteNumber { value, .. } => amount_reads_only_controller_life(value),
         // CR 701.9a: "discard your hand" (Heightened Awareness) — the whole
         // hand, so no choice is made, and the entrant is no longer in a hand.
         Effect::Discard {

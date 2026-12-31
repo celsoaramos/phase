@@ -129,6 +129,7 @@ pub fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         // The negation wrapper inherits its inner filter's consumption: an
         // "all except <tracked-set possessor>" scope still needs the set.
         PlayerFilter::AllExcept { exclude, .. } => player_filter_references_tracked_set(exclude),
+        PlayerFilter::AtAnnouncement { player } => player_filter_references_tracked_set(player),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(player_filter_references_tracked_set),

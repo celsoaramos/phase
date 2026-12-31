@@ -15725,6 +15725,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Seek { .. }
                 | Effect::SetLifeTotal { .. }
                 | Effect::ExchangeLifeWithStat { .. }
+                | Effect::LoseUnspentMana { .. }
                 | Effect::ExchangeStat { .. }
                 | Effect::ExchangeLifeTotals { .. }
                 | Effect::SetDayNight { .. }
@@ -19033,7 +19034,7 @@ fn latched_property_kind(
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
@@ -20944,6 +20945,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. } => {
             player_scope_unbound(player, reader)
         }
+        QuantityRef::DestroyedThisTurn { filter, .. } => filter_binding_diverges(filter, reader),
         QuantityRef::SacrificedThisTurn { player, filter }
         | QuantityRef::TokensCreatedThisTurn { player, filter }
         | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. } => {
@@ -21185,7 +21187,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::PlayerEnergy { .. }
         | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -21786,7 +21788,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // CR 115.9c: a permissive per-object predicate that reads no binding at
         // all — its reader is a bare `true`, and the real check runs against the
         // stack entry's own targets.
-        FilterProp::HasSingleTarget
+        FilterProp::ChosenTargetCount { .. }
         // CR 613.1 + CR 607.2d: choices PERSISTED on the source or on a player,
         // read live from the same place on both legs — the prop-level
         // counterpart of `TargetFilter::HasChosenName`.
@@ -21952,6 +21954,7 @@ fn count_scope_binding_diverges(scope: &crate::types::ability::CountScope) -> bo
 pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: BindingReader) -> bool {
     match player {
         PlayerFilter::AllExcept { exclude, .. } => player_filter_binding_diverges(exclude, reader),
+        PlayerFilter::AtAnnouncement { player } => player_filter_binding_diverges(player, reader),
         // CR 607.2d: the source's persisted choice reads the same for every
         // reader; only the exception can diverge.
         PlayerFilter::SourceChosenPlayers { except } => except
@@ -25919,6 +25922,7 @@ fn evaluate_trigger_condition_with_source(
             // has no single-player "whose turn" semantic. Fail-closed. A union
             // of player sets is likewise set-valued.
             | PlayerFilter::AllExcept { .. }
+            | PlayerFilter::AtAnnouncement { .. }
             | PlayerFilter::AnyOf { .. }
             | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::HighestSpeed
@@ -30511,6 +30515,7 @@ pub mod tests {
                     modification: PerpetualModification::GrantKeywords {
                         keywords: vec![Keyword::Deathtouch],
                     },
+                    selection: Default::default(),
                 },
                 vec![TargetRef::Object(source)],
                 source,
@@ -30642,6 +30647,7 @@ pub mod tests {
                 modification: PerpetualModification::GrantKeywords {
                     keywords: vec![Keyword::Deathtouch],
                 },
+                selection: Default::default(),
             },
             vec![TargetRef::Object(spacecraft)],
             spacecraft,
@@ -30683,6 +30689,7 @@ pub mod tests {
                     modification: PerpetualModification::GrantKeywords {
                         keywords: vec![Keyword::Deathtouch],
                     },
+                    selection: Default::default(),
                 },
                 vec![TargetRef::Object(spacecraft)],
                 spacecraft,
@@ -40002,7 +40009,7 @@ pub mod tests {
             },
             FilterProp::SameName,
             FilterProp::IsChosenCreatureType,
-            FilterProp::HasSingleTarget,
+            FilterProp::single_target(),
             FilterProp::OtherThanTriggerObject,
             FilterProp::InZone {
                 zone: Zone::Graveyard,
@@ -57581,6 +57588,7 @@ pub mod tests {
         crate::types::game_state::PendingSimultaneousUnless {
             ability: template,
             unless_pay,
+            terms: Default::default(),
             instances: 2,
             phase: crate::types::game_state::SimultaneousUnlessPhase::Collecting(
                 crate::types::game_state::SimultaneousUnlessCollection {

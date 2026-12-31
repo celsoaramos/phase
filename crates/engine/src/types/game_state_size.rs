@@ -311,6 +311,11 @@
 //! came with boxing `noted_numbers_this_resolution` (24 B → 8 B, filled only
 //! while a resolution with a note runs), so the type shrinks by 8 B.
 //!
+//! The destroyed-this-turn journal (`destroyed_permanents_this_turn`,
+//! `Option<Box<Vec<_>>>`, 8 B inline, read by "was destroyed this turn" trap
+//! conditions) takes those 8 B back; the size check still holds at 16,928 B on
+//! x86_64 Linux.
+//!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.
 //!

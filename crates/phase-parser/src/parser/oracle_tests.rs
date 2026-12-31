@@ -18896,6 +18896,282 @@ fn dig_keep_under_your_control_routes_through_a_controlled_move() {
     );
 }
 
+/// CR 607.2e + CR 400.7: "the last noted life total for this enchantment"
+/// reads the notes linked to the card's own "note your life total"
+/// instructions, so those notes are kept on the source object: the as-enters
+/// note (CR 614.1c) and the upkeep note both record on it, and the draw is
+/// gated on the controller's life against the latest of them.
+#[test]
+fn last_noted_for_this_permanent_binds_its_notes_to_the_source() {
+    let splendor = parse(
+        "As this enchantment enters, note your life total.\nAt the beginning of your upkeep, draw a card if your life total is greater than or equal to the last noted life total for this enchantment. Then note your life total.\nWhenever you cast a white spell, you gain 1 life.",
+        "Sigarda's Splendor",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    assert!(
+        !parsed_has_unimplemented(&splendor),
+        "Sigarda's Splendor must parse without an Unimplemented effect: {splendor:#?}"
+    );
+    let source_note = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::NoteNumber {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::LifeTotal { .. }
+                },
+                holder: crate::types::ability::NoteHolder::Source,
+            }
+        )
+    };
+    let entering = splendor
+        .replacements
+        .iter()
+        .find_map(|replacement| replacement.execute.as_deref())
+        .expect("the as-enters note is a replacement");
+    assert!(source_note(&entering.effect), "{entering:#?}");
+    let upkeep = splendor
+        .triggers
+        .iter()
+        .find(|trigger| trigger.phase == Some(Phase::Upkeep))
+        .and_then(|trigger| trigger.execute.as_deref())
+        .expect("the upkeep trigger draws");
+    assert!(
+        matches!(&*upkeep.effect, Effect::Draw { .. }),
+        "{upkeep:#?}"
+    );
+    assert!(
+        matches!(
+            &upkeep.condition,
+            Some(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::LifeTotal { .. }
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Ref {
+                    qty: QuantityRef::NotedForSource {
+                        selection: crate::types::ability::NotedSelection::Latest
+                    }
+                },
+            })
+        ),
+        "the draw is gated on the latest note: {upkeep:#?}"
+    );
+    let then_note = upkeep
+        .sub_ability
+        .as_deref()
+        .expect("then note your life total");
+    assert!(source_note(&then_note.effect), "{then_note:#?}");
+}
+
+/// CR 608.2c + CR 608.2d + CR 115.1: "choose exactly two creatures you
+/// control" is a resolution-time choice of exactly two (not targets), the next
+/// instruction is gated on two having been chosen, "the chosen creatures"
+/// names the chosen set, and "the difference between the chosen creatures'
+/// powers" is the greatest chosen power minus the least.
+#[test]
+fn choose_exactly_n_objects_gates_and_binds_the_chosen_set() {
+    let spry = parse(
+        "Choose exactly two creatures you control. You draw X cards and the chosen creatures get +X/+X and gain trample until end of turn, where X is the difference between the chosen creatures' powers.",
+        "Spry and Mighty",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(
+        !parsed_has_unimplemented(&spry),
+        "Spry and Mighty must parse without an Unimplemented effect: {spry:#?}"
+    );
+    let head = &spry.abilities[0];
+    assert!(
+        matches!(
+            &*head.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                chooser: TargetFilter::Controller,
+                min: 2,
+                max: Some(2),
+                cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly {
+                    count: 2
+                }),
+                ..
+            }
+        ),
+        "{head:#?}"
+    );
+    let draw = head.sub_ability.as_deref().expect("you draw X cards");
+    let tracked_size = QuantityExpr::Ref {
+        qty: QuantityRef::TrackedSetSize,
+    };
+    assert_eq!(
+        draw.condition,
+        Some(AbilityCondition::QuantityCheck {
+            lhs: tracked_size,
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 2 },
+        }),
+        "the draw acts only when two were chosen"
+    );
+    let Effect::Draw {
+        count: QuantityExpr::Difference { left, right },
+        ..
+    } = &*draw.effect
+    else {
+        panic!("X is a difference: {draw:#?}");
+    };
+    let aggregate = |expr: &QuantityExpr| match expr {
+        QuantityExpr::Ref {
+            qty: QuantityRef::PropertyAggregate(aggregate),
+        } => Some((aggregate.function(), aggregate.property())),
+        _ => None,
+    };
+    assert_eq!(
+        (aggregate(left), aggregate(right)),
+        (
+            Some((AggregateFunction::Max, ObjectProperty::Power)),
+            Some((AggregateFunction::Min, ObjectProperty::Power))
+        )
+    );
+    let pump = draw
+        .sub_ability
+        .as_deref()
+        .expect("the chosen creatures get +X/+X");
+    assert_eq!(
+        pump.sub_link,
+        SubAbilityLink::ContinuationStep,
+        "gated with the draw"
+    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*pump.effect
+    else {
+        panic!("a continuous grant: {pump:#?}");
+    };
+    assert!(static_abilities.iter().all(|grant| {
+        grant.affected
+            == Some(TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            })
+    }));
+}
+
+/// CR 601.2c + CR 602.2b + CR 608.2b: "choose target opponent who has <more X>
+/// than you do as you activate this ability" is a player target narrowed by a
+/// comparison with you, fixed to the moment of activation.
+#[test]
+fn choose_target_opponent_compared_with_you_as_you_activate() {
+    let opponent = TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent));
+    let at_activation = |player: PlayerFilter| TargetFilter::And {
+        filters: vec![
+            opponent.clone(),
+            TargetFilter::PlayerMatching {
+                player: Box::new(PlayerFilter::AtAnnouncement {
+                    player: Box::new(player),
+                }),
+            },
+        ],
+    };
+    let attribute = |attr: QuantityRef, comparator: Comparator, value: QuantityExpr| {
+        PlayerFilter::PlayerAttribute {
+            relation: PlayerRelation::All,
+            attr: Box::new(attr),
+            comparator,
+            value: Box::new(value),
+        }
+    };
+    let cases = [
+        (
+            "{W}, {T}: Choose target opponent who has more life than you do as you activate this ability. You gain 3 life.",
+            attribute(
+                QuantityRef::LifeTotal {
+                    player: PlayerScope::ScopedPlayer,
+                },
+                Comparator::GT,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::LifeTotal {
+                        player: PlayerScope::Controller,
+                    },
+                },
+            ),
+        ),
+        (
+            "{U}, {T}: Choose target opponent who has at least two more cards in hand than you do as you activate this ability. Draw a card.",
+            attribute(
+                QuantityRef::HandSize {
+                    player: PlayerScope::ScopedPlayer,
+                },
+                Comparator::GE,
+                QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::HandSize {
+                            player: PlayerScope::Controller,
+                        },
+                    }),
+                    offset: 2,
+                },
+            ),
+        ),
+        (
+            "{B}, {T}: Choose target opponent who has at least two fewer creature cards in their graveyard than you do as you activate this ability. Destroy target nonblack creature that player controls.",
+            attribute(
+                QuantityRef::ZoneCardCount {
+                    zone: crate::types::ability::ZoneRef::Graveyard,
+                    card_types: vec![TypeFilter::Creature],
+                    filter: None,
+                    scope: crate::types::ability::CountScope::ScopedPlayer,
+                },
+                Comparator::LE,
+                QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::ZoneCardCount {
+                            zone: crate::types::ability::ZoneRef::Graveyard,
+                            card_types: vec![TypeFilter::Creature],
+                            filter: None,
+                            scope: crate::types::ability::CountScope::Controller,
+                        },
+                    }),
+                    offset: -2,
+                },
+            ),
+        ),
+    ];
+    for (text, predicate) in cases {
+        let card = parse(text, "Keeper", &[], &["Creature"], &["Human", "Wizard"]);
+        assert!(!parsed_has_unimplemented(&card), "{text}: {card:#?}");
+        let head = &card.abilities[0];
+        let Effect::TargetOnly { target } = &*head.effect else {
+            panic!("{text}: a target declaration: {head:#?}");
+        };
+        assert_eq!(target, &at_activation(predicate), "{text}");
+    }
+
+    let beasts = parse(
+        "{G}, {T}: Choose target opponent who controls more creatures than you do as you activate this ability. Create a 2/2 green Beast creature token.",
+        "Keeper of the Beasts",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let Effect::TargetOnly {
+        target: TargetFilter::And { filters },
+    } = &*beasts.abilities[0].effect
+    else {
+        panic!("{beasts:#?}");
+    };
+    assert!(
+        matches!(
+            &filters[1],
+            TargetFilter::PlayerMatching { player }
+                if matches!(&**player, PlayerFilter::AtAnnouncement { player }
+                    if matches!(&**player, PlayerFilter::ControlsCount {
+                        comparator: Comparator::GT,
+                        ..
+                    }))
+        ),
+        "{filters:#?}"
+    );
+}
+
 /// SHAPE ONLY — Phyrexian Incubator's "incubate 2 that many times" now carries
 /// `repeat_for: EventContextAmount` on the Incubate (a side effect of the
 /// repeat-count suffix generalization; CR 608.2c + CR 701.53a). The card itself is
@@ -39183,6 +39459,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         chosen_pile_effect: Box::new(ability("piles_chosen")),
         pile_source: crate::types::ability::PileSource::Battlefield,
         unchosen_pile_effect: Some(Box::new(ability("piles_unchosen"))),
+        layout: Default::default(),
     }));
     tags.extend(["piles_chosen", "piles_unchosen"]);
 

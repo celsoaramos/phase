@@ -3489,6 +3489,7 @@ fn restored_retarget_changes_only_the_addressed_coin_or_later_occurrence() {
                         AbilityKind::Spell,
                         Effect::ChangeTargets {
                             target: TargetFilter::StackSpell,
+                            subjects: engine::types::ability::EffectScope::Single,
                             scope: RetargetScope::All,
                             forced_to: None,
                             new_target: None,
@@ -4329,6 +4330,7 @@ fn separate_piles_materializes_targetless_coin_children_before_execution() {
                 chosen_pile_effect: Box::new(coin),
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: None,
+                layout: Default::default(),
             })
             .with_mana_cost(ManaCost::zero())
             .id();

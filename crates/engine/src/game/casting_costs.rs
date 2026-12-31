@@ -5038,6 +5038,19 @@ pub(super) fn continue_deferred_target_selection(
         }
         return finish_unprompted_spell_declaration(state, player, pending, events);
     }
+    // A settled replay of already announced targets is not announced again.
+    let requirements_before = pending.target_constraints.len();
+    if resume_target_prefix.is_none() {
+        super::ability_utils::add_announcement_requirements(
+            state,
+            player,
+            &pending.ability,
+            &target_slots,
+            &mut pending.target_constraints,
+        );
+    }
+    let fresh_progress =
+        fresh_progress.filter(|_| pending.target_constraints.len() == requirements_before);
     // CR 115.1 + CR 701.9b: Random-target abilities short-circuit to RNG-driven
     // selection here too. The deferred-selection path is reached after additional
     // costs are paid; the random pick still uses `state.rng`.
@@ -9077,6 +9090,8 @@ pub(crate) fn handle_return_to_hand_for_cost(
         }
     }
 
+    tap_returning_mana_sources_first(state, player, &pending, chosen, events);
+
     // CR 603.10a: permanents returned as one cost leave together;
     // `finish_cost_object_moves` stamps the group across any replacement-choice
     // pause via `CostMoveLedger`.
@@ -9115,6 +9130,59 @@ pub(crate) fn handle_return_to_hand_for_cost(
         CostMoveLedger::default(),
         events,
     )
+}
+
+/// CR 601.2g + CR 601.2h: a spell's mana abilities are activated before its costs are
+/// paid, so a land can tap for mana and then be returned for the additional cost (Fear of
+/// Isolation with exactly two Islands). The mana is normally produced after the selection,
+/// when a returned land is already gone. When the rest of the board can't pay the mana cost
+/// without the chosen permanents and can with them, produce it now; the finalizer spends it
+/// from the pool. Every other cast keeps its order, and so does one whose taps would stop
+/// on a choice.
+fn tap_returning_mana_sources_first(
+    state: &mut GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    chosen: &[ObjectId],
+    events: &mut Vec<GameEvent>,
+) {
+    if pending.activation_ability_index.is_some()
+        || pending.payment_mode != CastPaymentMode::Auto
+        || !chosen
+            .iter()
+            .any(|id| state.objects.get(id).is_some_and(|object| !object.tapped))
+    {
+        return;
+    }
+    let mut without_chosen = state.clone();
+    for id in chosen {
+        if let Some(object) = without_chosen.objects.get_mut(id) {
+            object.tapped = true;
+        }
+    }
+    if super::casting::can_pay_cost_after_auto_tap(
+        &without_chosen,
+        player,
+        pending.object_id,
+        &pending.cost,
+    ) {
+        return;
+    }
+    // Checks that the full board can pay, and that nothing is left waiting.
+    let mut tapped = state.clone();
+    let mut tapped_events = events.clone();
+    if auto_activate_spell_mana_abilities_before_deferred_sacrifice(
+        &mut tapped,
+        player,
+        pending,
+        None,
+        &mut tapped_events,
+    )
+    .is_ok()
+    {
+        *state = tapped;
+        *events = tapped_events;
+    }
 }
 
 /// CR 118.3 + CR 122.1 + CR 601.2b: Complete remove-counter-as-cost after
@@ -10163,6 +10231,16 @@ pub(crate) fn handle_exile_for_cost(
     )
 }
 
+/// CR 118.3 + CR 601.2h: the fewest cards an "exile N cards" cost takes. A stated number is
+/// paid in full; only "any number" may take none (CR 107.1c).
+fn exile_cost_minimum(count: u32) -> usize {
+    if count == EXILE_COST_ANY_NUMBER {
+        0
+    } else {
+        count as usize
+    }
+}
+
 /// CR 601.2h + CR 701.13: Resolve a battlefield exile-permanent additional cost
 /// (Food Chain class; Lunar Hatchling's "Exile a land you control"). The player
 /// has chosen permanents they control on the battlefield; validate count and
@@ -11096,7 +11174,7 @@ fn surface_next_interactive_activation_cost_leg(
             kind: PayCostKind::ExileFromZone { zone },
             choices: eligible,
             count: maximum,
-            min_count: 0,
+            min_count: exile_cost_minimum(count),
             resume,
         }));
     }
@@ -13394,6 +13472,19 @@ fn combined_imposed_additional_cast_cost(
             casting_permission_index,
         )),
     }
+    // CR 601.2f: a top-of-library cast permission may carry an ADDITIONAL
+    // non-mana cost too (Into the Pit's "by sacrificing a nonland permanent in
+    // addition to paying their other costs"): the latched terms once the cast
+    // is announced, else the grant the cast commits to.
+    imposed_costs.extend(match &ability.context.top_of_library_cast_latch {
+        Some(latch) => latch.additional_cost().cloned(),
+        None if casting_permission_index.is_none()
+            && state.objects.get(&object_id).map(|obj| obj.zone) == Some(Zone::Library) =>
+        {
+            super::casting::top_of_library_additional_cost_for_object(state, player, object_id)
+        }
+        None => None,
+    });
     match imposed_costs.len() {
         0 => None,
         1 => imposed_costs.into_iter().next(),
@@ -13499,7 +13590,7 @@ pub(super) fn cast_alternative_ability_cost(
         .as_ref()
         .and_then(super::casting::graveyard_alternative_cost_split);
     let cost = if let Some(latch) = &ability.context.top_of_library_cast_latch {
-        latch.alt_cost.clone()
+        latch.alternative_cost().cloned()
     } else if let Some((_, residual)) = graveyard_alternative {
         // CR 118.9 + CR 601.2h: a graveyard permission's alternative cost, as
         // latched when the cast was announced; its mana part already replaced
@@ -16446,7 +16537,7 @@ fn pay_additional_cost_with_source(
                 kind: PayCostKind::ExileFromZone { zone: narrow_zone },
                 choices: eligible,
                 count: maximum,
-                min_count: 0,
+                min_count: exile_cost_minimum(count),
                 resume: CostResume::SpellCost {
                     spell: Box::new(pending),
                     cost: Box::new(cost.clone()),
@@ -21313,6 +21404,9 @@ fn option_allowed_for_context(
     let Some(ctx) = payment_context else {
         return true;
     };
+    if !ctx.permits_mana_source(opt.object_id) {
+        return false;
+    }
     opt.restrictions
         .iter()
         .all(|restriction| restriction.allows(ctx))

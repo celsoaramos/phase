@@ -1005,6 +1005,7 @@ fn changes_life_unpriced(effect: &Effect) -> bool {
             | Effect::ResumeDamageBatch { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::RedistributeLifeTotals

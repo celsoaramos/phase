@@ -38,9 +38,9 @@ use crate::types::ability::{
     ContinuousModification, ControllerRef, CountScope, CounterKindChooser, CounterKindDomain,
     CounterSourceRider, DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime,
     DieRollModifier, DoublePTMode, Duration, EachDamageRecipient, Effect, EffectOutcomeSignal,
-    EffectScope, FilterProp, ForEachCategoryAction, GameRestriction, LetterQuery, LibraryPosition,
-    LibraryShuffleMode, ManaProduction, NameStickerSet, NeighborAnchor, NeighborDirection,
-    NumberQuality, ObjectProperty, ObjectScope, ObjectSelectionCardinality,
+    EffectScope, ExchangedQuality, FilterProp, ForEachCategoryAction, GameRestriction, LetterQuery,
+    LibraryPosition, LibraryShuffleMode, ManaProduction, NameStickerSet, NeighborAnchor,
+    NeighborDirection, NumberQuality, ObjectProperty, ObjectScope, ObjectSelectionCardinality,
     ObjectSelectionEligibility, Parity, ParsedCondition, PerpetualModification, PlayerFilter,
     PlayerRelation, PlayerScope, ProhibitedActivity, ProtectionSourceRead, PtStat, PtValue,
     PtValueScope, QuantityExpr, QuantityRef, ReplacementCondition, ReplacementDefinition,
@@ -339,6 +339,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // turns.rs::max_untap_subset_prompt (→ WaitingFor::ChooseUntapSubset),
             // with turns.rs::execute_untap_with_choices keeping a cap clamp as a
             // safety net. Parameterized — no registry entry; coverage support here.
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             // CR 509.1a + CR 509.1b: ExtraBlockers carries the additional-blocker
             // count (Yare, Brave the Sands). Runtime enforcement is in
@@ -1445,6 +1446,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     SharedQuality::CardType => "card type",
                     SharedQuality::CardTypeSet => "set of card types",
                     SharedQuality::PermanentType => "permanent type",
+                    SharedQuality::ListedCardType(_) => "one of the listed card types",
                     SharedQuality::LandType => "land type",
                 };
                 let prefix = match relation {
@@ -1541,7 +1543,13 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     "{actor:?} put {cmp}{count} {kind} counters on this turn"
                 ));
             }
-            FilterProp::HasSingleTarget => parts.push("single target".into()),
+            FilterProp::ChosenTargetCount { comparator, count } => {
+                parts.push(match (comparator, count) {
+                    (Comparator::EQ, 1) => "single target".into(),
+                    (Comparator::GE, 1) => "one or more targets".into(),
+                    _ => format!("{comparator:?} {count} targets"),
+                })
+            }
             FilterProp::Modal => parts.push("modal spell".into()),
             FilterProp::PrepareSpell => parts.push("prepared spell".into()),
             FilterProp::FaceDown => parts.push("face-down".into()),
@@ -2273,9 +2281,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             }
         }
         QuantityRef::SelfManaValue => "self mana value".into(),
-        QuantityRef::NotedForSourceThisTurn { function } => {
-            format!("{function:?} of the numbers noted for it this turn")
-        }
+        QuantityRef::NotedForSource { selection } => match selection {
+            crate::types::ability::NotedSelection::ThisTurn { function } => {
+                format!("{function:?} of the numbers noted for it this turn")
+            }
+            crate::types::ability::NotedSelection::Latest => "the last number noted for it".into(),
+        },
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
         QuantityRef::CrewHistoryCount { relation } => match relation {
             crate::types::ability::CrewRelation::CrewedSource => {
@@ -2533,6 +2544,13 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::Devoured { filter } => {
             format!("{} it devoured", fmt_target(filter))
         }
+        QuantityRef::DestroyedThisTurn { filter, caused_by } => match caused_by {
+            Some(controller) => format!(
+                "{} destroyed this turn by a spell or ability ({controller:?}) controlled",
+                fmt_target(filter)
+            ),
+            None => format!("{} destroyed this turn", fmt_target(filter)),
+        },
         QuantityRef::SacrificedThisTurn { player, filter } => {
             format!(
                 "{} sacrificed this turn ({})",
@@ -2929,6 +2947,10 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Defending => "each defending player",
             };
             return format!("{who} other than {}", fmt_player_filter(exclude));
+        }
+        // CR 601.2c + CR 602.2b: the inner predicate, read as the ability is announced.
+        PlayerFilter::AtAnnouncement { player } => {
+            return format!("{} as the ability is announced", fmt_player_filter(player));
         }
         // CR 102.1: `AnyOf` is a recursive carrier too — two different unions
         // must not render identically, so each member is rendered.
@@ -4138,6 +4160,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         Effect::LoseLife { amount, .. } => {
             d.push(("amount".into(), fmt_quantity(amount)));
         }
+        Effect::LoseUnspentMana { target } => d.push(("target".into(), fmt_target(target))),
         Effect::ExchangeLifeWithStat { player, stat } => {
             d.push(("player".into(), fmt_target(player)));
             d.push((
@@ -4152,16 +4175,19 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         Effect::ExchangeStat {
             target,
             other,
-            stat,
+            quality,
         } => {
             d.push(("target".into(), fmt_target(target)));
             d.push(("other".into(), fmt_target(other)));
             d.push((
-                "stat".into(),
-                match stat {
-                    PtStat::Power => "power".into(),
-                    PtStat::Toughness => "toughness".into(),
-                    PtStat::TotalPowerToughness => "total power and toughness".into(),
+                "quality".into(),
+                match quality {
+                    ExchangedQuality::Stat(PtStat::Power) => "power".into(),
+                    ExchangedQuality::Stat(PtStat::Toughness) => "toughness".into(),
+                    ExchangedQuality::Stat(PtStat::TotalPowerToughness) => {
+                        "total power and toughness".into()
+                    }
+                    ExchangedQuality::TextBox => "text box".into(),
                 },
             ));
         }
@@ -4669,7 +4695,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             d.push(("recipient".into(), fmt_target(recipient)));
             d.push(("trigger".into(), format!("{:?}", trigger.mode)));
         }
-        Effect::NoteNumber { value } => {
+        Effect::NoteNumber { value, .. } => {
             d.push(("value".into(), format!("{value:?}")));
         }
         Effect::AddTargetReplacement { replacement, .. } => {
@@ -6797,6 +6823,7 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
                 format!("substitute chosen text word with {with}")
             }
         },
+        ContinuousModification::SetRulesText { .. } => "set rules text".into(),
         ContinuousModification::AssignNoCombatDamage => "assign no combat damage".into(),
         ContinuousModification::RetainPrintedTriggerFromSource {
             source_trigger_index,
@@ -13513,7 +13540,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -13550,6 +13577,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -14157,7 +14185,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::SpecificObject { .. } => ("SpecificObjectManaSymbolsInManaCost", Handled),
         },
         QuantityRef::SelfManaValue => ("SelfManaValue", Handled),
-        QuantityRef::NotedForSourceThisTurn { .. } => ("NotedForSourceThisTurn", Handled),
+        QuantityRef::NotedForSource { .. } => ("NotedForSource", Handled),
         QuantityRef::TimesMutated => ("TimesMutated", Handled),
         QuantityRef::CrewHistoryCount { .. } => ("CrewHistoryCount", Handled),
         QuantityRef::Devoured { .. } => ("Devoured", Handled),
@@ -14229,6 +14257,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ("SpellsCastBeforeTriggeringSpell", Handled)
         }
         QuantityRef::EnteredThisTurn { .. } => ("EnteredThisTurn", Handled),
+        QuantityRef::DestroyedThisTurn { .. } => ("DestroyedThisTurn", Handled),
         QuantityRef::SacrificedThisTurn { .. } => ("SacrificedThisTurn", Handled),
         QuantityRef::CrimesCommittedThisTurn => ("CrimesCommittedThisTurn", Handled),
         QuantityRef::RingTemptCount => ("RingTemptCount", Handled),
@@ -14345,6 +14374,9 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
     match scope {
         PlayerFilter::All => ("All", Handled),
         PlayerFilter::AllExcept { .. } => ("AllExcept", Handled),
+        // CR 601.2c + CR 602.2b: a target-choice restriction, not a scope;
+        // no player_scope driver resolves it.
+        PlayerFilter::AtAnnouncement { .. } => ("AtAnnouncement", Unhandled),
         // CR 102.1 + CR 608.2c: the player_scope driver resolves a union member by
         // member through `speed_effects::players_for_filter`, so the union is
         // supported only when every member is.
@@ -15868,6 +15900,14 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     .iter()
                     .any(|r| matches!(r, crate::types::ability::CastingRestriction::SpendOnlyOnX { .. }))
                     && crate::parser::oracle_casting::extract_spend_only_on_x_prefix(line).is_some())
+                // CR 106.3: "Spend only mana produced by …" is parsed to
+                // CastingRestriction::SpendOnlyManaProducedBy { source }.
+                || (face.casting_restrictions.iter().any(|r| {
+                    matches!(
+                        r,
+                        crate::types::ability::CastingRestriction::SpendOnlyManaProducedBy { .. }
+                    )
+                }) && lower.starts_with("spend only mana produced by "))
                 // CR 107.3a + CR 601.2b: "X can't be greater than …" is parsed to
                 // CastingRestriction::AnnouncedXBound { comparator: LE, .. }.
                 || (face.casting_restrictions.iter().any(|r| {
@@ -16135,6 +16175,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             // on the verb phrase; the type filter half is the reused TargetFilter
             // and is validated by parser tests.
             StaticMode::MaxUntapPerType { .. } => effective_lower.contains("can't untap more than"),
+            StaticMode::TargetsMustInclude { .. } => {
+                effective_lower.contains("is choosing targets")
+            }
             // CR 301.5 + CR 303.4: positive "can be attached only to {filter}"
             // restriction. Anchor on the verb phrase; the filter half is the
             // reused TargetFilter and is validated by parser tests.
@@ -24971,7 +25014,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         );
     }
 
-    /// Unrecognized spend-only lines (like "Spend only mana produced by basic lands to cast this spell")
+    /// Unrecognized spend-only lines (like "Spend only mana from snow sources to cast this spell")
     /// must not be swallowed by a generic "spend only " prefix check when SpendOnlyOnX does not match.
     ///
     /// Tests both the `check_silent_drops` pipeline guard and the discriminating `audit_card_lines`
@@ -24985,7 +25028,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         use crate::types::mana::ManaColor;
 
         const UNRECOGNIZED_ORACLE: &str =
-            "Spend only mana produced by basic lands to cast this spell.\nDraw two cards.";
+            "Spend only mana from snow sources to cast this spell.\nDraw two cards.";
 
         let mut unrecognized_face = make_face();
         // Give face SpendOnlyOnX to prove that having a SpendOnlyOnX restriction does NOT
@@ -25027,7 +25070,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             unrecognized_findings.iter().any(|f| matches!(
                 f,
                 SemanticFinding::SilentDrop { oracle_line }
-                    if oracle_line == "Spend only mana produced by basic lands to cast this spell."
+                    if oracle_line == "Spend only mana from snow sources to cast this spell."
             )),
             "Unrecognized spend-only line must be emitted as SilentDrop by audit_card_lines: {unrecognized_findings:?}"
         );
@@ -25066,6 +25109,23 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             supported_findings.is_empty(),
             "Supported SpendOnlyOnX card should have no semantic findings: {supported_findings:?}"
         );
+
+        // 4. "Spend only mana produced by …" (Imperiosaur) is covered only when the face
+        // carries its restriction.
+        const PRODUCED_BY: &str = "Spend only mana produced by basic lands to cast this spell.";
+        let dropped = |face: &CardFace| {
+            audit_card_lines(PRODUCED_BY, face).iter().any(|f| {
+                matches!(f, SemanticFinding::SilentDrop { oracle_line } if oracle_line == PRODUCED_BY)
+            })
+        };
+        let mut produced_by_face = make_face();
+        assert!(dropped(&produced_by_face));
+        produced_by_face
+            .casting_restrictions
+            .push(CastingRestriction::SpendOnlyManaProducedBy {
+                source: TargetFilter::Any,
+            });
+        assert!(!dropped(&produced_by_face));
     }
 
     #[test]
@@ -25998,6 +26058,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     chosen_pile_effect: payload("separate_chosen"),
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(payload("separate_unchosen")),
+                    layout: Default::default(),
                 },
             ),
             AbilityDefinition::new(
@@ -27825,7 +27886,10 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         };
         let key = |name: &str| ResolverFeatureFamily::QuantityRef.key(name);
         for effect in [
-            Effect::NoteNumber { value: probe() },
+            Effect::NoteNumber {
+                value: probe(),
+                holder: crate::types::ability::NoteHolder::ResolvingPlayer,
+            },
             Effect::ApplyPerpetual {
                 target: TargetFilter::Any,
                 modification: PerpetualModification::ModifyPowerToughness {
@@ -27833,6 +27897,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     toughness: QuantityExpr::Fixed { value: 0 },
                     keywords: Vec::new(),
                 },
+                selection: Default::default(),
             },
         ] {
             let mut features = HashMap::new();
@@ -27847,6 +27912,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             value: QuantityExpr::Ref {
                 qty: QuantityRef::NotedNumber,
             },
+            holder: crate::types::ability::NoteHolder::ResolvingPlayer,
         };
         let mut features = HashMap::new();
         extract_effect_quantity_features(&handled, &mut features);
@@ -29647,6 +29713,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                         },
                         keywords: Vec::new(),
                     },
+                    selection: Default::default(),
                 },
             )
         };
@@ -29748,6 +29815,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     },
                     keywords: Vec::new(),
                 },
+                selection: Default::default(),
             },
         );
         assert!(

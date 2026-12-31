@@ -1164,6 +1164,31 @@ fn source_defending_player_for_context(
 /// the cross-door fixtures in `combat.rs`. This door had the largest behaviour
 /// delta in the CR 508.5 consolidation — before it, a trigger source with an
 /// empty combat latch answered `None` unconditionally.
+/// CR 609.1 + CR 102.3: whether the spell or ability recorded as carrying out a
+/// zone change is controlled by `caused_by`, relative to `controller`. No
+/// requirement accepts every record; a move no resolving spell or ability made
+/// (a state-based action, CR 704.3) has no cause and meets no requirement.
+fn zone_change_caused_by(
+    state: &GameState,
+    record: &crate::types::game_state::ZoneChangeRecord,
+    caused_by: Option<&ControllerRef>,
+    controller: PlayerId,
+) -> bool {
+    let Some(caused_by) = caused_by else {
+        return true;
+    };
+    let Some(cause) = record.cause else {
+        return false;
+    };
+    match caused_by {
+        ControllerRef::You => cause.controller == controller,
+        ControllerRef::Opponent => {
+            crate::game::players::is_opponent(state, controller, cause.controller)
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn source_defending_player_for_context_for_test(
     state: &GameState,
@@ -1684,6 +1709,7 @@ fn target_constraint_is_cast_stable_for_pre_cast(constraint: &TargetSelectionCon
         | TargetSelectionConstraint::ObjectControllers { relation: _ }
         | TargetSelectionConstraint::SameZoneOwner { .. }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => true,
     }
 }
@@ -2783,7 +2809,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -2820,6 +2846,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -3011,6 +3038,7 @@ pub(crate) fn continuous_modification_dynamic_quantity(
         | ContinuousModification::SetChosenBasicLandType
         | ContinuousModification::SetChosenName
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::RetainPrintedTriggerFromSource { .. }
         | ContinuousModification::RetainPrintedAbilityFromSource { .. }
         | ContinuousModification::RetainAllOtherAbilitiesFromSource
@@ -3233,7 +3261,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -3260,6 +3288,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -3547,7 +3576,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         QuantityRef::TimesMutated => CharacteristicKinds::EMPTY,
         // CR 607.2e: the noted numbers are a record on the source, not one of
         // its characteristics.
-        QuantityRef::NotedForSourceThisTurn { .. } => CharacteristicKinds::EMPTY,
+        QuantityRef::NotedForSource { .. } => CharacteristicKinds::EMPTY,
         QuantityRef::CrewHistoryCount { .. } => CharacteristicKinds::EMPTY,
         // CR 702.82b + CR 400.7: the devour records are sacrifice-time
         // snapshots, so no live characteristic is read.
@@ -3630,6 +3659,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::SpellsCastThisGame { .. }
         // CR 701.16a: sacrifice-time characteristics.
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -3938,7 +3968,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -3965,6 +3995,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -6885,18 +6916,24 @@ fn resolve_ref(
                 })
                 .unwrap_or(0)
         }
-        // CR 607.2e: the numbers the source's linked noting ability noted for
-        // it this turn, reduced by `function`; with none noted the value is 0
-        // (Bell Borca, Spectral Sergeant's ruling).
-        QuantityRef::NotedForSourceThisTurn { function } => {
+        // CR 607.2e: a number the source's linked noting ability noted for it.
+        // This turn's notes reduce by `function`, with none noted the value is
+        // 0 (Bell Borca, Spectral Sergeant's ruling); `Latest` is the most
+        // recent note (Sigarda's Splendor), 0 when none was noted for it.
+        QuantityRef::NotedForSource { selection } => {
             source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
-                .map(|object| {
-                    let noted = object
-                        .noted_values
-                        .iter()
-                        .filter(|noted| noted.turn == state.turn_number)
-                        .map(|noted| noted.value);
-                    reduce_property_values(noted, *function)
+                .map(|object| match selection {
+                    crate::types::ability::NotedSelection::ThisTurn { function } => {
+                        let noted = object
+                            .noted_values
+                            .iter()
+                            .filter(|noted| noted.turn == state.turn_number)
+                            .map(|noted| noted.value);
+                        reduce_property_values(noted, *function)
+                    }
+                    crate::types::ability::NotedSelection::Latest => {
+                        object.noted_values.last().map_or(0, |noted| noted.value)
+                    }
                 })
                 .unwrap_or(0)
         }
@@ -8135,6 +8172,27 @@ fn resolve_ref(
                         .count(),
                 )
             },
+        ),
+        // CR 701.8a + CR 609.1: permanents destroyed this turn, read as they
+        // were destroyed; a cause requirement reads the controller of the spell
+        // or ability that carried the destruction out.
+        QuantityRef::DestroyedThisTurn {
+            ref filter,
+            ref caused_by,
+        } => usize_to_i32_saturating(
+            state
+                .destroyed_permanents_this_turn()
+                .iter()
+                .filter(|record| {
+                    zone_change_caused_by(state, record, caused_by.as_ref(), controller)
+                        && matches_target_filter_on_zone_change_record(
+                            state,
+                            record,
+                            filter,
+                            &filter_ctx,
+                        )
+                })
+                .count(),
         ),
         // CR 701.54d: The history contains only completed temptations.
         QuantityRef::RingTemptCount => state
@@ -12726,7 +12784,9 @@ pub(crate) fn player_count_matching_ids(
                     // CR 102.1 + CR 608.2c: the union of the members (count
                     // context). Delegates to the single-authority predicate in
                     // `matches_player_scope`, which answers any-member.
-                    PlayerFilter::AnyOf { .. } | PlayerFilter::SourceChosenPlayers { .. } => {
+                    PlayerFilter::AnyOf { .. }
+                    | PlayerFilter::SourceChosenPlayers { .. }
+                    | PlayerFilter::AtAnnouncement { .. } => {
                         crate::game::effects::matches_player_scope(
                             state, p.id, filter, controller, source_id,
                         )

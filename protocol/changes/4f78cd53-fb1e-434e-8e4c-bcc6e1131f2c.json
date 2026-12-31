@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "ContinuousModification gains SetRulesText (exchanged text boxes) and ExchangeStat carries an ExchangedQuality; Effect::LoseUnspentMana; SharedQuality::ListedCardType"
+}

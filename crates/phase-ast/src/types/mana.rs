@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -266,6 +267,11 @@ pub struct SpellMeta {
     /// (`game::casting::pay_mana_cost_from_pool_with_choices`) withholds all real
     /// (non-convoke) pool units for the duration of the payment when this is set.
     pub cant_spend_mana: bool,
+    /// CR 106.3 + CR 601.2h: "Spend only mana produced by <permanents> to cast
+    /// this spell" (Imperiosaur, Myr Superion) — the permanents whose mana may
+    /// pay for it. `None` when the spell prints no such restriction. A convoke
+    /// stand-in isn't mana, so it is not held to it.
+    pub mana_sources: Option<HashSet<ObjectId>>,
     /// CR 601.2b / CR 601.2h: "Spend only [colors] mana on X."
     /// When present, `spend_only_on_x_generic_count` of the generic mana pips must be paid
     /// using only the specified `spend_only_on_x_colors`.
@@ -341,6 +347,18 @@ impl PaymentContext<'_> {
                 ..
             } => mana_color_constraint.permits(mana_type),
             Self::Spell(_) | Self::Effect | Self::SpecialAction(_) => true,
+        }
+    }
+
+    /// CR 106.3: whether mana produced by `source` may be used in this payment
+    /// context. Spending mana "as though it were" another type changes nothing here.
+    pub fn permits_mana_source(&self, source: ObjectId) -> bool {
+        match self {
+            Self::Spell(meta) => meta
+                .mana_sources
+                .as_ref()
+                .is_none_or(|sources| sources.contains(&source)),
+            Self::Activation { .. } | Self::Effect | Self::SpecialAction(_) => true,
         }
     }
 }
@@ -2743,6 +2761,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2759,6 +2778,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2775,6 +2795,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2810,6 +2831,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2879,6 +2901,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2895,6 +2918,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2911,6 +2935,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2965,6 +2990,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2981,6 +3007,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2997,6 +3024,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3159,6 +3187,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3192,6 +3221,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3208,6 +3238,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3224,6 +3255,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3254,6 +3286,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3270,6 +3303,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3286,6 +3320,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3302,6 +3337,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3332,6 +3368,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3348,6 +3385,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3364,6 +3402,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3424,6 +3463,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3440,6 +3480,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3485,6 +3526,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3501,6 +3543,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3517,6 +3560,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3533,6 +3577,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3579,6 +3624,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3595,6 +3641,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3693,6 +3740,7 @@ mod tests {
             types: vec!["Creature".to_string()],
             is_face_down: true,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -3701,6 +3749,7 @@ mod tests {
             types: vec!["Creature".to_string()],
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -3737,6 +3786,7 @@ mod tests {
             types: vec!["Creature".to_string()],
             is_face_down: true,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -3835,6 +3885,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3851,6 +3902,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3867,6 +3919,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3915,6 +3968,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3931,6 +3985,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3955,6 +4010,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -3966,6 +4022,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -3992,6 +4049,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4003,6 +4061,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4039,6 +4098,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4049,6 +4109,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4076,6 +4137,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4086,6 +4148,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4112,6 +4175,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4122,6 +4186,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4475,6 +4540,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -4493,6 +4559,7 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),

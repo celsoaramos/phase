@@ -4157,26 +4157,32 @@ fn reconsult_held_decision(
                 if let Some(provenance) = child_destroy_provenance {
                     // CR 701.8a: the nested move's terminal owes exactly one report.
                     if completed {
-                        events.push(GameEvent::CreatureDestroyed {
-                            object_id: provenance.object_id,
-                            source_id: provenance.source_id,
-                        });
+                        crate::game::effects::destroy::report_destruction(
+                            state,
+                            provenance.object_id,
+                            provenance.source_id,
+                            events,
+                        );
                     } else if let Some(pending) = state.pending_replacement.as_mut() {
                         pending.destroy_provenance = Some(provenance);
                     } else {
-                        events.push(GameEvent::CreatureDestroyed {
-                            object_id: provenance.object_id,
-                            source_id: provenance.source_id,
-                        });
+                        crate::game::effects::destroy::report_destruction(
+                            state,
+                            provenance.object_id,
+                            provenance.source_id,
+                            events,
+                        );
                     }
                 }
             }
             ReplacementResult::Prevented => {
                 if let Some(provenance) = child_destroy_provenance {
-                    events.push(GameEvent::CreatureDestroyed {
-                        object_id: provenance.object_id,
-                        source_id: provenance.source_id,
-                    });
+                    crate::game::effects::destroy::report_destruction(
+                        state,
+                        provenance.object_id,
+                        provenance.source_id,
+                        events,
+                    );
                 }
             }
         }
@@ -5382,10 +5388,7 @@ fn mark_staged_member_terminal(
     if let Some((object_id, source_id)) = destroyed {
         // CR 701.8a: the singleton emits `CreatureDestroyed` for both an inner
         // `Moved` and an inner `Prevented`; the outer approval is the witness.
-        events.push(GameEvent::CreatureDestroyed {
-            object_id,
-            source_id,
-        });
+        crate::game::effects::destroy::report_destruction(state, object_id, source_id, events);
     }
     if let Some((object_id, approved_event)) = change_zone_bookkeeping {
         note_change_zone_member_terminal(
@@ -6914,10 +6917,9 @@ fn finalize_staged_pending_outcome_on(
             if let Some((object_id, source_id)) = destroyed {
                 // CR 701.8a: an inner prevention after outer approval still
                 // emits `CreatureDestroyed` once.
-                events.push(GameEvent::CreatureDestroyed {
-                    object_id,
-                    source_id,
-                });
+                crate::game::effects::destroy::report_destruction(
+                    state, object_id, source_id, events,
+                );
             }
             true
         }

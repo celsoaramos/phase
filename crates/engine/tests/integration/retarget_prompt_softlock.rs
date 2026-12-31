@@ -605,6 +605,7 @@ fn hallow_targets_axe_via_bolt_bend(
     let bolt_bend_ability = ResolvedAbility::new(
         Effect::ChangeTargets {
             target: TargetFilter::StackSpell,
+            subjects: engine::types::ability::EffectScope::Single,
             scope: RetargetScope::Single,
             forced_to: None,
             new_target: None,
@@ -866,6 +867,7 @@ fn hallow_targets_axe_with_shock_also_on_stack_via_bolt_bend() -> (GameRunner, O
     let bolt_bend_ability = ResolvedAbility::new(
         Effect::ChangeTargets {
             target: TargetFilter::StackSpell,
+            subjects: engine::types::ability::EffectScope::Single,
             scope: RetargetScope::Single,
             forced_to: None,
             new_target: None,
@@ -1368,7 +1370,7 @@ fn assert_multi_role_entry_is_live(runner: &GameRunner) {
 ///   DEFERRED(out-of-run): interactive Single-scope retarget cannot honor CR
 ///   115.7a's all-or-none remedy for a synthetic multi-target entry reached
 ///   through the "change the target of" template — upstream cause filter.rs
-///   FilterProp::HasSingleTarget is permissive with no resolution-time
+///   FilterProp::ChosenTargetCount { .. } is permissive with no resolution-time
 ///   validation; fix needs filter.rs + interaction.rs, both outside phase 1's
 ///   frozen scope.
 ///

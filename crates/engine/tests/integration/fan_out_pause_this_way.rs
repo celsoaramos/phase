@@ -70,29 +70,37 @@ fn fan_out_discard_draws(discards: &[&str]) -> usize {
     let mut runner = scenario.build();
     runner.cast(spell).commit();
 
-    let mut branch_prompts = Vec::new();
+    let mut pick_prompts = Vec::new();
     for _ in 0..32 {
         let action = match &runner.state().waiting_for {
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            WaitingFor::ChooseOneOfBranch { player, .. } => {
-                branch_prompts.push(*player);
-                GameAction::ChooseBranch { index: 0 }
+            // CR 608.2d: a seat with no permanent can't choose to sacrifice,
+            // so it is never offered the choice; it picks its discard at once.
+            WaitingFor::ChooseOneOfBranch { .. } => {
+                panic!("a seat with no permanent has only the discard option")
             }
-            WaitingFor::DiscardChoice { cards, count, .. } => GameAction::SelectCards {
-                cards: cards.iter().take(*count).copied().collect(),
-            },
+            WaitingFor::WardDiscardChoice { player, cards, .. } => {
+                // CR 101.4: nothing is discarded until every seat has chosen.
+                for id in &discarded {
+                    assert_eq!(runner.state().objects[id].zone, Zone::Hand);
+                }
+                pick_prompts.push(*player);
+                GameAction::SelectCards {
+                    cards: cards.iter().take(1).copied().collect(),
+                }
+            }
             other => panic!("unexpected prompt {other:?}"),
         };
         runner.act(action).expect("action accepted");
     }
 
-    // Reach-guard: every seat paused on its own choice, in APNAP order
-    // (CR 101.4), and every seat's card was discarded.
+    // Reach-guard: every seat chose its own card, in APNAP order (CR 101.4),
+    // and every seat's card was discarded.
     assert_eq!(
-        branch_prompts,
+        pick_prompts,
         (0..players).map(PlayerId).collect::<Vec<_>>(),
-        "each seat pauses on its choose-one prompt"
+        "each seat picks its discard"
     );
     for id in &discarded {
         assert_eq!(runner.state().objects[id].zone, Zone::Graveyard);

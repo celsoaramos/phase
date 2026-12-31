@@ -254,3 +254,56 @@ fn uro_escape_refuses_one_card_selected_five_times() {
         assert_eq!(runner.state().objects[id].zone, Zone::Exile);
     }
 }
+
+/// CR 118.3 + CR 601.2h: "exile five other cards" takes exactly five. MagicFinder issue #618
+/// (31/12/2026): with a large graveyard the prompt declared a minimum of zero, the offered
+/// selections ran out on sizes the payment refuses, and no payable one was listed.
+#[test]
+fn escape_from_a_large_graveyard_offers_only_payable_selections() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_mana_pool(
+        P0,
+        mana(ManaType::Green, 2)
+            .into_iter()
+            .chain(mana(ManaType::Blue, 2))
+            .collect(),
+    );
+    for idx in 0..17 {
+        scenario.add_creature_to_graveyard(P0, &format!("Filler {idx}"), 1, 1);
+    }
+    let mut runner = scenario.build();
+    let uro_id = add_exported_uro_to_graveyard(&mut runner);
+    let card_id = runner.state().objects[&uro_id].card_id;
+    let prompt = runner
+        .act(GameAction::CastSpell {
+            object_id: uro_id,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Uro escape cast should enter the pipeline")
+        .waiting_for;
+    let WaitingFor::PayCost {
+        count, min_count, ..
+    } = prompt
+    else {
+        panic!("Uro escape must pause for the exile, got {prompt:?}");
+    };
+    let offered: Vec<_> = engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .filter_map(|action| match action {
+            GameAction::SelectCards { cards } => Some(cards),
+            _ => None,
+        })
+        .collect();
+    assert_eq!((min_count, count), (5, 5));
+    assert!(!offered.is_empty(), "a payable selection is offered");
+    assert!(offered.iter().all(|cards| cards.len() == 5));
+    runner
+        .act(GameAction::SelectCards {
+            cards: offered[0].clone(),
+        })
+        .expect("the offered selection pays the cost");
+    assert_eq!(runner.state().exile.len(), 5);
+}

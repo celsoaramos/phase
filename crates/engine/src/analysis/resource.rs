@@ -3990,6 +3990,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+        | StaticMode::TargetsMustInclude { .. }
         | StaticMode::MaxUntapPerType { .. }
         | StaticMode::EntersWithAdditionalCounters { .. }
         | StaticMode::CountsAsNamed { .. }
@@ -8019,12 +8020,12 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         // can ask for through the same AbilityCost scanner.
         StaticMode::GrantSpellAdditionalCost { cost, .. } => cost.ability_costs().any(cost_reads),
         // CR 118.9 + CR 601.2f: cast-permission riders carrying an optional
-        // `AbilityCost` payment (Bolas's Citadel's `alt_cost`, the graveyard/exile
+        // `AbilityCost` payment (Bolas's Citadel's `extra_cost`, the graveyard/exile
         // permissions' `extra_cost`). Same fail-closed AbilityCost routing so a
         // board-scaling rider cannot hide behind a permission grant.
-        StaticMode::TopOfLibraryCastPermission { alt_cost, .. } => {
-            alt_cost.as_ref().is_some_and(cost_reads)
-        }
+        StaticMode::TopOfLibraryCastPermission { extra_cost, .. } => extra_cost
+            .as_ref()
+            .is_some_and(|extra| cost_reads(&extra.cost)),
         StaticMode::GraveyardCastPermission { extra_cost, .. }
         | StaticMode::ExileCastPermission { extra_cost, .. } => {
             extra_cost.as_ref().is_some_and(|c| cost_reads(&c.cost))
@@ -8197,6 +8198,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+        | StaticMode::TargetsMustInclude { .. }
         | StaticMode::MaxUntapPerType { .. }
         | StaticMode::EntersWithAdditionalCounters { .. }
         | StaticMode::CountsAsNamed { .. }
@@ -9884,6 +9886,7 @@ fn project_out_resources(state: &GameState) -> ResourceProjectedFrame {
     s.created_tokens_this_turn.clear();
     s.players_who_created_token_this_turn.clear();
     s.sacrificed_permanents_this_turn.clear();
+    s.destroyed_permanents_this_turn = None;
     s.creatures_exploited_this_turn.clear();
     s.players_who_sacrificed_artifact_this_turn.clear();
     s.counter_added_this_turn.clear();

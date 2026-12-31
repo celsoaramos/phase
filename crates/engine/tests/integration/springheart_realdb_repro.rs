@@ -2424,6 +2424,10 @@ fn project_v0140(
     for row in wire["zone_changes_this_turn"].as_array_mut().unwrap() {
         row.as_object_mut().unwrap().remove("departure_copy");
     }
+    // The per-turn destruction ledger postdates the v21 writer.
+    wire.as_object_mut()
+        .unwrap()
+        .remove("destroyed_permanents_this_turn");
     for entry in wire["resolved_rules_journal"]["entries"]
         .as_array_mut()
         .unwrap()

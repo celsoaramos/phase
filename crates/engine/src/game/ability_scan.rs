@@ -663,6 +663,7 @@ fn scan_target_selection_constraint(c: &TargetSelectionConstraint, mode: ScanMod
         TargetSelectionConstraint::ObjectControllers { relation: _ } => Axes::NONE,
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => Axes::NONE,
         TargetSelectionConstraint::Total {
             property,
@@ -1542,6 +1543,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             chosen_pile_effect,
             pile_source: _,
             unchosen_pile_effect,
+            layout: _,
         } => {
             let mut acc = Axes::CONSERVATIVE
                 .or(scan_target_filter(object_filter, target_ctx, mode))
@@ -2210,7 +2212,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 acc
             }
         },
-        Effect::NoteNumber { value } => scan_quantity_expr(value, mode),
+        Effect::NoteNumber { value, .. } => scan_quantity_expr(value, mode),
         Effect::AddTargetReplacement {
             replacement,
             target,
@@ -2854,6 +2856,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::ChangeTargets {
             target,
             forced_to,
+            subjects: _,
             scope: _,
             new_target,
         } => {
@@ -3042,6 +3045,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_quantity_expr(amount, mode));
             acc
         }
+        Effect::LoseUnspentMana { target } => scan_target_filter(target, target_ctx, mode),
         Effect::ExchangeLifeWithStat { player, stat: _ } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
@@ -3050,7 +3054,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::ExchangeStat {
             target,
             other,
-            stat: _,
+            quality: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -3107,6 +3111,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::ApplyPerpetual {
             target,
             modification: _,
+            ..
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -3853,7 +3858,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_object_scope(scope));
             acc
         }
-        QuantityRef::SelfManaValue | QuantityRef::NotedForSourceThisTurn { .. } => Axes::NONE,
+        QuantityRef::SelfManaValue | QuantityRef::NotedForSource { .. } => Axes::NONE,
         QuantityRef::TimesMutated => Axes::NONE,
         QuantityRef::CrewHistoryCount { .. } | QuantityRef::Devoured { .. } => Axes::NONE,
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -4121,6 +4126,21 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             ));
             acc
         }
+        // CR 701.8a: the destroyed-this-turn journal is the sacrifice journal's
+        // sibling — a projected per-turn history read through its filter.
+        QuantityRef::DestroyedThisTurn { filter, .. } => Axes {
+            event: false,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        }
+        .or(scan_target_filter(
+            filter,
+            FilterReadContext::SnapshotOrEvent,
+            mode,
+        )),
         QuantityRef::SacrificedThisTurn { player, filter } => {
             let mut acc = Axes {
                 event: false,
@@ -7011,7 +7031,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -7284,6 +7304,7 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_filter(exclude, mode));
             acc
         }
+        PlayerFilter::AtAnnouncement { player } => scan_player_filter(player, mode),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .map_or(Axes::NONE, |except| scan_player_filter(except, mode)),
@@ -8099,6 +8120,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -9405,6 +9427,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::SetChosenBasicLandType
         | ContinuousModification::SetChosenName
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         // CR 612.8 / CR 613.1c: a literal-name text-changing effect reads no board
         // aggregate or projected resource (sibling of `SetChosenName`).
         | ContinuousModification::SetTextName { .. }
@@ -9726,11 +9749,11 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             .or(scan_pending_enters(enters_modifications, mode)),
         StaticMode::TopOfLibraryCastPermission {
             library,
-            alt_cost,
+            extra_cost,
             enters_modifications,
             ..
         } => scan_controller_ref(library)
-            .or(cost_opt(alt_cost.as_ref(), mode))
+            .or(cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode))
             .or(scan_pending_enters(enters_modifications, mode)),
         StaticMode::MayLookAtTopOfLibrary { library } => scan_controller_ref(library),
         // CR 607.2e: the mode itself names only a zone and a property.
@@ -9752,6 +9775,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantSacrifice { filter, who: _ }
         | StaticMode::AttachmentRestriction { filter }
         | StaticMode::BlockRestriction { filter }
+        | StaticMode::TargetsMustInclude { filter }
         | StaticMode::MaxUntapPerType { filter, .. } => census(filter, mode),
         StaticMode::MustBeBlocked { by: filter, .. }
         | StaticMode::MustBeBlockedByAll { blockers: filter } => census_opt(filter, mode),
@@ -10626,6 +10650,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -11054,6 +11079,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

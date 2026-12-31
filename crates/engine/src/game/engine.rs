@@ -13871,6 +13871,12 @@ fn private_look_outlives_action_boundary(state: &GameState) -> bool {
     };
     let prompt_owns_look = match &state.waiting_for {
         WaitingFor::OptionalEffectChoice { .. } | WaitingFor::RevealChoice { .. } => true,
+        // CR 700.3 + CR 701.20e: the looking player is separating the cards they
+        // look at (Riddles in the Dark).
+        WaitingFor::SeparatePilesPartition {
+            pile_source: crate::types::ability::PileSource::LookedAtLibraryTop { .. },
+            ..
+        } => true,
         // CR 107.1c + CR 701.20e: a repeated process that places the cards
         // looked at ("As many times as you choose, … put those cards on the
         // bottom …" — Lim-Dûl's Vault) still owns the look while its controller

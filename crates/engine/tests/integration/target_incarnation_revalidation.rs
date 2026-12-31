@@ -225,6 +225,7 @@ fn forced_same_object_id_retarget_refreshes_selected_target_pin() {
     let retarget_ability = ResolvedAbility::new(
         Effect::ChangeTargets {
             target: TargetFilter::StackSpell,
+            subjects: engine::types::ability::EffectScope::Single,
             scope: RetargetScope::Single,
             forced_to: Some(creature_target_filter.clone()),
             new_target: None,
