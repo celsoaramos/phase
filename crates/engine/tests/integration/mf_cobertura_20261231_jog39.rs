@@ -916,3 +916,116 @@ fn heretics_punishment_damages_the_chosen_player() {
     assert_eq!(lives(&t.runner), vec![20, 20, 16]);
     assert_eq!(t.runner.state().objects[&wurm].damage_marked, 0);
 }
+
+// ── Whipkeeper ──────────────────────────────────────────────────────────────
+
+const WHIPKEEPER: &str =
+    "{T}: This creature deals damage to target creature equal to the damage already dealt to it this turn.";
+
+/// Takes `action`, answers its target prompt with `target`, and passes
+/// priority until the stack is empty.
+fn resolve_targeting(
+    runner: &mut GameRunner,
+    action: GameAction,
+    target: engine::types::ability::TargetRef,
+) {
+    act(runner, action);
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => act(
+                runner,
+                GameAction::ChooseTarget {
+                    target: Some(target.clone()),
+                },
+            ),
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the stack never emptied");
+}
+
+/// Three players; P0 controls Whipkeeper and holds a Shock; P1 controls a
+/// 1/7 and a 1/5.
+fn whipkeeper_table() -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    let whipkeeper = sc
+        .add_creature_from_oracle(P0, "Whipkeeper", 1, 1, WHIPKEEPER)
+        .id();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, "Shock deals 2 damage to any target.")
+        .id();
+    let wall = sc.add_creature(P1, "Wall of Stone", 1, 7).id();
+    let other = sc.add_creature(P1, "Wall of Swords", 1, 5).id();
+    (sc.build(), whipkeeper, shock, wall, other)
+}
+
+fn activate_whipkeeper(runner: &mut GameRunner, whipkeeper: ObjectId, target: ObjectId) {
+    resolve_targeting(
+        runner,
+        GameAction::ActivateAbility {
+            source_id: whipkeeper,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+        engine::types::ability::TargetRef::Object(target),
+    );
+}
+
+/// CR 120.1 + CR 608.2c: a creature already dealt 2 damage this turn is dealt
+/// 2 more — the count reads the damage dealt to the target, not to
+/// Whipkeeper — and the other creature is untouched.
+#[test]
+fn whipkeeper_deals_the_damage_its_target_was_already_dealt() {
+    use engine::types::mana::{ManaType, ManaUnit};
+
+    let (mut runner, whipkeeper, shock, wall, other) = whipkeeper_table();
+    let _ = runner
+        .state_mut()
+        .add_mana_to_pool(P0, ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]));
+    let card_id = runner.state().objects[&shock].card_id;
+    resolve_targeting(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: shock,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+        engine::types::ability::TargetRef::Object(wall),
+    );
+    assert_eq!(runner.state().objects[&wall].damage_marked, 2);
+    activate_whipkeeper(&mut runner, whipkeeper, wall);
+    assert_eq!(runner.state().objects[&wall].damage_marked, 4);
+    assert_eq!(runner.state().objects[&other].damage_marked, 0);
+    assert_eq!(runner.state().objects[&whipkeeper].damage_marked, 0);
+}
+
+/// Control: the damage another creature was dealt doesn't count; a creature
+/// dealt no damage this turn is dealt none.
+#[test]
+fn whipkeeper_reads_only_its_targets_damage() {
+    use engine::types::mana::{ManaType, ManaUnit};
+
+    let (mut runner, whipkeeper, shock, wall, other) = whipkeeper_table();
+    let _ = runner
+        .state_mut()
+        .add_mana_to_pool(P0, ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]));
+    let card_id = runner.state().objects[&shock].card_id;
+    resolve_targeting(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: shock,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+        engine::types::ability::TargetRef::Object(other),
+    );
+    activate_whipkeeper(&mut runner, whipkeeper, wall);
+    assert_eq!(runner.state().objects[&wall].damage_marked, 0);
+    assert_eq!(runner.state().objects[&other].damage_marked, 2);
+    assert!(runner.state().objects[&whipkeeper].tapped);
+}

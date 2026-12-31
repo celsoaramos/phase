@@ -15499,6 +15499,23 @@ fn bind_granter_damage_subject(lower: &str, effect: &mut Effect) {
     }
 }
 
+/// CR 120.1: "[the] [amount of] damage [already] dealt to it [this turn]" —
+/// the damage records of the object "it" names.
+fn parse_damage_dealt_to_it_this_turn(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            opt(tag("the ")),
+            opt(tag("amount of ")),
+            tag("damage "),
+            opt(tag("already ")),
+            tag("dealt to it"),
+            opt(tag(" this turn")),
+        ),
+    )
+    .parse(input)
+}
+
 fn try_parse_damage_with_remainder_body<'a>(
     text: &'a str,
     lower: &'a str,
@@ -15652,7 +15669,28 @@ fn try_parse_damage_with_remainder_body<'a>(
             {
                 return Some((effect, ""));
             }
-            let qty = recipient_zone_count
+            // CR 120.1 + CR 608.2c: "deals damage to target creature equal to
+            // the damage already dealt to it this turn" (Whipkeeper) — the
+            // pronoun names the declared recipient, the nearest antecedent, so
+            // the count reads the damage records of the target, not the source.
+            let recipient_damage_so_far = (syntax == TargetSyntax::TargetKeyword
+                && recipient_rest.trim().is_empty()
+                && matches!(recipient, TargetFilter::Typed(_))
+                && all_consuming(parse_damage_dealt_to_it_this_turn)
+                    .parse(amount_phrase)
+                    .is_ok())
+            .then(|| QuantityExpr::Ref {
+                qty: QuantityRef::DamageDealtThisTurn {
+                    source: Box::new(TargetFilter::Any),
+                    target: Box::new(TargetFilter::ParentTarget),
+                    aggregate: AggregateFunction::Sum,
+                    group_by: None,
+                    damage_kind: crate::types::ability::DamageKindFilter::Any,
+                    channel: crate::types::ability::DamageChannel::Total,
+                },
+            });
+            let qty = recipient_damage_so_far
+                .or(recipient_zone_count)
                 .or_else(|| match scope {
                     Some(scope) => ctx.with_player_scope(scope, parse_amount),
                     None => parse_amount(ctx),

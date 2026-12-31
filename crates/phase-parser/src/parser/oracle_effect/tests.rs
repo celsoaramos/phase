@@ -131046,3 +131046,44 @@ fn damage_to_that_permanent_or_player_binds_the_designated_target() {
     };
     assert_ne!(*target, TargetFilter::ParentTarget);
 }
+
+/// CR 120.1 + CR 608.2c: "deals damage to target creature equal to the damage
+/// already dealt to it this turn" (Whipkeeper) — "it" is the declared
+/// recipient, so the count reads that target's damage records. A recipient
+/// that is not a declared object target leaves the pronoun's ordinary reading.
+#[test]
+fn damage_equal_to_damage_dealt_to_it_reads_the_declared_recipient() {
+    use crate::types::ability::{DamageChannel, DamageKindFilter};
+
+    let def = parse_effect_chain(
+        "~ deals damage to target creature equal to the damage already dealt to it this turn.",
+        AbilityKind::Activated,
+    );
+    let Effect::DealDamage { amount, target, .. } = &*def.effect else {
+        panic!("{:?}", def.effect);
+    };
+    assert!(matches!(target, TargetFilter::Typed(_)), "{target:?}");
+    assert_eq!(
+        *amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::DamageDealtThisTurn {
+                source: Box::new(TargetFilter::Any),
+                target: Box::new(TargetFilter::ParentTarget),
+                aggregate: AggregateFunction::Sum,
+                group_by: None,
+                damage_kind: DamageKindFilter::Any,
+                channel: DamageChannel::Total,
+            }
+        }
+    );
+
+    let each = parse_effect_chain(
+        "~ deals damage to each opponent equal to the damage already dealt to it this turn.",
+        AbilityKind::Activated,
+    );
+    assert!(
+        !format!("{:?}", each.effect).contains("ParentTarget"),
+        "{:?}",
+        each.effect
+    );
+}

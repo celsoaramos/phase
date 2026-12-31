@@ -9444,6 +9444,25 @@ fn damage_record_target_matches(
                         && record.target_incarnation == Some(identity.incarnation);
                 }
             }
+            // CR 115.1 + CR 400.7 + CR 608.2c: "the damage already dealt to it
+            // this turn", "it" being the ability's own declared object target
+            // (Whipkeeper). The records are matched against that target as it
+            // is now: an object that left and returned is a new object, which
+            // wasn't dealt the earlier damage. A pinned creation-time target
+            // (a tracked-set continuation) keeps the generic filter reading.
+            if let (TargetFilter::ParentTarget, Some(ability)) = (filter, ability) {
+                if ability.target_incarnations.is_empty() {
+                    return ability
+                        .targets
+                        .iter()
+                        .any(|target| *target == TargetRef::Object(object_id))
+                        && state.objects.get(&object_id).is_some_and(|object| {
+                            record
+                                .target_incarnation
+                                .is_none_or(|incarnation| incarnation == object.incarnation)
+                        });
+                }
+            }
             let (live_target_filter, lki_controller) = split_controller_filter(filter);
             if let Some(expected) = lki_controller.as_ref() {
                 if !damage_source_controller_matches(
