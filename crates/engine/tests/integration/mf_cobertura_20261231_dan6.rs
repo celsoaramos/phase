@@ -694,3 +694,63 @@ fn cultural_exchange_swaps_as_many_from_each_player() {
     assert_eq!([holder(second[0]), holder(second[1])], [P1; 2]);
     assert_eq!([holder(first[1]), holder(own)], [P1, P0]);
 }
+
+// ---------------------------------------------------------------------------
+// Um jogador ao acaso para cada permanente
+// ---------------------------------------------------------------------------
+
+const SCRAMBLEVERSE: &str = "For each nonland permanent, choose a player at random. Then each player gains control of each permanent for which they were chosen. Untap those permanents.";
+
+/// CR 608.2d: cada permanente que não é terreno sorteia o seu jogador; terrenos ficam onde
+/// estão, e as sorteadas desviram.
+#[test]
+fn scrambleverse_deals_every_nonland_permanent_at_random() {
+    let third = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let mut permanents = vec![];
+    for player in [P0, P1, third] {
+        for index in 0..6 {
+            let name = format!("Quiet Bear {}{index}", player.0);
+            permanents.push((player, scenario.add_creature(player, &name, 2, 2).id()));
+        }
+    }
+    let land = scenario.add_land_from_oracle(P1, "Quiet Land", "").id();
+    let scramble = scenario
+        .add_spell_to_hand_from_oracle(P0, "Scrambleverse", false, SCRAMBLEVERSE)
+        .id();
+    let mut runner = scenario.build();
+    for id in permanents.iter().map(|(_, id)| *id).chain([land]) {
+        runner.state_mut().objects.get_mut(&id).unwrap().tapped = true;
+    }
+    cast_plain(&mut runner, scramble);
+    settle_with(&mut runner, |_| None);
+    let state = runner.state();
+    let mut held = [0; 3];
+    let mut moved = 0;
+    for (before, id) in &permanents {
+        let object = &state.objects[id];
+        assert!(!object.tapped, "those permanents untap");
+        held[usize::from(object.controller.0)] += 1;
+        moved += usize::from(object.controller != *before);
+    }
+    assert!(held.iter().all(|count| *count > 0), "{held:?}");
+    assert!(moved > 0);
+    assert_eq!(state.objects[&land].controller, P1);
+    assert!(state.objects[&land].tapped);
+}
+
+/// Sem nada para sortear, a mágica só resolve.
+#[test]
+fn scrambleverse_with_only_lands_does_nothing() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let land = scenario.add_land_from_oracle(P1, "Quiet Land", "").id();
+    let scramble = scenario
+        .add_spell_to_hand_from_oracle(P0, "Scrambleverse", false, SCRAMBLEVERSE)
+        .id();
+    let mut runner = scenario.build();
+    cast_plain(&mut runner, scramble);
+    settle_with(&mut runner, |_| None);
+    assert_eq!(runner.state().objects[&land].controller, P1);
+}

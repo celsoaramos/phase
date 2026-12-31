@@ -15617,8 +15617,7 @@ fn try_parse_tokens_goaded_continuation(lower: &str) -> Option<ContinuationAst> 
 /// player. The singular "the <noun>" restates each repetition's own object and
 /// "they" the player chosen for it, so the clause is the handoff of the
 /// resolving ability's object→player assignment. The subject must agree with
-/// the choice's player set. Scrambleverse's plural "of each permanent" is a
-/// different grammar and declines at the singular determiner. Whether the
+/// the choice's player set. Whether the
 /// choice records an assignment is the caller's admission
 /// (`oracle_effect::clause_records_choice_assignment`).
 fn try_parse_choice_assignment_gains_control(
@@ -15633,7 +15632,11 @@ fn try_parse_choice_assignment_gains_control(
             ),
             value(TargetFilter::Player, tag("each player")),
         )),
-        tag(" gains control of the "),
+        // "each permanent" where one player may be chosen for several (Scrambleverse).
+        alt((
+            tag(" gains control of the "),
+            tag(" gains control of each "),
+        )),
         super::super::oracle_nom::target::parse_type_filter_word,
         tag(" for which they were chosen"),
         opt(tag(".")),
