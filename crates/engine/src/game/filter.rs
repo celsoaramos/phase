@@ -2042,16 +2042,15 @@ fn history_claim_holds(
         ObjectHistoryClaim::AttackedBattleThisTurn => object
             .history
             .as_ref()
-            .is_some_and(|history| history.attacked_battle_on == Some(state.turn_number)),
+            .is_some_and(|history| history.attacked_battle_this_turn),
         // CR 502.3: on the battlefield, untapped, before this turn's untap step.
         ObjectHistoryClaim::StartedTurnUntapped => {
             object.zone == Zone::Battlefield
                 && object.entered_battlefield_turn != Some(state.turn_number)
-                && object
+                && !object
                     .history
                     .as_ref()
-                    .and_then(|history| history.tapped_as_turn_began)
-                    != Some(state.turn_number)
+                    .is_some_and(|history| history.tapped_as_turn_began)
         }
         // CR 503.1a: the previous upkeep is the older stamp while the ability of
         // the current one is on the stack or resolving.

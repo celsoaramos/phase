@@ -908,14 +908,18 @@ pub struct NotedValue {
     pub value: i32,
 }
 
+fn is_zero_times(times: &u32) -> bool {
+    *times == 0
+}
+
 /// CR 400.7: an object's own record of past moments that later instructions ask
 /// about ([`GameObject::history`]). Combat moments are stamped with the game's
 /// timestamp counter, so they compare with a player's upkeep stamps.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectHistory {
-    /// The turn (global counter) that began while this permanent was tapped.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tapped_as_turn_began: Option<u32>,
+    /// Whether this permanent was tapped as the current turn began.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tapped_as_turn_began: bool,
     /// CR 508.1a: when it was last declared as an attacker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attacked_at: Option<u64>,
@@ -925,9 +929,9 @@ pub struct ObjectHistory {
     /// CR 509.1h: when a creature was last declared as a blocker for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was_blocked_at: Option<u64>,
-    /// CR 701.19a: a turn in which it regenerated, and how many times.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub regenerated: Option<(u32, u32)>,
+    /// CR 701.19a: how many times it regenerated this turn.
+    #[serde(default, skip_serializing_if = "is_zero_times")]
+    pub regenerated: u32,
     /// CR 122.1 + CR 607.2: the objects whose instructions put a named kind of
     /// counter on it and have not removed one since, with that kind.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -936,8 +940,8 @@ pub struct ObjectHistory {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spliced_names: Vec<String>,
     /// CR 508.1b: the last turn in which it was declared attacking a battle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attacked_battle_on: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub attacked_battle_this_turn: bool,
 }
 
 impl ObjectHistory {
@@ -955,11 +959,11 @@ impl ObjectHistory {
     pub(crate) fn position(
         &self,
     ) -> (
-        Option<u32>,
+        bool,
         [bool; 3],
-        Option<(u32, u32)>,
+        u32,
         &[(ObjectIncarnationRef, CounterType)],
-        Option<u32>,
+        bool,
     ) {
         (
             self.tapped_as_turn_began,
@@ -970,32 +974,24 @@ impl ObjectHistory {
             ],
             self.regenerated,
             &self.marked_by,
-            self.attacked_battle_on,
+            self.attacked_battle_this_turn,
         )
     }
 }
 
 impl GameObject {
-    /// For comparing a position with one of another turn: a record of `turn`, the current
-    /// one, stays, and one of an earlier turn is read by nothing any more.
-    pub(crate) fn forget_history_of_other_turns(&mut self, turn: u32) {
-        let Some(history) = self.history.as_deref_mut() else {
-            return;
-        };
-        history.tapped_as_turn_began = history
-            .tapped_as_turn_began
-            .filter(|began| *began == turn)
-            .map(|_| 0);
-        history.regenerated = history
-            .regenerated
-            .filter(|(on, _)| *on == turn)
-            .map(|(_, times)| (0, times));
-        history.attacked_battle_on = history
-            .attacked_battle_on
-            .filter(|on| *on == turn)
-            .map(|_| 0);
-        if *history == ObjectHistory::default() {
-            self.history = None;
+    /// CR 502.3 + CR 701.19a: as a turn begins, what this object's record says of "this turn"
+    /// starts over. No turn is named, so two positions a turn apart can be the same position.
+    pub(crate) fn begin_turn_record(&mut self) {
+        let tapped = self.tapped;
+        if tapped || self.history.is_some() {
+            let history = self.history.get_or_insert_default();
+            history.tapped_as_turn_began = tapped;
+            history.regenerated = 0;
+            history.attacked_battle_this_turn = false;
+            if **history == ObjectHistory::default() {
+                self.history = None;
+            }
         }
     }
 
@@ -1004,19 +1000,16 @@ impl GameObject {
         *self.history.get_or_insert_default().moment_mut(deed) = Some(at);
     }
 
-    /// CR 701.19a: record one regeneration on `turn`.
-    pub(crate) fn record_regeneration(&mut self, turn: u32) {
-        let count = self.times_regenerated_on(turn);
-        self.history.get_or_insert_default().regenerated = Some((turn, count + 1));
+    /// CR 701.19a: record one regeneration this turn.
+    pub(crate) fn record_regeneration(&mut self) {
+        self.history.get_or_insert_default().regenerated += 1;
     }
 
-    /// CR 701.19a: how many times this object regenerated on `turn`.
-    pub(crate) fn times_regenerated_on(&self, turn: u32) -> u32 {
+    /// CR 701.19a: how many times this object regenerated this turn.
+    pub(crate) fn times_regenerated_this_turn(&self) -> u32 {
         self.history
             .as_ref()
-            .and_then(|history| history.regenerated)
-            .filter(|(regenerated_turn, _)| *regenerated_turn == turn)
-            .map_or(0, |(_, count)| count)
+            .map_or(0, |history| history.regenerated)
     }
 
     /// CR 508.1a + CR 509.1a: whether this object did any of `deeds` at or after
