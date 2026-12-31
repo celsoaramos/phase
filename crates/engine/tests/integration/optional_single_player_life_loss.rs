@@ -171,6 +171,7 @@ fn prompt(waiting: &WaitingFor) -> Prompt<'_> {
         | TributeChoice { .. }
         | MiracleReveal { .. }
         | FirstDrawRevealChoice { .. }
+        | DieRollAdjustment { .. }
         | OpponentMayChoice { .. }
         | LoopShortcut { .. }
         | RespondToShortcut { .. }

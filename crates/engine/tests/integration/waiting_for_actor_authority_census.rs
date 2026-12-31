@@ -880,9 +880,13 @@ fn every_waiting_for_arm_declares_its_acting_authority() {
     // added `FirstDrawRevealChoice`. It names the drawing `player`, classified
     // as `ActingAuthority::One(player)`. Not actorless: it cannot advance
     // without that player's reveal/decline answer.
-    if declared.len() != 155 {
+    // 155 -> 156 is adjudicated: CR 706.2 effects that modify a die roll's result
+    // once it is known added `DieRollAdjustment`. It names the `player` who
+    // controls the effect, classified as `ActingAuthority::One(player)`. Not
+    // actorless: it cannot advance without that player's choice.
+    if declared.len() != 156 {
         failures.push(format!(
-            "PIN declared.len()={} != 155.\n\
+            "PIN declared.len()={} != 156.\n\
              \n\
              Adding a `WaitingFor` variant IS the counted event this gate exists to make loud. \
              Repair it by ADJUDICATING, not by bumping the number:\n\

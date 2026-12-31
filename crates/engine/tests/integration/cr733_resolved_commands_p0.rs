@@ -117,6 +117,24 @@ fn authority_matrix() -> Value {
             }],
             "composition_policy": "semantic transition; never replace GameState or a whole player/object container."
         }));
+    // CR 706.2: which "once each turn" sources have already changed a die roll.
+    // Written when the adjustment is paid for, and cleared by the turn reset.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "die_adjusters_used",
+            "classification": "proposed_authority",
+            "authority_status": "proposed_p2_seam",
+            "owning_module": "crates/engine/src/game/ledger.rs",
+            "final_authority": "crate::game::ledger::apply_resolved_ledger_edit",
+            "command_family": "Ledgers and once-per-* facts",
+            "command_scopes": [{
+                "family": "Ledgers and once-per-* facts",
+                "scope": "exact once-each-turn die-adjusting source recorded, re-keyed, or reset at the turn boundary."
+            }],
+            "composition_policy": "keyed ledger edit; append the one source that was used and never replace the ledger."
+        }));
     matrix["fields"]
         .as_array_mut()
         .expect("CR733 authority matrix must contain a fields array")

@@ -225,6 +225,7 @@ fn resolve_sigil(runner: &mut GameRunner, sigil: ObjectId, expected: [i32; 3]) {
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
             | WaitingFor::FirstDrawRevealChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }
