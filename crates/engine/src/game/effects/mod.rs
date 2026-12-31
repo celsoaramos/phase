@@ -135,6 +135,7 @@ pub mod deal_damage;
 pub mod delayed_trigger;
 pub mod destroy;
 pub mod detain;
+pub(crate) mod die_adjustment;
 pub mod dig;
 pub mod discard;
 pub mod discover;
@@ -8071,6 +8072,7 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             //      `GenericEffect` static registration must not run before those
             //      events exist — it would snapshot a permanent +0/+0.
             | WaitingFor::DieKeepChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::DigChoice { .. }
             // CR 608.2d + CR 608.2c: a Telling Time-class remainder split is a
             // choice the effect offers, which "the player announces while
@@ -15225,6 +15227,7 @@ fn static_mode_reads_filter_population(
         StaticMode::ExileCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
+        StaticMode::AdjustDieRolls { cost, .. } => cost.as_ref().is_some_and(has_cost),
         StaticMode::PerTurnCastLimit { spell_filter, .. } => {
             spell_filter.as_ref().is_some_and(has_filter)
         }
@@ -83944,6 +83947,8 @@ mod entry_observation_settlement_tests {
                     next_index: 0,
                     running_total: 0,
                     rolled_any: false,
+                    adjusted: Vec::new(),
+                    continuation: Default::default(),
                     forced_ignored: Vec::new(),
                     chain_root_targets: Vec::new(),
                     trigger_context: None,

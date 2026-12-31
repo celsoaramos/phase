@@ -27625,6 +27625,22 @@ pub enum WaitingFor {
         ignorable_indices: Vec<usize>,
         ignore_count: usize,
     },
+    /// CR 706.2: the roller may change the results of the dice they just rolled before
+    /// anything reads them (`StaticMode::AdjustDieRolls`: Night Shift of the Living Dead,
+    /// Monitor Monitor, Vedalken Squirrel-Whacker). Answered by
+    /// `GameAction::ChooseBranch { index }`: 0 leaves the results as they are and any other
+    /// index takes `options[index - 1]`, after which the window opens again while something
+    /// is left to do.
+    DieRollAdjustment {
+        player: PlayerId,
+        sides: u8,
+        /// Every roll of the instruction as it stands, in roll order.
+        results: Vec<u8>,
+        options: Vec<crate::types::resolution::DieRollAdjustmentOption>,
+        /// The sources already used on this roll, with the die each was used on.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        used: Vec<(ObjectId, usize)>,
+    },
     /// CR 701.20e: Waiting for the player to choose which looked-at cards to keep.
     DigChoice {
         /// Player who looks at the cards and makes any selection.
@@ -31017,6 +31033,7 @@ impl WaitingFor {
             WaitingFor::CoinFlipKeepChoice { .. } => "CoinFlipKeepChoice",
             WaitingFor::CoinFlipContinueChoice { .. } => "CoinFlipContinueChoice",
             WaitingFor::DieKeepChoice { .. } => "DieKeepChoice",
+            WaitingFor::DieRollAdjustment { .. } => "DieRollAdjustment",
             WaitingFor::DigChoice { .. } => "DigChoice",
             WaitingFor::DigRestSplitChoice { .. } => "DigRestSplitChoice",
             WaitingFor::SurveilChoice { .. } => "SurveilChoice",
@@ -31197,6 +31214,7 @@ impl WaitingFor {
             | WaitingFor::RedistributeLifeTotals { player, .. }
             | WaitingFor::CoinFlipKeepChoice { player, .. }
             | WaitingFor::DieKeepChoice { player, .. }
+            | WaitingFor::DieRollAdjustment { player, .. }
             | WaitingFor::DigChoice { player, .. }
             | WaitingFor::DigRestSplitChoice { player, .. }
             | WaitingFor::SurveilChoice { player, .. }
@@ -31586,6 +31604,7 @@ impl WaitingFor {
             | WaitingFor::RedistributeLifeTotals { .. }
             | WaitingFor::CoinFlipKeepChoice { .. }
             | WaitingFor::DieKeepChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::DigChoice { .. }
             | WaitingFor::DigRestSplitChoice { .. }
             | WaitingFor::SurveilChoice { .. }
@@ -31812,6 +31831,7 @@ impl WaitingFor {
             | WaitingFor::RedistributeLifeTotals { .. }
             | WaitingFor::CoinFlipKeepChoice { .. }
             | WaitingFor::DieKeepChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::DigChoice { .. }
             | WaitingFor::DigRestSplitChoice { .. }
             | WaitingFor::SurveilChoice { .. }
@@ -36135,6 +36155,12 @@ declare_game_state! {
     #[serde(default)]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub exile_cast_permissions_used: HashSet<ObjectId>,
+    /// CR 706.2: the sources of a once-each-turn `StaticMode::AdjustDieRolls` ("Do this only
+    /// once each turn", Night Shift of the Living Dead) already used this turn. Cleared as
+    /// each turn starts, and for a source that leaves the battlefield (CR 400.7).
+    /// Boxed: rarely populated (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub die_adjusters_used: Option<Box<Vec<ObjectId>>>,
     /// CR 601.2a + CR 401.5: Tracks `OncePerTurn`
     /// `StaticMode::TopOfLibraryCastPermission` sources that have already had a
     /// spell cast through them this turn (Assemble the Players, Johann,
@@ -38023,7 +38049,7 @@ declare_game_state! {
     /// and re-dispatch dedupes), but a Vec keeps the fire-on-next shape
     /// honest. Empty for every non-boss-deck game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub baxter_set_aside: Vec<ObjectId>,
+    pub baxter_set_aside: Box<Vec<ObjectId>>,
     /// CR 726.1 + CR 726.3: The initiative designation (like monarch — one
     /// player at a time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39797,6 +39823,7 @@ fn visit_waiting_for_chains<'a>(
         | WaitingFor::CoinFlipKeepChoice { .. }
         | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::DieKeepChoice { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::DigChoice { .. }
         | WaitingFor::SurveilChoice { .. }
         | WaitingFor::RevealChoice { .. }
@@ -47880,6 +47907,7 @@ impl GameState {
             exile_play_single_use_consumed: HashSet::new(),
             exile_cast_card_type_budgets: BTreeMap::new(),
             exile_cast_permissions_used: HashSet::new(),
+            die_adjusters_used: None,
             top_of_library_cast_permissions_used: HashSet::new(),
             cards_exiled_with_source_this_turn: HashMap::new(),
             first_card_drawn_this_turn: HashMap::new(),
@@ -48107,7 +48135,7 @@ impl GameState {
             active_horde_index: 0,
             boss_deck: im::Vector::new(),
             boss_stage: 0,
-            baxter_set_aside: Vec::new(),
+            baxter_set_aside: Box::default(),
             initiative: None,
             combat_prevention_tally: None,
             damage_batch_ledger: None,
@@ -52290,6 +52318,7 @@ impl GameState {
             exile_play_single_use_consumed: _,
             exile_cast_card_type_budgets: _,
             exile_cast_permissions_used: _,
+            die_adjusters_used: _,
             top_of_library_cast_permissions_used: _,
             cards_exiled_with_source_this_turn: _,
             first_card_drawn_this_turn: _,
@@ -53988,6 +54017,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         exile_play_single_use_consumed: _,
         exile_cast_card_type_budgets: _,
         exile_cast_permissions_used: _,
+        die_adjusters_used: _,
         top_of_library_cast_permissions_used: _,
         cards_exiled_with_source_this_turn: _,
         first_card_drawn_this_turn: _,
@@ -54750,6 +54780,7 @@ impl PartialEq for GameState {
             && self.exile_play_single_use_consumed == other.exile_play_single_use_consumed
             && self.exile_cast_card_type_budgets == other.exile_cast_card_type_budgets
             && self.exile_cast_permissions_used == other.exile_cast_permissions_used
+            && self.die_adjusters_used == other.die_adjusters_used
             && self.cards_exiled_with_source_this_turn == other.cards_exiled_with_source_this_turn
             && self.first_card_drawn_this_turn == other.first_card_drawn_this_turn
             && self.cards_drawn_this_turn == other.cards_drawn_this_turn
@@ -71660,6 +71691,8 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         next_index: 1,
                         running_total: 1,
                         rolled_any: true,
+                        adjusted: Vec::new(),
+                        continuation: Default::default(),
                         forced_ignored: vec![],
                         chain_root_targets: vec![],
                         trigger_context: Some(context),

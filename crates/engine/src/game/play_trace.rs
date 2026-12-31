@@ -1118,6 +1118,7 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         | WaitingFor::ResolutionOptionalPaymentChoice { .. }
         | WaitingFor::RepeatDecision { .. }
         | WaitingFor::CoinFlipContinueChoice { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::RevealUntilKeptChoice { .. }
         | WaitingFor::CastOffer { .. }
         | WaitingFor::SpliceOffer { .. }

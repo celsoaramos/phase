@@ -328,6 +328,7 @@ fn human_response_model(waiting_for: &WaitingFor, semantic_owner: PlayerId) -> H
         | WaitingFor::EmpowerJaceChoice { .. }
         | WaitingFor::MemberOrderChoice { .. }
         | WaitingFor::ChooseOneOfBranch { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::LearnChoice { .. }
         | WaitingFor::ManifestDreadChoice { .. }
         | WaitingFor::BetweenGamesChoosePlayDraw { .. }
@@ -602,6 +603,7 @@ fn classify_waiting_for(waiting_for: &WaitingFor) -> WaitingClassification {
             ..
         }
         | WaitingFor::ChooseOneOfBranch { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::LearnChoice { .. }
         | WaitingFor::ManifestDreadChoice { .. }
         | WaitingFor::BetweenGamesChoosePlayDraw { .. }
@@ -5684,6 +5686,7 @@ fn selection_projection(
         | WaitingFor::EmpowerJaceChoice { .. }
         | WaitingFor::MemberOrderChoice { .. }
         | WaitingFor::ChooseOneOfBranch { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::LearnChoice { .. }
         | WaitingFor::ManifestDreadChoice { .. }
         | WaitingFor::TriggerTargetSelection { .. }

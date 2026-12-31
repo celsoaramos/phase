@@ -12,6 +12,7 @@ use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::resolution::{DieResultChange, DieRollAdjustmentOption};
 use engine::types::zones::Zone;
 
 /// Resolve a pilha com respostas próprias para os pedidos.
@@ -845,4 +846,377 @@ fn wand_of_wonder_casts_as_many_as_the_roll_says() {
         assert_eq!(exiled, spells.len() - offered.len());
     }
     assert_eq!(casts_seen.into_iter().collect::<Vec<_>>(), [1, 2]);
+}
+
+// ---------------------------------------------------------------------------
+// Mudar o resultado do dado depois de rolar
+// ---------------------------------------------------------------------------
+
+const NIGHT_SHIFT: &str = "After you roll a die, you may pay 1 life. If you do, increase or decrease the result by 1. Do this only once each turn.\nWhenever you roll a 6, create a 2/2 black Zombie Employee creature token.";
+const XENOSQUIRRELS: &str = "This creature enters with two +1/+1 counters on it.\nAfter you roll a die, you may remove a +1/+1 counter from this creature. If you do, increase or decrease the result by 1.";
+const MONITOR: &str = "When this creature enters, open an Attraction. (Put the top card of your Attraction deck onto the battlefield.)\nOnce each turn, you may pay {1} to reroll one or more dice you rolled.";
+const CLAM: &str = "If you roll a 3 on a six-sided die, you may reroll that die.";
+const WHACKER: &str = "As this creature enters, roll a six-sided die twice. Its base power becomes the first result and its base toughness becomes the second result.\nIf you would roll one or more six-sided dice, instead roll them and you may exchange one result with this creature's base power or base toughness.";
+const IMPERSONATORS: &str = "As this creature enters, roll a six-sided die twice. Its base power becomes the first result and its base toughness becomes the second result.";
+const BEEBLE: &str = "Protection from Robots\n{1}, {T}: The next time target player would roll one or more dice this turn, instead they roll that many dice plus one and you choose one of those rolls to ignore.";
+const LIFE_ROLL: &str = "Roll a six-sided die. You gain life equal to the result.";
+
+/// Conjura "role um d6 e ganhe essa vida" e responde às janelas do dado com `answer`, que
+/// recebe os resultados e as opções. Devolve os resultados vistos em cada janela.
+fn roll_for_life(
+    runner: &mut GameRunner,
+    spell: ObjectId,
+    mut answer: impl FnMut(&[u8], &[DieRollAdjustmentOption]) -> usize,
+) -> Vec<Vec<u8>> {
+    let mut seen = vec![];
+    cast_plain(runner, spell);
+    settle_with(runner, |waiting| match waiting {
+        WaitingFor::DieRollAdjustment {
+            player,
+            results,
+            options,
+            ..
+        } => {
+            assert_eq!(*player, P0, "the roller decides");
+            seen.push(results.clone());
+            Some(GameAction::ChooseBranch {
+                index: answer(results, options),
+            })
+        }
+        _ => None,
+    });
+    seen
+}
+
+fn option_index(options: &[DieRollAdjustmentOption], change: &DieResultChange) -> usize {
+    1 + options
+        .iter()
+        .position(|option| option.change == *change)
+        .unwrap_or_else(|| panic!("{change:?} is offered: {options:?}"))
+}
+
+fn life_rollers(scenario: &mut GameScenario, count: usize) -> Vec<ObjectId> {
+    (0..count)
+        .map(|index| {
+            scenario
+                .add_spell_to_hand_from_oracle(P0, &format!("Quiet Roll {index}"), false, LIFE_ROLL)
+                .id()
+        })
+        .collect()
+}
+
+/// CR 706.2: paga 1 vida e muda o resultado em 1, uma vez por turno; a mudança vale para a
+/// mágica e para "sempre que rolar um 6". O dado do oponente não abre a janela.
+#[test]
+fn night_shift_changes_one_result_each_turn() {
+    let mut zombies = 0;
+    for seed in 0..30 {
+        let mut scenario = GameScenario::new_n_player(3, seed);
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_enchantment_from_oracle(P0, "Night Shift of the Living Dead", NIGHT_SHIFT);
+        scenario.add_enchantment_from_oracle(P1, "Rival Shift", NIGHT_SHIFT);
+        let spells = life_rollers(&mut scenario, 2);
+        let mut runner = scenario.build();
+        let before = runner.state().players[0].life;
+        let mut wanted = 0;
+        let seen = roll_for_life(&mut runner, spells[0], |results, options| {
+            assert_eq!(options.len(), 2, "only yours, up or down");
+            wanted = results[0] + 1;
+            option_index(options, &DieResultChange::Increase { die: 0 })
+        });
+        assert_eq!(seen.len(), 1);
+        assert_eq!(
+            runner.state().players[0].life,
+            before - 1 + i32::from(wanted)
+        );
+        let made = runner
+            .state()
+            .objects
+            .values()
+            .filter(|object| object.name == "Zombie Employee")
+            .count();
+        assert_eq!(made, usize::from(wanted == 6));
+        zombies += made;
+        assert!(
+            roll_for_life(&mut runner, spells[1], |_, _| 0).is_empty(),
+            "only once each turn"
+        );
+    }
+    assert!(zombies > 0);
+}
+
+/// Xenosquirrels: um marcador por mudança, enquanto houver.
+#[test]
+fn xenosquirrels_spend_counters_to_change_results() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let squirrels = scenario
+        .add_creature_from_oracle(P0, "Xenosquirrels", 0, 0, XENOSQUIRRELS)
+        .with_plus_counters(2)
+        .id();
+    let spells = life_rollers(&mut scenario, 3);
+    let mut runner = scenario.build();
+    let before = runner.state().players[0].life;
+    let mut gained = 0;
+    for &spell in &spells[..1] {
+        roll_for_life(&mut runner, spell, |results, options| {
+            gained += i32::from(results[0]) - 1;
+            option_index(options, &DieResultChange::Decrease { die: 0 })
+        });
+    }
+    assert_eq!(runner.state().players[0].life, before + gained);
+    assert_eq!(runner.state().objects[&squirrels].power, Some(1));
+}
+
+/// CR 706.2: a cada turno, {1} para rolar de novo; o segundo resultado é o que vale.
+#[test]
+fn monitor_monitor_rerolls_for_one_mana() {
+    let mut changed = 0;
+    for seed in 0..8 {
+        let mut scenario = GameScenario::new_n_player(3, seed);
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_creature_from_oracle(P0, "Monitor Monitor", 3, 3, MONITOR);
+        scenario.with_mana_pool(
+            P0,
+            vec![ManaUnit::new(
+                ManaType::Colorless,
+                ObjectId(0),
+                false,
+                vec![],
+            )],
+        );
+        let spells = life_rollers(&mut scenario, 2);
+        let mut runner = scenario.build();
+        let before = runner.state().players[0].life;
+        let mut first = 0;
+        let seen = roll_for_life(&mut runner, spells[0], |results, options| {
+            first = results[0];
+            option_index(options, &DieResultChange::Reroll { dice: vec![0] })
+        });
+        assert_eq!(seen.len(), 1);
+        assert!(runner.state().players[0].mana_pool.is_empty());
+        let gained = runner.state().players[0].life - before;
+        assert!((1..=6).contains(&gained));
+        changed += usize::from(gained != i32::from(first));
+        assert!(roll_for_life(&mut runner, spells[1], |_, _| 0).is_empty());
+    }
+    assert!(changed > 0);
+}
+
+/// Clam-I-Am: só um 3 num d6 pode ser rolado de novo.
+#[test]
+fn clam_i_am_rerolls_only_a_three() {
+    let mut threes = 0;
+    for seed in 0..12 {
+        let mut scenario = GameScenario::new_n_player(2, seed);
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_creature_from_oracle(P0, "Clam-I-Am", 1, 2, CLAM);
+        let spells = life_rollers(&mut scenario, 1);
+        let mut runner = scenario.build();
+        let before = runner.state().players[0].life;
+        let seen = roll_for_life(&mut runner, spells[0], |results, _| {
+            assert_eq!(results, [3]);
+            1
+        });
+        threes += seen.len();
+        assert_ne!(runner.state().players[0].life - before, 3);
+    }
+    assert!(threes > 0);
+}
+
+/// Vedalken Squirrel-Whacker: entra com os dois resultados como base e troca um resultado
+/// pela sua força base (o dado passa a valer a força antiga).
+#[test]
+fn squirrel_whacker_swaps_a_result_with_its_base_power() {
+    let mut stats = std::collections::BTreeSet::new();
+    for seed in 0..6 {
+        let mut scenario = GameScenario::new_n_player(3, seed);
+        scenario.at_phase(Phase::PreCombatMain);
+        let whacker = scenario
+            .add_creature_to_hand_from_oracle(P0, "Vedalken Squirrel-Whacker", 0, 0, WHACKER)
+            .id();
+        let spells = life_rollers(&mut scenario, 1);
+        let mut runner = scenario.build();
+        cast_plain(&mut runner, whacker);
+        settle_with(&mut runner, |_| None);
+        let object = &runner.state().objects[&whacker];
+        assert_eq!(object.zone, Zone::Battlefield);
+        let (power, toughness) = (object.power.unwrap(), object.toughness.unwrap());
+        assert!((1..=6).contains(&power) && (1..=6).contains(&toughness));
+        stats.insert((power, toughness));
+        let before = runner.state().players[0].life;
+        let mut rolled = 0;
+        let seen = roll_for_life(&mut runner, spells[0], |results, options| {
+            assert_eq!(options.len(), 2, "power or toughness");
+            rolled = i32::from(results[0]);
+            option_index(options, &DieResultChange::ExchangeWithBasePower { die: 0 })
+        });
+        assert_eq!(seen.len(), 1, "one result per roll");
+        let object = &runner.state().objects[&whacker];
+        assert_eq!(
+            (object.power, object.toughness),
+            (Some(rolled), Some(toughness))
+        );
+        assert_eq!(runner.state().players[0].life - before, power);
+    }
+    assert!(stats.len() > 1, "{stats:?}");
+}
+
+/// Elvish Impersonators: os dois resultados viram força e resistência base, para sempre.
+#[test]
+fn elvish_impersonators_keep_their_rolled_stats() {
+    let mut scenario = GameScenario::new_n_player(2, 5);
+    scenario.at_phase(Phase::PreCombatMain);
+    let elf = scenario
+        .add_creature_to_hand_from_oracle(P0, "Elvish Impersonators", 0, 0, IMPERSONATORS)
+        .id();
+    let spells = life_rollers(&mut scenario, 1);
+    let mut runner = scenario.build();
+    cast_plain(&mut runner, elf);
+    settle_with(&mut runner, |_| None);
+    let stats = |runner: &GameRunner| {
+        let object = &runner.state().objects[&elf];
+        (object.power, object.toughness)
+    };
+    let entered = stats(&runner);
+    assert!(entered.0 > Some(0) && entered.1 > Some(0));
+    roll_for_life(&mut runner, spells[0], |_, _| 0);
+    assert_eq!(stats(&runner), entered, "a later roll changes nothing");
+}
+
+/// CR 706.6: o alvo rola um dado a mais e quem controla o Beeble escolhe qual ignorar; só na
+/// próxima vez.
+#[test]
+fn bamboozling_beeble_picks_the_roll_another_player_ignores() {
+    let third = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let beeble = scenario
+        .add_creature_from_oracle(third, "Bamboozling Beeble", 1, 1, BEEBLE)
+        .id();
+    let spells = life_rollers(&mut scenario, 2);
+    scenario.with_mana_pool(
+        third,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = scenario.build();
+    for _ in 0..2 {
+        runner.act(GameAction::PassPriority).expect("passes");
+    }
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: beeble,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activates");
+    let mut kept = None;
+    let answer = |waiting: &WaitingFor, kept: &mut Option<u8>| match waiting {
+        WaitingFor::TargetSelection { .. } => Some(GameAction::SelectTargets {
+            targets: vec![TargetRef::Player(P0)],
+        }),
+        WaitingFor::DieKeepChoice {
+            player,
+            results,
+            ignorable_indices,
+            ignore_count,
+        } => {
+            assert_eq!(*player, third, "the Beeble's controller picks");
+            assert_eq!((results.len(), *ignore_count), (2, 1));
+            assert_eq!(*ignorable_indices, [0, 1], "any of the rolls");
+            *kept = Some(results[1]);
+            Some(GameAction::SelectDieRolls {
+                ignore_indices: vec![0],
+            })
+        }
+        _ => None,
+    };
+    settle_with(&mut runner, |waiting| answer(waiting, &mut kept));
+    let before = runner.state().players[0].life;
+    cast_plain(&mut runner, spells[0]);
+    settle_with(&mut runner, |waiting| answer(waiting, &mut kept));
+    let kept_result = kept.take().expect("the roll was replaced");
+    assert_eq!(
+        runner.state().players[0].life - before,
+        i32::from(kept_result)
+    );
+    cast_plain(&mut runner, spells[1]);
+    settle_with(&mut runner, |waiting| answer(waiting, &mut kept));
+    assert_eq!(kept, None, "only the next time");
+}
+
+/// CR 703.4g + CR 706.2: a rolagem para visitar Atrações é um dado como outro: a janela abre
+/// antes da visita, o número mudado é o que acende, e a fase principal segue normal.
+#[test]
+fn night_shift_changes_the_roll_to_visit_attractions() {
+    use engine::types::events::GameEvent;
+    let mut visits = 0;
+    for seed in 0..6 {
+        let mut scenario = GameScenario::new_n_player(3, seed);
+        scenario.at_phase(Phase::Upkeep);
+        scenario.add_enchantment_from_oracle(P0, "Night Shift of the Living Dead", NIGHT_SHIFT);
+        let ride = scenario.add_artifact_from_oracle(P0, "Quiet Ride", "").id();
+        for player in [P0, P1, PlayerId(2)] {
+            scenario.with_library_top(player, &["Quiet Card", "Quiet Card"]);
+        }
+        let mut runner = scenario.build();
+        let object = runner.state_mut().objects.get_mut(&ride).unwrap();
+        object.card_types.subtypes = vec!["Attraction".to_string()];
+        object.base_card_types = object.card_types.clone();
+        let mut rolled = None;
+        let mut events = vec![];
+        for _ in 0..40 {
+            let waiting = runner.state().waiting_for.clone();
+            let action = match &waiting {
+                WaitingFor::DieRollAdjustment {
+                    player,
+                    results,
+                    options,
+                    ..
+                } => {
+                    assert_eq!(*player, P0);
+                    let wanted = results[0] + 1;
+                    rolled = Some(wanted);
+                    runner
+                        .state_mut()
+                        .objects
+                        .get_mut(&ride)
+                        .unwrap()
+                        .attraction_lights = vec![wanted];
+                    GameAction::ChooseBranch {
+                        index: option_index(options, &DieResultChange::Increase { die: 0 }),
+                    }
+                }
+                WaitingFor::Priority { .. }
+                    if runner.state().phase == Phase::PreCombatMain
+                        && runner.state().stack.is_empty() =>
+                {
+                    break
+                }
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                other => panic!("unexpected prompt: {other:?}"),
+            };
+            events.extend(runner.act(action).expect("legal").events);
+        }
+        let rolled = rolled.expect("the roll to visit opens the window");
+        assert_eq!(runner.state().phase, Phase::PreCombatMain);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            GameEvent::DieRolled { result: Some(result), natural: Some(natural), .. }
+                if *result == rolled && natural + 1 == rolled
+        )));
+        visits += events
+            .iter()
+            .filter(|event| {
+                matches!(event, GameEvent::AttractionVisited { attraction_id, roll, .. }
+                    if *attraction_id == ride && *roll == rolled)
+            })
+            .count();
+    }
+    assert_eq!(visits, 6, "the changed result is what visits");
 }

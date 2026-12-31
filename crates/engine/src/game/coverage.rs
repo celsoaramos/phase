@@ -303,6 +303,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // Runtime enforcement is in
             // casting.rs::player_mana_spend_permission_for_optional_spell.
             | StaticMode::SpendManaAsAnyColor { .. }
+            | StaticMode::AdjustDieRolls { .. }
             // CR 121.6: CantDraw carries `who` (controller vs all_players) —
             // runtime enforcement is in game/effects/draw.rs::allowed_draw_count.
             | StaticMode::CantDraw { .. }

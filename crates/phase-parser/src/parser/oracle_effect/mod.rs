@@ -71134,6 +71134,13 @@ fn parse_effect_chain_ir_body(
                 )
             })
             .or_else(|| {
+                crate::parser::oracle_replacement::parse_next_roll_plus_one_you_ignore(
+                    &normalized_text.to_lowercase(),
+                    kind,
+                )
+                .map(|def| (Box::new(clause_from_pile_def(def)), chunk_idx))
+            })
+            .or_else(|| {
                 let joined =
                     join_pile_chunks(&chunks, chunk_idx, normalized_text, GROUP_EXCHANGE_CHUNKS)?;
                 let def = group_exchange::try_parse(&joined, kind)?;

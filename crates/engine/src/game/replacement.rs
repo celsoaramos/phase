@@ -6241,10 +6241,7 @@ fn roll_dice_applier(
     // A single definition lookup serves BOTH the raised count and the ignore
     // rule — the two halves of "instead roll that many dice plus one AND ignore
     // the lowest roll" come from the same replacement.
-    let def = state
-        .objects
-        .get(&rid.source)
-        .and_then(|source| source.replacement_definitions.get_by_rid(rid));
+    let def = stored_replacement_definition(state, rid);
 
     // CR 614.1a: "instead roll that many dice plus one" — the definition's
     // `execute` carries `RollDie { count: Offset { EventContextAmount, +1 } }`.
@@ -6266,7 +6263,20 @@ fn roll_dice_applier(
     // AND contribute two ignore rules, leaving the CR-correct single survivor.
     // Collapsing to one rule would roll three dice and ignore only one.
     if let Some(rule) = def.and_then(|d| d.die_ignore_rule) {
-        ignore_rules.push(rule);
+        ignore_rules.push(match rule {
+            // CR 109.5: "you choose" — the controller of the effect.
+            crate::types::ability::DieRollIgnoreRule::Chosen { chooser: None } => {
+                crate::types::ability::DieRollIgnoreRule::Chosen {
+                    chooser: def.and_then(|d| d.source_controller).or_else(|| {
+                        state
+                            .objects
+                            .get(&rid.source)
+                            .map(|source| source.controller)
+                    }),
+                }
+            }
+            rule => rule,
+        });
     }
 
     ApplyResult::Modified(ProposedEvent::RollDice {
@@ -13294,7 +13304,10 @@ fn find_applicable_replacements_for_batch(
                     // Hand) scopes by that latched player.
                     if let ProposedEvent::Draw { player_id, .. }
                     | ProposedEvent::GameLoss { player_id, .. }
-                    | ProposedEvent::LifeGain { player_id, .. } = event
+                    | ProposedEvent::LifeGain { player_id, .. }
+                    // CR 706.6: "the next time target player would roll" (Bamboozling
+                    // Beeble) replaces that player's rolls only.
+                    | ProposedEvent::RollDice { player_id, .. } = event
                     {
                         if !floating_player_scope_matches(repl_def, *player_id, source_controller) {
                             continue;

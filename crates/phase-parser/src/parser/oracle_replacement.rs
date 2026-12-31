@@ -215,6 +215,9 @@ fn parse_replacement_line_inner(
     if let Some(Ok(def)) = as_enters_roll_enters_with_outcome(&norm_lower) {
         return Some(def.description(text.to_string()));
     }
+    if let Some(def) = parse_as_enters_roll_base_stats(&norm_lower) {
+        return Some(def.description(text.to_string()));
+    }
     if is_line_owned_enters_with_clause(&norm_lower) {
         return None;
     }
@@ -2698,6 +2701,62 @@ fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<Replacem
     Some(def)
 }
 
+/// CR 706.6 + CR 614.1a: "The next time target player would roll one or more dice this
+/// turn, instead they roll that many dice plus one and you choose one of those rolls to
+/// ignore." (Bamboozling Beeble; Squid Fire Knight: ", then you choose") — a one-shot
+/// replacement of that player's next roll whose ignored die the ability's controller picks.
+///
+/// The player is announced by the instruction the replacement is installed from.
+pub(crate) fn parse_next_roll_plus_one_you_ignore(
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("the next time target player would roll one or more dice "),
+        tag("this turn, instead they roll that many dice plus one"),
+        alt((tag(" and "), tag(", then "))),
+        tag("you choose one of those rolls to ignore"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let mut replacement =
+        ReplacementDefinition::new(ReplacementEvent::RollDice).execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::RollDie {
+                count: QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount,
+                    }),
+                    offset: 1,
+                },
+                sides: 0,
+                results: vec![],
+                modifier: None,
+                ignore: None,
+            },
+        ));
+    replacement.valid_player = Some(ReplacementPlayerScope::InstallTarget);
+    replacement.die_ignore_rule = Some(DieRollIgnoreRule::Chosen { chooser: None });
+    replacement.consume_on_apply = true;
+    replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    Some(
+        AbilityDefinition::new(
+            kind,
+            Effect::TargetOnly {
+                target: TargetFilter::Player,
+            },
+        )
+        .sub_ability(AbilityDefinition::new(
+            kind,
+            Effect::AddTargetReplacement {
+                replacement: Box::new(replacement),
+                target: TargetFilter::ParentTarget,
+            },
+        )),
+    )
+}
+
 /// CR 614.1a + CR 701.45: Assemble-count replacement effects.
 ///
 /// Parses the Steamflogger Boss pattern as a real replacement definition:
@@ -3921,6 +3980,92 @@ fn parse_as_enters_roll_dice_counters(
             .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),
+    )
+}
+
+/// Whether [`parse_as_enters_roll_base_stats`] reads this line; the router's gate.
+pub(crate) fn is_as_enters_roll_base_stats(lower: &str) -> bool {
+    parse_as_enters_roll_base_stats(lower).is_some()
+}
+
+/// CR 614.1c + CR 706.4 + CR 613.4b: "As ~ enters, roll a six-sided die twice. Its base
+/// power becomes the first result and its base toughness becomes the second result."
+/// (Elvish Impersonators, Vedalken Squirrel-Whacker) — both rolls are part of the entry,
+/// and each result sets one of the entering creature's base values for good.
+fn parse_as_enters_roll_base_stats(norm_lower: &str) -> Option<ReplacementDefinition> {
+    let (residue, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((tag("~ enters, "), tag("this creature enters, "))),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let roll_text = first_sentence(residue).trim();
+    let tail = residue[roll_text.len()..].trim_start_matches('.').trim();
+    let (_, single) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" twice"),
+        tag(" twice"),
+    ))
+    .parse(roll_text)
+    .ok()?;
+    all_consuming((
+        alt((
+            tag::<_, _, OracleError<'_>>("its"),
+            tag("~'s"),
+            tag("this creature's"),
+        )),
+        tag(
+            " base power becomes the first result and its base toughness becomes the second result",
+        ),
+        opt(tag(".")),
+    ))
+    .parse(tail)
+    .ok()?;
+
+    let mut roll = parse_effect_chain(single, AbilityKind::Spell);
+    if roll.sub_ability.is_some() || !is_mandatory_unconditional_node(&roll) {
+        return None;
+    }
+    let Effect::RollDie {
+        count,
+        results,
+        modifier: None,
+        ignore: None,
+        ..
+    } = &mut *roll.effect
+    else {
+        return None;
+    };
+    if !results.is_empty() || *count != (QuantityExpr::Fixed { value: 1 }) {
+        return None;
+    }
+    *count = QuantityExpr::Fixed { value: 2 };
+    let result = |index| QuantityExpr::Ref {
+        qty: QuantityRef::DieRollResults {
+            count: crate::types::ability::DieResultCount::Nth { index },
+            rolls: Default::default(),
+        },
+    };
+    let mut set_stats = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::GenericEffect {
+            static_abilities: vec![StaticDefinition::continuous()
+                .affected(TargetFilter::SelfRef)
+                .modifications(vec![
+                    ContinuousModification::SetPowerDynamic { value: result(0) },
+                    ContinuousModification::SetToughnessDynamic { value: result(1) },
+                ])],
+            duration: Some(Duration::Permanent),
+            target: None,
+            end_cost: None,
+        },
+    );
+    set_stats.duration = Some(Duration::Permanent);
+    roll.sub_ability = Some(Box::new(set_stats));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(roll)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield),
     )
 }
 

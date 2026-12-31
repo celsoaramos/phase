@@ -9761,6 +9761,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         StaticMode::ExileCastPermission { extra_cost, .. } => {
             cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode)
         }
+        StaticMode::AdjustDieRolls { cost, .. } => cost_opt(cost.as_ref(), mode),
         StaticMode::PerTurnCastLimit { spell_filter, .. } => census_opt(spell_filter, mode),
         StaticMode::SuppressTriggers {
             source_filter,

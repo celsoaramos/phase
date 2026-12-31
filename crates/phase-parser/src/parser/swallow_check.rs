@@ -1865,6 +1865,7 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // "you may spend mana of any type to cast [filtered] spells" — opt-in
             // mana substitution, inherently optional by the "you may" surface.
             | StaticMode::SpendManaAsAnyColor { .. }
+            | StaticMode::AdjustDieRolls { .. }
             // CR 602.5a + CR 702.10c: "You may activate abilities of X as though those
             // creatures had haste" — lifts the summoning-sickness gate on {T}/{Q}
             // activated abilities; the permission is opt-in by the "you may" surface.

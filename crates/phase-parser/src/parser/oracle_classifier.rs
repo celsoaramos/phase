@@ -773,6 +773,11 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
+    // CR 706.2: "after you roll a die, you may …" and its kin change a roll that was made.
+    if super::oracle_static::is_die_adjustment_static(lower) {
+        return true;
+    }
+
     if super::oracle_static::is_win_first_coin_flip_set_each_turn_static(lower) {
         return true;
     }
@@ -1358,6 +1363,9 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     }
     // CR 614.1c + CR 613.4b: "As ~ enters, sacrifice any number of … . ~'s power
     // becomes the total power of those …" (Dracoplasm).
+    if super::oracle_replacement::is_as_enters_roll_base_stats(lower) {
+        return true;
+    }
     if super::oracle_replacement::is_as_enters_sacrifice_then_set_pt(lower) {
         return true;
     }

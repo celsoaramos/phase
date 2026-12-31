@@ -2810,6 +2810,9 @@ pub enum DieResultCount {
     Parity { parity: Parity },
     /// "if any of those results was N or higher": how many results reached N.
     AtLeast { value: u8 },
+    /// "the first result" / "the second result" (Elvish Impersonators): the value of
+    /// that roll itself, by zero-based roll order, or 0 when it wasn't made.
+    Nth { index: u8 },
 }
 
 /// CR 706.4 + CR 603.2c: whose die results a [`QuantityRef::DieRollResults`]
@@ -2836,6 +2839,9 @@ impl DieResultCount {
     pub fn count(self, results: &[i32]) -> i32 {
         let matching = |pred: &dyn Fn(i32) -> bool| results.iter().filter(|&&r| pred(r)).count();
         let n = match self {
+            DieResultCount::Nth { index } => {
+                return results.get(usize::from(index)).copied().unwrap_or(0)
+            }
             DieResultCount::All => results.len(),
             DieResultCount::Distinct => {
                 let mut seen: Vec<i32> = Vec::with_capacity(results.len());
@@ -2959,24 +2965,14 @@ pub enum DieRollIgnoreRule {
     /// auto-pick with no card to validate it — the same policy that makes the
     /// parser reject "that many dice plus N" for N > 1. If a card ever prints
     /// it, add the leaf and the matching `alt()` arm together.
-    ///
-    /// The same policy retired the former `PlayerChoice` ("and ignore one")
-    /// leaf. A corpus query for the exact grammar the parser accepted —
-    /// `instead roll that many dice plus one and ignore one` — returns ZERO
-    /// cards, and each nearby printing needs work this leaf did not do:
-    /// Ichor Elixir is planar (CR 706.7), Krark's Other Thumb uses neither the
-    /// "that many dice plus one" count form nor the " and ignore one" tail,
-    /// Probability Flux is a duration-bounded ANY-player form the
-    /// controller-scoped antecedent does not match, and Bamboozling Beeble /
-    /// Squid Fire Knight are one-shot targeted activated abilities whose
-    /// chooser is the ability's CONTROLLER, not the roller — a distinction
-    /// `WaitingFor::DieKeepChoice` cannot express, since it carries one
-    /// `player` who both rolls and ignores. Keeping the leaf also forced
-    /// `ignore_outcome_for_rules` to model a mixed `[Lowest, PlayerChoice]`
-    /// run, and that path dropped the `Lowest` forcing — offering the roller a
-    /// set that let them KEEP a roll CR 706.6 requires them to ignore. Whoever
-    /// prints the first real card here needs the chooser axis designed first.
     Lowest,
+    /// "and you choose one of those rolls to ignore" (Bamboozling Beeble): any roll, picked
+    /// by the controller of the effect rather than by the roller. `chooser` is bound when
+    /// the replacement applies to a roll.
+    Chosen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chooser: Option<PlayerId>,
+    },
 }
 
 /// CR 706.6: The result of applying a run of die-roll ignore rules to a set of
@@ -3058,6 +3054,7 @@ impl DieRollIgnoreRule {
         // documents why that case needs a prompt rather than a silent pick.
         let extreme = match self {
             DieRollIgnoreRule::Lowest => naturals.iter().min(),
+            DieRollIgnoreRule::Chosen { .. } => return (0..naturals.len()).collect(),
         };
         let Some(&extreme) = extreme else {
             return Vec::new();
@@ -3110,8 +3107,15 @@ impl DieRollIgnoreRule {
     /// one pass over the sorted naturals rather than by accumulating each rule's
     /// tied set into a union — the N lowest rolls are one determined set, and
     /// only the tie AT the Nth boundary is a genuine player decision.
+    ///
+    /// A `Chosen` rule isn't part of it: that pick is a prompt of its own, for another
+    /// player, once these rolls are out.
     pub fn ignore_outcome_for_rules(rules: &[Self], naturals: &[u8]) -> DieRollIgnoreOutcome {
-        let ignore_count = rules.len().min(naturals.len());
+        let ignore_count = rules
+            .iter()
+            .filter(|rule| matches!(rule, Self::Lowest))
+            .count()
+            .min(naturals.len());
         if ignore_count == 0 {
             return DieRollIgnoreOutcome::default();
         }
