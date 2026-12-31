@@ -1,14 +1,16 @@
 //! Cobertura de cartas, 31/12/2026: fichas com nome de carta e mana de uso restrito.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType};
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 /// Resolve a pilha com respostas próprias para os pedidos.
@@ -322,4 +324,108 @@ fn a_named_token_goes_to_the_player_the_text_names() {
         .map(|token| (token.name.clone(), token.controller))
         .collect();
     assert_eq!(owners, [("Mana Confluence".to_string(), P1)]);
+}
+
+// ---------------------------------------------------------------------------
+// Controle para um jogador escolhido
+// ---------------------------------------------------------------------------
+
+const PEACEKEEPER: &str = "At the beginning of your upkeep, the player with the lowest life total gains control of this creature. If two or more players are tied for lowest life total, you choose one of them, and that player gains control of this creature.";
+
+/// Passa até a manutenção de P0 com as vidas dadas; devolve as opções oferecidas e quem controla.
+fn peacekeeper(life: [i32; 3], pick: PlayerId) -> (Vec<String>, PlayerId) {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::Untap);
+    let loxodon = scenario
+        .add_creature_from_oracle(P0, "Loxodon Peacekeeper", 4, 4, PEACEKEEPER)
+        .id();
+    let mut runner = scenario.build();
+    for (player, life) in runner.state_mut().players.iter_mut().zip(life) {
+        player.life = life;
+    }
+    runner.advance_to_upkeep();
+    let mut offered = vec![];
+    settle_with(&mut runner, |waiting| match waiting {
+        WaitingFor::NamedChoice {
+            player, options, ..
+        } => {
+            assert_eq!(*player, P0, "you choose among the tied players");
+            offered.clone_from(options);
+            Some(GameAction::ChooseOption {
+                choice: pick.0.to_string(),
+            })
+        }
+        _ => None,
+    });
+    (offered, runner.state().objects[&loxodon].controller)
+}
+
+/// CR 608.2d: o de menor vida leva; no empate, você escolhe entre os empatados.
+#[test]
+fn loxodon_peacekeeper_goes_to_the_lowest_life_total() {
+    let third = PlayerId(2);
+    let (_, controller) = peacekeeper([20, 15, 9], third);
+    assert_eq!(controller, third);
+    let (offered, controller) = peacekeeper([20, 9, 9], third);
+    assert_eq!(offered, ["1", "2"]);
+    assert_eq!(controller, third);
+    let (_, controller) = peacekeeper([5, 9, 9], P0);
+    assert_eq!(controller, P0);
+}
+
+const STARDEW: &str = "{T}: Add {C}.\n{2}, {T}, Tap an untapped creature you control: Create a Food token.\n{3}, {T}: Choose target permanent you control. Draw a card, then another player of your choice may gain control of that permanent. Activate only as a sorcery.";
+
+/// Você escolhe o outro jogador, e é ele quem decide se fica com a permanente.
+#[test]
+fn stardew_valley_offers_the_permanent_to_the_player_you_choose() {
+    let third = PlayerId(2);
+    for accept in [true, false] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.with_library_top(P0, &["Quiet Card"]);
+        let bear = scenario.add_creature(P0, "Quiet Bear", 2, 2).id();
+        let valley = scenario
+            .add_land_from_oracle(P0, "Stardew Valley", STARDEW)
+            .id();
+        scenario.with_mana_pool(
+            P0,
+            (0..3)
+                .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+                .collect(),
+        );
+        let mut runner = scenario.build();
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: valley,
+                ability_index: 2,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("activates");
+        let mut asked = vec![];
+        settle_with(&mut runner, |waiting| match waiting {
+            WaitingFor::NamedChoice {
+                player, options, ..
+            } => {
+                assert_eq!(*player, P0);
+                assert_eq!(*options, ["1", "2"], "never yourself");
+                Some(GameAction::ChooseOption {
+                    choice: "2".to_string(),
+                })
+            }
+            WaitingFor::TargetSelection { .. } => Some(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(bear)],
+            }),
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                asked.push(*player);
+                Some(GameAction::DecideOptionalEffect { accept })
+            }
+            _ => None,
+        });
+        assert_eq!(asked, [third], "the chosen player decides");
+        assert_eq!(runner.state().players[0].hand.len(), 1);
+        assert_eq!(
+            runner.state().objects[&bear].controller,
+            if accept { third } else { P0 }
+        );
+    }
 }

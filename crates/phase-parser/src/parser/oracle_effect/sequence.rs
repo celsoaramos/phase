@@ -5100,7 +5100,9 @@ fn starts_target_players_subject_clause(s: &str) -> bool {
 /// CR 608.2c: True when `s` opens with a singular opponent subject ("an
 /// opponent", "your opponent") followed by a conjugated instruction verb —
 /// "you draw three cards, then an opponent creates two Treasure tokens"
-/// (Ingenious Mastery). The opponent's instruction is the next one in the
+/// (Ingenious Mastery) — or with a player you pick and the offer made to them,
+/// "then another player of your choice may gain control of that permanent"
+/// (Stardew Valley). The opponent's instruction is the next one in the
 /// order written, so the ", then" before it is a clause boundary; without it
 /// the whole chain fails as one unparsed draw. The verb gate rejects relative
 /// clauses such as "an opponent controls".
@@ -5108,6 +5110,7 @@ fn starts_opponent_subject_clause(s: &str) -> bool {
     let Ok((predicate, _)) = alt((
         tag::<_, _, OracleError<'_>>("an opponent "),
         tag("your opponent "),
+        tag("another player of your choice may "),
     ))
     .parse(s) else {
         return false;

@@ -69907,6 +69907,146 @@ fn turn_a_pile_face_up_clause(
     Some(Box::new(clause_from_pile_def(def)))
 }
 
+/// CR 608.2d + CR 613.1b: an instruction that hands control to a player its
+/// controller picks as it resolves, read across the chunks it was split into. Kept
+/// out of `parse_effect_chain_ir_body`'s frame. Returns the clause and the index of
+/// its last chunk.
+///
+/// - "The player with the {lowest|highest} life total gains control of ~. If two or
+///   more players are tied for {lowest|highest} life total, you choose one of them,
+///   and that player gains control of ~." (Loxodon Peacekeeper) — the players at
+///   that total are the ones to choose from; a lone one is no choice.
+/// - "Another player of your choice may gain control of that permanent." (Stardew
+///   Valley) — the chosen player decides whether to take it.
+#[inline(never)]
+fn chosen_player_gains_control_clause(
+    chunks: &[ClauseChunk],
+    chunk_idx: usize,
+    normalized_text: &str,
+    kind: AbilityKind,
+    player_index: u8,
+) -> Option<(Box<ParsedEffectClause>, usize)> {
+    // The tie sentence splits at its own connectives.
+    let (choice_type, target, chosen_player_may, count) = (1..=4).rev().find_map(|count| {
+        let joined = join_pile_chunks(chunks, chunk_idx, normalized_text, count)?.to_lowercase();
+        parse_extremum_life_player_gains_control(&joined)
+            .map(|restriction| {
+                (
+                    ChoiceType::Player {
+                        restriction: Some(Box::new(restriction)),
+                        distinctness: PlayerChoiceDistinctness::default(),
+                    },
+                    TargetFilter::SelfRef,
+                    false,
+                    count,
+                )
+            })
+            .or_else(|| {
+                all_consuming((
+                    tag::<_, _, OracleError<'_>>(
+                        "another player of your choice may gain control of that ",
+                    ),
+                    alt((
+                        tag("permanent"),
+                        tag("creature"),
+                        tag("artifact"),
+                        tag("land"),
+                    )),
+                    opt(tag(".")),
+                ))
+                .parse(joined.trim())
+                .ok()
+                .map(|_| {
+                    (
+                        ChoiceType::another_player(),
+                        TargetFilter::ParentTarget,
+                        true,
+                        count,
+                    )
+                })
+            })
+    })?;
+    let chosen = TargetFilter::Typed(TypedFilter::default().controller(
+        ControllerRef::ChosenPlayer {
+            index: player_index,
+        },
+    ));
+    let mut give = AbilityDefinition::new(
+        kind,
+        Effect::GiveControl {
+            target,
+            recipient: chosen.clone(),
+        },
+    );
+    if chosen_player_may {
+        give.optional = true;
+        give.optional_player = Some(chosen);
+    }
+    let mut clause = parsed_clause(Effect::Choose {
+        chooser: ControllerRef::You,
+        choice_type,
+        persist: false,
+        selection: TargetSelectionMode::Chosen,
+    });
+    clause.sub_ability = Some(Box::new(give));
+    Some((Box::new(clause), chunk_idx + count - 1))
+}
+
+/// "the player with the lowest life total gains control of ~. if two or more players
+/// are tied for lowest life total, you choose one of them, and that player gains
+/// control of ~" — the filter for the players at that total.
+fn parse_extremum_life_player_gains_control(lower: &str) -> Option<PlayerFilter> {
+    fn extremum(input: &str) -> OracleResult<'_, AggregateFunction> {
+        alt((
+            value(AggregateFunction::Min, tag("lowest")),
+            value(AggregateFunction::Max, tag("highest")),
+        ))
+        .parse(input)
+    }
+    fn sentences(input: &str) -> OracleResult<'_, (AggregateFunction, AggregateFunction)> {
+        let (input, leader) = delimited(
+            tag("the player with the "),
+            extremum,
+            tag(" life total gains control of ~"),
+        )
+        .parse(input)?;
+        let (input, tied) = delimited(
+            tag(". if two or more players are tied for "),
+            extremum,
+            tag(" life total"),
+        )
+        .parse(input)?;
+        let (input, _) = (
+            tag(", you choose one of them"),
+            alt((tag(", and "), tag(" and "), tag(". "), tag(", "))),
+            tag("that player gains control of ~"),
+            opt(tag(".")),
+            eof,
+        )
+            .parse(input)?;
+        Ok((input, (leader, tied)))
+    }
+    let (_, (leader, tied)) = sentences(lower.trim()).ok()?;
+    if leader != tied {
+        return None;
+    }
+    let life = |player| QuantityRef::LifeTotal { player };
+    Some(PlayerFilter::PlayerAttribute {
+        relation: PlayerRelation::All,
+        attr: Box::new(life(PlayerScope::ScopedPlayer)),
+        comparator: match leader {
+            AggregateFunction::Min => Comparator::LE,
+            _ => Comparator::GE,
+        },
+        value: Box::new(QuantityExpr::Ref {
+            qty: life(PlayerScope::AllPlayers {
+                aggregate: leader,
+                exclude: None,
+            }),
+        }),
+    })
+}
+
 fn clause_from_pile_def(def: AbilityDefinition) -> ParsedEffectClause {
     ParsedEffectClause {
         sub_ability: def.sub_ability,
@@ -70927,8 +71067,21 @@ fn parse_effect_chain_ir_body(
             .or_else(|| {
                 turn_a_pile_face_up_clause(builder.clauses(), normalized_text, kind)
                     .map(|clause| (clause, chunk_idx))
+            })
+            .or_else(|| {
+                chosen_player_gains_control_clause(
+                    &chunks,
+                    chunk_idx,
+                    normalized_text,
+                    kind,
+                    ctx.chosen_player_count,
+                )
             });
         if let Some((clause, last)) = pile_block {
+            ctx.chosen_player_count = ctx
+                .chosen_player_count
+                .saturating_add(clause_player_choice_count(&clause));
+            chain_chosen_player_count = ctx.chosen_player_count;
             builder
                 .clause(
                     normalized_text,
