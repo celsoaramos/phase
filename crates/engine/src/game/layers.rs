@@ -6126,6 +6126,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

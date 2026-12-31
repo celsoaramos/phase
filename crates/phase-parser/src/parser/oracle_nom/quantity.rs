@@ -4663,6 +4663,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

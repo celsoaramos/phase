@@ -95,7 +95,10 @@ fn turbocharged_escape_makes_the_chosen_vehicle_a_creature_for_good() {
     assert_eq!(runner.state().objects[&bear].zone, Zone::Graveyard);
     assert_eq!(runner.state().objects[&theirs].zone, Zone::Graveyard);
     assert_eq!(runner.state().objects[&mine].zone, Zone::Battlefield);
-    assert!(is_creature(&runner, mine), "the chosen Vehicle is a creature");
+    assert!(
+        is_creature(&runner, mine),
+        "the chosen Vehicle is a creature"
+    );
     assert!(runner.state().objects[&mine]
         .card_types
         .core_types
@@ -137,7 +140,11 @@ fn turbocharged_escape_change_survives_leaving_the_battlefield() {
     let mut runner = s.build();
     runner.cast(spell).free_cast().resolve();
     answer_prompts(&mut runner);
-    runner.cast(bounce).free_cast().target_objects(&[mine]).resolve();
+    runner
+        .cast(bounce)
+        .free_cast()
+        .target_objects(&[mine])
+        .resolve();
     let card = runner
         .state()
         .objects
@@ -181,7 +188,11 @@ fn dina_dies_with_counters(counters: u32) -> (GameRunner, ObjectId, ObjectId) {
             .counters
             .insert(CounterType::Plus1Plus1, counters);
     }
-    runner.cast(kill).free_cast().target_objects(&[dina]).resolve();
+    runner
+        .cast(kill)
+        .free_cast()
+        .target_objects(&[dina])
+        .resolve();
     answer_prompts(&mut runner);
     for _ in 0..6 {
         if runner.state().stack.is_empty() {
@@ -222,14 +233,210 @@ const PEP: &str = "Trample, Haste\nWhenever a creature you control deals combat 
 #[test]
 fn coverage_of_the_round() {
     assert_eq!(
-        gaps("Turbocharged Escape", &[], &["Sorcery"], TURBOCHARGED_ESCAPE),
+        gaps(
+            "Turbocharged Escape",
+            &[],
+            &["Sorcery"],
+            TURBOCHARGED_ESCAPE
+        ),
         Vec::<String>::new()
     );
     assert_eq!(
         gaps("Dina, Flesh Sower", &["Lifelink"], &["Creature"], DINA),
         Vec::<String>::new()
     );
+    // Control: Ace Flockbringer's "conjure a duplicate of it" still conjures
+    // Ace itself instead of the cast spell, so its "the duplicate perpetually
+    // gains flying" stays a gap rather than making the card look supported.
+    assert!(!gaps(
+        "Ace Flockbringer",
+        &["Flying"],
+        &["Creature"],
+        ACE_FLOCKBRINGER
+    )
+    .is_empty());
+    assert_eq!(
+        gaps(
+            "Prototype X-8",
+            &[],
+            &["Artifact", "Creature"],
+            PROTOTYPE_X8
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        gaps("Dalkovan Outrider", &[], &["Creature"], DALKOVAN_OUTRIDER),
+        Vec::<String>::new()
+    );
     // Control: Pep's "it" (the exiled top card) has no chosen referent in its
     // chain, so the clause stays a gap instead of retyping the wrong object.
-    assert!(!gaps("Pep, Raucous Raider", &["Trample", "Haste"], &["Creature"], PEP).is_empty());
+    assert!(!gaps(
+        "Pep, Raucous Raider",
+        &["Trample", "Haste"],
+        &["Creature"],
+        PEP
+    )
+    .is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// "The duplicate perpetually becomes a Robot artifact in addition to its
+// other types."
+// ---------------------------------------------------------------------------
+
+const ACE_FLOCKBRINGER: &str = "Flying\nWhenever you cast a creature spell without flying, conjure a duplicate of it into your hand. The duplicate perpetually gains flying. This ability triggers only once each turn.";
+
+const PROTOTYPE_X8: &str = "This spell costs {2} less to cast for each creature card in your graveyard.\nWhenever another creature you control enters, if you cast it, sacrifice it. If you do, conjure a duplicate of it onto the battlefield. The duplicate perpetually becomes a Robot artifact in addition to its other types.";
+
+fn robot_artifact(runner: &GameRunner, id: ObjectId) -> bool {
+    let obj = &runner.state().objects[&id];
+    obj.card_types.core_types.contains(&CoreType::Artifact)
+        && obj.card_types.subtypes.iter().any(|t| t == "Robot")
+}
+
+#[test]
+fn prototype_x8_turns_a_cast_creature_into_a_robot_artifact_duplicate() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Prototype X-8", 8, 8, PROTOTYPE_X8)
+        .as_artifact_creature();
+    let bear = s
+        .add_creature_to_hand_from_oracle(P0, "Probe Bear", 2, 2, "")
+        .with_subtypes(vec!["Bear"])
+        .id();
+    let mut runner = s.build();
+    runner.cast(bear).free_cast().resolve();
+    answer_prompts(&mut runner);
+    for _ in 0..6 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.pass_both_players();
+        answer_prompts(&mut runner);
+    }
+    let duplicates: Vec<ObjectId> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.name == "Probe Bear" && o.zone == Zone::Battlefield)
+        .map(|o| o.id)
+        .collect();
+    assert_eq!(duplicates.len(), 1, "one duplicate on the battlefield");
+    let dup = duplicates[0];
+    assert_ne!(dup, bear);
+    assert!(robot_artifact(&runner, dup));
+    assert!(is_creature(&runner, dup));
+    assert!(
+        runner.state().objects[&dup]
+            .card_types
+            .subtypes
+            .iter()
+            .any(|t| t == "Bear"),
+        "keeps its other types"
+    );
+}
+
+#[test]
+fn prototype_x8_ignores_a_creature_put_onto_the_battlefield() {
+    // Control: a creature returned without being cast stays itself.
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Prototype X-8", 8, 8, PROTOTYPE_X8)
+        .as_artifact_creature();
+    let bear = s.add_creature_to_graveyard(P0, "Probe Bear", 2, 2).id();
+    let raise = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Raise",
+            false,
+            "Return target creature card from your graveyard to the battlefield.",
+        )
+        .id();
+    let mut runner = s.build();
+    runner
+        .cast(raise)
+        .free_cast()
+        .target_objects(&[bear])
+        .resolve();
+    answer_prompts(&mut runner);
+    for _ in 0..6 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.pass_both_players();
+        answer_prompts(&mut runner);
+    }
+    let on_field: Vec<ObjectId> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.name == "Probe Bear" && o.zone == Zone::Battlefield)
+        .map(|o| o.id)
+        .collect();
+    assert_eq!(on_field.len(), 1);
+    assert!(!robot_artifact(&runner, on_field[0]));
+}
+
+// ---------------------------------------------------------------------------
+// "The topmost creature card in your library perpetually gets +1/+1."
+// ---------------------------------------------------------------------------
+
+const DALKOVAN_OUTRIDER: &str = "Mobilize 2\nWhenever you sacrifice a permanent, the topmost creature card in your library perpetually gets +1/+1.";
+
+/// P0 controls Dalkovan Outrider and a Fodder creature; the library is, from
+/// the top: a land, creature A, creature B. `sacrifice` decides whether P0
+/// sacrifices Fodder or only draws nothing. Returns the base P/T of A and B.
+fn dalkovan(sacrifice: bool) -> ((Option<i32>, Option<i32>), (Option<i32>, Option<i32>)) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Dalkovan Outrider", 3, 4, DALKOVAN_OUTRIDER);
+    s.add_creature(P0, "Fodder", 1, 1);
+    // Added top-first in reverse: the last one added sits on top.
+    let b = s.add_creature_to_library_top(P0, "Library B", 2, 2).id();
+    let a = s.add_creature_to_library_top(P0, "Library A", 1, 1).id();
+    s.add_land_to_library_top(P0, "Library Land");
+    let oracle = if sacrifice {
+        "Sacrifice a creature."
+    } else {
+        "You gain 1 life."
+    };
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Probe", false, oracle)
+        .id();
+    let mut runner = s.build();
+    assert_eq!(runner.state().players[0].library[0], {
+        runner
+            .state()
+            .objects
+            .values()
+            .find(|o| o.name == "Library Land")
+            .unwrap()
+            .id
+    });
+    runner.cast(spell).free_cast().resolve();
+    answer_prompts(&mut runner);
+    for _ in 0..6 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.pass_both_players();
+        answer_prompts(&mut runner);
+    }
+    let pt = |id: ObjectId| {
+        let o = &runner.state().objects[&id];
+        (o.base_power, o.base_toughness)
+    };
+    (pt(a), pt(b))
+}
+
+#[test]
+fn dalkovan_outrider_grows_only_the_topmost_creature_card() {
+    // The land on top is skipped; A grows, B (below A) does not.
+    assert_eq!(dalkovan(true), ((Some(2), Some(2)), (Some(2), Some(2))));
+}
+
+#[test]
+fn dalkovan_outrider_needs_a_sacrifice() {
+    // Control: no sacrifice, no growth.
+    assert_eq!(dalkovan(false), ((Some(1), Some(1)), (Some(2), Some(2))));
 }

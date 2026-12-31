@@ -21208,8 +21208,10 @@ fn try_parse_perpetual_add_core_types(tp: TextPair, ctx: &ParseContext) -> Optio
 
     let lower = tp.lower;
     let (rest, target) = if let Ok((rest, _)) =
-        tag::<_, _, OracleError<'_>>("it perpetually ").parse(lower)
+        tag::<_, _, OracleError<'_>>("the duplicate perpetually ").parse(lower)
     {
+        (rest, perpetual_duplicate_target(ctx)?)
+    } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("it perpetually ").parse(lower) {
         let target = match counter::counter_anaphor_created_token_binding("it", ctx) {
             Some(target) => target,
             None if ctx.parent_target_available || ctx.chosen_tracked_set_pending() => {
@@ -21241,17 +21243,35 @@ fn try_parse_perpetual_add_core_types(tp: TextPair, ctx: &ParseContext) -> Optio
     .parse(rest)
     .ok()?;
     let words = rest.trim_end_matches('.').trim();
+    let words = words
+        .strip_suffix(" in addition to its other types")
+        .unwrap_or(words);
+    // Subtypes come first ("a Robot artifact"), then the card types. Each
+    // subtype word must be a known subtype; anything else fails closed.
+    let mut subtypes = Vec::new();
     let mut core_types = Vec::new();
     for word in words.split(' ') {
         let core_type = match word {
-            "artifact" => CoreType::Artifact,
-            "creature" => CoreType::Creature,
-            "enchantment" => CoreType::Enchantment,
-            "land" => CoreType::Land,
-            _ => return None,
+            "artifact" => Some(CoreType::Artifact),
+            "creature" => Some(CoreType::Creature),
+            "enchantment" => Some(CoreType::Enchantment),
+            "land" => Some(CoreType::Land),
+            _ => None,
         };
-        if !core_types.contains(&core_type) {
-            core_types.push(core_type);
+        match core_type {
+            Some(core_type) => {
+                if !core_types.contains(&core_type) {
+                    core_types.push(core_type);
+                }
+            }
+            None if core_types.is_empty() => {
+                let (canonical, consumed) = crate::parser::oracle_util::parse_subtype(word)?;
+                if consumed != word.len() {
+                    return None;
+                }
+                subtypes.push(canonical);
+            }
+            None => return None,
         }
     }
     if core_types.is_empty() {
@@ -21259,9 +21279,25 @@ fn try_parse_perpetual_add_core_types(tp: TextPair, ctx: &ParseContext) -> Optio
     }
     Some(Effect::ApplyPerpetual {
         target,
-        modification: PerpetualModification::AddCoreTypes { core_types },
+        modification: PerpetualModification::AddCoreTypes {
+            core_types,
+            subtypes,
+        },
         selection: Default::default(),
     })
+}
+
+/// The object a "the duplicate" subject names: the object the same chain just
+/// conjured (`LastCreated`), else a chosen/targeted referent of the chain.
+/// `None` when the chain has neither, so the clause stays a gap.
+fn perpetual_duplicate_target(ctx: &ParseContext) -> Option<TargetFilter> {
+    match counter::counter_anaphor_created_token_binding("it", ctx) {
+        Some(target) => Some(target),
+        None if ctx.parent_target_available || ctx.chosen_tracked_set_pending() => {
+            Some(TargetFilter::ParentTarget)
+        }
+        None => None,
+    }
 }
 
 /// Digital-only Alchemy: parse the self-subject perpetual type-change form —
@@ -21523,7 +21559,14 @@ fn try_parse_zone_cards_perpetual_modify_pt(tp: TextPair) -> Option<Effect> {
     }
 
     let ((filter, power, toughness), rest) = nom_on_lower(tp.original, tp.lower, |input| {
-        let (input, _) = opt(tag("each ")).parse(input)?;
+        // "the topmost creature card in your library" (Dalkovan Outrider)
+        // names ONE card: the first match from the top of the library.
+        let (input, topmost) = opt(tag("the topmost ")).parse(input)?;
+        let (input, _) = if topmost.is_none() {
+            opt(tag("each ")).parse(input)?
+        } else {
+            (input, None)
+        };
         // "kithkin creature cards": a subtype word ahead of a core-type word.
         let (input, subtype) = opt(terminated(
             nom_subtype_before_core_type,
@@ -21533,11 +21576,15 @@ fn try_parse_zone_cards_perpetual_modify_pt(tp: TextPair) -> Option<Effect> {
         let (input, type_filter) = parse_hand_card_type_axis(input)?;
         let (input, _) = alt((tag("cards "), tag("card "))).parse(input)?;
         let (input, _) = tag("in your ").parse(input)?;
-        let (input, zone) = alt((
-            value(Zone::Hand, tag("hand")),
-            value(Zone::Graveyard, tag("graveyard")),
-        ))
-        .parse(input)?;
+        let (input, zone) = if topmost.is_some() {
+            value(Zone::Library, tag("library")).parse(input)?
+        } else {
+            alt((
+                value(Zone::Hand, tag("hand")),
+                value(Zone::Graveyard, tag("graveyard")),
+            ))
+            .parse(input)?
+        };
         let (input, _) = tag(" perpetually ").parse(input)?;
         let (input, _) = alt((tag("gets "), tag("get "))).parse(input)?;
         let (input, (power, toughness)) = nom_primitives::parse_pt_modifier(input)?;
@@ -21547,6 +21594,12 @@ fn try_parse_zone_cards_perpetual_modify_pt(tp: TextPair) -> Option<Effect> {
         }
         typed = typed.properties(vec![FilterProp::InZone { zone }]);
         typed.controller = Some(ControllerRef::You);
+        if topmost.is_some() {
+            let among = TargetFilter::Typed(typed.clone());
+            typed.properties.push(FilterProp::TopmostInLibrary {
+                among: Box::new(among),
+            });
+        }
         Ok((input, (TargetFilter::Typed(typed), power, toughness)))
     })?;
     tail_done(rest).then_some(Effect::ApplyPerpetual {
@@ -21874,8 +21927,7 @@ fn try_parse_perpetual_modify_pt_dynamic(tp: TextPair) -> Option<Effect> {
             .parse(rest)
             {
                 Ok((after_gain, _)) => {
-                    let (granted, after_keywords) =
-                        sequence::parse_keyword_grant_list(after_gain)?;
+                    let (granted, after_keywords) = sequence::parse_keyword_grant_list(after_gain)?;
                     let (after_and, _) = tag::<_, _, OracleError<'_>>(" and ")
                         .parse(after_keywords)
                         .ok()?;

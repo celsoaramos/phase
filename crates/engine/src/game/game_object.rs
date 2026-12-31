@@ -2913,7 +2913,10 @@ impl GameObject {
                     }
                 }
             }
-            PerpetualModification::AddCoreTypes { core_types } => {
+            PerpetualModification::AddCoreTypes {
+                core_types,
+                subtypes,
+            } => {
                 // CR 205.1b + CR 613.1d: adding card types keeps every type and
                 // subtype the object already has. Edit the persistent baseline
                 // (what the layer pass copies from each recalc, as the `Become`
@@ -2926,6 +2929,17 @@ impl GameObject {
                     }
                     if !self.card_types.core_types.contains(core_type) {
                         self.card_types.core_types.push(*core_type);
+                    }
+                }
+                for subtype in subtypes {
+                    for types in [&mut self.base_card_types, &mut self.card_types] {
+                        if !types
+                            .subtypes
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(subtype))
+                        {
+                            types.subtypes.push(subtype.clone());
+                        }
                     }
                 }
             }
