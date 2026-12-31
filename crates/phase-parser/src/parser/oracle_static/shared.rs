@@ -1359,6 +1359,7 @@ impl<'a> ZoneConditionNode<'a> {
             | StaticCondition::OpponentPoisonAtLeast { .. }
             | StaticCondition::PlayerIsPoisoned { .. }
             | StaticCondition::UnlessPay { .. }
+            | StaticCondition::UnlessPermanentsPaid { .. }
             | StaticCondition::Unrecognized { .. }
             | StaticCondition::DuringYourTurn
             | StaticCondition::FirstCombatPhaseOfTurn

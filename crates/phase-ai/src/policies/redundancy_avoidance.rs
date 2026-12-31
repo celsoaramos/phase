@@ -582,6 +582,7 @@ fn redundancy_delta(
         | Effect::RedistributeLifeTotals
         // CR 103.1: ReverseTurnOrder has no target and no static redundancy signal.
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::GrantCastingPermission { .. }
         | Effect::ChooseFromZone { .. }
         | Effect::ForEachCategory { .. }

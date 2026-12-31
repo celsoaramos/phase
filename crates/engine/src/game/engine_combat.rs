@@ -2,8 +2,8 @@ use crate::game::combat::{AttackTarget, DamageAssignment, DamageTarget, TrampleK
 use crate::types::ability::{CostPaidObjectSnapshot, TargetRef, TriggerDefinitionRef};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
-    CombatDamageAssignmentMode, CombatTaxContext, CombatTaxPending, DamageSlot, GameState,
-    PendingAttackExert, WaitingFor,
+    AttackPaymentResume, CombatDamageAssignmentMode, CombatTaxContext, CombatTaxPending,
+    DamageSlot, GameState, PendingAttackExert, WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
@@ -31,6 +31,13 @@ pub(super) fn handle_declare_attackers(
     super::combat::validate_attack_declaration(state, attacks, bands)
         .map_err(EngineError::InvalidAction)?;
 
+    let attackers: Vec<ObjectId> = attacks.iter().map(|(attacker, _)| *attacker).collect();
+    if !super::attack_payments::attack_costs_are_payable(state, player, &attackers) {
+        return Err(EngineError::InvalidAction(
+            "Those attackers' costs can't all be paid".to_string(),
+        ));
+    }
+
     // CR 508.1g + CR 508.1h: enumerate the UnlessPay statics (Ghostly Prison,
     // Propaganda, Sphere of Safety, …) and lock the aggregate total. If any tax
     // applies, pause WITHOUT tapping/committing — snapshot the (already-validated)
@@ -50,6 +57,21 @@ pub(super) fn handle_declare_attackers(
                 bands: snap_bands,
             },
         });
+    }
+
+    let (snap_attacks, snap_bands) =
+        super::combat::snapshot_attack_declaration(state, attacks, bands);
+    if let Some(prompt) = super::attack_payments::next_payment_prompt(
+        state,
+        player,
+        AttackPaymentResume {
+            attacks: snap_attacks,
+            bands: snap_bands,
+            mana_paid: false,
+            chosen: Vec::new(),
+        },
+    ) {
+        return Ok(prompt);
     }
 
     // CR 508.1f + CR 508.1k: no tax — commit the validated declaration now.
@@ -586,6 +608,18 @@ fn accept_combat_tax(
     });
     match pending {
         CombatTaxPending::Attack { attacks, bands } => {
+            if let Some(prompt) = super::attack_payments::next_payment_prompt(
+                state,
+                player,
+                AttackPaymentResume {
+                    attacks: attacks.clone(),
+                    bands: bands.clone(),
+                    mana_paid: true,
+                    chosen: Vec::new(),
+                },
+            ) {
+                return Ok(prompt);
+            }
             // CR 508.1k + CR 400.7: commit the already-validated snapshot,
             // keeping only current-incarnation, still-team-controlled refs.
             // Requirements/restrictions/taxes are NOT re-evaluated.
@@ -607,6 +641,43 @@ fn accept_combat_tax(
             resume_declare_blockers(state, player, &assignments, events)
         }
     }
+}
+
+/// CR 508.1g–k: one answer to an attack cost paid with permanents. The last one pays
+/// every cost and commits the declaration.
+pub(super) fn handle_attack_payment_selection(
+    state: &mut GameState,
+    player: PlayerId,
+    choices: &[ObjectId],
+    count: usize,
+    chosen: &[ObjectId],
+    mut attack: AttackPaymentResume,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    if !super::attack_payments::attackers_are_current(state, &attack) {
+        return Err(EngineError::InvalidAction(
+            "The declared attackers changed while their costs were pending".to_string(),
+        ));
+    }
+    let declaration_start = events.len();
+    if let Some(prompt) = super::attack_payments::answer_payment_prompt(
+        state,
+        player,
+        choices,
+        count,
+        chosen,
+        &mut attack,
+        events,
+    )? {
+        return Ok(prompt);
+    }
+    let committed = super::combat::commit_attack_declaration_from_snapshot(
+        state,
+        &attack.attacks,
+        &attack.bands,
+        events,
+    );
+    continue_declare_attackers_after_commit(state, player, &committed, declaration_start, events)
 }
 
 /// CR 508.1d + CR 509.1c + CR 605.4a: resume a combat declaration whose tax

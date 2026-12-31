@@ -170,6 +170,11 @@ pub(crate) fn resolve_offer(
     // so its effects resolve as part of that spell.
     let spliced = build_resolved_from_def(&def, pending.object_id, player);
     append_to_sub_chain(&mut pending.ability, spliced);
+    pending
+        .ability
+        .context
+        .spliced_names
+        .push(card_name.clone());
 
     // CR 702.47a: the card is revealed and stays in hand.
     events.push(GameEvent::CardsRevealed {

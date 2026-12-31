@@ -3102,6 +3102,7 @@ pub(crate) fn static_condition_uses_unspent_mana(condition: &StaticCondition) ->
         | StaticCondition::AnyPlayerAttackedYouLastTurn { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
@@ -8801,10 +8802,16 @@ fn resolve_ref(
                 .filter(|_| ctx.entering.is_none())
                 .map(|source| read(&source.source_read(state).additional_cost_payments()))
                 .or_else(|| {
-                    state
+                    // CR 601.2b: while the spell is still being cast its payments
+                    // are announced on the cast's ability context alone, and a
+                    // target count reads them there (Primitive Justice).
+                    let stamped = state
                         .objects
                         .get(&ctx.self_object())
-                        .map(|object| read(&object.additional_cost_payments))
+                        .map_or(0, |object| read(&object.additional_cost_payments));
+                    let announced = ability
+                        .map_or(0, |ability| read(&ability.context.additional_cost_payments));
+                    Some(stamped.max(announced))
                 })
                 .unwrap_or(0)
         }

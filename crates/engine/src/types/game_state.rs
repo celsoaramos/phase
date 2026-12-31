@@ -19194,6 +19194,29 @@ pub enum CostResume {
         #[serde(rename = "UnlessPayment")]
         unless: Box<UnlessCostResume>,
     },
+    /// CR 508.1g–j: permanents chosen to pay for a declared attack ("can't attack
+    /// unless you sacrifice two Islands" — Leviathan). Every choice is made before
+    /// anything is paid, and the declaration is committed with the payment.
+    AttackDeclaration { attack: Box<AttackPaymentResume> },
+}
+
+/// The validated attack declaration waiting on [`CostResume::AttackDeclaration`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttackPaymentResume {
+    /// CR 508.1k + CR 400.7: the proposal, by incarnation, as in
+    /// [`CombatTaxPending::Attack`].
+    pub attacks: Vec<(
+        crate::types::identifiers::ObjectIncarnationRef,
+        crate::game::combat::AttackTarget,
+    )>,
+    pub bands: Vec<Vec<crate::types::identifiers::ObjectIncarnationRef>>,
+    /// CR 508.1j: a mana tax on the same declaration was already paid, so the
+    /// declaration can no longer be taken back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mana_paid: bool,
+    /// The permanents chosen so far, one entry per cost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<Vec<crate::types::identifiers::ObjectId>>,
 }
 
 /// CR 118.12: The unless-payment continuation carried by
@@ -31448,6 +31471,7 @@ impl WaitingFor {
                 CostResume::ManaAbility { .. }
                 | CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
+                | CostResume::AttackDeclaration { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
@@ -31490,6 +31514,7 @@ impl WaitingFor {
                 CostResume::ManaAbility { .. }
                 | CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
+                | CostResume::AttackDeclaration { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
@@ -31764,6 +31789,7 @@ impl WaitingFor {
                 | CostResume::SpellCost { .. }
                 | CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
+                | CostResume::AttackDeclaration { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
@@ -39576,6 +39602,7 @@ fn visit_cost_resume_chains<'a>(
         // The resolving chain itself owns this payment's rider.
         CostResume::Resolution
         | CostResume::TeamTapPayment { .. }
+        | CostResume::AttackDeclaration { .. }
         | CostResume::TurnFaceUp { .. } => Ok(()),
         // CR 118.12: the guarded effect waits on the payer's interactive
         // unless-cost choice.

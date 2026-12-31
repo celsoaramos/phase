@@ -1361,7 +1361,9 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     }
     // CR 614.1c + CR 701.12h: "As ~ enters, you may exchange his text box and
     // another creature's" (Deadpool, Trading Card).
-    if super::oracle_replacement::is_as_enters_exchange_text_box(lower) {
+    if super::oracle_replacement::is_as_enters_exchange_text_box(lower)
+        || super::oracle_replacement::is_as_enters_choose_host(lower)
+    {
         return true;
     }
     // CR 614.1c + CR 613.4b: "As ~ enters, sacrifice any number of … . ~'s power

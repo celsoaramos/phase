@@ -10,11 +10,12 @@ use nom::sequence::{delimited, preceded};
 use nom::Parser;
 
 use crate::types::ability::{
-    AbilityDefinition, AbilityKind, CounterTriggerFilter, Duration, Effect, QuantityExpr,
-    ReplacementDefinition, SubAbilityLink, TargetFilter, TriggerDefinition,
+    AbilityDefinition, AbilityKind, ContinuousModification, CounterTriggerFilter, Duration, Effect,
+    QuantityExpr, ReplacementDefinition, SubAbilityLink, TargetFilter, TriggerDefinition,
 };
 use crate::types::counter::CounterType;
 use crate::types::replacements::ReplacementEvent;
+use crate::types::statics::StaticMode;
 use crate::types::triggers::TriggerMode;
 use crate::types::zones::Zone;
 
@@ -561,6 +562,12 @@ fn apply_duration_free_lifetime(effect: &mut Effect) {
     if !matches!(duration, None | Some(Duration::UntilEndOfTurn)) || static_abilities.is_empty() {
         return;
     }
+    // CR 606.3 + CR 611.2a: a loyalty-activation cap a chapter sets is read only
+    // with its own window printed ("twice this turn rather than only once", Urza
+    // Assembles the Titans), so its duration is stated, not the parser default.
+    if static_abilities.iter().any(sets_loyalty_cap_this_turn) {
+        return;
+    }
     match grant_recipients(static_abilities) {
         GrantRecipients::Saga => *duration = Some(Duration::UntilHostLeavesPlay),
         GrantRecipients::Others => *duration = Some(Duration::Permanent),
@@ -571,6 +578,17 @@ fn apply_duration_free_lifetime(effect: &mut Effect) {
             );
         }
     }
+}
+
+/// Whether a grant installs the "this turn" loyalty-activation cap.
+fn sets_loyalty_cap_this_turn(def: &crate::types::ability::StaticDefinition) -> bool {
+    def.modifications.iter().any(|modification| {
+        matches!(
+            modification,
+            ContinuousModification::GrantStaticAbility { definition }
+                if matches!(definition.mode, StaticMode::ModifyActivationLimit { .. })
+        )
+    })
 }
 
 #[cfg(test)]

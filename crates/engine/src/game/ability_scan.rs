@@ -3136,6 +3136,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         // Field-less self-gathering effect: no target/quantity axes to scan.
         Effect::RedistributeLifeTotals => Axes::NONE,
         Effect::ReverseTurnOrder => Axes::NONE,
+        Effect::ExchangeZones { .. } => Axes::NONE,
         // CR 608.2d: a choice between branches reads what its chooser and each branch read.
         Effect::ChooseOneOf {
             chooser,
@@ -6643,6 +6644,7 @@ fn scan_duration(x: &Duration, mode: ScanMode) -> Axes<'_> {
         Duration::UntilEndOfGrantedTurn { turn: _ } => Axes::NONE,
         // CR 611.2a + CR 500.8: a resolved phase identity, likewise.
         Duration::UntilEndOfAddedPhase { entry: _ } => Axes::NONE,
+        Duration::UntilEndOfCombatOnNextTurn => Axes::NONE,
         // CR 611.2b: payload-free, exactly like `UntilHostLeavesPlay` — the
         // controller it is measured against lives on the carrier.
         Duration::WhileControllingHost => Axes::NONE,
@@ -6846,6 +6848,11 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes<'_> {
                 | UnlessPayScaling::PerAffectedWithRef { quantity },
             defended: _,
         } => Axes::CONSERVATIVE.or(scan_quantity_ref(quantity, mode)),
+        StaticCondition::UnlessPermanentsPaid {
+            payment: _,
+            count: _,
+            filter: _,
+        } => Axes::CONSERVATIVE,
         StaticCondition::Unrecognized { text: _ } => Axes::NONE,
         StaticCondition::DuringYourTurn => Axes::NONE,
         StaticCondition::DuringOpponentsTurn => Axes::NONE,
@@ -7583,6 +7590,8 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             Axes::history_of(HistoryMember::TurnNumber)
         }
         ReplacementCondition::CastFromZone { zone: _ } => Axes::NONE,
+        // CR 601.2: a fact fixed as the spell was cast, never a live read.
+        ReplacementCondition::CastRecord { condition: _ } => Axes::NONE,
         ReplacementCondition::EnteredFromZone {
             origin_constraint: _,
             cast_origin: _,
@@ -8047,6 +8056,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -10671,6 +10681,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => FilterReadContext::SnapshotOrEvent,
     }
@@ -11097,6 +11108,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => CensusRole::Relax(RelaxReason::BoundedOrNoPopulation),
     }

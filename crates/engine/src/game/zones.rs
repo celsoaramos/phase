@@ -2856,6 +2856,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::ChaosEnsues
         | EffectKind::RedistributeLifeTotals
         | EffectKind::ReverseTurnOrder
+        | EffectKind::ExchangeZones
         | EffectKind::OpenAttractions
         | EffectKind::RollToVisitAttractions
         | EffectKind::AssembleContraptions

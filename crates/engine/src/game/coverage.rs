@@ -1522,6 +1522,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                         "was in combat since your last upkeep"
                     }
                     ObjectHistoryClaim::MarkedBySource { .. } => "marked by this source",
+                    ObjectHistoryClaim::SharesNameWithCardSplicedOntoTarget => {
+                        "same name as a card spliced onto that spell"
+                    }
                 }
                 .into(),
             ),
@@ -1828,6 +1831,7 @@ fn fmt_duration(d: &Duration) -> String {
         }
         Duration::UntilEndOfGrantedTurn { .. } => "until end of granted turn".to_string(),
         Duration::UntilEndOfAddedPhase { .. } => "during that added phase".to_string(),
+        Duration::UntilEndOfCombatOnNextTurn => "until end of combat on your next turn".to_string(),
         Duration::UntilHostLeavesPlay => "while on battlefield".to_string(),
         Duration::WhileHostOnBattlefield => "while it remains on the battlefield".to_string(),
         Duration::WhileControllingHost => "while its controller controls the source".to_string(),
@@ -5066,6 +5070,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 Some(ObjectSelectionEligibility::NotChosenThisWay) => {
                     d.push(("eligibility".into(), "not chosen this way".to_string()));
                 }
+                Some(ObjectSelectionEligibility::CouldHostSource) => {
+                    d.push(("eligibility".into(), "could host the source".to_string()));
+                }
                 None => {}
             }
             if constraint.is_some() {
@@ -5611,6 +5618,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::ProcessRadCounters
@@ -6628,7 +6636,7 @@ fn fmt_static_condition(cond: &StaticCondition) -> String {
             )
         }
         SC::OpponentPoisonAtLeast { count } => format!("an opponent has {count}+ poison"),
-        SC::UnlessPay { .. } => "unless a cost is paid".into(),
+        SC::UnlessPay { .. } | SC::UnlessPermanentsPaid { .. } => "unless a cost is paid".into(),
         SC::Unrecognized { .. } => "unrecognized".into(),
         SC::DuringYourTurn => "during your turn".into(),
         SC::DuringYourEndStep => "during your end step".into(),
@@ -14649,6 +14657,7 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         // `OpponentPoisonAtLeast` arm sees every change.
         StaticCondition::OpponentPoisonAtLeast { .. } => ("OpponentPoisonAtLeast", Handled),
         StaticCondition::UnlessPay { .. } => ("UnlessPay", Handled),
+        StaticCondition::UnlessPermanentsPaid { .. } => ("UnlessPermanentsPaid", Handled),
         // CR 903.3 / CR 903.3d: resolved by the `ControlsCommander` arm of
         // `layers::evaluate_condition_inner` (both ownership scopes).
         StaticCondition::ControlsCommander { .. } => ("ControlsCommander", Handled),

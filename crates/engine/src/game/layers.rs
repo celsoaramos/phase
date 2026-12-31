@@ -703,6 +703,8 @@ pub(crate) enum PermissionSeam {
     UntapStep,
     /// CR 503.1: the upkeep step.
     UpkeepStep,
+    /// CR 511.2: the end of the combat phase.
+    CombatEnd,
     /// CR 513.1: the end step.
     EndStep,
 }
@@ -831,9 +833,12 @@ fn permission_duration_expires_at(
         // CR 514.2: ends as the cleanup step begins.
         Duration::UntilEndOfTurn => seam == PermissionSeam::Cleanup,
         // CR 511.2: "Effects that last 'until end of combat' expire at the end
-        // of the combat phase." No casting-permission prune runs there, so
-        // cleanup catches this defensively — unchanged behavior.
-        Duration::UntilEndOfCombat => seam == PermissionSeam::Cleanup,
+        // of the combat phase." Cleanup catches one left by a turn with no combat.
+        Duration::UntilEndOfCombat => {
+            matches!(seam, PermissionSeam::CombatEnd | PermissionSeam::Cleanup)
+        }
+        // CR 611.2a: arming rewrites it to `UntilEndOfCombat` as that turn begins.
+        Duration::UntilEndOfCombatOnNextTurn => false,
         // CR 611.2a: "until your next turn" ends as the keyed player's next
         // turn begins — at the untap step that begins it, never at one an
         // effect adds (CR 500.8 + CR 500.9 + CR 500.10 add phases and steps,
@@ -913,7 +918,9 @@ pub(crate) fn casting_permission_duration_is_enforceable(
         // a scope cannot be unselectable at the table and enforceable here.
         Duration::UntilNextTurnOf { player } => permission_scope_is_keyable(player),
         // CR 514.2: turn-start arming rewrites this shape to `UntilEndOfTurn`.
-        Duration::UntilEndOfNextTurnOf { .. } => is_grantee_next_turn_marker(duration),
+        Duration::UntilEndOfNextTurnOf { .. } | Duration::UntilEndOfCombatOnNextTurn => {
+            is_grantee_next_turn_marker(duration)
+        }
         // CR 611.2b: enforceable ONLY on an exile-resident grant, and this is
         // the one arm where residency decides.
         //
@@ -1060,7 +1067,7 @@ pub(super) fn arm_grantee_next_turn_casting_permissions(state: &mut GameState, a
                 }) else {
                     continue;
                 };
-                *duration = Duration::UntilEndOfTurn;
+                *duration = armed_next_turn_duration(duration);
                 // CR 611.2a: a "during your next turn" window opens as that
                 // turn begins — the same moment its deadline is armed.
                 permission.open_stated_window();
@@ -1074,8 +1081,22 @@ fn is_grantee_next_turn_marker(duration: &Duration) -> bool {
         duration,
         Duration::UntilEndOfNextTurnOf {
             player: PlayerScope::Controller
-        }
+        } | Duration::UntilEndOfCombatOnNextTurn
     )
+}
+
+/// CR 611.2a: what a "... your next turn" deadline becomes as that turn begins —
+/// the end of its combat (CR 511.2) or its cleanup step (CR 514.2).
+fn armed_next_turn_duration(duration: &Duration) -> Duration {
+    match duration {
+        Duration::UntilEndOfCombatOnNextTurn => Duration::UntilEndOfCombat,
+        _ => Duration::UntilEndOfTurn,
+    }
+}
+
+/// CR 511.2: the end-of-combat seam for casting permissions.
+pub fn prune_end_of_combat_casting_permissions(state: &mut GameState) {
+    prune_casting_permissions_at(state, PermissionSeam::CombatEnd, None);
 }
 
 /// CR 500.4 + CR 500.8 + CR 500.9 + CR 500.10: the casting-permission seam
@@ -1140,10 +1161,11 @@ pub fn prune_until_next_turn_effects(state: &mut GameState, active_player: Playe
             Duration::UntilEndOfNextTurnOf {
                 player: PlayerScope::SpecificPlayer { id },
             } => Some(id),
+            Duration::UntilEndOfCombatOnNextTurn => Some(e.controller),
             _ => None,
         };
         if armed_for == Some(active_player) {
-            e.duration = Duration::UntilEndOfTurn;
+            e.duration = armed_next_turn_duration(&e.duration);
         }
     }
 
@@ -1402,6 +1424,7 @@ pub(crate) fn prune_lapsed_host_bound_casting_permissions(state: &mut GameState)
                 | Duration::UntilEndOfNextTurnOf { .. }
                 | Duration::UntilEndOfGrantedTurn { .. }
                 | Duration::UntilEndOfAddedPhase { .. }
+                | Duration::UntilEndOfCombatOnNextTurn
                 | Duration::UntilNextStepOf { .. }
                 | Duration::ForAsLongAs { .. }
                 | Duration::UntilSourceExilesAnotherCard
@@ -2635,6 +2658,7 @@ fn static_condition_uses_object_population(condition: &StaticCondition) -> bool 
         | StaticCondition::AnyPlayerAttackedYouLastTurn { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
@@ -2818,6 +2842,7 @@ fn static_condition_characteristic_reads_at(
         | StaticCondition::AnyPlayerAttackedYouLastTurn { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
@@ -2961,6 +2986,7 @@ fn entered_object_perturbs_static_condition(
         | StaticCondition::AnyPlayerAttackedYouLastTurn { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
@@ -3736,6 +3762,24 @@ fn evaluate_condition_inner(
         // restriction remains active. Making the payment optional is a full
         // interactive feature tracked separately from the static-stub cleanup.
         StaticCondition::UnlessPay { .. } => false,
+        // CR 508.1c + CR 118.3: the creature can't attack while its controller can't
+        // pay; when they can, the payment is asked for as attackers are declared.
+        StaticCondition::UnlessPermanentsPaid {
+            payment,
+            count,
+            filter,
+        } => {
+            super::attack_payments::payment_choices(
+                state,
+                controller,
+                source_id,
+                *payment,
+                filter,
+                &[],
+            )
+            .len()
+                < *count as usize
+        }
         // CR 702.166a: True when an optional additional cost (Bargain) was paid for the
         // spell being cast. `source_id` is the spell whose self-spell `ReduceCost` static
         // is being evaluated; read the in-flight cast's `additional_cost_paid` flag.
@@ -6323,6 +6367,7 @@ fn static_condition_reads_life(condition: &StaticCondition) -> bool {
         | StaticCondition::AnyPlayerAttackedYouLastTurn { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
@@ -6466,6 +6511,7 @@ fn static_condition_reads_monarch(condition: &StaticCondition) -> bool {
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::PlayerIsPoisoned { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
@@ -11011,6 +11057,7 @@ fn host_bound_duration_holds(
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
+        | Duration::UntilEndOfCombatOnNextTurn
         | Duration::UntilNextStepOf { .. }
         // CR 611.2b: `transient_duration_holds` owns this reading.
         | Duration::ForAsLongAs { .. }

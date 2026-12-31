@@ -15678,6 +15678,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::SetSchemeInMotion { .. }
                 | Effect::ChaosEnsues
                 | Effect::ReverseTurnOrder
+                | Effect::ExchangeZones { .. }
                 | Effect::RedistributeLifeTotals
                 | Effect::OpenAttractions { .. }
                 | Effect::RollToVisitAttractions

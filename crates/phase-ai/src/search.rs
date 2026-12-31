@@ -2868,6 +2868,7 @@ pub fn fallback_action(
             resume:
                 CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
+                | CostResume::AttackDeclaration { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. },
             ..

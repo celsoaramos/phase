@@ -1475,6 +1475,9 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
             // CR 608.2c: "It costs {4} less to cast this way" (Uvilda, Dean of
             // Perfection) — a pronoun subject binds to the grant only through its
             // trailing "this way".
+            // CR 601.2c: "If that spell doesn't target a creature you control, it
+            // costs {8} more to cast this way" (Mavinda, Students' Advocate).
+            let (i, exempting) = opt(parse_unless_spell_targets_gate).parse(i)?;
             let (i, (caster, pronoun)) = alt((
                 map(parse_cast_this_way_subject, |caster| (caster, false)),
                 value((PlayerRelation::All, true), tag("it costs ")),
@@ -1493,10 +1496,33 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
             // produces `Raise`/`Reduce` — but the fallible constructor is still
             // the one way this type is built, so a future axis cannot bypass it.
             let modifier = CastCostModifier::new(mode, amount).map_err(|_| oracle_err(i))?;
-            Ok((i, modifier.with_caster(caster)))
+            let modifier = modifier.with_caster(caster);
+            Ok((
+                i,
+                match exempting {
+                    Some(filter) => modifier.with_unless_targets(filter),
+                    None => modifier,
+                },
+            ))
         },
     )
     .map(|(modifier, _)| modifier)
+}
+
+/// "if that spell doesn't target <object phrase>, " — the object whose targeting
+/// exempts the spell from the cost change that follows.
+fn parse_unless_spell_targets_gate(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, phrase) = delimited(
+        tag("if that spell doesn't target "),
+        take_until(", "),
+        tag(", "),
+    )
+    .parse(input)?;
+    match parse_type_phrase_folding(phrase) {
+        (TargetFilter::Any, _) => Err(oracle_err(input)),
+        (filter, remainder) if remainder.trim().is_empty() => Ok((rest, filter)),
+        _ => Err(oracle_err(input)),
+    }
 }
 
 fn parses_land_enters_tapped_rider(input: &str) -> bool {
@@ -4820,6 +4846,7 @@ impl ReflexiveGateParent {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions

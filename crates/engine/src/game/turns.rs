@@ -779,6 +779,7 @@ fn complete_end_combat_teardown(state: &mut GameState) {
     state.current_combat_attacker_restriction = None;
     state.current_combat_attacker_restriction_source = None;
     super::layers::prune_end_of_combat_effects(state);
+    super::layers::prune_end_of_combat_casting_permissions(state);
     super::layers::prune_controller_end_combat_step_effects(state, state.active_player);
     expire_live_replacement_definitions(state, |r| {
         matches!(r.expiry, Some(RestrictionExpiry::EndOfCombat))

@@ -1551,6 +1551,36 @@ fn is_regenerates_this_way_rider(defs: &[AbilityDefinition], clause_ir: &ClauseI
         })
 }
 
+/// CR 615.5: "Whenever damage … is prevented this way, <effect>" (Judgment of
+/// Alexander, Samite Ministration) follows each prevention the shield makes, exactly
+/// as the "If damage … is prevented this way" wording does, so it is the shield's
+/// rider and not a delayed trigger watching for an event of its own.
+fn unwrap_whenever_prevented_this_way(def: &mut AbilityDefinition) {
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { trigger, .. },
+        effect,
+        ..
+    } = &mut *def.effect
+    else {
+        return;
+    };
+    let crate::types::triggers::TriggerMode::Unknown(event) = &trigger.mode else {
+        return;
+    };
+    if !crate::parser::oracle_nom::primitives::scan_contains(event, "prevented this way") {
+        return;
+    }
+    let rider = std::mem::replace(
+        &mut **effect,
+        AbilityDefinition::new(def.kind, Effect::NoOp),
+    );
+    def.effect = rider.effect;
+    def.sub_ability = rider.sub_ability;
+    def.repeat_for = rider.repeat_for;
+    def.player_scope = rider.player_scope;
+    def.optional = rider.optional;
+}
+
 /// CR 615.5 + CR 608.2c: true when this clause is a DISTRIBUTIVE rider on a
 /// preceding prevention — "For each 1 damage prevented this way, <effect>".
 /// Conjunct 2 is HEAD-ANCHORED as of #8849: it parses the same leading
@@ -2829,6 +2859,7 @@ fn is_delayed_source_zone_condition(condition: &StaticCondition) -> bool {
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::PlayerIsPoisoned { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::FirstCombatPhaseOfTurn
@@ -3086,6 +3117,7 @@ fn optional_decline_exile_origin(
         | Effect::AbandonScheme
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -5121,6 +5153,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         // follow-up path in `oracle_replacement`.
         if is_prevented_this_way_rider {
             for current in &mut current_defs {
+                unwrap_whenever_prevented_this_way(current);
                 crate::parser::oracle_replacement::rewrite_parent_target_controller_to_post_replacement_source(
                     current,
                 );

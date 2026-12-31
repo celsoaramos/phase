@@ -2268,6 +2268,7 @@ fn legacy_static_condition(x: &StaticCondition) -> bool {
         | StaticCondition::SourceMatchesFilter { .. }
         | StaticCondition::TopOfLibraryMatches { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
@@ -2346,6 +2347,7 @@ fn legacy_duration(x: &Duration) -> bool {
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
+        | Duration::UntilEndOfCombatOnNextTurn
         | Duration::UntilNextStepOf { .. } => false,
         Duration::UntilObjectLeavesPlay { object, .. } => legacy_target_filter(object),
     }
@@ -3761,6 +3763,7 @@ fn legacy_effect(x: &Effect) -> bool {
         // Payload-less keyword action (reverse turn order, CR 103.1) — no
         // tag-bearing field and reads no per-object state.
         Effect::ReverseTurnOrder => false,
+        Effect::ExchangeZones { .. } => false,
         Effect::SwapChosenLabels {
             first: _,
             second: _,
@@ -5437,6 +5440,7 @@ fn rw_duration(x: &Duration) -> RwProfile {
         // member-bound nor event-live.
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
+        | Duration::UntilEndOfCombatOnNextTurn
         | Duration::Permanent => RwProfile::empty(),
         Duration::UntilNextTurnOf { player, .. }
         | Duration::UntilEndOfNextTurnOf { player, .. }
@@ -5718,6 +5722,7 @@ fn rw_effect(
         Effect::ChaosEnsues => (ext_write(StateKind::Other), None),
         // CR 103.1: reverse turn order writes global turn-direction state.
         Effect::ReverseTurnOrder => (ext_write(StateKind::Other), None),
+        Effect::ExchangeZones { .. } => (ext_write(StateKind::HandLibrary), None),
 
         // ---- Hand / library ----
         Effect::Draw { count, target: _ } => {
@@ -8545,7 +8550,9 @@ fn rw_static_condition(x: &StaticCondition) -> RwProfile {
             p
         }
         StaticCondition::Not { condition } => rw_static_condition(condition),
-        StaticCondition::UnlessPay { .. } => RwProfile::conservative(),
+        StaticCondition::UnlessPay { .. } | StaticCondition::UnlessPermanentsPaid { .. } => {
+            RwProfile::conservative()
+        }
         StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking

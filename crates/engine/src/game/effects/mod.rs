@@ -168,6 +168,7 @@ pub mod cloak;
 pub mod exchange_life;
 pub mod exchange_life_totals;
 pub mod exchange_stat;
+pub mod exchange_zones;
 pub mod exile_face_down_pile;
 pub mod exile_from_top_until;
 pub mod exile_top;
@@ -8515,6 +8516,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Planeswalk
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -9176,6 +9178,7 @@ impl MovedObjectsSource {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -9672,6 +9675,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -10181,6 +10185,7 @@ fn node_with_entry_modifications(
         | Effect::RevealTop { .. }
         | Effect::RevealUntil { .. }
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RingTemptsYou
         | Effect::Ripple { .. }
         | Effect::RollDie { .. }
@@ -12487,7 +12492,10 @@ pub(crate) fn lower_target_scoped_duration(
 /// gated action may have moved, so it reads as governed.
 fn duration_outlives_declined_gate(duration: &Duration) -> bool {
     match duration {
-        Duration::UntilEndOfTurn | Duration::UntilEndOfCombat | Duration::Permanent => true,
+        Duration::UntilEndOfTurn
+        | Duration::UntilEndOfCombat
+        | Duration::UntilEndOfCombatOnNextTurn
+        | Duration::Permanent => true,
         // CR 611.2a + CR 500.7: the granted-turn window names the grant's own
         // turn identity, nothing the gated action produced — and the bind
         // prelude fails closed when the grant itself was declined, so this is
@@ -12876,6 +12884,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -14235,6 +14244,7 @@ fn effect_fields_read_filter_population(
         | Effect::Planeswalk
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -14298,6 +14308,7 @@ fn duration_reads_filter_population(
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
+        | Duration::UntilEndOfCombatOnNextTurn
         | Duration::UntilHostLeavesPlay
         | Duration::WhileHostOnBattlefield
         | Duration::WhileControllingHost
@@ -14532,6 +14543,7 @@ fn static_condition_reads_filter_population(
         | StaticCondition::PlayerAttackedPlayer { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringYourEndStep
@@ -15136,6 +15148,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::CastVariantPaid { .. }
         | ReplacementCondition::TurnUpCostSourcePaid { .. }
         | ReplacementCondition::CastFromZone { .. }
+        | ReplacementCondition::CastRecord { .. }
         | ReplacementCondition::EnteredFromZone { .. }
         | ReplacementCondition::YouAttackedThisTurn
         | ReplacementCondition::OpponentDamagedThisTurn
@@ -19176,6 +19189,7 @@ fn resolve_legacy_effect(
         Effect::SetSchemeInMotion { .. } => set_scheme_in_motion::resolve(state, ability, events),
         Effect::ChaosEnsues => chaos_ensues::resolve(state, ability, events),
         Effect::ReverseTurnOrder => reverse_turn_order::resolve(state, ability, events),
+        Effect::ExchangeZones { .. } => exchange_zones::resolve(state, ability, events),
         Effect::OpenAttractions { .. } | Effect::RollToVisitAttractions => {
             attractions::resolve(state, ability, events)
         }

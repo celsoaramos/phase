@@ -31,6 +31,7 @@ use crate::parser::oracle_target::{
 };
 use crate::parser::oracle_util::parse_subtype;
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::PermanentPayment;
 use crate::types::ability::{
     is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentKind, AttachmentReferent,
     AttackedYouScope, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
@@ -13938,6 +13939,33 @@ pub(crate) fn parse_there_are_battlefield_count_clause(
     )
 }
 
+/// CR 205.3i + CR 205.4a: the kinds in "basic, Sphere, or Locus land card" / "basic,
+/// Sphere, and Locus lands", which share the one noun after them: "basic" is a
+/// supertype, every other entry a land type. The noun is left for the caller.
+pub(crate) fn parse_land_kind_list(input: &str) -> OracleResult<'_, Vec<TypedFilter>> {
+    let basic = value(
+        TypedFilter::land().properties(vec![FilterProp::HasSupertype {
+            value: crate::types::card_type::Supertype::Basic,
+        }]),
+        tag("basic"),
+    );
+    let land_type = map_opt(take_while1(|c: char| c.is_alphabetic()), |word: &str| {
+        crate::parser::oracle_util::is_subtype_word(word).then(|| {
+            let mut land = TypedFilter::land();
+            land.type_filters.push(TypeFilter::Subtype(
+                crate::parser::oracle_util::canonicalize_subtype_name(word),
+            ));
+            land
+        })
+    });
+    let (rest, first) = terminated(basic, tag(", ")).parse(input)?;
+    let (rest, mut kinds) =
+        nom::multi::separated_list1(alt((tag(", and "), tag(", or "), tag(", "))), land_type)
+            .parse(rest)?;
+    kinds.insert(0, first);
+    Ok((rest, kinds))
+}
+
 fn parse_there_are_conditions_with_quantity(
     input: &str,
     parse_quantity: for<'a> fn(&'a str) -> OracleResult<'a, QuantityRef>,
@@ -13955,6 +13983,26 @@ fn parse_there_are_conditions_with_quantity(
     }
     let (rest, _) = tag("there are ").parse(input)?;
     let (rest, (comparator, n)) = parse_cardinality_threshold(rest)?;
+    // CR 201.2: "there are nine or more lands with different names among the basic,
+    // Sphere, and Locus lands you control" (Monument to Perfection).
+    if let Ok((rest, lands)) = delimited(
+        tag::<_, _, OracleError<'_>>("lands with different names among the "),
+        parse_land_kind_list,
+        tag(" lands you control"),
+    )
+    .parse(rest.trim_start())
+    {
+        let qty = QuantityRef::ObjectCountDistinct {
+            filter: TargetFilter::Or {
+                filters: lands
+                    .into_iter()
+                    .map(|land| TargetFilter::Typed(land.controller(ControllerRef::You)))
+                    .collect(),
+            },
+            qualities: vec![SharedQuality::Name],
+        };
+        return Ok((rest, make_quantity_comparison(qty, comparator, n)));
+    }
     match parse_filtered_zone_card_count(rest) {
         Ok((rest, qty)) => return Ok((rest, make_quantity_comparison(qty, comparator, n))),
         Err(nom::Err::Error(_)) => {}
@@ -15535,6 +15583,46 @@ fn parse_unless_pay_condition(input: &str) -> OracleResult<'_, StaticCondition> 
     ))
 }
 
+/// CR 118.12a + CR 508.1h: "you sacrifice two islands" (Leviathan), "you sacrifice a
+/// land" (Exalted Dragon), "you return an enchantment you control to its owner's hand"
+/// (Floodtide Serpent), after "unless".
+fn parse_permanents_paid(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, payment) = alt((
+        value(PermanentPayment::Sacrifice, tag("you sacrifice ")),
+        value(PermanentPayment::ReturnToHand, tag("you return ")),
+    ))
+    .parse(input)?;
+    let (rest, count) = alt((
+        value(1, parse_article),
+        terminated(parse_number, multispace1),
+    ))
+    .parse(rest)?;
+    let (filter, rest) = parse_type_phrase_folding(rest);
+    let TargetFilter::Typed(filter) = filter else {
+        return Err(oracle_err(input));
+    };
+    let rest = match payment {
+        PermanentPayment::Sacrifice => rest,
+        PermanentPayment::ReturnToHand => {
+            let (rest, _) = alt((
+                tag("to its owner's hand"),
+                tag("to their owner's hand"),
+                tag("to their owners' hands"),
+            ))
+            .parse(rest.trim_start())?;
+            rest
+        }
+    };
+    Ok((
+        rest,
+        StaticCondition::UnlessPermanentsPaid {
+            payment,
+            count,
+            filter: TargetFilter::Typed(filter),
+        },
+    ))
+}
+
 /// Parse an "unless" condition, wrapping the inner condition in `Not`.
 ///
 /// `active_static_definitions` treats a static's `condition` as "restriction
@@ -15549,6 +15637,10 @@ fn parse_unless_pay_condition(input: &str) -> OracleResult<'_, StaticCondition> 
 /// today — if `parse_resolution_context_conditions` later gains another, this
 /// `match` is the single place that must exclude it.
 pub(crate) fn parse_unless_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    // Likewise negative-polarity: true while the cost can't be paid.
+    if let Ok(paid) = parse_permanents_paid(input) {
+        return Ok(paid);
+    }
     let (rest, inner) = parse_inner_condition(input)?;
     let condition = match inner {
         // Already negative-polarity — leave raw, do not double-negate.

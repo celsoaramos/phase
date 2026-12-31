@@ -932,6 +932,9 @@ pub struct ObjectHistory {
     /// counter on it and have not removed one since, with that kind.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marked_by: Vec<(ObjectIncarnationRef, CounterType)>,
+    /// CR 702.47c: the names of the cards spliced onto it as it was last cast.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spliced_names: Vec<String>,
 }
 
 impl ObjectHistory {

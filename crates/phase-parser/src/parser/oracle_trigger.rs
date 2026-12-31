@@ -10496,6 +10496,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         | StaticCondition::SourceAttachedToCreature
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::EnchantedIsFaceDown
         // CR 311.2 / CR 901.7: plane face-up status is a duration-only continuous-
@@ -15288,8 +15289,13 @@ fn parse_cast_time_snapshot_intervening_if(input: &str) -> Option<(&str, Trigger
     )
     .parse(input)
     .ok()?;
-    let condition = parse_cast_time_snapshot_condition(clause)?;
-    Some((rest, cast_time_snapshot_trigger_condition(condition)?))
+    Some((rest, parse_cast_time_snapshot_gate(clause)?))
+}
+
+/// CR 601.2: a whole cast-time snapshot condition, in the vocabulary a permanent's
+/// own abilities read it from.
+pub(crate) fn parse_cast_time_snapshot_gate(clause: &str) -> Option<TriggerCondition> {
+    cast_time_snapshot_trigger_condition(parse_cast_time_snapshot_condition(clause)?)
 }
 
 /// Lowers the two cast-time snapshot `AbilityCondition` shapes to their

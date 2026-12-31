@@ -2015,8 +2015,18 @@ fn history_claim_holds(
     claim: &ObjectHistoryClaim,
     source: ObjectId,
     controller: Option<PlayerId>,
+    ability: Option<&ResolvedAbility>,
 ) -> bool {
     match claim {
+        // CR 608.2h: the spell may have left the stack; it keeps the record.
+        ObjectHistoryClaim::SharesNameWithCardSplicedOntoTarget => ability
+            .into_iter()
+            .flat_map(|ability| &ability.targets)
+            .filter_map(|target| match target {
+                TargetRef::Object(id) => state.objects.get(id)?.history.as_ref(),
+                TargetRef::Player(_) => None,
+            })
+            .any(|history| history.spliced_names.contains(&object.name)),
         // CR 502.3: on the battlefield, untapped, before this turn's untap step.
         ObjectHistoryClaim::StartedTurnUntapped => {
             object.zone == Zone::Battlefield
@@ -15269,9 +15279,14 @@ fn matches_filter_prop(
             .get(&object_id)
             .is_some_and(|object| state.attacked_during_last_turn_of(object.controller, object_id)),
         FilterProp::BlockedThisTurn => state.creatures_blocked_this_turn.contains(&object_id),
-        FilterProp::History { claim } => {
-            history_claim_holds(state, obj, claim, source.id, source.controller)
-        }
+        FilterProp::History { claim } => history_claim_holds(
+            state,
+            obj,
+            claim,
+            source.id,
+            source.controller,
+            source.ability,
+        ),
         // CR 701.14a + CR 400.7: fought this turn, keyed by exact incarnation.
         FilterProp::FoughtThisTurn => state
             .creatures_fought_this_turn

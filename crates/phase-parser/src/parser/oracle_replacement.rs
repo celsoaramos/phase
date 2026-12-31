@@ -178,6 +178,9 @@ fn parse_replacement_line_inner(
     // … . If you do, it enters with twice that many +1/+1 counters on it.")
     // reads both sentences into one replacement, so it dispatches above the
     // enters-with gate below.
+    if let Some(def) = parse_as_enters_choose_host(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_exchange_text_box(&norm_lower, &text) {
         return Some(def);
     }
@@ -1685,6 +1688,68 @@ fn parse_as_enters_exile_from_graveyards(
             .execute(continuation)
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// Classifier probe for [`parse_as_enters_choose_host`].
+pub(crate) fn is_as_enters_choose_host(lower: &str) -> bool {
+    parse_as_enters_choose_host(lower, lower).is_some()
+}
+
+/// CR 301.5b + CR 614.12a: "As this Equipment enters, choose a creature you control it
+/// could be attached to. If you do, it enters attached to that creature." (Grifter's
+/// Blade) — the host is chosen, not targeted, as the Equipment enters; with no such
+/// creature it enters unattached.
+fn parse_as_enters_choose_host(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, host) = all_consuming(delimited(
+        (
+            tag::<_, _, OracleError<'_>>("as "),
+            alt((tag("~"), tag("this equipment"))),
+            tag(" enters, choose "),
+        ),
+        take_until(" it could be attached to"),
+        (
+            tag(" it could be attached to. if you do, it enters attached to that creature"),
+            opt(char('.')),
+        ),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    let (filter, unread) = parse_type_phrase_folding(host);
+    if !matches!(filter, TargetFilter::Typed(_)) || !unread.trim().is_empty() {
+        return None;
+    }
+    let execute = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter,
+            min: 1,
+            max: Some(1),
+            cardinality: Some(ObjectSelectionCardinality::Exactly { count: 1 }),
+            eligibility: Some(crate::types::ability::ObjectSelectionEligibility::CouldHostSource),
+            constraint: None,
+        },
+    )
+    .sub_ability(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+            selection: Default::default(),
+        },
+    ));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),
     )
@@ -8169,6 +8234,13 @@ fn extract_enters_with_only_if_suffix(payload_sentence: &str) -> EntersWithGate 
         return EntersWithGate::Absent;
     };
     let condition_text = condition_text.trim().trim_end_matches('.');
+    // CR 601.2: "if you revealed a Dragon card or controlled a Dragon as you cast
+    // this spell" (Scaleguard Sentinels).
+    if let Some(condition) = super::oracle_trigger::parse_cast_time_snapshot_gate(condition_text) {
+        return EntersWithGate::Parsed(ReplacementCondition::CastRecord {
+            condition: Box::new(condition),
+        });
+    }
     let Ok((rest, condition)) = parse_inner_condition(condition_text) else {
         return EntersWithGate::Unparsed;
     };
@@ -10061,6 +10133,7 @@ fn replacement_condition_from_static(
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::PlayerIsPoisoned { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringYourEndStep
         | StaticCondition::DuringOpponentsEndStep
@@ -11921,6 +11994,7 @@ fn parse_graveyard_redirect_replacement(
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
         | Some(Duration::UntilEndOfAddedPhase { .. })
+        | Some(Duration::UntilEndOfCombatOnNextTurn)
         | Some(Duration::UntilNextStepOf { .. }) => return None,
         // CR 604.2 + CR 611.2b: these end on an event or a condition rather
         // than a turn window, so `expiry: None` is the CORRECT answer, not an
@@ -15117,7 +15191,12 @@ fn parse_damage_source_subject(subject: &str) -> Option<TargetFilter> {
     } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("you control").parse(tail) {
         filter = filter.controller(ControllerRef::You);
         tail = rest.trim();
-    } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("an opponent controls").parse(tail) {
+    } else if let Ok((rest, _)) = alt((
+        tag::<_, _, OracleError<'_>>("an opponent controls"),
+        tag("your opponents control"),
+    ))
+    .parse(tail)
+    {
         filter = filter.controller(ControllerRef::Opponent);
         tail = rest.trim();
     }
@@ -19554,6 +19633,7 @@ fn stated_clause_expiry(clause_lower: &str, window_anchor: &str) -> StatedClause
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
         | Some(Duration::UntilEndOfAddedPhase { .. })
+        | Some(Duration::UntilEndOfCombatOnNextTurn)
         | Some(Duration::UntilNextStepOf { .. }) => StatedClauseExpiry::Unsupported,
         // Not turn windows: these end on an event or a condition, so `None` is the
         // CORRECT answer, not an unmapped one — the battlefield-exit prune in
@@ -21364,6 +21444,18 @@ pub(crate) fn rewrite_triggering_source_to_post_replacement_damage_source(
             *f = TargetFilter::PostReplacementDamageSource;
         }
     });
+    // "each commander creature you control deals damage … to that creature"
+    // (Judgment of Alexander) names its recipient outside the target slot.
+    if let Effect::EachSourceDealsDamage {
+        recipient:
+            crate::types::ability::EachDamageRecipient::Shared(
+                recipient @ TargetFilter::TriggeringSource,
+            ),
+        ..
+    } = &mut *def.effect
+    {
+        *recipient = TargetFilter::PostReplacementDamageSource;
+    }
     if let Some(sub) = def.sub_ability.as_mut() {
         rewrite_triggering_source_to_post_replacement_damage_source(sub);
     }
