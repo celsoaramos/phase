@@ -217,8 +217,8 @@
    "trechos": [
     "Vial Smasher deals damage equal to that spell's mana value to that player or a planeswalker that player controls."
    ],
-   "resultado": "defeito",
-   "nota": "O planeswalker alternativo é filtrado por controller You, não pelo oponente sorteado."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. O controlador escolhe entre o oponente sorteado e um planeswalker dele."
   },
   {
    "carta": "Arcane Artisan",
@@ -253,8 +253,8 @@
    "trechos": [
     "Whenever this creature deals combat damage to a player, destroy target nonland permanent of that player's choice that one of your opponents controls."
    ],
-   "resultado": "defeito",
-   "nota": "O alvo é escolhido pelo controlador entre quaisquer permanentes; falta \"of that player's choice\" e \"that one of your opponents controls\"."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. Quem escolhe o alvo é o jogador que sofreu o dano."
   },
   {
    "carta": "Boltbender",
@@ -329,8 +329,8 @@
     "For each permanent chosen this way, its controller may exile it.",
     "Then if one or more of the chosen permanents are still on the battlefield, you search your library for up to that many land cards, put them onto the battlefield tapped, then shuffle."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o efeito sobre as permanentes escolhidas usa controlador You em vez de cada oponente."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. Cada controlador decide sobre o permanente dele; a busca conta os que ficaram."
   },
   {
    "carta": "Drach'Nyen",
@@ -413,8 +413,8 @@
    "trechos": [
     "target opponent gains control of it."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: falta o alvo \"target opponent\" que ganha o controle."
+   "resultado": "certa",
+   "nota": "Certa, conferida na card/mf-cobertura-20261230-mec55. O oponente que bloqueou ou foi bloqueado ganha o controle; teste joga a carta."
   },
   {
    "carta": "Gomazoa",
@@ -494,8 +494,8 @@
    "trechos": [
     "At the beginning of your upkeep, draw a card unless target opponent sacrifices a creature of their choice or pays 3 life."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o sacrifício recai em You e falta a opção \"or pay 3 life\" do oponente."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. O oponente alvo pode sacrificar criatura ou pagar 3 de vida para evitar a compra."
   },
   {
    "carta": "Into the Pit",
@@ -557,8 +557,8 @@
    "trechos": [
     "Then attach this Aura to another one of your opponents chosen at random."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o Attach da troca de jogador encantado aceita qualquer objeto em vez de outro oponente."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. A Aura vai para outro oponente sorteado; com um só, fica."
   },
   {
    "carta": "Magus of the Arena",
@@ -567,8 +567,8 @@
     "and target creature of an opponent's choice they control.",
     "Those creatures fight each other."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o segundo alvo usa controlador You; deveria ser criatura de um oponente."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. O oponente escolhe a criatura dele."
   },
   {
    "carta": "Mandate of Abaddon",
@@ -603,8 +603,8 @@
    "trechos": [
     "At the beginning of each opponent's upkeep, Mogis deals 2 damage to that player unless they sacrifice a creature of their choice."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o sacrifício recai em You e quem paga é o Controller, não o oponente."
+   "resultado": "certa",
+   "nota": "Certa, conferida na card/mf-cobertura-20261230-mec55. A escolha é do oponente da manutenção; mesa de 3 jogadores; teste joga a carta."
   },
   {
    "carta": "Moonlight Bargain",
@@ -695,8 +695,8 @@
     "Whenever you copy a spell, up to one target opponent may also copy that spell.",
     "They may choose new targets for that copy."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: falta o alvo oponente e o controle da cópia."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. Até um oponente alvo pode copiar a mágica e escolher novos alvos."
   },
   {
    "carta": "Peel from Reality",
@@ -732,8 +732,8 @@
    "trechos": [
     "If you win, creatures that player controls don't untap during the player's next untap step."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o CantUntap usa controlador You em vez do jogador da moeda."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. Trava as criaturas do oponente do clash por uma etapa de desvirar."
   },
   {
    "carta": "Ravenous Slime",
@@ -807,8 +807,8 @@
    "trechos": [
     "For each opponent, choose up to one target creature that player controls."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o efeito usa controlador You."
+   "resultado": "certa",
+   "nota": "Certa, conferida na card/mf-cobertura-20261230-mec55. Atinge até uma criatura de cada oponente e pode pular um deles; teste joga a carta."
   },
   {
    "carta": "Silver Shroud Costume",
@@ -825,8 +825,8 @@
    "trechos": [
     "If this is the second time this ability has resolved this turn, that creature attacks during its controller's next combat phase if able."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o \"must attack\" dura até o próximo combate do controlador do gatilho, não do controlador da criatura."
+   "resultado": "certa",
+   "nota": "Certa, conferida na card/mf-cobertura-20261230-mec55. O ataque obrigatório vale no combate do controlador da criatura; mesa de 3 jogadores; teste joga a carta."
   },
   {
    "carta": "Sorin, Lord of Innistrad",
@@ -864,8 +864,8 @@
    "trechos": [
     "When this creature enters, distribute X +1/+1 counters among it and any number of commanders."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: a distribuição não tem alvos."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. Distribui na resolução entre ela e comandantes, sem alvo."
   },
   {
    "carta": "Summons of Saruman",
@@ -903,8 +903,8 @@
     "{1}{B}, {T}: Choose a player with the most life or tied for most life.",
     "Target creature can't be blocked by creatures that player controls this turn."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o alvo aceita qualquer jogador e o filtro usa You."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. Só jogadores com mais vida; só as criaturas do escolhido não bloqueiam."
   },
   {
    "carta": "The Peregrine Dynamo",
@@ -978,8 +978,8 @@
     "When you do, tap the copied creature",
     "and it doesn't untap during its controller's untap step for as long as you control this creature."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: o CantUntap recai em SelfRef em vez da criatura copiada."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. Vira e trava a criatura copiada enquanto você controlar o Muro."
   },
   {
    "carta": "War Cadence",
@@ -987,8 +987,8 @@
    "trechos": [
     "{X}{R}: This turn, creatures can't block unless their controller pays {X} for each blocking creature they control."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: só criaturas de oponentes; deveria valer para todas as que bloqueiam."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. Taxa todas as criaturas e usa o X anunciado."
   },
   {
    "carta": "Warbriar Blessing",
@@ -1023,8 +1023,8 @@
    "trechos": [
     "When this creature enters, prevent the next 5 damage that would be dealt this turn to any number of targets, divided as you choose."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: a prevenção não tem divisão nem alvos."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. A prevenção é dividida entre os alvos."
   },
   {
    "carta": "Arwen, Weaver of Hope",
@@ -1071,8 +1071,8 @@
     "Each opponent faces a villainous choice",
     "or that player exiles the top four cards of their library"
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: exila o topo do grimório do Controller em vez do jogador escolhido."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. Cada oponente encara a escolha e exila do próprio grimório."
   },
   {
    "carta": "Genesis of the Daleks",
@@ -1080,8 +1080,8 @@
    "trechos": [
     "IV — Target opponent faces a villainous choice — Destroy all Dalek creatures and each of your opponents loses life equal to the total power of Daleks that died this turn, or destroy all non-Dalek creatures."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: falta o alvo oponente."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. A escolha é do oponente alvo; a perda de vida vale uma vez por oponente."
   },
   {
    "carta": "Goblin Kaboomist",
@@ -1098,8 +1098,8 @@
    "trechos": [
     "If you win the flip, destroy the creature you chose. If you lose the flip, destroy the creature your opponent chose."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: os dois resultados destroem ParentTarget."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55. O oponente escolhe o segundo alvo; cada resultado destrói a criatura certa."
   },
   {
    "carta": "Pack Leader",
@@ -1127,8 +1127,8 @@
    "trechos": [
     "For each creature destroyed this way, its controller creates a 3/3 green Mutant creature token with deathtouch."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: não força uma criatura por jogador e o dono da ficha está errado."
+   "resultado": "certa",
+   "nota": "Certa, conferida na card/mf-cobertura-20261230-mec55. Um alvo por jogador e a ficha vai para o dono certo; mesa de 3 jogadores; teste joga a carta."
   },
   {
    "carta": "The Dalek Emperor",
@@ -1137,8 +1137,8 @@
     "Other Daleks you control have haste.",
     "At the beginning of combat on your turn, each opponent faces a villainous choice — That player sacrifices a creature of their choice, or you create a 3/3 black Dalek artifact creature token with menace."
    ],
-   "resultado": "defeito",
-   "nota": "Leitura: não é por oponente."
+   "resultado": "certa",
+   "nota": "Certa, conferida na card/mf-cobertura-20261230-mec55. Cada oponente faz a própria escolha; mesa de 3 jogadores; teste joga a carta."
   },
   {
    "carta": "Yannik, Scavenging Sentinel",

@@ -14180,8 +14180,9 @@
   },
   {
    "carta": "Arcane Lighthouse",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só tira hexproof e shroud; falta 'não podem ter hexproof ou shroud' até o fim do turno."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: as criaturas de todos os oponentes perdem hexproof e shroud e não podem ganhá-los de volta até o fim do turno; as suas ficam como estão; mesa de 3 jogadores; teste arcane_lighthouse_keeps_hexproof_and_shroud_off",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Assault Suit",
@@ -14191,8 +14192,9 @@
   },
   {
    "carta": "Curse of Inertia",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só vira (tap); falta a escolha entre virar e desvirar, feita pelo jogador que ataca."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: quem ataca o jogador encantado escolhe o alvo, decide se usa e escolhe entre virar e desvirar; mesa de 3 jogadores; teste curse_of_inertia_lets_the_attacker_tap_or_untap",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Deathmist Raptor",
@@ -14201,8 +14203,9 @@
   },
   {
    "carta": "Altered Ego",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Faltam os X marcadores +1/+1 na cópia."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a cópia entra com os X marcadores +1/+1 pagos; com X = 0 não ganha nenhum, e recusar a cópia também não; teste altered_ego_enters_with_x_counters_as_the_copy",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Bathe in Light",
@@ -14235,13 +14238,15 @@
   },
   {
    "carta": "Shifting Shadow",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Não anexa a Aura à nova criatura."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: destrói a criatura, põe em campo a primeira criatura revelada e a Aura passa para ela; teste shifting_shadow_moves_to_the_revealed_creature",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Sword of Hours",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta a rolagem de d12; dobra os marcadores sempre."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: rola o d12 e só dobra os marcadores se o resultado passa do dano causado ou é 12; teste sword_of_hours_doubles_only_on_a_high_roll",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Sword of the Paruns",
@@ -14257,8 +14262,9 @@
   },
   {
    "carta": "Vizier of Many Faces",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O tipo Zumbi entra sempre; falta a parte do embalsamar (branca, sem custo de mana, Zumbi só no token)."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: conjurado da mão é uma cópia igual ao original; branco, sem custo de mana e Zumbi só no token do embalsamar; teste vizier_cast_from_hand_is_a_plain_copy",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Swift Reconfiguration",
@@ -14280,8 +14286,9 @@
   },
   {
    "carta": "Archon of Coronation",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A estática não tem efeito ('dano não faz você perder vida' enquanto é monarca)."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: enquanto você é o monarca o dano não tira vida, mas é causado: o vínculo com a vida funciona e o dano de combate toma a coroa; mesa de 3 jogadores; teste archon_of_coronation_damage_costs_no_life_while_monarch",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Arterial Alchemy",
@@ -14297,8 +14304,9 @@
   },
   {
    "carta": "Bounty of Skemfar",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só a parte do terreno; falta 'até um card de Elfo para a mão'."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec55): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores (bounty_of_skemfar_puts_the_land_tapped_and_the_elf_in_hand). A segunda escolha \"and up to one Elf card\" com o verbo elidido virou a segunda retenção do Dig: o terreno entra virado, só o Elf pode ir para a mão e o resto vai para o fundo; recusando as duas, as seis voltam ao fundo (CR 608.2c + CR 701.20e).",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Brotherhood Scribe",
@@ -14314,13 +14322,15 @@
   },
   {
    "carta": "Concerted Effort",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Landwalk fica como palavra-chave desconhecida, e a condição é contínua em vez de checada na resolução."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o que as criaturas ganham é decidido na resolução e dura até o fim do turno, mesmo se quem tinha a habilidade morrer; landwalk e proteção passam as habilidades concretas; teste concerted_effort_shares_what_they_have_as_it_resolves",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Conspicuous Snoop",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'jogue com o card do topo revelado' e a concessão das habilidades ativadas do Goblin do topo."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec55): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores (conspicuous_snoop_has_the_top_goblin_cards_activated_abilities). Enquanto o topo do grimório é um card de Goblin, a criatura tem e usa as habilidades ativadas dele; quando o topo deixa de ser Goblin, elas somem (CR 401.2 + CR 613.1f).",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Contaminant Grafter",
@@ -14341,8 +14351,9 @@
   },
   {
    "carta": "Demonic Covenant",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Sacrifica sempre; falta a condição de os dois cards moídos compartilharem todos os tipos."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: só é sacrificada se as duas cartas trituradas têm exatamente os mesmos tipos; duas cópias juntas pedem a ordem dos gatilhos; teste demonic_covenant_is_sacrificed_only_on_the_same_card_types",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Dream Cache",
@@ -14357,8 +14368,9 @@
   },
   {
    "carta": "Estrid's Invocation",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'entrar como cópia de um encantamento que você controla'; só sobra o gatilho concedido a si mesma."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: entra como cópia do encantamento, e na manutenção pode sair e voltar como outra cópia; teste estrids_invocation_*",
+   "branch": "card/mf-relatos-20261230-14"
   },
   {
    "carta": "Field-Tested Frying Pan",
@@ -14378,8 +14390,9 @@
   },
   {
    "carta": "Flesh Duplicate",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Põe Vanishing 3 sempre, mesmo se a criatura copiada já tem vanishing, e a cópia não entra com os 3 marcadores de tempo."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: ganha vanishing 3 e entra com três marcadores de tempo só se a criatura copiada não tem vanishing; se tem, vale o dela; teste flesh_duplicate_enters_with_three_time_counters",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Holy Avenger",
@@ -14389,8 +14402,9 @@
   },
   {
    "carta": "Idris, Soul of the TARDIS",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'tem todas as habilidades ativadas e desencadeadas do card exilado'; só o +X/+X está lá."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: tem as habilidades ativadas e desencadeadas do artefato exilado e o +X/+X; o artefato volta quando ela sai; teste idris_has_the_abilities_of_the_exiled_artifact",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Illuna, Apex of Wishes",
@@ -14412,23 +14426,27 @@
   },
   {
    "carta": "Kestia, the Cultivator",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: uma criatura encantada por outra Aura ataca e não compra; o filtro só aceita a criatura encantada pela própria Kestia."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: compra por qualquer criatura encantada, ou criatura encantamento, sua que ataque, não só pela que Kestia encanta; teste kestia_sees_any_enchanted_or_enchantment_creature_you_control",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Kolvori, God of Kinship",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A mana da Ringhart Crest só serve para o tipo escolhido; falta 'ou uma mágica de criatura lendária'."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a mana da Ringhart Crest paga criatura do tipo escolhido ou criatura lendária, e nada mais; teste ringhart_crest_mana_pays_for_legendary_creatures_too",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Mage's Attendant",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O token Wizard sai sem a habilidade de anular; o 'unless pays {1}' foi parar no gatilho de entrada."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o token Wizard tem a habilidade de anular a menos que o controlador pague {1}; a entrada da criatura não pede pagamento; teste mages_attendant_token_counters_unless_paid",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "March from Velis Vel",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'e ganham ímpeto até o fim do turno'."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: só os seus terrenos do tipo escolhido viram cópia da criatura, com ímpeto, e voltam no fim do turno; teste march_from_velis_vel_copies_have_haste",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "March of the Canonized",
@@ -14450,8 +14468,9 @@
   },
   {
    "carta": "Moritte of the Frost",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'snow' e os dois marcadores +1/+1 a mais quando copia uma criatura."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: copiando criatura fica lendária, da neve, com dois marcadores +1/+1 e changeling; copiando um artefato fica só lendária e da neve; teste moritte_copying_a_creature_gets_counters_and_changeling",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Mr. Foxglove",
@@ -14467,8 +14486,9 @@
   },
   {
    "carta": "Nightshade Assassin",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta revelar X cards pretos; o −X/−X usa o X do custo (zero)."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec55): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores (nightshade_assassin_shrinks_by_the_black_cards_revealed). \"reveal X black cards in your hand\" deixa escolher quantas cartas pretas revelar, e o -X/-X usa esse número: revelando duas, a 4/4 do oponente fica 2/2 (CR 107.3f + CR 107.3i).",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Noble Quarry",
@@ -14489,8 +14509,9 @@
   },
   {
    "carta": "Radiant Destiny",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'com a bênção da cidade elas também têm vigilância'; a estática ficou vazia."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec55): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores (radiant_destiny_gives_its_creatures_vigilance_with_the_blessing). \"they also have vigilance\" vale para as criaturas do tipo escolhido enquanto você tem a bênção da cidade; sem a bênção, só o +1/+1 (CR 611.3a).",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Roar of Resistance",
@@ -14505,8 +14526,9 @@
   },
   {
    "carta": "Scattering Stroke",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: anula e ganha o clash, mas a mana fica para a fase principal pré-combate do próximo turno; pula a fase principal pós-combate do mesmo turno."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec55): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores (scattering_stroke_adds_the_mana_in_the_same_turns_postcombat_main). \"your next main phase\" dispara na primeira fase principal do controlador que começar, inclusive a pós-combate do mesmo turno; clash perdido não dá mana (CR 505.1 + CR 603.7a).",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Struggle for Project Purity",
@@ -14534,8 +14556,9 @@
   },
   {
    "carta": "The Ruinous Powers",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A perda de vida dispara na próxima mágica que você conjurar, qualquer uma; falta 'conjurada desta forma' (o card exilado)."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec55): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores (the_ruinous_powers_drains_the_owner_when_the_exiled_card_is_cast). Exila o topo do grimório do oponente sorteado, e só conjurar esse card faz o dono dele perder vida igual ao valor de mana; outra mágica não dispara nada (CR 608.2c + CR 603.7c).",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Urza's Rage",
@@ -14550,13 +14573,15 @@
   },
   {
    "carta": "Venture Forth",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O terreno exilado não entra no campo; só o resto vai para o fundo."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec55): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores (venture_forth_puts_the_found_land_onto_the_battlefield_and_the_rest_on_the_bottom). O terreno achado pelo exílio entra no campo e as cartas puladas vão para o fundo; ela vai para o exílio com três marcadores de tempo (CR 608.2c).",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Voracious Bibliophile",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Dispara em qualquer mágica sua; falta 'com um ou mais alvos', e o número de cards não é o de alvos."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: só dispara com mágica que tem alvo e compra uma carta por alvo; mesa de 3 jogadores; teste voracious_bibliophile_draws_one_card_per_target",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Vraska the Unseen",
@@ -14583,8 +14608,9 @@
   },
   {
    "carta": "Death in Heaven",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O capítulo III devolve as criaturas com a face para cima; falta 'com a face para baixo, como artefatos criatura Cyberman 2/2'."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec55): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores (death_in_heaven_chapter_three_returns_its_creatures_face_down). O capítulo III põe as criaturas exiladas pela Saga viradas para baixo sob o seu controle, como 2/2 Cyberman artefato; o que outro efeito exilou fica no exílio (CR 708.2a + CR 708.3).",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Haldir, Lórien Lieutenant",
@@ -14594,8 +14620,9 @@
   },
   {
    "carta": "Nacatl War-Pride",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'deve ser bloqueada por exatamente uma criatura se possível'; virou uma habilidade vazia."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: ela e as cópias devem ser bloqueadas por exatamente uma criatura cada, se possível; X conta só as criaturas do jogador defensor; mesa de 3 jogadores; teste nacatl_war_pride_wants_exactly_one_blocker_each",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Planar Chaos",
@@ -14605,8 +14632,9 @@
   },
   {
    "carta": "Soulflayer",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Ganha todas as palavras-chave sem condição; falta checar as criaturas exiladas pelo delve."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: só tem as palavras-chave das criaturas exiladas pelo delve dela; sem nenhuma, não ganha nada; teste soulflayer_has_only_the_keywords_of_the_delved_creatures",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Angel of Serenity",
@@ -14969,9 +14997,9 @@
   },
   {
    "carta": "Vial Smasher the Fierce",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: O planeswalker alternativo é filtrado por controller You, não pelo oponente sorteado.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o controlador escolhe entre o oponente sorteado e um planeswalker dele; teste vial_smasher_offers_the_random_opponent_or_their_planeswalker, vial_smasher_without_planeswalkers_just_hits_the_opponent",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Arcane Artisan",
@@ -14993,9 +15021,9 @@
   },
   {
    "carta": "Bladegriff Prototype",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: O alvo é escolhido pelo controlador entre quaisquer permanentes; falta \"of that player's choice\" e \"that one of your opponents controls\".",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: quem escolhe o alvo é o jogador que sofreu o dano; teste bladegriff_prototype_damaged_player_picks_an_opponents_permanent",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Boltbender",
@@ -15011,9 +15039,9 @@
   },
   {
    "carta": "Disorienting Choice",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: o efeito sobre as permanentes escolhidas usa controlador You em vez de cada oponente.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada controlador decide sobre o permanente dele; a busca conta os que ficaram; teste disorienting_choice_both_keep_theirs, disorienting_choice_one_exiles, disorienting_choice_both_exile_and_nothing_is_searched",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Durnan of the Yawning Portal",
@@ -15029,15 +15057,15 @@
   },
   {
    "carta": "Goblin Cadets",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: falta o alvo \"target opponent\" que ganha o controle.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando: o oponente que bloqueou ou foi bloqueado ganha o controle; teste goblin_cadets_blocked_goes_to_the_targeted_opponent, goblin_cadets_blocking_go_to_an_opponent_of_their_controller",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Indulgent Tormentor",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: o sacrifício recai em You e falta a opção \"or pay 3 life\" do oponente.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o oponente alvo pode sacrificar criatura ou pagar 3 de vida para evitar a compra; teste indulgent_tormentor_opponent_sacrifices, indulgent_tormentor_opponent_pays_life, indulgent_tormentor_opponent_declines_and_the_controller_draws",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Into the Pit",
@@ -15059,27 +15087,27 @@
   },
   {
    "carta": "Maddening Hex",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: o Attach da troca de jogador encantado aceita qualquer objeto em vez de outro oponente.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a Aura vai para outro oponente sorteado; com um só, fica; teste maddening_hex_moves_to_another_opponent_of_its_controller, maddening_hex_stays_on_an_only_opponent",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Magus of the Arena",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: o segundo alvo usa controlador You; deveria ser criatura de um oponente.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o oponente escolhe a criatura dele; teste magus_of_the_arena_opponent_picks_their_own_creature",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Mogis, God of Slaughter",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: o sacrifício recai em You e quem paga é o Controller, não o oponente.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando: a escolha é do oponente da manutenção; mesa de 3 jogadores; teste mogis_opponent_sacrifices_and_takes_no_damage, mogis_opponent_declines_and_takes_two",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Parnesse, the Subtle Brush",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: falta o alvo oponente e o controle da cópia.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: até um oponente alvo pode copiar a mágica e escolher novos alvos; teste parnesse_targeted_opponent_copies_and_retargets, parnesse_no_copy_when_declined_or_untargeted",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Perception Bobblehead",
@@ -15089,9 +15117,9 @@
   },
   {
    "carta": "Pollen Lullaby",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: o CantUntap usa controlador You em vez do jogador da moeda.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: trava as criaturas do oponente do clash por uma etapa de desvirar; teste pollen_lullaby_keeps_the_clashed_opponents_creatures_tapped, pollen_lullaby_lost_clash_changes_nothing",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Ravenous Slime",
@@ -15119,15 +15147,15 @@
   },
   {
    "carta": "Shellshock",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: o efeito usa controlador You.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando: atinge até uma criatura de cada oponente e pode pular um deles; teste shellshock_hits_one_creature_of_each_opponent, shellshock_may_skip_an_opponent",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Sizzling Soloist",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: o \"must attack\" dura até o próximo combate do controlador do gatilho, não do controlador da criatura.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando: o ataque obrigatório vale no combate do controlador da criatura; mesa de 3 jogadores; teste sizzling_soloist_second_resolution_forces_the_attack, sizzling_soloist_first_resolution_forces_nothing",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Sorin, Lord of Innistrad",
@@ -15149,15 +15177,15 @@
   },
   {
    "carta": "Stumpsquall Hydra",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: a distribuição não tem alvos.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: distribui na resolução entre ela e comandantes, sem alvo; teste stumpsquall_hydra_divides_among_itself_and_commanders_on_resolution, stumpsquall_hydra_still_divides_after_it_has_left, stumpsquall_hydra_with_x_zero_asks_nothing",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "The Black Gate",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: o alvo aceita qualquer jogador e o filtro usa You.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: só jogadores com mais vida; só as criaturas do escolhido não bloqueiam; teste the_black_gate_stops_only_the_chosen_players_blockers",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "The Peregrine Dynamo",
@@ -15173,15 +15201,15 @@
   },
   {
    "carta": "Wall of Stolen Identity",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: o CantUntap recai em SelfRef em vez da criatura copiada.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: vira e trava a criatura copiada enquanto você controlar o Muro; teste wall_of_stolen_identity_locks_the_copied_creature",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "War Cadence",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: só criaturas de oponentes; deveria valer para todas as que bloqueiam.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: taxa todas as criaturas e usa o X anunciado; teste war_cadence_taxes_every_players_blockers",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Zombie Master",
@@ -15191,9 +15219,9 @@
   },
   {
    "carta": "Angel of Salvation",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: a prevenção não tem divisão nem alvos.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a prevenção é dividida entre os alvos; teste angel_of_salvation_divides_the_prevention_among_its_targets",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Arwen, Weaver of Hope",
@@ -15209,21 +15237,21 @@
   },
   {
    "carta": "Ensnared by the Mara",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: exila o topo do grimório do Controller em vez do jogador escolhido.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada oponente encara a escolha e exila do próprio grimório; teste ensnared_by_the_mara_acts_on_each_facing_players_library",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Genesis of the Daleks",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: falta o alvo oponente.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a escolha é do oponente alvo; a perda de vida vale uma vez por oponente; teste genesis_of_the_daleks_targeted_opponent_destroys_the_daleks, genesis_of_the_daleks_targeted_opponent_destroys_the_rest, each_opponent_loses_life_after_an_earlier_targeted_opponent",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Mogg Assassin",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: os dois resultados destroem ParentTarget.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o oponente escolhe o segundo alvo; cada resultado destrói a criatura certa; teste mogg_assassin_destroys_your_choice_or_your_opponents",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Planeswalker's Mischief",
@@ -15233,15 +15261,15 @@
   },
   {
    "carta": "The Curse of Fenric",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: não força uma criatura por jogador e o dono da ficha está errado.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando: um alvo por jogador e a ficha vai para o dono certo; mesa de 3 jogadores; teste the_curse_of_fenric_pays_each_destroyed_creatures_controller",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "The Dalek Emperor",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: não é por oponente.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando: cada oponente faz a própria escolha; mesa de 3 jogadores; teste the_dalek_emperor_each_opponent_makes_their_own_choice",
+   "branch": "card/mf-cobertura-20261230-mec55"
   },
   {
    "carta": "Divine Reckoning",
