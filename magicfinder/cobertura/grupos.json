@@ -1,6 +1,6 @@
 {
  "sobre": "Grupos da fila de cobertura: cartas cuja frase não lida tem o mesmo molde (nome → ~, número → N, custo → {M}, tipo → T). Ordem = prioridade. Gerado por scripts/coverage-queue.mjs (magic).",
- "gerada_em": "2026-12-31T16:14:24.856Z",
+ "gerada_em": "2026-12-31T21:08:42.441Z",
  "grupos": [
   {
    "grupo": 1,
@@ -13,7 +13,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 4,
+   "grupo": 2,
    "frase": "lacuna: Swallow:Optional_YouMay",
    "sem_frase": true,
    "exemplo": "Static:Unrecognized(this card is the top card of your library)",
@@ -26,7 +26,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 5,
+   "grupo": 3,
    "frase": "lacuna: Swallow:DynamicQty",
    "sem_frase": true,
    "exemplo": "Swallow:DynamicQty",
@@ -38,7 +38,7 @@
    ]
   },
   {
-   "grupo": 6,
+   "grupo": 4,
    "frase": "{M}, sacrifice ~: conjure a card of your choice from the T spellbook onto the battlefield tapped with N charge counters on it. activate only as a T",
    "exemplo": "{1}{R}{G}, Sacrifice ~: Conjure a card of your choice from the Planets Spellbook onto the battlefield tapped with eight charge counters on it. Activate only as a sorcery.",
    "cartas": [
@@ -47,7 +47,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 7,
+   "grupo": 5,
    "frase": "~ and that T perpetually get N/N",
    "exemplo": "~ and that creature perpetually get +1/+1",
    "cartas": [
@@ -56,7 +56,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 8,
+   "grupo": 6,
    "frase": "~ and the topmost T card in your library without flying perpetually gain flying",
    "exemplo": "~ and the topmost creature card in your library without flying perpetually gain flying",
    "cartas": [
@@ -65,7 +65,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 9,
+   "grupo": 7,
    "frase": "~ costs {M} less to turn face up",
    "exemplo": "~ costs {2} less to turn face up",
    "cartas": [
@@ -74,7 +74,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 11,
+   "grupo": 8,
    "frase": "a random non-T card in your graveyard perpetually becomes a T in addition to its other types and gains \"{M}, exile ~: you gain N life.\"",
    "exemplo": "a random non-Food permanent card in your graveyard perpetually becomes a Food artifact in addition to its other types and gains \"{2}, Exile ~: You gain 3 life.\"",
    "cartas": [
@@ -83,7 +83,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 12,
+   "grupo": 9,
    "frase": "a random nonland card from their library",
    "exemplo": "a random nonland card from their library",
    "cartas": [
@@ -92,7 +92,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 13,
+   "grupo": 10,
    "frase": "a random T card in your hand perpetually gets +N/+N, where N is the amount of life you gained",
    "exemplo": "a random creature card in your hand perpetually gets +X/+X, where X is the amount of life you gained",
    "cartas": [
@@ -101,7 +101,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 14,
+   "grupo": 11,
    "frase": "a random T card with the greatest mana value among T cards in your hand perpetually gains \"~ costs {M} less to cast.\"",
    "exemplo": "a random creature card with the greatest mana value among creature cards in your hand perpetually gains \"This spell costs {1} less to cast.\"",
    "cartas": [
@@ -110,7 +110,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 15,
+   "grupo": 12,
    "frase": "activate only if there are more cards in your graveyard than your library and only as a T",
    "exemplo": "Activate only if there are more cards in your graveyard than your library and only as a sorcery",
    "cartas": [
@@ -119,7 +119,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 16,
+   "grupo": 13,
    "frase": "actualize - ~'s power is equal to the number of T you've cast this game that weren't from your starting deck and its toughness is equal to that number plus N",
    "exemplo": "Actualize — ~'s power is equal to the number of spells you've cast this game that weren't from your starting deck and its toughness is equal to that number plus 1.",
    "cartas": [
@@ -128,7 +128,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 17,
+   "grupo": 14,
    "frase": "add N {M} and N {M}, where N is ~'s intensity. draw a card",
    "exemplo": "Add X {U} and X {R}, where X is this spell's intensity.\nDraw a card.",
    "cartas": [
@@ -137,7 +137,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 18,
+   "grupo": 15,
    "frase": "all cards you own named ~ perpetually get N/N",
    "exemplo": "all cards you own named Unbreakable Remnant perpetually get +1/+1",
    "cartas": [
@@ -146,7 +146,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 19,
+   "grupo": 16,
    "frase": "all T cards and T cards you own perpetually get N/N",
    "exemplo": "all artifact creature cards and Spacecraft cards you own perpetually get +1/+1",
    "cartas": [
@@ -155,7 +155,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 20,
+   "grupo": 17,
    "frase": "as ~ enters, draft a card from ~'s spellbook and exile it face down",
    "exemplo": "As ~ enters, draft a card from ~'s spellbook and exile it face down.",
    "cartas": [
@@ -164,7 +164,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 21,
+   "grupo": 18,
    "frase": "as ~ enters, for each opponent, note the most prevalent T type in their library",
    "exemplo": "As ~ enters, for each opponent, note the most prevalent creature type in their library.",
    "cartas": [
@@ -173,7 +173,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 22,
+   "grupo": 19,
    "frase": "become a random color that it isn't in addition to its other colors",
    "exemplo": "become a random color that it isn't in addition to its other colors",
    "cartas": [
@@ -182,7 +182,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 23,
+   "grupo": 20,
    "frase": "blue T cards in your hand perpetually gain \"evoke-exile a blue card from your hand.\"",
    "exemplo": "Blue creature cards in your hand perpetually gain \"Evoke—Exile a blue card from your hand.\"",
    "cartas": [
@@ -191,7 +191,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 24,
+   "grupo": 21,
    "frase": "cards you own named ~ intensify",
    "exemplo": "cards you own named Awestruck Cygnet intensify",
    "cartas": [
@@ -200,7 +200,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 25,
+   "grupo": 22,
    "frase": "cloak it",
    "exemplo": "cloak it",
    "cartas": [
@@ -209,7 +209,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 26,
+   "grupo": 23,
    "frase": "conjure ~'s spellbook into your library",
    "exemplo": "conjure ~'s spellbook into your library",
    "cartas": [
@@ -218,7 +218,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 27,
+   "grupo": 24,
    "frase": "conjure a card with mana value equal to the number of N/N counters on it from ~'s spellbook onto the battlefield",
    "exemplo": "conjure a card with mana value equal to the number of +1/+1 counters on it from ~'s spellbook onto the battlefield",
    "cartas": [
@@ -227,7 +227,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 28,
+   "grupo": 25,
    "frase": "conjure a duplicate of each of N random cards from the library of the player to their right into their hand",
    "exemplo": "conjure a duplicate of each of seven random cards from the library of the player to their right into their hand",
    "cartas": [
@@ -236,7 +236,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 29,
+   "grupo": 26,
    "frase": "conjure a duplicate of that T into your hand, and the duplicate perpetually gains prismatic",
    "exemplo": "conjure a duplicate of that permanent into your hand, and the duplicate perpetually gains prismatic",
    "cartas": [
@@ -245,7 +245,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 30,
+   "grupo": 27,
    "frase": "conjure N cards named ~ into your library, where N is your devotion to green",
    "exemplo": "conjure X cards named Nylea's Oracle into your library, where X is your devotion to green",
    "cartas": [
@@ -254,7 +254,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 31,
+   "grupo": 28,
    "frase": "discard a card and sacrifices a T of their choice",
    "exemplo": "discard a card and sacrifices a creature of their choice",
    "cartas": [
@@ -263,7 +263,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 32,
+   "grupo": 29,
    "frase": "draft a [+N] ability, a [−N] ability, and a [−N] ability",
    "exemplo": "Draft a [+1] ability, a [−2] ability, and a [−8] ability",
    "cartas": [
@@ -272,7 +272,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 33,
+   "grupo": 30,
    "frase": "each T token you control enters as a copy of ~",
    "exemplo": "Each creature token you control enters as a copy of ~.",
    "cartas": [
@@ -281,7 +281,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 34,
+   "grupo": 31,
    "frase": "each T you control with an exhaust ability has haste",
    "exemplo": "Each creature you control with an exhaust ability has haste.",
    "cartas": [
@@ -290,7 +290,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 35,
+   "grupo": 32,
    "frase": "for every N life you gained this game",
    "exemplo": "For every 3 life you gained this game",
    "cartas": [
@@ -299,7 +299,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 36,
+   "grupo": 33,
    "frase": "gain unearth",
    "exemplo": "gain unearth",
    "cartas": [
@@ -308,7 +308,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 37,
+   "grupo": 34,
    "frase": "get a N-time boon with \"whenever a T you control enters, switch its power and toughness.\"",
    "exemplo": "get a twelve-time boon with \"Whenever a creature you control enters, switch its power and toughness.\"",
    "cartas": [
@@ -317,7 +317,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 38,
+   "grupo": 35,
    "frase": "gift a rhystic study shuffle your hand and graveyard into your library, then draw N cards. if the gift wasn't promised, each other player also shuffles their hand and graveyard into their library, then draws N cards",
    "exemplo": "Gift a Rhystic Study\nShuffle your hand and graveyard into your library, then draw seven cards. If the gift wasn't promised, each other player also shuffles their hand and graveyard into their library, then draws seven cards.",
    "cartas": [
@@ -326,7 +326,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 39,
+   "grupo": 36,
    "frase": "if a T entered and a T died this turn, return ~ from your graveyard to the battlefield tapped",
    "exemplo": "if a creature entered and a creature died this turn, return this card from your graveyard to the battlefield tapped",
    "cartas": [
@@ -335,7 +335,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 40,
+   "grupo": 37,
    "frase": "if that T is still on the battlefield, suspect that T. it perpetually gains this ability",
    "exemplo": "if that creature is still on the battlefield, suspect that creature. It perpetually gains this ability",
    "cartas": [
@@ -344,7 +344,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 41,
+   "grupo": 38,
    "frase": "if you would empower T, you may instead put that many loyalty counters on a T you control",
    "exemplo": "If you would empower Jace, you may instead put that many loyalty counters on a Jace you control.",
    "cartas": [
@@ -353,7 +353,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 42,
+   "grupo": 39,
    "frase": "investigate, scry, surveil, or seek N or more cards",
    "exemplo": "investigate, scry, surveil, or seek one or more cards",
    "cartas": [
@@ -362,7 +362,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 43,
+   "grupo": 40,
    "frase": "it perpetually becomes a T in addition to its other types and gains \"{M}, sacrifice ~: draw a card.\"",
    "exemplo": "It perpetually becomes a Clue artifact in addition to its other types and gains \"{2}, Sacrifice ~: Draw a card.\"",
    "cartas": [
@@ -371,7 +371,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 44,
+   "grupo": 41,
    "frase": "it perpetually becomes a T, has base power and toughness N/N",
    "exemplo": "It perpetually becomes a Spirit, has base power and toughness 1/1",
    "cartas": [
@@ -380,7 +380,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 45,
+   "grupo": 42,
    "frase": "it perpetually becomes an T with base power and toughness N/N and gains haste",
    "exemplo": "It perpetually becomes an artifact creature with base power and toughness 4/4 and gains haste",
    "cartas": [
@@ -389,7 +389,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 46,
+   "grupo": 43,
    "frase": "it perpetually becomes white and its mana cost perpetually becomes {M}",
    "exemplo": "it perpetually becomes white and its mana cost perpetually becomes {5}",
    "cartas": [
@@ -398,7 +398,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 47,
+   "grupo": 44,
    "frase": "it perpetually gains \"~ costs {M} less to cast.\"",
    "exemplo": "It perpetually gains \"This spell costs {1} less to cast.\"",
    "cartas": [
@@ -407,7 +407,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 48,
+   "grupo": 45,
    "frase": "it perpetually gains \"loyalty abilities of ~ cost an additional [+N] to activate.\"",
    "exemplo": "it perpetually gains \"Loyalty abilities of ~ cost an additional [+1] to activate.\"",
    "cartas": [
@@ -416,7 +416,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 49,
+   "grupo": 46,
    "frase": "it perpetually gains prismatic",
    "exemplo": "It perpetually gains prismatic",
    "cartas": [
@@ -425,7 +425,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 50,
+   "grupo": 47,
    "frase": "it perpetually gains this ability",
    "exemplo": "It perpetually gains this ability",
    "cartas": [
@@ -434,7 +434,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 51,
+   "grupo": 48,
    "frase": "it perpetually incorporates {M} and gains \"when you cast ~, copy it. you may choose new targets for the copy.\"",
    "exemplo": "It perpetually incorporates {U}{R} and gains \"When you cast this spell, copy it. You may choose new targets for the copy.\"",
    "cartas": [
@@ -443,7 +443,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 52,
+   "grupo": 49,
    "frase": "it perpetually loses this ability",
    "exemplo": "It perpetually loses this ability",
    "cartas": [
@@ -452,7 +452,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 53,
+   "grupo": 50,
    "frase": "its controller conjures a card named wastes onto the battlefield tapped",
    "exemplo": "its controller conjures a card named Wastes onto the battlefield tapped",
    "cartas": [
@@ -461,7 +461,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 54,
+   "grupo": 51,
    "frase": "lacuna: SilentDrop:2_of_3",
    "sem_frase": true,
    "exemplo": "SilentDrop:2_of_3",
@@ -471,7 +471,17 @@
    "tambem_em": []
   },
   {
-   "grupo": 56,
+   "grupo": 52,
+   "frase": "lacuna: Static:Unrecognized(this card is the top card of your library)",
+   "sem_frase": true,
+   "exemplo": "Static:Unrecognized(this card is the top card of your library)",
+   "cartas": [],
+   "tambem_em": [
+    "Chittering Illuminator"
+   ]
+  },
+  {
+   "grupo": 53,
    "frase": "lose N life and draft a card from ~'s spellbook",
    "exemplo": "lose 1 life and draft a card from ~'s spellbook",
    "cartas": [
@@ -480,7 +490,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 57,
+   "grupo": 54,
    "frase": "manifest it",
    "exemplo": "manifest it",
    "cartas": [
@@ -489,7 +499,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 58,
+   "grupo": 55,
    "frase": "N during each of your turns, you may cast a T from among non-T, noncreature T cards in your graveyard. if you do, it perpetually becomes a N/N T in addition to its other types",
    "exemplo": "Once during each of your turns, you may cast a permanent spell from among non-Aura, noncreature permanent cards in your graveyard. If you do, it perpetually becomes a 2/1 Rat creature in addition to its other types.",
    "cartas": [
@@ -498,7 +508,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 59,
+   "grupo": 56,
    "frase": "N each turn, you may pay {M} rather than pay the mana cost for a T you cast that you don't own with mana value N or less",
    "exemplo": "Once each turn, you may pay {0} rather than pay the mana cost for a spell you cast that you don't own with mana value 3 or less.",
    "cartas": [
@@ -507,7 +517,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 60,
+   "grupo": 57,
    "frase": "renew - {M}, exile ~ from your graveyard: conjure a duplicate of another target T card in your graveyard onto the top of your library. the duplicate perpetually gets N/N and gains deathtouch. activate only as a T",
    "exemplo": "Renew — {1}{G}, Exile this card from your graveyard: Conjure a duplicate of another target creature card in your graveyard onto the top of your library. The duplicate perpetually gets +1/+1 and gains deathtouch. Activate only as a sorcery.",
    "cartas": [
@@ -516,7 +526,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 61,
+   "grupo": 58,
    "frase": "secretly choose a card in your graveyard and conjure a duplicate of it into your hand",
    "exemplo": "secretly choose a card in your graveyard and conjure a duplicate of it into your hand",
    "cartas": [
@@ -525,7 +535,16 @@
    "tambem_em": []
   },
   {
-   "grupo": 63,
+   "grupo": 59,
+   "frase": "spend this mana only to cast T that aren't from your starting deck",
+   "exemplo": "Spend this mana only to cast spells that aren't from your starting deck",
+   "cartas": [],
+   "tambem_em": [
+    "The Mystical Archive"
+   ]
+  },
+  {
+   "grupo": 60,
    "frase": "T cards in your graveyard perpetually gain \"when ~ enters, you draw a card and gain N life.\"",
    "exemplo": "permanent cards in your graveyard perpetually gain \"When ~ enters, you draw a card and gain 1 life.\"",
    "cartas": [
@@ -534,7 +553,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 64,
+   "grupo": 61,
    "frase": "T cards in your hand and library perpetually become N/N T in addition to their other types and gain reach and haste",
    "exemplo": "Forest cards in your hand and library perpetually become 3/4 Treefolk creatures in addition to their other types and gain reach and haste",
    "cartas": [
@@ -543,7 +562,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 65,
+   "grupo": 62,
    "frase": "T you control perpetually gain your choice of menace, lifelink, or haste",
    "exemplo": "creatures you control perpetually gain your choice of menace, lifelink, or haste",
    "cartas": [
@@ -552,7 +571,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 66,
+   "grupo": 63,
    "frase": "target opponent drafts a card from ~'s spellbook",
    "exemplo": "target opponent drafts a card from ~'s spellbook",
    "cartas": [
@@ -561,7 +580,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 67,
+   "grupo": 64,
    "frase": "that card perpetually becomes an T",
    "exemplo": "That card perpetually becomes an artifact creature",
    "cartas": [
@@ -570,7 +589,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 68,
+   "grupo": 65,
    "frase": "that card perpetually gains offspring {M}",
    "exemplo": "That card perpetually gains offspring {1}",
    "cartas": [
@@ -579,7 +598,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 69,
+   "grupo": 66,
    "frase": "that card perpetually incorporates {M} and gains \"when you cast ~, create a N/N white and blue T token.\"",
    "exemplo": "that card perpetually incorporates {W} and gains \"When you cast this spell, create a 2/2 white and blue Detective creature token.\"",
    "cartas": [
@@ -588,7 +607,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 70,
+   "grupo": 67,
    "frase": "that card perpetually incorporates {M} and gains \"when you cast ~, draw a card.\"",
    "exemplo": "That card perpetually incorporates {U} and gains \"When you cast this spell, draw a card.\"",
    "cartas": [
@@ -597,7 +616,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 71,
+   "grupo": 68,
    "frase": "that card perpetually incorporates {M} and gains \"when you cast ~, each opponent sacrifices a T of their choice. each opponent who can't discards a card.\"",
    "exemplo": "that card perpetually incorporates {1}{B} and gains \"When you cast this spell, each opponent sacrifices a creature of their choice. Each opponent who can't discards a card.\"",
    "cartas": [
@@ -606,7 +625,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 72,
+   "grupo": 69,
    "frase": "that card perpetually incorporates {M} and gains \"when you cast ~, it deals N damage to each opponent.\"",
    "exemplo": "that card perpetually incorporates {R} and gains \"When you cast this spell, it deals 2 damage to each opponent.\"",
    "cartas": [
@@ -615,7 +634,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 73,
+   "grupo": 70,
    "frase": "that card perpetually incorporates {M} and gets N/N",
    "exemplo": "that card perpetually incorporates {1}{G} and gets +4/+4",
    "cartas": [
@@ -624,7 +643,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 74,
+   "grupo": 71,
    "frase": "that player conjures a card named mind T into their hand",
    "exemplo": "that player conjures a card named Mind Stone into their hand",
    "cartas": [
@@ -633,7 +652,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 77,
+   "grupo": 72,
    "frase": "the next noncreature T target opponent casts costs {M} more to cast",
    "exemplo": "the next noncreature spell target opponent casts costs {2} more to cast",
    "cartas": [
@@ -642,7 +661,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 78,
+   "grupo": 73,
    "frase": "the topmost T card in your library perpetually gains \"whenever ~ is tapped for mana, add an additional {M}.\"",
    "exemplo": "the topmost land card in your library perpetually gains \"Whenever ~ is tapped for mana, add an additional {G}.\"",
    "cartas": [
@@ -651,7 +670,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 79,
+   "grupo": 74,
    "frase": "the topmost T card in your library perpetually gets +N/+N, where N is the number of counters removed this way",
    "exemplo": "the topmost creature card in your library perpetually gets +X/+X, where X is the number of counters removed this way",
    "cartas": [
@@ -660,7 +679,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 81,
+   "grupo": 75,
    "frase": "when an T enters this way, attach it to target T you control",
    "exemplo": "When an Equipment enters this way, attach it to target creature you control",
    "cartas": [
@@ -669,7 +688,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 82,
+   "grupo": 76,
    "frase": "when an T enters this way, attach it to up to N target T you control",
    "exemplo": "When an Equipment enters this way, attach it to up to one target creature you control",
    "cartas": [
@@ -678,7 +697,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 83,
+   "grupo": 77,
    "frase": "when you discard a card this way, ~ deals damage equal to the discarded card's mana value to any target",
    "exemplo": "When you discard a card this way, ~ deals damage equal to the discarded card's mana value to any target",
    "cartas": [
@@ -687,7 +706,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 84,
+   "grupo": 78,
    "frase": "when you sacrifice a T this way, it deals damage equal to its power to any target",
    "exemplo": "When you sacrifice a creature this way, it deals damage equal to its power to any target",
    "cartas": [
@@ -696,7 +715,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 85,
+   "grupo": 79,
    "frase": "whenever you seek N or more cards during your turn, conjure a duplicate of each of those cards into your hand, then manifest those duplicates",
    "exemplo": "Whenever you seek one or more cards during your turn, conjure a duplicate of each of those cards into your hand, then manifest those duplicates.",
    "cartas": [
@@ -705,7 +724,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 86,
+   "grupo": 80,
    "frase": "where N is the number of noncreature T you've cast since the beginning of your last turn",
    "exemplo": "where X is the number of noncreature spells you've cast since the beginning of your last turn",
    "cartas": [
@@ -714,7 +733,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 87,
+   "grupo": 81,
    "frase": "you get a N-time boon with \"whenever you sacrifice N or more T, seek a nonland card.\" create a T token",
    "exemplo": "You get a two-time boon with \"Whenever you sacrifice one or more permanents, seek a nonland card.\"\nCreate a Food token.",
    "cartas": [

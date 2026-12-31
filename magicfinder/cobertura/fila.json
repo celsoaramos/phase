@@ -1,16 +1,439 @@
 {
  "sobre": "Fila da rotina de cobertura do motor (contrato: docs/squad/cobertura.md no magic). Ordem = prioridade: ja_joga (falta só o teste), depois as abertas por grupo de frase (grupos.json) e uso recente. Gerada por scripts/coverage-queue.mjs (magic). Sem números de decks/usuários de propósito.",
- "gerada_em": "2026-12-31T16:14:24.856Z",
+ "gerada_em": "2026-12-31T21:08:42.441Z",
  "cartas": [
   {
    "carta": "Axavar, Fate Thief",
-   "estado": "aberta",
-   "grupo": 1
+   "estado": "corrigida",
+   "grupo": 1,
+   "motivo": "Mesma frase (heist depois do descarte), no gatilho de vazio da etapa final: com permanente não-terreno saindo do campo, descarta e faz heist; sem isso, nada. Teste axavar_*",
+   "branch": "card/mf-cobertura-20261231-21"
   },
   {
    "carta": "Impetuous Lootmonger",
+   "estado": "corrigida",
+   "grupo": 1,
+   "motivo": "\"Discard a card, then heist target opponent's library\": \"heist\" passa a abrir instrução própria; ao entrar, descarta uma carta e depois faz heist no oponente alvo (o outro oponente não é tocado; sem carta na mão o heist acontece assim mesmo). Teste impetuous_lootmonger_*",
+   "branch": "card/mf-cobertura-20261231-21"
+  },
+  {
+   "carta": "Chittering Illuminator",
    "estado": "aberta",
-   "grupo": 1
+   "grupo": 2
+  },
+  {
+   "carta": "Mine Security",
+   "estado": "aberta",
+   "grupo": 2
+  },
+  {
+   "carta": "Quintorius, Fate Splitter",
+   "estado": "aberta",
+   "grupo": 2
+  },
+  {
+   "carta": "Sanguine Soothsayer",
+   "estado": "aberta",
+   "grupo": 2
+  },
+  {
+   "carta": "Shellfish Scholar",
+   "estado": "aberta",
+   "grupo": 3
+  },
+  {
+   "carta": "Volatile Orbit",
+   "estado": "aberta",
+   "grupo": 4
+  },
+  {
+   "carta": "Leaf-Leap Guide",
+   "estado": "aberta",
+   "grupo": 5
+  },
+  {
+   "carta": "Improvising Aerialist",
+   "estado": "aberta",
+   "grupo": 6
+  },
+  {
+   "carta": "Harrowing Swarm",
+   "estado": "aberta",
+   "grupo": 7
+  },
+  {
+   "carta": "Resourceful Collector",
+   "estado": "aberta",
+   "grupo": 8
+  },
+  {
+   "carta": "Gilded Ambusher",
+   "estado": "aberta",
+   "grupo": 9
+  },
+  {
+   "carta": "Golden Sidekick",
+   "estado": "aberta",
+   "grupo": 10
+  },
+  {
+   "carta": "Fuel Tank Feaster",
+   "estado": "aberta",
+   "grupo": 11
+  },
+  {
+   "carta": "Paradox Kraken",
+   "estado": "corrigida",
+   "grupo": 12,
+   "motivo": "\"Activate only if there are more cards in your graveyard than your library\": nova condição que compara duas zonas do próprio controlador (estritamente maior). Volta do cemitério com cemitério 3 × grimório 2; recusada com 3 × 3. Teste paradox_kraken_*",
+   "branch": "card/mf-cobertura-20261231-21"
+  },
+  {
+   "carta": "Echogoyfs",
+   "estado": "aberta",
+   "grupo": 13
+  },
+  {
+   "carta": "Summitfest Closing Ceremony",
+   "estado": "aberta",
+   "grupo": 14
+  },
+  {
+   "carta": "Unbreakable Remnant",
+   "estado": "aberta",
+   "grupo": 15
+  },
+  {
+   "carta": "Network Marauder",
+   "estado": "aberta",
+   "grupo": 16
+  },
+  {
+   "carta": "The Mystical Archive",
+   "estado": "aberta",
+   "grupo": 17
+  },
+  {
+   "carta": "Banescale Serpent",
+   "estado": "aberta",
+   "grupo": 18
+  },
+  {
+   "carta": "Opulent Clomper",
+   "estado": "aberta",
+   "grupo": 19
+  },
+  {
+   "carta": "Aquatic Subtlety",
+   "estado": "aberta",
+   "grupo": 20
+  },
+  {
+   "carta": "Awestruck Cygnet",
+   "estado": "aberta",
+   "grupo": 21
+  },
+  {
+   "carta": "Sleuth Instructor",
+   "estado": "corrigida",
+   "grupo": 22,
+   "motivo": "\"Seek a non-Elephant creature card with mana value 3 or less and cloak it\": mesmo caminho do manifest, para cloak. Ao desvirar, a criatura de valor 2 entra encoberta; a de valor 4 fica no grimório. Teste sleuth_instructor_*",
+   "branch": "card/mf-cobertura-20261231-21"
+  },
+  {
+   "carta": "Dragonweave Tapestry",
+   "estado": "aberta",
+   "grupo": 23
+  },
+  {
+   "carta": "Tajic, Legion's Valor",
+   "estado": "aberta",
+   "grupo": 24
+  },
+  {
+   "carta": "Juggle the Performance",
+   "estado": "aberta",
+   "grupo": 25
+  },
+  {
+   "carta": "Vona de Iedo, the Antifex",
+   "estado": "aberta",
+   "grupo": 26
+  },
+  {
+   "carta": "Nylea's Oracle",
+   "estado": "aberta",
+   "grupo": 27
+  },
+  {
+   "carta": "Rankle, Pitiless Trickster",
+   "estado": "corrigida",
+   "grupo": 28,
+   "motivo": "\"Each player discards a card and sacrifices a creature of their choice\": \"sacrifices <quantidade>\" depois de \" and \" vira instrução nova do mesmo jogador. Pagando 1 de vida, cada jogador descarta e sacrifica; recusando, nada. Teste rankle_*",
+   "branch": "card/mf-cobertura-20261231-21"
+  },
+  {
+   "carta": "Enter the Eternities",
+   "estado": "aberta",
+   "grupo": 29
+  },
+  {
+   "carta": "Thunderbond Vanguard",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Sala, Deck Boss",
+   "estado": "corrigida",
+   "grupo": 31,
+   "motivo": "\"Each creature you control with an exhaust ability has haste\": filtro novo \"com uma habilidade de <palavra-chave ativada>\" (exhaust, boast, outlast, cycling, equip) pelo ability_tag da habilidade. Só as criaturas do controlador com exaustão ganham ímpeto. Teste sala_*",
+   "branch": "card/mf-cobertura-20261231-21"
+  },
+  {
+   "carta": "Flourishing Forces",
+   "estado": "aberta",
+   "grupo": 32
+  },
+  {
+   "carta": "Highway Reaver",
+   "estado": "aberta",
+   "grupo": 33
+  },
+  {
+   "carta": "Mangled Soulrager",
+   "estado": "aberta",
+   "grupo": 34
+  },
+  {
+   "carta": "Archival Whorl",
+   "estado": "aberta",
+   "grupo": 35
+  },
+  {
+   "carta": "Perennial Gravewarden",
+   "estado": "corrigida",
+   "grupo": 36,
+   "motivo": "\"If a creature entered and a creature died this turn\": as duas coisas no mesmo turno (entrada sob qualquer controle + morte). Volta virada do cemitério na etapa final; com só uma das duas, fica. Teste perennial_gravewarden_*",
+   "branch": "card/mf-cobertura-20261231-21"
+  },
+  {
+   "carta": "Snarlfang Vermin",
+   "estado": "aberta",
+   "grupo": 37
+  },
+  {
+   "carta": "Remnants of Beleren",
+   "estado": "aberta",
+   "grupo": 38
+  },
+  {
+   "carta": "Val, Marooned Surveyor",
+   "estado": "aberta",
+   "grupo": 39
+  },
+  {
+   "carta": "Woodland Investigation",
+   "estado": "aberta",
+   "grupo": 40
+  },
+  {
+   "carta": "Veko, Death's Doorkeeper",
+   "estado": "aberta",
+   "grupo": 41
+  },
+  {
+   "carta": "Kavaron Consumed",
+   "estado": "aberta",
+   "grupo": 42
+  },
+  {
+   "carta": "Thought Partition",
+   "estado": "aberta",
+   "grupo": 43
+  },
+  {
+   "carta": "Thought Rattle",
+   "estado": "aberta",
+   "grupo": 44
+  },
+  {
+   "carta": "Prophet of the Planeswalker",
+   "estado": "aberta",
+   "grupo": 45
+  },
+  {
+   "carta": "The Bloodbile Swarm",
+   "estado": "aberta",
+   "grupo": 46
+  },
+  {
+   "carta": "Sibsig's Artisan",
+   "estado": "aberta",
+   "grupo": 47
+  },
+  {
+   "carta": "Inspiring Easel",
+   "estado": "aberta",
+   "grupo": 48
+  },
+  {
+   "carta": "Runeblade Raiser",
+   "estado": "aberta",
+   "grupo": 49
+  },
+  {
+   "carta": "Thendar, the Overminer",
+   "estado": "aberta",
+   "grupo": 50
+  },
+  {
+   "carta": "Welcome the Darkness",
+   "estado": "aberta",
+   "grupo": 51
+  },
+  {
+   "carta": "Glimmer Hoarder",
+   "estado": "aberta",
+   "grupo": 53
+  },
+  {
+   "carta": "Hamza, Might of the Yathan",
+   "estado": "corrigida",
+   "grupo": 54,
+   "motivo": "\"Seek a creature card and manifest it\": o \"it\" lê a carta que o seek publicou. Com terreno entrando, a criatura buscada entra virada para baixo; sem criatura no grimório, nada. Teste hamza_*",
+   "branch": "card/mf-cobertura-20261231-21"
+  },
+  {
+   "carta": "Mischievous Lookout",
+   "estado": "aberta",
+   "grupo": 55
+  },
+  {
+   "carta": "Grenzo, Crooked Jailer",
+   "estado": "aberta",
+   "grupo": 56
+  },
+  {
+   "carta": "Pampered Loamfrill",
+   "estado": "aberta",
+   "grupo": 57
+  },
+  {
+   "carta": "Nashi, Illusion Gadgeteer",
+   "estado": "aberta",
+   "grupo": 58
+  },
+  {
+   "carta": "Distracted Botanist",
+   "estado": "aberta",
+   "grupo": 60
+  },
+  {
+   "carta": "Wildgrove Summoner",
+   "estado": "aberta",
+   "grupo": 61
+  },
+  {
+   "carta": "Mardu Thunderkite",
+   "estado": "aberta",
+   "grupo": 62
+  },
+  {
+   "carta": "Razor Demon",
+   "estado": "aberta",
+   "grupo": 63
+  },
+  {
+   "carta": "Support Skyforge",
+   "estado": "aberta",
+   "grupo": 64
+  },
+  {
+   "carta": "Cottontail Caretaker",
+   "estado": "aberta",
+   "grupo": 65
+  },
+  {
+   "carta": "Scrutiny of the Guildpact",
+   "estado": "aberta",
+   "grupo": 66
+  },
+  {
+   "carta": "Mapping the Maze",
+   "estado": "aberta",
+   "grupo": 67
+  },
+  {
+   "carta": "Lurking Spinecrawler",
+   "estado": "aberta",
+   "grupo": 68
+  },
+  {
+   "carta": "Construction Arsonist",
+   "estado": "aberta",
+   "grupo": 69
+  },
+  {
+   "carta": "Guildpact Greenwalker",
+   "estado": "aberta",
+   "grupo": 70
+  },
+  {
+   "carta": "Boisterous Clique",
+   "estado": "aberta",
+   "grupo": 71
+  },
+  {
+   "carta": "Stalwart Realmwarden",
+   "estado": "aberta",
+   "grupo": 72
+  },
+  {
+   "carta": "Vigorous Farming",
+   "estado": "aberta",
+   "grupo": 73
+  },
+  {
+   "carta": "Thorna and Twigtooth",
+   "estado": "aberta",
+   "grupo": 74
+  },
+  {
+   "carta": "Adaptive Armorer",
+   "estado": "aberta",
+   "grupo": 75
+  },
+  {
+   "carta": "Masterpiece Vault",
+   "estado": "aberta",
+   "grupo": 76
+  },
+  {
+   "carta": "Chomping Mastasaur",
+   "estado": "corrigida",
+   "grupo": 77,
+   "motivo": "\"Discard a card, then seek a nonland card. When you discard a card this way, …\": o seek para a mão entre o descarte e o gatilho reflexivo não apaga o registro do descarte (como já valia para comprar). Causa dano igual ao valor de mana da carta descartada; sem descarte, nada. Teste chomping_mastasaur_*",
+   "branch": "card/mf-cobertura-20261231-21"
+  },
+  {
+   "carta": "Goblin Crash Pilot",
+   "estado": "aberta",
+   "grupo": 78
+  },
+  {
+   "carta": "Lurker in the Deep",
+   "estado": "aberta",
+   "grupo": 79
+  },
+  {
+   "carta": "Concert Kaboomist",
+   "estado": "aberta",
+   "grupo": 80
+  },
+  {
+   "carta": "Tasteful Offering",
+   "estado": "aberta",
+   "grupo": 81
   },
   {
    "carta": "Pep, Raucous Raider",
@@ -31,371 +454,16 @@
    "branch": "card/mf-cobertura-20261231-16"
   },
   {
-   "carta": "Chittering Illuminator",
-   "estado": "aberta",
-   "grupo": 4
-  },
-  {
-   "carta": "Mine Security",
-   "estado": "aberta",
-   "grupo": 4
-  },
-  {
-   "carta": "Quintorius, Fate Splitter",
-   "estado": "aberta",
-   "grupo": 4
-  },
-  {
-   "carta": "Sanguine Soothsayer",
-   "estado": "aberta",
-   "grupo": 4
-  },
-  {
    "carta": "Rampaging Ursaguana",
    "estado": "bloqueada",
    "motivo": "\"+2/+2 for each time this creature attacked this game\": o motor só registra ataques do turno; falta a contagem de ataques do objeto na partida",
    "branch": "card/mf-cobertura-20261231-16"
   },
   {
-   "carta": "Shellfish Scholar",
-   "estado": "aberta",
-   "grupo": 5
-  },
-  {
-   "carta": "Volatile Orbit",
-   "estado": "aberta",
-   "grupo": 6
-  },
-  {
-   "carta": "Leaf-Leap Guide",
-   "estado": "aberta",
-   "grupo": 7
-  },
-  {
-   "carta": "Improvising Aerialist",
-   "estado": "aberta",
-   "grupo": 8
-  },
-  {
-   "carta": "Harrowing Swarm",
-   "estado": "aberta",
-   "grupo": 9
-  },
-  {
    "carta": "Marshland Hordemaster",
    "estado": "bloqueada",
    "motivo": "\"perpetually gains battle cry\": grito de guerra não existe como palavra-chave no motor",
    "branch": "card/mf-cobertura-20261231-16"
-  },
-  {
-   "carta": "Resourceful Collector",
-   "estado": "aberta",
-   "grupo": 11
-  },
-  {
-   "carta": "Gilded Ambusher",
-   "estado": "aberta",
-   "grupo": 12
-  },
-  {
-   "carta": "Golden Sidekick",
-   "estado": "aberta",
-   "grupo": 13
-  },
-  {
-   "carta": "Fuel Tank Feaster",
-   "estado": "aberta",
-   "grupo": 14
-  },
-  {
-   "carta": "Paradox Kraken",
-   "estado": "aberta",
-   "grupo": 15
-  },
-  {
-   "carta": "Echogoyfs",
-   "estado": "aberta",
-   "grupo": 16
-  },
-  {
-   "carta": "Summitfest Closing Ceremony",
-   "estado": "aberta",
-   "grupo": 17
-  },
-  {
-   "carta": "Unbreakable Remnant",
-   "estado": "aberta",
-   "grupo": 18
-  },
-  {
-   "carta": "Network Marauder",
-   "estado": "aberta",
-   "grupo": 19
-  },
-  {
-   "carta": "The Mystical Archive",
-   "estado": "aberta",
-   "grupo": 20
-  },
-  {
-   "carta": "Banescale Serpent",
-   "estado": "aberta",
-   "grupo": 21
-  },
-  {
-   "carta": "Opulent Clomper",
-   "estado": "aberta",
-   "grupo": 22
-  },
-  {
-   "carta": "Aquatic Subtlety",
-   "estado": "aberta",
-   "grupo": 23
-  },
-  {
-   "carta": "Awestruck Cygnet",
-   "estado": "aberta",
-   "grupo": 24
-  },
-  {
-   "carta": "Sleuth Instructor",
-   "estado": "aberta",
-   "grupo": 25
-  },
-  {
-   "carta": "Dragonweave Tapestry",
-   "estado": "aberta",
-   "grupo": 26
-  },
-  {
-   "carta": "Tajic, Legion's Valor",
-   "estado": "aberta",
-   "grupo": 27
-  },
-  {
-   "carta": "Juggle the Performance",
-   "estado": "aberta",
-   "grupo": 28
-  },
-  {
-   "carta": "Vona de Iedo, the Antifex",
-   "estado": "aberta",
-   "grupo": 29
-  },
-  {
-   "carta": "Nylea's Oracle",
-   "estado": "aberta",
-   "grupo": 30
-  },
-  {
-   "carta": "Rankle, Pitiless Trickster",
-   "estado": "aberta",
-   "grupo": 31
-  },
-  {
-   "carta": "Enter the Eternities",
-   "estado": "aberta",
-   "grupo": 32
-  },
-  {
-   "carta": "Thunderbond Vanguard",
-   "estado": "aberta",
-   "grupo": 33
-  },
-  {
-   "carta": "Sala, Deck Boss",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Flourishing Forces",
-   "estado": "aberta",
-   "grupo": 35
-  },
-  {
-   "carta": "Highway Reaver",
-   "estado": "aberta",
-   "grupo": 36
-  },
-  {
-   "carta": "Mangled Soulrager",
-   "estado": "aberta",
-   "grupo": 37
-  },
-  {
-   "carta": "Archival Whorl",
-   "estado": "aberta",
-   "grupo": 38
-  },
-  {
-   "carta": "Perennial Gravewarden",
-   "estado": "aberta",
-   "grupo": 39
-  },
-  {
-   "carta": "Snarlfang Vermin",
-   "estado": "aberta",
-   "grupo": 40
-  },
-  {
-   "carta": "Remnants of Beleren",
-   "estado": "aberta",
-   "grupo": 41
-  },
-  {
-   "carta": "Val, Marooned Surveyor",
-   "estado": "aberta",
-   "grupo": 42
-  },
-  {
-   "carta": "Woodland Investigation",
-   "estado": "aberta",
-   "grupo": 43
-  },
-  {
-   "carta": "Veko, Death's Doorkeeper",
-   "estado": "aberta",
-   "grupo": 44
-  },
-  {
-   "carta": "Kavaron Consumed",
-   "estado": "aberta",
-   "grupo": 45
-  },
-  {
-   "carta": "Thought Partition",
-   "estado": "aberta",
-   "grupo": 46
-  },
-  {
-   "carta": "Thought Rattle",
-   "estado": "aberta",
-   "grupo": 47
-  },
-  {
-   "carta": "Prophet of the Planeswalker",
-   "estado": "aberta",
-   "grupo": 48
-  },
-  {
-   "carta": "The Bloodbile Swarm",
-   "estado": "aberta",
-   "grupo": 49
-  },
-  {
-   "carta": "Sibsig's Artisan",
-   "estado": "aberta",
-   "grupo": 50
-  },
-  {
-   "carta": "Inspiring Easel",
-   "estado": "aberta",
-   "grupo": 51
-  },
-  {
-   "carta": "Runeblade Raiser",
-   "estado": "aberta",
-   "grupo": 52
-  },
-  {
-   "carta": "Thendar, the Overminer",
-   "estado": "aberta",
-   "grupo": 53
-  },
-  {
-   "carta": "Welcome the Darkness",
-   "estado": "aberta",
-   "grupo": 54
-  },
-  {
-   "carta": "Glimmer Hoarder",
-   "estado": "aberta",
-   "grupo": 56
-  },
-  {
-   "carta": "Hamza, Might of the Yathan",
-   "estado": "aberta",
-   "grupo": 57
-  },
-  {
-   "carta": "Mischievous Lookout",
-   "estado": "aberta",
-   "grupo": 58
-  },
-  {
-   "carta": "Grenzo, Crooked Jailer",
-   "estado": "aberta",
-   "grupo": 59
-  },
-  {
-   "carta": "Pampered Loamfrill",
-   "estado": "aberta",
-   "grupo": 60
-  },
-  {
-   "carta": "Nashi, Illusion Gadgeteer",
-   "estado": "aberta",
-   "grupo": 61
-  },
-  {
-   "carta": "Distracted Botanist",
-   "estado": "aberta",
-   "grupo": 63
-  },
-  {
-   "carta": "Wildgrove Summoner",
-   "estado": "aberta",
-   "grupo": 64
-  },
-  {
-   "carta": "Mardu Thunderkite",
-   "estado": "aberta",
-   "grupo": 65
-  },
-  {
-   "carta": "Razor Demon",
-   "estado": "aberta",
-   "grupo": 66
-  },
-  {
-   "carta": "Support Skyforge",
-   "estado": "aberta",
-   "grupo": 67
-  },
-  {
-   "carta": "Cottontail Caretaker",
-   "estado": "aberta",
-   "grupo": 68
-  },
-  {
-   "carta": "Scrutiny of the Guildpact",
-   "estado": "aberta",
-   "grupo": 69
-  },
-  {
-   "carta": "Mapping the Maze",
-   "estado": "aberta",
-   "grupo": 70
-  },
-  {
-   "carta": "Lurking Spinecrawler",
-   "estado": "aberta",
-   "grupo": 71
-  },
-  {
-   "carta": "Construction Arsonist",
-   "estado": "aberta",
-   "grupo": 72
-  },
-  {
-   "carta": "Guildpact Greenwalker",
-   "estado": "aberta",
-   "grupo": 73
-  },
-  {
-   "carta": "Boisterous Clique",
-   "estado": "aberta",
-   "grupo": 74
   },
   {
    "carta": "Prototype X-8",
@@ -410,60 +478,10 @@
    "branch": "card/mf-cobertura-20261231-16"
   },
   {
-   "carta": "Stalwart Realmwarden",
-   "estado": "aberta",
-   "grupo": 77
-  },
-  {
-   "carta": "Vigorous Farming",
-   "estado": "aberta",
-   "grupo": 78
-  },
-  {
-   "carta": "Thorna and Twigtooth",
-   "estado": "aberta",
-   "grupo": 79
-  },
-  {
    "carta": "Dalkovan Outrider",
    "estado": "corrigida",
    "motivo": "\"the topmost creature card in your library perpetually gets +1/+1\": filtro novo de carta mais ao topo do grimório entre as que casam; só ela cresce (terreno no topo é pulado). Teste dalkovan_outrider_*",
    "branch": "card/mf-cobertura-20261231-16"
-  },
-  {
-   "carta": "Adaptive Armorer",
-   "estado": "aberta",
-   "grupo": 81
-  },
-  {
-   "carta": "Masterpiece Vault",
-   "estado": "aberta",
-   "grupo": 82
-  },
-  {
-   "carta": "Chomping Mastasaur",
-   "estado": "aberta",
-   "grupo": 83
-  },
-  {
-   "carta": "Goblin Crash Pilot",
-   "estado": "aberta",
-   "grupo": 84
-  },
-  {
-   "carta": "Lurker in the Deep",
-   "estado": "aberta",
-   "grupo": 85
-  },
-  {
-   "carta": "Concert Kaboomist",
-   "estado": "aberta",
-   "grupo": 86
-  },
-  {
-   "carta": "Tasteful Offering",
-   "estado": "aberta",
-   "grupo": 87
   },
   {
    "carta": "Etali, Primal Garden",
