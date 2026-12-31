@@ -18474,6 +18474,61 @@ fn that_many_times_investigate_class_parses_repeat_for() {
     assert_eq!(investigate_execute(counters).repeat_for, that_many);
 }
 
+/// CR 110.2a + CR 608.2c: a revealed-pile keep "onto the battlefield under
+/// your control" keeps the chosen card in place (the Dig publishes it) and a
+/// following move puts it onto the battlefield under the named controller —
+/// the Dig itself routes kept cards under their owner's control.
+#[test]
+fn dig_keep_under_your_control_routes_through_a_controlled_move() {
+    let lonis = parse(
+        "Whenever another nontoken creature you control enters, investigate.\n{T}, Sacrifice X Clues: Target opponent reveals the top X cards of their library. You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control. That player puts the rest on the bottom of their library in a random order.",
+        "Lonis, Cryptozoologist",
+        &[],
+        &["Creature"],
+        &["Snake", "Elf", "Scout"],
+    );
+    assert!(
+        !parsed_has_unimplemented(&lonis),
+        "Lonis must parse without an Unimplemented effect: {lonis:#?}"
+    );
+    let dig = lonis
+        .abilities
+        .iter()
+        .find(|ability| ability.cost.is_some())
+        .expect("Lonis keeps its activated ability");
+    let Effect::Dig {
+        destination,
+        keep_count,
+        up_to,
+        reveal,
+        rest_destination,
+        ..
+    } = &*dig.effect
+    else {
+        panic!("the activation reveals: {dig:#?}");
+    };
+    assert_eq!(*destination, None, "the kept card stays put for the move");
+    assert_eq!((*keep_count, *up_to, *reveal), (Some(1), true, true));
+    assert_eq!(*rest_destination, Some(Zone::Library));
+    let routing = dig
+        .sub_ability
+        .as_deref()
+        .expect("the controlled move follows");
+    assert!(
+        matches!(
+            &*routing.effect,
+            Effect::ChangeZoneAll {
+                destination: Zone::Battlefield,
+                target: TargetFilter::TrackedSetFiltered { .. },
+                enters_under: Some(crate::types::ability::ControllerRef::You),
+                face_down_profile: None,
+                ..
+            }
+        ),
+        "{routing:#?}"
+    );
+}
+
 /// SHAPE ONLY — Phyrexian Incubator's "incubate 2 that many times" now carries
 /// `repeat_for: EventContextAmount` on the Incubate (a side effect of the
 /// repeat-count suffix generalization; CR 608.2c + CR 701.53a). The card itself is

@@ -9333,6 +9333,7 @@ pub(super) fn apply_clause_continuation(
             let mut unsupported_double_keep = false;
             let mut unsupported_budget = false;
             let mut unsupported_entry = false;
+            let mut entry_under_routing: Option<Effect> = None;
             if let Effect::Dig {
                 player: dig_player,
                 count: dig_count,
@@ -9369,11 +9370,46 @@ pub(super) fn apply_clause_continuation(
                 // `ChangeZoneAll`/`ChangeZone { face_down_profile, enters_under }`
                 // reading `TrackedSetFiltered`, rather than patching the `Dig`.
                 // CR 110.2a + CR 608.2c: "onto the battlefield under your control"
-                // (Lonis, Cryptozoologist) names who controls the entering card;
-                // the `Dig` cannot carry it, so the clause stays an honest gap
-                // instead of entering under its owner's control.
-                if !dig_patch_represents_from_among(&enters_under, &face_down_profile) {
+                // (Lonis, Cryptozoologist) names who controls the entering card.
+                // The `Dig` routes kept cards under their owner's control, so it
+                // keeps the chosen card where it is and publishes it, and a
+                // following move over that set puts it onto the battlefield
+                // under the named controller (the routing shape of Zimone's
+                // Experiment). A face-down entry or a second keep has no such
+                // follow-up and stays an honest gap.
+                let routes_entry_under =
+                    !dig_patch_represents_from_among(&enters_under, &face_down_profile)
+                        && face_down_profile.is_none()
+                        && kept_dest == Some(Zone::Battlefield)
+                        && keep_count.is_none();
+                if !dig_patch_represents_from_among(&enters_under, &face_down_profile)
+                    && !routes_entry_under
+                {
                     unsupported_entry = true;
+                }
+                if routes_entry_under {
+                    entry_under_routing = Some(Effect::ChangeZoneAll {
+                        actor: crate::types::ability::LibraryInstructionActor::Controller,
+                        origin: None,
+                        destination: Zone::Battlefield,
+                        target: TargetFilter::TrackedSetFiltered {
+                            id: crate::types::identifiers::TrackedSetId(0),
+                            filter: Box::new(TargetFilter::Any),
+                            caused_by: None,
+                        },
+                        enters_under: enters_under.clone(),
+                        enter_tapped: crate::types::zones::EtbTapState::from_legacy_bool(
+                            enter_tapped,
+                        ),
+                        enters_attacking,
+                        enter_with_counters: enter_with_counters.clone(),
+                        conditional_enter_with_counters: vec![],
+                        face_down_profile: None,
+                        library_position: None,
+                        library_shuffle: Default::default(),
+                        random_order: false,
+                        host_restriction: None,
+                    });
                 }
                 // CR 701.20e: Map the typed `PutCount` onto the `Dig`'s
                 // `keep_count`/`up_to`. `u32::MAX` is an unbounded parser
@@ -9448,10 +9484,16 @@ pub(super) fn apply_clause_continuation(
                         // cards are NOT auto-routed by the Dig resolver; downstream sub_abilities
                         // read the tracked set and route by type. Also promote the
                         // Dig to reveal:true — "from among them" is a reveal-form.
-                        *destination = kept_dest;
-                        *dig_enter_tapped = enter_tapped;
-                        *dig_enters_attacking = enters_attacking;
-                        *dig_enter_with_counters = enter_with_counters;
+                        // The entry under another controller rides the
+                        // follow-up move, so the Dig keeps the card in place.
+                        if entry_under_routing.is_some() {
+                            *destination = None;
+                        } else {
+                            *destination = kept_dest;
+                            *dig_enter_tapped = enter_tapped;
+                            *dig_enters_attacking = enters_attacking;
+                            *dig_enter_with_counters = enter_with_counters;
+                        }
                         *constraint = budget;
                         // CR 608.2d + CR 701.20e: "a random <filter> from among
                         // them" — the game picks the kept cards.
@@ -9710,6 +9752,11 @@ pub(super) fn apply_clause_continuation(
                 previous.sub_ability = None;
                 previous.else_ability = None;
                 previous.forward_result = false;
+            }
+            if let Some(routing) = entry_under_routing
+                .filter(|_| !(unsupported_split || unsupported_entry || unsupported_double_keep))
+            {
+                defs.push(AbilityDefinition::new(kind, routing));
             }
             if unsupported_entry {
                 let previous = &mut defs[dig_pos];

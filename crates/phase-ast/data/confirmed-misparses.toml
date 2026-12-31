@@ -1158,7 +1158,6 @@ face = [
   { key = "locket of yesterdays", class = "dropped_qualifier", clauses = ["Spells you cast cost {1} less to cast for each card with the same name as that spell in your graveyard."] },
   { key = "loki, god of lies", class = "wrong_object", clauses = ["If it's your turn, untap that creature and it gains haste until end of turn."] },
   { key = "longtusk stalker", class = "wrong_object", clauses = ["Pay {E}{E}: this creature perpetually gets +1/+0."] },
-  { key = "lonis, cryptozoologist", class = "wrong_count", clauses = ["{T}, Sacrifice X Clues: Target opponent reveals the top X cards of their library.", "You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control.", "That player puts the rest on the bottom of their library in a random order."] },
   { key = "loot dispute", class = "dropped_qualifier", clauses = ["Whenever you attack the player who has the initiative, create a Treasure token."] },
   { key = "lorcan, warlock collector", class = "wrong_object", clauses = ["If a Warlock you control would die, exile it instead."] },
   { key = "lord of the void", class = "wrong_count", clauses = ["then put a creature card from among them onto the battlefield under your control."] },

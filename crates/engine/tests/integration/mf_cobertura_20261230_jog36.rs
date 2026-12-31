@@ -1463,3 +1463,174 @@ fn doomsday_confluence_with_no_modes_is_x_zero() {
     assert_eq!(zone(&table.runner, table.spell), Zone::Graveyard);
     assert!(daleks(&table.runner).is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Lonis, Cryptozoologist {G}{U} Legendary Creature — Snake Elf Scout 1/2;
+// verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const LONIS: &str = "Whenever another nontoken creature you control enters, investigate.\n\
+{T}, Sacrifice X Clues: Target opponent reveals the top X cards of their library. You may put a \
+nonland permanent card with mana value X or less from among them onto the battlefield under your \
+control. That player puts the rest on the bottom of their library in a random order.";
+const CLUE: &str = "{2}, Sacrifice this artifact: Draw a card.";
+
+struct LonisTable {
+    runner: GameRunner,
+    lonis: ObjectId,
+    clues: Vec<ObjectId>,
+    /// P2's library, top first: a 2-mana creature, a land, a 3-mana creature.
+    bear: ObjectId,
+    land: ObjectId,
+    ogre: ObjectId,
+}
+
+/// Three players. P0 controls Lonis and two Clues; P2's library holds the
+/// staged cards on top of a filler card.
+fn lonis_table() -> LonisTable {
+    let mut sc = GameScenario::new_n_player(3, 4219);
+    sc.at_phase(Phase::PreCombatMain);
+    let lonis = sc
+        .add_creature_from_oracle(P0, "Lonis, Cryptozoologist", 1, 2, LONIS)
+        .id();
+    let clues = (0..2)
+        .map(|_| {
+            sc.add_artifact_from_oracle(P0, "Clue", CLUE)
+                .with_subtypes(vec!["Clue"])
+                .id()
+        })
+        .collect();
+    sc.add_card_to_library_top(P2, "Filler");
+    let ogre = sc
+        .add_creature_to_library_top(P2, "Their Ogre", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let land = sc.add_land_to_library_top(P2, "Their Land").id();
+    let bear = sc
+        .add_creature_to_library_top(P2, "Their Bear", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    LonisTable {
+        runner: sc.build(),
+        lonis,
+        clues,
+        bear,
+        land,
+        ogre,
+    }
+}
+
+/// Activates Lonis with X = `x`, targeting P2, then answers the keep with
+/// `keep` (the selectable cards are returned for inspection).
+fn lonis_activate(table: &mut LonisTable, x: u32, keep: Vec<ObjectId>) -> Vec<ObjectId> {
+    use engine::types::game_state::CastPaymentMode;
+    let index = table.runner.state().objects[&table.lonis]
+        .abilities
+        .iter()
+        .position(|ability| ability.cost.is_some())
+        .expect("Lonis has an activated ability");
+    act(
+        &mut table.runner,
+        GameAction::ActivateAbility {
+            source_id: table.lonis,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut selectable = Vec::new();
+    for _ in 0..40 {
+        let action = match &table.runner.state().waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(P2)),
+            },
+            // CR 107.3a: sacrificing X Clues announces X.
+            WaitingFor::PayCost { choices, .. } => GameAction::SelectCards {
+                cards: choices.iter().copied().take(x as usize).collect(),
+            },
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                selectable = selectable_cards.clone();
+                GameAction::SelectCards {
+                    cards: keep.clone(),
+                }
+            }
+            WaitingFor::Priority { .. } if table.runner.state().stack.is_empty() => {
+                return selectable;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(&mut table.runner, action);
+    }
+    panic!("Lonis never finished resolving");
+}
+
+#[test]
+fn lonis_puts_the_revealed_permanent_onto_the_battlefield_under_your_control() {
+    // CR 110.2a: "onto the battlefield under your control" — the opponent's
+    // card enters under Lonis's controller; its owner is unchanged. X = 2
+    // reveals two cards; the land is not a nonland permanent card, and the
+    // rest go to the bottom of that player's library.
+    let mut table = lonis_table();
+    let bear = table.bear;
+    let selectable = lonis_activate(&mut table, 2, vec![bear]);
+    assert_eq!(
+        selectable,
+        vec![table.bear],
+        "only the nonland card with MV ≤ 2"
+    );
+    let state = table.runner.state();
+    let bear = &state.objects[&table.bear];
+    assert_eq!(bear.zone, Zone::Battlefield);
+    assert_eq!(bear.controller, P0, "it enters under your control");
+    assert_eq!(bear.owner, P2);
+    for clue in &table.clues {
+        assert_eq!(
+            state.objects[clue].zone,
+            Zone::Graveyard,
+            "X = 2 Clues sacrificed"
+        );
+    }
+    let library = &state.players[2].library;
+    assert_eq!(state.objects[&table.land].zone, Zone::Library);
+    assert_eq!(
+        library.last().copied(),
+        Some(table.land),
+        "the unkept revealed card went to the bottom"
+    );
+    assert_eq!(
+        state.objects[&table.ogre].zone,
+        Zone::Library,
+        "not revealed at X = 2"
+    );
+}
+
+#[test]
+fn lonis_mana_value_cap_is_x_and_the_keep_is_optional() {
+    // "with mana value X or less": at X = 1 the 2-mana creature can't be
+    // chosen, and "You may" lets the controller keep nothing.
+    let mut table = lonis_table();
+    let selectable = lonis_activate(&mut table, 1, vec![]);
+    assert!(selectable.is_empty(), "MV 2 > X = 1");
+    let state = table.runner.state();
+    assert_eq!(state.objects[&table.bear].zone, Zone::Library);
+    assert_eq!(state.players[2].library.last().copied(), Some(table.bear));
+    assert_eq!(state.objects[&table.clues[0]].zone, Zone::Graveyard);
+    assert_eq!(
+        state.objects[&table.clues[1]].zone,
+        Zone::Battlefield,
+        "X = 1"
+    );
+    assert!(state
+        .battlefield
+        .iter()
+        .all(|id| state.objects[id].owner != P2));
+}
