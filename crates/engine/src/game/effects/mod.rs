@@ -20191,6 +20191,23 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
             return true;
         }
     }
+    // CR 701.40a + CR 701.58a + CR 608.2c: "seek a … card and manifest/cloak
+    // it" (Hamza, Might of the Yathan; Sleuth Instructor) turns face down the
+    // cards the earlier instruction published, read through `object_source`
+    // (kept off `target_filter()`, so it needs its own arm).
+    if let Effect::Manifest {
+        object_source: Some(source),
+        ..
+    }
+    | Effect::Cloak {
+        object_source: Some(source),
+        ..
+    } = effect
+    {
+        if filter_references_tracked_set(source) {
+            return true;
+        }
+    }
     if let Effect::SearchLibrary { filter, .. } = effect {
         if filter_references_tracked_set(filter)
             || filter_properties_reference_tracked_quantity(filter)

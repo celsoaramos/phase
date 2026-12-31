@@ -6762,12 +6762,10 @@ mod tests {
                 panic!("expected a typed material leg, got {filter:?}");
             };
             assert!(
-                typed
-                    .properties
-                    .contains(&FilterProp::HasActivatedAbility {
-                        kind: None,
-                        tag: None,
-                    }),
+                typed.properties.contains(&FilterProp::HasActivatedAbility {
+                    kind: None,
+                    tag: None,
+                }),
                 "{typed:?}"
             );
             assert!(

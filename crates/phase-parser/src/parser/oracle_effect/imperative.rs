@@ -21443,6 +21443,27 @@ pub(super) fn parse_imperative_family_ast(
                     }),
                     enters_under: Some(ControllerRef::You),
                 })
+            } else if all_consuming((
+                alt((tag::<_, _, OracleError<'_>>("manifest "), tag("manifests "))),
+                tag("it"),
+                opt(tag(".")),
+            ))
+            .parse(lower.trim())
+            .is_ok()
+            {
+                // CR 701.40a + CR 608.2c: "manifest it" after a seek ("seek a
+                // creature card and manifest it" — Hamza, Might of the Yathan)
+                // manifests the card the earlier instruction found, which it
+                // publishes as the chain's tracked set.
+                Some(ImperativeFamilyAst::Manifest {
+                    target: TargetFilter::Controller,
+                    count: QuantityExpr::Fixed { value: 1 },
+                    from_zone: None,
+                    object_source: Some(TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    }),
+                    enters_under: Some(ControllerRef::You),
+                })
             } else {
                 // CR 701.40a: "manifest a card from your hand" (Scroll of
                 // Fate) — the manifest twin of the cloak from-hand form below:
@@ -21492,11 +21513,33 @@ pub(super) fn parse_imperative_family_ast(
             .parse(trimmed)
             .is_ok();
 
-            if from_hand {
+            // CR 701.58a + CR 608.2c: "cloak it" after a seek ("seek a … card
+            // and cloak it" — Sleuth Instructor) cloaks the card the earlier
+            // instruction found, which it publishes as the chain's tracked set.
+            let cloak_it = all_consuming((
+                alt((tag::<_, _, OracleError<'_>>("cloak "), tag("cloaks "))),
+                tag("it"),
+                opt(tag(".")),
+            ))
+            .parse(trimmed)
+            .is_ok();
+
+            if cloak_it {
+                Some(ImperativeFamilyAst::Cloak {
+                    target: TargetFilter::Controller,
+                    count: QuantityExpr::Fixed { value: 1 },
+                    from_zone: None,
+                    object_source: Some(TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    }),
+                    enters_under: Some(ControllerRef::You),
+                })
+            } else if from_hand {
                 Some(ImperativeFamilyAst::Cloak {
                     target: TargetFilter::Controller,
                     count: QuantityExpr::Fixed { value: 1 },
                     from_zone: Some(Zone::Hand),
+                    object_source: None,
                     // CR 110.2a: the imperative "you" subject cloaks, so the
                     // card enters under the instruction controller's control.
                     enters_under: Some(ControllerRef::You),
@@ -21537,6 +21580,7 @@ pub(super) fn parse_imperative_family_ast(
                         target,
                         count,
                         from_zone: None,
+                        object_source: None,
                         // CR 110.2a: both library-top surfaces are imperative
                         // "you" subjects — the cloaker controls the face-down
                         // entry even when the source is "that player's library"
@@ -24928,6 +24972,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             target,
             count,
             from_zone: Some(zone),
+            object_source: _,
             enters_under,
         } => {
             let mut clause = parsed_clause(Effect::ChooseFromZone {
@@ -25363,12 +25408,13 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         ImperativeFamilyAst::Cloak {
             target,
             count,
+            object_source,
             enters_under,
             ..
         } => Effect::Cloak {
             target,
             count,
-            object_source: None,
+            object_source,
             enters_under,
         },
         // CR 406.3: Turn the exiled card(s) face up (Imprint flip cards).

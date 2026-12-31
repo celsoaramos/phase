@@ -36,11 +36,7 @@ struct Seen {
 /// Passes priority until `stop` holds or nothing is left to do, answering
 /// prompts: targets with `target`, discards with the first card offered, the
 /// heist look with the first card offered.
-fn drive(
-    runner: &mut GameRunner,
-    target: TargetRef,
-    stop: impl Fn(&GameRunner) -> bool,
-) -> Seen {
+fn drive(runner: &mut GameRunner, target: TargetRef, stop: impl Fn(&GameRunner) -> bool) -> Seen {
     let mut seen = Seen::default();
     for _ in 0..200 {
         if stop(runner) {
@@ -118,7 +114,15 @@ const IMPETUOUS_LOOTMONGER: &str = "First strike\nWhen this creature enters, dis
 
 /// Three players; P1 is the targeted opponent, P2 the bystander. Each
 /// opponent's library holds three creatures.
-fn lootmonger_scenario(with_card_in_hand: bool) -> (GameRunner, ObjectId, Option<ObjectId>, Vec<ObjectId>, Vec<ObjectId>) {
+fn lootmonger_scenario(
+    with_card_in_hand: bool,
+) -> (
+    GameRunner,
+    ObjectId,
+    Option<ObjectId>,
+    Vec<ObjectId>,
+    Vec<ObjectId>,
+) {
     let mut s = GameScenario::new_n_player(3, 7);
     s.at_phase(Phase::PreCombatMain);
     let looter = s
@@ -160,7 +164,11 @@ fn impetuous_lootmonger_discards_then_heists_the_targeted_opponent() {
         matches!(r.state().waiting_for, WaitingFor::Priority { .. }) && r.state().stack.is_empty()
     });
     assert_eq!(zone(&runner, looter), Zone::Battlefield);
-    assert_eq!(zone(&runner, junk.unwrap()), Zone::Graveyard, "discarded first");
+    assert_eq!(
+        zone(&runner, junk.unwrap()),
+        Zone::Graveyard,
+        "discarded first"
+    );
     assert_eq!(seen.heist_offers.len(), 3, "heist looked at three cards");
     assert!(seen.heist_offers.iter().all(|id| p1_lib.contains(id)));
     let exiled: Vec<_> = p1_lib
@@ -237,7 +245,12 @@ fn axavar_heists_at_end_step_after_a_permanent_left() {
         0,
         "Junk discarded"
     );
-    assert_eq!(lib.iter().filter(|id| zone(&runner, **id) == Zone::Exile).count(), 1);
+    assert_eq!(
+        lib.iter()
+            .filter(|id| zone(&runner, **id) == Zone::Exile)
+            .count(),
+        1
+    );
 }
 
 /// Control: no nonland permanent left the battlefield and nothing was warped,
@@ -373,7 +386,6 @@ fn perennial_gravewarden_stays_after_only_an_entry() {
     assert_eq!(zone(&runner, warden), Zone::Graveyard);
 }
 
-
 // ---------------------------------------------------------------------------
 // "Each player discards a card and sacrifices a creature of their choice."
 // ---------------------------------------------------------------------------
@@ -496,14 +508,23 @@ fn sala_gives_haste_only_to_own_creatures_with_an_exhaust_ability() {
         .add_creature_from_oracle(P0, "Exhauster", 2, 2, EXHAUSTER)
         .id();
     let pinger = s
-        .add_creature_from_oracle(P0, "Pinger", 1, 1, "{2}: Put a +1/+1 counter on this creature.")
+        .add_creature_from_oracle(
+            P0,
+            "Pinger",
+            1,
+            1,
+            "{2}: Put a +1/+1 counter on this creature.",
+        )
         .id();
     let theirs = s
         .add_creature_from_oracle(P1, "Their Exhauster", 2, 2, EXHAUSTER)
         .id();
     let mut runner = s.build();
     engine::game::layers::evaluate_layers(runner.state_mut());
-    assert!(has_haste(&runner, exhauster), "own exhaust creature has haste");
+    assert!(
+        has_haste(&runner, exhauster),
+        "own exhaust creature has haste"
+    );
     // Control: an ordinary activated ability is not an exhaust ability, and
     // the opponent's creature is not one Sala's controller controls.
     assert!(!has_haste(&runner, pinger));
@@ -560,10 +581,13 @@ fn mastasaur_enters(discard_mv: Option<u32>) -> (GameRunner, Seen) {
 fn chomping_mastasaur_deals_the_discarded_cards_mana_value() {
     let (runner, _) = mastasaur_enters(Some(4));
     assert_eq!(runner.state().players[1].life, 16);
-    assert!(runner.state().players[0]
-        .hand
-        .iter()
-        .any(|id| runner.state().objects[id].name == "Sought"), "seek happened");
+    assert!(
+        runner.state().players[0]
+            .hand
+            .iter()
+            .any(|id| runner.state().objects[id].name == "Sought"),
+        "seek happened"
+    );
 }
 
 /// Control: with an empty hand nothing is discarded, so no damage; the seek
@@ -576,4 +600,117 @@ fn chomping_mastasaur_deals_nothing_without_a_discard() {
         .hand
         .iter()
         .any(|id| runner.state().objects[id].name == "Sought"));
+}
+
+// ---------------------------------------------------------------------------
+// "Seek a <card> and manifest it" / "… and cloak it": the found card enters
+// face down.
+// ---------------------------------------------------------------------------
+
+const HAMZA: &str = "Whenever a creature you control is turned face up, it endures X, where X is that creature's toughness.\nLandfall — Whenever a land you control enters, seek a creature card and manifest it.";
+
+fn hamza_landfall(library_has_creature: bool) -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Hamza, Might of the Yathan", 5, 5, HAMZA);
+    let land = s.add_land_to_hand(P0, "Forest").id();
+    let found = if library_has_creature {
+        s.add_creature_to_library_top(P0, "Sought Beast", 4, 4).id()
+    } else {
+        s.add_spell_to_library_top(P0, "Sought Spell", false).id()
+    };
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .expect("play land");
+    drive(&mut runner, TargetRef::Player(P1), |r| {
+        matches!(r.state().waiting_for, WaitingFor::Priority { .. }) && r.state().stack.is_empty()
+    });
+    (runner, found)
+}
+
+#[test]
+fn hamza_seeks_a_creature_and_manifests_it() {
+    let (runner, beast) = hamza_landfall(true);
+    let obj = &runner.state().objects[&beast];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    assert!(obj.face_down, "manifested face down");
+    assert!(runner.state().players[0].hand.iter().all(|id| *id != beast));
+}
+
+/// Control: no creature card to seek, so nothing is manifested and the
+/// noncreature card stays in the library.
+#[test]
+fn hamza_manifests_nothing_without_a_creature_to_seek() {
+    let (runner, spell) = hamza_landfall(false);
+    assert_eq!(zone(&runner, spell), Zone::Library);
+    assert!(!runner
+        .state()
+        .objects
+        .values()
+        .any(|o| o.zone == Zone::Battlefield && o.face_down));
+}
+
+const SLEUTH_INSTRUCTOR: &str = "Disguise {1}{W}\nWhenever this creature or another permanent you control is turned face up, seek a non-Elephant creature card with mana value 3 or less and cloak it. This ability triggers only once.";
+
+fn sleuth_turned_up(sought_mv: u32) -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sleuth = s
+        .add_creature_to_hand_from_oracle(P0, "Sleuth Instructor", 2, 2, SLEUTH_INSTRUCTOR)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 1,
+        })
+        .id();
+    let found = s
+        .add_creature_to_library_top(P0, "Small Bear", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: sought_mv,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, P0, &[ManaType::Colorless; 3]);
+    let card_id = runner.state().objects[&sleuth].card_id;
+    runner
+        .act(GameAction::PlayFaceDown {
+            object_id: sleuth,
+            card_id,
+        })
+        .expect("cast face down");
+    drive(&mut runner, TargetRef::Player(P1), |r| {
+        matches!(r.state().waiting_for, WaitingFor::Priority { .. }) && r.state().stack.is_empty()
+    });
+    assert!(runner.state().objects[&sleuth].face_down);
+    give_mana(&mut runner, P0, &[ManaType::White, ManaType::Colorless]);
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: sleuth,
+            x: 0,
+        })
+        .expect("turn face up");
+    drive(&mut runner, TargetRef::Player(P1), |r| {
+        matches!(r.state().waiting_for, WaitingFor::Priority { .. }) && r.state().stack.is_empty()
+    });
+    (runner, found)
+}
+
+#[test]
+fn sleuth_instructor_seeks_and_cloaks_the_card() {
+    let (runner, bear) = sleuth_turned_up(2);
+    let obj = &runner.state().objects[&bear];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    assert!(obj.face_down, "cloaked face down");
+}
+
+/// Control: a mana value 4 creature is not a card the seek can find.
+#[test]
+fn sleuth_instructor_cloaks_nothing_above_mana_value_three() {
+    let (runner, bear) = sleuth_turned_up(4);
+    assert_eq!(zone(&runner, bear), Zone::Library);
 }

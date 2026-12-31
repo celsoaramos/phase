@@ -17,9 +17,9 @@ use super::primitives::{
 };
 use super::quantity::{parse_number_disjunction, parse_quantity_expr_number, parse_quantity_ref};
 use crate::types::ability::{
-    AbilityTag, AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty, ObjectScope, Parity,
-    ParitySource, PowerTargetSlot, PtStat, PtValueScope, QuantityExpr, QuantityRef,
-    SourceExclusion,
+    AbilityTag, AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty,
+    ObjectScope, Parity, ParitySource, PowerTargetSlot, PtStat, PtValueScope, QuantityExpr,
+    QuantityRef, SourceExclusion,
 };
 use crate::types::card_type::CoreType;
 #[cfg(test)]
