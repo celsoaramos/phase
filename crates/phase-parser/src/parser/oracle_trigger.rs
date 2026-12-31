@@ -270,7 +270,7 @@ fn becomes_target_ability_relative_props(tail: &str) -> Option<Vec<FilterProp>> 
             prop,
             FilterProp::TargetsOnly { .. }
                 | FilterProp::Targets { .. }
-                | FilterProp::HasSingleTarget
+                | FilterProp::ChosenTargetCount { .. }
         )
     });
     (consumed == tail.len() && !props.is_empty() && targets_only).then_some(props)
@@ -14389,14 +14389,14 @@ fn try_extract_spell_targets_intervening_if(
 
 /// CR 603.4 + CR 115.9a: "if it has a single target" on a spell-cast trigger —
 /// the triggering spell has exactly one instance of the word "target"
-/// (`FilterProp::HasSingleTarget`, the property "with a single target" writes).
+/// (`FilterProp::ChosenTargetCount { .. }`, the property "with a single target" writes).
 fn parse_triggering_spell_single_target_intervening_if(
     input: &str,
 ) -> OracleResult<'_, TriggerCondition> {
     value(
         TriggerCondition::TriggeringSpellMatchesFilter {
             filter: TargetFilter::Typed(
-                TypedFilter::card().properties(vec![FilterProp::HasSingleTarget]),
+                TypedFilter::card().properties(vec![FilterProp::single_target()]),
             ),
         },
         tag("if it has a single target"),

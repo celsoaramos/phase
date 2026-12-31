@@ -19008,7 +19008,7 @@ fn latched_property_kind(
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
@@ -21761,7 +21761,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // CR 115.9c: a permissive per-object predicate that reads no binding at
         // all — its reader is a bare `true`, and the real check runs against the
         // stack entry's own targets.
-        FilterProp::HasSingleTarget
+        FilterProp::ChosenTargetCount { .. }
         // CR 613.1 + CR 607.2d: choices PERSISTED on the source or on a player,
         // read live from the same place on both legs — the prop-level
         // counterpart of `TargetFilter::HasChosenName`.
@@ -39976,7 +39976,7 @@ pub mod tests {
             },
             FilterProp::SameName,
             FilterProp::IsChosenCreatureType,
-            FilterProp::HasSingleTarget,
+            FilterProp::single_target(),
             FilterProp::OtherThanTriggerObject,
             FilterProp::InZone {
                 zone: Zone::Graveyard,

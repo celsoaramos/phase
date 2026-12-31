@@ -9340,3 +9340,56 @@ fn revealed_permanent_is_the_subject_of_the_gated_damage() {
     };
     assert_eq!(*subject, ObjectScope::Demonstrative);
 }
+
+/// CR 115.9a + CR 608.2c: "target spell or ability with one or more targets"
+/// keeps both kinds and the target-count requirement, and the later "that spell
+/// or ability" is the chosen object.
+#[test]
+fn chosen_stack_object_with_one_or_more_targets_is_the_retarget_subject() {
+    use crate::types::ability::{Comparator, FilterProp};
+
+    let def = parse(
+        "Choose target spell or ability with one or more targets. Roll a d20 and add the greatest power among creatures you control.\n1—14 | You may choose new targets for that spell or ability.\n15+ | You may choose new targets for that spell or ability. Then copy it. You may choose new targets for the copy.",
+        "Wyll's Reversal",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let ability = &def.abilities[0];
+    let Effect::TargetOnly {
+        target: TargetFilter::Or { filters },
+    } = &*ability.effect
+    else {
+        panic!(
+            "expected a spell-or-ability target, got {:?}",
+            ability.effect
+        );
+    };
+    assert_eq!(filters.len(), 2);
+    let requirement = FilterProp::ChosenTargetCount {
+        comparator: Comparator::GE,
+        count: 1,
+    };
+    for leg in filters {
+        let TargetFilter::And { filters: parts } = leg else {
+            panic!("expected each leg to carry the target-count requirement, got {leg:?}");
+        };
+        assert!(
+            parts.iter().any(|part| matches!(
+                part,
+                TargetFilter::Typed(tf) if tf.properties.contains(&requirement)
+            )),
+            "missing requirement in {leg:?}"
+        );
+    }
+    let roll = ability.sub_ability.as_deref().expect("the d20 roll");
+    let Effect::RollDie { results, .. } = &*roll.effect else {
+        panic!("expected the d20 roll, got {:?}", roll.effect);
+    };
+    for branch in results {
+        let Effect::ChangeTargets { target, .. } = &*branch.effect.effect else {
+            panic!("expected a retarget, got {:?}", branch.effect.effect);
+        };
+        assert_eq!(*target, TargetFilter::ParentTarget);
+    }
+}

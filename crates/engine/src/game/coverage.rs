@@ -1535,7 +1535,13 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     "{actor:?} put {cmp}{count} {kind} counters on this turn"
                 ));
             }
-            FilterProp::HasSingleTarget => parts.push("single target".into()),
+            FilterProp::ChosenTargetCount { comparator, count } => {
+                parts.push(match (comparator, count) {
+                    (Comparator::EQ, 1) => "single target".into(),
+                    (Comparator::GE, 1) => "one or more targets".into(),
+                    _ => format!("{comparator:?} {count} targets"),
+                })
+            }
             FilterProp::Modal => parts.push("modal spell".into()),
             FilterProp::PrepareSpell => parts.push("prepared spell".into()),
             FilterProp::FaceDown => parts.push("face-down".into()),

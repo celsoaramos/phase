@@ -80497,7 +80497,19 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     let spell_phrase_clean = spell_phrase.replace(" with a single target", "");
     let spell_phrase_clean = spell_phrase_clean.trim();
 
-    let mut target = if let Some(stack_target) = scan_stack_object_target(spell_phrase_clean) {
+    // CR 608.2c: "that spell or ability" names the stack object an earlier
+    // instruction announced (Wyll's Reversal: "Choose target spell or ability …
+    // You may choose new targets for that spell or ability"), the same anaphor
+    // as a bare "that spell"; the kind words only restate what it is.
+    let names_earlier_stack_object = all_consuming(preceded(
+        tag::<_, _, E>("that "),
+        super::oracle_nom::target::parse_stack_object_target,
+    ))
+    .parse(spell_phrase_clean)
+    .is_ok();
+    let mut target = if names_earlier_stack_object {
+        TargetFilter::TriggeringSource
+    } else if let Some(stack_target) = scan_stack_object_target(spell_phrase_clean) {
         // CR 115.7a + CR 113.3b / CR 113.3c + CR 115.1: a changed target must be
         // another LEGAL target, so the kind spelling defines which stack
         // abilities may be retargeted. Reroute ("Change the target of target
@@ -80524,7 +80536,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     // spell mentioned earlier in the same sequence; a triggered one keeps the
     // event-source binding.
     target = crate::parser::oracle_target::bind_spell_anaphor_to_context(ctx, target);
-    // Add HasSingleTarget property if "with a single target" was specified
+    // Add ChosenTargetCount property if "with a single target" was specified
     if has_single_target {
         target = add_single_target_constraint(target);
     }
@@ -80538,12 +80550,12 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     })
 }
 
-/// Add a `HasSingleTarget` property to a stack-entry filter.
+/// Add a `ChosenTargetCount` property to a stack-entry filter.
 /// CR 115.7: "with a single target" constrains which stack entries can be retargeted.
 fn add_single_target_constraint(filter: TargetFilter) -> TargetFilter {
     match filter {
         TargetFilter::Typed(mut tf) => {
-            tf.properties.push(FilterProp::HasSingleTarget);
+            tf.properties.push(FilterProp::single_target());
             TargetFilter::Typed(tf)
         }
         TargetFilter::Or { filters } => TargetFilter::Or {
@@ -80557,7 +80569,7 @@ fn add_single_target_constraint(filter: TargetFilter) -> TargetFilter {
             filters: vec![
                 other,
                 TargetFilter::Typed(TypedFilter {
-                    properties: vec![FilterProp::HasSingleTarget],
+                    properties: vec![FilterProp::single_target()],
                     ..TypedFilter::default()
                 }),
             ],
@@ -81854,7 +81866,7 @@ mod change_targets_stack_object_tests {
             "change the target of target activated ability with a single target",
         );
         let TargetFilter::And { filters } = &filter else {
-            panic!("expected And[StackAbility, Typed HasSingleTarget], got {filter:?}");
+            panic!("expected And[StackAbility, Typed ChosenTargetCount], got {filter:?}");
         };
         assert_eq!(filters.len(), 2, "both legs must survive: {filter:?}");
         assert_eq!(
@@ -81870,11 +81882,11 @@ mod change_targets_stack_object_tests {
         // not passing merely because the whole branch changed shape.
         let TargetFilter::Typed(tf) = &filters[1] else {
             panic!(
-                "second leg must be the HasSingleTarget Typed leg, got {:?}",
+                "second leg must be the ChosenTargetCount Typed leg, got {:?}",
                 filters[1]
             );
         };
-        assert_eq!(tf.properties, vec![FilterProp::HasSingleTarget]);
+        assert_eq!(tf.properties, vec![FilterProp::single_target()]);
     }
 
     /// CR 608.2c + CR 608.2k + CR 115.7: a bare "that spell" retarget binds through

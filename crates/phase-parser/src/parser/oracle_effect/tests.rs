@@ -41397,7 +41397,7 @@ fn change_targets_spell_or_ability_with_single_target() {
     assert!(forced_to.is_none());
     let single = || {
         TargetFilter::Typed(TypedFilter {
-            properties: vec![FilterProp::HasSingleTarget],
+            properties: vec![FilterProp::single_target()],
             ..TypedFilter::default()
         })
     };
@@ -84951,7 +84951,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::SharesColorWithMostCommonColor
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }

@@ -5077,7 +5077,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::TargetsOnly { .. }

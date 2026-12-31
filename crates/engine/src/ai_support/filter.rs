@@ -1212,7 +1212,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::Targets { .. }
         | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::TargetsOnly { .. }
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::SpentManaFromSubtype { .. }

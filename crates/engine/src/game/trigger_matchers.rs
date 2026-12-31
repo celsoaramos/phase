@@ -2586,7 +2586,7 @@ pub(super) fn match_spell_cast(
     // CR 115.9a / CR 115.9c: a single target, counted as the requirement says.
     if let Some(count) = valid_card
         .as_deref()
-        .and_then(super::filter::single_target_count)
+        .and_then(super::filter::chosen_target_requirement)
     {
         let targets = state
             .stack

@@ -28870,8 +28870,8 @@ fn trigger_leyline_of_resonance_targets_only_single_creature_you_control() {
                 assert!(
                     tf.properties
                         .iter()
-                        .any(|p| matches!(p, FilterProp::HasSingleTarget)),
-                    "expected HasSingleTarget in {tf:?}"
+                        .any(|p| matches!(p, FilterProp::ChosenTargetCount { .. })),
+                    "expected ChosenTargetCount in {tf:?}"
                 );
             } else {
                 panic!("expected Typed filter, got {f:?}");

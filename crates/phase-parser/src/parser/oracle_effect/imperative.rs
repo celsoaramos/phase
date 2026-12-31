@@ -35118,9 +35118,9 @@ mod tests {
         );
         assert!(
             filter_contains_filter_prop(&target, &|property| {
-                matches!(property, FilterProp::HasSingleTarget)
+                matches!(property, FilterProp::ChosenTargetCount { .. })
             }),
-            "the HasSingleTarget property must survive: {target:?}"
+            "the ChosenTargetCount property must survive: {target:?}"
         );
     }
 
