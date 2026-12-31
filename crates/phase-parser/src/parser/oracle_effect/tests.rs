@@ -85034,6 +85034,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
             source.as_deref().is_some_and(filter_has_chosen_color)
         }
         PlayerFilter::AllExcept { exclude, .. } => player_filter_has_chosen_color(exclude),
+        PlayerFilter::AtAnnouncement { player } => player_filter_has_chosen_color(player),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(player_filter_has_chosen_color),

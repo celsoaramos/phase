@@ -2556,6 +2556,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
             exclude,
             relation: _,
         } => legacy_player_filter(exclude),
+        PlayerFilter::AtAnnouncement { player } => legacy_player_filter(player),
         PlayerFilter::SourceChosenPlayers { except } => {
             except.as_deref().is_some_and(legacy_player_filter)
         }
@@ -8785,6 +8786,7 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
             exclude,
             relation: _,
         } => rw_player_filter(exclude),
+        PlayerFilter::AtAnnouncement { player } => rw_player_filter(player),
         // CR 607.2d: the source's linked chosen players are a per-source
         // referent, like the owners of its exiled cards.
         PlayerFilter::SourceChosenPlayers { except } => {

@@ -41176,6 +41176,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chosen_target(exclude, read),
+        PlayerFilter::AtAnnouncement { player } => player_filter_reads_chosen_target(player, read),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(|except| player_filter_reads_chosen_target(except, read)),

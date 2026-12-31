@@ -453,3 +453,147 @@ fn spry_and_mighty_with_one_creature_does_nothing() {
         "the spell still resolves"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The Keepers: a target opponent compared with you as you activate the ability
+// ---------------------------------------------------------------------------
+
+const KEEPER_LIGHT: &str = "{W}, {T}: Choose target opponent who has more life than you do as you activate this ability. You gain 3 life.";
+
+/// A three-player table with P0's Keeper on the battlefield and stocked
+/// libraries; `setup` adds the rest before the game starts.
+fn keeper_table(
+    name: &str,
+    text: &str,
+    setup: impl FnOnce(&mut GameScenario),
+) -> (GameRunner, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    let keeper = sc.add_creature_from_oracle(P0, name, 1, 2, text).id();
+    setup(&mut sc);
+    sc.with_library_top(P0, &["Plains"; 20]);
+    sc.with_library_top(P1, &["Island"; 20]);
+    sc.with_library_top(P2, &["Swamp"; 20]);
+    (sc.build(), keeper)
+}
+
+fn set_life(runner: &mut GameRunner, player: engine::types::player::PlayerId, life: i32) {
+    runner.state_mut().players[player.0 as usize].life = life;
+}
+
+fn player_life(runner: &GameRunner, player: engine::types::player::PlayerId) -> i32 {
+    runner.state().players[player.0 as usize].life
+}
+
+/// Activates the Keeper's ability, answering each target prompt with `pick`
+/// (slot index, legal targets → choice), and returns the legal targets each
+/// prompt offered. Stops with the ability on the stack.
+fn activate_keeper(
+    runner: &mut GameRunner,
+    keeper: ObjectId,
+    mana: ManaType,
+    mut pick: impl FnMut(
+        usize,
+        &[engine::types::ability::TargetRef],
+    ) -> engine::types::ability::TargetRef,
+) -> Vec<Vec<engine::types::ability::TargetRef>> {
+    use engine::types::game_state::CastPaymentMode;
+
+    fund(runner, &[mana]);
+    act(
+        runner,
+        GameAction::ActivateAbility {
+            source_id: keeper,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut offered = Vec::new();
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { target_slots, .. } => {
+                let slot = offered.len().min(target_slots.len() - 1);
+                let legal = target_slots[slot].legal_targets.clone();
+                let choice = pick(offered.len(), &legal);
+                offered.push(legal);
+                act(
+                    runner,
+                    GameAction::ChooseTarget {
+                        target: Some(choice),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt while activating: {other:?}"),
+        }
+    }
+    assert!(
+        !runner.state().stack.is_empty(),
+        "the ability is on the stack"
+    );
+    offered
+}
+
+/// CR 601.2c + CR 602.2b: the targets the activation announced, read off the
+/// ability on top of the stack (a lone legal target is chosen without a prompt).
+fn announced_targets(runner: &GameRunner) -> Vec<engine::types::ability::TargetRef> {
+    runner
+        .state()
+        .stack
+        .last()
+        .and_then(|entry| entry.ability())
+        .map(|ability| ability.targets.clone())
+        .expect("an ability on the stack")
+}
+
+fn activation_refused(runner: &mut GameRunner, keeper: ObjectId, mana: ManaType) -> bool {
+    use engine::types::game_state::CastPaymentMode;
+
+    fund(runner, &[mana]);
+    let refused = runner
+        .act(GameAction::ActivateAbility {
+            source_id: keeper,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_err();
+    refused && runner.state().stack.is_empty()
+}
+
+/// CR 601.2c + CR 602.2b: only an opponent with more life than P0 can be
+/// chosen (P1 at 20; not P2 at 5). The comparison is fixed to the moment of
+/// activation: P1 dropping below P0 before resolution does not make the target
+/// illegal (CR 608.2b; ruling), and P0 gains 3 life.
+#[test]
+fn keeper_of_the_light_targets_a_richer_opponent_checked_only_on_activation() {
+    use engine::types::ability::TargetRef;
+
+    let (mut runner, keeper) = keeper_table("Keeper of the Light", KEEPER_LIGHT, |_| {});
+    set_life(&mut runner, P0, 10);
+    set_life(&mut runner, P2, 5);
+    let offered = activate_keeper(&mut runner, keeper, ManaType::White, |_, legal| {
+        legal[0].clone()
+    });
+    if let Some(first) = offered.first() {
+        assert_eq!(first, &vec![TargetRef::Player(P1)], "only P1 has more life");
+    }
+    assert_eq!(
+        announced_targets(&runner),
+        vec![TargetRef::Player(P1)],
+        "the only opponent the comparison admits"
+    );
+    set_life(&mut runner, P1, 4);
+    settle(&mut runner);
+    assert_eq!(player_life(&runner, P0), 13, "the ability still resolves");
+}
+
+/// Control: nobody has more life than P0, so the ability has no legal target
+/// and can't be activated (CR 601.2c + CR 602.2b).
+#[test]
+fn keeper_of_the_light_cannot_be_activated_without_a_richer_opponent() {
+    let (mut runner, keeper) = keeper_table("Keeper of the Light", KEEPER_LIGHT, |_| {});
+    set_life(&mut runner, P1, 20);
+    set_life(&mut runner, P2, 7);
+    assert!(activation_refused(&mut runner, keeper, ManaType::White));
+    assert_eq!(player_life(&runner, P0), 20);
+}

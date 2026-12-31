@@ -17714,6 +17714,124 @@ pub(crate) fn parse_has_more_life_than_you(
     ))
 }
 
+/// The side of a "more"/"fewer" player comparison.
+#[derive(Clone, Copy)]
+enum ComparativeDirection {
+    More,
+    Fewer,
+}
+
+/// CR 119.1 / CR 402.1 / CR 404.1 + CR 109.5: "who has [at least N] more|fewer
+/// <life | cards in hand | [<type>] cards in their graveyard> than you [do]" on
+/// a player target — a per-candidate comparison of the candidate's own value
+/// with yours (Keeper of the Light: "more life than you do"; Keeper of the
+/// Mind: "at least two more cards in hand than you do"; Keeper of the Dead: "at
+/// least two fewer creature cards in their graveyard than you do"). Consumes
+/// its own `who `, like [`parse_has_more_life_than_you`].
+///
+/// "At least N more" is the candidate's value ≥ yours + N; "at least N fewer"
+/// is ≤ yours − N; without "at least" the comparison is strict. Only the "you"
+/// anchor is read: a "they" anchor (the Oath cycle's upkeep player) has no
+/// player scope for these values and declines.
+fn parse_has_comparative_than_anchor(input: &str) -> OracleResult<'_, PlayerFilter> {
+    let (input, _) = tag("who has ").parse(input)?;
+    let (input, margin) = opt(delimited(
+        tag("at least "),
+        nom_primitives::parse_number,
+        tag(" "),
+    ))
+    .parse(input)?;
+    let (input, direction) = alt((
+        value(ComparativeDirection::More, tag("more ")),
+        value(ComparativeDirection::Fewer, tag("fewer ")),
+    ))
+    .parse(input)?;
+    let graveyard_cards = |scope| {
+        move |card_types: Vec<TypeFilter>| QuantityRef::ZoneCardCount {
+            zone: crate::types::ability::ZoneRef::Graveyard,
+            card_types,
+            filter: None,
+            scope,
+        }
+    };
+    let (input, (theirs, yours)) = terminated(
+        alt((
+            value(
+                (
+                    QuantityRef::LifeTotal {
+                        player: PlayerScope::ScopedPlayer,
+                    },
+                    QuantityRef::LifeTotal {
+                        player: PlayerScope::Controller,
+                    },
+                ),
+                tag("life"),
+            ),
+            value(
+                (
+                    QuantityRef::HandSize {
+                        player: PlayerScope::ScopedPlayer,
+                    },
+                    QuantityRef::HandSize {
+                        player: PlayerScope::Controller,
+                    },
+                ),
+                tag("cards in hand"),
+            ),
+            map(
+                terminated(
+                    opt(terminated(nom_quantity::parse_type_filter_list, tag(" "))),
+                    tag("cards in their graveyard"),
+                ),
+                move |card_types| {
+                    let card_types = card_types.unwrap_or_default();
+                    (
+                        graveyard_cards(crate::types::ability::CountScope::ScopedPlayer)(
+                            card_types.clone(),
+                        ),
+                        graveyard_cards(crate::types::ability::CountScope::Controller)(card_types),
+                    )
+                },
+            ),
+        )),
+        tag(" than "),
+    )
+    .parse(input)?;
+    let (input, anchor) = parse_comparison_anchor(input)?;
+    if anchor != ControllerRef::You {
+        return Err(oracle_err(input));
+    }
+    let margin = i32::try_from(margin.unwrap_or(0)).map_err(|_| oracle_err(input))?;
+    let yours = QuantityExpr::Ref { qty: yours };
+    let (comparator, value) = match (direction, margin) {
+        (ComparativeDirection::More, 0) => (Comparator::GT, yours),
+        (ComparativeDirection::Fewer, 0) => (Comparator::LT, yours),
+        (ComparativeDirection::More, n) => (
+            Comparator::GE,
+            QuantityExpr::Offset {
+                inner: Box::new(yours),
+                offset: n,
+            },
+        ),
+        (ComparativeDirection::Fewer, n) => (
+            Comparator::LE,
+            QuantityExpr::Offset {
+                inner: Box::new(yours),
+                offset: -n,
+            },
+        ),
+    };
+    Ok((
+        input,
+        PlayerFilter::PlayerAttribute {
+            relation: PlayerRelation::All,
+            attr: Box::new(theirs),
+            comparator,
+            value: Box::new(value),
+        },
+    ))
+}
+
 /// CR 109.4 + CR 107.1: "who controls N or more <type>" — the numeric-threshold
 /// axis of the attacked-player relative clause (Owlbear Cub's "attacks a player
 /// who controls eight or more lands"). Composed from the shared number
@@ -18090,6 +18208,7 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
         Err(_) => match parse_most_property_player_predicate(input, head_relation) {
             Ok(ok) => ok,
             Err(_) => alt((
+                parse_has_comparative_than_anchor,
                 |i| parse_lost_life_this_turn_player_predicate(i, head_relation),
                 |i| parse_other_than_event_object_controller_predicate(i, head_relation),
                 |i| parse_who_look_back_player_predicate(i, head_relation),
@@ -18097,6 +18216,29 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
             ))
             .parse(input)?,
         },
+    };
+    // CR 601.2c + CR 602.2b: "as you activate this ability" / "as you cast this
+    // spell" fixes the comparison to that moment (Keeper of the Light: "…more
+    // life than you do as you activate this ability"): it narrows the choice
+    // and is not rechecked on resolution (CR 608.2b; ruling).
+    let rest_lower = rest.to_lowercase();
+    let (predicate, rest) = match nom_on_lower(rest, &rest_lower, |i| {
+        value(
+            (),
+            alt((
+                tag::<_, _, OracleError<'_>>(" as you activate this ability"),
+                tag(" as you cast this spell"),
+            )),
+        )
+        .parse(i)
+    }) {
+        Some((_, after)) => (
+            PlayerFilter::AtAnnouncement {
+                player: Box::new(predicate),
+            },
+            after,
+        ),
+        None => (predicate, rest),
     };
     let mut filters = vec![predicate];
     let rest_lower = rest.to_lowercase();
@@ -24285,6 +24427,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::VotedFor { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chain_local_result(exclude),
+        PlayerFilter::AtAnnouncement { player } => player_filter_reads_chain_local_result(player),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(player_filter_reads_chain_local_result),

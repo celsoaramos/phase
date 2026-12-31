@@ -573,6 +573,12 @@ pub fn matches_player_scope(
                     PlayerFilter::AnyOf { filters } => filters
                         .iter()
                         .any(|f| matches_player_scope(state, p.id, f, controller, source_id)),
+                    // CR 601.2c + CR 602.2b: read as printed wherever it is read;
+                    // the CR 608.2b recheck lifts it before matching
+                    // (`TargetFilter::without_announcement_restrictions`).
+                    PlayerFilter::AtAnnouncement { player } => {
+                        matches_player_scope(state, p.id, player, controller, source_id)
+                    }
                     // CR 102.2 / CR 102.3: "opponent" is a game-topology
                     // relation, not raw player-ID inequality. In team
                     // multiplayer a teammate is neither the controller nor an
@@ -16913,6 +16919,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         PlayerFilter::AllExcept { exclude, .. } => {
             scope_keeps_scoped_whole_hand_shuffle_local(exclude)
         }
+        PlayerFilter::AtAnnouncement { player } => scope_keeps_scoped_whole_hand_shuffle_local(player),
         // The union keeps the pair local only when every member does.
         PlayerFilter::AnyOf { filters } => filters
             .iter()
@@ -20487,6 +20494,7 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         PlayerFilter::AllExcept { exclude, .. } => {
             player_filter_references_tracked_set(exclude)
         }
+        PlayerFilter::AtAnnouncement { player } => player_filter_references_tracked_set(player),
         // The union needs the set when any member does.
         PlayerFilter::AnyOf { filters } => filters.iter().any(player_filter_references_tracked_set),
     }
@@ -41973,6 +41981,9 @@ fn scoped_player_matches_filter(
         PlayerFilter::AllExcept { exclude, relation } => {
             crate::game::players::matches_relation(state, candidate, controller, *relation)
                 && !scoped_player_matches_filter(state, ability, candidate, exclude)
+        }
+        PlayerFilter::AtAnnouncement { player } => {
+            scoped_player_matches_filter(state, ability, candidate, player)
         }
         PlayerFilter::AnyOf { filters } => filters
             .iter()

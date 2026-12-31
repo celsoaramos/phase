@@ -6993,13 +6993,15 @@ fn collect_matching_players(
                     }
                     // CR 102.1 + CR 608.2c: the union of the members, answered
                     // member by member by the generic predicate authority.
-                    PlayerFilter::AnyOf { .. } => crate::game::effects::matches_player_scope(
-                        state,
-                        p.id,
-                        &player_filter,
-                        source_controller,
-                        source_id,
-                    ),
+                    PlayerFilter::AnyOf { .. } | PlayerFilter::AtAnnouncement { .. } => {
+                        crate::game::effects::matches_player_scope(
+                            state,
+                            p.id,
+                            &player_filter,
+                            source_controller,
+                            source_id,
+                        )
+                    }
                     PlayerFilter::Opponent => p.id != source_controller,
                     // CR 102.1: the player whose turn it is.
                     PlayerFilter::ActivePlayer => p.id == state.active_player,
@@ -7499,13 +7501,15 @@ fn collect_each_player_damage<'a>(
                     }
                     // CR 102.1 + CR 608.2c: the union of the members, answered
                     // member by member by the generic predicate authority.
-                    PlayerFilter::AnyOf { .. } => crate::game::effects::matches_player_scope(
-                        state,
-                        p.id,
-                        &player_filter,
-                        ability.controller,
-                        ability.source_id,
-                    ),
+                    PlayerFilter::AnyOf { .. } | PlayerFilter::AtAnnouncement { .. } => {
+                        crate::game::effects::matches_player_scope(
+                            state,
+                            p.id,
+                            &player_filter,
+                            ability.controller,
+                            ability.source_id,
+                        )
+                    }
                     PlayerFilter::Opponent => p.id != ability.controller,
                     // CR 102.1: the player whose turn it is.
                     PlayerFilter::ActivePlayer => p.id == state.active_player,

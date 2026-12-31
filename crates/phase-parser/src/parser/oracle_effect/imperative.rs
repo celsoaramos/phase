@@ -34337,6 +34337,9 @@ mod tests {
             // Fork: Comet Storm's "then choose another target for each time this
             // spell was kicked" now folds into the first declaration as a counted
             // target set, so it leaves no remainder.
+            // Fork: Keeper of the Dead's "who has at least two fewer creature cards
+            // in their graveyard than you do as you activate this ability" is now a
+            // player predicate read at activation, so it leaves no remainder.
             (
                 "Oath of Mages",
                 "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
@@ -34352,14 +34355,6 @@ mod tests {
                 strings(&["Sorcery"]),
                 strings(&[]),
                 "controlled by the same opponent",
-            ),
-            (
-                "Keeper of the Dead",
-                "{B}, {T}: Choose target opponent who has at least two fewer creature cards in their graveyard than you do as you activate this ability. Destroy target nonblack creature that player controls.",
-                strings(&[]),
-                strings(&["Creature"]),
-                strings(&["Human", "Wizard"]),
-                "who has at least two fewer creature cards in their graveyard than you do as you activate this ability",
             ),
         ] {
             let parsed = parse_oracle_text(text, name, &keywords, &types, &subtypes);

@@ -11752,6 +11752,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         // The excluded players are themselves a player filter, which can box
         // a `TargetFilter` of its own (e.g. `ControlsCount { filter }`).
         PlayerFilter::AllExcept { exclude, .. } => player_filter_contains(exclude, leaf),
+        PlayerFilter::AtAnnouncement { player } => player_filter_contains(player, leaf),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(|except| player_filter_contains(except, leaf)),
@@ -12103,6 +12104,7 @@ pub fn player_filter_grammar_any(
         }
         PlayerFilter::TrackedSetPossessor { filter, .. } => filter_grammar_any(filter, visit),
         PlayerFilter::AllExcept { exclude, .. } => player_filter_grammar_any(exclude, visit),
+        PlayerFilter::AtAnnouncement { player } => player_filter_grammar_any(player, visit),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(|except| player_filter_grammar_any(except, visit)),
@@ -12924,6 +12926,15 @@ pub fn rewrite_player_filter_props<C>(
             complete,
             false,
             None,
+        ),
+        PlayerFilter::AtAnnouncement { player } => rewrite_player_filter_props(
+            player,
+            rewrite_node,
+            rewrite,
+            post_property,
+            complete,
+            _object_information_available,
+            _slot_context,
         ),
         PlayerFilter::SourceChosenPlayers { except } => {
             if let Some(except) = except.as_deref_mut() {
@@ -15745,6 +15756,9 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
             exclude,
             relation: _,
         } => player_filter_has_unsupported_selected_ref(exclude),
+        PlayerFilter::AtAnnouncement { player } => {
+            player_filter_has_unsupported_selected_ref(player)
+        }
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(player_filter_has_unsupported_selected_ref),
@@ -19601,6 +19615,14 @@ pub enum PlayerFilter {
         comparator: Comparator,
         value: Box<QuantityExpr>,
     },
+    /// CR 601.2c + CR 602.2b + CR 608.2b: a player predicate the printed text
+    /// fixes to the moment the spell is cast or the ability is activated
+    /// ("target opponent who has more life than you do as you activate this
+    /// ability" — Keeper of the Light). It narrows the players that can be
+    /// chosen as the target. On resolution it still describes that moment, when
+    /// the chosen player met it, so the CR 608.2b recheck does not test it again
+    /// ([`TargetFilter::without_announcement_restrictions`]).
+    AtAnnouncement { player: Box<PlayerFilter> },
     /// CR 608.2c + CR 109.4: The player chosen by the Nth `Effect::Choose`
     /// (`ChoiceType::Player` / `ChoiceType::Opponent`) earlier in this
     /// resolving ability chain (`index` is 0-based). The `PlayerFilter`-axis
@@ -34789,6 +34811,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::OpponentAttackingEnchantedPlayer
             | PlayerFilter::All
             | PlayerFilter::AllExcept { .. }
+            | PlayerFilter::AtAnnouncement { .. }
             | PlayerFilter::HighestSpeed
             | PlayerFilter::DesignationHolder { .. }
             | PlayerFilter::DieRollRankThisWay { .. }
@@ -36441,6 +36464,40 @@ impl TargetFilter {
         Self::Neighbor {
             direction: direction.into(),
             anchor: NeighborAnchor::Controller,
+        }
+    }
+}
+
+impl TargetFilter {
+    /// CR 608.2b + CR 601.2c: the filter a resolving spell or ability rechecks
+    /// its targets against. A player predicate fixed to the moment of casting or
+    /// activation ([`PlayerFilter::AtAnnouncement`]) held when the target was
+    /// chosen and still describes that moment, so it becomes "any player" here
+    /// (kept as a player predicate, so the leg still names players only); the
+    /// other legs of the filter are rechecked as printed.
+    pub fn without_announcement_restrictions(&self) -> Cow<'_, TargetFilter> {
+        match self {
+            TargetFilter::PlayerMatching { player }
+                if matches!(**player, PlayerFilter::AtAnnouncement { .. }) =>
+            {
+                Cow::Owned(TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::All),
+                })
+            }
+            TargetFilter::And { filters } => {
+                let legs: Vec<Cow<'_, TargetFilter>> = filters
+                    .iter()
+                    .map(TargetFilter::without_announcement_restrictions)
+                    .collect();
+                if legs.iter().all(|leg| matches!(leg, Cow::Borrowed(_))) {
+                    Cow::Borrowed(self)
+                } else {
+                    Cow::Owned(TargetFilter::And {
+                        filters: legs.into_iter().map(Cow::into_owned).collect(),
+                    })
+                }
+            }
+            _ => Cow::Borrowed(self),
         }
     }
 }

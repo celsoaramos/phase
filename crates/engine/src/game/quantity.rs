@@ -12684,7 +12684,9 @@ pub(crate) fn player_count_matching_ids(
                     // CR 102.1 + CR 608.2c: the union of the members (count
                     // context). Delegates to the single-authority predicate in
                     // `matches_player_scope`, which answers any-member.
-                    PlayerFilter::AnyOf { .. } | PlayerFilter::SourceChosenPlayers { .. } => {
+                    PlayerFilter::AnyOf { .. }
+                    | PlayerFilter::SourceChosenPlayers { .. }
+                    | PlayerFilter::AtAnnouncement { .. } => {
                         crate::game::effects::matches_player_scope(
                             state, p.id, filter, controller, source_id,
                         )

@@ -116,6 +116,9 @@ pub(crate) fn players_for_filter(
         // predicate cannot. This is the authoritative resolver for
         // `AllExcept` effect-iteration (see the player_scope driver routing
         // in `effects::mod.rs`).
+        // CR 601.2c + CR 602.2b: the moment the predicate is read changes nothing
+        // about who it names now.
+        PlayerFilter::AtAnnouncement { player } => players_for_filter(state, player, ability),
         PlayerFilter::AllExcept { exclude, relation }
             if matches!(exclude.as_ref(), PlayerFilter::ParentObjectTargetOwner) =>
         {

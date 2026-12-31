@@ -7280,6 +7280,7 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_filter(exclude, mode));
             acc
         }
+        PlayerFilter::AtAnnouncement { player } => scan_player_filter(player, mode),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .map_or(Axes::NONE, |except| scan_player_filter(except, mode)),

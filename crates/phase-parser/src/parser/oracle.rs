@@ -3346,6 +3346,7 @@ fn player_filter_uses_filter_prop(
             target_filter_uses_filter_prop(filter, pred)
         }
         PlayerFilter::AllExcept { exclude, .. } => player_filter_uses_filter_prop(exclude, pred),
+        PlayerFilter::AtAnnouncement { player } => player_filter_uses_filter_prop(player, pred),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(|except| player_filter_uses_filter_prop(except, pred)),

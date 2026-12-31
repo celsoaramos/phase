@@ -2926,6 +2926,10 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
             };
             return format!("{who} other than {}", fmt_player_filter(exclude));
         }
+        // CR 601.2c + CR 602.2b: the inner predicate, read as the ability is announced.
+        PlayerFilter::AtAnnouncement { player } => {
+            return format!("{} as the ability is announced", fmt_player_filter(player));
+        }
         // CR 102.1: `AnyOf` is a recursive carrier too — two different unions
         // must not render identically, so each member is rendered.
         PlayerFilter::AnyOf { filters } => {
@@ -14334,6 +14338,9 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
     match scope {
         PlayerFilter::All => ("All", Handled),
         PlayerFilter::AllExcept { .. } => ("AllExcept", Handled),
+        // CR 601.2c + CR 602.2b: a target-choice restriction, not a scope;
+        // no player_scope driver resolves it.
+        PlayerFilter::AtAnnouncement { .. } => ("AtAnnouncement", Unhandled),
         // CR 102.1 + CR 608.2c: the player_scope driver resolves a union member by
         // member through `speed_effects::players_for_filter`, so the union is
         // supported only when every member is.

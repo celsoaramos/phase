@@ -18688,6 +18688,123 @@ fn choose_exactly_n_objects_gates_and_binds_the_chosen_set() {
     }));
 }
 
+/// CR 601.2c + CR 602.2b + CR 608.2b: "choose target opponent who has <more X>
+/// than you do as you activate this ability" is a player target narrowed by a
+/// comparison with you, fixed to the moment of activation.
+#[test]
+fn choose_target_opponent_compared_with_you_as_you_activate() {
+    let opponent = TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent));
+    let at_activation = |player: PlayerFilter| TargetFilter::And {
+        filters: vec![
+            opponent.clone(),
+            TargetFilter::PlayerMatching {
+                player: Box::new(PlayerFilter::AtAnnouncement {
+                    player: Box::new(player),
+                }),
+            },
+        ],
+    };
+    let attribute = |attr: QuantityRef, comparator: Comparator, value: QuantityExpr| {
+        PlayerFilter::PlayerAttribute {
+            relation: PlayerRelation::All,
+            attr: Box::new(attr),
+            comparator,
+            value: Box::new(value),
+        }
+    };
+    let cases = [
+        (
+            "{W}, {T}: Choose target opponent who has more life than you do as you activate this ability. You gain 3 life.",
+            attribute(
+                QuantityRef::LifeTotal {
+                    player: PlayerScope::ScopedPlayer,
+                },
+                Comparator::GT,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::LifeTotal {
+                        player: PlayerScope::Controller,
+                    },
+                },
+            ),
+        ),
+        (
+            "{U}, {T}: Choose target opponent who has at least two more cards in hand than you do as you activate this ability. Draw a card.",
+            attribute(
+                QuantityRef::HandSize {
+                    player: PlayerScope::ScopedPlayer,
+                },
+                Comparator::GE,
+                QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::HandSize {
+                            player: PlayerScope::Controller,
+                        },
+                    }),
+                    offset: 2,
+                },
+            ),
+        ),
+        (
+            "{B}, {T}: Choose target opponent who has at least two fewer creature cards in their graveyard than you do as you activate this ability. Destroy target nonblack creature that player controls.",
+            attribute(
+                QuantityRef::ZoneCardCount {
+                    zone: crate::types::ability::ZoneRef::Graveyard,
+                    card_types: vec![TypeFilter::Creature],
+                    filter: None,
+                    scope: crate::types::ability::CountScope::ScopedPlayer,
+                },
+                Comparator::LE,
+                QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::ZoneCardCount {
+                            zone: crate::types::ability::ZoneRef::Graveyard,
+                            card_types: vec![TypeFilter::Creature],
+                            filter: None,
+                            scope: crate::types::ability::CountScope::Controller,
+                        },
+                    }),
+                    offset: -2,
+                },
+            ),
+        ),
+    ];
+    for (text, predicate) in cases {
+        let card = parse(text, "Keeper", &[], &["Creature"], &["Human", "Wizard"]);
+        assert!(!parsed_has_unimplemented(&card), "{text}: {card:#?}");
+        let head = &card.abilities[0];
+        let Effect::TargetOnly { target } = &*head.effect else {
+            panic!("{text}: a target declaration: {head:#?}");
+        };
+        assert_eq!(target, &at_activation(predicate), "{text}");
+    }
+
+    let beasts = parse(
+        "{G}, {T}: Choose target opponent who controls more creatures than you do as you activate this ability. Create a 2/2 green Beast creature token.",
+        "Keeper of the Beasts",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let Effect::TargetOnly {
+        target: TargetFilter::And { filters },
+    } = &*beasts.abilities[0].effect
+    else {
+        panic!("{beasts:#?}");
+    };
+    assert!(
+        matches!(
+            &filters[1],
+            TargetFilter::PlayerMatching { player }
+                if matches!(&**player, PlayerFilter::AtAnnouncement { player }
+                    if matches!(&**player, PlayerFilter::ControlsCount {
+                        comparator: Comparator::GT,
+                        ..
+                    }))
+        ),
+        "{filters:#?}"
+    );
+}
+
 /// SHAPE ONLY — Phyrexian Incubator's "incubate 2 that many times" now carries
 /// `repeat_for: EventContextAmount` on the Incubate (a side effect of the
 /// repeat-count suffix generalization; CR 608.2c + CR 701.53a). The card itself is

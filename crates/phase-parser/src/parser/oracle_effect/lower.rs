@@ -10501,6 +10501,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::OpponentAttacked { .. }
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::AllExcept { .. }
+        | PlayerFilter::AtAnnouncement { .. }
         | PlayerFilter::AnyOf { .. }
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
