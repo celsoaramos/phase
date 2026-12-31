@@ -2981,6 +2981,7 @@ pub(crate) fn continuous_modification_dynamic_quantity(
         | ContinuousModification::SetChosenBasicLandType
         | ContinuousModification::SetChosenName
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::RetainPrintedTriggerFromSource { .. }
         | ContinuousModification::RetainPrintedAbilityFromSource { .. }
         | ContinuousModification::RetainAllOtherAbilitiesFromSource

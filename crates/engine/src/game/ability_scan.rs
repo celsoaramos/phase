@@ -3042,6 +3042,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_quantity_expr(amount, mode));
             acc
         }
+        Effect::LoseUnspentMana { target } => scan_target_filter(target, target_ctx, mode),
         Effect::ExchangeLifeWithStat { player, stat: _ } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
@@ -3050,7 +3051,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::ExchangeStat {
             target,
             other,
-            stat: _,
+            quality: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -8095,6 +8096,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -9400,6 +9402,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::SetChosenBasicLandType
         | ContinuousModification::SetChosenName
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         // CR 612.8 / CR 613.1c: a literal-name text-changing effect reads no board
         // aggregate or projected resource (sibling of `SetChosenName`).
         | ContinuousModification::SetTextName { .. }
@@ -10619,6 +10622,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -11047,6 +11051,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

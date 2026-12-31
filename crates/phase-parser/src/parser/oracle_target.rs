@@ -8055,6 +8055,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
             | SharedQuality::Color
             | SharedQuality::CardType
             | SharedQuality::LandType
+            | SharedQuality::ListedCardType(_)
             | SharedQuality::PermanentType => false,
         },
         // `Not` is deliberately NOT in the family. A NEGATED power predicate IS

@@ -7265,6 +7265,7 @@ fn quality_reads_as_the_same(quality: &SharedQuality) -> bool {
         | SharedQuality::Color
         | SharedQuality::CardType
         | SharedQuality::PermanentType
+        | SharedQuality::ListedCardType(_)
         | SharedQuality::LandType => false,
     }
 }

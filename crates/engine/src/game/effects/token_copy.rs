@@ -3598,6 +3598,7 @@ fn add_copy_subtype(
                 | SetName { .. }
                 | SetTextName { .. }
                 | SubstituteTextWord { .. }
+                | SetRulesText { .. }
                 | AddPower { .. }
                 | AddToughness { .. }
                 | SetPower { .. }

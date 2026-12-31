@@ -679,6 +679,37 @@ fn try_parse_controller_separates_exiled(
     ))
 }
 
+/// CR 700.3 + CR 701.20a + CR 608.2d: "Reveal the top <N> cards of your library and separate
+/// them into two piles. An opponent chooses one of those piles. Put that pile into your <zone>
+/// and the other into your <zone>." (Intrude on the Mind) — the controller partitions the
+/// revealed cards and an opponent chooses. The four clauses must be whole; instructions after
+/// them are the caller's.
+pub(crate) fn try_parse_controller_separates_revealed(
+    text: &str,
+    kind: AbilityKind,
+) -> Option<Effect> {
+    let (rest, count) = parse_reveal_top_sentence(text)?;
+    let def = try_parse_controller_separates_exiled(rest, kind)?;
+    match *def.effect {
+        Effect::SeparateIntoPiles {
+            partition_subject,
+            object_filter,
+            chooser,
+            chosen_pile_effect,
+            unchosen_pile_effect,
+            ..
+        } => Some(Effect::SeparateIntoPiles {
+            partition_subject,
+            object_filter,
+            chooser,
+            chosen_pile_effect,
+            pile_source: PileSource::RevealedFromLibraryTop { count },
+            unchosen_pile_effect,
+        }),
+        _ => None,
+    }
+}
+
 /// CR 700.3 + CR 608.2d + CR 406.3: the pile choice after instructions that
 /// exiled cards "in a face-down pile" and "in a face-up pile" (Abstract
 /// Performance): "An opponent chooses one of those piles." + "Put that pile

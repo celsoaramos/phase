@@ -314,7 +314,14 @@ pub(crate) fn max_each_filter_assignment(
     }
     let mut slot_owner = vec![None; filters.len()];
     (0..candidates.len())
-        .filter(|&card| augment(card, &fits, &mut slot_owner, &mut vec![false; filters.len()]))
+        .filter(|&card| {
+            augment(
+                card,
+                &fits,
+                &mut slot_owner,
+                &mut vec![false; filters.len()],
+            )
+        })
         .count()
 }
 
@@ -419,6 +426,18 @@ pub(crate) fn selection_has_distinct_quality(
                     .core_types
                     .iter()
                     .filter(|card_type| card_type.is_permanent_type())
+                    .all(|card_type| seen.insert(*card_type)),
+                None => false,
+            })
+        }
+        SharedQuality::ListedCardType(listed) => {
+            let mut seen = std::collections::HashSet::new();
+            chosen.iter().all(|id| match state.objects.get(id) {
+                Some(obj) => obj
+                    .card_types
+                    .core_types
+                    .iter()
+                    .filter(|card_type| listed.contains(&Some(**card_type)))
                     .all(|card_type| seen.insert(*card_type)),
                 None => false,
             })

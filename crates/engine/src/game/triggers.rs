@@ -15720,6 +15720,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Seek { .. }
                 | Effect::SetLifeTotal { .. }
                 | Effect::ExchangeLifeWithStat { .. }
+                | Effect::LoseUnspentMana { .. }
                 | Effect::ExchangeStat { .. }
                 | Effect::ExchangeLifeTotals { .. }
                 | Effect::SetDayNight { .. }

@@ -557,7 +557,8 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType
             | ContinuousModification::SetChosenName
-            | ContinuousModification::SubstituteTextWord { .. } => Self::Layered(modification),
+            | ContinuousModification::SubstituteTextWord { .. }
+            | ContinuousModification::SetRulesText { .. } => Self::Layered(modification),
             ContinuousModification::SetName { name } => {
                 Self::Fold(FoldableCopyException::SetName { name })
             }

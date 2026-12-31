@@ -9,10 +9,10 @@ use crate::types::ability::{
     BounceSelection, CastingPermission, ChosenCounterCountCondition, ContinuousEffectOnset,
     ContinuousModification, ControlWindow, ControllerRef, CopyRetargetPermission,
     CounterAdjustment, CounterKindChooser, CounterKindDomain, CounterSourceRider, DigRestOrder,
-    DoorLockOp, Duration, Effect, EffectScope, FaceDownProfile, ForceBlockAttackerRef,
-    GuardReading, LibraryInstructionActor, LibraryPosition, ManaProduction, ManaSpendRestriction,
-    ManaTargetRole, ModalSelectionConstraint, OutsideGameSourcePool, PlayerFilter, PtStat, PtValue,
-    QuantityExpr, SearchDestinationSplit, SearchSelectionConstraint,
+    DoorLockOp, Duration, Effect, EffectScope, ExchangedQuality, FaceDownProfile,
+    ForceBlockAttackerRef, GuardReading, LibraryInstructionActor, LibraryPosition, ManaProduction,
+    ManaSpendRestriction, ManaTargetRole, ModalSelectionConstraint, OutsideGameSourcePool,
+    PlayerFilter, PtStat, PtValue, QuantityExpr, SearchDestinationSplit, SearchSelectionConstraint,
     SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, SubAbilityLink,
     TargetFilter, ThisWayCause, TokenAttackDestination, UnloweredGuard,
 };
@@ -1238,13 +1238,13 @@ pub(crate) enum ImperativeFamilyAst {
         player: TargetFilter,
         stat: PtStat,
     },
-    /// CR 701.12g: two creatures exchange a power or toughness value
-    /// (Serene Master). `target` is the declared target, `other` the creature
-    /// named by context.
+    /// CR 701.12g + CR 701.12h: two creatures exchange a power or toughness value
+    /// (Serene Master) or their text boxes (Exchange of Words). `target` is the
+    /// declared target or an anaphor to one, `other` the creature named by context.
     ExchangeStat {
         target: TargetFilter,
         other: TargetFilter,
-        stat: PtStat,
+        quality: ExchangedQuality,
     },
     /// CR 701.12a: Two players exchange life totals (Soul Conduit, Axis of
     /// Mortality, Magus of the Mirror, Mirror Universe). `player_a`/`player_b`
@@ -4036,6 +4036,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

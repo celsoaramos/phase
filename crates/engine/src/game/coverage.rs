@@ -38,9 +38,9 @@ use crate::types::ability::{
     ContinuousModification, ControllerRef, CountScope, CounterKindChooser, CounterKindDomain,
     CounterSourceRider, DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime,
     DieRollModifier, DoublePTMode, Duration, EachDamageRecipient, Effect, EffectOutcomeSignal,
-    EffectScope, FilterProp, ForEachCategoryAction, GameRestriction, LetterQuery, LibraryPosition,
-    LibraryShuffleMode, ManaProduction, NameStickerSet, NeighborAnchor, NeighborDirection,
-    NumberQuality, ObjectProperty, ObjectScope, ObjectSelectionCardinality,
+    EffectScope, ExchangedQuality, FilterProp, ForEachCategoryAction, GameRestriction, LetterQuery,
+    LibraryPosition, LibraryShuffleMode, ManaProduction, NameStickerSet, NeighborAnchor,
+    NeighborDirection, NumberQuality, ObjectProperty, ObjectScope, ObjectSelectionCardinality,
     ObjectSelectionEligibility, Parity, ParsedCondition, PerpetualModification, PlayerFilter,
     PlayerRelation, PlayerScope, ProhibitedActivity, ProtectionSourceRead, PtStat, PtValue,
     PtValueScope, QuantityExpr, QuantityRef, ReplacementCondition, ReplacementDefinition,
@@ -1439,6 +1439,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     SharedQuality::Color => "color",
                     SharedQuality::CardType => "card type",
                     SharedQuality::PermanentType => "permanent type",
+                    SharedQuality::ListedCardType(_) => "one of the listed card types",
                     SharedQuality::LandType => "land type",
                 };
                 let prefix = match relation {
@@ -4130,6 +4131,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         Effect::LoseLife { amount, .. } => {
             d.push(("amount".into(), fmt_quantity(amount)));
         }
+        Effect::LoseUnspentMana { target } => d.push(("target".into(), fmt_target(target))),
         Effect::ExchangeLifeWithStat { player, stat } => {
             d.push(("player".into(), fmt_target(player)));
             d.push((
@@ -4144,16 +4146,19 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         Effect::ExchangeStat {
             target,
             other,
-            stat,
+            quality,
         } => {
             d.push(("target".into(), fmt_target(target)));
             d.push(("other".into(), fmt_target(other)));
             d.push((
-                "stat".into(),
-                match stat {
-                    PtStat::Power => "power".into(),
-                    PtStat::Toughness => "toughness".into(),
-                    PtStat::TotalPowerToughness => "total power and toughness".into(),
+                "quality".into(),
+                match quality {
+                    ExchangedQuality::Stat(PtStat::Power) => "power".into(),
+                    ExchangedQuality::Stat(PtStat::Toughness) => "toughness".into(),
+                    ExchangedQuality::Stat(PtStat::TotalPowerToughness) => {
+                        "total power and toughness".into()
+                    }
+                    ExchangedQuality::TextBox => "text box".into(),
                 },
             ));
         }
@@ -6785,6 +6790,7 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
                 format!("substitute chosen text word with {with}")
             }
         },
+        ContinuousModification::SetRulesText { .. } => "set rules text".into(),
         ContinuousModification::AssignNoCombatDamage => "assign no combat damage".into(),
         ContinuousModification::RetainPrintedTriggerFromSource {
             source_trigger_index,

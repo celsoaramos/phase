@@ -3378,6 +3378,7 @@ fn legacy_continuous_modification(m: &ContinuousModification) -> bool {
         // Paper); a granted continuous mod, no frozen event-context tag.
         | ContinuousModification::SetChosenName
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::RetainPrintedTriggerFromSource { .. }
         | ContinuousModification::RetainPrintedAbilityFromSource { .. }
         | ContinuousModification::RetainAllOtherAbilitiesFromSource
@@ -3555,6 +3556,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::BlightEffect { player: target, .. }
         | Effect::ExileFromTopUntil { player: target, .. }
         | Effect::ExchangeLifeWithStat { player: target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::ExchangeStat { target, .. } => legacy_target_filter(target),
 
         // `host` is `Box<TargetFilter>` — deref-coerced in the call.
@@ -7448,6 +7450,7 @@ fn rw_effect(
         | Effect::SetRoomDoorLock { .. }
         | Effect::GrantExtraLoyaltyActivations { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         // CR 119.7 + CR 119.8: writes multiple players' life totals via an interactive

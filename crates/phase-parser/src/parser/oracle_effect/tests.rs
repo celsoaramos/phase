@@ -12191,8 +12191,7 @@ fn paid_unless_reflexive_continuation_keeps_its_condition() {
 /// with-arm via TapAll and must keep HasManaAbility on the tap target instead
 /// of silently dropping it; "they control" resolves to the declining
 /// unless-payer (the counter target's controller), not the caster. The "lose
-/// all unspent mana" tail stays an explicit Unimplemented node (honest gap, not
-/// a silent drop).
+/// all unspent mana" tail is the same player's (CR 106.4).
 #[test]
 fn power_sink_plural_mana_abilities_keeps_qualifier() {
     let parsed = parse_card(
@@ -12239,18 +12238,18 @@ fn power_sink_plural_mana_abilities_keeps_qualifier() {
         "Power Sink: CR 608.2c resolves \"they control\" to the declining \
          unless-payer (the counter target's controller, CR 109.4), not the caster"
     );
-    // Honesty reach-guard (deliberate non-fix): "and lose all unspent mana" has
-    // no mana-drain effect, so it must stay an explicit Unimplemented node —
-    // the suite would catch a re-silencing, and coverage stays red through the
-    // gap channel rather than confirmed_misparse.
     assert!(
-        parsed.abilities.iter().flat_map(chain_defs).any(
-            |def| matches!(def.effect.as_ref(), Effect::Unimplemented { description, .. }
-                if description
-                    .as_deref()
-                    .is_some_and(|d| d.contains("lose all unspent mana")))
-        ),
-        "Power Sink: the mana-drain tail must stay an explicit gap: {:#?}",
+        parsed
+            .abilities
+            .iter()
+            .flat_map(chain_defs)
+            .any(|def| matches!(
+                def.effect.as_ref(),
+                Effect::LoseUnspentMana {
+                    target: TargetFilter::ParentTargetController
+                }
+            )),
+        "Power Sink: the declining player loses the mana: {:#?}",
         parsed.abilities
     );
 }
@@ -85524,6 +85523,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

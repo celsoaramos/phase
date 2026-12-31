@@ -1166,10 +1166,12 @@ fn node_acted_on(
                 .map(TargetRef::Player)
                 .collect()
         }
-        Effect::Mill { target, .. } => super::resolve_player_for_context_ref(state, bound, target)
-            .into_iter()
-            .map(TargetRef::Player)
-            .collect(),
+        Effect::Mill { target, .. } | Effect::LoseUnspentMana { target } => {
+            super::resolve_player_for_context_ref(state, bound, target)
+                .into_iter()
+                .map(TargetRef::Player)
+                .collect()
+        }
         // These resolvers bind inline rather than through a function shared
         // here: a node that declared targets is answered with them, and one
         // that would inherit its parent's is answered with nothing.

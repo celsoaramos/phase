@@ -26540,6 +26540,7 @@ fn transient_preserves_cast_offer_targets(
             | SetName { .. }
             | SetTextName { .. }
             | SubstituteTextWord { .. }
+            | SetRulesText { .. }
             | AddPower { .. }
             | AddToughness { .. }
             | SetPower { .. }

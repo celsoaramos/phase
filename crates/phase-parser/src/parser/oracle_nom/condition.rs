@@ -16616,6 +16616,12 @@ fn parse_affirmative_reflexive_connector_form(
         // CR 608.2c: "You may pay <cost>. If you pay, …" (Lightning Runner,
         // Cyclone) names the payment just offered exactly as "if you do" does.
         value(BareControllerIf, tag("if you pay, ")),
+        // CR 608.2c + CR 701.12a: the echoed form of "if you do" after an exchange
+        // (Gauntlets of Chaos) — the exchange is all or nothing.
+        value(
+            BareControllerIf,
+            tag("if those permanents are exchanged this way, "),
+        ),
         parse_discard_this_way_affirmative_connector,
     ))
     .parse(input)

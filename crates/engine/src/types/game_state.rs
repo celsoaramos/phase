@@ -48229,12 +48229,14 @@ impl GameState {
                 if effect.affected_recipient != Some(definition_ref.source) {
                     return None;
                 }
-                let ContinuousModification::CopyValues { values, .. } =
-                    effect.modifications.get(copy_effect.modification_index)?
-                else {
-                    return None;
+                let origins = match effect.modifications.get(copy_effect.modification_index)? {
+                    ContinuousModification::CopyValues { values, .. } => {
+                        &values.trigger_printed_origins
+                    }
+                    ContinuousModification::SetRulesText { text } => &text.trigger_printed_origins,
+                    _ => return None,
                 };
-                let origin = values.trigger_printed_origins.get(*copied_slot)?.as_ref()?;
+                let origin = origins.get(*copied_slot)?.as_ref()?;
                 (origin.printed_ref.clone(), origin.printed_occurrence)
             }
             TriggerDefinitionOccurrenceRef::KeywordCompanion { .. }
