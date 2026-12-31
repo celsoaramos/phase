@@ -44055,13 +44055,16 @@ pub enum CastingRestriction {
     SpendOnlyOnX {
         colors: Vec<ManaColor>,
     },
-    /// CR 107.3a + CR 601.2b: "X can't be greater than <quantity>." — an
-    /// upper bound on the value of X the caster may announce for this spell's
-    /// {X}. Read when the announcement's legal range is computed, against the
-    /// game state at announcement (Open the Way: "the number of players in the
-    /// game"). Never a timing gate.
-    AnnouncedXAtMost {
-        maximum: QuantityExpr,
+    /// CR 107.3a + CR 601.2b: a bound the value of X the caster announces for
+    /// this spell's {X} must meet — `X <comparator> bound`. "X can't be greater
+    /// than <quantity>." is `LE` (Open the Way: "the number of players in the
+    /// game"); "X can't be 0." beside a kicker {X} is `GE 1` (Thieving
+    /// Skydiver; CR 107.1b: no announced value is negative). Read when the
+    /// announcement's legal range is computed, against the game state at
+    /// announcement. Never a timing gate.
+    AnnouncedXBound {
+        comparator: Comparator,
+        bound: QuantityExpr,
     },
     /// CR 601.3 + CR 113.6f: "You may cast this card from your graveyard, but
     /// not from anywhere else." (Haakon, Stromgald Scourge) — restricts WHERE

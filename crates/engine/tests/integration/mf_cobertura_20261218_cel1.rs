@@ -49168,3 +49168,98 @@ fn endless_detour_tucks_a_spell() {
         (Zone::Library, vec![P1], true)
     );
 }
+
+/// O que se viu ao conjurar Thieving Skydiver com kicker X = 1.
+#[derive(Debug, PartialEq)]
+struct SkydiverOutcome {
+    /// Mínimo pedido no anúncio de X.
+    min_x: u32,
+    /// Se anunciar X = 0 foi recusado.
+    zero_refused: bool,
+    /// Quem controla o Equipamento de P1 (MV 1) e o artefato de P1 (MV 3).
+    blade_controller: PlayerId,
+    relic_controller: PlayerId,
+    /// Se o Equipamento ficou preso ao Skydiver.
+    blade_on_diver: bool,
+}
+
+fn thieving_skydiver_kicked_for_one() -> Option<SkydiverOutcome> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new_n_player(3, 61);
+    s.at_phase(Phase::PreCombatMain);
+    let diver = s.add_real_card(P0, "Thieving Skydiver", Zone::Hand, db);
+    let blade = s
+        .add_artifact_from_oracle(
+            P1,
+            "Short Blade",
+            "Equipped creature gets +1/+0.\nEquip {1}",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let relic = s
+        .add_artifact_from_oracle(P1, "Heavy Relic", "")
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    give_mana(&mut runner, 0, &[ManaType::Blue; 6]);
+    assert!(try_cast(&mut runner, diver), "conjura o Skydiver");
+    let (mut min_x, mut zero_refused) = (u32::MAX, false);
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalCost { index: 0 })
+                    .expect("paga o kicker");
+            }
+            WaitingFor::ChooseXValue { min, .. } => {
+                min_x = min;
+                zero_refused = runner.act(GameAction::ChooseX { value: 0 }).is_err();
+                runner.act(GameAction::ChooseX { value: 1 }).expect("X = 1");
+            }
+            WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(blade)],
+                    })
+                    .expect("alvo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    Some(SkydiverOutcome {
+        min_x,
+        zero_refused,
+        blade_controller: st.objects[&blade].controller,
+        relic_controller: st.objects[&relic].controller,
+        blade_on_diver: st.objects[&blade].attached_to
+            == Some(engine::game::game_object::AttachTarget::Object(diver)),
+    })
+}
+
+/// CR 107.3a + CR 601.2b: "Kicker {X}. X can't be 0." — com o kicker pago, o X
+/// anunciado tem mínimo 1 e 0 é recusado. CR 702.33d: chutada, ela toma o
+/// Equipamento de MV 1 (X ou menos) e o prende a si; o artefato de MV 3 fica.
+#[test]
+fn thieving_skydiver_kicked_x_cant_be_zero_and_steals_the_equipment() {
+    let Some(outcome) = thieving_skydiver_kicked_for_one() else {
+        return;
+    };
+    assert_eq!(
+        outcome,
+        SkydiverOutcome {
+            min_x: 1,
+            zero_refused: true,
+            blade_controller: P0,
+            relic_controller: P1,
+            blade_on_diver: true,
+        }
+    );
+}

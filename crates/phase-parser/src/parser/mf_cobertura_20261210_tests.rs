@@ -9088,3 +9088,32 @@ fn a_trailing_card_in_a_graveyard_keeps_its_zone_to_itself() {
         );
     }
 }
+
+/// CR 107.3a + CR 601.2b: "Kicker {X}. X can't be 0." (Thieving Skydiver) is a
+/// floor on the X announced with the kicker. The permanent spell has no spell
+/// ability, so the floor is one of the card's announcement bounds.
+#[test]
+fn x_cant_be_zero_beside_a_kicker_x_is_an_announcement_floor() {
+    use crate::types::ability::{CastingRestriction, Comparator};
+    let r = parse(
+        "Kicker {X}. X can't be 0. (You may pay an additional {X} as you cast this spell.)\nFlying\nWhen this creature enters, if it was kicked, gain control of target artifact with mana value X or less. If that artifact is an Equipment, attach it to this creature.",
+        "Thieving Skydiver",
+        &[
+            crate::types::keywords::Keyword::Flying,
+            crate::types::keywords::Keyword::Kicker(crate::types::mana::ManaCost::Cost {
+                shards: vec![crate::types::mana::ManaCostShard::X],
+                generic: 0,
+            }),
+        ],
+        &["Creature"],
+        &["Human", "Rogue"],
+    );
+    assert_eq!(
+        r.casting_restrictions,
+        vec![CastingRestriction::AnnouncedXBound {
+            comparator: Comparator::GE,
+            bound: QuantityExpr::Fixed { value: 1 },
+        }]
+    );
+    assert!(r.additional_cost.is_some());
+}

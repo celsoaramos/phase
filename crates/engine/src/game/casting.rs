@@ -4,9 +4,9 @@ use crate::types::ability::{
     AbilityBlockReason, AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityTag,
     ActivationManaPaymentRestriction, AdditionalCost, AttachmentReferent, BoardWideCostModifier,
     CardPlayMode, CardSelectionMode, CardTypeSetSource, CastCostModifier, CastTimingPermission,
-    CastingPermission, ChoiceType, CombatRelationSubject, ContinuousModification, ControllerRef,
-    CostMoveOutcome, CostObjectCount, CostPaidObjectSnapshot, CostReduction, CountScope,
-    CounterCostSelection, Duration, Effect, EffectKind, FilterProp, GameRestriction,
+    CastingPermission, ChoiceType, CombatRelationSubject, Comparator, ContinuousModification,
+    ControllerRef, CostMoveOutcome, CostObjectCount, CostPaidObjectSnapshot, CostReduction,
+    CountScope, CounterCostSelection, Duration, Effect, EffectKind, FilterProp, GameRestriction,
     ModalSelectionCondition, NameStickerSet, ObjectScope, ParsedCondition, PlayFromExileProvenance,
     PlayPermissionStart, PlayerFilter, PlayerRelation, PlayerScope, ProhibitedActivity,
     QuantityExpr, QuantityRef, ResolvedAbility, RestrictionPlayerScope, SacrificeCost,
@@ -15079,25 +15079,66 @@ pub(crate) fn compute_spend_only_on_x_generic_count(
 }
 
 /// CR 107.3a + CR 601.2b: the highest X the caster may announce for this
-/// spell under its own "X can't be greater than <quantity>" restriction, read
-/// against the game state at announcement. `None` when the spell prints no
-/// such bound.
+/// spell under its own announcement bounds ("X can't be greater than
+/// <quantity>"), read against the game state at announcement. `None` when the
+/// spell prints no upper bound.
 pub(crate) fn announced_x_cap(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
 ) -> Option<u32> {
-    let obj = state.objects.get(&object_id)?;
-    obj.casting_restrictions
-        .iter()
-        .filter_map(|restriction| match restriction {
-            crate::types::ability::CastingRestriction::AnnouncedXAtMost { maximum } => Some(
-                crate::game::quantity::resolve_quantity(state, maximum, player, object_id).max(0)
-                    as u32,
-            ),
-            _ => None,
+    announced_x_bounds(state, player, object_id)
+        .filter_map(|(comparator, bound)| match comparator {
+            Comparator::LE | Comparator::EQ => Some(bound),
+            Comparator::LT => Some(bound - 1),
+            // `NE` excludes one value rather than ending the range; no printed
+            // announcement bound reads that way.
+            Comparator::GE | Comparator::GT | Comparator::NE => None,
         })
         .min()
+        .map(|cap| cap.max(0) as u32)
+}
+
+/// CR 107.3a + CR 601.2b: the lowest X the caster may announce for this spell
+/// under its own announcement bounds ("X can't be 0." beside a kicker {X}),
+/// read against the game state at announcement. `None` when the spell prints
+/// no lower bound. CR 107.1b: an announced value is never negative.
+pub(crate) fn announced_x_floor(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> Option<u32> {
+    announced_x_bounds(state, player, object_id)
+        .filter_map(|(comparator, bound)| match comparator {
+            Comparator::GE | Comparator::EQ => Some(bound),
+            Comparator::GT => Some(bound + 1),
+            Comparator::LE | Comparator::LT | Comparator::NE => None,
+        })
+        .max()
+        .map(|floor| floor.max(0) as u32)
+}
+
+/// Each `X <comparator> bound` announcement bound the spell prints, with the
+/// bound resolved against the game state now.
+fn announced_x_bounds<'a>(
+    state: &'a GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> impl Iterator<Item = (Comparator, i32)> + 'a {
+    state
+        .objects
+        .get(&object_id)
+        .into_iter()
+        .flat_map(|obj| obj.casting_restrictions.iter())
+        .filter_map(move |restriction| match restriction {
+            crate::types::ability::CastingRestriction::AnnouncedXBound { comparator, bound } => {
+                Some((
+                    *comparator,
+                    crate::game::quantity::resolve_quantity(state, bound, player, object_id),
+                ))
+            }
+            _ => None,
+        })
 }
 
 /// CR 601.2b / CR 601.2h: Return any color restrictions on paying {X} and the count of

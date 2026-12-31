@@ -15699,7 +15699,10 @@ fn pay_additional_cost_with_source(
             // its own "X can't be greater than …" bounds this announcement too.
             let max =
                 spell_announced_x_cap(state, player, &pending).map_or(max, |cap| max.min(cap));
-            let min = pending.ability.min_x_value;
+            let min = spell_announced_x_floor(state, player, &pending)
+                .map_or(pending.ability.min_x_value, |floor| {
+                    pending.ability.min_x_value.max(floor)
+                });
             if min > max {
                 super::casting::handle_cancel_cast(state, &pending, events);
                 return Err(EngineError::ActionNotAllowed(format!(
@@ -17047,6 +17050,20 @@ fn spell_announced_x_cap(
         return None;
     }
     super::casting::announced_x_cap(state, player, pending.object_id)
+}
+
+/// CR 107.3a + CR 601.2b: the floor a spell's own announcement bound ("X can't
+/// be 0." beside a kicker {X}) puts on its announced X. Activations announce no
+/// spell's X, so they have none.
+fn spell_announced_x_floor(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+) -> Option<u32> {
+    if pending.activation_ability_index.is_some() {
+        return None;
+    }
+    super::casting::announced_x_floor(state, player, pending.object_id)
 }
 
 fn additional_cost_x_max(
@@ -24903,7 +24920,10 @@ pub fn enter_payment_step(
                 pending.activation_ability_index.is_some() || pending.base_cost.is_some(),
                 "spell-cast PendingCast reached X announcement without a captured base_cost",
             );
-            let min = pending.ability.min_x_value;
+            let min = spell_announced_x_floor(state, player, pending)
+                .map_or(pending.ability.min_x_value, |floor| {
+                    pending.ability.min_x_value.max(floor)
+                });
             let excluded_sources = pending
                 .activation_cost
                 .as_ref()
