@@ -1,7 +1,602 @@
 {
  "sobre": "Fila da rotina de cobertura do motor (contrato: docs/squad/cobertura.md no magic). Ordem = prioridade: ja_joga (falta só o teste), depois as abertas por grupo de frase (grupos.json) e uso recente. Gerada por scripts/coverage-queue.mjs (magic). Sem números de decks/usuários de propósito.",
- "gerada_em": "2026-12-20T16:11:40.683Z",
+ "gerada_em": "2026-12-31T11:10:24.578Z",
  "cartas": [
+  {
+   "carta": "Etali, Primal Garden",
+   "estado": "bloqueada",
+   "grupo": 1,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Oko, Lord of the Fae",
+   "estado": "bloqueada",
+   "grupo": 1,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Anina, Natural Parallelist",
+   "estado": "bloqueada",
+   "grupo": 2,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Expansive Reapplication",
+   "estado": "bloqueada",
+   "grupo": 2,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Axavar, Fate Thief",
+   "estado": "aberta",
+   "grupo": 3
+  },
+  {
+   "carta": "Impetuous Lootmonger",
+   "estado": "aberta",
+   "grupo": 3
+  },
+  {
+   "carta": "Ornate Imitations",
+   "estado": "bloqueada",
+   "grupo": 4,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Salvaged Imitations",
+   "estado": "bloqueada",
+   "grupo": 4,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Pep, Raucous Raider",
+   "estado": "aberta",
+   "grupo": 5
+  },
+  {
+   "carta": "Turbocharged Escape",
+   "estado": "aberta",
+   "grupo": 5
+  },
+  {
+   "carta": "Advanced Floral Invocations",
+   "estado": "bloqueada",
+   "grupo": 6,
+   "motivo": "a frase do nível 2 é lida em outras cartas, mas o texto da Classe até o nível 2 segue com unrecognized_clause_head (não localizado nesta rodada); o nível 3 também não foi conferido",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Blighted Nightmare",
+   "estado": "parcial",
+   "grupo": 6,
+   "motivo": "o gatilho de entrada (cartas de criatura no cemitério ganham +1/+1 perpetuamente) foi corrigido e tem teste; a habilidade \"Blight X, Return this enchantment…\" segue lacuna",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Kithkin Brinefarer",
+   "estado": "corrigida",
+   "grupo": 7,
+   "motivo": "\"[tipo] cards in your hand/graveyard perpetually get +N/+N\" edita todas as cartas da zona sem alvo (ApplyPerpetual com selection All); teste: as cartas do tipo crescem, carta de outro tipo e a mão/cemitério do oponente não (controle)",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Thoughtweft's Call",
+   "estado": "corrigida",
+   "grupo": 7,
+   "motivo": "\"[tipo] cards in your hand/graveyard perpetually get +N/+N\" edita todas as cartas da zona sem alvo (ApplyPerpetual com selection All); teste: as cartas do tipo crescem, carta de outro tipo e a mão/cemitério do oponente não (controle)",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Phoenix of Iteration",
+   "estado": "corrigida",
+   "grupo": 8,
+   "motivo": "\"This ability also triggers if this card is in your graveyard\" vira gatilho que funciona do campo e do cemitério (CR 113.6); teste: do cemitério a carta cresce, do campo também, do exílio não (controle); Phoenix volta ao campo virada com 5 manas gastas",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Soul Shredder",
+   "estado": "corrigida",
+   "grupo": 8,
+   "motivo": "\"This ability also triggers if this card is in your graveyard\" vira gatilho que funciona do campo e do cemitério (CR 113.6); teste: do cemitério a carta cresce, do campo também, do exílio não (controle); Phoenix volta ao campo virada com 5 manas gastas",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Dina, Flesh Sower",
+   "estado": "aberta",
+   "grupo": 9
+  },
+  {
+   "carta": "Chittering Illuminator",
+   "estado": "aberta",
+   "grupo": 10
+  },
+  {
+   "carta": "Mine Security",
+   "estado": "aberta",
+   "grupo": 10
+  },
+  {
+   "carta": "Quintorius, Fate Splitter",
+   "estado": "aberta",
+   "grupo": 10
+  },
+  {
+   "carta": "Sanguine Soothsayer",
+   "estado": "aberta",
+   "grupo": 10
+  },
+  {
+   "carta": "Rampaging Ursaguana",
+   "estado": "aberta",
+   "grupo": 11
+  },
+  {
+   "carta": "Shellfish Scholar",
+   "estado": "aberta",
+   "grupo": 11
+  },
+  {
+   "carta": "Volatile Orbit",
+   "estado": "aberta",
+   "grupo": 12
+  },
+  {
+   "carta": "Leaf-Leap Guide",
+   "estado": "aberta",
+   "grupo": 13
+  },
+  {
+   "carta": "Improvising Aerialist",
+   "estado": "aberta",
+   "grupo": 14
+  },
+  {
+   "carta": "Harrowing Swarm",
+   "estado": "aberta",
+   "grupo": 15
+  },
+  {
+   "carta": "Marshland Hordemaster",
+   "estado": "aberta",
+   "grupo": 16
+  },
+  {
+   "carta": "Resourceful Collector",
+   "estado": "aberta",
+   "grupo": 17
+  },
+  {
+   "carta": "Gilded Ambusher",
+   "estado": "aberta",
+   "grupo": 18
+  },
+  {
+   "carta": "Golden Sidekick",
+   "estado": "aberta",
+   "grupo": 19
+  },
+  {
+   "carta": "Fuel Tank Feaster",
+   "estado": "aberta",
+   "grupo": 20
+  },
+  {
+   "carta": "Paradox Kraken",
+   "estado": "aberta",
+   "grupo": 21
+  },
+  {
+   "carta": "Echogoyfs",
+   "estado": "aberta",
+   "grupo": 23
+  },
+  {
+   "carta": "Summitfest Closing Ceremony",
+   "estado": "aberta",
+   "grupo": 24
+  },
+  {
+   "carta": "Unbreakable Remnant",
+   "estado": "aberta",
+   "grupo": 25
+  },
+  {
+   "carta": "Network Marauder",
+   "estado": "aberta",
+   "grupo": 26
+  },
+  {
+   "carta": "The Mystical Archive",
+   "estado": "aberta",
+   "grupo": 27
+  },
+  {
+   "carta": "Banescale Serpent",
+   "estado": "aberta",
+   "grupo": 28
+  },
+  {
+   "carta": "Opulent Clomper",
+   "estado": "aberta",
+   "grupo": 29
+  },
+  {
+   "carta": "Aquatic Subtlety",
+   "estado": "aberta",
+   "grupo": 31
+  },
+  {
+   "carta": "Awestruck Cygnet",
+   "estado": "aberta",
+   "grupo": 32
+  },
+  {
+   "carta": "Sleuth Instructor",
+   "estado": "aberta",
+   "grupo": 33
+  },
+  {
+   "carta": "Dragonweave Tapestry",
+   "estado": "aberta",
+   "grupo": 34
+  },
+  {
+   "carta": "Tajic, Legion's Valor",
+   "estado": "aberta",
+   "grupo": 35
+  },
+  {
+   "carta": "Juggle the Performance",
+   "estado": "aberta",
+   "grupo": 36
+  },
+  {
+   "carta": "Vona de Iedo, the Antifex",
+   "estado": "aberta",
+   "grupo": 37
+  },
+  {
+   "carta": "Change the Narrative",
+   "estado": "bloqueada",
+   "grupo": 38,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Roalesk, Prime Specimen",
+   "estado": "bloqueada",
+   "grupo": 39,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Fear of Change",
+   "estado": "bloqueada",
+   "grupo": 40,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Diabolic Formula",
+   "estado": "bloqueada",
+   "grupo": 41,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Limitless Rekindling",
+   "estado": "bloqueada",
+   "grupo": 42,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Nylea's Oracle",
+   "estado": "aberta",
+   "grupo": 43
+  },
+  {
+   "carta": "Rankle, Pitiless Trickster",
+   "estado": "aberta",
+   "grupo": 44
+  },
+  {
+   "carta": "Enter the Eternities",
+   "estado": "aberta",
+   "grupo": 45
+  },
+  {
+   "carta": "Elvish Elegy",
+   "estado": "corrigida",
+   "grupo": 46,
+   "motivo": "\"[tipo] cards in your hand/graveyard perpetually get +N/+N\" edita todas as cartas da zona sem alvo (ApplyPerpetual com selection All); teste: as cartas do tipo crescem, carta de outro tipo e a mão/cemitério do oponente não (controle)",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Thunderbond Vanguard",
+   "estado": "aberta",
+   "grupo": 47
+  },
+  {
+   "carta": "Sala, Deck Boss",
+   "estado": "aberta",
+   "grupo": 48
+  },
+  {
+   "carta": "Flourishing Forces",
+   "estado": "aberta",
+   "grupo": 49
+  },
+  {
+   "carta": "Highway Reaver",
+   "estado": "aberta",
+   "grupo": 50
+  },
+  {
+   "carta": "Mangled Soulrager",
+   "estado": "aberta",
+   "grupo": 51
+  },
+  {
+   "carta": "Archival Whorl",
+   "estado": "aberta",
+   "grupo": 52
+  },
+  {
+   "carta": "Perennial Gravewarden",
+   "estado": "aberta",
+   "grupo": 53
+  },
+  {
+   "carta": "Variable Solutions",
+   "estado": "bloqueada",
+   "grupo": 54,
+   "motivo": "conjurar uma carta aleatória de todo o acervo (\"conjure a random <tipo> card …\") pede o banco inteiro de cartas dentro da partida; o registro de faces da partida só carrega as cartas dos decks e os conjurados por nome",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Snarlfang Vermin",
+   "estado": "aberta",
+   "grupo": 55
+  },
+  {
+   "carta": "Remnants of Beleren",
+   "estado": "aberta",
+   "grupo": 56
+  },
+  {
+   "carta": "Val, Marooned Surveyor",
+   "estado": "aberta",
+   "grupo": 57
+  },
+  {
+   "carta": "Woodland Investigation",
+   "estado": "aberta",
+   "grupo": 58
+  },
+  {
+   "carta": "Veko, Death's Doorkeeper",
+   "estado": "aberta",
+   "grupo": 59
+  },
+  {
+   "carta": "Kavaron Consumed",
+   "estado": "aberta",
+   "grupo": 60
+  },
+  {
+   "carta": "Thought Partition",
+   "estado": "aberta",
+   "grupo": 61
+  },
+  {
+   "carta": "Thought Rattle",
+   "estado": "aberta",
+   "grupo": 62
+  },
+  {
+   "carta": "Prophet of the Planeswalker",
+   "estado": "aberta",
+   "grupo": 63
+  },
+  {
+   "carta": "The Bloodbile Swarm",
+   "estado": "aberta",
+   "grupo": 64
+  },
+  {
+   "carta": "Sibsig's Artisan",
+   "estado": "aberta",
+   "grupo": 65
+  },
+  {
+   "carta": "Inspiring Easel",
+   "estado": "aberta",
+   "grupo": 66
+  },
+  {
+   "carta": "Runeblade Raiser",
+   "estado": "aberta",
+   "grupo": 67
+  },
+  {
+   "carta": "Thendar, the Overminer",
+   "estado": "aberta",
+   "grupo": 68
+  },
+  {
+   "carta": "Welcome the Darkness",
+   "estado": "aberta",
+   "grupo": 69
+  },
+  {
+   "carta": "Glimmer Hoarder",
+   "estado": "aberta",
+   "grupo": 71
+  },
+  {
+   "carta": "Hamza, Might of the Yathan",
+   "estado": "aberta",
+   "grupo": 72
+  },
+  {
+   "carta": "Mischievous Lookout",
+   "estado": "aberta",
+   "grupo": 73
+  },
+  {
+   "carta": "Grenzo, Crooked Jailer",
+   "estado": "aberta",
+   "grupo": 74
+  },
+  {
+   "carta": "Pampered Loamfrill",
+   "estado": "aberta",
+   "grupo": 75
+  },
+  {
+   "carta": "Nashi, Illusion Gadgeteer",
+   "estado": "aberta",
+   "grupo": 76
+  },
+  {
+   "carta": "Distracted Botanist",
+   "estado": "aberta",
+   "grupo": 79
+  },
+  {
+   "carta": "Feed the Bog",
+   "estado": "corrigida",
+   "grupo": 80,
+   "motivo": "\"[tipo] cards in your hand/graveyard perpetually get +N/+N\" edita todas as cartas da zona sem alvo (ApplyPerpetual com selection All); teste: as cartas do tipo crescem, carta de outro tipo e a mão/cemitério do oponente não (controle)",
+   "branch": "card/mf-cobertura-20261231-11"
+  },
+  {
+   "carta": "Wildgrove Summoner",
+   "estado": "aberta",
+   "grupo": 81
+  },
+  {
+   "carta": "Mardu Thunderkite",
+   "estado": "aberta",
+   "grupo": 82
+  },
+  {
+   "carta": "Razor Demon",
+   "estado": "aberta",
+   "grupo": 83
+  },
+  {
+   "carta": "Support Skyforge",
+   "estado": "aberta",
+   "grupo": 84
+  },
+  {
+   "carta": "Cottontail Caretaker",
+   "estado": "aberta",
+   "grupo": 85
+  },
+  {
+   "carta": "Scrutiny of the Guildpact",
+   "estado": "aberta",
+   "grupo": 86
+  },
+  {
+   "carta": "Mapping the Maze",
+   "estado": "aberta",
+   "grupo": 87
+  },
+  {
+   "carta": "Lurking Spinecrawler",
+   "estado": "aberta",
+   "grupo": 88
+  },
+  {
+   "carta": "Construction Arsonist",
+   "estado": "aberta",
+   "grupo": 89
+  },
+  {
+   "carta": "Guildpact Greenwalker",
+   "estado": "aberta",
+   "grupo": 90
+  },
+  {
+   "carta": "Boisterous Clique",
+   "estado": "aberta",
+   "grupo": 91
+  },
+  {
+   "carta": "Prototype X-8",
+   "estado": "aberta",
+   "grupo": 92
+  },
+  {
+   "carta": "Ace Flockbringer",
+   "estado": "aberta",
+   "grupo": 93
+  },
+  {
+   "carta": "Stalwart Realmwarden",
+   "estado": "aberta",
+   "grupo": 94
+  },
+  {
+   "carta": "Vigorous Farming",
+   "estado": "aberta",
+   "grupo": 95
+  },
+  {
+   "carta": "Thorna and Twigtooth",
+   "estado": "aberta",
+   "grupo": 96
+  },
+  {
+   "carta": "Dalkovan Outrider",
+   "estado": "aberta",
+   "grupo": 97
+  },
+  {
+   "carta": "Adaptive Armorer",
+   "estado": "aberta",
+   "grupo": 98
+  },
+  {
+   "carta": "Masterpiece Vault",
+   "estado": "aberta",
+   "grupo": 99
+  },
+  {
+   "carta": "Chomping Mastasaur",
+   "estado": "aberta",
+   "grupo": 100
+  },
+  {
+   "carta": "Goblin Crash Pilot",
+   "estado": "aberta",
+   "grupo": 101
+  },
+  {
+   "carta": "Lurker in the Deep",
+   "estado": "aberta",
+   "grupo": 102
+  },
+  {
+   "carta": "Concert Kaboomist",
+   "estado": "aberta",
+   "grupo": 103
+  },
+  {
+   "carta": "Tasteful Offering",
+   "estado": "aberta",
+   "grupo": 104
+  },
   {
    "carta": "Key to the Archive",
    "estado": "corrigida",
