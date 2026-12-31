@@ -259,6 +259,7 @@ fn target_filter_mut_is_target_filters_twin() {
             toughness: QuantityExpr::Fixed { value: 1 },
             keywords: Vec::new(),
         },
+        selection: Default::default(),
     };
     let reveal_top = |player: TargetFilter| Effect::RevealTop { player, count: 1 };
     let reveal_until = |player: TargetFilter| Effect::RevealUntil {

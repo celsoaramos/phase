@@ -4500,6 +4500,7 @@ mod create_boon_polarity_tests {
         Effect::ApplyPerpetual {
             target,
             modification,
+            selection: Default::default(),
         }
     }
 

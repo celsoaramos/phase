@@ -223,6 +223,7 @@ fn stationed_perpetual_grant_keywords_applies_to_stationing_creature() {
                     modification: PerpetualModification::GrantKeywords {
                         keywords: vec![Keyword::Deathtouch, Keyword::Lifelink],
                     },
+                    selection: Default::default(),
                 },
             ));
         let obj = state.objects.get_mut(&spacecraft_id).unwrap();

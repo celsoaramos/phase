@@ -14182,7 +14182,7 @@ fn effect_fields_read_filter_population(
         Effect::SetSchemeInMotion { target } => has_filter(target),
         Effect::ApplyPerpetual {
             target,
-            modification,
+            modification, ..
         } => {
             has_filter(target) || perpetual_modification_reads_filter_population(modification, leaf)
         }
@@ -69889,6 +69889,7 @@ mod tests {
                     power: 1,
                     toughness: 1,
                 },
+                selection: Default::default(),
             }),
             ("Destroy.target", |target| Effect::Destroy {
                 target,
@@ -83580,6 +83581,7 @@ mod entry_observation_settlement_tests {
                 power: 1,
                 toughness: 1,
             },
+            selection: Default::default(),
         }
     }
 

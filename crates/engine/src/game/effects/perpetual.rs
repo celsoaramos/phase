@@ -95,6 +95,25 @@ fn bound_parent_object(
     )
 }
 
+/// CR 115.10a: a `PerpetualSelection::All` population names no target — every
+/// card the filter matches when the effect resolves is edited, in the zone the
+/// filter pins (the battlefield when it pins none). An empty population edits
+/// nothing; it never falls back to the source.
+fn perpetual_population_object_ids(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Vec<crate::types::identifiers::ObjectId> {
+    let zone = target
+        .extract_in_zone()
+        .unwrap_or(crate::types::zones::Zone::Battlefield);
+    let ctx = crate::game::filter::FilterContext::from_source(state, ability.source_id);
+    crate::game::targeting::zone_object_ids(state, zone)
+        .into_iter()
+        .filter(|&id| crate::game::filter::matches_target_filter(state, id, target, &ctx))
+        .collect()
+}
+
 fn perpetual_target_object_ids(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -225,6 +244,7 @@ pub fn resolve(
     let Effect::ApplyPerpetual {
         target,
         modification,
+        selection,
     } = &ability.effect
     else {
         return Err(EffectError::MissingParam("ApplyPerpetual".to_string()));
@@ -255,7 +275,11 @@ pub fn resolve(
     };
     let target = target.clone();
 
-    let ids = perpetual_target_object_ids(state, ability, &target);
+    let ids = if selection.is_targeted() {
+        perpetual_target_object_ids(state, ability, &target)
+    } else {
+        perpetual_population_object_ids(state, ability, &target)
+    };
     let all_creature_types = &state.all_creature_types;
 
     let mut changed = false;
@@ -319,6 +343,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target: crate::types::ability::TargetFilter::Any,
                 modification: modification.clone(),
+                selection: Default::default(),
             },
             vec![TargetRef::Object(id)],
             id,
@@ -364,6 +389,7 @@ mod tests {
                     power: 4,
                     toughness: 1,
                 },
+                selection: Default::default(),
             },
             vec![TargetRef::Object(id)],
             id,
@@ -405,6 +431,7 @@ mod tests {
                     toughness: QuantityExpr::Fixed { value: 3 },
                     keywords: Vec::new(),
                 },
+                selection: Default::default(),
             },
             vec![TargetRef::Object(id)],
             id,
@@ -441,6 +468,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target: crate::types::ability::TargetFilter::Any,
                 modification: modification.clone(),
+                selection: Default::default(),
             },
             vec![TargetRef::Object(id)],
             id,
@@ -477,6 +505,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target: crate::types::ability::TargetFilter::Any,
                 modification: modification.clone(),
+                selection: Default::default(),
             },
             vec![TargetRef::Object(id)],
             id,
@@ -518,6 +547,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target: TargetFilter::Any,
                 modification: modification.clone(),
+                selection: Default::default(),
             },
             vec![TargetRef::Object(id)],
             id,
@@ -581,6 +611,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target: TargetFilter::Any,
                 modification: modification.clone(),
+                selection: Default::default(),
             },
             vec![TargetRef::Object(id)],
             id,
@@ -688,6 +719,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target: TargetFilter::LastCreated,
                 modification: modification.clone(),
+                selection: Default::default(),
             },
             vec![],
             source_id,
@@ -1021,6 +1053,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target,
                 modification,
+                ..
             } => (target.clone(), modification.clone()),
             other => panic!("expected ApplyPerpetual, got {other:?}"),
         };
@@ -1093,6 +1126,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target: TargetFilter::LastCreated,
                 modification: modification.clone(),
+                selection: Default::default(),
             },
             vec![],
             source_id,
@@ -1187,6 +1221,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target: TargetFilter::ParentTarget,
                 modification: modification.clone(),
+                selection: Default::default(),
             },
             vec![],
             spacecraft,
@@ -1238,6 +1273,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target: TargetFilter::ParentTarget,
                 modification: modification.clone(),
+                selection: Default::default(),
             },
             vec![TargetRef::Object(spacecraft)],
             spacecraft,
@@ -1290,6 +1326,7 @@ mod tests {
                     power: 2,
                     toughness: 2,
                 },
+                selection: Default::default(),
             },
             vec![TargetRef::Object(duplicate)],
             source,
@@ -1321,6 +1358,7 @@ mod tests {
                 modification: PerpetualModification::GrantKeywords {
                     keywords: vec![Keyword::Menace],
                 },
+                selection: Default::default(),
             },
             vec![],
             source,
@@ -1700,6 +1738,7 @@ mod tests {
             Effect::ApplyPerpetual {
                 target: TargetFilter::Any,
                 modification: modification.clone(),
+                selection: Default::default(),
             },
             vec![TargetRef::Object(id)],
             id,
