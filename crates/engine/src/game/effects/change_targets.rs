@@ -2,7 +2,7 @@ use crate::game::ability_utils;
 use crate::game::ability_utils::{RetargetSlotBinding, SlotEnforcement};
 use crate::game::targeting;
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, ResolvedAbility, TargetFilter, TargetRef,
+    Effect, EffectError, EffectKind, EffectScope, ResolvedAbility, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, RetargetScope, StackEntry, StackEntryKind, WaitingFor};
@@ -22,6 +22,7 @@ pub fn resolve(
 ) -> Result<(), EffectError> {
     let Effect::ChangeTargets {
         target,
+        subjects,
         scope,
         forced_to,
         new_target,
@@ -31,6 +32,9 @@ pub fn resolve(
             "ChangeTargets effect missing".to_string(),
         ));
     };
+    if *subjects == EffectScope::All {
+        return resolve_each_subject(state, ability, target, events);
+    }
 
     // CR 115.7 + CR 608.2k: the retarget subject may be a DECLARED target
     // ("target spell") or a CONTEXT REF ("that spell" on a spell-cast trigger —
@@ -324,6 +328,88 @@ pub(crate) fn reselect_targets_at_random(
         post.write_to(&mut state.stack[stack_entry_index])
             .expect("retarget completion belongs to the same stack entry");
     }
+}
+
+/// CR 115.7d: "choose new targets for any number of <spells and/or
+/// abilities>" (Boltbender). Every stack object matching `population` that has
+/// a target is offered in turn, top of the stack first, as its own
+/// single-object retarget. Each prompt lets the player leave any number of
+/// targets unchanged, so keeping an object's targets is how it is left out.
+/// The first object that asks for a choice parks the rest, then the ability's
+/// own `sub_ability`, as the continuation the answer resumes; the effect chain
+/// skips that sub while the prompt is open, so it runs once, after the last
+/// object (`effects::mod`'s guard next to `ExploreAll`).
+fn resolve_each_subject(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    population: &TargetFilter,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let subjects: Vec<ObjectId> = state
+        .stack
+        .iter()
+        .rev()
+        .filter(|entry| {
+            entry
+                .ability()
+                .is_some_and(|stacked| !ability_utils::chain_retarget_slots(stacked).is_empty())
+                && targeting::stack_entry_matches_filter(
+                    state,
+                    entry,
+                    population,
+                    ability.controller,
+                    ability.source_id,
+                )
+        })
+        .map(|entry| entry.id)
+        .collect();
+    let mut steps = subjects
+        .into_iter()
+        .map(|id| single_subject_step(ability, id));
+    while let Some(step) = steps.next() {
+        resolve(state, &step, events)?;
+        if matches!(state.waiting_for, WaitingFor::RetargetChoice { .. }) {
+            let tail = ability.sub_ability.clone();
+            let chain = steps.rev().fold(tail, |next, mut step| {
+                step.sub_ability = next;
+                Some(Box::new(step))
+            });
+            if let Some(chain) = chain {
+                super::prepend_to_pending_continuation(state, *chain);
+            }
+            return Ok(());
+        }
+    }
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::from(&ability.effect),
+        source_id: ability.source_id,
+        subject: None,
+    });
+    Ok(())
+}
+
+/// The retarget of one stack object `subject`, as a `Single` step of the
+/// `All` effect `ability`: the same population filter now reads its one
+/// chosen object from `targets`. The step keeps the source, controller,
+/// chooser and context, and none of the parent's condition, optionality or
+/// chain, which were settled when the parent began to resolve.
+fn single_subject_step(ability: &ResolvedAbility, subject: ObjectId) -> ResolvedAbility {
+    let mut effect = ability.effect.clone();
+    if let Effect::ChangeTargets { subjects, .. } = &mut effect {
+        *subjects = EffectScope::Single;
+    }
+    let mut step = ResolvedAbility::new(
+        effect,
+        vec![TargetRef::Object(subject)],
+        ability.source_id,
+        ability.controller,
+    )
+    .context(ability.context.clone());
+    step.kind = ability.kind;
+    step.source_incarnation = ability.source_incarnation;
+    step.trigger_source = ability.trigger_source.clone();
+    step.target_chooser = ability.target_chooser.clone();
+    step
 }
 
 /// CR 115.7a + CR 115.7d: construct an answerable prompt from the live
@@ -1075,6 +1161,7 @@ mod tests {
         let bolt_bend = ResolvedAbility::new(
             Effect::ChangeTargets {
                 target: TargetFilter::Any,
+                subjects: EffectScope::Single,
                 scope: RetargetScope::Single,
                 forced_to: None,
                 new_target: None,
@@ -1187,11 +1274,11 @@ mod tests {
         });
 
         // Bolt Bend on top of the stack, targeting the Aura spell, with its real
-        // filter: (StackSpell & HasSingleTarget) | (StackAbility & HasSingleTarget).
+        // filter: (StackSpell & ChosenTargetCount) | (StackAbility & ChosenTargetCount).
         let single = TargetFilter::Typed(TypedFilter {
             type_filters: vec![],
             controller: None,
-            properties: vec![FilterProp::HasSingleTarget],
+            properties: vec![FilterProp::single_target()],
         });
         let bb_filter = TargetFilter::Or {
             filters: vec![
@@ -1220,6 +1307,7 @@ mod tests {
         let bb_ability = ResolvedAbility::new(
             Effect::ChangeTargets {
                 target: bb_filter,
+                subjects: EffectScope::Single,
                 scope: RetargetScope::Single,
                 forced_to: None,
                 new_target: None,
@@ -1346,6 +1434,7 @@ mod tests {
         let deflecting_swat = ResolvedAbility::new(
             Effect::ChangeTargets {
                 target: TargetFilter::Any,
+                subjects: EffectScope::Single,
                 scope: RetargetScope::All,
                 forced_to: None,
                 new_target: None,
@@ -1426,6 +1515,7 @@ mod tests {
         let deflecting_swat = ResolvedAbility::new(
             Effect::ChangeTargets {
                 target: TargetFilter::Any,
+                subjects: EffectScope::Single,
                 scope: RetargetScope::All,
                 forced_to: None,
                 new_target: None,
@@ -1521,6 +1611,7 @@ mod tests {
         let spellskite_ability = ResolvedAbility::new(
             Effect::ChangeTargets {
                 target: TargetFilter::Any,
+                subjects: EffectScope::Single,
                 scope: RetargetScope::Single,
                 forced_to: Some(TargetFilter::SelfRef),
                 new_target: None,

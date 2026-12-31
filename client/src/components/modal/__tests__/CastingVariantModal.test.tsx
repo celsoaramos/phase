@@ -328,9 +328,12 @@ describe("CastingVariantModal", () => {
               spell_id: bears.id,
               source: citadel.id,
               frequency: "Unlimited",
-              alt_cost: {
-                type: "PayLife",
-                amount: { type: "Fixed", value: 2 },
+              extra_cost: {
+                cost: {
+                  type: "PayLife",
+                  amount: { type: "Fixed", value: 2 },
+                },
+                mode: "Alternative",
               },
             },
           },

@@ -11214,7 +11214,7 @@ fn parse_standing_top_library_permission(input: &str) -> OracleResult<'_, Effect
                         library,
                         play_mode,
                         frequency: CastFrequency::Unlimited,
-                        alt_cost: None,
+                        extra_cost: None,
                         mana_spend_permission: None,
                         enters_modifications: Default::default(),
                         enters_with_counter: None,
@@ -24588,6 +24588,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -36566,6 +36567,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
             | QuantityRef::EnteredThisTurn { .. }
             | QuantityRef::SacrificedThisTurn { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::CrimesCommittedThisTurn
             | QuantityRef::RingTemptCount
             | QuantityRef::EnergyPaidOrLostThisTurn
@@ -42469,6 +42471,85 @@ fn bind_zone_change_reflexive_damage_subject(
     }
     *scope = ObjectScope::Demonstrative;
     *damage_source = Some(DamageSource::Referent { object: None });
+    true
+}
+
+/// CR 608.2c + CR 120.1: "Reveal cards from the top of your library until you
+/// reveal a creature card. Put that card onto the battlefield, then shuffle the
+/// rest into your library. If that creature is a Demon, it deals damage equal to
+/// its power to each opponent." (Aspiring Champion). "That creature" and "it"
+/// name the card the reveal-until put onto the battlefield — an object an
+/// earlier instruction introduced, not a target — so the gate tests that object
+/// (`ObjectScope::Demonstrative`), the object deals the damage
+/// (`DamageSource::Referent`) and "its power" reads it too. Only a shuffle may
+/// stand between the reveal and the clause, because a shuffle introduces no
+/// object. Returns whether the clause was bound, so the caller skips the
+/// parent-target rewrite.
+fn bind_revealed_permanent_damage_subject(
+    clauses: &[ClauseIr],
+    lower: &str,
+    effect: &mut Effect,
+    condition: &mut Option<AbilityCondition>,
+) -> bool {
+    if tag::<_, _, OracleError<'_>>("it deals ")
+        .parse(lower)
+        .is_err()
+    {
+        return false;
+    }
+    // The reveal's "put that card onto the battlefield" is still its own clause
+    // here (folded into `RevealUntil::kept_destination` later), so the
+    // antecedent is that move of the revealed card, right after the reveal.
+    let mut prior = clauses
+        .iter()
+        .rev()
+        .map(|clause| &clause.parsed.effect)
+        .filter(|effect| !matches!(effect, Effect::Shuffle { .. }));
+    let revealed_onto_battlefield = match prior.next() {
+        Some(Effect::RevealUntil {
+            kept_destination: Zone::Battlefield,
+            ..
+        }) => true,
+        Some(Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target: TargetFilter::ParentTarget,
+            ..
+        }) => matches!(prior.next(), Some(Effect::RevealUntil { .. })),
+        _ => false,
+    };
+    if !revealed_onto_battlefield {
+        return false;
+    }
+    let (scope, damage_source) = match effect {
+        Effect::DamageEachPlayer {
+            amount:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Power { scope, .. },
+                },
+            damage_source: damage_source @ None,
+            ..
+        } => (scope, damage_source),
+        Effect::DealDamage {
+            amount:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Power { scope, .. },
+                },
+            target,
+            damage_source: damage_source @ None,
+            ..
+        } if target_filter_is_distinct_recipient(target) => (scope, damage_source),
+        _ => return false,
+    };
+    *scope = ObjectScope::Demonstrative;
+    *damage_source = Some(DamageSource::Referent { object: None });
+    if let Some(AbilityCondition::TargetMatchesFilter {
+        subject: subject @ ObjectScope::Target,
+        subject_slot: None,
+        ..
+    }) = condition
+    {
+        *subject = ObjectScope::Demonstrative;
+    }
     true
 }
 
@@ -76245,8 +76326,15 @@ fn parse_effect_chain_ir_body(
                 .is_ok_and(|(_, head)| {
                     scan_contains_phrase(head, "target") && !has_anaphoric_reference(head)
                 });
+        let revealed_permanent_subject = bind_revealed_permanent_damage_subject(
+            builder.clauses(),
+            &text_lower,
+            &mut clause.effect,
+            &mut condition,
+        );
         if condition.is_some()
             && !is_distributed_chunk
+            && !revealed_permanent_subject
             // CR 608.2c: an unattached-host anaphor (Akiri) is already bound to
             // the tracked host set, which is nearer than any parent target.
             && !prior_unattached_host
@@ -81769,6 +81857,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
         );
         return Some(Effect::ChangeTargets {
             target,
+            subjects: EffectScope::Single,
             scope: RetargetScope::Single,
             forced_to: Some(forced_to),
             new_target: None,
@@ -81793,6 +81882,31 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     .parse(lower)
     .ok()?;
 
+    // CR 115.7d + CR 115.1: "any number of <spells and/or abilities>" offers the
+    // retarget for every matching object on the stack and targets none of them;
+    // the player keeps the targets of any object it does not mean to change.
+    // "other" excludes the ability doing the retargeting, which is resolving
+    // and so is never one of the objects it offers.
+    let (rest, subjects) = alt((
+        value(
+            EffectScope::All,
+            terminated(tag::<_, _, E>("any number of "), opt(tag("other "))),
+        ),
+        success(EffectScope::Single),
+    ))
+    .parse(rest)
+    .ok()?;
+    if subjects == EffectScope::All {
+        let target = scan_stack_object_target(rest.trim_end_matches('.'))?;
+        return Some(Effect::ChangeTargets {
+            target,
+            subjects,
+            scope,
+            forced_to: None,
+            new_target: None,
+        });
+    }
+
     // Split off trailing "to [target]" — forced retarget destination.
     let (spell_phrase, forced_to) =
         if let Ok((_, (before, after))) = nom_primitives::split_once_on(rest, " to ") {
@@ -81810,7 +81924,19 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     let spell_phrase_clean = spell_phrase.replace(" with a single target", "");
     let spell_phrase_clean = spell_phrase_clean.trim();
 
-    let mut target = if let Some(stack_target) = scan_stack_object_target(spell_phrase_clean) {
+    // CR 608.2c: "that spell or ability" names the stack object an earlier
+    // instruction announced (Wyll's Reversal: "Choose target spell or ability …
+    // You may choose new targets for that spell or ability"), the same anaphor
+    // as a bare "that spell"; the kind words only restate what it is.
+    let names_earlier_stack_object = all_consuming(preceded(
+        tag::<_, _, E>("that "),
+        super::oracle_nom::target::parse_stack_object_target,
+    ))
+    .parse(spell_phrase_clean)
+    .is_ok();
+    let mut target = if names_earlier_stack_object {
+        TargetFilter::TriggeringSource
+    } else if let Some(stack_target) = scan_stack_object_target(spell_phrase_clean) {
         // CR 115.7a + CR 113.3b / CR 113.3c + CR 115.1: a changed target must be
         // another LEGAL target, so the kind spelling defines which stack
         // abilities may be retargeted. Reroute ("Change the target of target
@@ -81837,25 +81963,26 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     // spell mentioned earlier in the same sequence; a triggered one keeps the
     // event-source binding.
     target = crate::parser::oracle_target::bind_spell_anaphor_to_context(ctx, target);
-    // Add HasSingleTarget property if "with a single target" was specified
+    // Add ChosenTargetCount property if "with a single target" was specified
     if has_single_target {
         target = add_single_target_constraint(target);
     }
 
     Some(Effect::ChangeTargets {
         target,
+        subjects,
         scope,
         forced_to,
         new_target: None,
     })
 }
 
-/// Add a `HasSingleTarget` property to a stack-entry filter.
+/// Add a `ChosenTargetCount` property to a stack-entry filter.
 /// CR 115.7: "with a single target" constrains which stack entries can be retargeted.
 fn add_single_target_constraint(filter: TargetFilter) -> TargetFilter {
     match filter {
         TargetFilter::Typed(mut tf) => {
-            tf.properties.push(FilterProp::HasSingleTarget);
+            tf.properties.push(FilterProp::single_target());
             TargetFilter::Typed(tf)
         }
         TargetFilter::Or { filters } => TargetFilter::Or {
@@ -81869,7 +81996,7 @@ fn add_single_target_constraint(filter: TargetFilter) -> TargetFilter {
             filters: vec![
                 other,
                 TargetFilter::Typed(TypedFilter {
-                    properties: vec![FilterProp::HasSingleTarget],
+                    properties: vec![FilterProp::single_target()],
                     ..TypedFilter::default()
                 }),
             ],
@@ -83166,7 +83293,7 @@ mod change_targets_stack_object_tests {
             "change the target of target activated ability with a single target",
         );
         let TargetFilter::And { filters } = &filter else {
-            panic!("expected And[StackAbility, Typed HasSingleTarget], got {filter:?}");
+            panic!("expected And[StackAbility, Typed ChosenTargetCount], got {filter:?}");
         };
         assert_eq!(filters.len(), 2, "both legs must survive: {filter:?}");
         assert_eq!(
@@ -83182,11 +83309,11 @@ mod change_targets_stack_object_tests {
         // not passing merely because the whole branch changed shape.
         let TargetFilter::Typed(tf) = &filters[1] else {
             panic!(
-                "second leg must be the HasSingleTarget Typed leg, got {:?}",
+                "second leg must be the ChosenTargetCount Typed leg, got {:?}",
                 filters[1]
             );
         };
-        assert_eq!(tf.properties, vec![FilterProp::HasSingleTarget]);
+        assert_eq!(tf.properties, vec![FilterProp::single_target()]);
     }
 
     /// CR 608.2c + CR 608.2k + CR 115.7: a bare "that spell" retarget binds through

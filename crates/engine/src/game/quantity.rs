@@ -1164,6 +1164,31 @@ fn source_defending_player_for_context(
 /// the cross-door fixtures in `combat.rs`. This door had the largest behaviour
 /// delta in the CR 508.5 consolidation — before it, a trigger source with an
 /// empty combat latch answered `None` unconditionally.
+/// CR 609.1 + CR 102.3: whether the spell or ability recorded as carrying out a
+/// zone change is controlled by `caused_by`, relative to `controller`. No
+/// requirement accepts every record; a move no resolving spell or ability made
+/// (a state-based action, CR 704.3) has no cause and meets no requirement.
+fn zone_change_caused_by(
+    state: &GameState,
+    record: &crate::types::game_state::ZoneChangeRecord,
+    caused_by: Option<&ControllerRef>,
+    controller: PlayerId,
+) -> bool {
+    let Some(caused_by) = caused_by else {
+        return true;
+    };
+    let Some(cause) = record.cause else {
+        return false;
+    };
+    match caused_by {
+        ControllerRef::You => cause.controller == controller,
+        ControllerRef::Opponent => {
+            crate::game::players::is_opponent(state, controller, cause.controller)
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn source_defending_player_for_context_for_test(
     state: &GameState,
@@ -2821,6 +2846,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -3262,6 +3288,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -3632,6 +3659,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::SpellsCastThisGame { .. }
         // CR 701.16a: sacrifice-time characteristics.
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -3967,6 +3995,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -8143,6 +8172,27 @@ fn resolve_ref(
                         .count(),
                 )
             },
+        ),
+        // CR 701.8a + CR 609.1: permanents destroyed this turn, read as they
+        // were destroyed; a cause requirement reads the controller of the spell
+        // or ability that carried the destruction out.
+        QuantityRef::DestroyedThisTurn {
+            ref filter,
+            ref caused_by,
+        } => usize_to_i32_saturating(
+            state
+                .destroyed_permanents_this_turn()
+                .iter()
+                .filter(|record| {
+                    zone_change_caused_by(state, record, caused_by.as_ref(), controller)
+                        && matches_target_filter_on_zone_change_record(
+                            state,
+                            record,
+                            filter,
+                            &filter_ctx,
+                        )
+                })
+                .count(),
         ),
         // CR 701.54d: The history contains only completed temptations.
         QuantityRef::RingTemptCount => state

@@ -9871,6 +9871,7 @@ fn parse_zone_history_condition(input: &str) -> OracleResult<'_, StaticCondition
         ),
         parse_you_created_token_this_turn,
         parse_you_sacrificed_this_turn,
+        parse_permanent_destroyed_this_turn,
         // Fork (MagicFinder) — CR 603.6c + CR 700.4 + CR 110.1: "no permanents
         // left the battlefield this turn" (Sarevok, Deathbringer). Everything that
         // leaves the battlefield was a permanent, so the filter is `Any`: a typed
@@ -12455,6 +12456,72 @@ fn parse_sacrificed_this_turn_tail(input: &str) -> OracleResult<'_, StaticCondit
             },
             1,
         ),
+    ))
+}
+
+/// CR 701.8a + CR 701.8b + CR 609.1: "[a | one or more] <type-phrase>
+/// [was | were] destroyed this turn [by a spell or ability <player>
+/// controlled]" — the destruction-history predicate (Cobra Trap: "a
+/// noncreature permanent under your control was destroyed this turn by a spell
+/// or ability an opponent controlled"). The type phrase carries the destroyed
+/// permanent's characteristics and controller as it was destroyed; the cause
+/// clause names who controlled the spell or ability that destroyed it, so a
+/// state-based destruction (CR 704.5g) never satisfies it.
+fn parse_permanent_destroyed_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((value((), tag("one or more ")), parse_article)).parse(input)?;
+    let (rest, type_text) = alt((
+        terminated(
+            take_until(" was destroyed this turn"),
+            tag(" was destroyed this turn"),
+        ),
+        terminated(
+            take_until(" were destroyed this turn"),
+            tag(" were destroyed this turn"),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, caused_by) = opt(preceded(
+        tag(" by a spell or ability "),
+        alt((
+            value(ControllerRef::Opponent, tag("an opponent controlled")),
+            value(ControllerRef::You, tag("you controlled")),
+        )),
+    ))
+    .parse(rest)?;
+    // CR 109.4 + CR 109.5: "under your control" / "under an opponent's control"
+    // names the destroyed permanent's controller as it was destroyed, with the
+    // same possessor axis as the dies-history predicate.
+    let (type_text, possessor) = match (
+        take_until(" under "),
+        tag(" under "),
+        alt((
+            value(ControllerRef::You, tag("your control")),
+            value(
+                ControllerRef::Opponent,
+                preceded(parse_opponent_possessive, tag("control")),
+            ),
+        )),
+        eof,
+    )
+        .parse(type_text)
+    {
+        Ok((_, (subject, _, possessor, _))) => (subject, Some(possessor)),
+        Err(_) => (type_text, None),
+    };
+    let (filter, leftover) = parse_type_phrase_folding(type_text.trim());
+    if !leftover.trim().is_empty() || filter == TargetFilter::Any {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    let filter = match possessor {
+        Some(possessor) => inject_controller(filter, possessor),
+        None => filter,
+    };
+    Ok((
+        rest,
+        make_quantity_ge(QuantityRef::DestroyedThisTurn { filter, caused_by }, 1),
     ))
 }
 

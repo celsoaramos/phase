@@ -13480,6 +13480,19 @@ fn combined_imposed_additional_cast_cost(
             casting_permission_index,
         )),
     }
+    // CR 601.2f: a top-of-library cast permission may carry an ADDITIONAL
+    // non-mana cost too (Into the Pit's "by sacrificing a nonland permanent in
+    // addition to paying their other costs"): the latched terms once the cast
+    // is announced, else the grant the cast commits to.
+    imposed_costs.extend(match &ability.context.top_of_library_cast_latch {
+        Some(latch) => latch.additional_cost().cloned(),
+        None if casting_permission_index.is_none()
+            && state.objects.get(&object_id).map(|obj| obj.zone) == Some(Zone::Library) =>
+        {
+            super::casting::top_of_library_additional_cost_for_object(state, player, object_id)
+        }
+        None => None,
+    });
     match imposed_costs.len() {
         0 => None,
         1 => imposed_costs.into_iter().next(),
@@ -13585,7 +13598,7 @@ pub(super) fn cast_alternative_ability_cost(
         .as_ref()
         .and_then(super::casting::graveyard_alternative_cost_split);
     let cost = if let Some(latch) = &ability.context.top_of_library_cast_latch {
-        latch.alt_cost.clone()
+        latch.alternative_cost().cloned()
     } else if let Some((_, residual)) = graveyard_alternative {
         // CR 118.9 + CR 601.2h: a graveyard permission's alternative cost, as
         // latched when the cast was announced; its mana part already replaced

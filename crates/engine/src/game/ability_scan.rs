@@ -2856,6 +2856,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::ChangeTargets {
             target,
             forced_to,
+            subjects: _,
             scope: _,
             new_target,
         } => {
@@ -4125,6 +4126,21 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             ));
             acc
         }
+        // CR 701.8a: the destroyed-this-turn journal is the sacrifice journal's
+        // sibling — a projected per-turn history read through its filter.
+        QuantityRef::DestroyedThisTurn { filter, .. } => Axes {
+            event: false,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        }
+        .or(scan_target_filter(
+            filter,
+            FilterReadContext::SnapshotOrEvent,
+            mode,
+        )),
         QuantityRef::SacrificedThisTurn { player, filter } => {
             let mut acc = Axes {
                 event: false,
@@ -7015,7 +7031,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -9733,11 +9749,11 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             .or(scan_pending_enters(enters_modifications, mode)),
         StaticMode::TopOfLibraryCastPermission {
             library,
-            alt_cost,
+            extra_cost,
             enters_modifications,
             ..
         } => scan_controller_ref(library)
-            .or(cost_opt(alt_cost.as_ref(), mode))
+            .or(cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode))
             .or(scan_pending_enters(enters_modifications, mode)),
         StaticMode::MayLookAtTopOfLibrary { library } => scan_controller_ref(library),
         // CR 607.2e: the mode itself names only a zone and a property.

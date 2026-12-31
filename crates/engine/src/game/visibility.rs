@@ -6372,7 +6372,12 @@ fn redact_hidden_identity_side_tables(state: &mut GameState, hidden_ids: &HashSe
             redact_battlefield_entry_record(record);
         }
     }
-    for record in state.sacrificed_permanents_this_turn.iter_mut() {
+    for record in state.sacrificed_permanents_this_turn.iter_mut().chain(
+        state
+            .destroyed_permanents_this_turn
+            .iter_mut()
+            .flat_map(|rows| rows.iter_mut()),
+    ) {
         if hidden_ids.contains(&record.object_id) {
             redact_zone_change_record(record);
         } else {
@@ -8001,6 +8006,18 @@ mod tests {
                 if let Some(context) = record.trigger_source_context.as_ref() {
                     push(
                         "sacrificed_permanents_this_turn",
+                        &context.mana_spent_source_snapshots,
+                    );
+                }
+            }
+            for record in state
+                .destroyed_permanents_this_turn
+                .iter()
+                .flat_map(|rows| rows.iter())
+            {
+                if let Some(context) = record.trigger_source_context.as_ref() {
+                    push(
+                        "destroyed_permanents_this_turn",
                         &context.mana_spent_source_snapshots,
                     );
                 }
@@ -17535,7 +17552,7 @@ mod tests {
             mana_spend_permission: None,
             play_mode: CardPlayMode::Cast,
             frequency: CastFrequency::Unlimited,
-            alt_cost: None,
+            extra_cost: None,
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,

@@ -4751,7 +4751,7 @@ fn retarget_proposals(
         //
         //   DEFERRED(out-of-run): interactive Single-scope retarget collapses
         //   multi-target lists (CR 115.7a / CR 115.7b) — upstream cause filter.rs
-        //   FilterProp::HasSingleTarget is permissive with no resolution-time
+        //   FilterProp::ChosenTargetCount { .. } is permissive with no resolution-time
         //   validation; fix needs filter.rs + interaction.rs, both outside phase
         //   1's frozen scope.
         //

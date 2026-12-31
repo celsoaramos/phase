@@ -3137,6 +3137,13 @@ impl DesignationHolders {
 }
 
 impl GameState {
+    /// CR 701.8a: the records of the permanents destroyed this turn, oldest first.
+    pub fn destroyed_permanents_this_turn(&self) -> &[ZoneChangeRecord] {
+        self.destroyed_permanents_this_turn
+            .as_deref()
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// CR 725.1 + CR 726.1: the current holder of every player designation.
     pub fn designation_holders(&self) -> DesignationHolders {
         DesignationHolders {
@@ -18887,8 +18894,9 @@ pub struct TopOfLibraryCastLatch {
     pub spell_id: ObjectId,
     pub source: ObjectId,
     pub frequency: crate::types::statics::CastFrequency,
+    /// CR 118.9 + CR 601.2f: the elected permission's non-mana cost rider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alt_cost: Option<AbilityCost>,
+    pub extra_cost: Option<crate::types::statics::CastExtraCost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana_spend_permission: Option<crate::types::ability::ManaSpendPermission>,
     /// CR 611.3d + CR 601.2a: the elected permission's gains rider, kept from
@@ -18906,6 +18914,26 @@ pub struct TopOfLibraryCastLatch {
     /// trigger, kept from announcement (The Fourth Doctor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
+}
+
+impl TopOfLibraryCastLatch {
+    /// CR 118.9: the alternative cost the elected permission pays in place of
+    /// the mana cost (Bolas's Citadel).
+    pub fn alternative_cost(&self) -> Option<&AbilityCost> {
+        self.extra_cost
+            .as_ref()
+            .filter(|extra| extra.mode == crate::types::statics::CastCostMode::Alternative)
+            .map(|extra| &extra.cost)
+    }
+
+    /// CR 601.2f: the additional cost the elected permission adds to the
+    /// spell's other costs (Into the Pit).
+    pub fn additional_cost(&self) -> Option<&AbilityCost> {
+        self.extra_cost
+            .as_ref()
+            .filter(|extra| extra.mode == crate::types::statics::CastCostMode::Additional)
+            .map(|extra| &extra.cost)
+    }
 }
 
 /// CR 601.2f + CR 601.2h + CR 614.1c: a graveyard permission's terms as they
@@ -20009,6 +20037,7 @@ pub(crate) fn migrate_legacy_zone_change_trigger_provenance(
             for field in [
                 "created_tokens_this_turn",
                 "sacrificed_permanents_this_turn",
+                "destroyed_permanents_this_turn",
                 "zone_changes_this_turn",
             ] {
                 let Some(records) = state.get_mut(field) else {
@@ -20067,6 +20096,7 @@ fn prune_ceased_source_legacy_trigger_payloads(
     for field in [
         "created_tokens_this_turn",
         "sacrificed_permanents_this_turn",
+        "destroyed_permanents_this_turn",
         "zone_changes_this_turn",
     ] {
         let Some(records) = state.get_mut(field) else {
@@ -36363,6 +36393,14 @@ declare_game_state! {
     /// turn" conditions and quantities.
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub sacrificed_permanents_this_turn: im::Vector<ZoneChangeRecord>,
+    /// CR 701.8a + CR 701.8b: Destroyed permanent snapshots this turn, each the
+    /// record of its move off the battlefield, so its characteristics and the
+    /// spell or ability that carried out the destruction (CR 609.1) can be read
+    /// back by "a [quality] permanent was destroyed this turn" conditions.
+    /// Boxed: it is empty except in a turn something was destroyed, and
+    /// `GameState` has a stack budget (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destroyed_permanents_this_turn: Option<Box<Vec<ZoneChangeRecord>>>,
     /// CR 400.7: Zone-change snapshots this turn, enabling data-driven condition queries.
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub zone_changes_this_turn: im::Vector<ZoneChangeRecord>,
@@ -47880,6 +47918,7 @@ impl GameState {
             cards_discarded_this_turn_by_player: HashMap::new(),
             players_who_sacrificed_artifact_this_turn: HashSet::new(),
             sacrificed_permanents_this_turn: im::Vector::new(),
+            destroyed_permanents_this_turn: None,
             zone_changes_this_turn: im::Vector::new(),
             battlefield_entry_observations: BattlefieldEntryObservations::default(),
             instruction_boundary_marks: Vec::new(),
@@ -52471,6 +52510,7 @@ impl GameState {
             // make two frames equal; `batched_zone_change_trigger_fired` keys on `(definition,
             // recorded turn, zone change index)` and grows the same way.
             sacrificed_permanents_this_turn: _,
+            destroyed_permanents_this_turn: _,
             zone_changes_this_turn: _,
             battlefield_entry_observations: _,
             // Ledger lengths (`GameState::instruction_boundary_marks`), one per entering
@@ -53985,6 +54025,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         cards_discarded_this_turn_by_player: _,
         players_who_sacrificed_artifact_this_turn: _,
         sacrificed_permanents_this_turn: _,
+        destroyed_permanents_this_turn: _,
         zone_changes_this_turn: _,
         battlefield_entry_observations: _,
         instruction_boundary_marks: _,
@@ -54755,6 +54796,7 @@ impl PartialEq for GameState {
             && self.players_who_sacrificed_artifact_this_turn
                 == other.players_who_sacrificed_artifact_this_turn
             && self.sacrificed_permanents_this_turn == other.sacrificed_permanents_this_turn
+            && self.destroyed_permanents_this_turn == other.destroyed_permanents_this_turn
             && self.zone_changes_this_turn == other.zone_changes_this_turn
             && self.battlefield_entry_observations == other.battlefield_entry_observations
             && self.instruction_boundary_marks == other.instruction_boundary_marks

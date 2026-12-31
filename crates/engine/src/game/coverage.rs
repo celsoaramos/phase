@@ -1543,7 +1543,13 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     "{actor:?} put {cmp}{count} {kind} counters on this turn"
                 ));
             }
-            FilterProp::HasSingleTarget => parts.push("single target".into()),
+            FilterProp::ChosenTargetCount { comparator, count } => {
+                parts.push(match (comparator, count) {
+                    (Comparator::EQ, 1) => "single target".into(),
+                    (Comparator::GE, 1) => "one or more targets".into(),
+                    _ => format!("{comparator:?} {count} targets"),
+                })
+            }
             FilterProp::Modal => parts.push("modal spell".into()),
             FilterProp::PrepareSpell => parts.push("prepared spell".into()),
             FilterProp::FaceDown => parts.push("face-down".into()),
@@ -2538,6 +2544,13 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::Devoured { filter } => {
             format!("{} it devoured", fmt_target(filter))
         }
+        QuantityRef::DestroyedThisTurn { filter, caused_by } => match caused_by {
+            Some(controller) => format!(
+                "{} destroyed this turn by a spell or ability ({controller:?}) controlled",
+                fmt_target(filter)
+            ),
+            None => format!("{} destroyed this turn", fmt_target(filter)),
+        },
         QuantityRef::SacrificedThisTurn { player, filter } => {
             format!(
                 "{} sacrificed this turn ({})",
@@ -13564,6 +13577,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -14243,6 +14257,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ("SpellsCastBeforeTriggeringSpell", Handled)
         }
         QuantityRef::EnteredThisTurn { .. } => ("EnteredThisTurn", Handled),
+        QuantityRef::DestroyedThisTurn { .. } => ("DestroyedThisTurn", Handled),
         QuantityRef::SacrificedThisTurn { .. } => ("SacrificedThisTurn", Handled),
         QuantityRef::CrimesCommittedThisTurn => ("CrimesCommittedThisTurn", Handled),
         QuantityRef::RingTemptCount => ("RingTemptCount", Handled),

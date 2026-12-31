@@ -9437,7 +9437,20 @@ pub enum FilterProp {
     /// choice made earlier in the same resolving instruction sequence. Used by
     /// "of the chosen kind" library filters and guess-resolution conditions.
     MatchesLastChosenCardPredicate,
-    HasSingleTarget,
+    /// CR 115.9a + CR 115.9c: a spell or ability "with [a number of] targets" —
+    /// "with a single target" (`EQ 1`), "with one or more targets" (`GE 1`). The
+    /// number is what was chosen when the entry was put on the stack: each time an
+    /// object or player was chosen (CR 115.9a), or, when the same property list
+    /// carries `TargetsOnly` ("that targets only a single …"), the different
+    /// objects and players chosen (CR 115.9c). Older exports wrote the single-target
+    /// form as the unit `HasSingleTarget`, which reads back as `EQ 1`.
+    #[serde(alias = "HasSingleTarget")]
+    ChosenTargetCount {
+        #[serde(default = "default_exact_ordinal_comparator")]
+        comparator: Comparator,
+        #[serde(default = "default_one")]
+        count: u32,
+    },
     /// CR 113.7 + CR 109.2: an ability on the stack whose SOURCE (the object
     /// that generated it) matches `filter` — "activated ability from an
     /// artifact source" (Rust, Brown Ouphe), "from an artifact, creature,
@@ -9968,6 +9981,14 @@ pub enum FilterProp {
 }
 
 impl FilterProp {
+    /// CR 115.9a: "with a single target".
+    pub fn single_target() -> Self {
+        Self::ChosenTargetCount {
+            comparator: Comparator::EQ,
+            count: 1,
+        }
+    }
+
     /// Returns true if `self` and `other` are the same enum variant (ignoring inner values).
     /// Used by `distribute_properties_to_or` to avoid duplicating property kinds.
     pub fn same_kind(&self, other: &Self) -> bool {
@@ -10076,7 +10097,7 @@ impl FilterProp {
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::ChosenTargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -11416,7 +11437,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -11717,7 +11738,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -12064,7 +12085,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::ChosenTargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -12233,6 +12254,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -12825,7 +12847,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -13133,6 +13155,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -15715,7 +15738,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -16024,6 +16047,9 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::PlayerActionsThisTurn { player, .. }
         | QuantityRef::LandsPlayedThisTurn { player, .. } => {
             player_scope_is_selected_dependent(player)
+        }
+        QuantityRef::DestroyedThisTurn { filter, .. } => {
+            target_filter_has_unsupported_selected_ref(filter, true)
         }
         QuantityRef::SacrificedThisTurn { player, filter }
         | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. }
@@ -17776,6 +17802,19 @@ pub enum QuantityRef {
         player: PlayerScope,
         filter: TargetFilter,
     },
+    /// CR 701.8a + CR 701.8b: Count permanents destroyed this turn, filtered
+    /// against their characteristics as they were destroyed. `caused_by`, when
+    /// present, requires the destruction to have been carried out by a spell
+    /// or ability whose controller relates to this ability's controller that
+    /// way (CR 609.1); a destruction by the state-based actions (CR 704.5g)
+    /// has no such cause and never matches it. Backs "if a noncreature
+    /// permanent under your control was destroyed this turn by a spell or
+    /// ability an opponent controlled" (Cobra Trap).
+    DestroyedThisTurn {
+        filter: TargetFilter,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caused_by: Option<ControllerRef>,
+    },
     /// CR 700.13: Number of crimes the controller has committed this turn.
     CrimesCommittedThisTurn,
     /// CR 701.54d + CR 109.5: Completed Ring temptations of the ability controller this game.
@@ -18449,6 +18488,7 @@ impl QuantityRef {
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
     }
@@ -18497,6 +18537,7 @@ impl QuantityRef {
             | QuantityRef::EnteredThisTurn { filter }
             | QuantityRef::Devoured { filter }
             | QuantityRef::SacrificedThisTurn { filter, .. }
+            | QuantityRef::DestroyedThisTurn { filter, .. }
             | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
             | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
             | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -18769,6 +18810,7 @@ impl QuantityRef {
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
     }
@@ -20005,6 +20047,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::TokensCreatedThisTurn { .. } | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. } | QuantityRef::BattlefieldEntriesThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         // Populations, filters, journals, and aggregates.
         | QuantityRef::ObjectCount { .. } | QuantityRef::ObjectCountDistinct { .. }
         | QuantityRef::ObjectCountBySharedQuality { .. } | QuantityRef::CountersOnObjects { .. }
@@ -31987,9 +32030,21 @@ pub enum Effect {
     /// may be beyond the spell's own legality ("The new target must be a
     /// player." — Rebound, Silver Wyvern, Reflecting Mirror); the chooser may
     /// pick only a legal target that also matches it (CR 115.7a).
+    /// `subjects` says which stack objects are retargeted: `Single` (the
+    /// default) is the one object `target` selects, a target or a context
+    /// reference; `All` makes `target` a non-targeting population filter and
+    /// offers the retarget for every matching spell and ability on the stack
+    /// ("you may choose new targets for any number of other spells and/or
+    /// abilities" — Boltbender), each of which may keep its targets
+    /// (CR 115.7d).
     ChangeTargets {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        subjects: EffectScope,
         scope: RetargetScope,
         #[serde(default)]
         forced_to: Option<TargetFilter>,
@@ -34562,6 +34617,7 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
         // `PlayerScope`-carrying history refs.
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
         | QuantityRef::CounterAddedThisTurn { target: filter, .. }
@@ -34902,6 +34958,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::ObjectCountBySharedQuality { filter, .. }
         | QuantityRef::CountersOnObjects { filter, .. }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::DistinctCounterKindsAmong { filter } => mode.nested(|| filter_recipient_read(filter)),
         QuantityRef::FilteredTrackedSetSize { filter, .. } => mode.nested(|| filter_recipient_read(filter)),
         // CR 109.4: a count scoped to the recipient's controller reads the
@@ -35306,7 +35363,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -35615,7 +35672,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
@@ -39315,7 +39372,11 @@ impl Effect {
             // target slot and so resolution-time re-validation (CR 608.2b) checks
             // it against the StackSpell/StackAbility filter instead of the
             // battlefield-only default (which would always fizzle a stack target).
-            | Effect::ChangeTargets { target, .. }
+            | Effect::ChangeTargets {
+                target,
+                subjects: EffectScope::Single,
+                ..
+            }
             // CR 702.55a: Haunt — "exile it haunting target creature". The
             // haunted creature is a real target chosen as the haunt trigger goes
             // on the stack, so it must be surfaced for the target-slot path.
@@ -39523,6 +39584,12 @@ impl Effect {
             // CR 506.4 + CR 115.1: likewise a mass removal from combat.
             Effect::RemoveFromCombat {
                 scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 115.7d + CR 115.1: retargeting every matching stack object
+            // ("any number of other spells and/or abilities") targets none.
+            Effect::ChangeTargets {
+                subjects: EffectScope::All,
                 ..
             } => None,
 
@@ -40053,7 +40120,11 @@ impl Effect {
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
-            | Effect::ChangeTargets { target, .. }
+            | Effect::ChangeTargets {
+                target,
+                subjects: EffectScope::Single,
+                ..
+            }
             | Effect::ExileHaunting { target }
             | Effect::SetSchemeInMotion { target } => Some(target),
 
@@ -40172,6 +40243,12 @@ impl Effect {
             // CR 506.4 + CR 115.1: likewise a mass removal from combat.
             Effect::RemoveFromCombat {
                 scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 115.7d + CR 115.1: retargeting every matching stack object
+            // ("any number of other spells and/or abilities") targets none.
+            Effect::ChangeTargets {
+                subjects: EffectScope::All,
                 ..
             } => None,
 

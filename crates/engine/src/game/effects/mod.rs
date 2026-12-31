@@ -15219,9 +15219,9 @@ fn static_mode_reads_filter_population(
         StaticMode::GraveyardCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
-        StaticMode::TopOfLibraryCastPermission { alt_cost, .. } => {
-            alt_cost.as_ref().is_some_and(has_cost)
-        }
+        StaticMode::TopOfLibraryCastPermission { extra_cost, .. } => extra_cost
+            .as_ref()
+            .is_some_and(|extra| has_cost(&extra.cost)),
         StaticMode::ExileCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
@@ -36701,6 +36701,23 @@ fn resolve_chain_body(
         return Ok(progress);
     }
 
+    // CR 115.7d: a retarget over every matching stack object ("choose new
+    // targets for any number of other spells and/or abilities" — Boltbender)
+    // that opened a prompt parked its remaining objects with this node's own
+    // sub_ability at their end (`change_targets::resolve_each_subject`), so the
+    // sub runs once, after the last object. Processing it here as well would
+    // run it ahead of them and then again.
+    if matches!(
+        ability.effect,
+        Effect::ChangeTargets {
+            subjects: EffectScope::All,
+            ..
+        }
+    ) && matches!(state.waiting_for, WaitingFor::RetargetChoice { .. })
+    {
+        return Ok(progress);
+    }
+
     // CR 615.5: `PreventDamage` with a chained `ContinuationStep` sub-ability
     // installs the sub as the shield's `runtime_execute` continuation — it runs
     // once per fired damage prevention event (Gatta and Luzzu's "prevent that
@@ -40858,11 +40875,27 @@ fn resolve_condition_referent(
                 TargetRef::Player(_) => None,
             })
         }
+        // CR 608.2c + CR 608.2h: "If that creature is a Demon" — "that creature"
+        // is the object the most recent earlier instruction of this resolution
+        // introduced (Aspiring Champion's revealed card, put onto the
+        // battlefield), pinned to the incarnation that instruction named.
+        ObjectScope::Demonstrative => {
+            ability
+                .effect_context_object
+                .as_ref()
+                .map(|snapshot| ConditionReferent {
+                    id: snapshot.object_id,
+                    pin: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                        snapshot.object_id,
+                        snapshot.incarnation,
+                    )),
+                    scope: ObjectScope::Demonstrative,
+                })
+        }
         ObjectScope::Source
         | ObjectScope::Recipient
         | ObjectScope::CostPaidObject
         | ObjectScope::Anaphoric
-        | ObjectScope::Demonstrative
         | ObjectScope::AmassedArmy
         | ObjectScope::EventTarget
         | ObjectScope::OtherRevealedCard
