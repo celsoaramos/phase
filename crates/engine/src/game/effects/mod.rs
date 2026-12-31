@@ -38669,6 +38669,10 @@ fn resolve_chain_body(
             && !state.last_zone_changed_ids.is_empty()
             && matches!(ability.effect, Effect::ExileTop { .. })
             && !effect_uses_implicit_tracked_set_targets(&sub.effect)
+            // CR 608.2d: "then you may put any number of land cards that player
+            // owns from exile onto the battlefield" (Oblivion Sower) picks its own
+            // cards from the whole zone; the cards just exiled are not its objects.
+            && !has_resolution_owned_zone_choice(sub)
             // CR 120.1a: an exiled card can't be dealt damage, so a damage
             // step's "that permanent or player" keeps the chain's target
             // (Soulfire Eruption) rather than naming the exiled card.
