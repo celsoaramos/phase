@@ -41099,6 +41099,9 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::PlayerActionsThisTurn { player, .. } => {
             player_scope_reads_chosen_target(player, read)
         }
+        QuantityRef::DestroyedThisTurn { filter, .. } => {
+            target_filter_reads_chosen_target(filter, read)
+        }
         QuantityRef::SacrificedThisTurn { player, filter }
         | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. }
         | QuantityRef::TokensCreatedThisTurn { player, filter } => {

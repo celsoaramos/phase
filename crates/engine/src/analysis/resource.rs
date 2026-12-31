@@ -9880,6 +9880,7 @@ fn project_out_resources(state: &GameState) -> ResourceProjectedFrame {
     s.created_tokens_this_turn.clear();
     s.players_who_created_token_this_turn.clear();
     s.sacrificed_permanents_this_turn.clear();
+    s.destroyed_permanents_this_turn = None;
     s.creatures_exploited_this_turn.clear();
     s.players_who_sacrificed_artifact_this_turn.clear();
     s.counter_added_this_turn.clear();

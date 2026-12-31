@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "GameState gains destroyed_permanents_this_turn (the per-turn ledger of permanents destroyed, with who caused it) and QuantityRef gains DestroyedThisTurn (Cobra Trap); an older peer cannot read either, and noted_numbers_this_resolution is now boxed"
+}

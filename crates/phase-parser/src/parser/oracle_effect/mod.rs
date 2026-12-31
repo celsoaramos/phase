@@ -24241,6 +24241,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -35962,6 +35963,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
             | QuantityRef::EnteredThisTurn { .. }
             | QuantityRef::SacrificedThisTurn { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::CrimesCommittedThisTurn
             | QuantityRef::RingTemptCount
             | QuantityRef::EnergyPaidOrLostThisTurn
@@ -41818,6 +41820,85 @@ fn bind_zone_change_reflexive_damage_subject(
     }
     *scope = ObjectScope::Demonstrative;
     *damage_source = Some(DamageSource::Referent { object: None });
+    true
+}
+
+/// CR 608.2c + CR 120.1: "Reveal cards from the top of your library until you
+/// reveal a creature card. Put that card onto the battlefield, then shuffle the
+/// rest into your library. If that creature is a Demon, it deals damage equal to
+/// its power to each opponent." (Aspiring Champion). "That creature" and "it"
+/// name the card the reveal-until put onto the battlefield — an object an
+/// earlier instruction introduced, not a target — so the gate tests that object
+/// (`ObjectScope::Demonstrative`), the object deals the damage
+/// (`DamageSource::Referent`) and "its power" reads it too. Only a shuffle may
+/// stand between the reveal and the clause, because a shuffle introduces no
+/// object. Returns whether the clause was bound, so the caller skips the
+/// parent-target rewrite.
+fn bind_revealed_permanent_damage_subject(
+    clauses: &[ClauseIr],
+    lower: &str,
+    effect: &mut Effect,
+    condition: &mut Option<AbilityCondition>,
+) -> bool {
+    if tag::<_, _, OracleError<'_>>("it deals ")
+        .parse(lower)
+        .is_err()
+    {
+        return false;
+    }
+    // The reveal's "put that card onto the battlefield" is still its own clause
+    // here (folded into `RevealUntil::kept_destination` later), so the
+    // antecedent is that move of the revealed card, right after the reveal.
+    let mut prior = clauses
+        .iter()
+        .rev()
+        .map(|clause| &clause.parsed.effect)
+        .filter(|effect| !matches!(effect, Effect::Shuffle { .. }));
+    let revealed_onto_battlefield = match prior.next() {
+        Some(Effect::RevealUntil {
+            kept_destination: Zone::Battlefield,
+            ..
+        }) => true,
+        Some(Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target: TargetFilter::ParentTarget,
+            ..
+        }) => matches!(prior.next(), Some(Effect::RevealUntil { .. })),
+        _ => false,
+    };
+    if !revealed_onto_battlefield {
+        return false;
+    }
+    let (scope, damage_source) = match effect {
+        Effect::DamageEachPlayer {
+            amount:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Power { scope, .. },
+                },
+            damage_source: damage_source @ None,
+            ..
+        } => (scope, damage_source),
+        Effect::DealDamage {
+            amount:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Power { scope, .. },
+                },
+            target,
+            damage_source: damage_source @ None,
+            ..
+        } if target_filter_is_distinct_recipient(target) => (scope, damage_source),
+        _ => return false,
+    };
+    *scope = ObjectScope::Demonstrative;
+    *damage_source = Some(DamageSource::Referent { object: None });
+    if let Some(AbilityCondition::TargetMatchesFilter {
+        subject: subject @ ObjectScope::Target,
+        subject_slot: None,
+        ..
+    }) = condition
+    {
+        *subject = ObjectScope::Demonstrative;
+    }
     true
 }
 
@@ -74885,8 +74966,15 @@ fn parse_effect_chain_ir_body(
                 .is_ok_and(|(_, head)| {
                     scan_contains_phrase(head, "target") && !has_anaphoric_reference(head)
                 });
+        let revealed_permanent_subject = bind_revealed_permanent_damage_subject(
+            builder.clauses(),
+            &text_lower,
+            &mut clause.effect,
+            &mut condition,
+        );
         if condition.is_some()
             && !is_distributed_chunk
+            && !revealed_permanent_subject
             // CR 608.2c: an unattached-host anaphor (Akiri) is already bound to
             // the tracked host set, which is nearer than any parent target.
             && !prior_unattached_host

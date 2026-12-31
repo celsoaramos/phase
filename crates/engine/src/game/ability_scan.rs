@@ -4118,6 +4118,21 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             ));
             acc
         }
+        // CR 701.8a: the destroyed-this-turn journal is the sacrifice journal's
+        // sibling — a projected per-turn history read through its filter.
+        QuantityRef::DestroyedThisTurn { filter, .. } => Axes {
+            event: false,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        }
+        .or(scan_target_filter(
+            filter,
+            FilterReadContext::SnapshotOrEvent,
+            mode,
+        )),
         QuantityRef::SacrificedThisTurn { player, filter } => {
             let mut acc = Axes {
                 event: false,

@@ -105,6 +105,7 @@ pub fn resolve(
     delayed_ability.context.boon_captured_noted_number = state
         .noted_numbers_this_resolution
         .iter()
+        .flat_map(|notes| notes.iter())
         .find(|(player, _)| *player == noting_player)
         .map(|(_, noted)| *noted);
 

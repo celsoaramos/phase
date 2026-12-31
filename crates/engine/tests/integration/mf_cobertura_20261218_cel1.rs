@@ -49549,3 +49549,169 @@ fn boltbender_offers_new_targets_for_each_spell_on_the_stack() {
         }
     );
 }
+
+/// Cobra Trap com P0 segurando só {G}: quem conjura o Shatter no Sol Ring de P0
+/// decide se o custo alternativo aparece. Devolve se ele foi oferecido e
+/// quantas Snakes P0 controla no fim.
+fn cobra_trap(shatter_caster: PlayerId) -> (bool, usize) {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sol_ring = s.add_real_card(P0, "Sol Ring", Zone::Battlefield, db);
+    let shatter = s.add_real_card(shatter_caster, "Shatter", Zone::Hand, db);
+    let trap = s.add_real_card(P0, "Cobra Trap", Zone::Hand, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    if shatter_caster == P1 {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    let caster_index = if shatter_caster == P1 { 1 } else { 0 };
+    give_mana(
+        &mut runner,
+        caster_index,
+        &[ManaType::Red, ManaType::Colorless],
+    );
+    cast_with_target(&mut runner, shatter, TargetRef::Object(sol_ring)).expect("Shatter");
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&sol_ring].zone,
+        Zone::Graveyard,
+        "o Shatter destrói o Sol Ring"
+    );
+    {
+        let state = runner.state_mut();
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    give_mana(&mut runner, 0, &[ManaType::Green]);
+    let mut offered = false;
+    if try_cast(&mut runner, trap) {
+        for _ in 0..40 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::OptionalCostChoice { .. } => {
+                    offered = true;
+                    runner
+                        .act(GameAction::DecideOptionalCost { index: 0 })
+                        .expect("paga {G} em vez do custo de mana");
+                }
+                WaitingFor::ManaPayment { .. } if !offered => break,
+                WaitingFor::ManaPayment { .. } => {
+                    runner.act(GameAction::PassPriority).expect("paga");
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                _ => {
+                    let action = engine::ai_support::legal_actions(runner.state())
+                        .into_iter()
+                        .next()
+                        .expect("há uma ação legal");
+                    runner.act(action).expect("responde");
+                }
+            }
+        }
+    }
+    let snakes = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let o = &runner.state().objects[id];
+            o.controller == P0 && o.card_types.subtypes.iter().any(|t| t == "Snake")
+        })
+        .count();
+    (offered, snakes)
+}
+
+/// CR 701.8a + CR 609.1 + CR 118.9: o Sol Ring de P0 destruído pelo Shatter
+/// do oponente libera o custo alternativo {G}, e o Cobra Trap cria quatro
+/// Snakes; destruído pelo Shatter do próprio P0, a condição falha e {G} não
+/// basta para conjurá-lo.
+#[test]
+fn cobra_trap_costs_g_after_an_opponent_destroys_your_noncreature_permanent() {
+    assert_eq!(cobra_trap(P1), (true, 4));
+    assert_eq!(cobra_trap(P0), (false, 0));
+}
+
+/// Aspiring Champion (3/3) ataca P1 sem bloqueio numa mesa de três; o único
+/// card do grimório de P0 é `revealed`. Devolve (vida de P1, vida de P2, zona do
+/// card revelado, zona da Champion).
+fn aspiring_champion(revealed: &str) -> (i32, i32, Zone, Zone) {
+    use engine::game::combat::AttackTarget;
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let p2 = PlayerId(2);
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let champion = s.add_real_card(P0, "Aspiring Champion", Zone::Battlefield, db);
+    let card = s.add_real_card(P0, revealed, Zone::Library, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&champion).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(champion, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. }
+                if runner.state().stack.is_empty() && runner.state().phase == Phase::End =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+        if runner.state().phase == Phase::PostCombatMain && runner.state().stack.is_empty() {
+            break;
+        }
+    }
+    let st = runner.state();
+    (
+        st.players[1].life,
+        st.players[p2.0 as usize].life,
+        st.objects[&card].zone,
+        st.objects[&champion].zone,
+    )
+}
+
+/// CR 120.3 + CR 608.2c: sacrificada a Champion, o Demon revelado entra e é ele
+/// quem causa dano igual ao próprio poder (9) a cada oponente; P1 já levou os
+/// 3 do combate.
+#[test]
+fn aspiring_champion_revealed_demon_deals_its_power_to_each_opponent() {
+    assert_eq!(
+        aspiring_champion("Demon of Death's Gate"),
+        (8, 11, Zone::Battlefield, Zone::Graveyard)
+    );
+}
+
+/// Controle: a criatura revelada não é Demon, então ninguém leva dano extra.
+#[test]
+fn aspiring_champion_revealed_non_demon_deals_no_damage() {
+    assert_eq!(
+        aspiring_champion("Grizzly Bears"),
+        (17, 20, Zone::Battlefield, Zone::Graveyard)
+    );
+}

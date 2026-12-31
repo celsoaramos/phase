@@ -20919,6 +20919,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. } => {
             player_scope_unbound(player, reader)
         }
+        QuantityRef::DestroyedThisTurn { filter, .. } => filter_binding_diverges(filter, reader),
         QuantityRef::SacrificedThisTurn { player, filter }
         | QuantityRef::TokensCreatedThisTurn { player, filter }
         | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. } => {

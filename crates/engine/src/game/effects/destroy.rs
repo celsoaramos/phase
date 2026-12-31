@@ -69,10 +69,7 @@ pub(crate) fn destroy_approved_outer(
                     return false;
                 }
             }
-            events.push(GameEvent::CreatureDestroyed {
-                object_id,
-                source_id: source,
-            });
+            report_destruction(state, object_id, source, events);
             true
         }
         ProposedEvent::ZoneChange { .. } => {
@@ -83,6 +80,43 @@ pub(crate) fn destroy_approved_outer(
         }
         _ => true,
     }
+}
+
+/// CR 701.8a + CR 701.8b: report a completed destruction — the single authority
+/// for the `CreatureDestroyed` event and its per-turn ledger row. The row is the
+/// record of the permanent's move off the battlefield, which names the spell or
+/// ability that carried the destruction out (CR 609.1) or none for a state-based
+/// destruction (CR 704.5g). A destruction whose move was prevented left no such
+/// record and adds no row.
+pub(crate) fn report_destruction(
+    state: &mut GameState,
+    object_id: ObjectId,
+    source_id: Option<ObjectId>,
+    events: &mut Vec<GameEvent>,
+) {
+    let departure = state
+        .zone_changes_this_turn
+        .iter()
+        .rev()
+        .find(|record| record.object_id == object_id)
+        .filter(|record| record.from_zone == Some(Zone::Battlefield))
+        .filter(|record| {
+            !state
+                .destroyed_permanents_this_turn()
+                .iter()
+                .any(|seen| seen.turn_zone_change_index == record.turn_zone_change_index)
+        })
+        .cloned();
+    if let Some(record) = departure {
+        state
+            .destroyed_permanents_this_turn
+            .get_or_insert_with(Box::default)
+            .push(record);
+    }
+    events.push(GameEvent::CreatureDestroyed {
+        object_id,
+        source_id,
+    });
 }
 
 /// CR 701.8a + CR 614.6: deliver an already-approved held child destruction.

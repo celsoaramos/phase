@@ -2526,6 +2526,13 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::Devoured { filter } => {
             format!("{} it devoured", fmt_target(filter))
         }
+        QuantityRef::DestroyedThisTurn { filter, caused_by } => match caused_by {
+            Some(controller) => format!(
+                "{} destroyed this turn by a spell or ability ({controller:?}) controlled",
+                fmt_target(filter)
+            ),
+            None => format!("{} destroyed this turn", fmt_target(filter)),
+        },
         QuantityRef::SacrificedThisTurn { player, filter } => {
             format!(
                 "{} sacrificed this turn ({})",
@@ -13537,6 +13544,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -14215,6 +14223,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ("SpellsCastBeforeTriggeringSpell", Handled)
         }
         QuantityRef::EnteredThisTurn { .. } => ("EnteredThisTurn", Handled),
+        QuantityRef::DestroyedThisTurn { .. } => ("DestroyedThisTurn", Handled),
         QuantityRef::SacrificedThisTurn { .. } => ("SacrificedThisTurn", Handled),
         QuantityRef::CrimesCommittedThisTurn => ("CrimesCommittedThisTurn", Handled),
         QuantityRef::RingTemptCount => ("RingTemptCount", Handled),

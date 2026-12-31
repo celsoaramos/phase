@@ -3137,6 +3137,13 @@ impl DesignationHolders {
 }
 
 impl GameState {
+    /// CR 701.8a: the records of the permanents destroyed this turn, oldest first.
+    pub fn destroyed_permanents_this_turn(&self) -> &[ZoneChangeRecord] {
+        self.destroyed_permanents_this_turn
+            .as_deref()
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// CR 725.1 + CR 726.1: the current holder of every player designation.
     pub fn designation_holders(&self) -> DesignationHolders {
         DesignationHolders {
@@ -19954,6 +19961,7 @@ pub(crate) fn migrate_legacy_zone_change_trigger_provenance(
             for field in [
                 "created_tokens_this_turn",
                 "sacrificed_permanents_this_turn",
+                "destroyed_permanents_this_turn",
                 "zone_changes_this_turn",
             ] {
                 let Some(records) = state.get_mut(field) else {
@@ -20012,6 +20020,7 @@ fn prune_ceased_source_legacy_trigger_payloads(
     for field in [
         "created_tokens_this_turn",
         "sacrificed_permanents_this_turn",
+        "destroyed_permanents_this_turn",
         "zone_changes_this_turn",
     ] {
         let Some(records) = state.get_mut(field) else {
@@ -36299,6 +36308,14 @@ declare_game_state! {
     /// turn" conditions and quantities.
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub sacrificed_permanents_this_turn: im::Vector<ZoneChangeRecord>,
+    /// CR 701.8a + CR 701.8b: Destroyed permanent snapshots this turn, each the
+    /// record of its move off the battlefield, so its characteristics and the
+    /// spell or ability that carried out the destruction (CR 609.1) can be read
+    /// back by "a [quality] permanent was destroyed this turn" conditions.
+    /// Boxed: it is empty except in a turn something was destroyed, and
+    /// `GameState` has a stack budget (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destroyed_permanents_this_turn: Option<Box<Vec<ZoneChangeRecord>>>,
     /// CR 400.7: Zone-change snapshots this turn, enabling data-driven condition queries.
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub zone_changes_this_turn: im::Vector<ZoneChangeRecord>,
@@ -36840,9 +36857,11 @@ declare_game_state! {
     /// absence means this resolution noted nothing for that player, so the
     /// grant captures `None` and reads fall back to the live global.
     /// Cleared at every top-level resolution — a stale note from an earlier
-    /// resolution is never visible here.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub noted_numbers_this_resolution: Vec<(PlayerId, i32)>,
+    /// resolution is never visible here. Boxed: it is empty except while a
+    /// resolution notes a number, and `GameState` has a stack budget
+    /// (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noted_numbers_this_resolution: Option<Box<Vec<(PlayerId, i32)>>>,
 
     /// CR 609.7a-b: The most recently chosen damage source and its source
     /// filter. Set by `DamageSourceChoice`, consumed by prevention/replacement
@@ -47778,6 +47797,7 @@ impl GameState {
             cards_discarded_this_turn_by_player: HashMap::new(),
             players_who_sacrificed_artifact_this_turn: HashSet::new(),
             sacrificed_permanents_this_turn: im::Vector::new(),
+            destroyed_permanents_this_turn: None,
             zone_changes_this_turn: im::Vector::new(),
             battlefield_entry_observations: BattlefieldEntryObservations::default(),
             instruction_boundary_marks: Vec::new(),
@@ -47851,7 +47871,7 @@ impl GameState {
             named_label_this_resolution: None,
             named_card_name_this_resolution: None,
             placed_sticker_this_resolution: None,
-            noted_numbers_this_resolution: Vec::new(),
+            noted_numbers_this_resolution: None,
             last_chosen_damage_source: None,
             all_creature_types: Vec::new(),
             all_card_names: Arc::from([]),
@@ -52365,6 +52385,7 @@ impl GameState {
             // make two frames equal; `batched_zone_change_trigger_fired` keys on `(definition,
             // recorded turn, zone change index)` and grows the same way.
             sacrificed_permanents_this_turn: _,
+            destroyed_permanents_this_turn: _,
             zone_changes_this_turn: _,
             battlefield_entry_observations: _,
             // Ledger lengths (`GameState::instruction_boundary_marks`), one per entering
@@ -53879,6 +53900,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         cards_discarded_this_turn_by_player: _,
         players_who_sacrificed_artifact_this_turn: _,
         sacrificed_permanents_this_turn: _,
+        destroyed_permanents_this_turn: _,
         zone_changes_this_turn: _,
         battlefield_entry_observations: _,
         instruction_boundary_marks: _,
@@ -54646,6 +54668,7 @@ impl PartialEq for GameState {
             && self.players_who_sacrificed_artifact_this_turn
                 == other.players_who_sacrificed_artifact_this_turn
             && self.sacrificed_permanents_this_turn == other.sacrificed_permanents_this_turn
+            && self.destroyed_permanents_this_turn == other.destroyed_permanents_this_turn
             && self.zone_changes_this_turn == other.zone_changes_this_turn
             && self.battlefield_entry_observations == other.battlefield_entry_observations
             && self.instruction_boundary_marks == other.instruction_boundary_marks

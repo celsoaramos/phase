@@ -31947,7 +31947,7 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     // note THIS resolution wrote; a new top-level resolution cannot inherit
     // a prior one's, so a grant whose own resolution noted nothing captures
     // `None` and reads fall back to the live global.
-    state.noted_numbers_this_resolution.clear();
+    state.noted_numbers_this_resolution = None;
     // CR 608.2c + CR 609.3 + issue #4950: Defense in depth —
     // `apply_parent_chain_context` already consumes this at the very next
     // parent->child hand-off after a Dig/ChooseFromZone/RevealHand sets
@@ -40691,11 +40691,27 @@ fn resolve_condition_referent(
                 TargetRef::Player(_) => None,
             })
         }
+        // CR 608.2c + CR 608.2h: "If that creature is a Demon" — "that creature"
+        // is the object the most recent earlier instruction of this resolution
+        // introduced (Aspiring Champion's revealed card, put onto the
+        // battlefield), pinned to the incarnation that instruction named.
+        ObjectScope::Demonstrative => {
+            ability
+                .effect_context_object
+                .as_ref()
+                .map(|snapshot| ConditionReferent {
+                    id: snapshot.object_id,
+                    pin: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                        snapshot.object_id,
+                        snapshot.incarnation,
+                    )),
+                    scope: ObjectScope::Demonstrative,
+                })
+        }
         ObjectScope::Source
         | ObjectScope::Recipient
         | ObjectScope::CostPaidObject
         | ObjectScope::Anaphoric
-        | ObjectScope::Demonstrative
         | ObjectScope::AmassedArmy
         | ObjectScope::EventTarget
         | ObjectScope::OtherRevealedCard

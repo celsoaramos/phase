@@ -9228,3 +9228,115 @@ fn choose_new_targets_for_any_number_of_stack_objects_targets_none() {
     assert_eq!(*subjects, EffectScope::Single);
     assert!(single.abilities[0].effect.target_filter().is_some());
 }
+
+/// CR 701.8a + CR 609.1: Cobra Trap's alternative cost is gated on a noncreature
+/// permanent its caster controlled having been destroyed this turn by a spell or
+/// ability an opponent controlled; the cause clause is optional in the grammar.
+#[test]
+fn trap_alternative_cost_reads_a_destroyed_this_turn_condition() {
+    use crate::parser::oracle_condition::parse_restriction_condition;
+    use crate::types::ability::{
+        Comparator, ControllerRef, ParsedCondition, SpellCastingOptionKind, TypeFilter,
+    };
+
+    let def = parse(
+        "If a noncreature permanent under your control was destroyed this turn by a spell or ability an opponent controlled, you may pay {G} rather than pay this spell's mana cost.\nCreate four 1/1 green Snake creature tokens.",
+        "Cobra Trap",
+        &[],
+        &["Instant"],
+        &["Trap"],
+    );
+    let option = def
+        .casting_options
+        .iter()
+        .find(|option| option.kind == SpellCastingOptionKind::AlternativeCost)
+        .expect("the trap's alternative cost is a casting option");
+    let Some(ParsedCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty: QuantityRef::DestroyedThisTurn { filter, caused_by },
+            },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    }) = &option.condition
+    else {
+        panic!(
+            "expected a destroyed-this-turn condition, got {:?}",
+            option.condition
+        );
+    };
+    assert_eq!(*caused_by, Some(ControllerRef::Opponent));
+    let TargetFilter::Typed(filter) = filter else {
+        panic!("expected a typed permanent filter, got {filter:?}");
+    };
+    assert_eq!(filter.controller, Some(ControllerRef::You));
+    assert!(filter.type_filters.contains(&TypeFilter::Permanent));
+    assert!(filter
+        .type_filters
+        .contains(&TypeFilter::Non(Box::new(TypeFilter::Creature))));
+    assert!(def
+        .abilities
+        .iter()
+        .all(|ability| !matches!(ability.effect.as_ref(), Effect::PayCost { .. })));
+
+    // Without a cause clause any destruction counts, a state-based one included.
+    let Some(ParsedCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty: QuantityRef::DestroyedThisTurn { caused_by, .. },
+            },
+        ..
+    }) = parse_restriction_condition("a creature you control was destroyed this turn")
+    else {
+        panic!("the cause clause is optional");
+    };
+    assert_eq!(caused_by, None);
+}
+
+/// CR 608.2c + CR 120.1: after "Put that card onto the battlefield, then shuffle
+/// the rest into your library", "that creature" and "it" name the revealed card:
+/// the Demon gate tests it, it deals the damage, and "its power" is its own.
+#[test]
+fn revealed_permanent_is_the_subject_of_the_gated_damage() {
+    use crate::types::ability::{AbilityCondition, DamageSource, ObjectScope, PlayerFilter};
+
+    let def = parse(
+        "Menace\nRuinous Ascension — When this creature deals combat damage to a player, sacrifice it. If you do, reveal cards from the top of your library until you reveal a creature card. Put that card onto the battlefield, then shuffle the rest into your library. If that creature is a Demon, it deals damage equal to its power to each opponent.",
+        "Aspiring Champion",
+        &[crate::types::keywords::Keyword::Menace],
+        &["Creature"],
+        &["Astartes", "Warrior"],
+    );
+    let mut node = def.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger has an execute chain");
+    let damage = loop {
+        if matches!(&*node.effect, Effect::DamageEachPlayer { .. }) {
+            break node;
+        }
+        node = node
+            .sub_ability
+            .as_deref()
+            .expect("the chain reaches the damage clause");
+    };
+    let Effect::DamageEachPlayer {
+        amount: QuantityExpr::Ref {
+            qty: QuantityRef::Power { scope, .. },
+        },
+        player_filter: PlayerFilter::Opponent,
+        damage_source,
+    } = &*damage.effect
+    else {
+        panic!("expected damage to each opponent, got {:?}", damage.effect);
+    };
+    assert_eq!(*scope, ObjectScope::Demonstrative);
+    assert_eq!(
+        *damage_source,
+        Some(DamageSource::Referent { object: None })
+    );
+    let Some(AbilityCondition::TargetMatchesFilter { subject, .. }) = &damage.condition else {
+        panic!("expected the Demon gate, got {:?}", damage.condition);
+    };
+    assert_eq!(*subject, ObjectScope::Demonstrative);
+}

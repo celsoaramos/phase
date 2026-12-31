@@ -6201,14 +6201,33 @@ fn single_damage_source(
                 })
                 .unwrap_or_else(|| DamageContext::fallback(ability.source_id, ability.controller)),
         ),
-        Some(DamageSource::Referent { object }) => object.and_then(|pin| {
-            filter::read_pinned_permanent(
-                state,
-                pin,
-                |live| Some(exact_live_damage_context(state, live)),
-                |lki| Some(latched_damage_context(pin.object_id, pin.incarnation, lki)),
-            )
-        }),
+        Some(DamageSource::Referent { object: Some(pin) }) => filter::read_pinned_permanent(
+            state,
+            pin,
+            |live| Some(exact_live_damage_context(state, live)),
+            |lki| Some(latched_damage_context(pin.object_id, pin.incarnation, lki)),
+        ),
+        // CR 120.1 + CR 608.2c + CR 608.2h: an unpinned referent in an inline
+        // instruction ("Put that card onto the battlefield, ... it deals damage
+        // equal to its power", Aspiring Champion) is the object the most recent
+        // earlier instruction introduced, live while it is still that object,
+        // otherwise through its last known information. A reflexive trigger pins
+        // its referent when it is created, so it never reaches this arm.
+        Some(DamageSource::Referent { object: None }) => {
+            ability.effect_context_object.as_ref().map(|snapshot| {
+                match snapshot
+                    .live_object_id(state)
+                    .and_then(|live| state.objects.get(&live))
+                {
+                    Some(live) => exact_live_damage_context(state, live),
+                    None => latched_damage_context(
+                        snapshot.object_id,
+                        snapshot.incarnation,
+                        &snapshot.lki,
+                    ),
+                }
+            })
+        }
         // CR 701.47c + CR 608.2h: the Army the current amass instruction chose,
         // read live while it is still that object, otherwise through its last
         // known information. No amass binding means no Army deals damage.

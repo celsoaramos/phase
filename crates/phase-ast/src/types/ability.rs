@@ -12140,6 +12140,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -13029,6 +13030,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -15914,6 +15916,9 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::LandsPlayedThisTurn { player, .. } => {
             player_scope_is_selected_dependent(player)
         }
+        QuantityRef::DestroyedThisTurn { filter, .. } => {
+            target_filter_has_unsupported_selected_ref(filter, true)
+        }
         QuantityRef::SacrificedThisTurn { player, filter }
         | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. }
         | QuantityRef::TokensCreatedThisTurn { player, filter } => {
@@ -17648,6 +17653,19 @@ pub enum QuantityRef {
         player: PlayerScope,
         filter: TargetFilter,
     },
+    /// CR 701.8a + CR 701.8b: Count permanents destroyed this turn, filtered
+    /// against their characteristics as they were destroyed. `caused_by`, when
+    /// present, requires the destruction to have been carried out by a spell
+    /// or ability whose controller relates to this ability's controller that
+    /// way (CR 609.1); a destruction by the state-based actions (CR 704.5g)
+    /// has no such cause and never matches it. Backs "if a noncreature
+    /// permanent under your control was destroyed this turn by a spell or
+    /// ability an opponent controlled" (Cobra Trap).
+    DestroyedThisTurn {
+        filter: TargetFilter,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caused_by: Option<ControllerRef>,
+    },
     /// CR 700.13: Number of crimes the controller has committed this turn.
     CrimesCommittedThisTurn,
     /// CR 701.54d + CR 109.5: Completed Ring temptations of the ability controller this game.
@@ -18320,6 +18338,7 @@ impl QuantityRef {
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
     }
@@ -18368,6 +18387,7 @@ impl QuantityRef {
             | QuantityRef::EnteredThisTurn { filter }
             | QuantityRef::Devoured { filter }
             | QuantityRef::SacrificedThisTurn { filter, .. }
+            | QuantityRef::DestroyedThisTurn { filter, .. }
             | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
             | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
             | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -18638,6 +18658,7 @@ impl QuantityRef {
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
     }
@@ -19818,6 +19839,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::TokensCreatedThisTurn { .. } | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. } | QuantityRef::BattlefieldEntriesThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         // Populations, filters, journals, and aggregates.
         | QuantityRef::ObjectCount { .. } | QuantityRef::ObjectCountDistinct { .. }
         | QuantityRef::ObjectCountBySharedQuality { .. } | QuantityRef::CountersOnObjects { .. }
@@ -34300,6 +34322,7 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
         // `PlayerScope`-carrying history refs.
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
         | QuantityRef::CounterAddedThisTurn { target: filter, .. }
@@ -34640,6 +34663,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::ObjectCountBySharedQuality { filter, .. }
         | QuantityRef::CountersOnObjects { filter, .. }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::DistinctCounterKindsAmong { filter } => mode.nested(|| filter_recipient_read(filter)),
         QuantityRef::FilteredTrackedSetSize { filter, .. } => mode.nested(|| filter_recipient_read(filter)),
         // CR 109.4: a count scoped to the recipient's controller reads the
