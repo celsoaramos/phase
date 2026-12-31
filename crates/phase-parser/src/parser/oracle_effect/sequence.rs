@@ -5379,9 +5379,13 @@ fn starts_clause_text_lower(s: &str) -> bool {
     // (Hoarder's Greed) is its own instruction. CR 701.56a: so is "time
     // travel" — "Time travel, then time travel." (The Parting of the Ways) is
     // two instructions, not one with a swallowed tail.
+    // Digital-only (Alchemy) keyword action: "heist target opponent's library"
+    // is a complete instruction of its own, so "Discard a card, then heist …"
+    // (Impetuous Lootmonger, Axavar, Fate Thief) is two instructions in order.
     .or(alt((
         value((), tag("clash with ")),
         value((), tag("time travel")),
+        value((), tag("heist ")),
     )))
     .parse(s)
     .is_ok()

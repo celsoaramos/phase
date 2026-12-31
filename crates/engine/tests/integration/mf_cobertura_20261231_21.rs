@@ -1,0 +1,375 @@
+//! MagicFinder coverage routine, 31/12/2026 21 UTC: cards from the coverage
+//! queue played through the engine with their real Oracle text, each beside a
+//! control case.
+#![allow(dead_code, unused_imports)]
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
+use engine::types::actions::GameAction;
+use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+
+const P2: PlayerId = PlayerId(2);
+
+fn zone(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+fn give_mana(runner: &mut GameRunner, player: PlayerId, mana: &[ManaType]) {
+    let pool = &mut runner.state_mut().players[player.0 as usize].mana_pool;
+    for &m in mana {
+        pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
+    }
+}
+
+/// What the run saw while answering prompts.
+#[derive(Default)]
+struct Seen {
+    heist_offers: Vec<ObjectId>,
+    discard_prompts: usize,
+}
+
+/// Passes priority until `stop` holds or nothing is left to do, answering
+/// prompts: targets with `target`, discards with the first card offered, the
+/// heist look with the first card offered.
+fn drive(
+    runner: &mut GameRunner,
+    target: TargetRef,
+    stop: impl Fn(&GameRunner) -> bool,
+) -> Seen {
+    let mut seen = Seen::default();
+    for _ in 0..200 {
+        if stop(runner) {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(target.clone()),
+                    })
+                    .expect("choose target");
+            }
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                seen.heist_offers = cards.clone();
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("pick heisted card");
+            }
+            WaitingFor::DiscardChoice { cards, count, .. } => {
+                seen.discard_prompts += 1;
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: cards.iter().take(count).copied().collect(),
+                    })
+                    .expect("discard");
+            }
+            WaitingFor::GameOver { .. } => break,
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .find(|a| matches!(a, GameAction::PassPriority))
+                    .or_else(|| {
+                        engine::ai_support::legal_actions(runner.state())
+                            .into_iter()
+                            .next()
+                    })
+                    .expect("a legal action");
+                runner.act(action).expect("act");
+            }
+        }
+    }
+    seen
+}
+
+/// Goes to the end step and resolves whatever triggered there.
+fn end_step_and_resolve(runner: &mut GameRunner) -> Seen {
+    for _ in 0..4 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        runner.advance_to_end_step();
+        if let WaitingFor::DeclareAttackers { .. } = runner.state().waiting_for {
+            runner
+                .act(GameAction::DeclareAttackers {
+                    attacks: vec![],
+                    bands: vec![],
+                })
+                .expect("no attack");
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::End);
+    drive(runner, TargetRef::Player(P1), |r| {
+        matches!(r.state().waiting_for, WaitingFor::Priority { .. }) && r.state().stack.is_empty()
+    })
+}
+
+// ---------------------------------------------------------------------------
+// "Discard a card, then heist target opponent's library."
+// ---------------------------------------------------------------------------
+
+const IMPETUOUS_LOOTMONGER: &str = "First strike\nWhen this creature enters, discard a card, then heist target opponent's library.\nWhenever you cast a spell you don't own, create a tapped Treasure token.";
+
+/// Three players; P1 is the targeted opponent, P2 the bystander. Each
+/// opponent's library holds three creatures.
+fn lootmonger_scenario(with_card_in_hand: bool) -> (GameRunner, ObjectId, Option<ObjectId>, Vec<ObjectId>, Vec<ObjectId>) {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let looter = s
+        .add_creature_to_hand_from_oracle(P0, "Impetuous Lootmonger", 2, 1, IMPETUOUS_LOOTMONGER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        })
+        .id();
+    let junk = with_card_in_hand.then(|| s.add_card_to_hand(P0, "Junk"));
+    let mut p1_lib = Vec::new();
+    let mut p2_lib = Vec::new();
+    for name in ["Bear", "Goblin", "Elf"] {
+        p1_lib.push(s.add_creature_to_library_top(P1, name, 2, 2).id());
+        p2_lib.push(s.add_creature_to_library_top(P2, name, 2, 2).id());
+    }
+    let mut runner = s.build();
+    give_mana(&mut runner, P0, &[ManaType::Red, ManaType::Colorless]);
+    (runner, looter, junk, p1_lib, p2_lib)
+}
+
+fn cast(runner: &mut GameRunner, id: ObjectId) {
+    let card_id = runner.state().objects[&id].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: id,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+}
+
+#[test]
+fn impetuous_lootmonger_discards_then_heists_the_targeted_opponent() {
+    let (mut runner, looter, junk, p1_lib, p2_lib) = lootmonger_scenario(true);
+    cast(&mut runner, looter);
+    let seen = drive(&mut runner, TargetRef::Player(P1), |r| {
+        matches!(r.state().waiting_for, WaitingFor::Priority { .. }) && r.state().stack.is_empty()
+    });
+    assert_eq!(zone(&runner, looter), Zone::Battlefield);
+    assert_eq!(zone(&runner, junk.unwrap()), Zone::Graveyard, "discarded first");
+    assert_eq!(seen.heist_offers.len(), 3, "heist looked at three cards");
+    assert!(seen.heist_offers.iter().all(|id| p1_lib.contains(id)));
+    let exiled: Vec<_> = p1_lib
+        .iter()
+        .filter(|id| zone(&runner, **id) == Zone::Exile)
+        .collect();
+    assert_eq!(exiled.len(), 1, "one card of the targeted opponent heisted");
+    // Control: the other opponent's library is untouched.
+    assert!(p2_lib.iter().all(|id| zone(&runner, *id) == Zone::Library));
+}
+
+/// "Then" is sequential, not "if you do": with an empty hand nothing is
+/// discarded and the heist still happens.
+#[test]
+fn impetuous_lootmonger_heists_even_with_an_empty_hand() {
+    let (mut runner, looter, _, p1_lib, _) = lootmonger_scenario(false);
+    cast(&mut runner, looter);
+    let seen = drive(&mut runner, TargetRef::Player(P1), |r| {
+        matches!(r.state().waiting_for, WaitingFor::Priority { .. }) && r.state().stack.is_empty()
+    });
+    assert_eq!(seen.discard_prompts, 0);
+    assert_eq!(
+        p1_lib
+            .iter()
+            .filter(|id| zone(&runner, **id) == Zone::Exile)
+            .count(),
+        1
+    );
+}
+
+const AXAVAR: &str = "Void — At the beginning of your end step, if a nonland permanent left the battlefield this turn or a spell was warped this turn, discard a card, then heist target opponent's library.\nWarp {B/R}";
+
+const MURDER: &str = "Destroy target creature.";
+
+/// Axavar on the battlefield; optionally a creature dies this turn; then the
+/// turn goes to the end step.
+fn axavar_end_step(kill_something: bool) -> (GameRunner, ObjectId, Vec<ObjectId>, Seen) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Axavar, Fate Thief", 4, 3, AXAVAR);
+    let victim = s.add_creature(P1, "Victim", 2, 2).id();
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, MURDER)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    let junk = s.add_card_to_hand(P0, "Junk");
+    let lib: Vec<_> = ["Bear", "Goblin", "Elf"]
+        .into_iter()
+        .map(|n| s.add_creature_to_library_top(P1, n, 2, 2).id())
+        .collect();
+    let mut runner = s.build();
+    if kill_something {
+        give_mana(&mut runner, P0, &[ManaType::Black]);
+        runner.cast(murder).target_object(victim).resolve();
+        assert_eq!(zone(&runner, victim), Zone::Graveyard);
+    }
+    let seen = end_step_and_resolve(&mut runner);
+    let _ = junk;
+    (runner, murder, lib, seen)
+}
+
+#[test]
+fn axavar_heists_at_end_step_after_a_permanent_left() {
+    let (runner, _, lib, seen) = axavar_end_step(true);
+    assert_eq!(
+        runner.state().players[0]
+            .hand
+            .iter()
+            .filter(|id| runner.state().objects[*id].name == "Junk")
+            .count(),
+        0,
+        "Junk discarded"
+    );
+    assert_eq!(lib.iter().filter(|id| zone(&runner, **id) == Zone::Exile).count(), 1);
+}
+
+/// Control: no nonland permanent left the battlefield and nothing was warped,
+/// so the void trigger does nothing.
+#[test]
+fn axavar_does_nothing_without_void() {
+    let (runner, _, lib, seen) = axavar_end_step(false);
+    assert!(seen.heist_offers.is_empty());
+    assert!(runner.state().players[0]
+        .hand
+        .iter()
+        .any(|id| runner.state().objects[id].name == "Junk"));
+    assert!(lib.iter().all(|id| zone(&runner, *id) == Zone::Library));
+}
+
+// ---------------------------------------------------------------------------
+// "Activate only if there are more cards in your graveyard than your library
+// and only as a sorcery."
+// ---------------------------------------------------------------------------
+
+const PARADOX_KRAKEN: &str = "When this card is put into your graveyard from anywhere, conjure a card named Kraken Hatchling into your hand.\n{1}{U}: Return this card from your graveyard to the battlefield. Activate only if there are more cards in your graveyard than your library and only as a sorcery.";
+
+fn kraken_activation(library_cards: usize) -> (GameRunner, ObjectId, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let kraken = s
+        .add_creature_to_graveyard(P0, "Paradox Kraken", 6, 6)
+        .from_oracle_text(PARADOX_KRAKEN)
+        .id();
+    s.with_graveyard(P0, &["Old A", "Old B"]);
+    for i in 0..library_cards {
+        s.add_card_to_library_top(P0, &format!("Lib {i}"));
+    }
+    let mut runner = s.build();
+    give_mana(&mut runner, P0, &[ManaType::Blue, ManaType::Colorless]);
+    let ok = runner
+        .act(GameAction::ActivateAbility {
+            source_id: kraken,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    if ok {
+        drive(&mut runner, TargetRef::Player(P1), |r| {
+            matches!(r.state().waiting_for, WaitingFor::Priority { .. })
+                && r.state().stack.is_empty()
+        });
+    }
+    (runner, kraken, ok)
+}
+
+/// Graveyard 3 (Kraken + two) against a library of 2: the gate is open.
+#[test]
+fn paradox_kraken_returns_with_more_cards_in_graveyard_than_library() {
+    let (runner, kraken, ok) = kraken_activation(2);
+    assert!(ok, "activation allowed");
+    assert_eq!(zone(&runner, kraken), Zone::Battlefield);
+}
+
+/// Control: graveyard 3 against a library of 3 is not "more".
+#[test]
+fn paradox_kraken_cannot_return_when_library_is_not_smaller() {
+    let (runner, kraken, ok) = kraken_activation(3);
+    assert!(!ok, "activation refused");
+    assert_eq!(zone(&runner, kraken), Zone::Graveyard);
+}
+
+// ---------------------------------------------------------------------------
+// "If a creature entered and a creature died this turn, ..."
+// ---------------------------------------------------------------------------
+
+const PERENNIAL_GRAVEWARDEN: &str = "Menace\nWhen this creature enters, it perpetually gets +1/+1.\nAt the beginning of your end step, if a creature entered and a creature died this turn, return this card from your graveyard to the battlefield tapped.";
+
+fn gravewarden_turn(creature_enters: bool, creature_dies: bool) -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let warden = s
+        .add_creature_to_graveyard(P0, "Perennial Gravewarden", 2, 2)
+        .from_oracle_text(PERENNIAL_GRAVEWARDEN)
+        .id();
+    let victim = s.add_creature(P1, "Victim", 2, 2).id();
+    let bear = s
+        .add_creature_to_hand_from_oracle(P0, "Bear", 2, 2, "")
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, MURDER)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    let mut runner = s.build();
+    if creature_enters {
+        give_mana(&mut runner, P0, &[ManaType::Green]);
+        cast(&mut runner, bear);
+        drive(&mut runner, TargetRef::Player(P1), |r| {
+            matches!(r.state().waiting_for, WaitingFor::Priority { .. })
+                && r.state().stack.is_empty()
+        });
+        assert_eq!(zone(&runner, bear), Zone::Battlefield);
+    }
+    if creature_dies {
+        give_mana(&mut runner, P0, &[ManaType::Black]);
+        runner.cast(murder).target_object(victim).resolve();
+        assert_eq!(zone(&runner, victim), Zone::Graveyard);
+    }
+    end_step_and_resolve(&mut runner);
+    (runner, warden)
+}
+
+#[test]
+fn perennial_gravewarden_returns_after_an_entry_and_a_death() {
+    let (runner, warden) = gravewarden_turn(true, true);
+    assert_eq!(zone(&runner, warden), Zone::Battlefield);
+    assert!(runner.state().objects[&warden].tapped, "returns tapped");
+}
+
+/// Control: a death alone does not meet "entered and died".
+#[test]
+fn perennial_gravewarden_stays_after_only_a_death() {
+    let (runner, warden) = gravewarden_turn(false, true);
+    assert_eq!(zone(&runner, warden), Zone::Graveyard);
+}
+
+/// Control: an entry alone does not meet it either.
+#[test]
+fn perennial_gravewarden_stays_after_only_an_entry() {
+    let (runner, warden) = gravewarden_turn(true, false);
+    assert_eq!(zone(&runner, warden), Zone::Graveyard);
+}
+

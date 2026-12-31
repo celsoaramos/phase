@@ -11294,6 +11294,7 @@ fn parse_played_a_land_this_turn(input: &str) -> OracleResult<'_, StaticConditio
 
 fn parse_creature_died_this_turn_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
+        parse_entered_and_died_this_turn,
         parse_creatures_died_this_turn_threshold,
         parse_died_under_control_this_turn,
         // CR 700.4: "no creatures died this turn" (Titan Hunter) → count == 0.
@@ -11316,6 +11317,41 @@ fn parse_creature_died_this_turn_conditions(input: &str) -> OracleResult<'_, Sta
         parse_filtered_creature_died_this_turn,
     ))
     .parse(input)
+}
+
+/// CR 603.4 + CR 700.4: "a <type> entered and a <type> died this turn"
+/// (Perennial Gravewarden) — two historical events of the turn, both required,
+/// sharing the one trailing "this turn". "Entered" names no controller, so the
+/// entry tally counts entries under any player's control (the sum over all
+/// players); the death half is the shared filtered Morbid gate.
+fn parse_entered_and_died_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = parse_article(input)?;
+    let (rest, entered_text) = take_until(" entered and ").parse(rest)?;
+    let (rest, _) = tag(" entered and ").parse(rest)?;
+    let (entered_filter, entered_rest) = parse_type_phrase_folding(entered_text.trim());
+    if !entered_rest.trim().is_empty() || matches!(entered_filter, TargetFilter::Any) {
+        return Err(oracle_err(input));
+    }
+    let (rest, died) = parse_filtered_creature_died_this_turn(rest)?;
+    Ok((
+        rest,
+        StaticCondition::And {
+            conditions: vec![
+                make_quantity_ge(
+                    QuantityRef::BattlefieldEntriesThisTurn {
+                        player: PlayerScope::AllPlayers {
+                            aggregate: AggregateFunction::Sum,
+                            exclude: None,
+                        },
+                        filter: entered_filter,
+                        window: TurnWindow::ThisTurn,
+                    },
+                    1,
+                ),
+                died,
+            ],
+        },
+    ))
 }
 
 /// CR 603.4 + CR 700.4: "N or more/fewer creatures died this turn" compares
@@ -13864,6 +13900,9 @@ fn parse_there_are_conditions_with_quantity(
         return Ok((rest, make_quantity_comparison(qty, comparator, n)));
     }
     let (rest, _) = tag("there are ").parse(input)?;
+    if let Ok(parsed) = parse_more_cards_in_own_zone_than_own_zone(rest) {
+        return Ok(parsed);
+    }
     let (rest, (comparator, n)) = parse_cardinality_threshold(rest)?;
     match parse_filtered_zone_card_count(rest) {
         Ok((rest, qty)) => return Ok((rest, make_quantity_comparison(qty, comparator, n))),
@@ -14372,6 +14411,39 @@ fn parse_subject_first_card_subject(input: &str) -> OracleResult<'_, Vec<TypeFil
     };
     card_types.retain(|type_filter| *type_filter != TypeFilter::Card);
     Ok((rest, card_types))
+}
+
+/// CR 400.1 + CR 401.3 + CR 404.2: "[there are] more cards in your <zone> than
+/// [in] your <zone>" (Paradox Kraken: "more cards in your graveyard than your
+/// library") compares two of the controller's own zone counts, strictly greater.
+/// Only "your" on both sides: an opponent-scoped side would sum every opponent's
+/// zone, which is not what "an opponent's library" means.
+fn parse_more_cards_in_own_zone_than_own_zone(input: &str) -> OracleResult<'_, StaticCondition> {
+    let own_zone = |i| {
+        let (rest, _) = tag("your ").parse(i)?;
+        parse_zone_count_ref(rest)
+    };
+    let (rest, _) = tag("more cards in ").parse(input)?;
+    let (rest, lhs) = own_zone(rest)?;
+    let (rest, _) = tag(" than ").parse(rest)?;
+    let (rest, _) = opt(tag("in ")).parse(rest)?;
+    let (rest, rhs) = own_zone(rest)?;
+    let count = |zone| QuantityExpr::Ref {
+        qty: QuantityRef::ZoneCardCount {
+            zone,
+            card_types: Vec::new(),
+            filter: None,
+            scope: CountScope::Controller,
+        },
+    };
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: count(lhs),
+            comparator: Comparator::GT,
+            rhs: count(rhs),
+        },
+    ))
 }
 
 fn parse_scoped_zone_count_ref(input: &str) -> OracleResult<'_, (ZoneRef, CountScope)> {
