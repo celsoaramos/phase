@@ -6707,7 +6707,7 @@ fn resolve_ref(
             ctx,
             targets,
             ability,
-            |obj| obj.power,
+            |obj| creature_pt(obj, obj.power),
             |lki| lki.power,
         ),
         // CR 208.4b + CR 613.4a-b: base power is the current layer-7a/7b
@@ -6718,7 +6718,7 @@ fn resolve_ref(
             ctx,
             targets,
             ability,
-            |obj| obj.layer_base_power.or(obj.base_power),
+            |obj| creature_pt(obj, obj.layer_base_power.or(obj.base_power)),
             |lki| lki.base_power,
         ),
         QuantityRef::Intensity {
@@ -6740,7 +6740,7 @@ fn resolve_ref(
             ctx,
             targets,
             ability,
-            |obj| obj.toughness,
+            |obj| creature_pt(obj, obj.toughness),
             |lki| lki.toughness,
         ),
         QuantityRef::ObjectManaValue { scope } => {
@@ -10775,6 +10775,18 @@ where
         Some(Zone::Battlefield),
         |id| read_object_pt_by_id(state, id, obj_extract, lki_extract),
     )
+}
+
+/// CR 208.3: a noncreature permanent has no power or toughness, even with a
+/// power and toughness printed on it, so a live battlefield read of one is 0
+/// (Arwen, Weaver of Hope enchanted by One with the Stars grants none). Off the
+/// battlefield, an object keeps its printed values.
+fn creature_pt(obj: &crate::game::game_object::GameObject, value: Option<i32>) -> Option<i32> {
+    if obj.zone == Zone::Battlefield && !obj.card_types.core_types.contains(&CoreType::Creature) {
+        Some(0)
+    } else {
+        value
+    }
 }
 
 fn resolve_object_pt<F, G>(
@@ -28056,6 +28068,14 @@ mod tests {
         );
         state.objects.get_mut(&source).unwrap().power = Some(4);
         state.objects.get_mut(&source).unwrap().toughness = Some(3);
+        // CR 208.3: only a creature permanent has power.
+        state
+            .objects
+            .get_mut(&source)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(crate::types::card_type::CoreType::Creature);
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
             source_id: source,
             target: TargetRef::Player(PlayerId(1)),

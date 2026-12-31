@@ -4022,6 +4022,14 @@ mod tests {
             Zone::Battlefield,
         );
         state.objects.get_mut(&source).unwrap().power = Some(-3);
+        // CR 208.3: only a creature permanent has power.
+        state
+            .objects
+            .get_mut(&source)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(crate::types::card_type::CoreType::Creature);
         let ability = ResolvedAbility::new(Effect::NoOp, vec![], source, PlayerId(0));
         let source_power = || QuantityExpr::Ref {
             qty: QuantityRef::Power {
@@ -4100,6 +4108,14 @@ mod tests {
                 Zone::Battlefield,
             );
             state.objects.get_mut(&source).unwrap().power = Some(-3);
+            // CR 208.3: only a creature permanent has power.
+            state
+                .objects
+                .get_mut(&source)
+                .unwrap()
+                .card_types
+                .core_types
+                .push(crate::types::card_type::CoreType::Creature);
             let spell = add_card_to_hand(&mut state, PlayerId(0), CardId(8_021));
             {
                 let object = state.objects.get_mut(&spell).unwrap();
@@ -4203,6 +4219,14 @@ mod tests {
             Zone::Battlefield,
         );
         state.objects.get_mut(&source).unwrap().power = Some(4);
+        // CR 208.3: only a creature permanent has power.
+        state
+            .objects
+            .get_mut(&source)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(crate::types::card_type::CoreType::Creature);
         let ability = ResolvedAbility::new(Effect::NoOp, vec![], source, PlayerId(0));
         let tracked_id = TrackedSetId(17);
         let filter = TargetFilter::And {

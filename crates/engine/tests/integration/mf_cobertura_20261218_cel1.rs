@@ -48846,3 +48846,153 @@ fn counterflux_overloaded_counters_each_spell_you_dont_control() {
         "só a mágica de P0 resolve"
     );
 }
+
+/// CR 709.5e + CR 701.62a + CR 122.1: destrancar a porta Experimental Lab
+/// manifesta pavor, e "that creature" recebe os dois marcadores +1/+1 e o
+/// marcador de atropelar.
+#[test]
+fn experimental_lab_unlock_counters_land_on_the_manifested_creature() {
+    use engine::game::game_object::{RoomDoor, RoomUnlockState};
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::Keyword;
+    let Some(db) = super::support::shared_card_db() else {
+        return;
+    };
+    let mut s = GameScenario::new_n_player(2, 94);
+    s.at_phase(Phase::PreCombatMain);
+    let lab = s.add_real_card(P0, "Experimental Lab", Zone::Battlefield, db);
+    for name in ["Top", "Second", "Third"] {
+        s.add_creature_to_library_top(P0, name, 2, 2);
+    }
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&lab)
+        .unwrap()
+        .room_unlocks = Some(RoomUnlockState {
+        left_unlocked: false,
+        right_unlocked: false,
+    });
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Green,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    runner
+        .act(GameAction::UnlockRoomDoor {
+            object_id: lab,
+            door: RoomDoor::Left,
+        })
+        .expect("destranca a porta");
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ManifestDreadChoice { cards, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("escolhe a carta manifestada");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let manifested: Vec<_> = st
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.face_down)
+        .collect();
+    assert_eq!(manifested.len(), 1, "uma criatura manifestada");
+    let creature = manifested[0];
+    assert_eq!(
+        creature.counters.get(&CounterType::Plus1Plus1).copied(),
+        Some(2)
+    );
+    assert_eq!(
+        creature
+            .counters
+            .get(&CounterType::Keyword(
+                engine::types::keywords::KeywordKind::Trample,
+            ))
+            .copied(),
+        Some(1),
+        "{:?}",
+        creature.counters
+    );
+    assert!(creature.has_keyword(&Keyword::Trample));
+}
+
+/// P0 controla Arwen, Weaver of Hope (2/1), com ou sem One with the Stars nela,
+/// e conjura um Urso 2/2. Devolve os marcadores +1/+1 com que o Urso entra.
+fn arwen_counters_on_entering_bear(enchanted: bool) -> Option<u32> {
+    use engine::game::game_object::AttachTarget;
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::counter::CounterType;
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new_n_player(2, 95);
+    s.at_phase(Phase::PreCombatMain);
+    let arwen = s.add_real_card(P0, "Arwen, Weaver of Hope", Zone::Battlefield, db);
+    let stars = s.add_real_card(P0, "One with the Stars", Zone::Battlefield, db);
+    let bear = s
+        .add_creature_to_hand(P0, "Bear", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    if enchanted {
+        let state = runner.state_mut();
+        state.objects.get_mut(&stars).unwrap().attached_to = Some(AttachTarget::Object(arwen));
+        state
+            .objects
+            .get_mut(&arwen)
+            .unwrap()
+            .attachments
+            .push(stars);
+        state.layers_dirty.mark_full();
+    } else {
+        let _ = runner.state_mut().objects.remove(&stars);
+    }
+    assert!(try_cast(&mut runner, bear), "conjura o Urso");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    assert_eq!(st.objects[&bear].zone, Zone::Battlefield);
+    Some(
+        st.objects[&bear]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+    )
+}
+
+/// CR 614.1d + CR 122.6: com Arwen criatura, o Urso entra com marcadores iguais à
+/// resistência dela (1).
+#[test]
+fn arwen_weaver_of_hope_adds_counters_equal_to_her_toughness() {
+    let Some(counters) = arwen_counters_on_entering_bear(false) else {
+        return;
+    };
+    assert_eq!(counters, 1);
+}
+
+/// CR 208.3: sob One with the Stars, Arwen não é criatura e não tem
+/// resistência, então o Urso entra sem marcadores adicionais.
+#[test]
+fn arwen_weaver_of_hope_that_is_not_a_creature_adds_none() {
+    let Some(counters) = arwen_counters_on_entering_bear(true) else {
+        return;
+    };
+    assert_eq!(counters, 0);
+}

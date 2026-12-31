@@ -32844,6 +32844,14 @@ mod tests {
         // Hawkeye = ObjectId(10), controlled by P0, power 2.
         let mut state = test_state_with_damage_repl(ObjectId(10), PlayerId(0), vec![repl]);
         state.objects.get_mut(&ObjectId(10)).unwrap().power = Some(2);
+        // CR 208.3: only a creature permanent has power.
+        state
+            .objects
+            .get_mut(&ObjectId(10))
+            .unwrap()
+            .card_types
+            .core_types
+            .push(crate::types::card_type::CoreType::Creature);
 
         // A noncombat damage source P0 controls (ObjectId(50)).
         let mut src = GameObject::new(
