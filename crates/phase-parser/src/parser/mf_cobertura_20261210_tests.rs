@@ -8982,17 +8982,3 @@ fn that_player_may_a_or_b_is_one_optional_choice_by_that_player() {
         "{branches:#?}"
     );
 }
-
-#[test]
-fn zz_probe_detour() {
-    for t in [
-        "target spell, nonland permanent, or card in a graveyard",
-        "target spell, creature, or card in a graveyard",
-        "target nonland permanent or card in a graveyard",
-        "target spell or card in a graveyard",
-        "target creature on the battlefield or creature card in a graveyard",
-    ] {
-        let r = crate::parser::oracle_target::parse_target(t);
-        eprintln!("PROBE {t} => {r:?}");
-    }
-}
