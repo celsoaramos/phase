@@ -47191,6 +47191,17 @@ fn lower_subject_predicate_ast_body(
             if clause.multi_target.is_none() {
                 clause.multi_target = placement_target_set;
             }
+            // CR 109.4 + CR 601.2c: "its controller chooses target permanent another
+            // player controls …" excludes the chooser's own permanents.
+            if ctx.in_trigger && affected == TargetFilter::ParentTargetController {
+                if let Effect::TargetOnly { target } = &mut clause.effect {
+                    if let Some(relative) =
+                        imperative::parse_chooses_target_another_player_controls(&pred_lower)
+                    {
+                        *target = relative;
+                    }
+                }
+            }
             // CR 601.2c + CR 603.3d: a printed subject on the sentence that
             // ANNOUNCES this ability's target overrides the default announcer.
             // Recorded on the chunk's `ParseContext`, which `parse_effect_chain_ir`

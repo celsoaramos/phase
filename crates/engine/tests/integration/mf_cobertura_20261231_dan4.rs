@@ -487,16 +487,67 @@ fn legerdemain_needs_a_shared_artifact_or_creature_type() {
     assert_eq!(controller(&runner, theirs), P0);
 }
 
+const CONFUSION: &str = "Whenever an artifact, creature, or enchantment enters, its controller chooses target permanent another player controls that shares a card type with it. Exchange control of those permanents.";
+
+/// CR 601.2c: quem controla a permanente que entrou escolhe o alvo, entre as dos outros
+/// jogadores que compartilham um tipo com ela.
+#[test]
+fn confusion_in_the_ranks_lets_the_entering_side_choose() {
+    let third = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let ranks = scenario
+        .add_enchantment_from_oracle(P1, "Confusion in the Ranks", CONFUSION)
+        .id();
+    let mine = scenario.add_creature(P0, "Quiet Bear", 2, 2).id();
+    let theirs = scenario.add_creature(P1, "Quiet Ox", 3, 3).id();
+    let far = scenario.add_creature(third, "Quiet Cow", 4, 4).id();
+    let relic = scenario
+        .add_artifact_from_oracle(third, "Quiet Relic", "{T}: You gain 1 life.")
+        .id();
+    let entering = scenario.add_creature_to_hand(P0, "Quiet Cub", 1, 1).id();
+    let mut runner = scenario.build();
+    runner.cast(entering).commit();
+    let mut offered = None;
+    settle_with(&mut runner, |waiting| match waiting {
+        WaitingFor::TriggerTargetSelection {
+            player, selection, ..
+        } => {
+            assert_eq!(*player, P0, "the entering creature's controller chooses");
+            offered = Some(selection.current_legal_targets.clone());
+            Some(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(far)),
+            })
+        }
+        _ => None,
+    });
+    let offered = offered.expect("a choice");
+    assert_eq!(offered.len(), 2, "{offered:?}");
+    for (id, legal) in [
+        (theirs, true),
+        (far, true),
+        (mine, false),
+        (entering, false),
+        (relic, false),
+        (ranks, false),
+    ] {
+        assert_eq!(offered.contains(&TargetRef::Object(id)), legal, "{id:?}");
+    }
+    assert_eq!(controller(&runner, entering), third);
+    assert_eq!(controller(&runner, far), P0);
+    assert_eq!(controller(&runner, theirs), P1);
+}
+
 // ---------------------------------------------------------------------------
 // Pilhas
 // ---------------------------------------------------------------------------
 
 const INTRUDE: &str = "Reveal the top five cards of your library and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard. Create a 0/0 colorless Thopter artifact creature token with flying, then put a +1/+1 counter on it for each card put into your graveyard this way.";
 
-/// CR 700.3: você separa as cartas reveladas, um oponente escolhe a pilha, e a ficha conta as
-/// que foram para o cemitério.
-#[test]
-fn intrude_on_the_mind_lets_an_opponent_choose_your_pile() {
+const STEAM_AUGURY: &str = "Reveal the top five cards of your library and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard.";
+
+/// Você separa duas cartas de três; o terceiro jogador escolhe a pilha de duas.
+fn your_piles(name: &str, text: &str) -> GameRunner {
     let mut scenario = GameScenario::new_n_player(3, 7);
     scenario.at_phase(Phase::PreCombatMain);
     scenario.with_library_top(
@@ -504,7 +555,7 @@ fn intrude_on_the_mind_lets_an_opponent_choose_your_pile() {
         &["Plains", "Island", "Swamp", "Mountain", "Forest", "Wastes"],
     );
     let intrude = scenario
-        .add_spell_to_hand_from_oracle(P0, "Intrude on the Mind", true, INTRUDE)
+        .add_spell_to_hand_from_oracle(P0, name, true, text)
         .id();
     let mut runner = scenario.build();
     let top: Vec<ObjectId> = runner.state().players[0]
@@ -543,6 +594,19 @@ fn intrude_on_the_mind_lets_an_opponent_choose_your_pile() {
     let zone = |id: &ObjectId| runner.state().objects[id].zone;
     assert!(top[..2].iter().all(|id| zone(id) == Zone::Hand));
     assert!(top[2..].iter().all(|id| zone(id) == Zone::Graveyard));
+    runner
+}
+
+/// CR 700.3: você separa as cartas reveladas e um oponente escolhe a pilha.
+#[test]
+fn steam_augury_lets_an_opponent_choose_your_pile() {
+    your_piles("Steam Augury", STEAM_AUGURY);
+}
+
+/// A ficha conta as cartas que foram para o cemitério deste modo.
+#[test]
+fn intrude_on_the_mind_counts_the_pile_put_into_the_graveyard() {
+    let runner = your_piles("Intrude on the Mind", INTRUDE);
     let thopter = runner
         .state()
         .battlefield

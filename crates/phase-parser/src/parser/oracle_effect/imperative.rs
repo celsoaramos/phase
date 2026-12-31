@@ -21867,6 +21867,19 @@ pub(super) fn parse_imperative_family_ast(
             // parse_target sees clean input (parse_target is whitespace-tolerant
             // but stops on punctuation only via its own grammar).
             let span = rest.trim_end_matches(['.', ';']);
+            // CR 608.2c + CR 608.2k: in a trigger on a permanent, "those permanents" are
+            // that permanent and the target chosen for it (Confusion in the Ranks).
+            if ctx.in_trigger
+                && all_consuming(tag::<_, _, OracleError<'_>>("those permanents"))
+                    .parse(span.trim())
+                    .is_ok()
+            {
+                return Some(ImperativeFamilyAst::ExchangeControl {
+                    target_a: TargetFilter::TriggeringSource,
+                    target_b: TargetFilter::ParentTarget,
+                    multi_target: None,
+                });
+            }
             try_parse_exchange_control_targets(span).map(|(target_a, target_b, multi_target)| {
                 ImperativeFamilyAst::ExchangeControl {
                     target_a,
@@ -22417,6 +22430,48 @@ fn parse_exchange_slot(phrase: &str) -> Option<(TargetFilter, Option<MultiTarget
         return Some((filter, multi_target));
     }
     None
+}
+
+/// CR 109.4 + CR 601.2c: "chooses target <permanent> another player controls that shares a
+/// card type with it", said of the controller of the permanent a trigger watches (Confusion in
+/// the Ranks) — "another" is another than that chooser, and "it" is the watched permanent.
+pub(super) fn parse_chooses_target_another_player_controls(input: &str) -> Option<TargetFilter> {
+    let (_, (noun, _, quality, _)) = all_consuming((
+        preceded(
+            alt((
+                tag::<_, _, OracleError<'_>>("chooses target "),
+                tag("choose target "),
+            )),
+            take_until(" another player controls "),
+        ),
+        tag(" another player controls that shares a "),
+        crate::parser::oracle_target::parse_shared_quality,
+        (tag(" with it"), opt(tag("."))),
+    ))
+    .parse(input.trim())
+    .ok()?;
+    let (filter, unread) = crate::parser::oracle_target::parse_type_phrase_folding(noun);
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    typed.properties.push(FilterProp::SharesQuality {
+        quality,
+        reference: Some(Box::new(TargetFilter::TriggeringSource)),
+        relation: SharedQualityRelation::Shares,
+    });
+    Some(TargetFilter::And {
+        filters: vec![
+            TargetFilter::Typed(typed),
+            TargetFilter::Not {
+                filter: Box::new(TargetFilter::Typed(
+                    TypedFilter::default().controller(ControllerRef::TriggeringPlayer),
+                )),
+            },
+        ],
+    })
 }
 
 /// CR 106.4: "lose(s) all unspent mana" (Mana Short, Power Sink). The clause's subject names
