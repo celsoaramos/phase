@@ -6969,7 +6969,7 @@ fn resolve_ref(
         QuantityRef::TimesRegeneratedThisTurn => {
             source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
                 .map_or(0, |object| {
-                    u32_to_i32_saturating(object.times_regenerated_on(state.turn_number))
+                    u32_to_i32_saturating(object.times_regenerated_this_turn())
                 })
         }
         // CR 702.122b + CR 702.122c + CR 400.7: the crew ledger pairs each payer

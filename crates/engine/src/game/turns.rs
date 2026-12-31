@@ -3272,16 +3272,10 @@ fn expire_next_turn_durations(state: &mut GameState, active: PlayerId) {
 /// CR 502.3: note the permanents that are tapped as the turn begins, before its
 /// untap step, for "if ~ started the turn untapped" (Rasputin Dreamweaver).
 fn record_permanents_tapped_as_turn_begins(state: &mut GameState) {
-    let turn = state.turn_number;
-    let tapped: Vec<ObjectId> = state
-        .battlefield
-        .iter()
-        .copied()
-        .filter(|id| state.objects.get(id).is_some_and(|object| object.tapped))
-        .collect();
-    for id in tapped {
+    let permanents: Vec<ObjectId> = state.battlefield.iter().copied().collect();
+    for id in permanents {
         if let Some(object) = state.objects.get_mut(&id) {
-            object.history.get_or_insert_default().tapped_as_turn_began = Some(turn);
+            object.begin_turn_record();
         }
     }
 }
