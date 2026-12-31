@@ -71,6 +71,7 @@ fn last_created_grant(source_id: ObjectId) -> ResolvedAbility {
         Effect::ApplyPerpetual {
             target: TargetFilter::LastCreated,
             modification: cant_block_grant(),
+            selection: Default::default(),
         },
         vec![],
         source_id,

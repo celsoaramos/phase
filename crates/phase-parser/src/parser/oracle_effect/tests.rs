@@ -59335,7 +59335,7 @@ fn perpetual_parser_maps_modify_pt() {
                 power: QuantityExpr::Fixed { value: -1 },
                 toughness: QuantityExpr::Fixed { value: -2 },
                 ..
-            },
+            }, ..
         } if filter.type_filters.contains(&crate::types::ability::TypeFilter::Creature)
             && filter.controller == Some(crate::types::ability::ControllerRef::Opponent)
     ));
@@ -59349,7 +59349,7 @@ fn perpetual_parser_maps_modify_pt() {
                 power: QuantityExpr::Fixed { value: 1 },
                 toughness: QuantityExpr::Fixed { value: 0 },
                 ..
-            },
+            }, ..
         } if filter.type_filters.contains(&crate::types::ability::TypeFilter::Creature)
             && filter.controller == Some(crate::types::ability::ControllerRef::You)
     ));
@@ -59517,7 +59517,7 @@ fn perpetual_parser_maps_modify_cost() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(2)
         ),
         "expected Reduce generic(2), got {e:?}"
@@ -59533,7 +59533,7 @@ fn perpetual_parser_maps_modify_cost() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Raise,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
         ),
         "expected Raise generic(1), got {e:?}"
@@ -59549,7 +59549,7 @@ fn perpetual_parser_maps_modify_cost() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(2)
         ),
         "expected ParentTarget Reduce generic(2), got {e:?}"
@@ -59583,7 +59583,7 @@ fn perpetual_parser_maps_modify_cost() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
         ),
         "period-inside-quote must parse as Reduce generic(1), got {e:?}"
@@ -59643,6 +59643,7 @@ fn perpetual_parser_maps_grant_ability_single_static_mode() {
         Effect::ApplyPerpetual {
             target: TargetFilter::Any,
             modification: PerpetualModification::GrantAbility { modifications },
+            ..
         } => {
             assert_eq!(
                 modifications,
@@ -59670,6 +59671,7 @@ fn perpetual_parser_maps_grant_ability_multiple_quoted_bodies() {
         Effect::ApplyPerpetual {
             target: TargetFilter::Any,
             modification: PerpetualModification::GrantAbility { modifications },
+            ..
         } => {
             assert_eq!(
                 modifications,
@@ -59700,6 +59702,7 @@ fn perpetual_grant_ability_accepts_supported_triggered_body() {
         Effect::ApplyPerpetual {
             target: TargetFilter::Any,
             modification: PerpetualModification::GrantAbility { modifications },
+            ..
         } => {
             assert!(
                 matches!(
@@ -59836,6 +59839,7 @@ fn perpetual_they_subject_binds_last_created_after_conjure() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -59889,6 +59893,7 @@ fn perpetual_they_subject_binds_parent_target_after_choice() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -59955,6 +59960,7 @@ fn perpetual_they_subject_with_trigger_body_composes() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -60000,6 +60006,7 @@ fn perpetual_quoted_trigger_rider_binds_last_created() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -60046,6 +60053,7 @@ fn perpetual_self_alt_cost_two_quote_rider_installs_both() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -60111,6 +60119,7 @@ fn perpetual_self_alt_cost_period_inside_quote_installs() {
         Effect::ApplyPerpetual {
             target,
             modification,
+            ..
         } => {
             assert_eq!(
                 *target,
@@ -60486,7 +60495,7 @@ fn perpetual_modify_cost_anaphor_that_card() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
         ),
         "'that card' anaphor must map to ParentTarget Reduce generic(1), got {e:?}"
@@ -60515,7 +60524,7 @@ fn perpetual_anaphor_after_chosen_card_targets_parent_target() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
         ),
         "chosen-card 'it' must map to ParentTarget ApplyPerpetual, got {:?}",
@@ -60538,7 +60547,7 @@ fn perpetual_anaphor_after_chosen_card_targets_parent_target() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Raise,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(2)
         ),
         "chosen-card 'it' must map to ParentTarget Raise generic(2), got {:?}",
@@ -60563,6 +60572,7 @@ fn perpetual_anaphor_after_chosen_card_targets_parent_target() {
                     toughness: QuantityExpr::Fixed { value: 0 },
                     ..
                 },
+                ..
             }
         ),
         "chosen-card P/T 'it' must map to ParentTarget ApplyPerpetual, got {:?}",
@@ -60585,6 +60595,7 @@ fn perpetual_modify_cost_bound_it_uses_prior_referent() {
                         mode: actual_mode,
                         amount: actual_amount,
                     },
+                ..
             } if *actual_mode == mode && *actual_amount == amount => {}
             other => panic!(
                 "expected bound-it ApplyPerpetual ParentTarget {mode:?} {amount:?}, got {other:?}"
@@ -60656,7 +60667,7 @@ fn perpetual_mass_hand_cost_arm_parses_typed_hand_filter() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
                 && *target
                     == cards_in_hand_filter(
@@ -60676,7 +60687,7 @@ fn perpetual_mass_hand_cost_arm_parses_typed_hand_filter() {
             &e,
             Effect::ApplyPerpetual {
                 target,
-                modification: PerpetualModification::ModifyCost { mode: CostModifyMode::Reduce, .. },
+                modification: PerpetualModification::ModifyCost { mode: CostModifyMode::Reduce, .. }, ..
             } if *target
                 == cards_in_hand_filter(
                     TypeFilter::AnyOf(vec![TypeFilter::Instant, TypeFilter::Sorcery]),
@@ -60715,7 +60726,7 @@ fn perpetual_mass_hand_cost_arm_parses_typed_hand_filter() {
                 modification: PerpetualModification::ModifyCost {
                     mode: CostModifyMode::Reduce,
                     amount,
-                },
+                }, ..
             } if *amount == ManaCost::generic(1)
                 && *target
                     == cards_in_hand_filter(
@@ -60840,7 +60851,7 @@ fn perpetual_gains_keyword_still_routes_to_grant_keywords() {
             &e,
             Effect::ApplyPerpetual {
                 target: TargetFilter::Any,
-                modification: PerpetualModification::GrantKeywords { keywords },
+                modification: PerpetualModification::GrantKeywords { keywords }, ..
             } if *keywords == vec![Keyword::Flying]
         ),
         "expected GrantKeywords flying, got {e:?}"
@@ -103619,8 +103630,6 @@ fn bottom_card_per_player_library_fails_closed() {
 #[test]
 fn perpetual_pt_unmodelable_subject_or_amount_is_unimplemented() {
     for text in [
-        "Creature cards in your graveyard perpetually get +1/+1.",
-        "Creature cards in your hand perpetually get +2/+0.",
         "Creature cards in your graveyard perpetually get +X/+X, where X is the number of lands you control.",
         "Creatures you control perpetually get +1/+1.",
         "Creatures you control and creature cards in your hand perpetually get +1/+1.",
@@ -109663,6 +109672,7 @@ fn boon_dragonborn_immolator() {
     let Effect::ApplyPerpetual {
         target,
         modification,
+        ..
     } = body.effect.as_ref()
     else {
         panic!("expected ApplyPerpetual, got {:?}", body.effect);
@@ -109879,6 +109889,7 @@ fn each_quantity_expr_mut_rebinds_scopes_inside_note_and_perpetual() {
             toughness: QuantityExpr::Fixed { value: 0 },
             keywords: Vec::new(),
         },
+        selection: Default::default(),
     };
     rebind(&mut perpetual);
     assert!(
@@ -109993,6 +110004,7 @@ fn boon_mephits_enthusiasm() {
     let Effect::ApplyPerpetual {
         target,
         modification,
+        ..
     } = body.effect.as_ref()
     else {
         panic!("expected ApplyPerpetual, got {:?}", body.effect);
@@ -110156,6 +110168,7 @@ fn boon_rothga_bonded_engulfer() {
     let Effect::ApplyPerpetual {
         target,
         modification,
+        ..
     } = body.effect.as_ref()
     else {
         panic!("expected ApplyPerpetual, got {:?}", body.effect);
@@ -110378,6 +110391,7 @@ fn boon_jaheira_stirring_harper() {
                 toughness,
                 keywords,
             },
+        ..
     } = body.effect.as_ref()
     else {
         panic!("expected a perpetual P/T root, got {:?}", body.effect);

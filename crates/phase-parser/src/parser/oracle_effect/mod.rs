@@ -21127,6 +21127,7 @@ fn try_parse_perpetual_become(tp: TextPair) -> Option<Effect> {
             toughness: toughness as i32,
             keywords,
         },
+        selection: Default::default(),
     })
 }
 
@@ -21168,6 +21169,7 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
                     power,
                     toughness,
                 },
+                selection: Default::default(),
             },
             onset,
         ));
@@ -21187,6 +21189,7 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
                     power,
                     toughness,
                 },
+                selection: Default::default(),
             },
             onset,
         ));
@@ -21205,6 +21208,7 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
                     power,
                     toughness,
                 },
+                selection: Default::default(),
             },
             onset,
         ));
@@ -21242,6 +21246,7 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
                 power,
                 toughness,
             },
+            selection: Default::default(),
         },
         onset,
     ))
@@ -21274,7 +21279,96 @@ fn perpetual_base_pt_verb(input: &str) -> OracleResult<'_, ContinuousEffectOnset
 /// crewed Vehicle). The clause tail must be fully consumed so compound riders
 /// on other perpetual forms fall through to `Unimplemented`.
 fn try_parse_perpetual_modify_pt(tp: TextPair, ctx: &ParseContext) -> Option<Effect> {
-    try_parse_perpetual_modify_pt_single(tp, ctx).or_else(|| perpetual_modify_pt_gap(tp))
+    try_parse_perpetual_modify_pt_single(tp, ctx)
+        .or_else(|| try_parse_zone_cards_perpetual_modify_pt(tp))
+        .or_else(|| perpetual_modify_pt_gap(tp))
+}
+
+/// Digital-only Alchemy (no CR entry for "perpetually"): the mass zone form
+/// "[each] [subtype] [type] card(s) in your hand/graveyard perpetually get(s)
+/// +N/+M" (Kithkin Brinefarer, Thoughtweft's Call, Blighted Nightmare,
+/// Advanced Floral Invocations, Elvish Elegy) → [`Effect::ApplyPerpetual`]
+/// with [`PerpetualSelection::All`] over a card filter pinned to that zone: no
+/// "target" word, so no target slot (CR 115.10a), and the resolver edits EVERY
+/// matching card there. Only "your" zone is modelled: another player's zone
+/// has no scoped player axis on the filter, and `controller: None` would edit
+/// every player's cards. Fixed deltas only (`parse_pt_modifier` reads digits,
+/// never X); any rider or unconsumed tail declines so the clause stays an
+/// honest gap.
+fn try_parse_zone_cards_perpetual_modify_pt(tp: TextPair) -> Option<Effect> {
+    fn tail_done(tail: &str) -> bool {
+        tail.is_empty() || tail == "."
+    }
+
+    let ((filter, power, toughness), rest) = nom_on_lower(tp.original, tp.lower, |input| {
+        let (input, _) = opt(tag("each ")).parse(input)?;
+        // "kithkin creature cards": a subtype word ahead of a core-type word.
+        let (input, subtype) = opt(terminated(
+            nom_subtype_before_core_type,
+            peek(parse_hand_card_type_axis),
+        ))
+        .parse(input)?;
+        let (input, type_filter) = parse_hand_card_type_axis(input)?;
+        let (input, _) = alt((tag("cards "), tag("card "))).parse(input)?;
+        let (input, _) = tag("in your ").parse(input)?;
+        let (input, zone) = alt((
+            value(Zone::Hand, tag("hand")),
+            value(Zone::Graveyard, tag("graveyard")),
+        ))
+        .parse(input)?;
+        let (input, _) = tag(" perpetually ").parse(input)?;
+        let (input, _) = alt((tag("gets "), tag("get "))).parse(input)?;
+        let (input, (power, toughness)) = nom_primitives::parse_pt_modifier(input)?;
+        let mut typed = TypedFilter::card().with_type(type_filter);
+        if let Some(subtype) = subtype {
+            typed = typed.with_type(subtype);
+        }
+        typed = typed.properties(vec![FilterProp::InZone { zone }]);
+        typed.controller = Some(ControllerRef::You);
+        Ok((input, (TargetFilter::Typed(typed), power, toughness)))
+    })?;
+    tail_done(rest).then_some(Effect::ApplyPerpetual {
+        target: filter,
+        modification: crate::types::ability::PerpetualModification::ModifyPowerToughness {
+            power: QuantityExpr::Fixed { value: power },
+            toughness: QuantityExpr::Fixed { value: toughness },
+            keywords: Vec::new(),
+        },
+        selection: crate::types::ability::PerpetualSelection::All,
+    })
+}
+
+/// A subtype word followed by a core-type word ("kithkin " of "kithkin
+/// creature cards"). Consumes the word and its trailing space; the core-type
+/// word is left for [`parse_hand_card_type_axis`]. Type words themselves are
+/// refused so "creature cards" never reads "creature" as a subtype.
+fn nom_subtype_before_core_type(input: &str) -> OracleResult<'_, TypeFilter> {
+    use nom::bytes::complete::take_while1;
+    let (rest, word) = take_while1(|c: char| c.is_ascii_alphabetic()).parse(input)?;
+    if alt((
+        tag::<_, _, OracleError<'_>>("creature"),
+        tag("instant"),
+        tag("sorcery"),
+        tag("artifact"),
+        tag("enchantment"),
+        tag("nonland"),
+        tag("land"),
+        tag("planeswalker"),
+        tag("permanent"),
+        tag("card"),
+    ))
+    .parse(word)
+    .is_ok_and(|(left, _)| left.is_empty() || left == "s")
+    {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = tag(" ").parse(rest)?;
+    let mut chars = word.chars();
+    let canonical = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => return Err(oracle_err(input)),
+    };
+    Ok((rest, TypeFilter::Subtype(canonical)))
 }
 
 /// Mixed perpetual rider: " and gains/gain <keyword list>" (Jaheira, Stirring
@@ -21448,11 +21542,10 @@ fn parse_zone_list_tail(input: &str) -> OracleResult<'_, ()> {
 /// the generic pump and silently turn a permanent edit into an
 /// until-end-of-turn one. Fail closed instead.
 ///
-/// Zone-wide subjects ("creature cards in your graveyard perpetually get +1/+1")
-/// land here too: `Effect::target_filter` surfaces any typed `ApplyPerpetual`
-/// filter as a stack target slot, so the resolver would edit the one chosen card
-/// instead of every matching card. They stay honest-red until the effect can
-/// express an untargeted population.
+/// Zone-wide subjects with a fixed delta in "your" hand or graveyard are owned
+/// by `try_parse_zone_cards_perpetual_modify_pt` (an untargeted
+/// `PerpetualSelection::All` population); any other zone-wide shape (dynamic
+/// amount, another player's zone, a compound subject) still lands here.
 /// A "<subject> perpetually gain(s) your choice of …" clause: a resolution-time
 /// choice among perpetual keyword grants, which no arm models. Recorded as a gap
 /// so the clause is never lowered to an until-end-of-turn keyword choice.
@@ -21643,6 +21736,7 @@ fn try_parse_perpetual_modify_pt_dynamic(tp: TextPair) -> Option<Effect> {
             // shape stays fixed-form-only and fails closed here.
             keywords: Vec::new(),
         },
+        selection: Default::default(),
     })
 }
 
@@ -21696,6 +21790,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
                     },
                     keywords,
                 },
+                selection: Default::default(),
             });
         }
     }
@@ -21726,6 +21821,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
                 // No printed "that <type>" inner carries a keyword rider.
                 keywords: Vec::new(),
             },
+            selection: Default::default(),
         });
     }
 
@@ -21761,6 +21857,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
                 },
                 keywords,
             },
+            selection: Default::default(),
         });
     }
 
@@ -21800,6 +21897,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
             // No printed self-subject inner carries a keyword rider.
             keywords: Vec::new(),
         },
+        selection: Default::default(),
     })
 }
 
@@ -22057,6 +22155,7 @@ fn try_parse_perpetual_grant_keywords(tp: TextPair, ctx: &ParseContext) -> Optio
     tail_done(rest).then_some(Effect::ApplyPerpetual {
         target,
         modification: crate::types::ability::PerpetualModification::GrantKeywords { keywords },
+        selection: Default::default(),
     })
 }
 
@@ -22140,6 +22239,7 @@ fn try_parse_perpetual_grant_ability(tp: TextPair, ctx: &ParseContext) -> Option
     Some(Effect::ApplyPerpetual {
         target,
         modification: crate::types::ability::PerpetualModification::GrantAbility { modifications },
+        selection: Default::default(),
     })
 }
 
@@ -22216,6 +22316,7 @@ fn try_parse_perpetual_modify_cost(tp: TextPair, ctx: &ParseContext) -> Option<E
         target,
         // CR 601.2f: perpetual self-spell cost modifier (digital-only "perpetually" grant).
         modification: crate::types::ability::PerpetualModification::ModifyCost { mode, amount },
+        selection: Default::default(),
     })
 }
 
@@ -22316,6 +22417,7 @@ fn try_parse_perpetual_grant_self_alt_cost(tp: TextPair, ctx: &ParseContext) -> 
     Some(Effect::ApplyPerpetual {
         target,
         modification: crate::types::ability::PerpetualModification::GrantAbility { modifications },
+        selection: Default::default(),
     })
 }
 
@@ -22466,6 +22568,7 @@ fn try_parse_typed_cards_in_hand_perpetual_gain_cost(tp: TextPair) -> Option<Eff
         // matching card in the named hand.
         target: cards_in_hand_filter(type_filter, controller),
         modification: crate::types::ability::PerpetualModification::ModifyCost { mode, amount },
+        selection: Default::default(),
     })
 }
 

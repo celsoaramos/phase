@@ -27252,6 +27252,27 @@ impl TryFrom<ContinuousModification> for PerpetualGrantModification {
 // carry a `QuantityExpr`; the right remedy is to box `PtValue::Quantity` (used
 // in 70+ sites), not to box individual `Effect` variants. Allow the spread here
 // until that boxing lands.
+/// CR 115.1 + CR 115.10a: how an [`Effect::ApplyPerpetual`] picks the cards it
+/// edits. `Targeted` (the default, and every pre-field record) reads `target`
+/// through the targeting / anaphor pipeline. `All` is a described population
+/// with no "target" word ("creature cards in your graveyard perpetually get
+/// +1/+1"): it announces no target slot and the resolver edits every card the
+/// filter matches when the effect resolves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PerpetualSelection {
+    #[default]
+    Targeted,
+    All,
+}
+
+impl PerpetualSelection {
+    /// Helper for `#[serde(skip_serializing_if = ...)]`.
+    pub fn is_targeted(&self) -> bool {
+        matches!(self, Self::Targeted)
+    }
+}
+
 /// Digital-only Alchemy: a modification applied by `Effect::ApplyPerpetual` that
 /// permanently edits a card and follows it across all zones (CR has no entry —
 /// matches the engine's existing `Intensify`/`Conjure` digital-only treatment).
@@ -32386,6 +32407,11 @@ pub enum Effect {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
         modification: PerpetualModification,
+        /// Whether `target` is announced/bound (default) or names a whole
+        /// untargeted population edited at resolution ("creature cards in
+        /// your graveyard perpetually get +1/+1").
+        #[serde(default, skip_serializing_if = "PerpetualSelection::is_targeted")]
+        selection: PerpetualSelection,
     },
     /// Digital-only Alchemy keyword action (no CR entry): increase the intensity
     /// of one or more cards by `amount`. `scope` selects which cards — the source
@@ -39120,8 +39146,10 @@ impl Effect {
             // object (`~` → Any/source fallback; "that creature"/"the duplicate"
             // → ParentTarget event/chain anaphor). Context refs surface no
             // target slot; Any likewise resolves to the source without one.
-            Effect::ApplyPerpetual { target, .. } => {
-                if matches!(target, TargetFilter::Any) {
+            Effect::ApplyPerpetual {
+                target, selection, ..
+            } => {
+                if matches!(target, TargetFilter::Any) || !selection.is_targeted() {
                     None
                 } else {
                     Some(target)
@@ -39807,8 +39835,10 @@ impl Effect {
             | Effect::BlightEffect { player, .. }
             | Effect::Amass { player, .. } => Some(player),
 
-            Effect::ApplyPerpetual { target, .. } => {
-                if matches!(target, TargetFilter::Any) {
+            Effect::ApplyPerpetual {
+                target, selection, ..
+            } => {
+                if matches!(target, TargetFilter::Any) || !selection.is_targeted() {
                     None
                 } else {
                     Some(target)
@@ -57010,6 +57040,7 @@ mod tests {
                 toughness: toughness.clone(),
                 keywords: Vec::new(),
             },
+            selection: Default::default(),
         };
         let mut visited = Vec::new();
         effect.for_each_quantity_expr(&mut |quantity| visited.push(quantity.clone()));

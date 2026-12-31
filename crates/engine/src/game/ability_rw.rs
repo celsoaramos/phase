@@ -7142,7 +7142,7 @@ fn rw_effect(
         | Effect::BecomePrepared { target, scope: _ }
         | Effect::ApplyPerpetual {
             target,
-            modification: _,
+            modification: _, ..
         } => {
             let mut p = ext_write(StateKind::Other);
             flag_legacy_write_target(&mut p, target);

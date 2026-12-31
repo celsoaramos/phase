@@ -30511,6 +30511,7 @@ pub mod tests {
                     modification: PerpetualModification::GrantKeywords {
                         keywords: vec![Keyword::Deathtouch],
                     },
+                    selection: Default::default(),
                 },
                 vec![TargetRef::Object(source)],
                 source,
@@ -30642,6 +30643,7 @@ pub mod tests {
                 modification: PerpetualModification::GrantKeywords {
                     keywords: vec![Keyword::Deathtouch],
                 },
+                selection: Default::default(),
             },
             vec![TargetRef::Object(spacecraft)],
             spacecraft,
@@ -30683,6 +30685,7 @@ pub mod tests {
                     modification: PerpetualModification::GrantKeywords {
                         keywords: vec![Keyword::Deathtouch],
                     },
+                    selection: Default::default(),
                 },
                 vec![TargetRef::Object(spacecraft)],
                 spacecraft,
