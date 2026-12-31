@@ -78,6 +78,13 @@ fn asked_about_the_counter() -> GameState {
 fn protection_in_combat_needs_a_creature() {
     let mut state = position();
     assert!(!casts_intervention(&state));
+    let last = state.objects.get_mut(&ARIXMETHES).unwrap();
+    last.counters
+        .insert(CounterType::Generic("slumber".into()), 1);
+    assert!(
+        casts_intervention(&state),
+        "reach: any spell that takes the last counter wakes the 12/12"
+    );
     let body = state.objects.get_mut(&ARIXMETHES).unwrap();
     body.counters.clear();
     body.card_types.core_types = vec![CoreType::Creature];

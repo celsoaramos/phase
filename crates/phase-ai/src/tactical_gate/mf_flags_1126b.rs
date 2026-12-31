@@ -19,6 +19,7 @@
 
 use engine::game::filter::{matches_target_filter, FilterContext};
 use engine::game::functioning_abilities::battlefield_active_triggers;
+use engine::game::game_object::GameObject;
 use engine::game::players::is_opponent;
 use engine::game::targeting::find_legal_targets;
 use engine::types::ability::{
@@ -185,8 +186,23 @@ fn cast_trigger_is_worth_a_card(ctx: &PolicyContext<'_>, spell: ObjectId) -> boo
                                 ..
                             }
                         )
+                        || takes_one_of_many_counters(source, &ability.effect)
                 })
         })
+}
+
+/// 31/12/2026 ("jogada ruim do robô" 6b9817c6): Arixmethes loses one of its five slumber
+/// counters on each spell. Only the last counter changes what the permanent is.
+fn takes_one_of_many_counters(source: &GameObject, effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::RemoveCounter {
+            counter_type: Some(kind),
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::SelfRef,
+            ..
+        } if source.counters.get(kind).is_some_and(|left| *left > 1)
+    )
 }
 
 /// Above this life total the life a protection spell also gains is no reason to cast it.
