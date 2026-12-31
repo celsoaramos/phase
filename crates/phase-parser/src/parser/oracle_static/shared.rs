@@ -7921,9 +7921,11 @@ pub(crate) fn parse_creature_subject_filter(subject: &str) -> Option<TargetFilte
             return Some(scoped_subject_filter(base, controller, has_other));
         }
         // CR 205.3m: Use parse_subtype for irregular plurals (Elves→Elf, Dwarves→Dwarf)
+        // CR 109.2: with no "creatures" head noun, the plural subtype names every
+        // permanent of that subtype.
         if let Some((canonical, _)) = parse_subtype(descriptor_text) {
             return Some(scoped_subject_filter(
-                TypedFilter::creature().subtype(canonical),
+                typed_filter_for_bare_subtype_noun(&canonical),
                 controller,
                 has_other,
             ));

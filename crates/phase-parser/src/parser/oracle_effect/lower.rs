@@ -3544,6 +3544,15 @@ pub(super) fn target_choice_timing_for_parsed(
         {
             true
         }
+        // CR 603.2c + CR 608.2d + CR 707.2: "become a copy of an artifact or
+        // creature card from among those cards" (Spirit of Resilience) chooses
+        // one of the trigger's cards while the copy effect is applied; those
+        // cards may be in any zone, so the choice cannot be a stack target.
+        Effect::BecomeCopy { target, .. } => {
+            crate::types::ability::filter_contains_filter_prop(target, &|prop| {
+                matches!(prop, FilterProp::TriggerBatchMember)
+            })
+        }
         _ => false,
     };
     if has_untargeted_resolution_choice {
@@ -4920,7 +4929,50 @@ fn is_exile_resolving_return_rider(sub: &AbilityDefinition) -> bool {
     )
 }
 
+/// CR 400.7j + CR 603.7c: "exile it. You may cast it ... At the beginning of
+/// the next end step, ... return it to its owner's hand" (Planeswalker's
+/// Mischief) — the delayed return names the card this exile moved, which the
+/// creating effect can still find in exile. Only casting or play permissions
+/// for that card may stand between the exile and the delayed trigger.
+fn exile_feeds_delayed_return(def: &AbilityDefinition) -> bool {
+    if !matches!(
+        &*def.effect,
+        Effect::ChangeZone {
+            destination: Zone::Exile,
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ) {
+        return false;
+    }
+    let mut node = def.sub_ability.as_deref();
+    while let Some(sub) = node {
+        match &*sub.effect {
+            Effect::CastFromZone { .. } | Effect::GrantCastingPermission { .. } => {
+                node = sub.sub_ability.as_deref();
+            }
+            Effect::CreateDelayedTrigger { effect, .. } => {
+                return matches!(
+                    &*effect.effect,
+                    Effect::Bounce {
+                        target: TargetFilter::ParentTarget,
+                        ..
+                    } | Effect::ChangeZone {
+                        target: TargetFilter::ParentTarget,
+                        ..
+                    }
+                );
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 pub(super) fn rewire_result_anchored_subchain(def: &mut AbilityDefinition) {
+    if exile_feeds_delayed_return(def) {
+        def.forward_result = true;
+    }
     let self_ref_names_moved = parent_moves_its_source(def);
     if let Some(sub) = def.sub_ability.as_mut() {
         let sub_is_attach_with_zone_changed_cond = matches!(*sub.effect, Effect::Attach { .. })

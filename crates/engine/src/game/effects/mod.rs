@@ -16081,6 +16081,21 @@ pub(crate) fn effect_writes_last_revealed_ids(effect: &Effect) -> bool {
     )
 }
 
+/// CR 701.20a + CR 608.2c: a counted hand reveal made at random shows cards
+/// the game picked, with no choice after it, so a chained "If it's an instant
+/// or sorcery card, exile it" moves the revealed card (Planeswalker's
+/// Mischief), not the targeted player.
+fn is_random_counted_hand_reveal(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::RevealHand {
+            count: Some(_),
+            selection: crate::types::ability::CardSelectionMode::Random,
+            ..
+        }
+    )
+}
+
 /// CR 701.20a + CR 701.20e + CR 608.2c: the objects resolving `node` would
 /// publish, computed by the same selection its handler performs, or `None`
 /// when that set is not fixed by state alone for `reader`.
@@ -16219,10 +16234,15 @@ pub(crate) fn receives_last_revealed(
 ) -> bool {
     sub.targets.is_empty()
         && !state.last_revealed_ids.is_empty()
-        && effect_writes_last_revealed_ids(&parent.effect)
-        && (target_filter_for_last_revealed_sub(&sub.effect).is_some()
-            || effect_consumes_parent_object_referent(&sub.effect)
-            || has_member_driven_repeat(sub))
+        && ((effect_writes_last_revealed_ids(&parent.effect)
+            && (target_filter_for_last_revealed_sub(&sub.effect).is_some()
+                || effect_consumes_parent_object_referent(&sub.effect)
+                || has_member_driven_repeat(sub)))
+            || (is_random_counted_hand_reveal(&parent.effect)
+                && matches!(
+                    target_filter_for_last_revealed_sub(&sub.effect),
+                    Some(TargetFilter::ParentTarget)
+                )))
         // CR 701.21a: Sacrifice resolves its own battlefield-scoped eligible
         // pool — injecting library card IDs from a look-only Dig (e.g.
         // Birthing Ritual) would route through effect_object_targets and
@@ -19292,7 +19312,12 @@ pub(crate) fn awaits_resolution_object_choice(ability: &ResolvedAbility) -> bool
         // CR 115.10a + CR 608.2d: "gain control of a creature that player
         // controls" names a described object, not a target, so the controller
         // chooses it while the control change is applied.
-        Effect::TargetOnly { target } | Effect::GainControl { target } => {
+        Effect::TargetOnly { target }
+        | Effect::GainControl { target }
+        // CR 608.2d + CR 707.2: an untargeted copy source ("a copy of an artifact
+        // or creature card from among those cards") is chosen as the copy effect
+        // is applied.
+        | Effect::BecomeCopy { target, .. } => {
             !target.is_context_ref()
                 && !target.contains_source_attachment_host()
                 && !ability
@@ -19328,6 +19353,37 @@ fn resolution_choice_candidates(
         .filter(|id| filter::matches_target_filter(state, *id, &effective_filter, &filter_ctx))
         .filter(|id| extra(*id))
         .collect()
+}
+
+/// CR 603.2c + CR 608.2d: the objects an untargeted copy source may be. A
+/// source described as one of the trigger's cards ("from among those cards")
+/// is looked for among the objects the trigger's events carried, in whatever
+/// zone they are now; any other source is a battlefield object.
+fn copy_source_choice_candidates(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Vec<ObjectId> {
+    let batch_member = crate::types::ability::filter_contains_filter_prop(target, &|prop| {
+        matches!(prop, FilterProp::TriggerBatchMember)
+    });
+    if !batch_member {
+        return resolution_choice_candidates(state, ability, target, |_| true);
+    }
+    let effective_filter = resolved_object_filter(state, ability, target);
+    let filter_ctx = filter::FilterContext::from_ability(ability);
+    let mut candidates: Vec<ObjectId> = Vec::new();
+    for event in state.current_trigger_events.iter() {
+        for id in crate::game::targeting::extract_sources_from_event(event) {
+            if !candidates.contains(&id)
+                && state.objects.contains_key(&id)
+                && filter::matches_target_filter(state, id, &effective_filter, &filter_ctx)
+            {
+                candidates.push(id);
+            }
+        }
+    }
+    candidates
 }
 
 /// CR 608.2d: the `CommanderManaValue` read a quantity expression carries,
@@ -34958,6 +35014,35 @@ fn resolve_chain_body(
         if let Effect::GainControl { target } = &ability.effect {
             let legal = resolution_choice_candidates(state, ability, target, |_| true);
             match legal.as_slice() {
+                [] => {}
+                [only] => {
+                    let mut bound = ability.clone();
+                    bound.set_unpinned_targets(vec![TargetRef::Object(*only)]);
+                    return resolve_chain_body(state, &bound, events, depth, payment_choice);
+                }
+                _ => {
+                    return Ok(park_resolution_object_choice(
+                        state,
+                        ability,
+                        ability.clone(),
+                        legal,
+                    ));
+                }
+            }
+        }
+    }
+
+    // CR 608.2d + CR 707.2: an untargeted copy source is chosen by the
+    // controller as the copy effect is applied, among the objects its filter
+    // describes — for "from among those cards", the cards the trigger's events
+    // carried, wherever they now are. No candidate: nothing is copied (CR 609.3);
+    // one is forced; several park the controller's choice.
+    if awaits_resolution_object_choice(ability) {
+        if let Effect::BecomeCopy { target, .. } = &ability.effect {
+            let legal = copy_source_choice_candidates(state, ability, target);
+            match legal.as_slice() {
+                // The copy resolves with no source and changes nothing
+                // (`become_copy::resolve`).
                 [] => {}
                 [only] => {
                     let mut bound = ability.clone();

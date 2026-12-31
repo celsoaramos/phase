@@ -145,6 +145,18 @@ pub fn resolve(
                         // bound) is determined once, now, while the resolving
                         // ability's context (for Whispersteel Dagger, its
                         // trigger event — CR 608.2c) still exists.
+                        // CR 611.2c + CR 400.7: a spell-keyword grant riding a
+                        // cast grant ("That spell has undaunted." — Durnan of the
+                        // Yawning Portal) names the cards that grant reached, fixed
+                        // now: a card later added to the set is not "that card".
+                        if matches!(
+                            definition.mode,
+                            crate::types::statics::StaticMode::CastWithKeyword { .. }
+                        ) {
+                            definition.affected = definition.affected.take().map(|affected| {
+                                freeze_tracked_set_members(state, ability, affected)
+                            });
+                        }
                         if matches!(
                             definition.mode,
                             crate::types::statics::StaticMode::GraveyardCastPermission { .. }
@@ -266,6 +278,49 @@ pub fn resolve(
     });
 
     Ok(())
+}
+
+/// CR 608.2c + CR 611.2c: the tracked-set leaves of a resolution-installed
+/// grant's filter, bound to the cards they name now. The `TrackedSetId(0)`
+/// sentinel is the set the preceding instruction in this chain published (the
+/// binding `grant_permission::resolve` uses for the same anaphor).
+fn freeze_tracked_set_members(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: TargetFilter,
+) -> TargetFilter {
+    use crate::types::identifiers::TrackedSetId;
+    match filter {
+        TargetFilter::TrackedSet { id } => {
+            let set = if id == TrackedSetId(0) {
+                state
+                    .tracked_object_sets
+                    .keys()
+                    .max_by_key(|id| id.0)
+                    .copied()
+            } else {
+                Some(id)
+            };
+            let members = set
+                .map(|set| {
+                    crate::game::merge::tracked_set_found_objects(state, set, Some(ability), None)
+                })
+                .unwrap_or_default();
+            TargetFilter::Or {
+                filters: members
+                    .into_iter()
+                    .map(|id| TargetFilter::SpecificObject { id })
+                    .collect(),
+            }
+        }
+        TargetFilter::And { filters } => TargetFilter::And {
+            filters: filters
+                .into_iter()
+                .map(|filter| freeze_tracked_set_members(state, ability, filter))
+                .collect(),
+        },
+        other => other,
+    }
 }
 
 fn evaluate_static_condition_for_ability(

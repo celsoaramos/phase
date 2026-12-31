@@ -745,17 +745,26 @@ pub(crate) fn is_bare_plural_object_pronoun(text: &str) -> bool {
     matches!(text, "them" | "themselves")
 }
 
+/// CR 608.2c + CR 607.2a: whether a plural anaphor in this ability names the
+/// source's linked exile pile introduced by its intervening-if ("if there are
+/// four or more cards exiled with this artifact"): no earlier clause of the
+/// ability produced a nearer set for the pronoun to bind.
+pub(super) fn intervening_if_linked_exile_pool(ctx: &ParseContext) -> bool {
+    matches!(
+        ctx.plural_object_pronoun_ref,
+        Some(TargetFilter::ExiledBySource)
+    ) && !ctx.chain_prior_publishers.includes_exile()
+        && ctx.pending_tracked_set.is_none()
+        && ctx.chain_prior_object_set.is_none()
+        && ctx.chain_declared_object_target.is_none()
+        && ctx.plural_demonstrative_object_ref.is_none()
+}
+
 /// CR 608.2c + CR 607.2a: A return can name the linked pool in its
 /// intervening-if. An earlier clause's more specific card set takes precedence.
 fn intervening_if_return_pool(text: &str, ctx: &ParseContext) -> Option<TargetFilter> {
     let pool = ctx.plural_object_pronoun_ref.as_ref()?;
-    if !matches!(pool, TargetFilter::ExiledBySource)
-        || ctx.chain_prior_publishers.includes_exile()
-        || ctx.pending_tracked_set.is_some()
-        || ctx.chain_prior_object_set.is_some()
-        || ctx.chain_declared_object_target.is_some()
-        || ctx.plural_demonstrative_object_ref.is_some()
-    {
+    if !intervening_if_linked_exile_pool(ctx) {
         return None;
     }
 
@@ -14429,6 +14438,25 @@ fn try_parse_choose_one_of_inline(
     if left_orig.is_empty() || right_orig.is_empty() {
         return None;
     }
+    // CR 608.2d: "<player> may A or B" — the subject's may governs the whole
+    // disjunction (Lavabrink Floodgates: "that player may put a doom counter on
+    // this artifact or remove a doom counter from it"), so it makes the choice
+    // optional rather than becoming a second, inner may on the first option.
+    let left_lower = left_orig.to_lowercase();
+    let (subject_may, left_orig) = match nom_on_lower(left_orig, &left_lower, |i| {
+        value(
+            (),
+            alt((
+                tag::<_, _, OracleError<'_>>("that player may "),
+                tag("the player may "),
+                tag("they may "),
+            )),
+        )
+        .parse(i)
+    }) {
+        Some(((), rest)) if !rest.trim().is_empty() => (true, rest.trim()),
+        _ => (false, left_orig),
+    };
 
     // Attempt to parse each branch independently as a clause. Snapshot the
     // warnings buffer so we can roll back any side-effect warnings emitted
@@ -14542,6 +14570,7 @@ fn try_parse_choose_one_of_inline(
             ChooseOneOfKind::Ordinary
         },
     });
+    clause.optional |= subject_may;
     clause.head_text = Some(String::new());
     for (index, history) in [left_lowered.history, right_lowered.history]
         .into_iter()
@@ -31255,6 +31284,28 @@ fn kinds_census_controller_effect(
     census_recipient_is_controller(&effect).then_some(effect)
 }
 
+/// CR 608.2c + CR 400.3: an elided subject after ", then" ("Its owner shuffles
+/// it into their library, then investigates." — Blink) is the player who
+/// performed the preceding owner-library shuffle. That move already publishes
+/// its performers (the shuffle's owner `player_scope`), so the continuation
+/// runs for that same population. A move with no published performer keeps
+/// its continuation unscoped.
+fn parent_object_actor_scope(parsed: &ParsedEffectClause) -> Option<PlayerFilter> {
+    use crate::types::ability::LibraryInstructionActor;
+    let (Effect::ChangeZone { actor, .. } | Effect::ChangeZoneAll { actor, .. }) = &parsed.effect
+    else {
+        return None;
+    };
+    if !matches!(actor, LibraryInstructionActor::Player { .. }) {
+        return None;
+    }
+    parsed.sub_ability.as_deref().and_then(|sub| {
+        matches!(sub.effect.as_ref(), Effect::Shuffle { .. })
+            .then(|| sub.player_scope.clone())
+            .flatten()
+    })
+}
+
 /// CR 608.2c: a chunk whose subject is the bare player anaphor "that player".
 fn starts_that_player_subject(text: &str) -> bool {
     nom_on_lower(text, &text.to_lowercase(), |i| {
@@ -35107,7 +35158,10 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
     // trigger subject, so no CR 608.2k `TriggeringSource` binding reaches this
     // point; a typed primary referent is pinned to `ParentTarget` above instead,
     // unless the continuation holds a block-history clause (see the pin's guard).
-    if uses_parent_target_reference && !ctx_has_typed_trigger_subject(ctx) {
+    if uses_parent_target_reference
+        && !ctx_has_typed_trigger_subject(ctx)
+        && !this_way_relative_owns_the_anaphor(&sub_lower, &sub_clause.effect)
+    {
         // CR 608.2c: same fail-closed refusal as the chunk-loop arms —
         // see `anaphor_rewrite_would_drop_this_way_binding`.
         if anaphor_rewrite_would_drop_this_way_binding(&sub_lower, &sub_clause.effect) {
@@ -37754,7 +37808,10 @@ fn try_split_damage_compound_with_damage_context(
     // CR 608.2k carve-out (issue #319): preserve TriggeringSource bindings
     // produced by `resolve_pronoun_target` in typed-trigger-subject context.
     let sub_lower = sub_text.to_lowercase();
-    if has_anaphoric_reference(&sub_lower) && !ctx_has_typed_trigger_subject(ctx) {
+    if has_anaphoric_reference(&sub_lower)
+        && !ctx_has_typed_trigger_subject(ctx)
+        && !this_way_relative_owns_the_anaphor(&sub_lower, &sub_clause.effect)
+    {
         // CR 608.2c: same fail-closed refusal as the chunk-loop arms —
         // see `anaphor_rewrite_would_drop_this_way_binding`.
         if anaphor_rewrite_would_drop_this_way_binding(&sub_lower, &sub_clause.effect) {
@@ -40438,6 +40495,37 @@ fn anaphor_is_the_entry_attach_host(clause: &ParsedEffectClause) -> bool {
 /// targets instead of the produced objects, so callers refuse the clause
 /// instead of rewriting. An anaphor that only names the entry host of the
 /// clause's own Attach (`anaphor_is_the_entry_attach_host`) is never rewritten.
+/// CR 608.2c: True when the clause's only object anaphor is the one inside its
+/// own "that had … put on it this way" relative clause ("double the number of
+/// +1/+1 counters on each creature that had a +1/+1 counter put on it this way"
+/// — Fangs of Kalonia), and its target is the tracked set that relative clause
+/// names. That "it" is the relative clause's own subject, already bound by the
+/// set, so there is nothing for the parent-target rewriter to bind.
+fn this_way_relative_owns_the_anaphor(text_lower: &str, effect: &Effect) -> bool {
+    if !effect
+        .target_filter()
+        .is_some_and(TargetFilter::references_tracked_set)
+    {
+        return false;
+    }
+    let Some((offset, (), rest)) =
+        nom_primitives::scan_at_word_boundaries_with_offset(text_lower, |i| {
+            value(
+                (),
+                (
+                    tag("put on "),
+                    alt((tag("it"), tag("them"))),
+                    tag(" this way"),
+                ),
+            )
+            .parse(i)
+        })
+    else {
+        return false;
+    };
+    !has_anaphoric_reference(&text_lower[..offset]) && !has_anaphoric_reference(rest)
+}
+
 fn anaphor_rewrite_would_drop_this_way_binding(text_lower: &str, effect: &Effect) -> bool {
     scan_contains_phrase(text_lower, "this way")
         && effect
@@ -41874,6 +41962,61 @@ fn this_way_demonstrative_amount_keeps_declared_recipient(
         && nom_target::parse_declared_target_prefix(recipient).is_ok()
 }
 
+/// CR 601.2c + CR 702.33d: a paid-cost gate ("If this spell was kicked, it
+/// deals 5 damage to target player or planeswalker" — Unstable Footing; "…, it
+/// deals damage equal to that permanent's mana value to target creature" —
+/// Orim's Thunder) names the source itself, so the gated clause's "it" is the
+/// source that deals the damage, and the target the clause declares is one the
+/// spell requires only when that cost was paid, never the earlier instruction's
+/// target. An anaphor in the amount reads the earlier object and does not name
+/// the recipient. Returns whether the clause keeps its declared recipient, so
+/// the caller skips the parent-target rewrite.
+fn paid_cost_gate_subject_keeps_declared_recipient(
+    condition: Option<&AbilityCondition>,
+    effect: &Effect,
+    lower: &str,
+) -> bool {
+    if !matches!(
+        condition,
+        Some(
+            AbilityCondition::AdditionalCostPaid { .. }
+                | AbilityCondition::AdditionalCostPaidInstead
+        )
+    ) {
+        return false;
+    }
+    let Effect::DealDamage {
+        target,
+        damage_source: None,
+        ..
+    } = effect
+    else {
+        return false;
+    };
+    if matches!(
+        target,
+        TargetFilter::ParentTarget
+            | TargetFilter::ParentTargetController
+            | TargetFilter::ParentTargetOwner
+            | TargetFilter::SelfRef
+    ) {
+        return false;
+    }
+    let Ok((after_subject, _)) = (
+        tag::<_, _, OracleError<'_>>("it deals"),
+        opt(tag(" damage")),
+    )
+        .parse(lower)
+    else {
+        return false;
+    };
+    let Some(recipient) = explicit_self_damage_recipient(after_subject) else {
+        return false;
+    };
+    !has_anaphoric_reference(recipient)
+        && nom_target::parse_declared_target_prefix(recipient).is_ok()
+}
+
 /// CR 603.12 + CR 120.1 + CR 608.2c: "When a creature is put onto the
 /// battlefield this way, it deals damage equal to its power to target creature
 /// an opponent controls" (Vivien's Invocation). "It" is the object the "this
@@ -42585,6 +42728,7 @@ fn chain_has_prior_typed_referent_for(
         if has_typed_target_widened(&prev.parsed.effect)
             || matches!(prev.parsed.effect, Effect::SearchLibrary { .. })
             || is_single_object_choice(&prev.parsed.effect, number)
+            || puts_one_looked_at_card_onto_battlefield(&prev.parsed, number)
         {
             return true;
         }
@@ -42635,6 +42779,27 @@ fn is_single_object_choice(effect: &Effect, number: AnaphorNumber) -> bool {
         } => number == AnaphorNumber::Singular && !matches!(zone_owner, ZoneOwner::Each(_)),
         _ => false,
     }
+}
+
+/// CR 608.2c: "You may put a creature card from among them onto the
+/// battlefield. It gains …" — the one card a look or reveal put onto the
+/// battlefield is the antecedent of the next bare "it" (Aethermage's Touch,
+/// Winota, Joiner of Forces), never the spell or the trigger's subject. A
+/// placement of several cards ("any number of … cards") is named by "them".
+fn puts_one_looked_at_card_onto_battlefield(
+    clause: &ParsedEffectClause,
+    number: AnaphorNumber,
+) -> bool {
+    number == AnaphorNumber::Singular
+        && clause.multi_target.is_none()
+        && matches!(
+            clause.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::TrackedSetFiltered { .. },
+                ..
+            }
+        )
 }
 
 /// CR 608.2c (rules of English): the grammatical number of the object anaphor
@@ -54101,8 +54266,12 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // with the revealed player's `ControllerRef` swapped in for `You`.
     // "...exiled cards" phrasings are unambiguous (the antecedent noun is
     // explicitly "exiled") and always keep the `ExiledBySource` binding.
+    // CR 608.2c + CR 701.20a: "from among cards revealed this way" (Sunbird's
+    // Invocation) names the same set as "them" after the reveal that showed
+    // those cards.
     if scan_contains_phrase(rest, "from among them")
         || scan_contains_phrase(rest, "from among those cards")
+        || scan_contains_phrase(rest, "from among cards revealed this way")
     {
         if !ctx.chain_prior_publishers.includes_exile() {
             if let Some(controller) = ctx
@@ -54912,13 +55081,16 @@ fn parse_elliptic_relative_mv_constraint(lower: &str) -> Option<CastPermissionCo
     })
 }
 
-/// Dig-peek-family constraint: `... from among them ... with mana value N or less`.
+/// Dig-peek-family constraint: `... from among them ... with mana value N or less`
+/// (also `from among cards revealed this way` — Sunbird's Invocation).
 /// CR 202.3: mana value is the comparison subject. CR 601.2e: the suffix gates
-/// cast legality. The `from among them` guard excludes unrelated mana-value
+/// cast legality. The `from among` guard excludes unrelated mana-value
 /// suffixes, including total-mana-value caps.
 fn parse_dig_peek_suffix_mv_constraint(lower: &str) -> Option<CastPermissionConstraint> {
     type E<'a> = OracleError<'a>;
-    if !nom_primitives::scan_contains(lower, "from among them") {
+    if !nom_primitives::scan_contains(lower, "from among them")
+        && !nom_primitives::scan_contains(lower, "from among cards revealed this way")
+    {
         return None;
     }
     let (after_anchor, _) = many_till(anychar, tag::<_, _, E>("with mana value "))
@@ -55513,6 +55685,98 @@ fn prior_clause_grants_a_cast_without_mana_spend_permission(clauses: &[ClauseIr]
             )
             .is_some()
         })
+}
+
+/// CR 611.2c: "That spell has|gains <keyword>[ and <keyword>]." — the keyword
+/// rider of a cast grant. `None` for any other sentence.
+fn try_parse_spell_keyword_rider(text: &str) -> Option<Vec<Keyword>> {
+    let lower = text.to_lowercase();
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("that spell "),
+        alt((tag("has "), tag("gains "))),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    rider_keyword_list(rest.trim_end_matches('.'))
+}
+
+/// A keyword list ("undaunted", "deathtouch and lifelink"), each item read by
+/// the granted-keyword authority.
+fn rider_keyword_list(text: &str) -> Option<Vec<Keyword>> {
+    if let Some(keyword) = super::oracle_keyword::parse_granted_keyword_fragment(text) {
+        return Some(vec![keyword]);
+    }
+    let (rest, (head, _)) = many_till(
+        anychar::<_, OracleError<'_>>,
+        alt((tag(", and "), tag(" and "), tag(", "))),
+    )
+    .parse(text)
+    .ok()?;
+    let head: String = head.into_iter().collect();
+    let mut keywords = vec![super::oracle_keyword::parse_granted_keyword_fragment(
+        &head,
+    )?];
+    keywords.extend(rider_keyword_list(rest)?);
+    Some(keywords)
+}
+
+/// CR 601.2a: the cards the immediately preceding cast-from-exile grant reached
+/// ("you may cast it"), when the last emitted clause is that grant.
+fn prior_exile_cast_grant_target(clauses: &[ClauseIr]) -> Option<TargetFilter> {
+    let clause = clauses
+        .iter()
+        .rev()
+        .find(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))?;
+    match &clause.parsed.effect {
+        Effect::GrantCastingPermission {
+            permission: CastingPermission::PlayFromExile { .. },
+            target,
+            ..
+        } if matches!(
+            target,
+            TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+        ) =>
+        {
+            Some(target.clone())
+        }
+        _ => None,
+    }
+}
+
+/// CR 611.2c + CR 601.2f: the spell-keyword grant for the cards a cast grant
+/// reached — a player grant (`CastWithKeyword`, the "spells you cast have
+/// <keyword>" building block) restricted to those cards cast from exile. The
+/// cards are fixed at resolution (`effects::effect` freezes the tracked set).
+/// It lasts as long as the grant can: once the card leaves exile other than by
+/// being cast this way, "cast from exile" no longer describes it.
+fn spell_keyword_rider_effect(keywords: Vec<Keyword>, card: TargetFilter) -> Effect {
+    let affected = TargetFilter::And {
+        filters: vec![
+            card,
+            TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::InZone { zone: Zone::Exile }]),
+            ),
+        ],
+    };
+    Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::Controller)
+            .modifications(
+                keywords
+                    .into_iter()
+                    .map(|keyword| ContinuousModification::GrantStaticAbility {
+                        definition: Box::new(
+                            StaticDefinition::new(StaticMode::CastWithKeyword { keyword })
+                                .affected(affected.clone())
+                                .resolution_installed(),
+                        ),
+                    })
+                    .collect(),
+            )],
+        duration: Some(Duration::Permanent),
+        target: None,
+        end_cost: None,
+    }
 }
 
 /// CR 609.4b: Stamp `permission` onto the cast grant the rider follows — in
@@ -58399,10 +58663,15 @@ fn classify_prior_clause(clause: &ClauseIr) -> ChainPriorPublishers {
 /// predicate, and the `DigBarePrivatePeek` antecedent role so the three sites
 /// cannot drift on which `Dig` shape counts as a bare peek.
 pub(super) fn effect_is_bare_private_peek(effect: &Effect) -> bool {
+    matches!(effect, Effect::Dig { reveal: false, .. }) && effect_is_bare_library_peek(effect)
+}
+
+/// A RAW `Dig` that keeps nothing and moves nothing, whether it reveals the
+/// cards or only looks at them (CR 701.20b + CR 701.20e: neither moves them).
+fn effect_is_bare_library_peek(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::Dig {
-            reveal: false,
             keep_count: None | Some(0),
             keep_count_expr: None,
             filter: TargetFilter::Any,
@@ -58413,11 +58682,12 @@ pub(super) fn effect_is_bare_private_peek(effect: &Effect) -> bool {
     )
 }
 
-/// A "look at the top N cards of your library" peek: a RAW `Dig` that reveals
-/// nothing, keeps nothing, moves nothing, and reads the controller's own
-/// library. CR 701.20e — looking leaves the cards in the library.
+/// A "look at" or "reveal the top N cards of your library" peek: a RAW `Dig`
+/// that keeps nothing, moves nothing, and reads the controller's own library.
+/// CR 701.20e — looking leaves the cards in the library; CR 701.20b — so does
+/// revealing them (Sunbird's Invocation reveals, then casts one of them).
 fn clause_ir_is_self_library_peek(clause: &ClauseIr) -> bool {
-    effect_is_bare_private_peek(&clause.parsed.effect)
+    effect_is_bare_library_peek(&clause.parsed.effect)
         && matches!(
             &clause.parsed.effect,
             Effect::Dig {
@@ -69848,6 +70118,28 @@ fn parse_effect_chain_ir_body(
             }
         }
 
+        // CR 611.2c + CR 601.2f: "That spell has <keyword>." after a cast-from-exile
+        // grant ("For as long as that card remains exiled, you may cast it. That
+        // spell has undaunted." — Durnan of the Yawning Portal) gives the keyword
+        // to the spell cast through that grant, not to the ability's source.
+        if let Some(effect) = try_parse_spell_keyword_rider(normalized_text)
+            .zip(prior_exile_cast_grant_target(builder.clauses()))
+            .map(|(keywords, card)| spell_keyword_rider_effect(keywords, card))
+        {
+            builder
+                .clause(
+                    normalized_text,
+                    parsed_clause(effect),
+                    chunk.boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .push();
+            continue;
+        }
+
         // CR 118.14 + CR 609.4b: Any-color / any-type mana rider — "[, and you
         // may] spend mana as though it were mana of any color to cast that
         // spell" / "Mana of any type can be spent to cast spells this way". It
@@ -72578,6 +72870,21 @@ fn parse_effect_chain_ir_body(
         } else {
             None
         };
+        // CR 608.2c: a conjugated ", then <verb>" after an owner-library
+        // shuffle its own subject performed ("Its owner shuffles it …, then
+        // investigates.") continues that subject (`parent_object_actor_scope`).
+        let carried_player_scope = carried_player_scope.or_else(|| {
+            let after_then = chunk_idx
+                .checked_sub(1)
+                .and_then(|prev| chunks.get(prev))
+                .is_some_and(|prev| prev.boundary_after == Some(ClauseBoundary::Then));
+            (player_scope.is_none()
+                && after_then
+                && sequence::starts_with_conjugated_clause_verb(&text))
+            .then(|| builder.clauses().last())
+            .flatten()
+            .and_then(|clause| parent_object_actor_scope(&clause.parsed))
+        });
         // CR 608.2d: When the optional prefix ("each opponent may") carries an
         // implicit per-player iteration, propagate it to the ability so the
         // OptionalEffectChoice is emitted once per matching player.
@@ -75019,6 +75326,11 @@ fn parse_effect_chain_ir_body(
                 &clause.effect,
                 &text_lower,
             )
+            && !paid_cost_gate_subject_keeps_declared_recipient(
+                condition.as_ref(),
+                &clause.effect,
+                &text_lower,
+            )
             && !bind_demonstrative_subject_damage_to_fresh_target(
                 &mut clause.effect,
                 &recipient_anaphor_lower,
@@ -75030,7 +75342,9 @@ fn parse_effect_chain_ir_body(
             // (see `anaphor_rewrite_would_drop_this_way_binding`).
             // CR 303.4f + CR 701.3a: an anaphor that names the entry host of
             // the clause's own Attach is already bound there.
-            if !anaphor_is_the_entry_attach_host(&clause) {
+            if !anaphor_is_the_entry_attach_host(&clause)
+                && !this_way_relative_owns_the_anaphor(&text_lower, &clause.effect)
+            {
                 if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
                     let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
                     clause.effect = Effect::unimplemented(verb, text.as_str());
@@ -75124,7 +75438,9 @@ fn parse_effect_chain_ir_body(
             // above — see `anaphor_rewrite_would_drop_this_way_binding`.
             // CR 303.4f + CR 701.3a: an anaphor that names the entry host of
             // the clause's own Attach is already bound there.
-            if !anaphor_is_the_entry_attach_host(&clause) {
+            if !anaphor_is_the_entry_attach_host(&clause)
+                && !this_way_relative_owns_the_anaphor(&text_lower, &clause.effect)
+            {
                 if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
                     let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
                     clause.effect = Effect::unimplemented(verb, text.as_str());
@@ -75173,7 +75489,9 @@ fn parse_effect_chain_ir_body(
             // above — see `anaphor_rewrite_would_drop_this_way_binding`.
             // CR 303.4f + CR 701.3a: an anaphor that names the entry host of
             // the clause's own Attach is already bound there.
-            if !anaphor_is_the_entry_attach_host(&clause) {
+            if !anaphor_is_the_entry_attach_host(&clause)
+                && !this_way_relative_owns_the_anaphor(&text_lower, &clause.effect)
+            {
                 if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
                     let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
                     clause.effect = Effect::unimplemented(verb, text.as_str());

@@ -4,9 +4,9 @@ use crate::types::ability::{
     AbilityBlockReason, AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityTag,
     ActivationManaPaymentRestriction, AdditionalCost, AttachmentReferent, BoardWideCostModifier,
     CardPlayMode, CardSelectionMode, CardTypeSetSource, CastCostModifier, CastTimingPermission,
-    CastingPermission, ChoiceType, CombatRelationSubject, ContinuousModification, ControllerRef,
-    CostMoveOutcome, CostObjectCount, CostPaidObjectSnapshot, CostReduction, CountScope,
-    CounterCostSelection, Duration, Effect, EffectKind, FilterProp, GameRestriction,
+    CastingPermission, ChoiceType, CombatRelationSubject, Comparator, ContinuousModification,
+    ControllerRef, CostMoveOutcome, CostObjectCount, CostPaidObjectSnapshot, CostReduction,
+    CountScope, CounterCostSelection, Duration, Effect, EffectKind, FilterProp, GameRestriction,
     ModalSelectionCondition, NameStickerSet, ObjectScope, ParsedCondition, PlayFromExileProvenance,
     PlayPermissionStart, PlayerFilter, PlayerRelation, PlayerScope, ProhibitedActivity,
     QuantityExpr, QuantityRef, ResolvedAbility, RestrictionPlayerScope, SacrificeCost,
@@ -15079,25 +15079,66 @@ pub(crate) fn compute_spend_only_on_x_generic_count(
 }
 
 /// CR 107.3a + CR 601.2b: the highest X the caster may announce for this
-/// spell under its own "X can't be greater than <quantity>" restriction, read
-/// against the game state at announcement. `None` when the spell prints no
-/// such bound.
+/// spell under its own announcement bounds ("X can't be greater than
+/// <quantity>"), read against the game state at announcement. `None` when the
+/// spell prints no upper bound.
 pub(crate) fn announced_x_cap(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
 ) -> Option<u32> {
-    let obj = state.objects.get(&object_id)?;
-    obj.casting_restrictions
-        .iter()
-        .filter_map(|restriction| match restriction {
-            crate::types::ability::CastingRestriction::AnnouncedXAtMost { maximum } => Some(
-                crate::game::quantity::resolve_quantity(state, maximum, player, object_id).max(0)
-                    as u32,
-            ),
-            _ => None,
+    announced_x_bounds(state, player, object_id)
+        .filter_map(|(comparator, bound)| match comparator {
+            Comparator::LE | Comparator::EQ => Some(bound),
+            Comparator::LT => Some(bound - 1),
+            // `NE` excludes one value rather than ending the range; no printed
+            // announcement bound reads that way.
+            Comparator::GE | Comparator::GT | Comparator::NE => None,
         })
         .min()
+        .map(|cap| cap.max(0) as u32)
+}
+
+/// CR 107.3a + CR 601.2b: the lowest X the caster may announce for this spell
+/// under its own announcement bounds ("X can't be 0." beside a kicker {X}),
+/// read against the game state at announcement. `None` when the spell prints
+/// no lower bound. CR 107.1b: an announced value is never negative.
+pub(crate) fn announced_x_floor(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> Option<u32> {
+    announced_x_bounds(state, player, object_id)
+        .filter_map(|(comparator, bound)| match comparator {
+            Comparator::GE | Comparator::EQ => Some(bound),
+            Comparator::GT => Some(bound + 1),
+            Comparator::LE | Comparator::LT | Comparator::NE => None,
+        })
+        .max()
+        .map(|floor| floor.max(0) as u32)
+}
+
+/// Each `X <comparator> bound` announcement bound the spell prints, with the
+/// bound resolved against the game state now.
+fn announced_x_bounds<'a>(
+    state: &'a GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> impl Iterator<Item = (Comparator, i32)> + 'a {
+    state
+        .objects
+        .get(&object_id)
+        .into_iter()
+        .flat_map(|obj| obj.casting_restrictions.iter())
+        .filter_map(move |restriction| match restriction {
+            crate::types::ability::CastingRestriction::AnnouncedXBound { comparator, bound } => {
+                Some((
+                    *comparator,
+                    crate::game::quantity::resolve_quantity(state, bound, player, object_id),
+                ))
+            }
+            _ => None,
+        })
 }
 
 /// CR 601.2b / CR 601.2h: Return any color restrictions on paying {X} and the count of
@@ -25636,6 +25677,37 @@ fn continue_with_prepared(
             prepared.alternative_cost_keyword.clone(),
             events,
         );
+    } else if let Some(optional) = requires_additional_cost_declaration_before_targets(&resolved)
+        .then(|| optional_additional_cost_of(state, prepared.object_id))
+        .flatten()
+    {
+        // CR 601.2b + CR 601.2c: an optional additional cost the queue does not
+        // carry ("you may collect evidence 6" — Deadly Cover-Up) is announced
+        // before targets too, so a part that has its effect only if it was paid
+        // declares its targets with that payment known.
+        return casting_costs::begin_optional_cost_before_targets(
+            state,
+            player,
+            prepared.object_id,
+            prepared.card_id,
+            resolved,
+            prepared.mana_cost,
+            Some(prepared.base_mana_cost.clone()),
+            optional,
+            SpellCostSource::Other,
+            prepared.casting_variant,
+            prepared.casting_permission_index,
+            prepared.cast_timing_permission,
+            prepared
+                .ability_def
+                .as_ref()
+                .and_then(|a| a.distribute.clone()),
+            prepared.origin_zone,
+            prepared.payment_mode,
+            prepared.linked_exile.clone(),
+            prepared.alternative_cost_keyword.clone(),
+            events,
+        );
     }
 
     let mut target_slots = build_target_slots(state, &resolved)?;
@@ -25951,6 +26023,17 @@ fn modal_requires_additional_cost_declaration(modal: &crate::types::ability::Mod
     })
 }
 
+/// CR 601.2b: the object's own optional additional cost ("you may collect
+/// evidence 6"), when it has one.
+fn optional_additional_cost_of(state: &GameState, object_id: ObjectId) -> Option<AdditionalCost> {
+    state
+        .objects
+        .get(&object_id)?
+        .additional_cost
+        .clone()
+        .filter(|cost| matches!(cost, AdditionalCost::Optional { .. }))
+}
+
 pub(crate) fn requires_additional_cost_declaration_before_targets(
     ability: &ResolvedAbility,
 ) -> bool {
@@ -25981,6 +26064,21 @@ pub(crate) fn requires_additional_cost_declaration_before_targets(
             if matches!(
                 sub_ability.condition,
                 Some(AbilityCondition::AdditionalCostPaidInstead)
+            ) && super::ability_utils::node_has_stack_target_declaration(sub_ability)
+            {
+                return true;
+            }
+            // CR 702.33g + CR 601.2c: a part of the spell that has its effect only
+            // if the spell was kicked declares its targets only if it was kicked
+            // ("If this spell was kicked, it deals 5 damage to target player or
+            // planeswalker" — Unstable Footing), so the kicker is announced first.
+            if matches!(
+                sub_ability.condition,
+                Some(AbilityCondition::AdditionalCostPaid {
+                    subject: crate::types::ability::ObjectScope::Source,
+                    origin: None,
+                    ..
+                })
             ) && super::ability_utils::node_has_stack_target_declaration(sub_ability)
             {
                 return true;
@@ -26414,6 +26512,11 @@ fn legal_target_slots_for_castable_spell_in_flushed_state(
         // CR 601.2c + CR 702.174a/m: parity with the live-cast gate — defer when
         // Gift or Instead needs pre-target declaration and the effective queue
         // is non-empty.
+        return Ok(Vec::new());
+    } else if requires_additional_cost_declaration_before_targets(&resolved)
+        && optional_additional_cost_of(state, prepared.object_id).is_some()
+    {
+        // CR 601.2b: parity with the live-cast gate for an unqueued optional cost.
         return Ok(Vec::new());
     }
 

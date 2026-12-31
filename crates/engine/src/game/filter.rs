@@ -11252,6 +11252,13 @@ fn spell_object_matches_filter_inner_unchecked(
             all_creature_types,
             context,
         ),
+        // CR 109.1 + CR 601.2a: a filter frozen to one card at resolution ("That
+        // spell has undaunted." — Durnan of the Yawning Portal) names the spell
+        // being cast only when it is that card. A spell-cast history record has
+        // no object identity to compare, so it fails closed.
+        TargetFilter::SpecificObject { id } => context
+            .and_then(|context| context.spell_object_id)
+            .is_some_and(|spell| spell == *id),
         TargetFilter::None
         | TargetFilter::Player
         // CR 118.12a: unless-payer population, never an object filter.
@@ -11269,7 +11276,6 @@ fn spell_object_matches_filter_inner_unchecked(
         | TargetFilter::SourceOrPaired
         | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
-        | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
         | TargetFilter::PlayerWhoChoseLabel { .. }
         | TargetFilter::PlayerMatching { .. }
@@ -12393,6 +12399,31 @@ fn is_source_departure_successor(
                 ability.is_own_departure_successor_in(state, object.zone, None)
             })
     })
+}
+
+/// CR 607.2c + CR 603.10a: the battlefield incarnation that held the linked
+/// abilities when a phase-delayed ability was created by that object's own
+/// departure ("When this creature leaves the battlefield, exile all tokens
+/// created with it at the beginning of the next end step" — Arcane Artisan).
+/// The delayed ability's source binding may follow the source to the object it
+/// became (CR 400.7e lets the trigger find it), but "created with it" still
+/// names the permanent that created the tokens. The departure the delayed
+/// ability carries records that permanent exactly.
+fn departed_linked_source(source: &SourceContext<'_>) -> Option<ObjectIncarnationRef> {
+    let event = source.ability?.context.creation_lookback_event.as_deref()?;
+    let crate::types::events::GameEvent::ZoneChanged {
+        object_id,
+        from: Some(Zone::Battlefield),
+        record,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    (*object_id == source.id)
+        .then(|| record.trigger_source_context())
+        .flatten()
+        .map(|context| context.identity.reference)
 }
 
 /// CR 607.2c + CR 400.7: the exact source incarnation "[this object]" names in
@@ -14668,9 +14699,12 @@ fn matches_filter_prop(
             .is_none_or(|trigger_object| !trigger_object.is_object(obj)),
         // CR 607.2c + CR 701.7a: put onto the battlefield (a token: created) by an
         // effect of this exact source incarnation.
-        FilterProp::PutOntoBattlefieldWithSource => obj
-            .entered_via_ability_source
-            .is_some_and(|stamp| provenance_source(state, source) == Some(stamp)),
+        FilterProp::PutOntoBattlefieldWithSource => {
+            obj.entered_via_ability_source.is_some_and(|stamp| {
+                provenance_source(state, source) == Some(stamp)
+                    || departed_linked_source(source) == Some(stamp)
+            })
+        }
         // CR 603.2c + CR 400.7: "one of them" in a batched trigger's body — the
         // object must be one the resolving trigger's event batch carried, and
         // still that same object.

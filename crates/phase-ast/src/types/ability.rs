@@ -25052,7 +25052,8 @@ impl AbilityCost {
     /// CR 118.3 + CR 115.10a: the object filter of an effect-as-cost whose
     /// instruction acts on one object the payer chooses while paying — "put a
     /// +1/+1 counter on a creature an opponent controls" (Sheltering Ancient),
-    /// "gain control of a land you don't control" (Herald of Leshrac). The
+    /// "gain control of a land you don't control" (Herald of Leshrac), "untap a
+    /// tapped creature you control" (Halo Fountain). The
     /// object is described, never targeted: a cost names no "target", so
     /// hexproof and protection don't stop the choice (CR 115.10a). The object
     /// may sit outside the battlefield ("a card from your graveyard").
@@ -25072,6 +25073,13 @@ impl AbilityCost {
             }
             | Effect::GainControl {
                 target: filter @ TargetFilter::Typed(_),
+            } => Some(filter),
+            // CR 118.3 + CR 701.26b: "untap a tapped creature you control" (Halo
+            // Fountain, Crackleburr) — the payer untaps one permanent it chooses.
+            Effect::SetTapState {
+                target: filter @ TargetFilter::Typed(_),
+                scope: EffectScope::Single,
+                state: TapStateChange::Untap,
             } => Some(filter),
             // CR 118.3 + CR 400.3: "put a card from your graveyard on the bottom of your
             // library" (Anurid Scavenger) — one chosen card per leg, to its owner's
@@ -34035,6 +34043,13 @@ pub fn effect_target_slot_filter(effect: &Effect) -> Option<QuantitySlotDerivati
             ..
         }
         | Effect::DoublePTAll { target, .. } => filter_target_slot_filter(target),
+        // CR 115.1 + CR 118.1: a resolution payment whose amount reads a target
+        // ("you may pay an amount of {E} equal to target nonland permanent's
+        // mana value", Behemoth of Vault 0) announces that target as its slot.
+        Effect::PayCost {
+            cost: AbilityCost::PayEnergy { amount } | AbilityCost::PayLife { amount },
+            ..
+        } => quantity_expr_target_slot_filter(amount),
         _ => None,
     }
 }
@@ -44124,13 +44139,16 @@ pub enum CastingRestriction {
     SpendOnlyOnX {
         colors: Vec<ManaColor>,
     },
-    /// CR 107.3a + CR 601.2b: "X can't be greater than <quantity>." — an
-    /// upper bound on the value of X the caster may announce for this spell's
-    /// {X}. Read when the announcement's legal range is computed, against the
-    /// game state at announcement (Open the Way: "the number of players in the
-    /// game"). Never a timing gate.
-    AnnouncedXAtMost {
-        maximum: QuantityExpr,
+    /// CR 107.3a + CR 601.2b: a bound the value of X the caster announces for
+    /// this spell's {X} must meet — `X <comparator> bound`. "X can't be greater
+    /// than <quantity>." is `LE` (Open the Way: "the number of players in the
+    /// game"); "X can't be 0." beside a kicker {X} is `GE 1` (Thieving
+    /// Skydiver; CR 107.1b: no announced value is negative). Read when the
+    /// announcement's legal range is computed, against the game state at
+    /// announcement. Never a timing gate.
+    AnnouncedXBound {
+        comparator: Comparator,
+        bound: QuantityExpr,
     },
     /// CR 601.3 + CR 113.6f: "You may cast this card from your graveyard, but
     /// not from anywhere else." (Haakon, Stromgald Scourge) — restricts WHERE

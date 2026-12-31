@@ -230,7 +230,8 @@ fn resolve_battlefield(
 
 /// CR 700.3 + CR 608.2d: RevealedFromLibraryTop pile source — the Fact or Fiction
 /// path. Reveal top N cards, an opponent separates them into two piles, controller
-/// chooses one pile.
+/// chooses one pile. Under a `Controller` partition subject the controller
+/// separates them and an opponent chooses (Steam Augury).
 #[allow(clippy::too_many_arguments)]
 fn resolve_revealed_from_library_top(
     state: &mut GameState,
@@ -319,6 +320,24 @@ fn resolve_revealed_from_library_top(
     let eligible: crate::im::Vector<ObjectId> = revealed_ids.into_iter().collect();
 
     let ps = PileSource::RevealedFromLibraryTop { count };
+    // CR 700.3 + CR 608.2d: "separate them into two piles. An opponent chooses
+    // one of those piles" (Steam Augury) — the controller partitions; under
+    // `OpponentOfSubject` the controller then picks which opponent chooses.
+    if matches!(partition_subject, VoterScope::Controller) {
+        state.waiting_for = WaitingFor::SeparatePilesPartition {
+            player: controller,
+            eligible,
+            remaining_subjects: crate::im::Vector::new(),
+            completed: crate::im::Vector::new(),
+            chooser: chooser_id,
+            chosen_pile_effect: Box::new(chosen_pile_effect.clone()),
+            unchosen_pile_effect: unchosen_pile_effect.clone(),
+            source_id: ability.source_id,
+            pile_source: ps,
+            chooser_rule,
+        };
+        return Ok(());
+    }
     if candidates.len() >= 2 {
         // Multiplayer: surface a choice prompt for the controller.
         state.waiting_for = WaitingFor::SeparatePilesChooseOpponent {

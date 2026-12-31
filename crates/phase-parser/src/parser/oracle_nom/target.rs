@@ -1129,8 +1129,23 @@ fn parse_ability_source_suffix(input: &str) -> OracleResult<'_, TargetFilter> {
     if matches!(filter, TargetFilter::Any) || rest.len() == after_from.len() {
         return Err(oracle_err(input));
     }
-    let (rest, _) = opt(tag(" source")).parse(rest)?;
-    Ok((rest, filter))
+    // The type phrase may already have eaten the space before the head noun
+    // ("another legendary source" leaves "source …").
+    let (rest, _) = opt((opt(tag(" ")), tag("source"))).parse(rest)?;
+    // CR 903.3: a commander relative clause right after the source noun names
+    // the SOURCE ("from another legendary source that's not a commander"), not
+    // the stack object; every other trailing "that …" clause stays with the
+    // stack object's own suffix parser.
+    match crate::parser::oracle_target::parse_commander_relative_clause_suffix(
+        rest.trim_start(),
+        rest.len() - rest.trim_start().len(),
+    ) {
+        Some((props, consumed)) => Ok((
+            &rest[consumed..],
+            crate::parser::oracle_static::add_properties(filter, props),
+        )),
+        None => Ok((rest, filter)),
+    }
 }
 
 /// The disjunct legs of a stack-object phrase, in source order (never empty).
