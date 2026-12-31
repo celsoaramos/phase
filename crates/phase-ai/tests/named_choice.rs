@@ -4,8 +4,13 @@
 //! Report (owner, 2026-10-30): Giver of Runes answered "White" against a red
 //! spell, and Cabal Therapy named the robot's own card.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::types::actions::GameAction;
+use engine::types::card::CardFace;
+use engine::types::card_type::CoreType;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaType, ManaUnit};
@@ -184,20 +189,30 @@ fn cabal_therapy_first_name(
     // Hidden unless revealed: the AI must never read the opponent's hand.
     let counterspell = scenario.add_card_to_hand(P1, "Counterspell");
     let mut runner = scenario.build();
-    runner.state_mut().all_card_names = [
-        "Cabal Therapy",
-        "Thoughtseize",
-        "Swamp",
-        "Mountain",
-        "Lightning Bolt",
-        "Goblin Guide",
-        "Counterspell",
-        "Grizzly Bears",
+    // CR 201.4a: "choose a nonland card name" reads each name's card face, so
+    // the prompt needs the faces as well as the names.
+    let faces: HashMap<String, CardFace> = [
+        ("Cabal Therapy", CoreType::Sorcery),
+        ("Thoughtseize", CoreType::Sorcery),
+        ("Swamp", CoreType::Land),
+        ("Mountain", CoreType::Land),
+        ("Lightning Bolt", CoreType::Instant),
+        ("Goblin Guide", CoreType::Creature),
+        ("Counterspell", CoreType::Instant),
+        ("Grizzly Bears", CoreType::Creature),
     ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect::<Vec<_>>()
-    .into();
+    .into_iter()
+    .map(|(name, core_type)| {
+        let mut face = CardFace {
+            name: name.to_string(),
+            ..CardFace::default()
+        };
+        face.card_type.core_types.push(core_type);
+        (name.to_lowercase(), face)
+    })
+    .collect();
+    runner.state_mut().all_card_names = faces.values().map(|face| face.name.clone()).collect();
+    runner.state_mut().card_face_registry = Arc::new(faces);
     if reveal_counterspell {
         runner
             .state_mut()
