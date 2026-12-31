@@ -1811,6 +1811,10 @@ fn parse_activation_source_quality(input: &str) -> OracleResult<'_, String> {
             take_until::<_, _, OracleError<'_>>(" source"),
             alt((tag(" sources"), tag(" source"))),
         ),
+        terminated(
+            take_until::<_, _, OracleError<'_>>(" permanent"),
+            alt((tag(" permanents"), tag(" permanent"))),
+        ),
         nom_rest,
     ))
     .parse(input)?;
@@ -2630,14 +2634,28 @@ fn parse_disjunctive_cast_clauses(rest: &str) -> Option<ManaSpendRestriction> {
     }
 
     let mut subs = Vec::with_capacity(fragments.len());
+    // A type union inside one clause can sit beside another clause ("an instant or
+    // sorcery spell or a kicked spell"): a fragment that is no clause by itself is
+    // read together with the next one.
+    let mut open_at: Option<usize> = None;
     for fragment in fragments {
-        let restriction = parse_disjunctive_clause(fragment)?;
+        let start = fragment.as_ptr() as usize - rest.as_ptr() as usize;
+        let end = start + fragment.len();
+        let clause_start = open_at.unwrap_or(start);
+        let Some(restriction) = parse_disjunctive_clause(&rest[clause_start..end]) else {
+            open_at = Some(clause_start);
+            continue;
+        };
+        open_at = None;
         // CR 106.6: XCostOnly defers full {X}-cost detection to its call site and
         // cannot be self-evaluated inside a disjunction — drop the whole thing.
         if matches!(restriction, ManaSpendRestriction::XCostOnly) {
             return None;
         }
         subs.push(restriction);
+    }
+    if open_at.is_some() {
+        return None;
     }
 
     // Only emit a disjunction for ≥2 successfully-parsed clauses.

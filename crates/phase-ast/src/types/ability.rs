@@ -29341,6 +29341,9 @@ pub enum Effect {
         owner: TargetFilter,
         /// Additional filter applied to the hydrated face beyond "is a creature
         /// card" (the pool is already creature-only). Defaults to `Any`.
+        /// CR 111.11: `Named` instead names the one card whose characteristics the
+        /// token has, whatever its type ("Create a Feroz's Ban token."); `mv`,
+        /// `mv_bound` and `selection` are then unread.
         #[serde(default = "default_target_filter_any")]
         type_filter: TargetFilter,
         /// CR 202.3: comparator relating a candidate's mana value to `mv_bound`.

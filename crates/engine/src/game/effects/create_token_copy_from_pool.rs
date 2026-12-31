@@ -30,7 +30,7 @@ use crate::game::printed_cards::{
     copiable_values_from_face, printed_prepare_face, printed_ref_from_face,
 };
 use crate::game::quantity::resolve_quantity_with_targets;
-use crate::types::ability::{Comparator, EffectError, EffectKind, ResolvedAbility};
+use crate::types::ability::{Comparator, EffectError, EffectKind, ResolvedAbility, TargetFilter};
 use crate::types::card::CardFace;
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
@@ -41,6 +41,7 @@ use crate::types::mana::ManaCost;
 use crate::types::proposed_event::{CopyTokenSpec, TokenAttackRequest};
 use rand::Rng;
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 pub fn resolve(
     state: &mut GameState,
@@ -67,78 +68,35 @@ pub fn resolve(
     let owner_filter = owner.clone();
     let type_filter = type_filter.clone();
 
-    // 2. CR 202.3: Resolve the mana-value bound. `resolve_quantity_with_targets`
-    // threads `ability.chosen_x`, so the Momir `Variable { "X" }` bound reads the
-    // X the activator paid.
-    let bound = resolve_quantity_with_targets(state, mv_bound, ability);
-
-    // 3. CR 707.2 + CR 202.3: the draw source. Cloning the handle is an `Arc`
-    // bump; it also releases the borrow on `state` so `state.rng` is free below.
-    let Some(db) = state.card_db.clone() else {
-        // A missing handle is an installation bug, not a game situation:
-        // `install_card_db` runs on every path that builds or restores a game.
-        // Resolve as CR 609.3 "do as much as possible" rather than aborting a
-        // live game, but say so loudly — silently making no token is exactly
-        // the failure mode that would otherwise go unnoticed.
-        tracing::error!(
-            "CreateTokenCopyFromPool resolved with no card database installed on GameState; \
-             no token created. Every path that builds or restores a game must call \
-             game::install_card_db."
-        );
-        return no_token(state, ability, events);
-    };
-
-    // 4. CR 205 + CR 111.5 + CR 202.3: one predicate decides eligibility, used
-    // by BOTH the count and the pick below so they can never disagree. Header
-    // conjuncts first; the type filter types a candidate only when it needs the face.
-    let read = face_filter_read(&type_filter);
-    let is_candidate = |&(key, header): &(&str, FaceHeaderView<'_>)| {
-        header_is_eligible(header, mv, bound)
-            && match read {
-                FaceFilterRead::AdmitsEveryFace => true,
-                FaceFilterRead::ReadsFace => db
-                    .face_for_key(key)
-                    .is_some_and(|face| face_is_eligible(face, mv, bound, &type_filter)),
-            }
-    };
-
-    // 5. CR 608.2d: "chosen at random" has no dedicated CR, so the selection
-    // rule CR 608.2d governs. Count first, draw one index, then walk to it —
-    // this allocates nothing and consumes exactly one RNG word regardless of
-    // how large the candidate set is.
-    let face = match selection {
-        crate::types::ability::CardSelectionMode::Random => {
-            let candidates = db.face_headers_in_scan_order().filter(is_candidate).count();
-            // CR 609.3: a mana value with no qualifying creatures creates no
-            // token. Not an error.
-            if candidates == 0 {
-                return no_token(state, ability, events);
-            }
-            let index = state
-                .rng
-                .draw(RandomDraw::Outcome)
-                .random_range(0..candidates);
-            let (key, _) = db
-                .face_headers_in_scan_order()
-                .filter(is_candidate)
-                .nth(index)
-                .expect("index drawn from the counted candidate set");
-            db.face_for_key(key)
-                .expect("a candidate's key is stored in the same face index")
-                .clone()
-        }
-        crate::types::ability::CardSelectionMode::Chosen => {
-            // RUNTIME: Momir Basic never uses `Chosen` selection. Interactive
-            // "choose a creature card from the pool" is not built; this typed-but-
-            // unhandled arm is a benign no-op so the primitive stays total.
+    // CR 111.11: a token created by a card's name takes the characteristics of the
+    // card with that name; nothing is drawn or compared.
+    let (face, prepare_face) = if let TargetFilter::Named { name } = &type_filter {
+        let registered = state
+            .card_face_registry
+            .get(&name.to_lowercase())
+            .cloned()
+            .or_else(|| state.card_db.as_ref()?.get_face_by_name(name).cloned());
+        let Some(face) = registered else {
+            tracing::error!(name, "no card with this name is loaded; no token created");
             return no_token(state, ability, events);
+        };
+        let prepare_face = state
+            .card_db
+            .as_ref()
+            .and_then(|db| printed_prepare_face(db, &face));
+        (face, prepare_face)
+    } else {
+        let bound = resolve_quantity_with_targets(state, mv_bound, ability);
+        match draw_face_from_pool(state, &type_filter, mv, bound, selection) {
+            Some(drawn) => drawn,
+            None => return no_token(state, ability, events),
         }
     };
 
     // 6. CR 707.2 + CR 722.2b: Build copiable values directly from the face (no
     // battlefield source object exists for a pool pick); a preparation creature's
     // prepare spell comes from the database's sibling face.
-    let values = copiable_values_from_face(&face, printed_prepare_face(&db, &face));
+    let values = copiable_values_from_face(&face, prepare_face);
     let printed_ref = printed_ref_from_face(&face);
 
     // 7. CR 109.4 + CR 111.2: Resolve the token's creator/owner and
@@ -197,6 +155,81 @@ pub fn resolve(
     );
 
     Ok(())
+}
+
+/// Draws the face of a creature card whose mana value satisfies `mv` against `bound`
+/// (which reads the X the activator paid), with its prepare spell's face.
+fn draw_face_from_pool(
+    state: &mut GameState,
+    type_filter: &TargetFilter,
+    mv: Comparator,
+    bound: i32,
+    selection: crate::types::ability::CardSelectionMode,
+) -> Option<(CardFace, Option<Arc<crate::game::game_object::BackFaceData>>)> {
+    // CR 707.2 + CR 202.3: the draw source. Cloning the handle is an `Arc`
+    // bump; it also releases the borrow on `state` so `state.rng` is free below.
+    let Some(db) = state.card_db.clone() else {
+        // A missing handle is an installation bug, not a game situation:
+        // `install_card_db` runs on every path that builds or restores a game.
+        // Resolve as CR 609.3 "do as much as possible" rather than aborting a
+        // live game, but say so loudly — silently making no token is exactly
+        // the failure mode that would otherwise go unnoticed.
+        tracing::error!(
+            "CreateTokenCopyFromPool resolved with no card database installed on GameState; \
+             no token created. Every path that builds or restores a game must call \
+             game::install_card_db."
+        );
+        return None;
+    };
+
+    // CR 205 + CR 111.5 + CR 202.3: one predicate decides eligibility, used
+    // by BOTH the count and the pick below so they can never disagree. Header
+    // conjuncts first; the type filter types a candidate only when it needs the face.
+    let read = face_filter_read(type_filter);
+    let is_candidate = |&(key, header): &(&str, FaceHeaderView<'_>)| {
+        header_is_eligible(header, mv, bound)
+            && match read {
+                FaceFilterRead::AdmitsEveryFace => true,
+                FaceFilterRead::ReadsFace => db
+                    .face_for_key(key)
+                    .is_some_and(|face| face_is_eligible(face, mv, bound, type_filter)),
+            }
+    };
+
+    // CR 608.2d: "chosen at random" has no dedicated CR, so the selection
+    // rule CR 608.2d governs. Count first, draw one index, then walk to it —
+    // this allocates nothing and consumes exactly one RNG word regardless of
+    // how large the candidate set is.
+    let face = match selection {
+        crate::types::ability::CardSelectionMode::Random => {
+            let candidates = db.face_headers_in_scan_order().filter(is_candidate).count();
+            // CR 609.3: a mana value with no qualifying creatures creates no
+            // token. Not an error.
+            if candidates == 0 {
+                return None;
+            }
+            let index = state
+                .rng
+                .draw(RandomDraw::Outcome)
+                .random_range(0..candidates);
+            let (key, _) = db
+                .face_headers_in_scan_order()
+                .filter(is_candidate)
+                .nth(index)
+                .expect("index drawn from the counted candidate set");
+            db.face_for_key(key)
+                .expect("a candidate's key is stored in the same face index")
+                .clone()
+        }
+        crate::types::ability::CardSelectionMode::Chosen => {
+            // RUNTIME: Momir Basic never uses `Chosen` selection. Interactive
+            // "choose a creature card from the pool" is not built; this typed-but-
+            // unhandled arm is a benign no-op so the primitive stays total.
+            return None;
+        }
+    };
+    let prepare_face = printed_prepare_face(&db, &face);
+    Some((face, prepare_face))
 }
 
 /// Whether a typed `face` may be copied by this effect: `header_is_eligible` on the face's
