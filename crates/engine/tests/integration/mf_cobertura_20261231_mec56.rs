@@ -662,3 +662,108 @@ fn chandra_roaring_flame_emblem_burns_its_owner_at_their_upkeep() {
     assert_eq!(runner.state().active_player, P1);
     assert_eq!(lives(&runner), vec![20, 11, 14]);
 }
+
+// ---------------------------------------------------------------------------
+// Rory Williams
+// ---------------------------------------------------------------------------
+
+const RORY_WILLIAMS: &str = "Partner with Amy Pond\nFirst strike, lifelink\nThe Last Centurion \u{2014} When you cast this spell from anywhere other than exile, exile it with three time counters on it. It gains suspend. Then investigate. (Create a Clue token. It's an artifact with \"{2}, Sacrifice this token: Draw a card.\")";
+
+/// Answer every prompt until the stack is empty with P0 holding priority,
+/// accepting each optional choice and choosing nothing when a search offers
+/// no card.
+fn settle_accepting(runner: &mut GameRunner) {
+    for _ in 0..60 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            other => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("no action for {other:?}")),
+        };
+        runner.act(action).expect("legal action");
+    }
+    panic!("the stack never settled");
+}
+
+fn clues(runner: &GameRunner) -> usize {
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|obj| obj.zone == Zone::Battlefield && obj.name == "Clue")
+        .count()
+}
+
+/// CR 601.2a + CR 603.2 + CR 702.62a: cast from hand, Rory's trigger exiles
+/// it with three time counters, it gains suspend and P0 investigates. When
+/// suspend later casts it from exile, the trigger does not fire again: Rory
+/// resolves onto the battlefield and no second Clue appears.
+#[test]
+fn rory_williams_suspends_itself_only_when_not_cast_from_exile() {
+    let mut sc = GameScenario::new_n_player(3, 61);
+    sc.at_phase(Phase::PreCombatMain);
+    for seat in 0..3u8 {
+        sc.with_library_top(
+            engine::types::player::PlayerId(seat),
+            &["Plains", "Plains", "Plains", "Plains", "Plains", "Plains"],
+        );
+    }
+    let rory = sc
+        .add_creature_to_hand_from_oracle(P0, "Rory Williams", 3, 3, RORY_WILLIAMS)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White, ManaCostShard::Blue],
+            generic: 0,
+        })
+        .id();
+    sc.with_mana_pool(
+        P0,
+        vec![
+            ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]),
+            ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]),
+        ],
+    );
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&rory].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: rory,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Rory is castable from hand");
+    settle_accepting(&mut runner);
+    let time = |runner: &GameRunner| {
+        runner.state().objects[&rory]
+            .counters
+            .get(&engine::types::counter::CounterType::Time)
+            .copied()
+            .unwrap_or(0)
+    };
+    assert_eq!(runner.state().objects[&rory].zone, Zone::Exile);
+    assert_eq!(time(&runner), 3);
+    assert_eq!(clues(&runner), 1, "P0 investigated once");
+
+    for _ in 0..3 {
+        let state = runner.state_mut();
+        state.turn_number += 3;
+        state.phase = Phase::Untap;
+        state.active_player = P0;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+        runner.auto_advance_to_main_phase();
+        settle_accepting(&mut runner);
+    }
+    assert_eq!(
+        runner.state().objects[&rory].zone,
+        Zone::Battlefield,
+        "suspend cast Rory from exile and it resolved"
+    );
+    assert_eq!(clues(&runner), 1, "the cast from exile did not trigger");
+}

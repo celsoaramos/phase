@@ -54909,3 +54909,39 @@ fn that_player_facing_a_villainous_choice_is_the_nearest_antecedent() {
         Some(PlayerFilter::ChosenPlayer { index: 0 })
     );
 }
+
+/// CR 601.2a + CR 603.2: a self-cast trigger that names the cast's origin
+/// triggers only for that origin: "from your hand" (Banish into Fable) is the
+/// scoped cast-from-hand check, "from anywhere other than exile" (Rory
+/// Williams) its negation over exile, and the bare form keeps no condition.
+#[test]
+fn self_cast_trigger_reads_the_named_origin() {
+    let scoped = |zone: Zone, owner: Option<ControllerRef>| TriggerCondition::WasCast {
+        zone: Some(zone),
+        controller: Some(ControllerRef::You),
+        owner,
+        nth_spell_this_turn: None,
+    };
+    for (line, condition) in [
+        (
+            "When you cast this spell from your hand, copy it if you control an artifact.",
+            Some(scoped(Zone::Hand, Some(ControllerRef::You))),
+        ),
+        (
+            "When you cast this spell from your graveyard, you gain 2 life.",
+            Some(scoped(Zone::Graveyard, Some(ControllerRef::You))),
+        ),
+        (
+            "When you cast this spell from anywhere other than exile, exile it with three time counters on it. It gains suspend. Then investigate.",
+            Some(TriggerCondition::Not {
+                condition: Box::new(scoped(Zone::Exile, None)),
+            }),
+        ),
+        ("When you cast this spell, draw a card.", None),
+    ] {
+        let def = parse_trigger_line(line, "Origin Probe");
+        assert_eq!(def.mode, TriggerMode::SpellCast, "{line}");
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef), "{line}");
+        assert_eq!(def.condition, condition, "{line}");
+    }
+}
