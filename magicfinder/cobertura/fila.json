@@ -999,10 +999,10 @@
   },
   {
    "carta": "Riddles in the Dark",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 25,
-   "motivo": "pilhas com cartas viradas para baixo/para cima ainda sem representação",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "corrigida na card/mf-cobertura-20261231-dan5 (faixa D), mesclada na card/mf-cobertura-20261231-mec56; teste riddles_in_the_dark_hides_the_face_down_pile_from_the_chooser",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Mythos of Snapdax",
@@ -1644,10 +1644,10 @@
   },
   {
    "carta": "Hostile Negotiations",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 123,
-   "motivo": "pilhas com cartas viradas para baixo/para cima ainda sem representação",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "corrigida na card/mf-cobertura-20261231-dan5 (faixa D), mesclada na card/mf-cobertura-20261231-mec56; teste hostile_negotiations_turns_the_pile_you_choose_face_up",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Abstract Performance",
@@ -2019,30 +2019,30 @@
   },
   {
    "carta": "Forgotten Lore",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 180,
-   "motivo": "\"Target opponent chooses a card in your graveyard\" vira lacuna e \"repeat this process except that opponent can't choose a card already chosen\" não é lido; o motor tem repetição com condição (RepeatContinuation), mas falta lembrar os cards já escolhidos entre as voltas e \"the last chosen card\" depois do laço pago com {G}",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "corrigida na card/mf-cobertura-20261231-dan5 (faixa D), mesclada na card/mf-cobertura-20261231-mec56; teste forgotten_lore_repeats_without_the_cards_already_chosen",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Shrouded Lore",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 180,
-   "motivo": "\"Target opponent chooses a card in your graveyard\" vira lacuna e \"repeat this process except that opponent can't choose a card already chosen\" não é lido; o motor tem repetição com condição (RepeatContinuation), mas falta lembrar os cards já escolhidos entre as voltas e \"the last chosen card\" depois do laço pago com {B}",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "corrigida na card/mf-cobertura-20261231-dan5 (faixa D), mesclada na card/mf-cobertura-20261231-mec56; teste shrouded_lore_repeats_for_black_mana",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Coalition Flag",
    "estado": "bloqueada",
    "grupo": 181,
-   "motivo": "porta-bandeira (\"o oponente deve escolher ao menos um Flagbearer como alvo se puder\"): o motor não tem restrição de escolha de alvos",
+   "motivo": "a card/mf-cobertura-20261231-dan5 (faixa D, mesclada na card/mf-cobertura-20261231-mec56) joga a regra (teste coalition_honor_guard_draws_an_opponents_targets / coalition_flag_makes_the_enchanted_creature_a_flagbearer), mas a medição da árvore integrada ainda acusa a lacuna SwallowedClause em \"While an opponent is choosing targets ...\"; segue bloqueada até a leitura ser reconhecida",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Coalition Honor Guard",
    "estado": "bloqueada",
    "grupo": 181,
-   "motivo": "porta-bandeira (\"o oponente deve escolher ao menos um Flagbearer como alvo se puder\"): o motor não tem restrição de escolha de alvos",
+   "motivo": "a card/mf-cobertura-20261231-dan5 (faixa D, mesclada na card/mf-cobertura-20261231-mec56) joga a regra (teste coalition_honor_guard_draws_an_opponents_targets / coalition_flag_makes_the_enchanted_creature_a_flagbearer), mas a medição da árvore integrada ainda acusa a lacuna SwallowedClause em \"While an opponent is choosing targets ...\"; segue bloqueada até a leitura ser reconhecida",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -5162,9 +5162,9 @@
   },
   {
    "carta": "Myr Superion",
-   "estado": "bloqueada",
-   "motivo": "Mesmo motivo do Imperiosaur (\"Spend only mana produced by creatures to cast this spell\"): a unidade de mana não guarda as características da fonte.",
-   "branch": null,
+   "estado": "corrigida",
+   "motivo": "corrigida na card/mf-cobertura-20261231-dan5 (faixa D), mesclada na card/mf-cobertura-20261231-mec56; teste myr_superion_is_paid_for_by_creatures_only",
+   "branch": "card/mf-cobertura-20261231-mec56",
    "grupo": 72
   },
   {
@@ -9644,9 +9644,9 @@
   },
   {
    "carta": "Truth or Tale",
-   "estado": "bloqueada",
-   "motivo": "\"Put a card from the chosen pile into your hand, then put all other cards revealed this way on the bottom of your library in any order\": a separação em pilhas aplica o efeito a cada carta da pilha escolhida; escolher uma só carta dentro da pilha escolhida e mandar o resto (das duas pilhas) para o fundo não tem passo no motor; além disso quem separa é o próprio controlador (\"separate them\") e o leitor de pilhas reveladas só conhece \"an opponent separates\"; além disso, a pilha de \"separate them\" após revelar lê \"exiladas por este efeito\" e sairia vazia",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "corrigida na card/mf-cobertura-20261231-dan5 (faixa D), mesclada na card/mf-cobertura-20261231-mec56; teste truth_or_tale_takes_one_card_from_the_chosen_pile",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Legerdemain",
@@ -10262,9 +10262,9 @@
   },
   {
    "carta": "Imperiosaur",
-   "estado": "bloqueada",
-   "motivo": "\"Spend only mana produced by basic lands to cast this spell\": a mana no pool não guarda as características da fonte; exige um campo de origem novo na unidade de mana, carimbado na produção.",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "corrigida na card/mf-cobertura-20261231-dan5 (faixa D), mesclada na card/mf-cobertura-20261231-mec56; teste imperiosaur_is_paid_for_by_basic_lands_only",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Mairsil, the Pretender",
@@ -10616,8 +10616,9 @@
   },
   {
    "carta": "Do or Die",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Separate all creatures target player controls into two piles. Destroy all creatures in the pile of that player's choice. They can't be regenerated."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: você separa as criaturas do jogador-alvo em duas pilhas, ele escolhe uma e ela é destruída sem regeneração; mesa de 3 jogadores; teste do_or_die_destroys_the_pile_the_target_player_chooses",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Curse of Leeches",
@@ -11208,8 +11209,9 @@
   },
   {
    "carta": "Plagiarize",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: if target player would draw a card, instead that player skips that draw"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: até o fim do turno, cada compra do jogador-alvo é pulada e você compra no lugar dele; as compras de outro jogador não mudam; mesa de 3 jogadores; teste plagiarize_steals_each_draw_of_the_targeted_player",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Sulu, Heroic Helmsman",
@@ -11475,9 +11477,9 @@
   },
   {
    "carta": "Disciple of Caelus Nin",
-   "estado": "bloqueada",
-   "motivo": "o estático \"Permanentes não podem entrar em fase\" já é suportado, mas a entrada (\"começando por você, cada jogador escolhe até cinco permanentes que controla; as que não foram escolhidas saem de fase\") vira escolha de alvos só do controlador. Falta a escolha por jogador, em ordem de turno, com saída de fase do resto.",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "lido e jogado: começando por você, cada jogador escolhe na resolução até cinco permanentes que controla; as escolhas de todos formam um só conjunto, as demais saem de fase e não voltam enquanto o Disciple estiver no campo; mesa de 3 jogadores; teste disciple_of_caelus_nin_keeps_phased_out_permanents_out",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Meddle",
@@ -13712,8 +13714,9 @@
   },
   {
    "carta": "Cephalid Shrine",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unless_payment: counter that spell unless that player pays {X}, where X is the number of cards in all graveyards with the same name as the spell"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada mágica é anulada a menos que quem a conjurou pague {X}, sendo X os cards de mesmo nome em todos os cemitérios; sem homônimos, X = 0; mesa de 3 jogadores; teste cephalid_shrine_taxes_each_spell_by_its_namesakes_in_graveyards",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Tainted Specter",
@@ -14802,8 +14805,9 @@
   },
   {
    "carta": "Deathmist Raptor",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta a opção de voltar com a face para baixo."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: ao virar uma permanente sua para cima, ela pode voltar do cemitério com a face para cima ou para baixo, à escolha; mesa de 3 jogadores; teste deathmist_raptor_returns_face_up_or_face_down",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Altered Ego",
@@ -14825,8 +14829,9 @@
   },
   {
    "carta": "Kaalia of the Vast",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: dispara mesmo atacando um planeswalker, e a criatura que entra pode atacar qualquer jogador em vez de 'aquele oponente'."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o gatilho só dispara atacando um oponente, e a criatura entra atacando aquele oponente; atacando um planeswalker não dispara; mesa de 3 jogadores; teste kaalia_puts_a_dragon_in_attacking_the_opponent_it_attacks",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Rashmi, Eternities Crafter",
@@ -14967,8 +14972,9 @@
   },
   {
    "carta": "Elsha of the Infinite",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta conjurar 'como se tivesse lampejo' as mágicas vindas do topo do grimório."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a mágica conjurada do topo do grimório pode ser conjurada como se tivesse lampejo; da mão, não, nem cards de criatura sem a permissão; mesa de 3 jogadores; teste elsha_casts_a_sorcery_from_the_top_as_though_it_had_flash",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Estrid's Invocation",
@@ -14984,13 +14990,15 @@
   },
   {
    "carta": "Finale of Devastation",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: a busca não acha nem põe a criatura no campo (nem no grimório nem no cemitério); só o +X/+X com X≥10 funciona."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a busca põe a criatura no campo e só embaralha quando o grimório foi buscado; buscando só o cemitério não embaralha; mesa de 3 jogadores; teste finale_of_devastation_searching_the_library_shuffles_it",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Fisher's Talent",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: no nível 1 cria um Octopus 8/8 na manutenção, com ou sem terreno no topo; as substituições de nível 2 e 3 valem sempre."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: no nível 1 o Fish só sai se a revelação opcional do terreno foi feita; nos níveis 2 e 3 as substituições trocam o token; mesa de 3 jogadores; teste fishers_talent_level_one_makes_a_fish_only_for_a_revealed_land",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Flesh Duplicate",
@@ -15108,8 +15116,9 @@
   },
   {
    "carta": "Quintorius, Loremaster",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: a ativação resolve, mas o card exilado não fica conjurável; nem conjura nem vai para o fundo."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o card exilado pela ativação fica conjurável e, se iria ao cemitério, vai para o fundo do grimório; um card que ele não exilou não pode ser escolhido; mesa de 3 jogadores; teste quintorius_casts_the_card_it_exiled_and_bottoms_it",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Radiant Destiny",
@@ -15125,8 +15134,9 @@
   },
   {
    "carta": "Rory Williams",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta a condição 'conjurada de qualquer lugar menos do exílio', e o suspend concedido fica sem custo."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: conjurada de qualquer lugar menos do exílio, ela se exila com três marcadores de tempo e ganha suspend; do exílio, não; mesa de 3 jogadores; teste rory_williams_suspends_itself_only_when_not_cast_from_exile",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Scattering Stroke",
@@ -15962,6 +15972,12 @@
    "estado": "corrigida",
    "motivo": "lido e jogado: A mesma peça: conjurar do topo do grimório agora exige remover um marcador de uma criatura de P0 (CR 601.2f). São oferecidos o Grizzly Bears com marcador +1/+1 e o próprio Falco, que entra com um marcador de escudo, mas não um Hill Giant sem marcador; o marcador sai e a carta resolve. Teste falco_spara_casts_from_the_top_by_removing_a_counter.",
    "branch": "card/mf-cobertura-20261231-cel65"
+  },
+  {
+   "carta": "Urza's Sylex",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada jogador escolhe seis terrenos que controla e a destruição poupa as escolhas de todos, não só as do último; mesa de 3 jogadores; teste urzas_sylex_spares_the_lands_every_player_chose",
+   "branch": "card/mf-cobertura-20261231-mec56"
   }
  ]
 }
