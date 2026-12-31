@@ -1170,6 +1170,7 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::SetChosenBasicLandType
         | ContinuousModification::SetChosenName
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::RetainPrintedTriggerFromSource { .. }
         | ContinuousModification::RetainPrintedAbilityFromSource { .. }
         | ContinuousModification::RetainAllOtherAbilitiesFromSource

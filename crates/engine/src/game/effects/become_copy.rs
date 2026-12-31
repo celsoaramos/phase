@@ -612,7 +612,8 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::SetChosenName
             // CR 707.9f: settled before classification.
             | ContinuousModification::CopyExceptionIf { .. }
-            | ContinuousModification::SubstituteTextWord { .. } => Self::Layered(modification),
+            | ContinuousModification::SubstituteTextWord { .. }
+            | ContinuousModification::SetRulesText { .. } => Self::Layered(modification),
             ContinuousModification::SetName { name } => {
                 Self::Fold(FoldableCopyException::SetName { name })
             }

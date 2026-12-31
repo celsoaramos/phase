@@ -905,7 +905,6 @@ face = [
   { key = "intervention of keranos", class = "wrong_duration", clauses = ["At the beginning of combat this turn, Intervention of Keranos deals 3 damage to each creature."] },
   { key = "intervention pact", class = "wrong_duration", clauses = ["The next time a source of your choice would deal damage to you this turn, prevent that damage.", "You gain life equal to the damage prevented this way."] },
   { key = "intimidation bolt", class = "wrong_object", clauses = ["Other creatures can't attack this turn."] },
-  { key = "intrude on the mind", class = "missing_effect", clauses = ["Reveal the top five cards of your library and separate them into two piles.", "An opponent chooses one of those piles.", "Put that pile into your hand and the other into your graveyard.", "then put a +1/+1 counter on it for each card put into your graveyard this way."] },
   { key = "intuition", class = "wrong_zone", clauses = ["Target opponent chooses one.", "Put that card into your hand and the rest into your graveyard."] },
   { key = "invasion of ravnica", class = "dropped_qualifier", clauses = ["When this Siege enters, exile target nonland permanent an opponent controls that isn't exactly two colors."] },
   { key = "invasion of regatha", class = "target_wrong", clauses = ["When this Siege enters, it deals 4 damage to another target battle or opponent", "and 1 damage to up to one target creature."] },

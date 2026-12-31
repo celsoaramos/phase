@@ -8708,6 +8708,10 @@ pub enum SharedQuality {
     /// which also includes non-permanent types such as Kindred/Tribal; two
     /// permanents sharing only Kindred do NOT share a permanent type.
     PermanentType,
+    /// CR 205.2a: only the card types listed just before ("target artifact or
+    /// creature and another target permanent that shares one of those types with
+    /// it", Legerdemain) — two enchantments that share no listed type don't match.
+    ListedCardType([Option<CoreType>; 3]),
 }
 
 /// Relationship required by `FilterProp::SharesQuality`,
@@ -14298,6 +14302,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::BlightEffect { .. }
         | Effect::Seek { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -20392,6 +20397,7 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -20711,6 +20717,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -21243,6 +21250,15 @@ pub enum PtStat {
     Toughness,
     /// CR 208.1: The sum of the creature's power and toughness.
     TotalPowerToughness,
+}
+
+/// What two creatures exchange (`Effect::ExchangeStat`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ExchangedQuality {
+    /// CR 701.12g: a numerical value of each creature.
+    Stat(PtStat),
+    /// CR 701.12h + CR 612.5: all of the rules text of each creature.
+    TextBox,
 }
 
 /// CR 208.4b: Selects whether a `FilterProp::PtComparison` reads the creature's
@@ -32418,6 +32434,14 @@ pub enum Effect {
         target: TargetFilter,
         amount: QuantityExpr,
     },
+    /// CR 106.4 + CR 614.1a: a player loses all unspent mana (Mana Short, Power
+    /// Sink) — the same event as a step's end empties (CR 703.4q), so "If you
+    /// would lose unspent mana, that mana becomes …" replaces it, while "you don't
+    /// lose this mana as steps and phases end" does not.
+    LoseUnspentMana {
+        #[serde(default = "default_target_filter_controller")]
+        target: TargetFilter,
+    },
     /// CR 701.12a: Exchange a player's life total with the source permanent's
     /// power or toughness. The player's life total becomes the stat's current
     /// value (CR 119.5 gain/lose-to-reach), and the source gains an indefinite
@@ -32433,19 +32457,20 @@ pub enum Effect {
         player: TargetFilter,
         stat: PtStat,
     },
-    /// CR 701.12g: exchange a power or toughness value between two
-    /// creatures — "exchange its power and the power of target creature it's
-    /// blocking" (Serene Master). Each value becomes the other's previous
+    /// CR 701.12g + CR 701.12h: exchange a power or toughness value, or the text
+    /// boxes, of two creatures — "exchange its power and the power of target
+    /// creature it's blocking" (Serene Master), "exchange the text boxes of those
+    /// creatures" (Exchange of Words). Each side becomes the other's previous
     /// value: both are read before either changes, and each creature gets a
-    /// layer-7b continuous effect setting that stat (CR 613.4b) for the
-    /// ability's duration (indefinite without one). All-or-nothing per
-    /// CR 701.12a: if either creature is gone or has no such value, neither
-    /// changes. `target` is the declared target; `other` is the creature named
-    /// by context (`SelfRef` for "its").
+    /// continuous effect (layer 7b for a stat, CR 613.4b; layer 3 for the text,
+    /// CR 613.1c) for the ability's duration (indefinite without one).
+    /// All-or-nothing per CR 701.12a: if either creature is gone or has no such
+    /// value, neither changes. `target` is the declared target or an anaphor to
+    /// one; `other` is the creature named by context (`SelfRef` for "its").
     ExchangeStat {
         target: TargetFilter,
         other: TargetFilter,
-        stat: PtStat,
+        quality: ExchangedQuality,
     },
     /// CR 701.12a: Two players exchange life totals. player_a/player_b each select a
     /// player (Controller for "you", Opponent filter for "target opponent", Player
@@ -34224,6 +34249,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::RemoveManaCost
         | ContinuousModification::CopyExceptionIf { .. }
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         // CR 613.1b: designation-anchored control carries no quantity.
         | ContinuousModification::ChangeControllerToDesignation { .. } => None,
     }
@@ -38899,6 +38925,7 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -39161,6 +39188,7 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -39408,6 +39436,7 @@ impl Effect {
             | Effect::ExileTop { player, .. }
             | Effect::ExileFaceDownPile { player, .. }
             | Effect::ExchangeLifeWithStat { player, .. }
+            | Effect::LoseUnspentMana { target: player }
             | Effect::ExileFromTopUntil { player, .. }
             // CR 119.3: `GainLife.player` is a TargetFilter. `extract_target_filter_from_effect`
             // drops context-refs (Controller) via `.filter(|t| !t.is_context_ref())`, so the
@@ -40123,6 +40152,7 @@ impl Effect {
             | Effect::ExileTop { player, .. }
             | Effect::ExileFaceDownPile { player, .. }
             | Effect::ExchangeLifeWithStat { player, .. }
+            | Effect::LoseUnspentMana { target: player }
             | Effect::ExileFromTopUntil { player, .. }
             | Effect::GainLife { player, .. }
             | Effect::Discover { player, .. }
@@ -41072,6 +41102,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::Exploit { .. }
             | Effect::ExtraTurn { .. }
@@ -41331,6 +41362,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExileFaceDownPile { .. }
             | Effect::ExileFromTopUntil { .. }
@@ -42193,6 +42225,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::CollectEvidence { .. }
             | Effect::BlightEffect { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -42570,6 +42603,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -42826,6 +42860,7 @@ impl Effect {
             | Effect::Endure { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExileFromTopUntil { .. }
@@ -43109,6 +43144,7 @@ impl Effect {
             | Effect::Endure { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExileFromTopUntil { .. }
@@ -43427,6 +43463,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Seek { .. } => "Seek",
         Effect::SetLifeTotal { .. } => "SetLifeTotal",
         Effect::ExchangeLifeWithStat { .. } => "ExchangeLifeWithStat",
+        Effect::LoseUnspentMana { .. } => "LoseUnspentMana",
         Effect::ExchangeStat { .. } => "ExchangeStat",
         Effect::ExchangeLifeTotals { .. } => "ExchangeLifeTotals",
         Effect::SetDayNight { .. } => "SetDayNight",
@@ -43695,6 +43732,7 @@ pub enum EffectKind {
     Seek,
     SetLifeTotal,
     ExchangeLifeWithStat,
+    LoseUnspentMana,
     ExchangeStat,
     ExchangeLifeTotals,
     SetDayNight,
@@ -44001,6 +44039,7 @@ impl From<&Effect> for EffectKind {
             Effect::Seek { .. } => EffectKind::Seek,
             Effect::SetLifeTotal { .. } => EffectKind::SetLifeTotal,
             Effect::ExchangeLifeWithStat { .. } => EffectKind::ExchangeLifeWithStat,
+            Effect::LoseUnspentMana { .. } => EffectKind::LoseUnspentMana,
             Effect::ExchangeStat { .. } => EffectKind::ExchangeStat,
             Effect::ExchangeLifeTotals { .. } => EffectKind::ExchangeLifeTotals,
             Effect::SetDayNight { .. } => EffectKind::SetDayNight,
@@ -53718,6 +53757,20 @@ pub struct CopiableValues {
     pub name_origin: CopiedNameOrigin,
 }
 
+/// CR 612.5 + CR 612.3: an object's rules text — the abilities its text box
+/// defines, without abilities other effects granted to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RulesText {
+    pub keywords: Vec<Keyword>,
+    pub abilities: Arc<Vec<AbilityDefinition>>,
+    pub trigger_definitions: Arc<Vec<TriggerDefinition>>,
+    /// One semantic printed origin per `trigger_definitions` slot, as on
+    /// [`CopiableValues::trigger_printed_origins`].
+    pub trigger_printed_origins: Arc<Vec<Option<TriggerPrintedOrigin>>>,
+    pub replacement_definitions: Arc<Vec<ReplacementDefinition>>,
+    pub static_definitions: Arc<Vec<StaticDefinition>>,
+}
+
 /// CR 707.9b: where a copy's NAME characteristic came from — the copied
 /// source's copiable name, or an "except its name is X" exception rider.
 /// The exception is the copy's FINAL name.
@@ -53805,6 +53858,12 @@ pub enum ContinuousModification {
     /// the Text pre-pass in `game::layers`, never by the per-modification apply loop.
     SubstituteTextWord {
         substitution: TextSubstitutionSpec,
+    },
+    /// CR 612.5 + CR 613.1c: replaces all of the recipient's rules text with
+    /// `text` (Layer 3), leaving its name, type line, colors and P/T alone.
+    /// Applied by the same Text pre-pass as `SubstituteTextWord`.
+    SetRulesText {
+        text: Box<RulesText>,
     },
     AddPower {
         value: i32,

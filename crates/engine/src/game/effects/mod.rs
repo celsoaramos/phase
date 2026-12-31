@@ -204,6 +204,7 @@ mod intensify_tests;
 pub mod investigate;
 pub mod learn;
 pub mod life;
+pub mod lose_unspent_mana;
 pub mod mana;
 pub mod manifest;
 pub mod manifest_dread;
@@ -8579,6 +8580,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -9248,6 +9250,7 @@ impl MovedObjectsSource {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -9743,6 +9746,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -10074,6 +10078,7 @@ fn node_with_entry_modifications(
         | Effect::ExchangeControl { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExileFaceDownPile { .. }
         | Effect::ExileFromTopUntil { .. }
@@ -12944,6 +12949,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -14168,7 +14174,8 @@ fn effect_fields_read_filter_population(
         Effect::BlightEffect { player, .. } => has_filter(player),
         Effect::Seek { filter, .. } => has_filter(filter),
         Effect::SetLifeTotal { target, .. } => has_filter(target),
-        Effect::ExchangeLifeWithStat { player, .. } => has_filter(player),
+        Effect::ExchangeLifeWithStat { player, .. }
+        | Effect::LoseUnspentMana { target: player } => has_filter(player),
         Effect::ExchangeStat { target, other, .. } => has_filter(target) || has_filter(other),
         Effect::ExchangeLifeTotals { player_a, player_b } => {
             has_filter(player_a) || has_filter(player_b)
@@ -15420,6 +15427,7 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::SetName { .. }
         | ContinuousModification::SetTextName { .. }
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::AddPower { .. }
         | ContinuousModification::AddToughness { .. }
         | ContinuousModification::SetPower { .. }
@@ -16964,7 +16972,8 @@ fn effect_has_iteration_bound_recipient(effect: &Effect) -> bool {
         Effect::Token { owner, .. } => owner,
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
-        | Effect::Mill { target, .. } => target,
+        | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target } => target,
         // CR 119.3 + CR 115.10: a directed LoseLife whose recipient is the
         // scoped opponent or the printed controller is iteration-bound exactly
         // like Draw/Discard/Mill — keep its continuation inside the scope.
@@ -19138,6 +19147,7 @@ fn resolve_legacy_effect(
         Effect::CollectEvidence { .. } => collect_evidence::resolve(state, ability, events),
         Effect::SetLifeTotal { .. } => life::resolve_set_life_total(state, ability, events),
         Effect::ExchangeLifeWithStat { .. } => exchange_life::resolve(state, ability, events),
+        Effect::LoseUnspentMana { .. } => lose_unspent_mana::resolve(state, ability, events),
         Effect::ExchangeStat { .. } => exchange_stat::resolve(state, ability, events),
         Effect::ExchangeLifeTotals { .. } => exchange_life_totals::resolve(state, ability, events),
         Effect::RedistributeLifeTotals => redistribute_life_totals::resolve(state, ability, events),
@@ -19508,6 +19518,17 @@ fn park_resolution_object_choice(
         reciprocal_role: None,
     };
     ResolutionProgress::Waiting
+}
+
+/// [`park_resolution_object_choice`] with `ability` itself parked, unchanged. The
+/// copy is made outside `resolve_chain_body`'s frame.
+#[inline(never)]
+fn park_unbound_object_choice(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    legal: Vec<ObjectId>,
+) -> ResolutionProgress {
+    park_resolution_object_choice(state, ability, ability.clone(), legal)
 }
 
 /// CR 701.17c + CR 608.2c: a settled mill batch publishes its public results
@@ -27147,6 +27168,7 @@ fn extract_event_context_filter(effect: &Effect) -> Option<&TargetFilter> {
         | Effect::Discard { target, .. }
         | Effect::DiscardCard { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         // CR 121.1 + CR 603.7c: "they draw a card" off an opponent-subject
         // trigger (Firemane Commando) carries `target: TriggeringPlayer`, which
         // must auto-bind from the current trigger event so the drawing player
@@ -32920,6 +32942,23 @@ fn synchronous_search_delivery_player(
     ))
 }
 
+/// [`resolve_chain_body`] for a copy of `ability` bound to `targets`, the only
+/// candidates its resolution-time choice has. The copy lives in this frame: every
+/// nested instruction of a chain pays for `resolve_chain_body`'s own.
+#[inline(never)]
+fn resolve_chain_body_for_targets(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    targets: Vec<TargetRef>,
+    events: &mut Vec<GameEvent>,
+    depth: u32,
+    payment_choice: Option<AutoMayChoice>,
+) -> Result<ResolutionProgress, EffectError> {
+    let mut bound = ability.clone();
+    bound.set_unpinned_targets(targets);
+    resolve_chain_body(state, &bound, events, depth, payment_choice)
+}
+
 /// One full pass of an ability's resolution chain — the parent effect (with its
 /// `repeat_for` count loop) and the entire `sub_ability` chain. This is one
 /// "process" for the purposes of "repeat this process" (CR 608.2c). Extracted
@@ -34971,12 +35010,7 @@ fn resolve_chain_body(
                 _ => {
                     // CR 608.2d: park this instruction with its independently
                     // bound tail; the answer binds only the local recipient.
-                    return Ok(park_resolution_object_choice(
-                        state,
-                        ability,
-                        ability.clone(),
-                        legal,
-                    ));
+                    return Ok(park_unbound_object_choice(state, ability, legal));
                 }
             }
         }
@@ -35125,17 +35159,17 @@ fn resolve_chain_body(
             match legal.as_slice() {
                 [] => {}
                 [only] => {
-                    let mut bound = ability.clone();
-                    bound.set_unpinned_targets(vec![TargetRef::Object(*only)]);
-                    return resolve_chain_body(state, &bound, events, depth, payment_choice);
-                }
-                _ => {
-                    return Ok(park_resolution_object_choice(
+                    return resolve_chain_body_for_targets(
                         state,
                         ability,
-                        ability.clone(),
-                        legal,
-                    ));
+                        vec![TargetRef::Object(*only)],
+                        events,
+                        depth,
+                        payment_choice,
+                    );
+                }
+                _ => {
+                    return Ok(park_unbound_object_choice(state, ability, legal));
                 }
             }
         }
@@ -35154,17 +35188,17 @@ fn resolve_chain_body(
                 // (`become_copy::resolve`).
                 [] => {}
                 [only] => {
-                    let mut bound = ability.clone();
-                    bound.set_unpinned_targets(vec![TargetRef::Object(*only)]);
-                    return resolve_chain_body(state, &bound, events, depth, payment_choice);
-                }
-                _ => {
-                    return Ok(park_resolution_object_choice(
+                    return resolve_chain_body_for_targets(
                         state,
                         ability,
-                        ability.clone(),
-                        legal,
-                    ));
+                        vec![TargetRef::Object(*only)],
+                        events,
+                        depth,
+                        payment_choice,
+                    );
+                }
+                _ => {
+                    return Ok(park_unbound_object_choice(state, ability, legal));
                 }
             }
         }
@@ -35195,9 +35229,14 @@ fn resolve_chain_body(
                 // Re-enter the body, not the chain entry: the depth-0 prelude
                 // (the per-ability resolution counter among it) already ran for
                 // this resolution and must not run twice.
-                let mut bound = ability.clone();
-                bound.set_unpinned_targets(candidates);
-                return resolve_chain_body(state, &bound, events, depth, payment_choice);
+                return resolve_chain_body_for_targets(
+                    state,
+                    ability,
+                    candidates,
+                    events,
+                    depth,
+                    payment_choice,
+                );
             }
             _ => {
                 let mut parked = ability.clone();

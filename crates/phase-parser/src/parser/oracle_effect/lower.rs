@@ -4770,6 +4770,7 @@ impl ReflexiveGateParent {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -9893,6 +9894,7 @@ pub(super) fn rebind_decline_body_recipient(effect: &mut Effect) {
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::DealDamage { target, .. } => rebind(target),
         Effect::Token { owner, .. } => rebind(owner),
         // CR 608.2c: "that player exiles …" in the body is the scoped opponent's
@@ -9981,7 +9983,8 @@ pub(super) fn rebind_subject_only_body_recipient(effect: &mut Effect) {
         },
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
-        | Effect::Mill { target, .. } => rebind(target),
+        | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target } => rebind(target),
         Effect::Token { owner, .. } => rebind(owner),
         // CR 109.5: inside "each <scope> who does, <body>", an AddRestriction
         // consequence ("can't attack you … during their next turn" — The Second
@@ -19036,6 +19039,7 @@ fn apply_where_x_continuous_modification(
         | ContinuousModification::SetChosenBasicLandType
         | ContinuousModification::SetChosenName
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::RetainPrintedTriggerFromSource { .. }
         | ContinuousModification::RetainPrintedAbilityFromSource { .. }
         | ContinuousModification::RetainAllOtherAbilitiesFromSource
@@ -19214,6 +19218,7 @@ fn rebind_target_anaphor_continuous_modification(
         | ContinuousModification::SetChosenBasicLandType
         | ContinuousModification::SetChosenName
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::RetainPrintedTriggerFromSource { .. }
         | ContinuousModification::RetainPrintedAbilityFromSource { .. }
         | ContinuousModification::RetainAllOtherAbilitiesFromSource

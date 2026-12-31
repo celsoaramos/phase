@@ -430,6 +430,18 @@ pub(crate) fn selection_has_distinct_quality(
                 None => false,
             })
         }
+        SharedQuality::ListedCardType(listed) => {
+            let mut seen = std::collections::HashSet::new();
+            chosen.iter().all(|id| match state.objects.get(id) {
+                Some(obj) => obj
+                    .card_types
+                    .core_types
+                    .iter()
+                    .filter(|card_type| listed.contains(&Some(**card_type)))
+                    .all(|card_type| seen.insert(*card_type)),
+                None => false,
+            })
+        }
         SharedQuality::CreatureType => {
             distinct_string_sets(state, chosen, |obj| obj.card_types.subtypes.clone())
         }

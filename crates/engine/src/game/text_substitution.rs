@@ -3,17 +3,19 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use crate::game::game_object::GameObject;
+use crate::game::game_object::{reseed_replacements_carrying_resolution_effects, GameObject};
 use crate::game::layers::{
-    gather_transient_continuous_effects, is_intrinsic_basic_land_mana_ability, order_by_timestamp,
-    select_next_effect,
+    compute_current_copiable_values, gather_transient_continuous_effects,
+    is_intrinsic_basic_land_mana_ability, order_by_timestamp, select_next_effect,
 };
+use crate::game::printed_cards::copied_trigger_entries;
 use crate::types::ability::{
-    ContinuousModification, ResolvedAbility, TargetFilter, TextSubstitution, TextSubstitutionSpec,
-    TriggerEntry,
+    AbilityDefinition, BasicLandType, ContinuousModification, CopyEffectInstanceRef,
+    ResolvedAbility, RulesText, TargetFilter, TextSubstitution, TextSubstitutionSpec,
+    TriggerDefinitionOccurrenceRef, TriggerEntry,
 };
 use crate::types::definitions::Definitions;
-use crate::types::game_state::GameState;
+use crate::types::game_state::{GameState, StaticSourceIndex};
 use crate::types::identifiers::ObjectId;
 use crate::types::layers::{ActiveContinuousEffect, Layer};
 
@@ -115,6 +117,131 @@ fn apply_to_permanent_text(obj: &mut GameObject, substitution: &TextSubstitution
     occurrences
 }
 
+/// CR 612.5 + CR 612.3: replaces all of a permanent's rules text, so every ability its
+/// own text box defined goes and `text`'s abilities take their place; a resolution-installed
+/// replacement and a land type's intrinsic mana ability (CR 305.6) are not rules text and stay.
+fn install_rules_text(obj: &mut GameObject, text: &RulesText, text_effect: CopyEffectInstanceRef) {
+    let intrinsic: Vec<AbilityDefinition> = obj
+        .abilities
+        .iter()
+        .filter(|ability| is_intrinsic_mana_ability_of(obj, ability))
+        .cloned()
+        .collect();
+    obj.replace_keywords(text.keywords.clone());
+    obj.abilities = if intrinsic.is_empty() {
+        Arc::clone(&text.abilities)
+    } else {
+        Arc::new(text.abilities.iter().cloned().chain(intrinsic).collect())
+    };
+    obj.trigger_definitions = copied_trigger_entries(
+        &text.trigger_definitions,
+        &text.trigger_printed_origins,
+        text_effect,
+    );
+    obj.replacement_definitions = reseed_replacements_carrying_resolution_effects(
+        &obj.replacement_definitions,
+        &text.replacement_definitions,
+    );
+    obj.static_definitions = Arc::clone(&text.static_definitions).into();
+    obj.static_grant_timestamps.clear();
+}
+
+/// CR 305.6: `ability` comes from one of the object's basic land types, not from its text box.
+fn is_intrinsic_mana_ability_of(obj: &GameObject, ability: &AbilityDefinition) -> bool {
+    obj.card_types
+        .subtypes
+        .iter()
+        .filter_map(|subtype| subtype.parse::<BasicLandType>().ok())
+        .any(|land_type| is_intrinsic_basic_land_mana_ability(ability, land_type.mana_color()))
+}
+
+/// CR 612.3 + CR 701.12h: a permanent's current rules text — its copiable abilities as changed
+/// by the text-changing effects on it, without abilities granted by other effects.
+pub(crate) fn current_rules_text(state: &GameState, object_id: ObjectId) -> Option<RulesText> {
+    let obj = state.objects.get(&object_id)?;
+    let values = compute_current_copiable_values(state, object_id)?;
+    let mut scratch = obj.clone();
+    scratch.card_types = values.card_types.clone();
+    scratch.abilities = Arc::new(
+        values
+            .abilities
+            .iter()
+            .filter(|ability| !is_intrinsic_mana_ability_of(&scratch, ability))
+            .cloned()
+            .collect(),
+    );
+    let text = RulesText {
+        keywords: values.keywords,
+        abilities: Arc::clone(&scratch.abilities),
+        trigger_definitions: values.trigger_definitions,
+        trigger_printed_origins: values.trigger_printed_origins,
+        replacement_definitions: values.replacement_definitions,
+        static_definitions: values.static_definitions,
+    };
+    let Some(changes) = active_text_changes(state).remove(&object_id) else {
+        return Some(text);
+    };
+    // The scratch copy is never put into the state, so its trigger slots need no live effect.
+    let scratch_effect = CopyEffectInstanceRef {
+        continuous_effect_id: 0,
+        modification_index: 0,
+    };
+    scratch.abilities = Arc::default();
+    scratch.replacement_definitions = Definitions::default();
+    install_rules_text(&mut scratch, &text, scratch_effect);
+    apply_in_dependency_order(&mut scratch, changes, apply_text_change);
+    let (trigger_definitions, trigger_printed_origins) = scratch
+        .trigger_definitions
+        .iter_all()
+        .map(|entry| {
+            let origin = match &entry.occurrence {
+                TriggerDefinitionOccurrenceRef::CopiedValue { printed_origin, .. } => {
+                    printed_origin.clone()
+                }
+                _ => None,
+            };
+            (entry.definition.clone(), origin)
+        })
+        .unzip();
+    Some(RulesText {
+        keywords: scratch.keywords.clone(),
+        abilities: Arc::clone(&scratch.abilities),
+        trigger_definitions: Arc::new(trigger_definitions),
+        trigger_printed_origins: Arc::new(trigger_printed_origins),
+        replacement_definitions: Arc::new(
+            scratch
+                .replacement_definitions
+                .iter_all()
+                .cloned()
+                .collect(),
+        ),
+        static_definitions: Arc::new(scratch.static_definitions.iter_all().cloned().collect()),
+    })
+}
+
+/// One Layer 3 rules-text change in effect on a permanent.
+#[derive(Clone)]
+enum TextChange {
+    Substitute(TextSubstitution),
+    SetRulesText {
+        text: Box<RulesText>,
+        text_effect: CopyEffectInstanceRef,
+    },
+}
+
+/// Applies one change; returns a count that differs when the change would do something else, the
+/// measure [`dependency_edges`] compares.
+fn apply_text_change(obj: &mut GameObject, change: &TextChange) -> usize {
+    match change {
+        TextChange::Substitute(substitution) => apply_to_permanent_text(obj, substitution),
+        // CR 613.8a: the new text is fixed, so no other effect changes what this one does.
+        TextChange::SetRulesText { text, text_effect } => {
+            install_rules_text(obj, text, *text_effect);
+            1
+        }
+    }
+}
+
 /// The engine's subtype list holds no repeats, so rewrites onto an existing subtype collapse once the last change has applied.
 fn collapse_subtype_repeats(obj: &mut GameObject) {
     let mut seen = HashSet::new();
@@ -122,10 +249,10 @@ fn collapse_subtype_repeats(obj: &mut GameObject) {
 }
 
 /// CR 613.8a: effect X depends on effect Y iff applying Y to the recipient's current text changes how many words X rewrites there, so the edge `i -> j` is measured by running the rewrite itself on clones of the recipient.
-fn dependency_edges<R: Clone>(
+fn dependency_edges<R: Clone, C>(
     recipient: &R,
-    pending: &[TextSubstitution],
-    apply: fn(&mut R, &TextSubstitution) -> usize,
+    pending: &[C],
+    apply: fn(&mut R, &C) -> usize,
 ) -> Vec<Vec<usize>> {
     let now: Vec<usize> = pending
         .iter()
@@ -145,10 +272,10 @@ fn dependency_edges<R: Clone>(
 }
 
 /// CR 613.8a-c: applies `pending` (in timestamp order) to `recipient` one effect at a time, reevaluating the dependency relation against the changed text after each; returns the word instances replaced.
-fn apply_in_dependency_order<R: Clone>(
+fn apply_in_dependency_order<R: Clone, C>(
     recipient: &mut R,
-    mut pending: Vec<TextSubstitution>,
-    apply: fn(&mut R, &TextSubstitution) -> usize,
+    mut pending: Vec<C>,
+    apply: fn(&mut R, &C) -> usize,
 ) -> usize {
     let mut occurrences = 0;
     while !pending.is_empty() {
@@ -165,6 +292,24 @@ fn apply_in_dependency_order<R: Clone>(
 
 /// CR 612.1 + CR 613.7: the `Fixed` substitutions in effect on each `SpecificObject` recipient in timestamp order, grouped per recipient so an effect on one object never changes what an effect on another does to its own words; the application order is [`apply_in_dependency_order`]'s.
 pub fn active_text_substitutions(state: &GameState) -> BTreeMap<ObjectId, Vec<TextSubstitution>> {
+    active_text_changes(state)
+        .into_iter()
+        .filter_map(|(id, changes)| {
+            let substitutions: Vec<TextSubstitution> = changes
+                .into_iter()
+                .filter_map(|change| match change {
+                    TextChange::Substitute(substitution) => Some(substitution),
+                    TextChange::SetRulesText { .. } => None,
+                })
+                .collect();
+            (!substitutions.is_empty()).then_some((id, substitutions))
+        })
+        .collect()
+}
+
+/// CR 612.1 + CR 613.7: [`active_text_substitutions`] together with the effects that replace
+/// the whole text box, in one timestamp order.
+fn active_text_changes(state: &GameState) -> BTreeMap<ObjectId, Vec<TextChange>> {
     let mut gathered = Vec::new();
     gather_transient_continuous_effects(state, &mut gathered);
 
@@ -173,12 +318,14 @@ pub fn active_text_substitutions(state: &GameState) -> BTreeMap<ObjectId, Vec<Te
         if effect.layer != Layer::Text {
             continue;
         }
-        let ContinuousModification::SubstituteTextWord {
-            substitution: TextSubstitutionSpec::Fixed(_),
-        } = &effect.modification
-        else {
+        if !matches!(
+            effect.modification,
+            ContinuousModification::SubstituteTextWord {
+                substitution: TextSubstitutionSpec::Fixed(_),
+            } | ContinuousModification::SetRulesText { .. }
+        ) {
             continue;
-        };
+        }
         let TargetFilter::SpecificObject { id } = &effect.affected_filter else {
             continue;
         };
@@ -189,36 +336,54 @@ pub fn active_text_substitutions(state: &GameState) -> BTreeMap<ObjectId, Vec<Te
         .into_iter()
         .map(|(id, effects)| {
             let ordered = order_by_timestamp(&effects.iter().collect::<Vec<_>>());
-            let substitutions = ordered
+            let changes = ordered
                 .into_iter()
                 .filter_map(|effect| match effect.modification {
                     ContinuousModification::SubstituteTextWord {
                         substitution: TextSubstitutionSpec::Fixed(substitution),
-                    } => Some(substitution),
+                    } => Some(TextChange::Substitute(substitution)),
+                    ContinuousModification::SetRulesText { text } => {
+                        Some(TextChange::SetRulesText {
+                            text,
+                            text_effect: CopyEffectInstanceRef {
+                                continuous_effect_id: effect.transient_id?,
+                                modification_index: effect.mod_index,
+                            },
+                        })
+                    }
                     _ => None,
                 })
                 .collect();
-            (id, substitutions)
+            (id, changes)
         })
         .collect()
 }
 
 /// CR 612.1 + CR 613.1c: the Layer 3 pre-pass runs before the statics of layers 4-7 are gathered so a changed static generates its effects from the changed text, and spells on the stack are read through [`restamp_resolving_spell_text`] instead.
 pub(crate) fn apply_battlefield_text_substitutions(state: &mut GameState, bf_ids: &[ObjectId]) {
-    let mut substitutions = active_text_substitutions(state);
-    if substitutions.is_empty() {
+    let mut changes = active_text_changes(state);
+    if changes.is_empty() {
         return;
     }
+    let mut replaced_text = false;
     for id in bf_ids {
-        let Some(list) = substitutions.remove(id) else {
+        let Some(list) = changes.remove(id) else {
             continue;
         };
+        replaced_text |= list
+            .iter()
+            .any(|change| matches!(change, TextChange::SetRulesText { .. }));
         let Some(obj) = state.objects.get_mut(id) else {
             continue;
         };
-        if apply_in_dependency_order(obj, list, apply_to_permanent_text) > 0 {
+        if apply_in_dependency_order(obj, list, apply_text_change) > 0 {
             collapse_subtype_repeats(obj);
         }
+    }
+    // CR 612.5 + CR 604.2: a replaced text box can add or drop a static ability that generates
+    // continuous effects in this same pass.
+    if replaced_text {
+        StaticSourceIndex::rebuild_from_state(state);
     }
 }
 

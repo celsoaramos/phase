@@ -843,9 +843,10 @@ pub(crate) fn shared_quality_characteristic_reads(quality: &SharedQuality) -> Ch
             CharacteristicKinds::SUBTYPES.union(CharacteristicKinds::ABILITIES)
         }
         // CR 205.2.
-        SharedQuality::CardType | SharedQuality::CardTypeSet | SharedQuality::PermanentType => {
-            CharacteristicKinds::CORE_TYPES
-        }
+        SharedQuality::CardType
+        | SharedQuality::CardTypeSet
+        | SharedQuality::PermanentType
+        | SharedQuality::ListedCardType(_) => CharacteristicKinds::CORE_TYPES,
         // CR 205.3i: land types are subtypes.
         SharedQuality::LandType => CharacteristicKinds::SUBTYPES,
     }
@@ -16612,6 +16613,12 @@ fn shared_quality_values(
             .core_types
             .iter()
             .filter(|card_type| card_type.is_permanent_type())
+            .map(|card_type| format!("{card_type:?}").to_ascii_lowercase())
+            .collect(),
+        SharedQuality::ListedCardType(listed) => source
+            .core_types
+            .iter()
+            .filter(|card_type| listed.contains(&Some(**card_type)))
             .map(|card_type| format!("{card_type:?}").to_ascii_lowercase())
             .collect(),
         SharedQuality::LandType => source

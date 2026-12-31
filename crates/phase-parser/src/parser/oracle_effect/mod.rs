@@ -15293,6 +15293,7 @@ fn rebind_controller_to_original(mut clause: ParsedEffectClause) -> ParsedEffect
     match &mut clause.effect {
         Effect::Draw { target, .. } => rebind(target),
         Effect::Mill { target, .. } => rebind(target),
+        Effect::LoseUnspentMana { target } => rebind(target),
         Effect::DiscardCard { target, .. } => rebind(target),
         Effect::GainLife { player, .. } => rebind(player),
         // CR 119.3: `LoseLife.target` is `Option<TargetFilter>` — only rebind the
@@ -19016,6 +19017,7 @@ fn rebind_opponent_player_recipient_to_chosen(
     match effect {
         Effect::Draw { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::Discard { target, .. } => {
             if filter_is_bare_opponent_player(target) {
                 *target = chosen;
@@ -19077,6 +19079,7 @@ fn retarget_effect_to_chosen_player(effect: &mut Effect, index: u8, original_cla
         Effect::Draw { target, .. } => rebind(target),
         Effect::Token { owner, .. } => rebind(owner),
         Effect::Mill { target, .. } => rebind(target),
+        Effect::LoseUnspentMana { target } => rebind(target),
         Effect::Scry { target, .. } => rebind(target),
         Effect::Surveil { target, .. } => rebind(target),
         Effect::LoseLife {
@@ -23655,6 +23658,7 @@ fn rebind_controller_to_triggering_source(mut clause: ParsedEffectClause) -> Par
         Effect::Draw { target, .. } => rebind(target),
         Effect::DiscardCard { target, .. } => rebind(target),
         Effect::Mill { target, .. } => rebind(target),
+        Effect::LoseUnspentMana { target } => rebind(target),
         // CR 119.3: `LoseLife.target` is `Option<TargetFilter>` — only rebind
         // the populated `Controller` case; `None` means "the controller of
         // the resolving ability" and that semantic is preserved by leaving it.
@@ -39851,7 +39855,8 @@ fn rewrite_recipient_on_link(def: &mut AbilityDefinition, filter: &TargetFilter)
         }
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
-        | Effect::Mill { target, .. } => {
+        | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target } => {
             *target = filter.clone();
             true
         }
@@ -43998,6 +44003,9 @@ fn unless_payer_controller_antecedent(clauses: &[ClauseIr]) -> Option<Controller
 /// attach operands, damage sources, companion player slots, …). `Ok(None)` for
 /// a node that announces nothing.
 fn single_declared_slot_filter(effect: &Effect) -> Result<Option<&TargetFilter>, ()> {
+    if matches!(effect, Effect::ExchangeControl { .. }) {
+        return Err(());
+    }
     let Some(filter) = extract_target_filter_from_effect(effect) else {
         return Ok(None);
     };
@@ -47914,6 +47922,17 @@ fn lower_subject_predicate_ast_body(
             if clause.multi_target.is_none() {
                 clause.multi_target = placement_target_set;
             }
+            // CR 109.4 + CR 601.2c: "its controller chooses target permanent another
+            // player controls …" excludes the chooser's own permanents.
+            if ctx.in_trigger && affected == TargetFilter::ParentTargetController {
+                if let Effect::TargetOnly { target } = &mut clause.effect {
+                    if let Some(relative) =
+                        imperative::parse_chooses_target_another_player_controls(&pred_lower)
+                    {
+                        *target = relative;
+                    }
+                }
+            }
             // CR 601.2c + CR 603.3d: a printed subject on the sentence that
             // ANNOUNCES this ability's target overrides the default announcer.
             // Recorded on the chunk's `ParseContext`, which `parse_effect_chain_ir`
@@ -49679,6 +49698,7 @@ fn lift_effect_player_class_to_scope(effect: &mut Effect) -> Option<PlayerFilter
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::Scry { target, .. }
         | Effect::Surveil { target, .. }
         | Effect::Connive { target, .. } => lift_required_target(target),
@@ -50899,6 +50919,7 @@ fn bind_player_recipient_to_possessive_actor(effect: &mut Effect, actor: &Target
         | Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::Scry { target, .. }
         | Effect::Surveil { target, .. }
             if matches!(target, TargetFilter::Any | TargetFilter::Controller) =>
@@ -51154,6 +51175,7 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         | Effect::Ungoad { target, .. }
         | Effect::Goad { target }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::Discard { target, .. }
         | Effect::Draw { target, .. }
         | Effect::Scry { target, .. }
@@ -61110,6 +61132,7 @@ pub fn each_target_filter_mut(effect: &mut Effect, f: &mut impl FnMut(&mut Targe
         | Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::Scry { target, .. }
         | Effect::Surveil { target, .. }
         | Effect::Dig { player: target, .. }
@@ -62932,6 +62955,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::GainLife { .. }
         | Effect::LoseLife { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetTapState { .. }
@@ -69687,6 +69711,32 @@ fn faced_pile_choice_clauses(
     Some(Box::new(FacedPileChoice { choice, look }))
 }
 
+/// The reveal, the separation, the choice and the disposition.
+const CONTROLLER_SEPARATES_REVEALED_CHUNKS: usize = 4;
+
+/// CR 700.3 + CR 608.2d: the whole "reveal … and separate them into two piles … Put that pile
+/// into …" block starting at this chunk. Kept out of `parse_effect_chain_ir_body`'s frame.
+#[inline(never)]
+fn controller_separates_revealed_clauses(
+    chunks: &[ClauseChunk],
+    chunk_idx: usize,
+    normalized_text: &str,
+    kind: AbilityKind,
+) -> Option<Box<Effect>> {
+    let following = chunks.get(chunk_idx + 1..chunk_idx + CONTROLLER_SEPARATES_REVEALED_CHUNKS)?;
+    let joined = std::iter::once(normalized_text)
+        .chain(
+            following
+                .iter()
+                .map(|chunk| strip_leading_sequence_connector(&chunk.text)),
+        )
+        .map(|text| text.trim().trim_end_matches('.'))
+        .collect::<Vec<_>>()
+        .join(". ");
+    crate::parser::oracle_separate_piles::try_parse_controller_separates_revealed(&joined, kind)
+        .map(Box::new)
+}
+
 /// CR 508.1d + CR 608.2c + CR 109.5: "For each <players>, [you] create
 /// <tokens> that attack(s) that <player|opponent> <window> if able." (Furygale
 /// Flocking, City of the Daleks). One repetition per counted player creates
@@ -70647,6 +70697,29 @@ fn parse_effect_chain_ir_body(
                     .push();
                 swallowed_chunk_indices.push(chunk_idx + 2);
             }
+            continue;
+        }
+
+        // CR 700.3 + CR 608.2d: "Reveal the top five cards of your library and separate them
+        // into two piles. An opponent chooses one of those piles. Put that pile into …"
+        // (Intrude on the Mind) is one instruction read across four chunks.
+        if let Some(effect) =
+            controller_separates_revealed_clauses(&chunks, chunk_idx, normalized_text, kind)
+        {
+            let last = chunk_idx + CONTROLLER_SEPARATES_REVEALED_CHUNKS - 1;
+            builder
+                .clause(
+                    normalized_text,
+                    parsed_clause(*effect),
+                    chunks[last].boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .starting_with(starting_with.clone())
+                .push();
+            swallowed_chunk_indices.extend(chunk_idx + 1..=last);
             continue;
         }
 
