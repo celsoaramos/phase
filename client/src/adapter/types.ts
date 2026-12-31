@@ -3296,6 +3296,14 @@ export interface PublicZoneChoice {
   chosen: { id: ObjectId; public_name: string | null } | null;
 }
 
+/** One change on offer to a die roll; dice are indices into the prompt's `results`. */
+export type DieResultChange =
+  | { type: "Increase"; die: number }
+  | { type: "Decrease"; die: number }
+  | { type: "Reroll"; dice: number[] }
+  | { type: "ExchangeWithBasePower"; die: number }
+  | { type: "ExchangeWithBaseToughness"; die: number };
+
 export type WaitingFor =
   | { type: "Priority"; data: { player: PlayerId } }
   | { type: "ResolveAllConsent"; data: { epoch: number; representative: PlayerId } }
@@ -3371,6 +3379,17 @@ export type WaitingFor =
          */
         ignorable_indices: number[];
         ignore_count: number;
+      };
+    }
+  | {
+      /** CR 706.2: the roller may change the results. `ChooseBranch` 0 keeps them; n takes `options[n - 1]`. */
+      type: "DieRollAdjustment";
+      data: {
+        player: PlayerId;
+        sides: number;
+        results: number[];
+        options: { source_id: ObjectId; change: DieResultChange }[];
+        used?: [ObjectId, number][];
       };
     }
   | { type: "DigChoice"; data: { player: PlayerId; cards: ObjectId[]; keep_count: number; up_to?: boolean; selectable_cards?: ObjectId[]; kept_destination?: Zone | null; rest_destination?: Zone | null; constraint?: ChooseFromZoneConstraint | null } }

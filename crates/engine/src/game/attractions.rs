@@ -131,29 +131,14 @@ pub(crate) fn finish_attraction_open(
     }
 }
 
-/// CR 706.6 + CR 703.4g: Which roll (if any) the roll-to-visit turn-based action
-/// ignores, decided WITHOUT prompting the roller.
+/// CR 706.6 + CR 703.4g: Which rolls the roll-to-visit turn-based action ignores without
+/// prompting the roller.
 ///
-/// The roll-to-visit is a turn-based action (CR 703.4g) with no continuation
-/// frame to suspend into, so this path cannot open
-/// `WaitingFor::DieKeepChoice`. That makes a deterministic pick safe only for
-/// the tied-extreme rules, so the rule is matched rather than blindly taking the
-/// first candidate index:
-///
-/// - `Lowest` (and any future tied-extreme rule): `ignorable_indices` returns
-///   only indices tied at ONE extreme, so every candidate holds the SAME value.
-///   CR 706.6 removes the ROLL and CR 701.52a decides visits per RESULT, so
-///   dropping either of two equal rolls yields an identical set of visits — the
-///   auto-pick cannot change any observable outcome.
-///
-/// `DieRollIgnoreRule` has exactly one leaf today, and it is a tied-extreme
-/// rule, so the auto-pick above is always safe here. A future FREE-choice rule
-/// ("ignore one", where every remaining roll is a legal pick with a DIFFERENT
-/// value) would NOT be: any pick the engine made would silently take a decision
-/// away from the roller, and a different pick visits different Attractions
-/// (CR 701.52a). This path has no way to prompt, so such a rule needs a real
-/// continuation frame here rather than a silent pick — it must not be added to
-/// the enum without one.
+/// - `Lowest`: every candidate is tied at the ONE extreme and so holds the SAME value.
+///   CR 706.6 removes the ROLL and CR 701.52a decides visits per RESULT, so dropping either
+///   of two equal rolls yields an identical set of visits.
+/// - `Chosen`: a pick with observable consequences, made by the effect's controller. It is
+///   left to the die-roll frame (`die_adjustment::settle`), which can prompt.
 fn unprompted_ignored_indices(ignore_rules: &[DieRollIgnoreRule], naturals: &[u8]) -> Vec<usize> {
     // CR 706.6 applies once per instructing effect, so each applied replacement
     // removes one roll from the pool the earlier ones left behind. Every rule is

@@ -3,7 +3,7 @@ import { motion, Reorder, useDragControls } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
 
-import type { ObjectId, WaitingFor } from "../../../adapter/types";
+import type { DieResultChange, ObjectId, WaitingFor } from "../../../adapter/types";
 import { CardImage } from "../../card/CardImage";
 import { objectImageProps } from "../../../services/cardImageLookup";
 import { useGameStore } from "../../../stores/gameStore";
@@ -23,6 +23,7 @@ type ArrangePlanarDeckTopChoice = Extract<
 type CoinFlipKeepChoice = Extract<WaitingFor, { type: "CoinFlipKeepChoice" }>;
 type CoinFlipContinueChoice = Extract<WaitingFor, { type: "CoinFlipContinueChoice" }>;
 type DieKeepChoice = Extract<WaitingFor, { type: "DieKeepChoice" }>;
+type DieRollAdjustment = Extract<WaitingFor, { type: "DieRollAdjustment" }>;
 type DigChoice = Extract<WaitingFor, { type: "DigChoice" }>;
 type DigRestSplitChoice = Extract<WaitingFor, { type: "DigRestSplitChoice" }>;
 type SurveilChoice = Extract<WaitingFor, { type: "SurveilChoice" }>;
@@ -687,6 +688,68 @@ export function CoinFlipKeepModal({ data }: { data: CoinFlipKeepChoice["data"] }
 }
 
 /**
+ * CR 706.2: the roller may change the dice they just rolled (Night Shift of the
+ * Living Dead, Monitor Monitor, Vedalken Squirrel-Whacker). The engine lists
+ * every legal change; index 0 keeps the results.
+ */
+export function DieRollAdjustmentModal({ data }: { data: DieRollAdjustment["data"] }) {
+  const { t } = useTranslation("game");
+  const dispatch = useGameDispatch();
+  const objects = useGameStore((s) => s.gameState?.objects);
+  const choose = (index: number) => dispatch({ type: "ChooseBranch", data: { index } });
+
+  const label = (change: DieResultChange) => {
+    switch (change.type) {
+      case "Increase":
+        return t("dieRoll.adjust.shift", {
+          from: data.results[change.die],
+          to: data.results[change.die] + 1,
+        });
+      case "Decrease":
+        return t("dieRoll.adjust.shift", {
+          from: data.results[change.die],
+          to: data.results[change.die] - 1,
+        });
+      case "Reroll":
+        return t("dieRoll.adjust.reroll", {
+          results: change.dice.map((die) => data.results[die]).join(", "),
+        });
+      case "ExchangeWithBasePower":
+        return t("dieRoll.adjust.basePower", { result: data.results[change.die] });
+      case "ExchangeWithBaseToughness":
+        return t("dieRoll.adjust.baseToughness", { result: data.results[change.die] });
+    }
+  };
+
+  return (
+    <ChoiceOverlay
+      title={t("dieRoll.adjust.title")}
+      subtitle={t("dieRoll.adjust.subtitle", {
+        results: data.results.join(", "),
+        sides: data.sides,
+      })}
+      footer={<ConfirmButton onClick={() => choose(0)} label={t("dieRoll.adjust.keep")} />}
+    >
+      <div className="mx-auto flex max-w-md flex-col gap-2">
+        {data.options.map((option, index) => (
+          <button
+            key={index}
+            type="button"
+            onClick={() => choose(index + 1)}
+            className="rounded-[16px] border border-white/8 bg-white/5 px-4 py-3 text-left transition hover:bg-white/8 hover:ring-1 hover:ring-cyan-400/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50"
+          >
+            <span className="font-semibold text-white">{label(option.change)}</span>
+            <span className="ml-2 text-xs text-slate-300">
+              {objects?.[option.source_id]?.name}
+            </span>
+          </button>
+        ))}
+      </div>
+    </ChoiceOverlay>
+  );
+}
+
+/**
  * CR 706.6: "If a player is instructed to ignore a roll, that roll is considered
  * to have never happened... If that player was instructed to ignore the lowest
  * roll and multiple results are tied for the lowest, the player chooses one of
@@ -732,11 +795,16 @@ export function DieKeepModal({ data }: { data: DieKeepChoice["data"] }) {
   }, [dispatch, selected]);
 
   const isReady = selected.length === ignoreCount;
+  // Different rolls on offer aren't a tie for the lowest: any of them may go
+  // (Bamboozling Beeble).
+  const anyRoll = new Set(data.ignorable_indices.map((i) => data.results[i])).size > 1;
 
   return (
     <ChoiceOverlay
       title={t("dieRoll.ignore.title")}
-      subtitle={t("dieRoll.ignore.subtitle", { count: ignoreCount })}
+      subtitle={t(anyRoll ? "dieRoll.ignore.anySubtitle" : "dieRoll.ignore.subtitle", {
+        count: ignoreCount,
+      })}
       footer={
         <ConfirmButton
           onClick={handleConfirm}

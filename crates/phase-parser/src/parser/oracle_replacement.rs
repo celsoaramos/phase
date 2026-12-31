@@ -2647,16 +2647,9 @@ fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<Replacem
         // form is printed — every card matching this antecedent ends
         // " and ignore the lowest roll" (Barbarian Class, Pixie Guide, Wyll).
         //
-        // Neither " and ignore the highest roll" nor " and ignore one" gets an
-        // arm, for the same reason as the `plus N` gate above: a Scryfall
-        // corpus check returns ZERO cards for the exact grammar this parser
-        // accepts, and an unprinted form is better left an honest
-        // `Unimplemented` gap than shipped as speculative surface. The nearest
-        // "ignore one" printings each need work this arm would not do — see
-        // `DieRollIgnoreRule::Lowest` for the per-card derivation, including
-        // the controller-vs-roller chooser axis that Bamboozling Beeble and
-        // Squid Fire Knight require and `WaitingFor::DieKeepChoice` cannot yet
-        // express.
+        // " and ignore the highest roll" and a roller's own " and ignore one" get no arm: no
+        // card prints them with this antecedent. "you choose one of those rolls to ignore"
+        // is the one-shot form (`parse_next_roll_plus_one_you_ignore`).
         let (i, rule) = value(
             DieRollIgnoreRule::Lowest,
             tag(" and ignore the lowest roll"),

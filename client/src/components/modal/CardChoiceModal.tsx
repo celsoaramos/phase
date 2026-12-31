@@ -67,6 +67,7 @@ import { CategoryChoiceModal } from "./CategoryChoiceModal.tsx";
 import { EachPlayerCopyChosenModal } from "./EachPlayerCopyChosenModal.tsx";
 import {
   CoinFlipContinueModal,
+  DieRollAdjustmentModal,
   CoinFlipKeepModal,
   DieKeepModal,
   DigModal,
@@ -251,6 +252,9 @@ export function CardChoiceModal() {
     case "DieKeepChoice":
       if (!canActForWaitingState) return null;
       return <DieKeepModal data={waitingFor.data} />;
+    case "DieRollAdjustment":
+      if (!canActForWaitingState) return null;
+      return <DieRollAdjustmentModal data={waitingFor.data} />;
     case "DigChoice":
       if (!canActForWaitingState) return null;
       // Prompt-identity key, same as `DigRestSplitChoice` below: the modal

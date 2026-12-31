@@ -2897,7 +2897,17 @@
     "ignore": {
       "title": "出目を無視",
       "subtitle_one": "同率で最も低い出目のうち、無視するものを選択",
-      "subtitle_other": "同率で最も低い出目のうち、{{count}}個を無視するものを選択"
+      "subtitle_other": "同率で最も低い出目のうち、{{count}}個を無視するものを選択",
+      "anySubtitle": "無視する出目を{{count}}個選んでください。"
+    },
+    "adjust": {
+      "title": "出目の変更",
+      "subtitle": "{{results}}が出ました(d{{sides}})。",
+      "shift": "{{from}}を{{to}}に変更",
+      "reroll": "振り直す:{{results}}",
+      "basePower": "{{result}}を基本のパワーと交換",
+      "baseToughness": "{{result}}を基本のタフネスと交換",
+      "keep": "出目を維持"
     },
     "buttons": {
       "ignore": "これを無視",
