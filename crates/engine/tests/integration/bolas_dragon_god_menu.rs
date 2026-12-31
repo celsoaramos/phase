@@ -25,13 +25,7 @@ fn dragon_god_offers_every_payable_copied_loyalty_ability() {
     scenario.add_creature(P1, "Bear", 2, 2);
     scenario.add_planeswalker_from_oracle(P0, "Jace Beleren", "Jace", 8, JACE);
     scenario.add_planeswalker_from_oracle(P0, "Commodore Guff", "Guff", 9, GUFF);
-    scenario.add_planeswalker_from_oracle(
-        P0,
-        "Nicol Bolas, God-Pharaoh",
-        "Bolas",
-        15,
-        GOD_PHARAOH,
-    );
+    scenario.add_planeswalker_from_oracle(P0, "Nicol Bolas, God-Pharaoh", "Bolas", 15, GOD_PHARAOH);
     let bolas = scenario
         .add_planeswalker_from_oracle(P0, "Nicol Bolas, Dragon-God", "Bolas", 5, DRAGON_GOD)
         .id();
@@ -58,5 +52,10 @@ fn dragon_god_offers_every_payable_copied_loyalty_ability() {
     offered.sort_unstable();
     offered.dedup_by(|a, b| *a == 0 && *b == 0);
     // Own +1 and -3, Jace +2 and -1, Guff +1 and -3, God-Pharaoh +2, +1 and -4, Gauntlet 0.
-    assert_eq!(offered, [-4, -3, -3, -1, 0, 1, 1, 1, 2, 2], "{:?}", object.abilities);
+    assert_eq!(
+        offered,
+        [-4, -3, -3, -1, 0, 1, 1, 1, 2, 2],
+        "{:?}",
+        object.abilities
+    );
 }

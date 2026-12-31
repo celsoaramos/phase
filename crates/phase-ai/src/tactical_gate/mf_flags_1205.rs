@@ -177,9 +177,7 @@ fn wants_to_be_equipped(ctx: &PolicyContext<'_>, equipment: &GameObject, id: Obj
         creature.trigger_definitions.iter_unchecked().any(|entry| {
             matches!(
                 entry.definition.mode,
-                TriggerMode::Attached
-                    | TriggerMode::BecomesTarget
-                    | TriggerMode::BecomesTargetOnce
+                TriggerMode::Attached | TriggerMode::BecomesTarget | TriggerMode::BecomesTargetOnce
             )
         })
     });
