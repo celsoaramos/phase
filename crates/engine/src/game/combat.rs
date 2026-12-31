@@ -8801,7 +8801,7 @@ pub(super) fn commit_attack_declaration(
     );
     for (attacker, target) in attacks {
         if let (AttackTarget::Battle(_), Some(object)) = (target, state.objects.get_mut(attacker)) {
-            object.history.get_or_insert_default().attacked_battle_on = Some(state.turn_number);
+            object.history.get_or_insert_default().attacked_battle_this_turn = true;
         }
     }
     // Mirrors the `clear()` of the combat-scoped ledgers above: this
