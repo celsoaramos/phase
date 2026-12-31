@@ -17574,7 +17574,7 @@ pub enum QuantityRef {
     /// where X is that excess damage" — Fall of Cair Andros). Neither present
     /// reads 0.
     AntecedentExcessDamage,
-    /// CR 603.7c: "the damage dealt" by the triggering damage event, even when
+    /// CR 608.2h: "the damage dealt" by the triggering damage event, even when
     /// this resolution has since rolled a die whose result `EventContextAmount`
     /// reads instead (CR 706.4; Sword of Hours: "If the result is greater than
     /// the damage dealt").

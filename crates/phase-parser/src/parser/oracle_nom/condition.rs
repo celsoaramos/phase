@@ -8386,9 +8386,10 @@ pub(crate) fn parse_delve_exile_keyword_grant_sentence(
     if matches!(filter, TargetFilter::Any) || !unread.trim().is_empty() {
         return Err(oracle_err(input));
     }
-    let Ok(keyword) = keyword.parse::<Keyword>() else {
+    let Ok(keyword) = keyword.parse::<Keyword>();
+    if matches!(keyword, Keyword::Unknown(_)) {
         return Err(oracle_err(input));
-    };
+    }
     let pool = TargetFilter::And {
         filters: vec![
             TargetFilter::ExiledBySource,

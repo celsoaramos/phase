@@ -7649,7 +7649,7 @@ fn resolve_ref(
             .last_effect_excess_amount
             .or_else(|| enclosing_trigger_event_excess(state))
             .unwrap_or(0),
-        // CR 603.7c + CR 706.4: the damage event alone, never the die result.
+        // CR 608.2h + CR 706.4: the damage event alone, never the die result.
         QuantityRef::TriggeringDamageAmount => enclosing_trigger_event_amount(state).unwrap_or(0),
         // CR 608.2c: If an earlier effect in this same resolution captured an
         // explicit object context, use that object before the original trigger

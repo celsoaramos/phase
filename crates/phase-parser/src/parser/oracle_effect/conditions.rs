@@ -14762,7 +14762,7 @@ fn parse_die_result_condition(lower: &str) -> Option<AbilityCondition> {
             ],
         });
     }
-    // CR 603.7c: "the damage dealt" is the triggering damage, not the roll.
+    // CR 608.2h: "the damage dealt" is the triggering damage, not the roll.
     if let Ok((_, comparator)) = all_consuming(terminated(
         alt((
             value(

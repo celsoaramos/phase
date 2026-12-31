@@ -1365,7 +1365,7 @@ pub(crate) fn count_batched_trigger_subjects(
     source_context: &TriggerSourceContext,
     events: &[GameEvent],
 ) -> Option<u32> {
-    // CR 601.2c + CR 603.7c: "Whenever you cast a spell with one or more targets, …
+    // CR 601.2c + CR 608.2h: "Whenever you cast a spell with one or more targets, …
     // that many" (Voracious Bibliophile) counts the spell's targets as it was cast.
     if let ([GameEvent::SpellCast { object_id, .. }], Some(filter)) =
         (events, definition.valid_card.as_ref())
