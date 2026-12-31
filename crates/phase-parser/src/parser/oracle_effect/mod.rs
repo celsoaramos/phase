@@ -14245,7 +14245,15 @@ fn try_parse_choose_one_of_inline(
     ) {
         let consumed = tp.original.len() - rest_original.len();
         tp = TextPair::new(rest_original, &tp.lower[consumed..]);
-        chooser = prefix_chooser;
+        // CR 603.2 + CR 701.55a: with no player chosen earlier in the ability,
+        // "that player" is the trigger event's player ("deals combat damage to a
+        // player, that player faces a villainous choice", Damocles Base).
+        chooser = match prefix_chooser {
+            PlayerFilter::ChosenPlayer { index: 0 } => {
+                that_player_keeper_scope(ctx).unwrap_or(prefix_chooser)
+            }
+            other => other,
+        };
         scoped_choice_player = true;
     }
 

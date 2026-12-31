@@ -20,6 +20,22 @@ pub(crate) fn is_cant_win_lose_compound(lower: &str) -> bool {
     // Leading `If` gates belong to the typed static parser. The legacy B20
     // caller splits this class at every ` and `, which would also split an
     // Oxford-comma control condition before the static parser can attach it.
+    //
+    // CR 109.5 + CR 301.5: "Equipped creature has flying and "You can't lose the
+    // game and your opponents can't win the game."" (Cloudsteel Kirin) grants the
+    // quoted sentence to that creature. Split here, its halves would become
+    // statics of the Equipment itself, active even while it is unattached.
+    if lower.contains('"')
+        && alt((
+            tag::<_, _, OracleError<'_>>("equipped creature "),
+            tag("enchanted creature "),
+            tag("enchanted permanent "),
+        ))
+        .parse(lower)
+        .is_ok()
+    {
+        return false;
+    }
     !tag::<_, _, OracleError<'_>>("if ").parse(lower).is_ok()
         && scan_contains(lower, "can't win the game")
         && scan_contains(lower, "can't lose the game")
