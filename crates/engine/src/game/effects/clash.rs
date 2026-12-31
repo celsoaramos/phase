@@ -8,6 +8,8 @@ use crate::types::player::PlayerId;
 pub(crate) struct ClashStep {
     pub progress: ResolutionProgress,
     pub result: Option<ClashResult>,
+    /// CR 701.30b: the opponent chosen for this clash, once there is one.
+    pub opponent: Option<PlayerId>,
 }
 
 /// CR 701.30: Clash with an opponent.
@@ -50,6 +52,7 @@ pub(crate) fn resolve(
         return Ok(ClashStep {
             progress: ResolutionProgress::Complete,
             result: None,
+            opponent: None,
         });
     }
 
@@ -65,6 +68,7 @@ pub(crate) fn resolve(
         return Ok(ClashStep {
             progress: ResolutionProgress::Waiting,
             result: None,
+            opponent: None,
         });
     }
 
@@ -150,6 +154,7 @@ pub(crate) fn perform_clash(
     Ok(ClashStep {
         progress,
         result: Some(result),
+        opponent: Some(opponent),
     })
 }
 

@@ -117,6 +117,9 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // source's own static and every functioning permanent's static whose
             // `affected` filter covers the source. Not registry-keyed.
             | StaticMode::DamageCantBePrevented
+            // CR 120.3a: runtime enforcement is
+            // `deal_damage::damage_causes_life_loss`. Not registry-keyed.
+            | StaticMode::DamageDoesntCauseLifeLoss
             // CR 120.3 + CR 702.80a + CR 702.90b: runtime enforcement is
             // `deal_damage::damage_context_for_recipient`, read as each damage
             // event is applied. Not registry-keyed.
@@ -237,6 +240,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // it is no longer registry-keyed; runtime enforcement is direct-match
             // in combat.rs declare-blockers validation (mirrors MustBeBlocked).
             | StaticMode::MustBeBlockedByAll { .. }
+            | StaticMode::MustBeBlockedByExactly { .. }
             // CR 509.1b: CantBeBlockedExceptBy carries `kind`.
             | StaticMode::CantBeBlockedExceptBy { .. }
             // CR 702.39a + CR 509.1c: MustBlockAttacker carries the `ObjectId` of
@@ -1348,6 +1352,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::IsChosenCreatureType => parts.push("chosen creature type".into()),
             FilterProp::IsChosenPlaneswalkerType => parts.push("chosen planeswalker type".into()),
+            FilterProp::IsChosenLandType => parts.push("chosen land type".into()),
             FilterProp::IsAnyChosenCreatureType => {
                 parts.push("a creature type chosen this way".into())
             }
@@ -1438,6 +1443,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     SharedQuality::CreatureType => "creature type",
                     SharedQuality::Color => "color",
                     SharedQuality::CardType => "card type",
+                    SharedQuality::CardTypeSet => "set of card types",
                     SharedQuality::PermanentType => "permanent type",
                     SharedQuality::ListedCardType(_) => "one of the listed card types",
                     SharedQuality::LandType => "land type",
@@ -2493,6 +2499,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         }
         QuantityRef::EventContextAmount => "event amount".into(),
         QuantityRef::AntecedentExcessDamage => "event excess damage".into(),
+        QuantityRef::TriggeringDamageAmount => "event damage".into(),
         QuantityRef::SpellsCast {
             scope,
             filter,
@@ -3255,6 +3262,7 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         }
         ChoiceType::Labeled { options } => return format!("one of: {}", options.join(", ")),
         ChoiceType::LandType => "land type",
+        ChoiceType::NonbasicLandType => "nonbasic land type",
         ChoiceType::PlaneswalkerType => "planeswalker type",
         ChoiceType::DieResult => "result",
         ChoiceType::CardPredicate { .. } => "card predicate",
@@ -6647,6 +6655,10 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         // CR 707.2c (Metamorphic Alteration): parse-time marker for the enchanted
         // host's copy — the runtime copy is the latched `CopyValues` TCE.
         ContinuousModification::CopyChosen => "copy chosen".into(),
+        ContinuousModification::CopyExceptionIf {
+            condition,
+            modification,
+        } => format!("{} if {condition:?}", fmt_modification(modification)),
         ContinuousModification::SetName { name } => format!("set name {name}"),
         ContinuousModification::SetTextName { name } => format!("set text name {name}"),
         ContinuousModification::AddPower { value } => format!("power {:+}", value),
@@ -13535,6 +13547,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
@@ -14199,6 +14212,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         } => ("LifeLostLastTurn", Handled),
         QuantityRef::EventContextAmount => ("EventContextAmount", Handled),
         QuantityRef::AntecedentExcessDamage => ("AntecedentExcessDamage", Handled),
+        QuantityRef::TriggeringDamageAmount => ("TriggeringDamageAmount", Handled),
         QuantityRef::SpellsCast {
             window: TurnWindow::ThisTurn,
             ..

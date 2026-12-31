@@ -7913,6 +7913,29 @@ fn is_fade_vanish_etb_replacement(
     )
 }
 
+/// CR 702.32a + CR 702.63a: the "enters with N counters" replacement a Fading or
+/// Vanishing keyword represents, for a permanent that has the keyword as a copiable
+/// value. `None` for any other keyword, for Vanishing without a number (CR 702.63b),
+/// and when `existing` already holds it.
+pub(crate) fn missing_keyword_entry_counter_replacement(
+    keyword: &Keyword,
+    existing: &[ReplacementDefinition],
+) -> Option<ReplacementDefinition> {
+    let (counter_type, n, cr) = match keyword {
+        Keyword::Fading(n) => (CounterType::Fade, *n, "702.32a"),
+        Keyword::Vanishing(n) => (CounterType::Time, *n, "702.63a"),
+        _ => return None,
+    };
+    if n == 0
+        || existing
+            .iter()
+            .any(|r| is_fade_vanish_etb_replacement(r, &counter_type, n))
+    {
+        return None;
+    }
+    Some(build_fade_vanish_etb_replacement(counter_type, n, cr))
+}
+
 /// CR 702.32a: Fading N — synthesize the enters-with-N-fade-counters ETB
 /// replacement and the single upkeep "remove a fade counter; if you can't,
 /// sacrifice" trigger. Each Fading instance functions separately (CR 113.2c);

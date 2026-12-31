@@ -1636,6 +1636,9 @@ pub enum ChoiceType {
     },
     /// "Choose a land type" — includes basic + common nonbasic land types.
     LandType,
+    /// CR 205.3i: "Choose a nonbasic land type" (March from Velis Vel) — a land type
+    /// other than the five basic ones.
+    NonbasicLandType,
     /// CR 205.3j: "choose a planeswalker type" (Leori, Sparktouched Hunter).
     PlaneswalkerType,
     /// Choose a card predicate for resolution-scoped comparisons such as
@@ -2234,6 +2237,9 @@ impl Serialize for ChoiceType {
             Self::Word => serializer.serialize_unit_variant("ChoiceType", 12, "Word"),
             Self::Artist => serializer.serialize_unit_variant("ChoiceType", 13, "Artist"),
             Self::DieResult => serializer.serialize_unit_variant("ChoiceType", 16, "DieResult"),
+            Self::NonbasicLandType => {
+                serializer.serialize_unit_variant("ChoiceType", 17, "NonbasicLandType")
+            }
             Self::Keyword { options, count } => {
                 // Skip `count` when it is the default (1) so existing
                 // single-keyword card-data JSON stays byte-stable; only emit
@@ -2358,6 +2364,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 "CardType" => Ok(Self::card_type()),
                 "CardName" => Ok(Self::card_name()),
                 "LandType" => Ok(Self::LandType),
+                "NonbasicLandType" => Ok(Self::NonbasicLandType),
                 "PlaneswalkerType" => Ok(Self::PlaneswalkerType),
                 "Opponent" => Ok(Self::opponent()),
                 "Player" => Ok(Self::player()),
@@ -2375,6 +2382,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                         "CardType",
                         "CardName",
                         "LandType",
+                        "NonbasicLandType",
                         "PlaneswalkerType",
                         "Opponent",
                         "Player",
@@ -3912,7 +3920,9 @@ impl ChoiceValue {
                     .contains(&predicate)
                     .then_some(Self::CardPredicate(predicate))
             }
-            ChoiceType::LandType => Some(Self::LandType(value.to_string())),
+            ChoiceType::LandType | ChoiceType::NonbasicLandType => {
+                Some(Self::LandType(value.to_string()))
+            }
             ChoiceType::PlaneswalkerType => crate::types::card_type::PLANESWALKER_SUBTYPES
                 .contains(&value)
                 .then(|| Self::PlaneswalkerType(value.to_string())),
@@ -8636,6 +8646,9 @@ pub enum SharedQuality {
     CreatureType,
     Color,
     CardType,
+    /// CR 205.2a: the whole set of card types, shared only by objects with exactly
+    /// the same card types ("share all their card types", Demonic Covenant).
+    CardTypeSet,
     /// CR 205.3i + CR 305.6: land subtypes, including the five basic land types.
     LandType,
     /// CR 110.4: the six permanent types only — artifact, battle, creature,
@@ -9311,6 +9324,10 @@ pub enum FilterProp {
     /// this resolution. A delayed trigger replaces it with the concrete subtype as it
     /// is created (CR 603.7c), so a later choice doesn't change it.
     IsChosenPlaneswalkerType,
+    /// CR 205.3i + CR 608.2c: "of that type" after "choose a [basic|nonbasic] land
+    /// type" (March from Velis Vel, Landfill): objects of the land type chosen
+    /// during this resolution.
+    IsChosenLandType,
     /// CR 205.3m + CR 608.2c: Matches objects whose subtypes include ANY
     /// creature type the source object recorded — "of a type chosen this way"
     /// after "Each player chooses a creature type" (Patriarch's Bidding), where
@@ -9985,6 +10002,7 @@ impl FilterProp {
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
             | FilterProp::IsChosenPlaneswalkerType
+            | FilterProp::IsChosenLandType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::SharesColorWithMostCommonColor
@@ -11324,6 +11342,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -11624,6 +11643,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -11969,6 +11989,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
             | FilterProp::IsChosenPlaneswalkerType
+            | FilterProp::IsChosenLandType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::SharesColorWithMostCommonColor
@@ -12244,6 +12265,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::EventContextActivationPayment { .. }
@@ -12727,6 +12749,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -13211,6 +13234,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::EventContextActivationPayment { .. }
@@ -15607,6 +15631,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
@@ -15881,6 +15906,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         QuantityRef::Variable { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::TargetControllerCounter { .. }
         // CR 601.2c: counts the chosen targets, none in a bare context.
         | QuantityRef::TargetCount { .. }
@@ -17553,6 +17579,11 @@ pub enum QuantityRef {
     /// where X is that excess damage" — Fall of Cair Andros). Neither present
     /// reads 0.
     AntecedentExcessDamage,
+    /// CR 608.2h: "the damage dealt" by the triggering damage event, even when
+    /// this resolution has since rolled a die whose result `EventContextAmount`
+    /// reads instead (CR 706.4; Sword of Hours: "If the result is greater than
+    /// the damage dealt").
+    TriggeringDamageAmount,
     /// CR 706.4 + CR 706.5 + CR 706.6: a count over the surviving results of the
     /// die-roll instruction this resolution most recently completed — "for each
     /// different result" (Circuits Act), "for each even result" and "if you
@@ -18287,6 +18318,7 @@ impl QuantityRef {
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
+            | QuantityRef::TriggeringDamageAmount
             | QuantityRef::EventContextPlayerCount { .. }
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
@@ -18471,6 +18503,7 @@ impl QuantityRef {
             | QuantityRef::Speed { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
+            | QuantityRef::TriggeringDamageAmount
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
             | QuantityRef::EventContextSourceModesChosen
@@ -18605,6 +18638,7 @@ impl QuantityRef {
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
+            | QuantityRef::TriggeringDamageAmount
             | QuantityRef::EventContextPlayerCount { .. }
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
@@ -19849,6 +19883,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. } | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::RingTemptCount
@@ -33981,6 +34016,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
         | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. }
         | ContinuousModification::SubstituteTextWord { .. }
         | ContinuousModification::SetRulesText { .. }
         // CR 613.1b: designation-anchored control carries no quantity.
@@ -34783,6 +34819,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::EventContextActivationPayment { .. }
@@ -35063,6 +35100,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -35370,6 +35408,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::PowerEqualsToughness
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
@@ -53927,6 +53966,25 @@ pub enum ContinuousModification {
     /// bakes it into the new token's base mana cost, and `become_copy.rs` strips
     /// it from the copied values so the continuous copy carries mana value 0.
     RemoveManaCost,
+    /// CR 707.9f: a copy exception that applies only if the copy is or has certain
+    /// characteristics ("if it's a creature, … it has changeling", Moritte of the
+    /// Frost; "it has vanishing 3 if that creature doesn't have vanishing", Flesh
+    /// Duplicate). Settled against the copied values as the copy is made: it is
+    /// replaced by `modification` or dropped, and never reaches a layer.
+    CopyExceptionIf {
+        condition: CopyExceptionCondition,
+        modification: Box<ContinuousModification>,
+    },
+}
+
+/// CR 707.9f: what the copy must be or have, without the exception itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum CopyExceptionCondition {
+    /// "if it's a creature"
+    HasCoreType { core_type: CoreType },
+    /// "if that creature doesn't have vanishing"
+    LacksKeyword { keyword: KeywordKind },
 }
 
 // ---------------------------------------------------------------------------

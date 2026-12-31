@@ -14392,6 +14392,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::NumberRange { .. }
         | ChoiceType::Labeled { .. }
         | ChoiceType::LandType
+        | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
@@ -15300,6 +15301,8 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDoesntCauseLifeLoss
+        | StaticMode::MustBeBlockedByExactly { .. }
         | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -15459,7 +15462,8 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => false,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => false,
     }
 }
 
@@ -17361,7 +17365,26 @@ pub fn split_player_scope_chain(
         SeatGateMembership::Ungoverned,
     );
     scoped.detached_remainder = detached_remainder_verdict(tail.as_deref());
+    bind_seat_life_loss_recipient(&mut scoped);
     (scoped, tail)
+}
+
+/// CR 608.2c + CR 119.3: "each opponent loses 2 life" names the seat being
+/// iterated, whose binding is the template's `controller`. A recipient left
+/// implicit would fall back to a player an earlier instruction of the ability
+/// targeted ("Target opponent discards a card. Each opponent loses 2 life.")
+/// and make that player lose every seat's share.
+fn bind_seat_life_loss_recipient(node: &mut ResolvedAbility) {
+    if let Effect::LoseLife {
+        target: target @ None,
+        ..
+    } = &mut node.effect
+    {
+        *target = Some(TargetFilter::Controller);
+    }
+    if let Some(next) = node.sub_ability.as_deref_mut() {
+        bind_seat_life_loss_recipient(next);
+    }
 }
 
 /// CR 101.4 + CR 701.24b: collect the choices for this search chain before
@@ -18475,6 +18498,13 @@ pub(crate) fn finish_clash_resolution(
             tail.mirror_targets_from(ability);
         }
         apply_parent_chain_context(&mut tail, ability, None, state);
+        // CR 701.30b + CR 608.2c: the opponent the clash chose is a player this
+        // resolution has chosen, so "that player" in the tail names them.
+        if let Some(opponent) = clash.opponent {
+            let mut chosen = ability.chosen_players.clone();
+            chosen.push(opponent);
+            tail.set_chosen_players_recursive(&chosen);
+        }
         tail.context.optional_effect_performed = clash.result == Some(ClashResult::Won);
         // CR 701.30d + CR 608.2c: this immediate rider reads THIS clash,
         // not an enclosing ETB trigger retained in the continuation context.
@@ -19330,6 +19360,8 @@ pub(crate) fn awaits_resolution_object_choice(ability: &ResolvedAbility) -> bool
     ability.target_choice_timing == TargetChoiceTiming::Resolution
         && needs_resolution_object_choice
         && ability.distribution.is_none()
+        // A division names its recipients and their portions in one choice.
+        && crate::game::ability_utils::resolution_time_division(ability).is_none()
 }
 
 /// CR 115.10 + CR 115.10a + CR 608.2d: the battlefield objects a resolution-time object
@@ -25961,6 +25993,61 @@ fn repeat_counts_each_scoped_player(ability: &ResolvedAbility) -> bool {
         && ability.repeat_for.as_ref().is_some_and(|count| {
             count.any_ref(&mut |qty| qty.player_scope() == Some(&PlayerScope::ScopedPlayer))
         })
+}
+
+/// CR 608.2c: "for each permanent chosen this way, its controller may exile it.
+/// Then if …, you search your library" (Disorienting Choice) — a loop over the
+/// chosen targets followed by its own sentence, which names no current member.
+/// That sentence is performed once, after every member's repetition.
+fn chosen_target_loop_has_independent_tail(ability: &ResolvedAbility) -> bool {
+    matches!(
+        &ability.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::ParentTarget
+            }
+        })
+    ) && ability.sub_ability.as_deref().is_some_and(|sub| {
+        starts_independent_instruction(sub) && !effect_refs_parent_target(&sub.effect)
+    })
+}
+
+/// Resolves a loop admitted by [`chosen_target_loop_has_independent_tail`] without
+/// its tail, then the tail once. A repetition that pauses (each controller's "may")
+/// leaves the tail waiting beneath everything the loop parked.
+#[inline(never)]
+fn resolve_chosen_target_loop_then_tail(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+    depth: u32,
+    payment_choice: Option<AutoMayChoice>,
+) -> Result<ResolutionProgress, EffectError> {
+    let mut repeated = ability.clone();
+    let Some(mut tail) = repeated.sub_ability.take() else {
+        return resolve_chain_body(state, ability, events, depth, payment_choice);
+    };
+    if tail.targets.is_empty() && can_inherit_parent_targets(&tail) {
+        let inherited = inherited_parent_occurrences(ability, &tail);
+        tail.replace_target_occurrences(inherited);
+    }
+    let boundary = state.resolution_stack.capture_child_boundary();
+    let progress = resolve_chain_body(state, &repeated, events, depth, payment_choice)?;
+    if progress.is_pending() {
+        let pending = PendingContinuation::new(tail, state);
+        match state.insert_ability_continuation_parent_at_child_boundary(pending.clone(), boundary)
+        {
+            Ok(()) => {}
+            // The last repetition paused on a prompt that parked nothing (the one
+            // target of Change of Plans connives), so the tail is all that is left.
+            Err(crate::types::resolution::ResolutionStackError::NoActiveChild) => {
+                state.park_ability_continuation(pending)
+            }
+            Err(error) => return Err(EffectError::InvalidParam(error.to_string())),
+        }
+        return Ok(progress);
+    }
+    resolve_ability_chain_step(state, &tail, events, depth + 1)
 }
 
 /// CR 608.2h: the outermost counted repeat's iteration count, determined once
@@ -32864,6 +32951,10 @@ fn resolve_chain_body(
     let ability = awaited_damage_owned.as_deref().unwrap_or(ability);
     let draw_pinned_owned = pin_draw_continuation_to_chain_set(state, ability);
     let ability = draw_pinned_owned.as_deref().unwrap_or(ability);
+
+    if chosen_target_loop_has_independent_tail(ability) {
+        return resolve_chosen_target_loop_then_tail(state, ability, events, depth, payment_choice);
+    }
 
     let mut progress = ResolutionProgress::Complete;
     let mut tail_ownership = TailOwnership::Caller;

@@ -2507,7 +2507,8 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         // CR 120.10: newer than the frozen 12 — classified with the event-live
         // twins above → false.
         | QuantityRef::TargetCount { .. }
-        | QuantityRef::AntecedentExcessDamage => false,
+        | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount => false,
     }
 }
 
@@ -2846,6 +2847,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
@@ -3224,6 +3226,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
@@ -3385,7 +3388,8 @@ fn legacy_continuous_modification(m: &ContinuousModification) -> bool {
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => false,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => false,
     }
 }
 
@@ -4295,6 +4299,7 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::NumberRange { .. }
         | crate::types::ability::ChoiceType::Labeled { .. }
         | crate::types::ability::ChoiceType::LandType
+        | crate::types::ability::ChoiceType::NonbasicLandType
         | crate::types::ability::ChoiceType::PlaneswalkerType
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
@@ -4812,6 +4817,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
@@ -7584,6 +7590,7 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::NumberRange { .. }
         | crate::types::ability::ChoiceType::Labeled { .. }
         | crate::types::ability::ChoiceType::LandType
+        | crate::types::ability::ChoiceType::NonbasicLandType
         | crate::types::ability::ChoiceType::PlaneswalkerType
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
@@ -7952,7 +7959,9 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // CR 602.2b + CR 603.4: reads the live triggering activation event.
         QuantityRef::EventContextActivationPayment { .. } => reads_event_live(),
         // CR 120.10: reads the live triggering damage event, like the amount.
-        QuantityRef::AntecedentExcessDamage => reads_event_live(),
+        QuantityRef::AntecedentExcessDamage | QuantityRef::TriggeringDamageAmount => {
+            reads_event_live()
+        }
         // D5 carriers.
         QuantityRef::EventContextAmount
         | QuantityRef::EventContextSourceCostX

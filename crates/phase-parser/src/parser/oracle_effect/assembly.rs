@@ -1924,6 +1924,20 @@ fn per_seat_reveal_follow_up_scope(
         .flatten()
 }
 
+/// CR 608.2c + CR 608.2h: "if one or more of the chosen permanents are still on the
+/// battlefield, you search your library for up to THAT MANY land cards"
+/// (Disorienting Choice) counts what the gate counted.
+fn bind_that_many_to_chosen_targets_gate(
+    def: &mut AbilityDefinition,
+    condition: Option<&AbilityCondition>,
+) {
+    if let Some(gate @ QuantityRef::TargetCount { .. }) =
+        condition.and_then(super::conditions::counter_gate_qty)
+    {
+        super::rebind_event_context_amount_counts_in_ability(def, gate);
+    }
+}
+
 /// CR 107.1 + CR 608.2c: "Choose 1, 2, or 3 at random. Its controller mills
 /// that many cards" (Tibalt's Trickery) — a "that many" instruction that
 /// DIRECTLY follows a number choice counts the number just chosen. A resolving
@@ -4286,6 +4300,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         // number the earlier player selection was made by (Itazura).
         bind_chosen_number_anaphor(&mut def, &defs);
         bind_that_many_to_chosen_number(&mut def, defs.last());
+        bind_that_many_to_chosen_targets_gate(&mut def, clause_ir.condition.as_ref());
         insert_counter_kind_choice_after_target_designation(&mut defs, &def);
         if let Some(prev) = defs.last() {
             if def.sub_link == SubAbilityLink::ContinuationStep
@@ -4673,13 +4688,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                     Effect::Sacrifice {
                         target: TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. },
                         ..
+                    } | Effect::ChangeZone {
+                        destination: Zone::Exile,
+                        target: TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. },
+                        ..
                     }
                 )
-                && super::subject::parent_target_controller_may_sacrifice(&fragment_lower)
+                && super::subject::parent_target_controller_may_give_up_object(&fragment_lower)
             {
                 // CR 608.2d + CR 701.21a: "its controller may sacrifice it" — the
                 // chosen object's controller announces the may and is the only
-                // player who can sacrifice it (Star Athlete). The effect node has
+                // player who can sacrifice it (Star Athlete). "Its controller may
+                // exile it" (Disorienting Choice) names the same announcer. The effect node has
                 // no player slot, so the subject-anchored classifier below would
                 // read the OBJECT anaphor and leave the may with the controller.
                 def.optional_player = Some(TargetFilter::ParentTargetController);
@@ -4694,18 +4714,25 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 def.optional_player = Some(super::subject::active_player_ref());
             } else if def.optional_for.is_none()
                 && def.optional_player.is_none()
-                && matches!(
+                && (matches!(
                     &*def.effect,
                     Effect::ChangeTargets {
                         forced_to: None,
                         ..
                     }
-                )
+                ) || (matches!(&*def.effect, Effect::TargetOnly { .. })
+                    && clause_ir
+                        .parsed
+                        .sub_ability
+                        .as_deref()
+                        .is_some_and(|sub| matches!(&*sub.effect, Effect::ChooseOneOf { .. }))))
                 && def.target_chooser.is_some()
             {
                 // CR 115.7d + CR 608.2d: "<player> may choose new targets for it"
                 // — the player who chooses the new targets (the node's
-                // `target_chooser`) is the one the may offers the choice to.
+                // `target_chooser`) is the one the may offers the choice to. "That
+                // attacking player may tap or untap target permanent" (Curse of
+                // Inertia) is the same: one player announces, decides and chooses.
                 def.optional_player = def.target_chooser.clone();
             } else if def.optional_for.is_none() && def.optional_player.is_none() {
                 def.optional_player =

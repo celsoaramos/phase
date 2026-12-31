@@ -4786,6 +4786,32 @@ pub(crate) fn assign_next_announcing_opponent(
     assigned
 }
 
+/// CR 601.2c: the members of `candidates` who could announce the next target "of
+/// an opponent's choice" legally. "Target creature of an opponent's choice they
+/// control" (Magus of the Arena, Evangelize) leaves an opponent without a creature
+/// no legal target to announce, so electing them would make the declaration
+/// illegal. A declaration no candidate can complete keeps them all.
+fn announceable_opponents(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    candidates: &[PlayerId],
+) -> Vec<PlayerId> {
+    let able: Vec<PlayerId> = candidates
+        .iter()
+        .copied()
+        .filter(|&candidate| {
+            let mut elected = ability.clone();
+            assign_next_announcing_opponent(&mut elected, candidate)
+                && build_target_slots(state, &elected).is_ok()
+        })
+        .collect();
+    if able.is_empty() {
+        candidates.to_vec()
+    } else {
+        able
+    }
+}
+
 /// CR 601.2c + CR 601.2f: a spell whose deferred target declaration completed
 /// without a prompt (no slot left, a random choice, or one legal choice)
 /// determines its total cost exactly as the prompted completion does.
@@ -4831,62 +4857,68 @@ pub(super) fn continue_deferred_target_selection(
     let mut singleton_restamped = false;
     let (target_slots, mode_labels, fresh_progress) = loop {
         let mut replayed_answers = false;
-        let (slots, selection, checked_specs) =
-            if let Some(receipt) = resume_target_prefix.as_deref() {
-                if receipt.answered_count() == 0 {
-                    let slots = build_target_slots_with_distribution_cap(
-                        state,
-                        &pending.ability,
-                        pending.distribute.as_ref(),
-                    )?;
-                    let selection = begin_target_selection_for_ability(
-                        state,
-                        &pending.ability,
-                        &slots,
-                        &pending.target_constraints,
-                    )?;
-                    (slots, selection, None)
-                } else {
-                    replayed_answers = true;
-                    match replay_announcing_receipt(
-                        state,
-                        &pending.ability,
-                        pending.distribute.as_ref(),
-                        &pending.target_constraints,
-                        receipt,
-                    )? {
-                        Some(RebuiltDepartureTargetSelection::Empty) => {
-                            break (Vec::new(), Vec::new(), None)
-                        }
-                        Some(RebuiltDepartureTargetSelection::Walk {
-                            slots,
-                            selection,
-                            checked_specs,
-                        }) => (slots, selection, checked_specs),
-                        None => {
-                            return Err(EngineError::ActionNotAllowed(
-                                "Could not rebind parked target declarations".into(),
-                            ))
-                        }
-                    }
-                }
+        let (slots, selection, checked_specs) = if let Some(receipt) =
+            resume_target_prefix.as_deref()
+        {
+            if receipt.answered_count() == 0 {
+                let slots = build_target_slots_with_distribution_cap(
+                    state,
+                    &pending.ability,
+                    pending.distribute.as_ref(),
+                )?;
+                let selection = begin_target_selection_for_ability(
+                    state,
+                    &pending.ability,
+                    &slots,
+                    &pending.target_constraints,
+                )?;
+                (slots, selection, None)
             } else {
-                if candidates.len() >= 2 {
-                    if let Some(choice) = next_announcing_opponent_choice(&pending.ability) {
-                        return Ok(WaitingFor::ChooseAnnouncingOpponent {
-                            player,
-                            candidates,
-                            choice_index: choice.index,
-                            choice_count: choice.count,
-                            target_type: choice.target_type,
-                            pending_cast: Box::new(pending),
-                            resume_target_prefix: None,
-                        });
+                replayed_answers = true;
+                match replay_announcing_receipt(
+                    state,
+                    &pending.ability,
+                    pending.distribute.as_ref(),
+                    &pending.target_constraints,
+                    receipt,
+                )? {
+                    Some(RebuiltDepartureTargetSelection::Empty) => {
+                        break (Vec::new(), Vec::new(), None)
+                    }
+                    Some(RebuiltDepartureTargetSelection::Walk {
+                        slots,
+                        selection,
+                        checked_specs,
+                    }) => (slots, selection, checked_specs),
+                    None => {
+                        return Err(EngineError::ActionNotAllowed(
+                            "Could not rebind parked target declarations".into(),
+                        ))
                     }
                 }
-                let (slots, labels) = build_deferred_target_slots(state, &pending)?;
-                break (slots, labels, None);
-            };
+            }
+        } else {
+            if candidates.len() >= 2 {
+                while let Some(choice) = next_announcing_opponent_choice(&pending.ability) {
+                    let announceable = announceable_opponents(state, &pending.ability, &candidates);
+                    if let [only] = announceable.as_slice() {
+                        assign_next_announcing_opponent(&mut pending.ability, *only);
+                        continue;
+                    }
+                    return Ok(WaitingFor::ChooseAnnouncingOpponent {
+                        player,
+                        candidates: announceable,
+                        choice_index: choice.index,
+                        choice_count: choice.count,
+                        target_type: choice.target_type,
+                        pending_cast: Box::new(pending),
+                        resume_target_prefix: None,
+                    });
+                }
+            }
+            let (slots, labels) = build_deferred_target_slots(state, &pending)?;
+            break (slots, labels, None);
+        };
 
         // CR 800.4g: replay first, so a departing chooser's completed
         // declaration isn't put back up for election (and a lost answer is).

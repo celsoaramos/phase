@@ -7419,10 +7419,14 @@ fn create_entry_copy_spec_for_replacement(
     };
     Some(CopyTokenSpec {
         blocking_attacker: None,
+        additional_modifications:
+            crate::game::effects::become_copy::settle_conditional_copy_exceptions(
+                &values,
+                additional_modifications.clone(),
+            ),
         values: Box::new(values),
         display,
         extra_keywords: Vec::new(),
-        additional_modifications: additional_modifications.clone(),
         tapped: false,
         enters_attacking: false,
         attack_request: TokenAttackRequest::Unspecified,
