@@ -61806,19 +61806,25 @@ pub mod tests {
             let Some(obj) = state.objects.get(&object_id) else {
                 continue;
             };
+            // CR 613.1f: in exile and in a graveyard this pass owns the granted
+            // entries too; no effect of the fixture grants one.
+            let holds_grants = matches!(obj.zone, Zone::Exile | Zone::Graveyard);
             let candidates = off_zone_keyword_trigger_candidates(state, obj);
             let mut occurrence_state = obj.trigger_occurrence_state.clone();
             let entries = occurrence_state
-                .reconcile_trigger_entries_matching(candidates, is_keyword_companion_producer)
+                .reconcile_trigger_entries_matching(candidates, |producer| {
+                    is_keyword_companion_producer(producer)
+                        || (holds_grants
+                            && matches!(producer, TriggerGrantProducerKey::Granted { .. }))
+                })
                 .expect("reference reconciliation must allocate");
             let mut trigger_definitions = obj
                 .trigger_definitions
                 .iter_all()
-                .filter(|entry| {
-                    !matches!(
-                        entry.occurrence,
-                        TriggerDefinitionOccurrenceRef::KeywordCompanion { .. }
-                    )
+                .filter(|entry| match entry.occurrence {
+                    TriggerDefinitionOccurrenceRef::KeywordCompanion { .. } => false,
+                    TriggerDefinitionOccurrenceRef::Granted { .. } => !holds_grants,
+                    _ => true,
                 })
                 .cloned()
                 .collect::<Vec<TriggerEntry>>();
@@ -61878,12 +61884,12 @@ pub mod tests {
     /// Reference equality, with one object per conjunct of the write guard:
     /// a card whose granted keyword changed while its producer stayed (the
     /// rebuilt list differs, the grant state is equal), a card whose grant
-    /// state reorders while its list stays equal, and two current cards.
+    /// state loses a producer while its list stays equal, and two current cards.
     /// Passes at BASE by construction; fails if either conjunct of the write
     /// guard in `reconcile_off_zone_keyword_triggers` is dropped.
     #[test]
     fn off_zone_keyword_reconcile_matches_unguarded_sweep() {
-        use crate::types::ability::{occurrence_for_grant, TriggerProducerOrigin};
+        use crate::types::ability::TriggerProducerOrigin;
         use crate::types::object_map::sweep_test_support::assert_sweep_matches_reference;
 
         let mut state = setup();
@@ -61911,8 +61917,8 @@ pub mod tests {
                 cost: ManaCost::generic(2),
             }),
         }];
-        // An out-of-class grant listed after the companions in the grant
-        // state but before them in the trigger list.
+        // The grant state still names a granted trigger whose effect is over, while
+        // the list no longer holds it.
         {
             let obj = state.objects.get_mut(&reordered).unwrap();
             let granted = TriggerGrantProducerKey::Granted {
@@ -61922,16 +61928,9 @@ pub mod tests {
                 },
                 output_index: 0,
             };
-            let instance = obj
-                .trigger_occurrence_state
-                .grant_instance_for(granted.clone())
+            obj.trigger_occurrence_state
+                .grant_instance_for(granted)
                 .unwrap();
-            let mut entries = vec![TriggerEntry::new(
-                occurrence_for_grant(&granted, instance),
-                TriggerDefinition::new(TriggerMode::Attacks),
-            )];
-            entries.extend(obj.trigger_definitions.iter_all().cloned());
-            obj.trigger_definitions = entries.into();
         }
 
         let (actual, _) = assert_sweep_matches_reference(

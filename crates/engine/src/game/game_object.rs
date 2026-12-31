@@ -971,6 +971,25 @@ impl ObjectHistory {
 }
 
 impl GameObject {
+    /// For comparing a position with one of another turn: a record of `turn`, the current
+    /// one, stays, and one of an earlier turn is read by nothing any more.
+    pub(crate) fn forget_history_of_other_turns(&mut self, turn: u32) {
+        let Some(history) = self.history.as_deref_mut() else {
+            return;
+        };
+        history.tapped_as_turn_began = history
+            .tapped_as_turn_began
+            .filter(|began| *began == turn)
+            .map(|_| 0);
+        history.regenerated = history
+            .regenerated
+            .filter(|(on, _)| *on == turn)
+            .map(|(_, times)| (0, times));
+        if *history == ObjectHistory::default() {
+            self.history = None;
+        }
+    }
+
     /// CR 508.1a + CR 509.1a: record a combat deed at the game moment `at`.
     pub(crate) fn record_combat_deed(&mut self, deed: CombatDeed, at: u64) {
         *self.history.get_or_insert_default().moment_mut(deed) = Some(at);
