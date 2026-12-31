@@ -6,13 +6,10 @@
 //! +1/+1 counter" rider misses a creature reanimated from an opponent's
 //! graveyard under your control (Reanimate): it enters without the counter
 //! because the ordinary-entry filter reads the graveyard object's controller
-//! (`zone_pipeline.rs`, `filter.rs`); Ravenous Slime's +1/+1 counter
-//! rider after "instead exile it" puts 0 counters on it on main; Void Maw's
+//! (`zone_pipeline.rs`, `filter.rs`); Void Maw's
 //! third clause ("Put a card exiled with this creature into its owner's
 //! graveyard") is an exile-as-cost payment the engine cannot make
-//! ("Effect-as-cost not yet resolvable" in `costs.rs`); Arwen, Weaver of Hope
-//! enchanted by One with the Stars loses the creature type but still grants
-//! one counter because her toughness read is stale; Frostwielder, Kumano's
+//! ("Effect-as-cost not yet resolvable" in `costs.rs`); Frostwielder, Kumano's
 //! Pupils, and Kumano, Master Yamabushi share the self-damage-watch
 //! replacement whose earlier rider a blinked source's new incarnation inherits;
 //! and Kumano's Blessing's host trading with its blocker leaves the blocker to

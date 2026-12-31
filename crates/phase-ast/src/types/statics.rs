@@ -2308,6 +2308,11 @@ pub enum StaticMode {
     /// static ability that functions while the spell is on the stack, so its
     /// gating condition is read as the damage is dealt.
     DamageCantBePrevented,
+    /// CR 120.3a: damage dealt to the affected player doesn't cause that player to
+    /// lose life (Archon of Coronation: "As long as you're the monarch, damage
+    /// doesn't cause you to lose life."). The damage is still dealt, with every
+    /// other result: lifelink, toxic and "deals damage" triggers.
+    DamageDoesntCauseLifeLoss,
     /// CR 120.3 + CR 702.80a + CR 702.90b + CR 702.90c: damage dealt to a
     /// recipient matching `affected` is dealt as though its source had
     /// `keyword` (Everlasting Torment: "All damage is dealt as though its
@@ -2576,6 +2581,12 @@ pub enum StaticMode {
     MustBeBlockedByAll {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         blockers: Option<TargetFilter>,
+    },
+    /// CR 509.1c: "This creature must be blocked by exactly one creature if able."
+    /// (Nacatl War-Pride). Obeyed only while exactly `count` creatures block it, so
+    /// — unlike [`MustBeBlocked`] — one blocker too many breaks it.
+    MustBeBlockedByExactly {
+        count: u32,
     },
     /// CR 701.15b: This creature is goaded for as long as the static applies.
     /// The source controller is the goading player for the "attack another
@@ -3180,6 +3191,7 @@ pub enum StaticModeKind {
     CantBeCopied,
     CantChooseAsCastTarget,
     DamageCantBePrevented,
+    DamageDoesntCauseLifeLoss,
     DamageDealtAsThoughSourceHad,
     CantEnterBattlefieldFrom,
     CantCastFrom,
@@ -3213,6 +3225,7 @@ pub enum StaticModeKind {
     CantUntap,
     MustBeBlocked,
     MustBeBlockedByAll,
+    MustBeBlockedByExactly,
     Goaded,
     MustAttackAwayFromSource,
     MustAttackIfControllerAttacks,
@@ -3395,6 +3408,7 @@ impl StaticMode {
             StaticMode::CantBeCopied => StaticModeKind::CantBeCopied,
             StaticMode::CantChooseAsCastTarget { .. } => StaticModeKind::CantChooseAsCastTarget,
             StaticMode::DamageCantBePrevented => StaticModeKind::DamageCantBePrevented,
+            StaticMode::DamageDoesntCauseLifeLoss => StaticModeKind::DamageDoesntCauseLifeLoss,
             StaticMode::DamageDealtAsThoughSourceHad { .. } => {
                 StaticModeKind::DamageDealtAsThoughSourceHad
             }
@@ -3430,6 +3444,7 @@ impl StaticMode {
             StaticMode::CantUntap => StaticModeKind::CantUntap,
             StaticMode::MustBeBlocked { .. } => StaticModeKind::MustBeBlocked,
             StaticMode::MustBeBlockedByAll { .. } => StaticModeKind::MustBeBlockedByAll,
+            StaticMode::MustBeBlockedByExactly { .. } => StaticModeKind::MustBeBlockedByExactly,
             StaticMode::Goaded => StaticModeKind::Goaded,
             StaticMode::MustAttackAwayFromSource => StaticModeKind::MustAttackAwayFromSource,
             StaticMode::MustAttackIfControllerAttacks => {
@@ -3593,6 +3608,7 @@ impl StaticMode {
             | StaticMode::CantBeCopied
             | StaticMode::CantChooseAsCastTarget { .. }
             | StaticMode::DamageCantBePrevented
+            | StaticMode::DamageDoesntCauseLifeLoss
             | StaticMode::DamageDealtAsThoughSourceHad { .. }
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
@@ -3615,6 +3631,7 @@ impl StaticMode {
             | StaticMode::CantUntap
             | StaticMode::MustBeBlocked { .. }
             | StaticMode::MustBeBlockedByAll { .. }
+            | StaticMode::MustBeBlockedByExactly { .. }
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
             | StaticMode::MustAttackIfControllerAttacks
@@ -3798,6 +3815,7 @@ impl Hash for StaticMode {
             StaticMode::CantBeBlockedBy { .. } => {} // TargetFilter does not implement Hash; discriminant only
             StaticMode::MustBeBlocked { .. } => {} // optional TargetFilter does not implement Hash; discriminant only
             StaticMode::MustBeBlockedByAll { .. } => {} // optional TargetFilter does not implement Hash; discriminant only
+            StaticMode::MustBeBlockedByExactly { count } => count.hash(state),
             StaticMode::BlockRestriction { .. } => {} // TargetFilter does not implement Hash; discriminant only
             StaticMode::AttachmentRestriction { .. } => {} // TargetFilter does not implement Hash; discriminant only
             StaticMode::CantBeBlockedByMoreThan { max } => max.hash(state),
@@ -4035,6 +4053,7 @@ impl StaticMode {
             | StaticMode::CantBeCopied
             | StaticMode::CantChooseAsCastTarget { .. }
             | StaticMode::DamageCantBePrevented
+            | StaticMode::DamageDoesntCauseLifeLoss
             | StaticMode::DamageDealtAsThoughSourceHad { .. }
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
@@ -4057,6 +4076,7 @@ impl StaticMode {
             | StaticMode::CantUntap
             | StaticMode::MustBeBlocked { .. }
             | StaticMode::MustBeBlockedByAll { .. }
+            | StaticMode::MustBeBlockedByExactly { .. }
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
             | StaticMode::MustAttackIfControllerAttacks
@@ -4445,6 +4465,7 @@ impl fmt::Display for StaticMode {
             StaticMode::CantBeCopied => write!(f, "CantBeCopied"),
             StaticMode::CantChooseAsCastTarget { .. } => write!(f, "CantChooseAsCastTarget"),
             StaticMode::DamageCantBePrevented => write!(f, "DamageCantBePrevented"),
+            StaticMode::DamageDoesntCauseLifeLoss => write!(f, "DamageDoesntCauseLifeLoss"),
             StaticMode::DamageDealtAsThoughSourceHad { keyword } => {
                 write!(f, "DamageDealtAsThoughSourceHad({keyword:?})")
             }
@@ -4566,6 +4587,9 @@ impl fmt::Display for StaticMode {
                 blockers: Some(filter),
             } => {
                 write!(f, "MustBeBlockedByAll:By({filter:?})")
+            }
+            StaticMode::MustBeBlockedByExactly { count } => {
+                write!(f, "MustBeBlockedByExactly({count})")
             }
             StaticMode::Goaded => write!(f, "Goaded"),
             StaticMode::MustAttackAwayFromSource => write!(f, "MustAttackAwayFromSource"),
@@ -5201,6 +5225,7 @@ impl FromStr for StaticMode {
             "CantBeCountered" => StaticMode::CantBeCountered,
             "CantBeCopied" => StaticMode::CantBeCopied,
             "DamageCantBePrevented" => StaticMode::DamageCantBePrevented,
+            "DamageDoesntCauseLifeLoss" => StaticMode::DamageDoesntCauseLifeLoss,
             "CantEnterBattlefieldFrom" => StaticMode::CantEnterBattlefieldFrom,
             // Tier 1
             "CantBeBlocked" => StaticMode::CantBeBlocked,

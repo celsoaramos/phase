@@ -204,6 +204,10 @@ impl ContinuousModification {
             // become_copy.rs strips it from the copied values), exactly like
             // AddCounterOnEnter — it never flows through the layer system.
             // Reaching this arm indicates a wiring bug.
+            ContinuousModification::CopyExceptionIf { .. } => unreachable!(
+                "CopyExceptionIf is settled at copy resolution; never layered. \
+                 Verify resolver dispatch in token_copy.rs / become_copy.rs."
+            ),
             ContinuousModification::RemoveManaCost => unreachable!(
                 "RemoveManaCost is consumed at copy resolution; never layered. \
                  Verify resolver dispatch in token_copy.rs / become_copy.rs."

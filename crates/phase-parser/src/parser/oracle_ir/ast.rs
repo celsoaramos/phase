@@ -986,6 +986,10 @@ pub(crate) enum ContinuationAst {
         /// into your hand" zone, or the bottom-of-library rest pile by default).
         /// `None` → mandatory kept destination (absorbs into `kept_destination`).
         optional_decline: Option<Zone>,
+        /// CR 701.3a: "put that card onto the battlefield and attach ⟨object⟩ to it"
+        /// (Shifting Shadow) — what is attached to the kept card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attach: Option<TargetFilter>,
     },
     /// CR 701.20a: "puts those cards into [zone]" after RevealUntil — the entire
     /// revealed pile (the matching card AND everything revealed before it) goes
@@ -2524,6 +2528,10 @@ pub(crate) enum PutImperativeAst {
         /// only for the iteration member of a per-member for-each
         /// (`ParseContext::iterated_member_ref`); lowered as an `Attach` sub.
         attach_host: Option<TargetFilter>,
+        /// CR 708.2a + CR 708.3: "onto the battlefield face down" — the
+        /// face-down profile the moved object enters with (vanilla 2/2 until a
+        /// trailing "It's a …" / "They're …" sentence refines it).
+        face_down_profile: Option<FaceDownProfile>,
     },
     /// CR 400.7 + CR 110.2a: Mass put effects ("put all creature cards from all
     /// graveyards onto the battlefield") lower to `Effect::ChangeZoneAll`.
@@ -2562,6 +2570,11 @@ pub(crate) enum PutImperativeAst {
         /// rest does not go to a specific library position.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rest_library_position: Option<LibraryPosition>,
+        /// CR 708.2a + CR 708.3: "put all … onto the battlefield face down"
+        /// (Death in Heaven) — the face-down profile every moved object enters
+        /// with.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face_down_profile: Option<FaceDownProfile>,
     },
     TopOfLibrary,
     BottomOfLibrary,

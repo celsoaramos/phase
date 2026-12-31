@@ -3373,6 +3373,7 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::NumberRange { .. }
         | ChoiceType::Labeled { options: _ }
         | ChoiceType::LandType
+        | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
@@ -4027,7 +4028,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::EventContextAmount | QuantityRef::AntecedentExcessDamage => Axes {
+        QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -7003,6 +7006,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
@@ -9364,7 +9368,8 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::RetainPrintedAbilityFromSource { .. }
         // Sakashima's copy-layer "retain this object's own abilities"
         // — same class as the RetainPrinted* siblings (no inner walker) ⇒ fail-closed.
-        | ContinuousModification::RetainAllOtherAbilitiesFromSource => Axes::CONSERVATIVE,
+        | ContinuousModification::RetainAllOtherAbilitiesFromSource
+        | ContinuousModification::CopyExceptionIf { .. } => Axes::CONSERVATIVE,
         // read-free: static structural mods (name/type/color/anthem/chosen-
         // attribute/copy-time) read no growing aggregate. An anthem `Add/SetPower`
         // applies to a growing class but READS nothing.
@@ -9817,6 +9822,8 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDoesntCauseLifeLoss
+        | StaticMode::MustBeBlockedByExactly { .. }
         | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }

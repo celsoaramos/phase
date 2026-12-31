@@ -594,6 +594,15 @@ pub(crate) fn handle_choose_target(
             // this slot's announcer ("of an opponent's choice"). Route the prompt to
             // that slot's `chooser`, defaulting to the spell/ability's controller.
             // This is the ONLY place the announcing player flips mid-walk.
+            let mut target_slots = target_slots;
+            if let Some(announcer) = super::ability_utils::announcer_named_by_earlier_target(
+                state,
+                &pending.ability,
+                &selection,
+            ) {
+                target_slots[selection.current_slot].chooser =
+                    (announcer != pending.ability.controller).then_some(announcer);
+            }
             let next_player = prompt_actor_for_selection(
                 &target_slots,
                 selection.current_slot,
@@ -848,11 +857,7 @@ pub(super) fn extract_distribution_total(
     if let Some(fixed) = extract_fixed_distribution_total(effect) {
         return Some(fixed);
     }
-    let count_expr = match effect {
-        Effect::DealDamage { amount, .. } => amount,
-        Effect::PutCounter { count, .. } => count,
-        _ => return None,
-    };
+    let count_expr = super::ability_utils::divisible_pool(effect)?;
     let (inner, _) = count_expr.peel_up_to();
     let total = super::quantity::resolve_quantity_with_targets(state, inner, ability).max(0) as u32;
     (total > 0).then_some(total)

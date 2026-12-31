@@ -145,6 +145,18 @@ pub fn resolve(
                         // bound) is determined once, now, while the resolving
                         // ability's context (for Whispersteel Dagger, its
                         // trigger event — CR 608.2c) still exists.
+                        // CR 611.2c + CR 400.7: a spell-keyword grant riding a
+                        // cast grant ("That spell has undaunted." — Durnan of the
+                        // Yawning Portal) names the cards that grant reached, fixed
+                        // now: a card later added to the set is not "that card".
+                        if matches!(
+                            definition.mode,
+                            crate::types::statics::StaticMode::CastWithKeyword { .. }
+                        ) {
+                            definition.affected = definition.affected.take().map(|affected| {
+                                freeze_tracked_set_members(state, ability, affected)
+                            });
+                        }
                         if matches!(
                             definition.mode,
                             crate::types::statics::StaticMode::GraveyardCastPermission { .. }
@@ -266,6 +278,49 @@ pub fn resolve(
     });
 
     Ok(())
+}
+
+/// CR 608.2c + CR 611.2c: the tracked-set leaves of a resolution-installed
+/// grant's filter, bound to the cards they name now. The `TrackedSetId(0)`
+/// sentinel is the set the preceding instruction in this chain published (the
+/// binding `grant_permission::resolve` uses for the same anaphor).
+fn freeze_tracked_set_members(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: TargetFilter,
+) -> TargetFilter {
+    use crate::types::identifiers::TrackedSetId;
+    match filter {
+        TargetFilter::TrackedSet { id } => {
+            let set = if id == TrackedSetId(0) {
+                state
+                    .tracked_object_sets
+                    .keys()
+                    .max_by_key(|id| id.0)
+                    .copied()
+            } else {
+                Some(id)
+            };
+            let members = set
+                .map(|set| {
+                    crate::game::merge::tracked_set_found_objects(state, set, Some(ability), None)
+                })
+                .unwrap_or_default();
+            TargetFilter::Or {
+                filters: members
+                    .into_iter()
+                    .map(|id| TargetFilter::SpecificObject { id })
+                    .collect(),
+            }
+        }
+        TargetFilter::And { filters } => TargetFilter::And {
+            filters: filters
+                .into_iter()
+                .map(|filter| freeze_tracked_set_members(state, ability, filter))
+                .collect(),
+        },
+        other => other,
+    }
 }
 
 fn evaluate_static_condition_for_ability(
@@ -422,6 +477,41 @@ fn untap_rule_names_combat_roles(
                 | FilterProp::BlockingAlone
         )
     })
+}
+
+/// CR 608.2h + CR 611.2c: replaces each controller in `filter` that only the
+/// resolving ability can name — a player it targeted or had chosen — by that
+/// player, so a continuous effect can go on reading the filter afterwards. A
+/// reference that names no player is left as printed and matches nothing.
+fn pin_resolution_players(state: &GameState, ability: &ResolvedAbility, filter: &mut TargetFilter) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            if let Some(
+                controller @ (ControllerRef::ChosenPlayer { .. }
+                | ControllerRef::DeclaredPlayer { .. }
+                | ControllerRef::TargetPlayer
+                | ControllerRef::TargetOpponent),
+            ) = &mut typed.controller
+            {
+                if let Some(id) = filter::controller_ref_player(
+                    state,
+                    ability.source_id,
+                    Some(ability.controller),
+                    Some(ability),
+                    controller,
+                ) {
+                    *controller = ControllerRef::SpecificPlayer { id };
+                }
+            }
+        }
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for inner in filters {
+                pin_resolution_players(state, ability, inner);
+            }
+        }
+        TargetFilter::Not { filter } => pin_resolution_players(state, ability, filter),
+        _ => {}
+    }
 }
 
 /// CR 116.2c: single install point for this module. Threads the (optional)
@@ -697,6 +787,17 @@ fn bind_transient_effect(
     let mut modifications = modifications;
     let original_modification_count = modifications.len();
     let mut has_library_permission = false;
+    // CR 611.2c + CR 608.2h: "can't be blocked by creatures that player controls"
+    // (The Black Gate) keeps its blockers open, but the player it names is fixed
+    // as the effect begins.
+    for modification in &mut modifications {
+        if let ContinuousModification::AddStaticMode {
+            mode: StaticMode::CantBeBlockedBy { filter },
+        } = modification
+        {
+            pin_resolution_players(state, ability, filter);
+        }
+    }
     modifications.retain_mut(|modification| {
         let ContinuousModification::AddStaticMode {
             mode:
@@ -1029,6 +1130,10 @@ fn bind_transient_effect(
             // populations independently, even when one definition contains both.
             let (rules, characteristics): (Vec<_>, Vec<_>) =
                 modifications.into_iter().partition(stays_live);
+            // CR 608.2h: the description stays live, but a player this resolution
+            // chose is fixed now (Pollen Lullaby: "creatures that player controls").
+            let mut affected = affected.clone();
+            pin_resolution_players(state, ability, &mut affected);
             install_transient(
                 state,
                 end_permission,
@@ -2197,7 +2302,9 @@ pub(crate) fn snapshot_transient_modifications(
 
     modifications
         .iter()
-        .flat_map(|modification| latch_referent_color_protection(state, ability, modification))
+        .flat_map(|modification| latch_keyword_family(state, ability, modification))
+        .map(|modification| latch_announced_x_tax(ability, &modification))
+        .flat_map(|modification| latch_referent_color_protection(state, ability, &modification))
         .map(|modification| match &modification {
             ContinuousModification::AddDynamicPower { value }
                 if !quantity_expr_uses_recipient(value) =>
@@ -2505,6 +2612,39 @@ pub(crate) fn snapshot_transient_modifications(
         .collect()
 }
 
+/// CR 608.2h + CR 611.2c: "creatures you control gain landwalk [if a creature you
+/// control has it]" (Concerted Effort) grants each keyword of the family the
+/// matching objects have as the effect is applied. Which ones is determined once,
+/// so a provider that later leaves or loses its keyword changes nothing. Every
+/// other modification passes through unchanged.
+fn latch_keyword_family(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    modification: &ContinuousModification,
+) -> Vec<ContinuousModification> {
+    let ContinuousModification::GrantKeywordsOfKind { kind, source } = modification else {
+        return vec![modification.clone()];
+    };
+    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    let mut providers: Vec<_> = state.objects.keys().copied().collect();
+    providers.sort_unstable_by_key(|id| id.0);
+    let mut keywords: Vec<crate::types::keywords::Keyword> = Vec::new();
+    for id in providers {
+        if !crate::game::filter::matches_target_filter(state, id, source, &ctx) {
+            continue;
+        }
+        for keyword in state.objects[&id].keywords.iter() {
+            if keyword.kind() == *kind && !keywords.contains(keyword) {
+                keywords.push(keyword.clone());
+            }
+        }
+    }
+    keywords
+        .into_iter()
+        .map(|keyword| ContinuousModification::AddKeyword { keyword })
+        .collect()
+}
+
 /// CR 702.16i + CR 608.2h: "protection from each of that creature's colors"
 /// (Éowyn, Fearless Knight; Samite Elder) is one protection ability per color
 /// the referenced object has, determined once, when the effect is applied. The
@@ -2512,6 +2652,31 @@ pub(crate) fn snapshot_transient_modifications(
 /// (Samite Elder); gone, its colors as it last existed there (Éowyn's ruling).
 /// A referent with no colors, or none at all, adds nothing (CR 609.3). Every
 /// other modification passes through unchanged.
+/// CR 107.3a + CR 107.3i: an attack or block tax this ability creates ("creatures
+/// can't block unless their controller pays {X} for each …", War Cadence) uses the X
+/// announced for the ability, which is known only while it resolves.
+fn latch_announced_x_tax(
+    ability: &ResolvedAbility,
+    modification: &ContinuousModification,
+) -> ContinuousModification {
+    let mut latched = modification.clone();
+    if let (Some(x), ContinuousModification::GrantStaticAbility { definition }) =
+        (ability.chosen_x, &mut latched)
+    {
+        if let Some(StaticCondition::UnlessPay {
+            cost,
+            scaling:
+                crate::types::ability::UnlessPayScaling::Flat
+                | crate::types::ability::UnlessPayScaling::PerAffectedCreature,
+            ..
+        }) = &mut definition.condition
+        {
+            cost.concretize_x(x);
+        }
+    }
+    latched
+}
+
 fn latch_referent_color_protection(
     state: &GameState,
     ability: &ResolvedAbility,

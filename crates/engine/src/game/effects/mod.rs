@@ -14392,6 +14392,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::NumberRange { .. }
         | ChoiceType::Labeled { .. }
         | ChoiceType::LandType
+        | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
@@ -15301,6 +15302,8 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDoesntCauseLifeLoss
+        | StaticMode::MustBeBlockedByExactly { .. }
         | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -15460,7 +15463,8 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => false,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => false,
     }
 }
 
@@ -16082,6 +16086,21 @@ pub(crate) fn effect_writes_last_revealed_ids(effect: &Effect) -> bool {
     )
 }
 
+/// CR 701.20a + CR 608.2c: a counted hand reveal made at random shows cards
+/// the game picked, with no choice after it, so a chained "If it's an instant
+/// or sorcery card, exile it" moves the revealed card (Planeswalker's
+/// Mischief), not the targeted player.
+fn is_random_counted_hand_reveal(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::RevealHand {
+            count: Some(_),
+            selection: crate::types::ability::CardSelectionMode::Random,
+            ..
+        }
+    )
+}
+
 /// CR 701.20a + CR 701.20e + CR 608.2c: the objects resolving `node` would
 /// publish, computed by the same selection its handler performs, or `None`
 /// when that set is not fixed by state alone for `reader`.
@@ -16220,10 +16239,15 @@ pub(crate) fn receives_last_revealed(
 ) -> bool {
     sub.targets.is_empty()
         && !state.last_revealed_ids.is_empty()
-        && effect_writes_last_revealed_ids(&parent.effect)
-        && (target_filter_for_last_revealed_sub(&sub.effect).is_some()
-            || effect_consumes_parent_object_referent(&sub.effect)
-            || has_member_driven_repeat(sub))
+        && ((effect_writes_last_revealed_ids(&parent.effect)
+            && (target_filter_for_last_revealed_sub(&sub.effect).is_some()
+                || effect_consumes_parent_object_referent(&sub.effect)
+                || has_member_driven_repeat(sub)))
+            || (is_random_counted_hand_reveal(&parent.effect)
+                && matches!(
+                    target_filter_for_last_revealed_sub(&sub.effect),
+                    Some(TargetFilter::ParentTarget)
+                )))
         // CR 701.21a: Sacrifice resolves its own battlefield-scoped eligible
         // pool — injecting library card IDs from a look-only Dig (e.g.
         // Birthing Ritual) would route through effect_object_targets and
@@ -17342,7 +17366,26 @@ pub fn split_player_scope_chain(
         SeatGateMembership::Ungoverned,
     );
     scoped.detached_remainder = detached_remainder_verdict(tail.as_deref());
+    bind_seat_life_loss_recipient(&mut scoped);
     (scoped, tail)
+}
+
+/// CR 608.2c + CR 119.3: "each opponent loses 2 life" names the seat being
+/// iterated, whose binding is the template's `controller`. A recipient left
+/// implicit would fall back to a player an earlier instruction of the ability
+/// targeted ("Target opponent discards a card. Each opponent loses 2 life.")
+/// and make that player lose every seat's share.
+fn bind_seat_life_loss_recipient(node: &mut ResolvedAbility) {
+    if let Effect::LoseLife {
+        target: target @ None,
+        ..
+    } = &mut node.effect
+    {
+        *target = Some(TargetFilter::Controller);
+    }
+    if let Some(next) = node.sub_ability.as_deref_mut() {
+        bind_seat_life_loss_recipient(next);
+    }
 }
 
 /// CR 101.4 + CR 701.24b: collect the choices for this search chain before
@@ -18456,6 +18499,13 @@ pub(crate) fn finish_clash_resolution(
             tail.mirror_targets_from(ability);
         }
         apply_parent_chain_context(&mut tail, ability, None, state);
+        // CR 701.30b + CR 608.2c: the opponent the clash chose is a player this
+        // resolution has chosen, so "that player" in the tail names them.
+        if let Some(opponent) = clash.opponent {
+            let mut chosen = ability.chosen_players.clone();
+            chosen.push(opponent);
+            tail.set_chosen_players_recursive(&chosen);
+        }
         tail.context.optional_effect_performed = clash.result == Some(ClashResult::Won);
         // CR 701.30d + CR 608.2c: this immediate rider reads THIS clash,
         // not an enclosing ETB trigger retained in the continuation context.
@@ -19293,7 +19343,12 @@ pub(crate) fn awaits_resolution_object_choice(ability: &ResolvedAbility) -> bool
         // CR 115.10a + CR 608.2d: "gain control of a creature that player
         // controls" names a described object, not a target, so the controller
         // chooses it while the control change is applied.
-        Effect::TargetOnly { target } | Effect::GainControl { target } => {
+        Effect::TargetOnly { target }
+        | Effect::GainControl { target }
+        // CR 608.2d + CR 707.2: an untargeted copy source ("a copy of an artifact
+        // or creature card from among those cards") is chosen as the copy effect
+        // is applied.
+        | Effect::BecomeCopy { target, .. } => {
             !target.is_context_ref()
                 && !target.contains_source_attachment_host()
                 && !ability
@@ -19306,6 +19361,8 @@ pub(crate) fn awaits_resolution_object_choice(ability: &ResolvedAbility) -> bool
     ability.target_choice_timing == TargetChoiceTiming::Resolution
         && needs_resolution_object_choice
         && ability.distribution.is_none()
+        // A division names its recipients and their portions in one choice.
+        && crate::game::ability_utils::resolution_time_division(ability).is_none()
 }
 
 /// CR 115.10 + CR 115.10a + CR 608.2d: the battlefield objects a resolution-time object
@@ -19329,6 +19386,37 @@ fn resolution_choice_candidates(
         .filter(|id| filter::matches_target_filter(state, *id, &effective_filter, &filter_ctx))
         .filter(|id| extra(*id))
         .collect()
+}
+
+/// CR 603.2c + CR 608.2d: the objects an untargeted copy source may be. A
+/// source described as one of the trigger's cards ("from among those cards")
+/// is looked for among the objects the trigger's events carried, in whatever
+/// zone they are now; any other source is a battlefield object.
+fn copy_source_choice_candidates(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Vec<ObjectId> {
+    let batch_member = crate::types::ability::filter_contains_filter_prop(target, &|prop| {
+        matches!(prop, FilterProp::TriggerBatchMember)
+    });
+    if !batch_member {
+        return resolution_choice_candidates(state, ability, target, |_| true);
+    }
+    let effective_filter = resolved_object_filter(state, ability, target);
+    let filter_ctx = filter::FilterContext::from_ability(ability);
+    let mut candidates: Vec<ObjectId> = Vec::new();
+    for event in state.current_trigger_events.iter() {
+        for id in crate::game::targeting::extract_sources_from_event(event) {
+            if !candidates.contains(&id)
+                && state.objects.contains_key(&id)
+                && filter::matches_target_filter(state, id, &effective_filter, &filter_ctx)
+            {
+                candidates.push(id);
+            }
+        }
+    }
+    candidates
 }
 
 /// CR 608.2d: the `CommanderManaValue` read a quantity expression carries,
@@ -19424,6 +19512,17 @@ fn park_resolution_object_choice(
         reciprocal_role: None,
     };
     ResolutionProgress::Waiting
+}
+
+/// [`park_resolution_object_choice`] with `ability` itself parked, unchanged. The
+/// copy is made outside `resolve_chain_body`'s frame.
+#[inline(never)]
+fn park_unbound_object_choice(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    legal: Vec<ObjectId>,
+) -> ResolutionProgress {
+    park_resolution_object_choice(state, ability, ability.clone(), legal)
 }
 
 /// CR 701.17c + CR 608.2c: a settled mill batch publishes its public results
@@ -25906,6 +26005,61 @@ fn repeat_counts_each_scoped_player(ability: &ResolvedAbility) -> bool {
         && ability.repeat_for.as_ref().is_some_and(|count| {
             count.any_ref(&mut |qty| qty.player_scope() == Some(&PlayerScope::ScopedPlayer))
         })
+}
+
+/// CR 608.2c: "for each permanent chosen this way, its controller may exile it.
+/// Then if …, you search your library" (Disorienting Choice) — a loop over the
+/// chosen targets followed by its own sentence, which names no current member.
+/// That sentence is performed once, after every member's repetition.
+fn chosen_target_loop_has_independent_tail(ability: &ResolvedAbility) -> bool {
+    matches!(
+        &ability.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::ParentTarget
+            }
+        })
+    ) && ability.sub_ability.as_deref().is_some_and(|sub| {
+        starts_independent_instruction(sub) && !effect_refs_parent_target(&sub.effect)
+    })
+}
+
+/// Resolves a loop admitted by [`chosen_target_loop_has_independent_tail`] without
+/// its tail, then the tail once. A repetition that pauses (each controller's "may")
+/// leaves the tail waiting beneath everything the loop parked.
+#[inline(never)]
+fn resolve_chosen_target_loop_then_tail(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+    depth: u32,
+    payment_choice: Option<AutoMayChoice>,
+) -> Result<ResolutionProgress, EffectError> {
+    let mut repeated = ability.clone();
+    let Some(mut tail) = repeated.sub_ability.take() else {
+        return resolve_chain_body(state, ability, events, depth, payment_choice);
+    };
+    if tail.targets.is_empty() && can_inherit_parent_targets(&tail) {
+        let inherited = inherited_parent_occurrences(ability, &tail);
+        tail.replace_target_occurrences(inherited);
+    }
+    let boundary = state.resolution_stack.capture_child_boundary();
+    let progress = resolve_chain_body(state, &repeated, events, depth, payment_choice)?;
+    if progress.is_pending() {
+        let pending = PendingContinuation::new(tail, state);
+        match state.insert_ability_continuation_parent_at_child_boundary(pending.clone(), boundary)
+        {
+            Ok(()) => {}
+            // The last repetition paused on a prompt that parked nothing (the one
+            // target of Change of Plans connives), so the tail is all that is left.
+            Err(crate::types::resolution::ResolutionStackError::NoActiveChild) => {
+                state.park_ability_continuation(pending)
+            }
+            Err(error) => return Err(EffectError::InvalidParam(error.to_string())),
+        }
+        return Ok(progress);
+    }
+    resolve_ability_chain_step(state, &tail, events, depth + 1)
 }
 
 /// CR 608.2h: the outermost counted repeat's iteration count, determined once
@@ -32782,6 +32936,23 @@ fn synchronous_search_delivery_player(
     ))
 }
 
+/// [`resolve_chain_body`] for a copy of `ability` bound to `targets`, the only
+/// candidates its resolution-time choice has. The copy lives in this frame: every
+/// nested instruction of a chain pays for `resolve_chain_body`'s own.
+#[inline(never)]
+fn resolve_chain_body_for_targets(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    targets: Vec<TargetRef>,
+    events: &mut Vec<GameEvent>,
+    depth: u32,
+    payment_choice: Option<AutoMayChoice>,
+) -> Result<ResolutionProgress, EffectError> {
+    let mut bound = ability.clone();
+    bound.set_unpinned_targets(targets);
+    resolve_chain_body(state, &bound, events, depth, payment_choice)
+}
+
 /// One full pass of an ability's resolution chain — the parent effect (with its
 /// `repeat_for` count loop) and the entire `sub_ability` chain. This is one
 /// "process" for the purposes of "repeat this process" (CR 608.2c). Extracted
@@ -32810,6 +32981,10 @@ fn resolve_chain_body(
     let ability = awaited_damage_owned.as_deref().unwrap_or(ability);
     let draw_pinned_owned = pin_draw_continuation_to_chain_set(state, ability);
     let ability = draw_pinned_owned.as_deref().unwrap_or(ability);
+
+    if chosen_target_loop_has_independent_tail(ability) {
+        return resolve_chosen_target_loop_then_tail(state, ability, events, depth, payment_choice);
+    }
 
     let mut progress = ResolutionProgress::Complete;
     let mut tail_ownership = TailOwnership::Caller;
@@ -34808,12 +34983,7 @@ fn resolve_chain_body(
                 _ => {
                     // CR 608.2d: park this instruction with its independently
                     // bound tail; the answer binds only the local recipient.
-                    return Ok(park_resolution_object_choice(
-                        state,
-                        ability,
-                        ability.clone(),
-                        legal,
-                    ));
+                    return Ok(park_unbound_object_choice(state, ability, legal));
                 }
             }
         }
@@ -34962,17 +35132,46 @@ fn resolve_chain_body(
             match legal.as_slice() {
                 [] => {}
                 [only] => {
-                    let mut bound = ability.clone();
-                    bound.set_unpinned_targets(vec![TargetRef::Object(*only)]);
-                    return resolve_chain_body(state, &bound, events, depth, payment_choice);
-                }
-                _ => {
-                    return Ok(park_resolution_object_choice(
+                    return resolve_chain_body_for_targets(
                         state,
                         ability,
-                        ability.clone(),
-                        legal,
-                    ));
+                        vec![TargetRef::Object(*only)],
+                        events,
+                        depth,
+                        payment_choice,
+                    );
+                }
+                _ => {
+                    return Ok(park_unbound_object_choice(state, ability, legal));
+                }
+            }
+        }
+    }
+
+    // CR 608.2d + CR 707.2: an untargeted copy source is chosen by the
+    // controller as the copy effect is applied, among the objects its filter
+    // describes — for "from among those cards", the cards the trigger's events
+    // carried, wherever they now are. No candidate: nothing is copied (CR 609.3);
+    // one is forced; several park the controller's choice.
+    if awaits_resolution_object_choice(ability) {
+        if let Effect::BecomeCopy { target, .. } = &ability.effect {
+            let legal = copy_source_choice_candidates(state, ability, target);
+            match legal.as_slice() {
+                // The copy resolves with no source and changes nothing
+                // (`become_copy::resolve`).
+                [] => {}
+                [only] => {
+                    return resolve_chain_body_for_targets(
+                        state,
+                        ability,
+                        vec![TargetRef::Object(*only)],
+                        events,
+                        depth,
+                        payment_choice,
+                    );
+                }
+                _ => {
+                    return Ok(park_unbound_object_choice(state, ability, legal));
                 }
             }
         }
@@ -35003,9 +35202,14 @@ fn resolve_chain_body(
                 // Re-enter the body, not the chain entry: the depth-0 prelude
                 // (the per-ability resolution counter among it) already ran for
                 // this resolution and must not run twice.
-                let mut bound = ability.clone();
-                bound.set_unpinned_targets(candidates);
-                return resolve_chain_body(state, &bound, events, depth, payment_choice);
+                return resolve_chain_body_for_targets(
+                    state,
+                    ability,
+                    candidates,
+                    events,
+                    depth,
+                    payment_choice,
+                );
             }
             _ => {
                 let mut parked = ability.clone();

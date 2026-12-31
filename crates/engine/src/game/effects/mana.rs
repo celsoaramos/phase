@@ -2290,6 +2290,14 @@ mod tests {
             Zone::Battlefield,
         );
         state.objects.get_mut(&source).unwrap().power = Some(4);
+        // CR 208.3: only a creature permanent has power.
+        state
+            .objects
+            .get_mut(&source)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(crate::types::card_type::CoreType::Creature);
         let mut ability = ResolvedAbility::new(
             Effect::Mana {
                 produced: ManaProduction::AnyOneColor {

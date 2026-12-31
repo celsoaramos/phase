@@ -554,6 +554,9 @@ where
         ContinuousModification::SetRulesText { text } => {
             visit_rules_text_scoped(text, scope, visit)?
         }
+        ContinuousModification::CopyExceptionIf { modification, .. } => {
+            visit_continuous_mod_scoped(modification, scope, visit)?
+        }
         // Remaining modifications carry no nested ability/effect carriers.
         // GrantAllActivatedAbilitiesOf / GrantAllTriggeredAbilitiesOf only
         // hold a source `TargetFilter`; the granted abilities/triggers are

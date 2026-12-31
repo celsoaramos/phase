@@ -46,7 +46,10 @@ use crate::types::triggers::TriggerMode;
 use crate::types::zones::Zone;
 
 use super::oracle_nom::bridge::{nom_on_lower, nom_parse_lower, split_once_on_lower};
-use super::oracle_nom::condition::{parse_graveyard_keyword_grant_sentence, parse_inner_condition};
+use super::oracle_nom::condition::{
+    parse_delve_exile_keyword_grant_sentence, parse_graveyard_keyword_grant_sentence,
+    parse_inner_condition,
+};
 use super::oracle_nom::prevention::has_each_time_event_relative_prevention;
 use super::oracle_nom::primitives::{
     parse_number as nom_parse_number, parse_object_recipient_pronoun, parse_period_sentences,
@@ -3238,6 +3241,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::EventContextActivationPayment { .. }
@@ -5212,6 +5216,9 @@ fn is_self_chosen_type_description(description: &str) -> bool {
 /// (`try_parse_same_is_true_continuation`) and keyword-rewrite building block
 /// (`rewrite_condition_keyword`) so it covers the whole class, not one card.
 ///
+/// The gate may also be the card pool exiled to pay for delve (Soulflayer:
+/// "If a creature card with flying was exiled with this creature's delve ability").
+///
 /// Returns `false` (leaving the line for the generic dispatch) when the modeled
 /// sentence, the keyword list, or the gated template cannot be recovered. Any
 /// continuation keyword that resolves to `Keyword::Unknown` (unqualified
@@ -5224,15 +5231,31 @@ fn push_graveyard_keyword_same_is_true_tail(
     line: &str,
     lower: &str,
 ) -> bool {
-    let Some((modeled_sentence, tail)) =
-        split_same_is_true_static_tail(line, lower, parse_graveyard_keyword_grant_sentence)
-    else {
-        return false;
-    };
     // No cant-cast gate applies to a graveyard-keyword grant, so the raw-line /
     // card-name gate params are None (matching the other non-cant-cast callers).
-    let mut statics =
-        parse_static_line_with_graveyard_keyword_continuation(modeled_sentence, None, None);
+    let (modeled_sentence, tail, mut statics) = if let Some((modeled_sentence, tail)) =
+        split_same_is_true_static_tail(line, lower, parse_graveyard_keyword_grant_sentence)
+    {
+        let statics =
+            parse_static_line_with_graveyard_keyword_continuation(modeled_sentence, None, None);
+        (modeled_sentence, tail, statics)
+    } else if let Some((modeled_sentence, tail)) =
+        split_same_is_true_static_tail(line, lower, |i| {
+            nom::combinator::value((), parse_delve_exile_keyword_grant_sentence).parse(i)
+        })
+    {
+        let modeled_lower = modeled_sentence.to_lowercase();
+        let Ok((_, template)) = parse_delve_exile_keyword_grant_sentence(&modeled_lower) else {
+            return false;
+        };
+        (
+            modeled_sentence,
+            tail,
+            vec![template.description(modeled_sentence.to_string())],
+        )
+    } else {
+        return false;
+    };
     // The modeled sentence must yield exactly the gated keyword grant to clone.
     let Some(template) = statics.first().cloned() else {
         return false;
@@ -9299,6 +9322,9 @@ fn parse_normalized_oracle_ir(
         if !is_ability_cost_static {
             if let Some(extracted) = parse_router_keyword_list(&line, mtgjson_keyword_names) {
                 if let Some(cost) = parse_kicker_additional_cost_line(&line, &lower) {
+                    if let Some(floor) = kicker_x_floor(&cost, min_x_value) {
+                        emitter.casting_restriction_at(item_line, floor);
+                    }
                     merge_kicker_additional_cost(&mut result.additional_cost, cost);
                     additional_cost_line.get_or_insert(item_line);
                 }
@@ -11352,6 +11378,9 @@ fn parse_normalized_oracle_ir(
         if is_kicker_family_line(&lower) {
             let mut recorded = false;
             if let Some(cost) = parse_kicker_additional_cost_line(&line, &lower) {
+                if let Some(floor) = kicker_x_floor(&cost, min_x_value) {
+                    emitter.casting_restriction_at(item_line, floor);
+                }
                 merge_kicker_additional_cost(&mut result.additional_cost, cost);
                 additional_cost_line.get_or_insert(item_line);
                 recorded = true;
@@ -13855,7 +13884,8 @@ fn resolve_guards_in_continuous_mod(modification: &mut ContinuousModification) {
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => {}
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => {}
     }
 }
 
@@ -15013,7 +15043,8 @@ fn demote_lifetimes_in_modification(modification: &mut ContinuousModification) {
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => {}
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => {}
     }
 }
 
@@ -15762,7 +15793,8 @@ pub fn render_modification_descriptions(
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => {}
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => {}
     }
 }
 
@@ -17754,6 +17786,21 @@ pub(crate) fn strip_x_cant_be_zero_suffix(line: &str) -> String {
 fn x_annotation_marks_ability_uncopyable(line: &str) -> bool {
     let lower = line.to_lowercase();
     scan_contains(&lower, "this ability can't be copied and x can't be 0")
+}
+
+/// CR 107.3a + CR 601.2b: "Kicker {X}. X can't be 0." (Thieving Skydiver)
+/// bounds the X announced with the kicker. A permanent spell has no spell
+/// ability to carry the floor, so it is one of the card's announcement bounds.
+/// `None` when the line prints no floor or its kicker cost has no {X}.
+fn kicker_x_floor(cost: &AdditionalCost, min_x_value: u32) -> Option<CastingRestriction> {
+    let announces_x = matches!(cost, AdditionalCost::Kicker { costs, .. }
+        if costs.iter().any(|cost| matches!(cost, AbilityCost::Mana { cost } if cost.has_x())));
+    (min_x_value > 0 && announces_x).then_some(CastingRestriction::AnnouncedXBound {
+        comparator: Comparator::GE,
+        bound: QuantityExpr::Fixed {
+            value: min_x_value as i32,
+        },
+    })
 }
 
 fn x_annotation_min_value(line: &str) -> u32 {

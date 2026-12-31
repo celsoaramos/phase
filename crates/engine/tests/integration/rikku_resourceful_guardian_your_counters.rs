@@ -435,7 +435,14 @@ fn black_gate_choice_preserves_the_activators_blocker() {
         );
     };
     assert_eq!(*player, P0);
-    assert_eq!(*choice_type, ChoiceType::player());
+    // "A player with the most life or tied for most life": all three have 20.
+    assert!(matches!(
+        choice_type,
+        ChoiceType::Player {
+            restriction: Some(_),
+            ..
+        }
+    ));
     assert_eq!(options, &["0", "1", "2"]);
     runner
         .act(GameAction::ChooseOption {

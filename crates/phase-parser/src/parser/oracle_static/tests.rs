@@ -248,7 +248,8 @@ fn dynamic_power_value(modification: &ContinuousModification) -> Option<&Quantit
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => None,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => None,
     }
 }
 
@@ -6411,12 +6412,13 @@ fn life_and_limb_real_text_dual_subject_animation() {
         "Forest must never be reinterpreted as a creature subject: {:?}",
         def.affected
     );
-    // Saproling conjunct: a CREATURE with subtype Saproling.
+    // CR 109.2 + CR 205.3m: Saproling conjunct: EVERY permanent with subtype
+    // Saproling ("all Saprolings" carries no "creatures" head noun), so no core
+    // type pin — a noncreature Saproling is one too.
     assert!(
         filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
-            if tf.type_filters.contains(&TypeFilter::Creature)
-                && tf.type_filters.iter().any(|t| matches!(t, TypeFilter::Subtype(s) if s == "Saproling")))),
-        "Saproling conjunct must be a creature subtype: {:?}",
+            if tf.type_filters == [TypeFilter::Subtype("Saproling".to_string())])),
+        "Saproling conjunct must be the bare subtype: {:?}",
         def.affected
     );
 
@@ -6469,18 +6471,18 @@ fn compound_subject_animation_replacement_predicate() {
         panic!("affected must be Or of both subjects: {:?}", def.affected);
     };
     assert_eq!(filters.len(), 2, "one disjunct per subject: {filters:?}");
+    // CR 109.2: "all Elfs" names every permanent with that subtype.
     assert!(
         filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
-            if tf.type_filters.contains(&TypeFilter::Creature)
-                && tf.type_filters.iter().any(|t| matches!(t, TypeFilter::Subtype(s) if s == "Elf")))),
-        "Elf conjunct must be creature subtype Elf: {:?}",
+            if tf.type_filters == [TypeFilter::Subtype("Elf".to_string())])),
+        "Elf conjunct must be the bare subtype Elf: {:?}",
         def.affected
     );
+    // CR 109.2: "all Goblins" names every permanent with that subtype.
     assert!(
         filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
-            if tf.type_filters.contains(&TypeFilter::Creature)
-                && tf.type_filters.iter().any(|t| matches!(t, TypeFilter::Subtype(s) if s == "Goblin")))),
-        "Goblin conjunct must be creature subtype Goblin: {:?}",
+            if tf.type_filters == [TypeFilter::Subtype("Goblin".to_string())])),
+        "Goblin conjunct must be the bare subtype Goblin: {:?}",
         def.affected
     );
 
@@ -49706,5 +49708,83 @@ fn quoted_grant_reads_only_you_may_activate_as_the_granting_effect_controller() 
             "{grant} Only you may activate this ability and draw a card."
         )),
         None
+    );
+}
+
+/// CR 611.3a: "they [also] have/get" after "As long as <condition>," names the
+/// objects the previous sentence's static affects (Radiant Destiny), so the
+/// gated grant applies to the same creatures, not to the source. Control: a
+/// continuation whose subject is the source itself keeps the source.
+#[test]
+fn plural_pronoun_continuation_reuses_the_previous_affected_set() {
+    let defs = parse_static_line_multi(
+        "Creatures you control of the chosen type get +1/+1. As long as you have the city's blessing, they also have vigilance.",
+    );
+    assert_eq!(defs.len(), 2, "{defs:#?}");
+    assert!(defs[0].affected.is_some());
+    assert_eq!(
+        defs[1].affected, defs[0].affected,
+        "they = the anthem's creatures"
+    );
+    assert_eq!(defs[1].condition, Some(StaticCondition::HasCityBlessing));
+    assert!(
+        defs[1]
+            .modifications
+            .contains(&ContinuousModification::AddKeyword {
+                keyword: Keyword::Vigilance
+            }),
+        "vigilance is granted: {:?}",
+        defs[1].modifications
+    );
+
+    let ungated = parse_static_line_multi("Creatures you control get +1/+0. They have haste.");
+    assert_eq!(ungated.len(), 2, "{ungated:#?}");
+    assert_eq!(ungated[1].affected, ungated[0].affected);
+
+    let control = parse_static_line_multi(
+        "Creatures you control get +1/+0. As long as you control an artifact, ~ has flying.",
+    );
+    assert_eq!(control.len(), 2, "{control:#?}");
+    assert_eq!(control[1].affected, Some(TargetFilter::SelfRef));
+}
+
+/// CR 401.2 + CR 613.1f: "As long as the top card of your library is a Goblin
+/// card, ~ has all activated abilities of that card" (Conspicuous Snoop) —
+/// "that card" is the condition's top card, so the grant reads the card on
+/// top of its owner's library. Control: another condition leaves "that card"
+/// unbound (no grant is emitted from it).
+#[test]
+fn top_card_condition_binds_that_card_in_an_ability_grant() {
+    let defs = parse_static_line_multi(
+        "As long as the top card of your library is a Goblin card, ~ has all activated abilities of that card.",
+    );
+    assert_eq!(defs.len(), 1, "{defs:#?}");
+    assert!(matches!(
+        defs[0].condition,
+        Some(StaticCondition::TopOfLibraryMatches { .. })
+    ));
+    let Some(ContinuousModification::GrantAllActivatedAbilitiesOf {
+        source: TargetFilter::Typed(source),
+        ..
+    }) = defs[0].modifications.first()
+    else {
+        panic!("expected the grant, got {:?}", defs[0].modifications);
+    };
+    assert!(source.properties.contains(&FilterProp::TopOfLibrary));
+    assert!(source.properties.contains(&FilterProp::InZone {
+        zone: Zone::Library
+    }));
+
+    let control = parse_static_line_multi(
+        "As long as you control a Goblin, ~ has all activated abilities of that card.",
+    );
+    assert!(
+        control
+            .iter()
+            .all(|def| !def.modifications.iter().any(|m| matches!(
+                m,
+                ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
+            ))),
+        "{control:#?}"
     );
 }

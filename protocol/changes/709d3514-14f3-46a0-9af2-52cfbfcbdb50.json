@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "CastingRestriction::AnnouncedXAtMost { maximum } is replaced by AnnouncedXBound { comparator, bound }: game objects carry the new variant (Thieving Skydiver's kicker X floor, X caps)"
+}

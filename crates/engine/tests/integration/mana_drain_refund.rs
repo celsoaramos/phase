@@ -96,15 +96,24 @@ fn mana_drain_card_data_has_counter_plus_delayed_trigger() {
             sub.effect
         );
     };
-    assert!(
-        matches!(
-            condition,
-            DelayedTriggerCondition::AtNextPhaseForPlayer {
-                phase: Phase::PreCombatMain,
-                ..
-            }
-        ),
-        "expected AtNextPhaseForPlayer(PreCombatMain), got {condition:?}"
+    // CR 505.1 + CR 603.7a: "your next main phase" waits for whichever of the
+    // controller's main phases begins first.
+    let DelayedTriggerCondition::WhenNextEvent {
+        trigger,
+        or_trigger,
+        ..
+    } = condition
+    else {
+        panic!("expected the next-main-phase WhenNextEvent, got {condition:?}");
+    };
+    let phases: Vec<Option<Phase>> = std::iter::once(trigger.as_ref())
+        .chain(or_trigger.as_deref())
+        .map(|def| def.phase)
+        .collect();
+    assert_eq!(
+        phases,
+        vec![Some(Phase::PostCombatMain), Some(Phase::PreCombatMain)],
+        "either main phase, got {condition:?}"
     );
 
     let Effect::Mana { produced, .. } = delayed_inner.effect.as_ref() else {
