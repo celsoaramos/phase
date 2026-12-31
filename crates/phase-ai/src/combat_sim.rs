@@ -68,8 +68,13 @@ use engine::types::keywords::Keyword;
 use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 
-/// Reducer steps one replay may take before it gives up (passes, blocks, tax).
+/// Reducer steps one replay may take WITHOUT the stack shrinking before it gives
+/// up (passes, blocks, tax). Flag 179c05d9 (31/12/2026): a plain step count
+/// dropped a 23-creature attack that put 60 triggers on the stack, the one
+/// declaration that most needed measuring.
 const MAX_REPLAY_STEPS: usize = 32;
+/// Hard stop for a replay whose stack keeps shrinking and refilling.
+const MAX_REPLAY_TOTAL_STEPS: usize = 512;
 /// Attack declarations compared, the incumbent included.
 const MAX_ATTACK_ALTERNATIVES: usize = 12;
 /// Defender answers enumerated in full per attack; above this the defender
@@ -204,10 +209,15 @@ fn advance(
     turn: u32,
     stop_at_blocks: bool,
 ) -> Reached {
-    for _ in 0..MAX_REPLAY_STEPS {
+    let mut idle_steps = 0;
+    for _ in 0..MAX_REPLAY_TOTAL_STEPS {
         if combat_is_over(state, turn) {
             return Reached::Finished;
         }
+        if idle_steps >= MAX_REPLAY_STEPS {
+            return Reached::Unsupported;
+        }
+        let stack_before = state.stack.len();
         let action = match &state.waiting_for {
             WaitingFor::DeclareBlockers {
                 player,
@@ -273,6 +283,11 @@ fn advance(
             });
             return Reached::Unsupported;
         }
+        idle_steps = if state.stack.len() < stack_before {
+            0
+        } else {
+            idle_steps + 1
+        };
     }
     Reached::Unsupported
 }
@@ -734,6 +749,21 @@ fn attacker_ids_at(state: &GameState, defender: PlayerId) -> Vec<ObjectId> {
         .unwrap_or_default()
 }
 
+/// `action` declared and its triggers resolved, up to the defender's blocks.
+fn declare_attack(
+    input: &CombatSimInput<'_>,
+    action: &GameAction,
+    budget: &mut Budget,
+) -> Option<(GameState, Reached)> {
+    if !budget.take() {
+        return None;
+    }
+    let mut declared = input.state.clone();
+    apply_as_current_for_simulation(&mut declared, action.clone()).ok()?;
+    let reached = advance(input, &mut declared, input.state.turn_number, true);
+    Some((declared, reached))
+}
+
 /// Worst-case value (for the attacker) of one complete attack declaration.
 fn attack_value(
     input: &CombatSimInput<'_>,
@@ -741,13 +771,18 @@ fn attack_value(
     action: &GameAction,
     budget: &mut Budget,
 ) -> Option<f64> {
+    let declared = declare_attack(input, action, budget)?;
+    declared_attack_value(input, opponent, declared, budget)
+}
+
+fn declared_attack_value(
+    input: &CombatSimInput<'_>,
+    opponent: PlayerId,
+    (declared, reached): (GameState, Reached),
+    budget: &mut Budget,
+) -> Option<f64> {
     let turn = input.state.turn_number;
-    if !budget.take() {
-        return None;
-    }
-    let mut declared = input.state.clone();
-    apply_as_current_for_simulation(&mut declared, action.clone()).ok()?;
-    let (defender, targets) = match advance(input, &mut declared, turn, true) {
+    let (defender, targets) = match reached {
         Reached::Finished => {
             return Some(position_value(
                 &declared,
@@ -848,6 +883,39 @@ fn attack_alternatives(
     out
 }
 
+/// The attack kills its own controller before blocks: "whenever a creature
+/// attacks you, that creature's controller loses 1 life" (Revenge of Ravens)
+/// once per attacker, with the triggers resolved in the declare attackers step
+/// (CR 508.2b) and the loss checked as a state-based action (CR 704.5a).
+fn dies_declaring(player: PlayerId, declared: &(GameState, Reached)) -> bool {
+    matches!(declared.1, Reached::Finished)
+        && matches!(
+            declared.0.waiting_for,
+            WaitingFor::GameOver { winner } if winner != Some(player)
+        )
+}
+
+/// Smaller versions of an attack that kills its own controller: no attack,
+/// then the strongest quarter and half of it. Dropping one attacker at a time
+/// (`attack_alternatives`) never gets a wide board under the life total.
+fn trimmed_attacks(
+    state: &GameState,
+    incumbent: &[(ObjectId, AttackTarget)],
+) -> Vec<Vec<(ObjectId, AttackTarget)>> {
+    let mut by_power = incumbent.to_vec();
+    by_power.sort_by_key(|(id, _)| {
+        let power = state.objects.get(id).and_then(|o| o.power).unwrap_or(0);
+        (std::cmp::Reverse(power), *id)
+    });
+    let mut out = vec![Vec::new()];
+    for size in [incumbent.len() / 4, incumbent.len() / 2] {
+        if size > 0 {
+            out.push(by_power[..size].to_vec());
+        }
+    }
+    out
+}
+
 /// Measure the heuristic attack against its alternatives and return the one to
 /// play. `complete` turns a raw declaration into the engine action the root
 /// would submit (combat-tax planning included).
@@ -873,6 +941,31 @@ pub(crate) fn refine_attack(
     let GameAction::DeclareAttackers { attacks, .. } = &incumbent else {
         return incumbent;
     };
+    let mut budget = Budget {
+        replays: 0,
+        deadline: input.deadline,
+    };
+    let declared = declare_attack(input, &incumbent, &mut budget);
+    // Flag 179c05d9 (31/12/2026): 23 attackers at 21 life into a Revenge of
+    // Ravens doubled by Isshin. Any attack that survives beats this one, and
+    // with the clock spent on that stack staying home is the safe answer.
+    if declared
+        .as_ref()
+        .is_some_and(|declared| dies_declaring(input.player, declared))
+    {
+        let mut best: Option<(f64, GameAction)> = None;
+        for trimmed in trimmed_attacks(input.state, attacks) {
+            let action = complete(trimmed);
+            let measured = attack_value(input, opponent, &action, &mut budget);
+            trace(|| format!("combat_sim attack trimmed {action:?} => {measured:?}"));
+            if let Some(value) = measured {
+                if best.as_ref().is_none_or(|(b, _)| value > *b) {
+                    best = Some((value, action));
+                }
+            }
+        }
+        return best.map_or_else(|| complete(Vec::new()), |(_, action)| action);
+    }
     // CR 602.2: a land the defender can animate with open mana is a blocker the
     // replay never sees — it only passes priority. The heuristic already counts
     // those bodies (`latent_blockers`), so its answer stands.
@@ -880,11 +973,8 @@ pub(crate) fn refine_attack(
         return incumbent;
     }
 
-    let mut budget = Budget {
-        replays: 0,
-        deadline: input.deadline,
-    };
-    let incumbent_measured = attack_value(input, opponent, &incumbent, &mut budget);
+    let incumbent_measured =
+        declared.and_then(|declared| declared_attack_value(input, opponent, declared, &mut budget));
     trace(|| format!("combat_sim attack incumbent {incumbent:?} => {incumbent_measured:?}"));
     let Some(incumbent_value) = incumbent_measured else {
         return incumbent;
