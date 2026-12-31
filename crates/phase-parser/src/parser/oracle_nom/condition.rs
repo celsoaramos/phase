@@ -16468,11 +16468,30 @@ pub fn parse_you_control_or_returned_this_way_condition(
 /// this way, put two +1/+1 counters …"). Reads the amount moved by the
 /// immediately preceding draw effect in the sub-ability chain via
 /// `QuantityRef::PreviousEffectAmount`, compared against the printed threshold.
+///
+/// The negated surface "you didn't draw [any] cards this way" (Mr. Foxglove:
+/// "If you didn't draw cards this way, you may put a creature card from your
+/// hand onto the battlefield") is the same count compared equal to zero, not
+/// the reflexive "you didn't" optional-effect signal: the draw it reads is
+/// mandatory.
 pub fn parse_you_draw_this_way_condition(input: &str) -> OracleResult<'_, AbilityCondition> {
-    let (rest, _) = tag("you draw ").parse(input)?;
-    // The shared comparator-aware threshold authority ("one or more", "at
-    // least one", "three or more", "two or fewer", …); its comparator is kept.
-    let (rest, (threshold, comparator)) = parse_count_threshold(rest)?;
+    let (rest, (threshold, comparator)) = alt((
+        preceded(
+            tag("you draw "),
+            // The shared comparator-aware threshold authority ("one or more",
+            // "at least one", "three or more", "two or fewer", …); its
+            // comparator is kept.
+            parse_count_threshold,
+        ),
+        value(
+            (0, Comparator::EQ),
+            (
+                alt((tag("you didn't draw "), tag("you did not draw "))),
+                opt(tag("any ")),
+            ),
+        ),
+    ))
+    .parse(input)?;
     let (rest, _) = alt((tag("cards this way"), tag("card this way"))).parse(rest)?;
     Ok((
         rest,
@@ -31767,6 +31786,9 @@ mod tests {
                 Comparator::LT,
                 3,
             ),
+            // Mr. Foxglove: the negated surface is the zero count.
+            ("you didn't draw cards this way", Comparator::EQ, 0),
+            ("you did not draw any cards this way", Comparator::EQ, 0),
         ] {
             let (rest, condition) = parse_you_draw_this_way_condition(text).unwrap();
             assert!(rest.is_empty(), "{text}: leftover {rest:?}");

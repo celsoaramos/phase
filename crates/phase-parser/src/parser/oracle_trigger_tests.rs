@@ -26241,6 +26241,35 @@ fn phase_trigger_each_opponents_upkeep() {
     );
 }
 
+/// CR 725.1 + CR 603.2b: "the monarch's end step" is the end step of the
+/// player who holds the designation (Archivist of Gondor). Control: the
+/// unscoped "each end step" keeps no player scope.
+#[test]
+fn phase_trigger_monarchs_end_step_is_scoped_to_the_monarch() {
+    use crate::types::ability::{Designation, PlayerFilter};
+    let def = parse_trigger_line(
+        "At the beginning of the monarch's end step, that player draws a card.",
+        "Archivist of Gondor",
+    );
+    assert_eq!(def.mode, TriggerMode::Phase);
+    assert_eq!(def.phase, Some(Phase::End));
+    assert_eq!(
+        def.valid_target,
+        Some(TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::DesignationHolder {
+                designation: Designation::Monarch,
+            }),
+        })
+    );
+
+    let control = parse_trigger_line(
+        "At the beginning of each end step, you gain 1 life.",
+        "Test Card",
+    );
+    assert_eq!(control.phase, Some(Phase::End));
+    assert_eq!(control.valid_target, None);
+}
+
 /// CR 513.1 + CR 603.4: Keeper of the Accord — opponent end-step token trigger
 /// with intervening-if comparing that player's creatures to yours.
 #[test]

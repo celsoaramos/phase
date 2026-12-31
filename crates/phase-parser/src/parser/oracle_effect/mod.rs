@@ -32155,6 +32155,137 @@ fn name_entry_attack_destination(clause: &mut ParsedEffectClause, text: &str) {
     )));
 }
 
+/// One stated destination of a "put" instruction: "onto the battlefield",
+/// "into your hand", "into your graveyard" (the possessive may be "their" or
+/// "its owner's", and the second of two may drop its "into <possessive>").
+fn parse_put_destination_phrase(i: &str) -> OracleResult<'_, Zone> {
+    alt((
+        value(Zone::Battlefield, tag("onto the battlefield")),
+        preceded(
+            opt((
+                tag("into "),
+                alt((tag("your "), tag("their "), tag("its owner's "))),
+            )),
+            alt((
+                value(Zone::Hand, tag("hand")),
+                value(Zone::Graveyard, tag("graveyard")),
+            )),
+        ),
+    ))
+    .parse(i)
+}
+
+/// CR 608.2d: "put that card onto the battlefield or into your hand" (Illuna,
+/// Apex of Wishes) — the controller chooses the zone as the instruction
+/// resolves. A single-object move whose text states two destinations joined by
+/// "or" becomes a choice between the same move to each of them.
+#[inline(never)]
+fn split_put_destination_choice(clause: &mut ParsedEffectClause, text: &str) {
+    let Effect::ChangeZone {
+        destination,
+        target: TargetFilter::ParentTarget,
+        ..
+    } = &clause.effect
+    else {
+        return;
+    };
+    let printed = *destination;
+    let lower = text.to_lowercase();
+    let Some((first, second)) = nom_primitives::scan_at_word_boundaries(&lower, |i| {
+        let (i, first) = parse_put_destination_phrase(i)?;
+        let (i, _) = tag(" or ").parse(i)?;
+        let (i, second) = parse_put_destination_phrase(i)?;
+        Ok((i, (first, second)))
+    }) else {
+        return;
+    };
+    if first == second || (first != printed && second != printed) {
+        return;
+    }
+    let branches = [first, second]
+        .into_iter()
+        .map(|zone| {
+            let mut effect = clause.effect.clone();
+            if let Effect::ChangeZone { destination, .. } = &mut effect {
+                *destination = zone;
+            }
+            let mut def = AbilityDefinition::new(AbilityKind::Spell, effect);
+            def.description = Some(
+                match zone {
+                    Zone::Battlefield => "Put it onto the battlefield.",
+                    Zone::Hand => "Put it into your hand.",
+                    _ => "Put it into your graveyard.",
+                }
+                .to_string(),
+            );
+            def
+        })
+        .collect();
+    clause.effect = Effect::ChooseOneOf {
+        chooser: PlayerFilter::Controller,
+        branches,
+        kind: ChooseOneOfKind::Ordinary,
+    };
+}
+
+/// CR 401.4 + CR 608.2d: "put <cards> both on top of your library or both on
+/// the bottom of your library" (Dream Cache) — the controller chooses, as the
+/// instruction resolves, one end of the library for all the placed cards. The
+/// placement refined by [`refine_put_at_library_position`] becomes a choice
+/// between the same placement at the top and at the bottom.
+#[inline(never)]
+fn split_top_or_bottom_placement_choice(clause: &mut ParsedEffectClause, text: &str) {
+    let Effect::PutAtLibraryPosition {
+        position: LibraryPosition::Top,
+        ..
+    } = &clause.effect
+    else {
+        return;
+    };
+    let lower = text.to_lowercase();
+    let library_end = |end: &'static str| {
+        (
+            opt(tag::<_, _, OracleError<'_>>("both ")),
+            tag(end),
+            take_until(" library"),
+            tag(" library"),
+        )
+    };
+    let names_either_end = nom_primitives::scan_at_word_boundaries(&lower, |i| {
+        (
+            library_end("on top of "),
+            tag(" or "),
+            library_end("on the bottom of "),
+        )
+            .parse(i)
+    })
+    .is_some();
+    if !names_either_end {
+        return;
+    }
+    let branch = |position: LibraryPosition, description: &str| {
+        let mut effect = clause.effect.clone();
+        if let Effect::PutAtLibraryPosition { position: slot, .. } = &mut effect {
+            *slot = position;
+        }
+        let mut def = AbilityDefinition::new(AbilityKind::Spell, effect);
+        def.description = Some(description.to_string());
+        def
+    };
+    let branches = vec![
+        branch(LibraryPosition::Top, "Put them on top of your library."),
+        branch(
+            LibraryPosition::Bottom,
+            "Put them on the bottom of your library.",
+        ),
+    ];
+    clause.effect = Effect::ChooseOneOf {
+        chooser: PlayerFilter::Controller,
+        branches,
+        kind: ChooseOneOfKind::Ordinary,
+    };
+}
+
 fn lower_clause_ast(
     ast: ClauseAst,
     ctx: &mut ParseContext,
@@ -32189,6 +32320,8 @@ fn lower_clause_ast_with_damage_context(
             if clause.multi_target.is_none() {
                 clause.multi_target = placement_target_set;
             }
+            split_top_or_bottom_placement_choice(&mut clause, &text);
+            split_put_destination_choice(&mut clause, &text);
             // CR 115.1 + CR 115.6 + CR 601.2c + CR 602.2b + CR 603.3d: the
             // clause's own fragment is the authority for a printed
             // "up to N target …" count; the AST keeps that trimmed fragment.
@@ -35712,6 +35845,70 @@ fn reject_qualified_player_scope(after_player_tag: &str) -> Option<()> {
     Some(())
 }
 
+/// CR 207.2c: the relation that picks a fan-out population relative to the
+/// chosen target, after "each other " — "<noun> that shares a color with it"
+/// (Radiance), "<noun> that shares a creature type with it" (Killer), or
+/// "<noun> with the same name as that <type>" (Homing Lightning). `None` is
+/// the same-name relation. The noun is consumed but not returned: the fan-out
+/// reuses the chosen target's own typed filter ([`fanout_population`]).
+pub(super) fn parse_fanout_relation(i: &str) -> OracleResult<'_, Option<SharedQuality>> {
+    alt((
+        value(
+            Some(SharedQuality::Color),
+            (
+                take_until::<_, _, OracleError<'_>>(" that shares a color with it"),
+                tag(" that shares a color with it"),
+            ),
+        ),
+        // CR 205.3m: "each other creature that shares a creature type with
+        // it" (Killer) fans out over the target's creature types.
+        value(
+            Some(SharedQuality::CreatureType),
+            (
+                take_until(" that shares a creature type with it"),
+                tag(" that shares a creature type with it"),
+            ),
+        ),
+        value(
+            None,
+            (
+                take_until(" with the same name as that "),
+                tag(" with the same name as that "),
+                alt((
+                    tag("creature"),
+                    tag("permanent"),
+                    tag("artifact"),
+                    tag("enchantment"),
+                    tag("planeswalker"),
+                )),
+            ),
+        ),
+    ))
+    .parse(i)
+}
+
+/// CR 608.2c: the fan-out population for [`parse_fanout_relation`] — objects
+/// of the chosen target's own type that share the named quality with it (or
+/// share its name, CR 201.2), excluding the chosen target itself.
+pub(super) fn fanout_population(
+    target_typed: &TypedFilter,
+    shared: Option<SharedQuality>,
+) -> TypedFilter {
+    let mut fanout = target_typed.clone();
+    fanout.properties.push(match shared {
+        None => FilterProp::SameNameAsParentTarget,
+        Some(quality) => FilterProp::SharesQuality {
+            quality,
+            reference: Some(Box::new(TargetFilter::ParentTarget)),
+            relation: SharedQualityRelation::Shares,
+        },
+    });
+    fanout.properties.push(FilterProp::DistinctFrom {
+        reference: Box::new(TargetFilter::ParentTarget),
+    });
+    fanout
+}
+
 /// CR 120.2b + CR 608.2c: Multi-target damage split (Cone of Flame, Banshee,
 /// Serpentine Spike, Spinal Embrace class). One source emits N independent
 /// `DealDamage` events whose amounts and targets vary. Segments are separated
@@ -35790,42 +35987,7 @@ fn try_parse_radiance_color_fanout_damage_inner(
     let matched = nom_on_lower(remainder.trim(), &rem_lower, |i| {
         let (i, _) = opt(tag::<_, _, OracleError<'_>>(",")).parse(i)?;
         let (i, _) = tag("and each other ").parse(i.trim_start())?;
-        // Consume the fan-out noun (must be a type word — creature/enchantment/…)
-        // then the fixed tail. The noun value is not needed: the fan-out reuses
-        // the primary target's typed filter.
-        alt((
-            value(
-                Some(SharedQuality::Color),
-                (
-                    take_until::<_, _, OracleError<'_>>(" that shares a color with it"),
-                    tag(" that shares a color with it"),
-                ),
-            ),
-            // CR 205.3m: "each other creature that shares a creature type with
-            // it" (Killer) fans out over the target's creature types.
-            value(
-                Some(SharedQuality::CreatureType),
-                (
-                    take_until(" that shares a creature type with it"),
-                    tag(" that shares a creature type with it"),
-                ),
-            ),
-            value(
-                None,
-                (
-                    take_until(" with the same name as that "),
-                    tag(" with the same name as that "),
-                    alt((
-                        tag("creature"),
-                        tag("permanent"),
-                        tag("artifact"),
-                        tag("enchantment"),
-                        tag("planeswalker"),
-                    )),
-                ),
-            ),
-        ))
-        .parse(i)
+        parse_fanout_relation(i)
     })
     .filter(|(_, rest)| rest.trim().is_empty())
     .map(|(shared, _)| shared);
@@ -35834,18 +35996,7 @@ fn try_parse_radiance_color_fanout_damage_inner(
     // Build the fan-out filter: same object type as the target, restricted to
     // the objects sharing the named quality with the target (or same-named
     // objects), excluding the target itself.
-    let mut fanout = target_typed.clone();
-    fanout.properties.push(match shared {
-        None => FilterProp::SameNameAsParentTarget,
-        Some(quality) => FilterProp::SharesQuality {
-            quality,
-            reference: Some(Box::new(TargetFilter::ParentTarget)),
-            relation: SharedQualityRelation::Shares,
-        },
-    });
-    fanout.properties.push(FilterProp::DistinctFrom {
-        reference: Box::new(TargetFilter::ParentTarget),
-    });
+    let fanout = fanout_population(target_typed, shared);
 
     // CR 608.2c: the target and the fan-out are dealt damage by ONE
     // instruction, so they are one simultaneous `DamageAll` over "the target or
@@ -54702,6 +54853,41 @@ fn parse_cast_permission_constraint(lower: &str) -> Option<CastPermissionConstra
     parse_beseech_mv_constraint(lower)
         .or_else(|| parse_with_mana_value_constraint(lower))
         .or_else(|| parse_dig_peek_suffix_mv_constraint(lower))
+        .or_else(|| parse_elliptic_relative_mv_constraint(lower))
+}
+
+/// CR 202.3 + CR 603.2 + CR 601.2e: "if it's a spell with lesser mana value"
+/// (Rashmi, Eternities Crafter) — a mana-value comparison with no stated
+/// "than …" compares against the object the trigger event names: the spell
+/// whose casting triggered the ability. "with greater mana value" is the
+/// mirror comparison.
+fn parse_elliptic_relative_mv_constraint(lower: &str) -> Option<CastPermissionConstraint> {
+    type E<'a> = OracleError<'a>;
+    let (after, (_, comparator)) = many_till(
+        anychar,
+        preceded(
+            (tag::<_, _, E>("with "), opt(tag("a "))),
+            alt((
+                value(Comparator::LT, tag("lesser mana value")),
+                value(Comparator::GT, tag("greater mana value")),
+            )),
+        ),
+    )
+    .parse(lower)
+    .ok()?;
+    // A stated comparand ("… than it", "… than the exiled card") is not this
+    // elliptic form.
+    if tag::<_, _, E>(" than").parse(after).is_ok() {
+        return None;
+    }
+    Some(CastPermissionConstraint::ManaValue {
+        comparator,
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectManaValue {
+                scope: ObjectScope::EventSource,
+            },
+        },
+    })
 }
 
 /// Dig-peek-family constraint: `... from among them ... with mana value N or less`.
@@ -62987,13 +63173,18 @@ pub(super) fn inject_chosen_color_choice_grant(
         }
     }
 
-    let child_under_color_choice = matches!(
-        &*def.effect,
-        Effect::Choose {
-            choice_type: ChoiceType::Color { .. },
-            ..
-        }
-    );
+    // CR 608.2c: a colour choice made earlier in this chain stands for every
+    // later node of it ("Choose a color. Target creature and each other creature
+    // that shares a color with it gain protection from the chosen color" — the
+    // population grant rides below the target's grant and reads the same choice).
+    let child_under_color_choice = parent_is_color_choice
+        || matches!(
+            &*def.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::Color { .. },
+                ..
+            }
+        );
     if let Some(sub) = def.sub_ability.as_mut() {
         inject_chosen_color_choice_grant(sub, child_under_color_choice, injected, chooser);
     }
@@ -78095,10 +78286,25 @@ fn try_parse_put_zone_change_parts(
                 .flatten()
                 .and_then(|host| match host {
                     PutAttachHostWord::SelfReference => Some(TargetFilter::SelfRef),
-                    PutAttachHostWord::Pronoun => ctx.iterated_member_ref.clone().or_else(|| {
-                        (ctx.object_pronoun_ref == Some(TargetFilter::SelfRef))
-                            .then_some(TargetFilter::SelfRef)
-                    }),
+                    PutAttachHostWord::Pronoun => {
+                        ctx.iterated_member_ref
+                            .clone()
+                            .or_else(|| match &ctx.object_pronoun_ref {
+                                Some(TargetFilter::SelfRef) => Some(TargetFilter::SelfRef),
+                                // CR 603.2 + CR 608.2k: in a trigger of an equipped/enchanted
+                                // creature whose condition names no other object, "it" is
+                                // that creature, the object whose event triggered the ability
+                                // (Holy Avenger: "Whenever equipped creature deals combat
+                                // damage, you may put an Aura card from your hand onto the
+                                // battlefield attached to it").
+                                None if ctx.in_trigger
+                                    && ctx.subject == Some(TargetFilter::AttachedTo) =>
+                                {
+                                    Some(TargetFilter::TriggeringSource)
+                                }
+                                _ => None,
+                            })
+                    }
                 });
             // CR 303.4: "that could enchant it" names the put's host; with no
             // host to read it against, the restriction cannot be kept, so the

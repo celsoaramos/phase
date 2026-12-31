@@ -4443,9 +4443,10 @@ fn parse_protection_typed_phrase(s: &str) -> Option<TypedFilter> {
     if !after.is_empty() || matches!(type_filters.as_slice(), [_]) {
         return None;
     }
-    let mut filter = TypedFilter::default();
-    filter.type_filters = type_filters;
-    Some(filter)
+    Some(TypedFilter {
+        type_filters,
+        ..TypedFilter::default()
+    })
 }
 
 /// CR 702.16a + CR 202.3 + CR 109.5: "each mana value among <type> you control".

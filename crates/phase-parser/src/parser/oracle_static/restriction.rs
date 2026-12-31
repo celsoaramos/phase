@@ -270,6 +270,58 @@ pub(crate) fn split_leading_if_gate<'a>(tp: &TextPair<'a>) -> (Option<&'a str>, 
     )
 }
 
+/// CR 702.33d: "this spell was kicked" / "~ was kicked" / "it was kicked" —
+/// the kicker-paid gate of a spell's own static, read off the spell itself.
+fn parse_self_was_kicked(input: &str) -> OracleResult<'_, StaticCondition> {
+    value(
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::card().properties(vec![FilterProp::WasKicked]),
+            ),
+        },
+        (
+            alt((tag("this spell"), tag("~"), tag("it"))),
+            tag(" was kicked"),
+            eof,
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 113.6 + CR 702.61a: "If <condition>, it has <keyword>." (Molten
+/// Disaster: "If this spell was kicked, it has split second.") — a keyword the
+/// spell grants itself while the condition holds. Split second "functions
+/// only while the spell with split second is on the stack" (CR 702.61a), so
+/// the static functions on the stack. Declines when the condition is not
+/// typed or the body names no keyword.
+#[inline(never)]
+pub(crate) fn parse_gated_self_spell_keyword(tp: &TextPair<'_>) -> Option<StaticDefinition> {
+    let (Some(gate_text), body) = split_leading_if_gate(tp) else {
+        return None;
+    };
+    let (keyword_text, _) = alt((
+        tag::<_, _, OracleError<'_>>("it has "),
+        tag("this spell has "),
+        tag("~ has "),
+    ))
+    .parse(body.lower)
+    .ok()?;
+    let keyword_text = keyword_text.trim_end_matches('.');
+    let keyword = crate::parser::oracle_keyword::parse_granted_keyword_fragment(keyword_text)?;
+    let gate_lower = gate_text.to_lowercase();
+    let condition = parse_self_was_kicked(&gate_lower)
+        .map(|(_, condition)| condition)
+        .ok()
+        .or_else(|| parse_static_condition(gate_text))?;
+    let mut def = StaticDefinition::continuous()
+        .affected(TargetFilter::SelfRef)
+        .modifications(vec![ContinuousModification::AddKeyword { keyword }])
+        .active_zones(vec![Zone::Stack])
+        .description(tp.original.to_string());
+    attach_gated_condition(&mut def, condition, gate_text);
+    Some(def)
+}
+
 /// CR 101.2 + CR 615.12 + CR 113.6: "If <condition>, this spell can't be
 /// countered and the damage can't be prevented." (Banefire, Demonfire) — two
 /// statics of the spell that function on the stack, both gated on the leading

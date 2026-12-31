@@ -1472,7 +1472,7 @@ pub(crate) fn try_split_and_can_block_additional(text: &str) -> Option<Vec<Stati
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -1535,7 +1535,7 @@ pub(crate) fn try_split_and_cant_block(text: &str) -> Option<Vec<StaticDefinitio
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -1614,7 +1614,7 @@ pub(crate) fn try_split_and_doesnt_untap(text: &str) -> Option<Vec<StaticDefinit
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -1694,7 +1694,7 @@ pub(crate) fn try_split_and_cant_attack_or_block(text: &str) -> Option<Vec<Stati
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -1754,7 +1754,7 @@ pub(crate) fn try_split_and_cant_attack(text: &str) -> Option<Vec<StaticDefiniti
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -1831,7 +1831,7 @@ pub(crate) fn try_split_and_cant_attack_scoped(text: &str) -> Option<Vec<StaticD
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -1901,7 +1901,7 @@ pub(crate) fn try_split_and_cant_be_attached(text: &str) -> Option<Vec<StaticDef
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -1959,7 +1959,7 @@ pub(crate) fn try_split_and_cant_activate_abilities(text: &str) -> Option<Vec<St
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -1994,6 +1994,33 @@ pub(crate) fn try_split_and_cant_activate_abilities(text: &str) -> Option<Vec<St
         .description(text.to_string()),
     );
     Some(defs)
+}
+
+/// The leading conjuncts of a static line whose trailing restriction a
+/// `try_split_and_*` splitter cut off at `cut_end`, as a line of their own.
+///
+/// When the cut removed the last item of a serial list ("<A>, <B>, <C>, and
+/// <restriction>"), the items left behind lose the list's "and". If the item
+/// now last is itself a "can't …" restriction (Assault Suit: "gets +2/+2, has
+/// haste, can't attack you or planeswalkers you control, and can't be
+/// sacrificed"), the splitters that own it only recognise it behind "and", so
+/// the "and" goes back in front of it ("…, has haste, and can't attack you …").
+/// Any other remainder is returned as cut.
+fn leading_conjuncts_line(text: &str, cut_end: usize) -> String {
+    let head = text[..cut_end].trim_end_matches('.');
+    if text[cut_end..].starts_with(',') {
+        if let Some((items, last)) = head.rsplit_once(", ") {
+            let last_lower = last.to_lowercase();
+            let is_restriction =
+                alt((tag::<_, _, OracleError<'_>>("can't "), tag("can\u{2019}t ")))
+                    .parse(last_lower.as_str())
+                    .is_ok();
+            if is_restriction {
+                return format!("{items}, and {last}.");
+            }
+        }
+    }
+    format!("{head}.")
 }
 
 /// CR 701.21: Decompose `"<grant or restriction> and can't be sacrificed"` into
@@ -2031,7 +2058,7 @@ pub(crate) fn try_split_and_cant_be_sacrificed(text: &str) -> Option<Vec<StaticD
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -2114,7 +2141,7 @@ pub(crate) fn try_split_and_cant_be_targeted(text: &str) -> Option<Vec<StaticDef
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
@@ -2331,7 +2358,7 @@ pub(crate) fn try_split_and_cant_be_blocked(text: &str) -> Option<Vec<StaticDefi
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    let line_a = leading_conjuncts_line(text, cut_end);
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;
