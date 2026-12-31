@@ -43991,6 +43991,31 @@ pub enum ActivationRestriction {
     MatchesCardCastTiming,
 }
 
+impl ActivationRestriction {
+    /// CR 602.5b: Does this restriction cap how many times one instance of the
+    /// ability may be activated, rather than when it may be activated?
+    pub fn limits_activation_count(&self) -> bool {
+        match self {
+            Self::OnlyOnceEachTurn | Self::OnlyOnce | Self::MaxTimesEachTurn { .. } => true,
+            Self::AsSorcery
+            | Self::AsInstant
+            | Self::DuringYourTurn
+            | Self::DuringYourUpkeep
+            | Self::DuringCombat
+            | Self::BeforeAttackersDeclared
+            | Self::BeforeBlockersDeclared
+            | Self::BeforeCombatDamage
+            | Self::RequiresCondition { .. }
+            | Self::IsSolved
+            | Self::SourceIsHarnessed
+            | Self::ClassLevelIs { .. }
+            | Self::LevelCounterRange { .. }
+            | Self::CounterThreshold { .. }
+            | Self::MatchesCardCastTiming => false,
+        }
+    }
+}
+
 /// CR 106.6: A restriction on which actual mana colors may pay this activated
 /// ability's mana cost. Kept separate from `ActivationRestriction`: timing and
 /// frequency gates determine whether an ability may be activated, while this

@@ -15314,8 +15314,9 @@ fn apply_continuous_effect_filtered(
             // modifications (e.g., Ragost parses the "have ..." clause twice)
             // or from multiple static sources giving the same definition —
             // is collapsed by `grant_ability_is_duplicate` when the full
-            // definitions match. A granter stamp (CR 201.5a) or a bound
-            // mana-spend concession keeps independent copies distinct (CR 113.2c).
+            // definitions match. A granter stamp (CR 201.5a), a bound mana-spend
+            // concession or a per-instance activation limit keeps independent
+            // copies distinct (CR 113.2c).
             ContinuousModification::GrantAbility { definition } => {
                 let mut granted = *definition.clone();
                 // CR 109.5 + CR 602.2: "Only you may activate this ability"
@@ -15337,10 +15338,16 @@ fn apply_continuous_effect_filtered(
                     }
                     // CR 113.2c + CR 613.1f: Bind the rider to this specific
                     // installed ability, including across identical grants.
-                    if let (Some(_), Some(transient_id)) = (
-                        granted.activation_mana_spend_concession,
-                        effect.transient_id,
-                    ) {
+                    // CR 602.5b + CR 602.5c: so does a limit on how often the
+                    // ability may be activated. Two resolutions that grant the
+                    // same "activate only once each turn" ability install two
+                    // instances, each with its own budget.
+                    let has_instance_state = granted.activation_mana_spend_concession.is_some()
+                        || granted
+                            .activation_restrictions
+                            .iter()
+                            .any(ActivationRestriction::limits_activation_count);
+                    if let (true, Some(transient_id)) = (has_instance_state, effect.transient_id) {
                         granted.activated_ability_grant =
                             Some(crate::types::ability::ActivatedAbilityGrant {
                                 transient_id,
