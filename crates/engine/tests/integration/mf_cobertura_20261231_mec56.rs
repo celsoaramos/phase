@@ -855,3 +855,112 @@ fn deathmist_raptor_returns_face_up_or_face_down() {
     let (runner, raptor) = deathmist_raptor_returns(None);
     assert_eq!(runner.state().objects[&raptor].zone, Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// Plagiarize — "Until end of turn, if target player would draw a card, instead
+// that player skips that draw and you draw a card." (CR 614.1a + CR 611.2a:
+// the resolving spell installs the replacement on the player it targets for
+// the rest of the turn; CR 121.6: each of that player's draws is replaced.)
+// ---------------------------------------------------------------------------
+
+const P2: engine::types::player::PlayerId = engine::types::player::PlayerId(2);
+
+const PLAGIARIZE: &str = "Until end of turn, if target player would draw a card, instead that player skips that draw and you draw a card.";
+
+/// Three players, P0's main phase. P0 casts Plagiarize targeting P1, then
+/// makes `drawers` draw one card each with its "{T}: Target player draws a
+/// card." artifacts. Returns the hand sizes `[P0, P1, P2]` before and after
+/// the draws.
+fn plagiarize_then_draw(drawers: &[engine::types::player::PlayerId]) -> ([usize; 3], [usize; 3]) {
+    let mut s = GameScenario::new_n_player(3, 73);
+    s.at_phase(Phase::PreCombatMain);
+    let plagiarize = s
+        .add_spell_to_hand_from_oracle(P0, "Plagiarize", true, PLAGIARIZE)
+        .with_mana_cost(blue())
+        .id();
+    let lenses: Vec<ObjectId> = drawers
+        .iter()
+        .map(|_| {
+            s.add_artifact_from_oracle(P0, "Peeking Lens", "{T}: Target player draws a card.")
+                .id()
+        })
+        .collect();
+    for player in [P0, P1, P2] {
+        for _ in 0..4 {
+            s.add_card_to_library_top(player, "Library Card");
+        }
+    }
+    s.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![])],
+    );
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&plagiarize].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: plagiarize,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Plagiarize can be cast");
+    choose_player_targets(&mut runner, P1);
+    resolve(&mut runner);
+    let hands = |runner: &GameRunner| -> [usize; 3] {
+        let players = &runner.state().players;
+        [
+            players[0].hand.len(),
+            players[1].hand.len(),
+            players[2].hand.len(),
+        ]
+    };
+    let before = hands(&runner);
+    for (lens, drawer) in lenses.into_iter().zip(drawers) {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: lens,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("the draw ability can be activated");
+        choose_player_targets(&mut runner, *drawer);
+        resolve(&mut runner);
+    }
+    (before, hands(&runner))
+}
+
+/// Answers every pending target prompt with `player`.
+fn choose_player_targets(runner: &mut GameRunner, player: engine::types::player::PlayerId) {
+    while matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(player)),
+            })
+            .expect("the player is a legal target");
+    }
+}
+
+/// Each draw of the targeted player is skipped and its caster draws instead;
+/// another player's draw is untouched.
+#[test]
+fn plagiarize_steals_each_draw_of_the_targeted_player() {
+    let (before, after) = plagiarize_then_draw(&[P1, P1]);
+    assert_eq!(after[1], before[1], "the targeted player draws nothing");
+    assert_eq!(
+        after[0],
+        before[0] + 2,
+        "both draws go to Plagiarize's caster"
+    );
+    assert_eq!(after[2], before[2]);
+
+    let (before, after) = plagiarize_then_draw(&[P2]);
+    assert_eq!(
+        after[2],
+        before[2] + 1,
+        "an untargeted player draws normally"
+    );
+    assert_eq!(after[0], before[0]);
+}

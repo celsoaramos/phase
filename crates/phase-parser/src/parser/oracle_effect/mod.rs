@@ -29680,6 +29680,61 @@ fn parse_windowed_graveyard_redirect_ir(
     })
 }
 
+/// CR 115.1 + CR 614.1a + CR 611.2a: "Until end of turn, if target player would
+/// draw a card, instead …" (Plagiarize) as a two-clause chain: the head declares
+/// the player target (`TargetOnly`) and the rider installs the turn-long draw
+/// replacement on that player (`AddTargetReplacement { ParentTarget }`).
+/// `oracle_replacement::parse_turn_scoped_target_draw_install` owns the grammar.
+fn parse_turn_scoped_target_draw_install_ir(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &ParseContext,
+) -> Option<EffectChainIr> {
+    let (head_len, replacement) =
+        super::oracle_replacement::parse_turn_scoped_target_draw_install(text)?;
+    let head_source = text.get(..head_len)?;
+    let rider_source = text.get(head_len..)?.trim();
+    let mut builder = ClauseIrBuilder::new(text);
+    builder
+        .clause(
+            head_source,
+            parsed_clause(Effect::TargetOnly {
+                target: TargetFilter::Player,
+            }),
+            None,
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .push();
+    builder
+        .clause(
+            rider_source,
+            parsed_clause(Effect::AddTargetReplacement {
+                replacement: Box::new(replacement),
+                target: TargetFilter::ParentTarget,
+            }),
+            None,
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .push();
+    Some(EffectChainIr {
+        clauses: builder.finish(),
+        kind,
+        continuation_kind: Some(kind),
+        player_scope_rewrite: PlayerScopeRewrite::Apply,
+        chain_rounding: None,
+        actor: ctx.actor.clone(),
+        in_trigger: ctx.in_trigger,
+        repeat_until: None,
+        injected_color_choice: InjectedColorChoice::Permitted,
+    })
+}
+
 /// CR 608.2d + CR 105.4: dresses [`mana::try_parse_color_of_objects_mana`]'s
 /// production as a one-clause chain (Meteor Crater, Corrupted Grafstone): the
 /// grammar/wrapper split `parse_windowed_graveyard_redirect_ir` uses.
@@ -66012,6 +66067,16 @@ fn parse_ability_ir_with_damage_context(
     // sentence belongs to the replacement — both facts are only visible on the
     // whole body, so the recognizer runs here rather than in clause dispatch.
     if let Some(body) = parse_windowed_graveyard_redirect_ir(text, kind, ctx) {
+        return AbilityIr {
+            source_text: text.to_string(),
+            body,
+            shell: AbilityShellIr::default(),
+            die_results: vec![],
+            root_transforms: vec![],
+            modal: None,
+        };
+    }
+    if let Some(body) = parse_turn_scoped_target_draw_install_ir(text, kind, ctx) {
         return AbilityIr {
             source_text: text.to_string(),
             body,
