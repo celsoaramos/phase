@@ -127,6 +127,7 @@ mod mf_flags_1229d;
 mod mf_flags_1230;
 mod mf_flags_1230b;
 mod mf_flags_1230d;
+mod mf_flags_1230e;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -318,6 +319,8 @@ pub(crate) fn gate_prepared_candidates(
                 // Exquisite Blood.
                 if declining_strands_linked_exile_mana(&policy_ctx)
                     || mf_flags_1230b::declining_leaves_lethal_tapped_damage(&policy_ctx)
+                    // Flags 4e91bef0, accb88f0: Nether Void's {3} left unpaid.
+                    || mf_flags_1230e::abandons_its_own_spell(&policy_ctx)
                 {
                     GateDecision::Reject
                 } else {
@@ -689,6 +692,8 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         .or_else(|| mf_flags_1230d::assess_spell_for_an_empty_group(ctx))
         .or_else(|| mf_flags_1230d::assess_next_spell_grant_without_a_spell(ctx))
         .or_else(|| mf_flags_1230d::assess_spell_paid_with_a_better_body(ctx))
+        .or_else(|| mf_flags_1230e::assess_spell_into_an_unpayable_tax(ctx))
+        .or_else(|| mf_flags_1230e::assess_borrowed_army_without_an_attack(ctx))
     {
         return decision;
     }

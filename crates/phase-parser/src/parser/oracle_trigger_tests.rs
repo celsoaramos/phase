@@ -54866,3 +54866,32 @@ fn one_or_more_players_combat_damage_is_one_whole_step_occurrence() {
     assert_eq!(control.mode, TriggerMode::DamageDoneOnceByController);
     assert_eq!(control.valid_target, Some(TargetFilter::Player));
 }
+
+/// CR 603.2 + CR 701.55a: "that player faces a villainous choice" names the trigger event's
+/// player (Damocles Base, Sword of Kang) unless the ability chose a player first (The
+/// Master, Gallifrey's End).
+#[test]
+fn that_player_facing_a_villainous_choice_is_the_nearest_antecedent() {
+    fn chooser(def: &AbilityDefinition) -> Option<PlayerFilter> {
+        match &*def.effect {
+            Effect::ChooseOneOf { chooser, .. } => Some(chooser.clone()),
+            _ => def.sub_ability.as_deref().and_then(chooser),
+        }
+    }
+    let damocles = parse_trigger_line(
+        "Whenever Damocles Base deals combat damage to a player, that player faces a villainous choice — They sacrifice a nontoken creature of their choice, or they lose 2 life and you draw two cards.",
+        "Damocles Base",
+    );
+    assert_eq!(
+        chooser(damocles.execute.as_deref().expect("an effect")),
+        Some(PlayerFilter::TriggeringPlayer)
+    );
+    let master = parse_trigger_line(
+        "Whenever a nontoken artifact creature you control dies, you may exile it. If you do, choose an opponent with the most life among your opponents. That player faces a villainous choice — They lose 4 life, or you create a token that's a copy of that card.",
+        "The Master, Gallifrey's End",
+    );
+    assert_eq!(
+        chooser(master.execute.as_deref().expect("an effect")),
+        Some(PlayerFilter::ChosenPlayer { index: 0 })
+    );
+}
