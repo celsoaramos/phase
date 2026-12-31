@@ -36346,6 +36346,10 @@ pub enum PileSource {
     /// face-down cards exiled this way and pile B the face-up ones. The
     /// facing is what names each pile in the card's text.
     ExiledThisWayByFacing,
+    /// CR 404.1 + CR 700.3: the cards in the subject's own graveyard that match
+    /// the object filter ("Separate all creature cards in your graveyard into
+    /// two piles" — Death or Glory).
+    Graveyard,
 }
 
 /// Default pile source is Battlefield (backward-compatible with Make an Example).

@@ -70,6 +70,7 @@ pub(crate) fn parse_separate_into_piles_ir(
         .or_else(|| try_parse_target_player_separate(text, kind))
         .or_else(|| try_parse_each_player_separate(text, kind))
         .or_else(|| try_parse_each_player_separate_pick_at_random(text, kind))
+        .or_else(|| try_parse_controller_separates_graveyard(text, kind))
         .or_else(|| {
             // Fall through to the battlefield partition shape (Make an Example family).
             let (rest, partition_subject) = parse_separates_line(text)?;
@@ -303,6 +304,115 @@ fn try_parse_each_player_separate_pick_at_random(text: &str, kind: AbilityKind) 
             pick: PilePick::AtRandom,
         },
     })
+}
+
+/// CR 404.1 + CR 700.3 + CR 608.2d: "Separate all <cards> in your graveyard into
+/// two piles. <Move> the pile of <chooser>'s choice and <move> the other
+/// <destination>." (Death or Glory). The controller separates the cards in
+/// their own graveyard; the named player picks the pile the first instruction
+/// moves, and the second instruction moves the other pile.
+fn try_parse_controller_separates_graveyard(text: &str, kind: AbilityKind) -> Option<Effect> {
+    let res: nom::IResult<&str, &str, OracleError<'_>> = nom::sequence::delimited(
+        tag_no_case("separate all "),
+        nom::bytes::complete::take_until(" in your graveyard into two piles"),
+        (
+            tag(" in your graveyard into two piles"),
+            opt(tag(".")),
+            nom::character::complete::multispace0,
+        ),
+    )
+    .parse(text);
+    let (rest, population) = res.ok()?;
+    let (object_filter, tail) = parse_type_phrase_folding(population);
+    if !tail.trim().is_empty() || !matches!(object_filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let res: nom::IResult<&str, ((Zone, PlayerScope), (Zone, ())), OracleError<'_>> = (
+        |i| parse_pile_move(i, parse_pile_of_choice),
+        nom::sequence::preceded(tag_no_case(" and "), |i| {
+            parse_pile_move(i, parse_the_other_pile)
+        }),
+    )
+        .parse(rest);
+    let (after, ((chosen_zone, chooser), (other_zone, ()))) = res.ok()?;
+    if !after.trim_start_matches('.').trim().is_empty() {
+        return None;
+    }
+    Some(Effect::SeparateIntoPiles {
+        partition_subject: VoterScope::Controller,
+        object_filter,
+        chooser,
+        chosen_pile_effect: Box::new(AbilityDefinition::new(
+            kind,
+            make_change_zone_effect(chosen_zone),
+        )),
+        pile_source: PileSource::Graveyard,
+        unchosen_pile_effect: Some(Box::new(AbilityDefinition::new(
+            kind,
+            make_change_zone_effect(other_zone),
+        ))),
+        layout: PileLayout::default(),
+    })
+}
+
+/// CR 608.2d + CR 700.3: "the pile of an opponent's choice" / "the pile of your
+/// choice" — the pile the named player picks. An opponent's pick is made by an
+/// opponent the controller chooses.
+fn parse_pile_of_choice(input: &str) -> nom::IResult<&str, PlayerScope, OracleError<'_>> {
+    nom::sequence::preceded(
+        tag_no_case("the pile of "),
+        alt((
+            value(
+                PlayerScope::Opponent {
+                    aggregate: AggregateFunction::Max,
+                },
+                tag_no_case("an opponent's choice"),
+            ),
+            value(PlayerScope::Controller, tag_no_case("your choice")),
+        )),
+    )
+    .parse(input)
+}
+
+/// "the other" / "the rest": the pile not picked.
+fn parse_the_other_pile(input: &str) -> nom::IResult<&str, (), OracleError<'_>> {
+    value((), alt((tag_no_case("the other"), tag_no_case("the rest")))).parse(input)
+}
+
+/// CR 700.3b: a zone move said of a pile, which moves each card of it: "exile
+/// <pile>", "return <pile> to the battlefield" or "to your hand", "put <pile>
+/// into your hand" or "into your graveyard".
+fn parse_pile_move<'a, O>(
+    input: &'a str,
+    pile: fn(&'a str) -> nom::IResult<&'a str, O, OracleError<'a>>,
+) -> nom::IResult<&'a str, (Zone, O), OracleError<'a>> {
+    alt((
+        nom::sequence::preceded(tag_no_case("exile "), pile).map(|o| (Zone::Exile, o)),
+        nom::sequence::preceded(
+            tag_no_case("return "),
+            (
+                pile,
+                alt((
+                    value(Zone::Battlefield, tag_no_case(" to the battlefield")),
+                    value(Zone::Hand, tag_no_case(" to your hand")),
+                    value(Zone::Hand, tag_no_case(" to their owner's hand")),
+                )),
+            ),
+        )
+        .map(|(o, zone)| (zone, o)),
+        nom::sequence::preceded(
+            tag_no_case("put "),
+            (
+                pile,
+                alt((
+                    value(Zone::Hand, tag_no_case(" into your hand")),
+                    value(Zone::Graveyard, tag_no_case(" into your graveyard")),
+                )),
+            ),
+        )
+        .map(|(o, zone)| (zone, o)),
+    ))
+    .parse(input)
 }
 
 /// CR 700.3 + CR 608.2c: "Destroy all lands" / "Tap all lands", said of a pile,
@@ -998,6 +1108,78 @@ mod tests {
             assert!(
                 try_parse_each_player_separate_pick_at_random(declined, AbilityKind::Spell)
                     .is_none(),
+                "{declined:?}"
+            );
+        }
+    }
+
+    /// CR 404.1 + CR 700.3 + CR 608.2d: the caster separates the cards of a
+    /// type in their graveyard; "the pile of <chooser>'s choice" picks the
+    /// pile the first move acts on and "the other" goes where the second move
+    /// says. The population, chooser and both destinations are read.
+    #[test]
+    fn controller_separates_graveyard_cards_and_moves_each_pile() {
+        let opponent = PlayerScope::Opponent {
+            aggregate: AggregateFunction::Max,
+        };
+        for (text, filter, chooser, chosen, other) in [
+            (
+                "Separate all creature cards in your graveyard into two piles. Exile the pile of an opponent's choice and return the other to the battlefield.",
+                TypeFilter::Creature,
+                opponent.clone(),
+                Zone::Exile,
+                Zone::Battlefield,
+            ),
+            (
+                "Separate all land cards in your graveyard into two piles. Return the pile of your choice to your hand and exile the rest.",
+                TypeFilter::Land,
+                PlayerScope::Controller,
+                Zone::Hand,
+                Zone::Exile,
+            ),
+        ] {
+            let Some(Effect::SeparateIntoPiles {
+                partition_subject,
+                object_filter,
+                chooser: parsed_chooser,
+                chosen_pile_effect,
+                pile_source,
+                unchosen_pile_effect,
+                ..
+            }) = try_parse_controller_separates_graveyard(text, AbilityKind::Spell)
+            else {
+                panic!("{text:?} must parse");
+            };
+            assert_eq!(partition_subject, VoterScope::Controller, "{text:?}");
+            assert_eq!(pile_source, PileSource::Graveyard, "{text:?}");
+            assert_eq!(parsed_chooser, chooser, "{text:?}");
+            let TargetFilter::Typed(typed) = &object_filter else {
+                panic!("{text:?}: {object_filter:?}");
+            };
+            assert!(typed.type_filters.contains(&filter), "{text:?}: {typed:?}");
+            let destination = |def: &AbilityDefinition| match &*def.effect {
+                Effect::ChangeZone {
+                    destination,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                } => *destination,
+                other => panic!("{text:?}: {other:?}"),
+            };
+            assert_eq!(destination(&chosen_pile_effect), chosen, "{text:?}");
+            assert_eq!(
+                destination(unchosen_pile_effect.as_deref().expect("the other pile moves")),
+                other,
+                "{text:?}"
+            );
+        }
+        // A rider after the moves, or a pile not picked by a player, is not
+        // this shape.
+        for declined in [
+            "Separate all creature cards in your graveyard into two piles. Exile the pile of an opponent's choice and return the other to the battlefield. Draw a card.",
+            "Separate all creature cards in your graveyard into two piles. Exile one pile and return the other to the battlefield.",
+        ] {
+            assert!(
+                try_parse_controller_separates_graveyard(declined, AbilityKind::Spell).is_none(),
                 "{declined:?}"
             );
         }

@@ -4,7 +4,7 @@
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::AbilityCost;
 use engine::types::actions::{GameAction, UnlessCostBranch};
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastPaymentMode, PileSide, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -356,4 +356,142 @@ fn osseous_sticktwister_needs_delirium() {
     let offer = run_end_step(&mut t.runner, &[]);
     assert!(offer.asked.is_empty());
     assert_eq!(lives(&t.runner), vec![20, 20, 20]);
+}
+
+// ── Death or Glory ──────────────────────────────────────────────────────────
+
+const DEATH_OR_GLORY: &str = "Separate all creature cards in your graveyard into two piles. Exile the pile of an opponent's choice and return the other to the battlefield.";
+
+struct GloryRun {
+    zones: Vec<Zone>,
+    separated: Vec<(PlayerId, Vec<ObjectId>)>,
+    opponents_offered: Vec<PlayerId>,
+    chose: Vec<PlayerId>,
+}
+
+/// P0's graveyard holds three creature cards and a land card. P0 puts
+/// `pile_a` in pile A and the rest in pile B, picks `opponent` to choose, and
+/// that opponent chooses `pick`. Returns the zones of [bears, ogre, giant, land].
+fn death_or_glory(pile_a_names: &[&str], opponent: PlayerId, pick: PileSide) -> GloryRun {
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    let bears = sc.add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2).id();
+    let ogre = sc.add_creature_to_graveyard(P0, "Gray Ogre", 2, 2).id();
+    let giant = sc.add_creature_to_graveyard(P0, "Hill Giant", 3, 3).id();
+    let land = sc.add_land_to_graveyard(P0, "Plains").id();
+    let p1_bears = sc.add_creature_to_graveyard(P1, "Grizzly Bears", 2, 2).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Death or Glory", false, DEATH_OR_GLORY)
+        .id();
+    let named = [
+        ("Grizzly Bears", bears),
+        ("Gray Ogre", ogre),
+        ("Hill Giant", giant),
+    ];
+    let pile_a: Vec<ObjectId> = pile_a_names
+        .iter()
+        .map(|name| named.iter().find(|(n, _)| n == name).unwrap().1)
+        .collect();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut run = GloryRun {
+        zones: vec![],
+        separated: vec![],
+        opponents_offered: vec![],
+        chose: vec![],
+    };
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::SeparatePilesPartition {
+                player, eligible, ..
+            } => {
+                run.separated
+                    .push((player, eligible.iter().copied().collect()));
+                GameAction::SubmitPilePartition {
+                    pile_a: pile_a.clone(),
+                }
+            }
+            WaitingFor::SeparatePilesChooseOpponent {
+                player, candidates, ..
+            } => {
+                assert_eq!(player, P0, "the caster picks the choosing opponent");
+                run.opponents_offered = candidates.clone();
+                GameAction::ChoosePileOpponent { opponent }
+            }
+            WaitingFor::SeparatePilesChoice { player, .. } => {
+                run.chose.push(player);
+                GameAction::ChoosePile { pile: pick }
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    let state = runner.state();
+    run.zones = [bears, ogre, giant, land, p1_bears]
+        .iter()
+        .map(|id| state.objects[id].zone)
+        .collect();
+    run
+}
+
+/// CR 404.1 + CR 700.3 + CR 608.2d: P0 separates the creature cards in their
+/// graveyard (not the land card, not another player's); the opponent P0 picks
+/// chooses the pile that is exiled, and the other pile returns to the
+/// battlefield.
+#[test]
+fn death_or_glory_exiles_the_pile_the_opponent_chooses_and_returns_the_other() {
+    let run = death_or_glory(&["Grizzly Bears"], P2, PileSide::B);
+    assert_eq!(run.separated.len(), 1);
+    assert_eq!(run.separated[0].0, P0, "the caster separates");
+    assert_eq!(
+        run.separated[0].1.len(),
+        3,
+        "only the caster's creature cards"
+    );
+    assert_eq!(run.opponents_offered, vec![P1, P2]);
+    assert_eq!(run.chose, vec![P2], "the picked opponent chooses the pile");
+    assert_eq!(
+        run.zones,
+        vec![
+            Zone::Battlefield,
+            Zone::Exile,
+            Zone::Exile,
+            Zone::Graveyard,
+            Zone::Graveyard
+        ],
+        "pile B is exiled, pile A returns; the land card and P1's card stay"
+    );
+}
+
+/// Control: the opponent chooses the other pile, so the other cards move.
+#[test]
+fn death_or_glory_returns_the_pile_the_opponent_did_not_choose() {
+    let run = death_or_glory(&["Grizzly Bears"], P1, PileSide::A);
+    assert_eq!(run.chose, vec![P1]);
+    assert_eq!(
+        run.zones[..3],
+        [Zone::Exile, Zone::Battlefield, Zone::Battlefield]
+    );
+}
+
+/// CR 700.3d: a pile may be empty; choosing the empty pile returns every
+/// creature card.
+#[test]
+fn death_or_glory_with_an_empty_pile_chosen_returns_everything() {
+    let run = death_or_glory(&[], P1, PileSide::A);
+    assert_eq!(
+        run.zones[..3],
+        [Zone::Battlefield, Zone::Battlefield, Zone::Battlefield]
+    );
 }

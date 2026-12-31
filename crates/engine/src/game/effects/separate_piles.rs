@@ -62,10 +62,11 @@ pub fn resolve(
     };
 
     match pile_source {
-        PileSource::Battlefield => resolve_battlefield(
+        PileSource::Battlefield | PileSource::Graveyard => resolve_battlefield(
             state,
             ability,
             events,
+            *pile_source,
             partition_subject,
             object_filter,
             chooser_id,
@@ -107,12 +108,15 @@ pub fn resolve(
     }
 }
 
-/// CR 700.3 + CR 700.3c: Battlefield pile source — the Make an Example path.
+/// CR 700.3 + CR 700.3c: Battlefield pile source — the Make an Example path —
+/// and its graveyard sibling (Death or Glory): each subject's objects are the
+/// permanents that player controls, or the cards in that player's graveyard.
 #[allow(clippy::too_many_arguments)]
 fn resolve_battlefield(
     state: &mut GameState,
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
+    pile_source: PileSource,
     partition_subject: &VoterScope,
     object_filter: &crate::types::ability::TargetFilter,
     chooser_id: PlayerId,
@@ -167,13 +171,29 @@ fn resolve_battlefield(
     let mut subject_pools: Vec<(PlayerId, crate::im::Vector<ObjectId>)> = subjects
         .into_iter()
         .map(|(pid, owner)| {
-            let pool: crate::im::Vector<ObjectId> = state
-                .battlefield
-                .iter()
-                .copied()
+            // CR 404.1 + CR 700.3c: graveyard cards are grouped where they are,
+            // in graveyard order; battlefield objects are the ones `owner`
+            // controls.
+            let candidates: Vec<ObjectId> = match pile_source {
+                PileSource::Graveyard => state
+                    .players
+                    .iter()
+                    .find(|p| p.id == owner)
+                    .map(|p| p.graveyard.iter().copied().collect())
+                    .unwrap_or_default(),
+                _ => state.battlefield.iter().copied().collect(),
+            };
+            let pool: crate::im::Vector<ObjectId> = candidates
+                .into_iter()
                 .filter(|id| {
                     state.objects.get(id).is_some_and(|obj| {
-                        obj.controller == owner
+                        let in_scope = match pile_source {
+                            PileSource::Graveyard => {
+                                obj.zone == crate::types::zones::Zone::Graveyard
+                            }
+                            _ => obj.controller == owner,
+                        };
+                        in_scope
                             && !obj.is_emblem
                             && crate::game::filter::matches_target_filter(
                                 state,
@@ -223,7 +243,7 @@ fn resolve_battlefield(
         chosen_pile_effect: Box::new(chosen_pile_effect.clone()),
         unchosen_pile_effect: unchosen_pile_effect.clone(),
         source_id: ability.source_id,
-        pile_source: PileSource::Battlefield,
+        pile_source,
         chooser_rule,
         pile_count,
         set_aside: crate::im::Vector::new(),
