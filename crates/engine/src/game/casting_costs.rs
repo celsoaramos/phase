@@ -11035,6 +11035,12 @@ fn surface_next_interactive_activation_cost_leg(
     if let Some((count, zone, filter)) = super::casting::find_non_self_exile(cost) {
         let zone = ExileCostSourceZone::try_from_zone(zone)
             .expect("non-self activation exile costs use hand or graveyard");
+        // CR 107.3a + CR 602.2b: X was announced before any cost is paid, so an
+        // "Exile X cards from your graveyard" leg exiles exactly that many.
+        let count = match (count, pending.ability.chosen_x) {
+            (EXILE_COST_X, Some(chosen_x)) => chosen_x,
+            _ => count,
+        };
         // CR 118.3: with a "from a single graveyard" relation, only a
         // graveyard holding enough cards by itself can pay.
         let eligible = super::cost_payability::exile_cost_candidates_within_constraint(
@@ -11943,10 +11949,15 @@ fn validate_x_mana_sacrifice_residual(
             | AbilityCost::Unimplemented { .. } => unsupported_sibling = true,
         });
     }
+    // CR 107.3a + CR 602.2b: a graveyard exile leg ("Exile X creature cards
+    // from your graveyard" — Ludevic, Necrogenius) is surfaced as its own
+    // choice once X is announced; a hand exile still has no continuation here.
+    let unhandled_non_self_exile = super::casting::find_non_self_exile(cost)
+        .is_some_and(|(_, zone, _)| zone != Zone::Graveyard);
     let unhandled_x_residual = matches!(activation_residual, ActivationResidual::XMana)
         && (unsupported_sacrifice
             || unsupported_sibling
-            || super::casting::find_non_self_exile(cost).is_some()
+            || unhandled_non_self_exile
             || super::casting::find_battlefield_exile_cost(cost).is_some()
             || super::casting::find_stack_exile_cost(cost).is_some());
     if unhandled_x_residual {
@@ -17442,6 +17453,13 @@ fn cost_needs_activation_x_announcement(cost: &AbilityCost) -> bool {
             filter: Some(_),
             shared_quality: _,
         } => is_bare_x_count(count),
+        // CR 107.3a + CR 602.2b: "Exile X cards from your graveyard" (Taigam,
+        // Sidisi's Hand) — X is announced before the exile is paid.
+        AbilityCost::Exile {
+            count: EXILE_COST_X,
+            zone: Some(Zone::Graveyard),
+            ..
+        } => true,
         AbilityCost::Composite { costs } => costs.iter().any(cost_needs_activation_x_announcement),
         _ => false,
     }
@@ -40600,7 +40618,7 @@ its replicate cost was paid.)\nDraw a card.";
     /// CR 601.2h + CR 602.2b: Exile residuals remain outside the supported
     /// X-mana Count-sacrifice continuation, before any card changes zones.
     #[test]
-    fn x_residual_exile_forms_keep_the_original_guard() {
+    fn x_residual_exile_forms_keep_the_original_guard_except_the_graveyard() {
         let battlefield_filter: TargetFilter = TypedFilter::creature()
             .controller(ControllerRef::You)
             .into();
@@ -40701,6 +40719,13 @@ its replicate cost was paid.)\nDraw a card.";
                 )
             }));
             match result {
+                // CR 107.3a + CR 602.2b: a graveyard exile leg is surfaced as its
+                // own choice once X is announced; nothing is paid yet.
+                Ok(Ok(WaitingFor::PayCost {
+                    kind: PayCostKind::ExileFromZone { .. },
+                    choices,
+                    ..
+                })) if label == "graveyard" => assert_eq!(choices, vec![graveyard]),
                 Err(payload) => {
                     let message = payload
                         .downcast_ref::<String>()

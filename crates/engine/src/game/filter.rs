@@ -11286,6 +11286,13 @@ fn spell_object_matches_filter_inner_unchecked(
             all_creature_types,
             context,
         ),
+        // CR 109.1 + CR 601.2a: a filter frozen to one card at resolution ("That
+        // spell has undaunted." — Durnan of the Yawning Portal) names the spell
+        // being cast only when it is that card. A spell-cast history record has
+        // no object identity to compare, so it fails closed.
+        TargetFilter::SpecificObject { id } => context
+            .and_then(|context| context.spell_object_id)
+            .is_some_and(|spell| spell == *id),
         TargetFilter::None
         | TargetFilter::Player
         // CR 118.12a: unless-payer population, never an object filter.
@@ -11303,7 +11310,6 @@ fn spell_object_matches_filter_inner_unchecked(
         | TargetFilter::SourceOrPaired
         | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
-        | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
         | TargetFilter::PlayerWhoChoseLabel { .. }
         | TargetFilter::PlayerMatching { .. }

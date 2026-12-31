@@ -11395,12 +11395,20 @@ fn unpaid_origin_cost_gate(sub: &ResolvedAbility) -> bool {
             kicker_cost,
             min_count,
             ..
-        }) => !sub.context.additional_cost_paid_matches(
-            *source,
-            *variant,
-            kicker_cost.as_ref(),
-            *min_count,
-        ),
+        }) => {
+            // The declaration is ordered before target choice only for a gated
+            // node that declares stack targets
+            // (`casting::requires_additional_cost_declaration_before_targets`);
+            // any other node's targets are chosen before the cost is declared,
+            // so an empty record there is "not yet declared", not "unpaid".
+            node_has_stack_target_declaration(sub)
+                && !sub.context.additional_cost_paid_matches(
+                    *source,
+                    *variant,
+                    kicker_cost.as_ref(),
+                    *min_count,
+                )
+        }
         Some(AbilityCondition::AdditionalCostPaid {
             subject: crate::types::ability::ObjectScope::Source,
             origin: Some(origin),

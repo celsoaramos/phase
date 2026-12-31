@@ -25636,6 +25636,37 @@ fn continue_with_prepared(
             prepared.alternative_cost_keyword.clone(),
             events,
         );
+    } else if let Some(optional) = requires_additional_cost_declaration_before_targets(&resolved)
+        .then(|| optional_additional_cost_of(state, prepared.object_id))
+        .flatten()
+    {
+        // CR 601.2b + CR 601.2c: an optional additional cost the queue does not
+        // carry ("you may collect evidence 6" — Deadly Cover-Up) is announced
+        // before targets too, so a part that has its effect only if it was paid
+        // declares its targets with that payment known.
+        return casting_costs::begin_optional_cost_before_targets(
+            state,
+            player,
+            prepared.object_id,
+            prepared.card_id,
+            resolved,
+            prepared.mana_cost,
+            Some(prepared.base_mana_cost.clone()),
+            optional,
+            SpellCostSource::Other,
+            prepared.casting_variant,
+            prepared.casting_permission_index,
+            prepared.cast_timing_permission,
+            prepared
+                .ability_def
+                .as_ref()
+                .and_then(|a| a.distribute.clone()),
+            prepared.origin_zone,
+            prepared.payment_mode,
+            prepared.linked_exile.clone(),
+            prepared.alternative_cost_keyword.clone(),
+            events,
+        );
     }
 
     let mut target_slots = build_target_slots(state, &resolved)?;
@@ -25942,6 +25973,17 @@ fn modal_requires_additional_cost_declaration(modal: &crate::types::ability::Mod
             ModalSelectionCondition::AdditionalCostPaid { .. }
         )
     })
+}
+
+/// CR 601.2b: the object's own optional additional cost ("you may collect
+/// evidence 6"), when it has one.
+fn optional_additional_cost_of(state: &GameState, object_id: ObjectId) -> Option<AdditionalCost> {
+    state
+        .objects
+        .get(&object_id)?
+        .additional_cost
+        .clone()
+        .filter(|cost| matches!(cost, AdditionalCost::Optional { .. }))
 }
 
 pub(crate) fn requires_additional_cost_declaration_before_targets(
@@ -26422,6 +26464,11 @@ fn legal_target_slots_for_castable_spell_in_flushed_state(
         // CR 601.2c + CR 702.174a/m: parity with the live-cast gate — defer when
         // Gift or Instead needs pre-target declaration and the effective queue
         // is non-empty.
+        return Ok(Vec::new());
+    } else if requires_additional_cost_declaration_before_targets(&resolved)
+        && optional_additional_cost_of(state, prepared.object_id).is_some()
+    {
+        // CR 601.2b: parity with the live-cast gate for an unqueued optional cost.
         return Ok(Vec::new());
     }
 

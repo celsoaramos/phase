@@ -47419,3 +47419,510 @@ fn fangs_of_kalonia_doubles_the_counters_of_its_target() {
 fn fangs_of_kalonia_overloaded_doubles_each_creature_you_control() {
     assert_eq!(fangs_of_kalonia(true), [4, 2, 0]);
 }
+
+const SUNBIRDS_INVOCATION: &str = "Whenever you cast a spell from your hand, reveal the top X cards of your library, where X is that spell's mana value. You may cast a spell with mana value X or less from among cards revealed this way without paying its mana cost. Put the rest on the bottom of your library in a random order.";
+
+/// Mesa de 2: P0 tem Sunbird's Invocation e conjura da mão uma criatura de
+/// valor de mana 3. O grimório tem, do topo: um filhote de valor 2, uma mágica
+/// de valor 4, um terreno e um card fundo. `take` diz se P0 conjura o filhote.
+/// Devolve (cards oferecidos, zona do filhote, ids do grimório do topo ao fundo,
+/// ids do filhote, da mágica 4, do terreno e do fundo).
+fn sunbirds_invocation(take: bool) -> (Vec<ObjectId>, Zone, Vec<ObjectId>, [ObjectId; 4]) {
+    let mut s = GameScenario::new_n_player(2, 49);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Sunbird's Invocation", SUNBIRDS_INVOCATION);
+    let giant = s
+        .add_creature_to_hand(P0, "Hill Giant", 3, 3)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let deep = s.add_card_to_library_top(P0, "Deep");
+    let land = s.add_land_to_library_top(P0, "Revealed Land").id();
+    let big = s
+        .add_spell_to_library_top(P0, "Big Spell", false)
+        .with_mana_cost(ManaCost::generic(4))
+        .from_oracle_text("You gain 4 life.")
+        .id();
+    let cub = s
+        .add_creature_to_library_top(P0, "Revealed Cub", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 3]);
+    {
+        let _ = runner.cast(giant).commit();
+    }
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: take })
+                    .expect("decide");
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                offered = cards.clone();
+                let pick = if take { vec![cub] } else { Vec::new() };
+                runner
+                    .act(GameAction::SelectCards { cards: pick })
+                    .expect("escolhe");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let library = runner.state().players[0].library.iter().copied().collect();
+    (
+        offered,
+        runner.state().objects[&cub].zone,
+        library,
+        [cub, big, land, deep],
+    )
+}
+
+/// CR 608.2g + CR 601.2: o filhote revelado (valor 2 ≤ 3) pode ser conjurado de
+/// graça; a mágica de valor 4 e o terreno não são oferecidos e vão para o fundo,
+/// e o card que estava abaixo dos revelados vira o topo.
+#[test]
+fn sunbirds_invocation_casts_a_revealed_spell_of_lesser_mana_value() {
+    let (offered, cub_zone, library, [cub, big, land, deep]) = sunbirds_invocation(true);
+    assert_eq!(offered, vec![cub]);
+    assert_eq!(cub_zone, Zone::Battlefield);
+    assert_eq!(library.len(), 3);
+    assert_eq!(library[0], deep, "o card de baixo vira o topo");
+    assert!(library[1..].contains(&big) && library[1..].contains(&land));
+}
+
+/// Recusando, os três revelados vão para o fundo.
+#[test]
+fn sunbirds_invocation_declined_bottoms_every_revealed_card() {
+    let (_, cub_zone, library, [cub, big, land, deep]) = sunbirds_invocation(false);
+    assert_eq!(cub_zone, Zone::Library);
+    assert_eq!(library.len(), 4);
+    assert_eq!(library[0], deep);
+    assert!([cub, big, land].iter().all(|id| library[1..].contains(id)));
+}
+
+const WILDFIRE_DEVILS: &str = "When this creature enters and at the beginning of your upkeep, choose a player at random. That player exiles an instant or sorcery card from their graveyard. Copy that card. You may cast the copy without paying its mana cost.";
+
+/// Mesa de 3: cada jogador tem duas feitiçarias "Draw two cards." no cemitério.
+/// P0 conjura Wildfire Devils. Devolve (quem escolheu o card exilado, dono dele,
+/// cards exilados, mãos de P0, P1 e P2).
+fn wildfire_devils(seed: u64) -> (PlayerId, PlayerId, usize, [usize; 3]) {
+    let mut s = GameScenario::new_n_player(3, seed);
+    s.at_phase(Phase::PreCombatMain);
+    let devils = s
+        .add_creature_to_hand(P0, "Wildfire Devils", 4, 2)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Devil"])
+        .from_oracle_text(WILDFIRE_DEVILS)
+        .id();
+    let mut sorceries = Vec::new();
+    for player in [P0, P1, PlayerId(2)] {
+        for name in ["Divination", "Inspiration"] {
+            let id = s
+                .add_spell_to_graveyard(player, name, false)
+                .from_oracle_text("Draw two cards.")
+                .id();
+            sorceries.push(id);
+        }
+        for name in ["L1", "L2", "L3"] {
+            s.add_card_to_library_top(player, name);
+        }
+    }
+    let mut runner = s.build();
+    runner.cast(devils).resolve();
+    let mut chooser = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            // O card a exilar: escolhido por quem o exila.
+            WaitingFor::EffectZoneChoice { player, cards, .. } => {
+                let owner = runner.state().objects[&cards[0]].owner;
+                chooser = Some((player, owner));
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("escolhe");
+            }
+            // CR 707.12a: a cópia a conjurar, escolhida pelo controlador.
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                assert_eq!(player, P0, "quem conjura a cópia é o controlador");
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("conjura a cópia");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let (player, owner) = chooser.expect("um card foi escolhido");
+    let exiled = sorceries
+        .iter()
+        .filter(|id| runner.state().objects[*id].zone == Zone::Exile)
+        .count();
+    let hands = [P0, P1, PlayerId(2)].map(|p| runner.state().players[p.0 as usize].hand.len());
+    (player, owner, exiled, hands)
+}
+
+/// CR 608.2d + CR 707.12: o jogador sorteado escolhe e exila uma feitiçaria do
+/// próprio cemitério; o controlador do Wildfire Devils conjura a cópia e compra
+/// dois cards. (A triagem tinha lido o segundo prompt, o da cópia, como o do
+/// exílio: o motor já fazia isto.)
+#[test]
+fn wildfire_devils_random_player_exiles_and_controller_casts_the_copy() {
+    for seed in [34, 35, 36, 37] {
+        let (chooser, owner, exiled, hands) = wildfire_devils(seed);
+        assert_eq!(
+            chooser, owner,
+            "semente {seed}: quem escolhe é o jogador sorteado"
+        );
+        assert_eq!((exiled, hands), (1, [2, 0, 0]), "semente {seed}");
+    }
+}
+
+const BLINK: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI, III — Choose target creature. Its owner shuffles it into their library, then investigates. (They create a Clue token.)\nII, IV — Create a 2/2 black Alien Angel artifact creature token with first strike, vigilance, and \"Whenever an opponent casts a creature spell, this token isn't a creature until end of turn.\"";
+
+/// CR 714.2b + CR 701.16a: o capítulo I de Blink embaralha a criatura do
+/// oponente no grimório do dono, e quem investiga é o dono, não o controlador
+/// da saga.
+#[test]
+fn blink_chapter_one_shuffles_the_creature_away_and_its_owner_investigates() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saga = s
+        .add_spell_to_hand(P0, "Blink", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .with_mana_cost(free())
+        .from_oracle_text(BLINK)
+        .id();
+    let theirs = s.add_vanilla(P1, 3, 3);
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, saga));
+    drive_preferring(&mut runner, theirs);
+    let clues = |player: PlayerId| {
+        runner
+            .state()
+            .battlefield
+            .iter()
+            .filter(|id| {
+                let object = &runner.state().objects[*id];
+                object.controller == player && object.name == "Clue"
+            })
+            .count()
+    };
+    assert_eq!(
+        (runner.state().objects[&theirs].zone, clues(P1), clues(P0)),
+        (Zone::Library, 1, 0)
+    );
+    assert!(runner.state().players[1].library.contains(&theirs));
+}
+
+const LUDEVIC: &str = "Whenever Ludevic enters or attacks, mill a card.\n{X}{U}{U}{B}{B}, Exile X creature cards from your graveyard: Transform Ludevic. X can't be 0. Activate only as a sorcery.";
+
+/// Ativa com X = `x`, pagando o exílio com os primeiros cards de criatura.
+/// Devolve (cards de criatura exilados, o feitiço ficou no cemitério, mana que
+/// sobrou na reserva).
+fn ludevic_exile_cost(x: u32) -> (usize, bool, usize) {
+    let mut s = GameScenario::new_n_player(2, 72);
+    s.at_phase(Phase::PreCombatMain);
+    let ludevic = s
+        .add_creature(P0, "Ludevic, Necrogenius", 2, 2)
+        .as_legendary()
+        .with_subtypes(vec!["Human", "Wizard"])
+        .from_oracle_text(LUDEVIC)
+        .id();
+    let dead: Vec<ObjectId> = ["G1", "G2", "G3"]
+        .iter()
+        .map(|name| s.add_creature_to_graveyard(P0, name, 1, 1).id())
+        .collect();
+    let sorcery = s
+        .add_spell_to_graveyard(P0, "Old Sorcery", false)
+        .from_oracle_text("Draw a card.")
+        .id();
+    let mut runner = s.build();
+    let mut pool = vec![
+        ManaType::Blue,
+        ManaType::Blue,
+        ManaType::Black,
+        ManaType::Black,
+    ];
+    pool.extend(std::iter::repeat_n(ManaType::Colorless, x as usize));
+    give_mana(&mut runner, 0, &pool);
+    let _ = runner
+        .activate(ludevic, 0)
+        .x(x)
+        .pay_with(&dead[..x as usize])
+        .try_resolve();
+    resolve_stack(&mut runner);
+    let exiled = dead
+        .iter()
+        .filter(|id| runner.state().objects[*id].zone == Zone::Exile)
+        .count();
+    (
+        exiled,
+        runner.state().objects[&sorcery].zone == Zone::Graveyard,
+        runner.state().players[0].mana_pool.total(),
+    )
+}
+
+/// CR 107.3a + CR 602.2b: o X anunciado no custo de mana é o número de cards
+/// de criatura exilados do cemitério (nunca a feitiçaria), e o custo inteiro é
+/// pago. (O teste não cobre o transformar: a criatura do cenário não tem face
+/// de trás.)
+#[test]
+fn ludevic_exiles_x_creature_cards_to_transform() {
+    assert_eq!(ludevic_exile_cost(2), (2, true, 0));
+    assert_eq!(ludevic_exile_cost(1), (1, true, 0));
+}
+
+const TAIGAM_SIDISIS_HAND: &str = "Skip your draw step.\nAt the beginning of your upkeep, look at the top three cards of your library. Put one of them into your hand and the rest into your graveyard.\n{B}, {T}, Exile X cards from your graveyard: Target creature gets -X/-X until end of turn.";
+
+/// CR 107.3a + CR 602.2b: X aparece só no custo de exílio; anunciado X = 2,
+/// dois cards saem do cemitério e o alvo ganha -2/-2.
+#[test]
+fn taigam_exiles_x_cards_and_shrinks_the_target_by_x() {
+    let mut s = GameScenario::new_n_player(2, 73);
+    s.at_phase(Phase::PreCombatMain);
+    let taigam = s
+        .add_creature(P0, "Taigam, Sidisi's Hand", 3, 4)
+        .as_legendary()
+        .with_subtypes(vec!["Human", "Wizard"])
+        .from_oracle_text(TAIGAM_SIDISIS_HAND)
+        .id();
+    let dead: Vec<ObjectId> = ["C1", "C2", "C3"]
+        .iter()
+        .map(|name| s.add_creature_to_graveyard(P0, name, 1, 1).id())
+        .collect();
+    let target = s.add_vanilla(P1, 3, 3);
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Black]);
+    let index = runner.state().objects[&taigam]
+        .abilities
+        .iter()
+        .position(|ability| ability.cost.is_some())
+        .expect("a habilidade ativada");
+    let _ = runner
+        .activate(taigam, index)
+        .x(2)
+        .target_object(target)
+        .pay_with(&dead[..2])
+        .try_resolve();
+    resolve_stack(&mut runner);
+    let exiled = dead
+        .iter()
+        .filter(|id| runner.state().objects[*id].zone == Zone::Exile)
+        .count();
+    let object = &runner.state().objects[&target];
+    assert_eq!(
+        (exiled, object.power, object.toughness),
+        (2, Some(1), Some(1))
+    );
+}
+
+const WINTER_CURSED_RIDER: &str = "Ward—Pay 2 life.\nArtifacts you control have \"Ward—Pay 2 life.\"\nExhaust — {2}{U}{B}, {T}, Exile X artifact cards from your graveyard: Each other nonartifact creature gets -X/-X until end of turn. (Activate each exhaust ability only once.)";
+
+/// CR 107.3a + CR 602.2b + CR 702.177a: o exhaust de Winter anuncia X, exila X
+/// cards de artefato (não o card de criatura) e dá -X/-X às outras criaturas
+/// não artefato.
+#[test]
+fn winter_exhaust_exiles_x_artifact_cards() {
+    let mut s = GameScenario::new_n_player(2, 74);
+    s.at_phase(Phase::PreCombatMain);
+    let winter = s
+        .add_creature(P0, "Winter, Cursed Rider", 3, 2)
+        .as_legendary()
+        .with_subtypes(vec!["Human", "Warlock"])
+        .from_oracle_text(WINTER_CURSED_RIDER)
+        .id();
+    let relics: Vec<ObjectId> = ["R1", "R2"]
+        .iter()
+        .map(|name| s.add_artifact_to_graveyard(P0, name).id())
+        .collect();
+    let corpse = s.add_creature_to_graveyard(P0, "Corpse", 1, 1).id();
+    let theirs = s.add_vanilla(P1, 3, 3);
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Blue,
+            ManaType::Black,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    let index = runner.state().objects[&winter]
+        .abilities
+        .iter()
+        .position(|ability| ability.cost.is_some())
+        .expect("o exhaust");
+    let _ = runner
+        .activate(winter, index)
+        .x(2)
+        .pay_with(&relics)
+        .try_resolve();
+    resolve_stack(&mut runner);
+    let zone = |id: &ObjectId| runner.state().objects[id].zone;
+    assert_eq!(
+        (relics.iter().map(zone).collect::<Vec<_>>(), zone(&corpse)),
+        (vec![Zone::Exile, Zone::Exile], Zone::Graveyard)
+    );
+    assert_eq!(runner.state().objects[&theirs].toughness, Some(1));
+    assert_eq!(runner.state().objects[&winter].toughness, Some(2));
+}
+
+const DURNAN: &str = "Whenever Durnan attacks, look at the top four cards of your library. You may exile a creature card from among them. Put the rest on the bottom of your library in any order. For as long as that card remains exiled, you may cast it. That spell has undaunted. (It costs {1} less to cast for each opponent.)\nChoose a Background (You can have a Background as a second commander.)";
+
+/// Mesa de 3 (dois oponentes): Durnan ataca, exila o Ogre ({3}) do topo e P0
+/// tenta conjurá-lo do exílio no segundo main com `mana` manas incolores.
+/// Devolve (zona do Ogre depois da tentativa, palavras-chave do Durnan).
+fn durnan_casts_the_exiled_creature(mana: usize) -> (Zone, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new_n_player(3, 82);
+    s.at_phase(Phase::PreCombatMain);
+    let durnan = s
+        .add_creature(P0, "Durnan of the Yawning Portal", 3, 3)
+        .as_legendary()
+        .with_subtypes(vec!["Human", "Warrior"])
+        .from_oracle_text(DURNAN)
+        .id();
+    for name in ["L3", "L2", "L1"] {
+        s.add_land_to_library_top(P0, name);
+    }
+    let ogre = s
+        .add_creature_to_library_top(P0, "Ogre", 4, 4)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let object = runner.state_mut().objects.get_mut(&durnan).unwrap();
+        object.summoning_sick = false;
+        object.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(durnan, AttackTarget::Player(P1))])
+        .expect("Durnan ataca");
+    drive_preferring(&mut runner, ogre);
+    assert_eq!(runner.state().objects[&ogre].zone, Zone::Exile);
+    // Sem bloqueios até o segundo main.
+    for _ in 0..40 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    give_mana(&mut runner, 0, &vec![ManaType::Colorless; mana]);
+    let _ = runner.cast(ogre).try_resolve();
+    resolve_stack(&mut runner);
+    let durnan_undaunted = runner.state().objects[&durnan]
+        .keywords
+        .iter()
+        .any(|keyword| matches!(keyword, Keyword::Undaunted));
+    (runner.state().objects[&ogre].zone, durnan_undaunted)
+}
+
+/// CR 702.125a + CR 611.2c: o Ogre conjurado do exílio tem undaunted — custa {1}
+/// a menos por oponente, então {3} vira {1} com dois oponentes. O Durnan não
+/// ganha undaunted.
+#[test]
+fn durnan_exiled_creature_costs_one_less_per_opponent() {
+    assert_eq!(
+        durnan_casts_the_exiled_creature(1),
+        (Zone::Battlefield, false)
+    );
+}
+
+/// Controle: sem mana nenhuma o Ogre continua no exílio ({1} ainda é devido).
+#[test]
+fn durnan_exiled_creature_still_costs_the_rest() {
+    assert_eq!(durnan_casts_the_exiled_creature(0).0, Zone::Exile);
+}
+
+const FLASH_OF_INSIGHT: &str = "Look at the top X cards of your library. Put one of them into your hand and the rest on the bottom of your library in any order.\nFlashback—{1}{U}, Exile X blue cards from your graveyard. (You may cast this card from your graveyard for its flashback cost, then exile it. You can't exile Flash of Insight to pay for its own flashback cost.)";
+
+/// CR 702.34a + CR 107.3a: pelo flashback, o X escolhido é o número de cards
+/// azuis exilados do cemitério (o vermelho fica), e o X do efeito é o mesmo:
+/// olha 2 cards e põe um na mão.
+#[test]
+fn flash_of_insight_flashback_exiles_x_blue_cards() {
+    use engine::types::game_state::CastingVariant;
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let mut s = GameScenario::new_n_player(2, 73);
+    s.at_phase(Phase::PreCombatMain);
+    let flash = s
+        .add_spell_to_graveyard(P0, "Flash of Insight", true)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Blue],
+            generic: 1,
+        })
+        .with_color(vec![ManaColor::Blue])
+        .from_oracle_text_with_keywords(&["Flashback"], FLASH_OF_INSIGHT)
+        .id();
+    let blue: Vec<ObjectId> = ["B1", "B2", "B3"]
+        .iter()
+        .map(|name| {
+            s.add_spell_to_graveyard(P0, name, true)
+                .with_color(vec![ManaColor::Blue])
+                .id()
+        })
+        .collect();
+    let red = s
+        .add_spell_to_graveyard(P0, "R1", true)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    for name in ["L1", "L2", "L3"] {
+        s.add_land_to_library_top(P0, name);
+    }
+    let mut runner = s.build();
+    let hand_before = runner.state().players[0].hand.len();
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Colorless]);
+    let _ = runner
+        .cast(flash)
+        .casting_variant(CastingVariant::Flashback)
+        .x(2)
+        .pay_cost_with(&blue[..2])
+        .try_resolve();
+    resolve_stack(&mut runner);
+    let exiled = blue
+        .iter()
+        .filter(|id| runner.state().objects[*id].zone == Zone::Exile)
+        .count();
+    assert_eq!(
+        (
+            exiled,
+            runner.state().objects[&red].zone,
+            runner.state().players[0].hand.len() - hand_before,
+            runner.state().objects[&flash].zone,
+        ),
+        (2, Zone::Graveyard, 1, Zone::Exile)
+    );
+}

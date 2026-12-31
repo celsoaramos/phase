@@ -31324,6 +31324,28 @@ fn kinds_census_controller_effect(
     census_recipient_is_controller(&effect).then_some(effect)
 }
 
+/// CR 608.2c + CR 400.3: an elided subject after ", then" ("Its owner shuffles
+/// it into their library, then investigates." — Blink) is the player who
+/// performed the preceding owner-library shuffle. That move already publishes
+/// its performers (the shuffle's owner `player_scope`), so the continuation
+/// runs for that same population. A move with no published performer keeps
+/// its continuation unscoped.
+fn parent_object_actor_scope(parsed: &ParsedEffectClause) -> Option<PlayerFilter> {
+    use crate::types::ability::LibraryInstructionActor;
+    let (Effect::ChangeZone { actor, .. } | Effect::ChangeZoneAll { actor, .. }) = &parsed.effect
+    else {
+        return None;
+    };
+    if !matches!(actor, LibraryInstructionActor::Player { .. }) {
+        return None;
+    }
+    parsed.sub_ability.as_deref().and_then(|sub| {
+        matches!(sub.effect.as_ref(), Effect::Shuffle { .. })
+            .then(|| sub.player_scope.clone())
+            .flatten()
+    })
+}
+
 /// CR 608.2c: a chunk whose subject is the bare player anaphor "that player".
 fn starts_that_player_subject(text: &str) -> bool {
     nom_on_lower(text, &text.to_lowercase(), |i| {
@@ -54144,8 +54166,12 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // with the revealed player's `ControllerRef` swapped in for `You`.
     // "...exiled cards" phrasings are unambiguous (the antecedent noun is
     // explicitly "exiled") and always keep the `ExiledBySource` binding.
+    // CR 608.2c + CR 701.20a: "from among cards revealed this way" (Sunbird's
+    // Invocation) names the same set as "them" after the reveal that showed
+    // those cards.
     if scan_contains_phrase(rest, "from among them")
         || scan_contains_phrase(rest, "from among those cards")
+        || scan_contains_phrase(rest, "from among cards revealed this way")
     {
         if !ctx.chain_prior_publishers.includes_exile() {
             if let Some(controller) = ctx
@@ -54920,13 +54946,16 @@ fn parse_cast_permission_constraint(lower: &str) -> Option<CastPermissionConstra
         .or_else(|| parse_dig_peek_suffix_mv_constraint(lower))
 }
 
-/// Dig-peek-family constraint: `... from among them ... with mana value N or less`.
+/// Dig-peek-family constraint: `... from among them ... with mana value N or less`
+/// (also `from among cards revealed this way` — Sunbird's Invocation).
 /// CR 202.3: mana value is the comparison subject. CR 601.2e: the suffix gates
-/// cast legality. The `from among them` guard excludes unrelated mana-value
+/// cast legality. The `from among` guard excludes unrelated mana-value
 /// suffixes, including total-mana-value caps.
 fn parse_dig_peek_suffix_mv_constraint(lower: &str) -> Option<CastPermissionConstraint> {
     type E<'a> = OracleError<'a>;
-    if !nom_primitives::scan_contains(lower, "from among them") {
+    if !nom_primitives::scan_contains(lower, "from among them")
+        && !nom_primitives::scan_contains(lower, "from among cards revealed this way")
+    {
         return None;
     }
     let (after_anchor, _) = many_till(anychar, tag::<_, _, E>("with mana value "))
@@ -55521,6 +55550,98 @@ fn prior_clause_grants_a_cast_without_mana_spend_permission(clauses: &[ClauseIr]
             )
             .is_some()
         })
+}
+
+/// CR 611.2c: "That spell has|gains <keyword>[ and <keyword>]." — the keyword
+/// rider of a cast grant. `None` for any other sentence.
+fn try_parse_spell_keyword_rider(text: &str) -> Option<Vec<Keyword>> {
+    let lower = text.to_lowercase();
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("that spell "),
+        alt((tag("has "), tag("gains "))),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    rider_keyword_list(rest.trim_end_matches('.'))
+}
+
+/// A keyword list ("undaunted", "deathtouch and lifelink"), each item read by
+/// the granted-keyword authority.
+fn rider_keyword_list(text: &str) -> Option<Vec<Keyword>> {
+    if let Some(keyword) = super::oracle_keyword::parse_granted_keyword_fragment(text) {
+        return Some(vec![keyword]);
+    }
+    let (rest, (head, _)) = many_till(
+        anychar::<_, OracleError<'_>>,
+        alt((tag(", and "), tag(" and "), tag(", "))),
+    )
+    .parse(text)
+    .ok()?;
+    let head: String = head.into_iter().collect();
+    let mut keywords = vec![super::oracle_keyword::parse_granted_keyword_fragment(
+        &head,
+    )?];
+    keywords.extend(rider_keyword_list(rest)?);
+    Some(keywords)
+}
+
+/// CR 601.2a: the cards the immediately preceding cast-from-exile grant reached
+/// ("you may cast it"), when the last emitted clause is that grant.
+fn prior_exile_cast_grant_target(clauses: &[ClauseIr]) -> Option<TargetFilter> {
+    let clause = clauses
+        .iter()
+        .rev()
+        .find(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))?;
+    match &clause.parsed.effect {
+        Effect::GrantCastingPermission {
+            permission: CastingPermission::PlayFromExile { .. },
+            target,
+            ..
+        } if matches!(
+            target,
+            TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+        ) =>
+        {
+            Some(target.clone())
+        }
+        _ => None,
+    }
+}
+
+/// CR 611.2c + CR 601.2f: the spell-keyword grant for the cards a cast grant
+/// reached — a player grant (`CastWithKeyword`, the "spells you cast have
+/// <keyword>" building block) restricted to those cards cast from exile. The
+/// cards are fixed at resolution (`effects::effect` freezes the tracked set).
+/// It lasts as long as the grant can: once the card leaves exile other than by
+/// being cast this way, "cast from exile" no longer describes it.
+fn spell_keyword_rider_effect(keywords: Vec<Keyword>, card: TargetFilter) -> Effect {
+    let affected = TargetFilter::And {
+        filters: vec![
+            card,
+            TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::InZone { zone: Zone::Exile }]),
+            ),
+        ],
+    };
+    Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::Controller)
+            .modifications(
+                keywords
+                    .into_iter()
+                    .map(|keyword| ContinuousModification::GrantStaticAbility {
+                        definition: Box::new(
+                            StaticDefinition::new(StaticMode::CastWithKeyword { keyword })
+                                .affected(affected.clone())
+                                .resolution_installed(),
+                        ),
+                    })
+                    .collect(),
+            )],
+        duration: Some(Duration::Permanent),
+        target: None,
+        end_cost: None,
+    }
 }
 
 /// CR 609.4b: Stamp `permission` onto the cast grant the rider follows — in
@@ -58374,10 +58495,15 @@ fn classify_prior_clause(clause: &ClauseIr) -> ChainPriorPublishers {
 /// predicate, and the `DigBarePrivatePeek` antecedent role so the three sites
 /// cannot drift on which `Dig` shape counts as a bare peek.
 pub(super) fn effect_is_bare_private_peek(effect: &Effect) -> bool {
+    matches!(effect, Effect::Dig { reveal: false, .. }) && effect_is_bare_library_peek(effect)
+}
+
+/// A RAW `Dig` that keeps nothing and moves nothing, whether it reveals the
+/// cards or only looks at them (CR 701.20b + CR 701.20e: neither moves them).
+fn effect_is_bare_library_peek(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::Dig {
-            reveal: false,
             keep_count: None | Some(0),
             keep_count_expr: None,
             filter: TargetFilter::Any,
@@ -58388,11 +58514,12 @@ pub(super) fn effect_is_bare_private_peek(effect: &Effect) -> bool {
     )
 }
 
-/// A "look at the top N cards of your library" peek: a RAW `Dig` that reveals
-/// nothing, keeps nothing, moves nothing, and reads the controller's own
-/// library. CR 701.20e — looking leaves the cards in the library.
+/// A "look at" or "reveal the top N cards of your library" peek: a RAW `Dig`
+/// that keeps nothing, moves nothing, and reads the controller's own library.
+/// CR 701.20e — looking leaves the cards in the library; CR 701.20b — so does
+/// revealing them (Sunbird's Invocation reveals, then casts one of them).
 fn clause_ir_is_self_library_peek(clause: &ClauseIr) -> bool {
-    effect_is_bare_private_peek(&clause.parsed.effect)
+    effect_is_bare_library_peek(&clause.parsed.effect)
         && matches!(
             &clause.parsed.effect,
             Effect::Dig {
@@ -69891,6 +70018,28 @@ fn parse_effect_chain_ir_body(
             }
         }
 
+        // CR 611.2c + CR 601.2f: "That spell has <keyword>." after a cast-from-exile
+        // grant ("For as long as that card remains exiled, you may cast it. That
+        // spell has undaunted." — Durnan of the Yawning Portal) gives the keyword
+        // to the spell cast through that grant, not to the ability's source.
+        if let Some(effect) = try_parse_spell_keyword_rider(normalized_text)
+            .zip(prior_exile_cast_grant_target(builder.clauses()))
+            .map(|(keywords, card)| spell_keyword_rider_effect(keywords, card))
+        {
+            builder
+                .clause(
+                    normalized_text,
+                    parsed_clause(effect),
+                    chunk.boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .push();
+            continue;
+        }
+
         // CR 118.14 + CR 609.4b: Any-color / any-type mana rider — "[, and you
         // may] spend mana as though it were mana of any color to cast that
         // spell" / "Mana of any type can be spent to cast spells this way". It
@@ -72643,6 +72792,21 @@ fn parse_effect_chain_ir_body(
         } else {
             None
         };
+        // CR 608.2c: a conjugated ", then <verb>" after an owner-library
+        // shuffle its own subject performed ("Its owner shuffles it …, then
+        // investigates.") continues that subject (`parent_object_actor_scope`).
+        let carried_player_scope = carried_player_scope.or_else(|| {
+            let after_then = chunk_idx
+                .checked_sub(1)
+                .and_then(|prev| chunks.get(prev))
+                .is_some_and(|prev| prev.boundary_after == Some(ClauseBoundary::Then));
+            (player_scope.is_none()
+                && after_then
+                && sequence::starts_with_conjugated_clause_verb(&text))
+            .then(|| builder.clauses().last())
+            .flatten()
+            .and_then(|clause| parent_object_actor_scope(&clause.parsed))
+        });
         // CR 608.2d: When the optional prefix ("each opponent may") carries an
         // implicit per-player iteration, propagate it to the ability so the
         // OptionalEffectChoice is emitted once per matching player.
