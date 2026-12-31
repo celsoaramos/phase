@@ -32888,6 +32888,13 @@ pub fn counter_battlefield_rider(
 /// CR 115.1 + CR 702.26a: True when a `PhaseOut`/`PhaseIn` filter denotes a
 /// population to expand at resolution rather than a single declared target.
 pub fn phase_out_or_in_filter_is_mass(filter: &TargetFilter) -> bool {
+    // CR 608.2c + CR 702.26b: a population drawn from an earlier instruction's
+    // choices ("each permanent ... that wasn't chosen this way phases out" —
+    // Disciple of Caelus Nin) is read when that instruction has been followed,
+    // so it is expanded at resolution and never announced as a target.
+    if filter.references_tracked_set() {
+        return true;
+    }
     match filter {
         TargetFilter::Controller | TargetFilter::Player | TargetFilter::ScopedPlayer => true,
         TargetFilter::Typed(tf) => {

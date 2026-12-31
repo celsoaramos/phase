@@ -20169,6 +20169,14 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
             return true;
         }
     }
+    // CR 608.2c + CR 702.26b: "each permanent ... that wasn't chosen this way
+    // phases out" (Disciple of Caelus Nin) reads the chosen set through a typed
+    // `Not(InTrackedSet)` property, like the mass zone move above.
+    if let Effect::PhaseOut { target } = effect {
+        if filter_properties_reference_tracked_membership(target) {
+            return true;
+        }
+    }
     if let Effect::PutCounterAll { target, .. } = effect {
         if filter_references_tracked_set(target) {
             return true;
@@ -33497,7 +33505,9 @@ fn resolve_chain_body(
             && !after_scope_owned_by_sidecar
             && matches!(
                 scoped_template.effect,
-                Effect::SearchLibrary { .. } | Effect::ChangeZone { .. }
+                Effect::SearchLibrary { .. }
+                    | Effect::ChangeZone { .. }
+                    | Effect::ChooseObjectsIntoTrackedSet { .. }
             );
 
         if should_collect_player_scope_sacrifice_choices(&scoped_template) {

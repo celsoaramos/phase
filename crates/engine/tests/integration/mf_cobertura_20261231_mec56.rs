@@ -964,3 +964,159 @@ fn plagiarize_steals_each_draw_of_the_targeted_player() {
     );
     assert_eq!(after[0], before[0]);
 }
+
+// ---------------------------------------------------------------------------
+// Disciple of Caelus Nin — "Permanents can't phase in." (CR 702.26a + CR
+// 101.2: a phasing lock on every permanent; the permanents its enter trigger
+// phased out stay out on their controllers' untap steps while it is on the
+// battlefield.)
+// ---------------------------------------------------------------------------
+
+const DISCIPLE_OF_CAELUS_NIN: &str = "When this creature enters, starting with you, each player chooses up to five permanents they control. All permanents other than this creature that weren't chosen this way phase out.\nPermanents can't phase in.";
+
+/// The same card without its lock line: the control for the phase-in step.
+const DISCIPLE_WITHOUT_LOCK: &str = "When this creature enters, starting with you, each player chooses up to five permanents they control. All permanents other than this creature that weren't chosen this way phase out.";
+
+struct Disciple {
+    runner: GameRunner,
+    my_bear: ObjectId,
+    my_forest: ObjectId,
+    their_bear: ObjectId,
+    their_elf: ObjectId,
+    far_wolf: ObjectId,
+    asked: Vec<engine::types::player::PlayerId>,
+}
+
+/// Three players, P0's main phase. P0 casts the Disciple (`oracle`); P0
+/// keeps its bear, P1 keeps its bear and P2 keeps nothing.
+fn disciple_enters(oracle: &str) -> Disciple {
+    let mut s = GameScenario::new_n_player(3, 74);
+    s.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1, P2] {
+        for _ in 0..6 {
+            s.add_card_to_library_top(player, "Library Card");
+        }
+    }
+    let my_bear = s.add_creature(P0, "My Bear", 2, 2).id();
+    let my_forest = s.add_land(P0, "My Forest").id();
+    let their_bear = s.add_creature(P1, "Their Bear", 2, 2).id();
+    let their_elf = s.add_creature(P1, "Their Elf", 1, 1).id();
+    let far_wolf = s.add_creature(P2, "Far Wolf", 3, 3).id();
+    let disciple = s
+        .add_creature_to_hand_from_oracle(P0, "Disciple of Caelus Nin", 3, 4, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&disciple].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: disciple,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the Disciple can be cast");
+    let picks = |player: engine::types::player::PlayerId| -> Vec<TargetRef> {
+        match player {
+            p if p == P0 => vec![TargetRef::Object(my_bear)],
+            p if p == P1 => vec![TargetRef::Object(their_bear)],
+            _ => vec![],
+        }
+    };
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseObjectsSelection { player, .. }
+            | WaitingFor::TriggerTargetSelection { player, .. }
+            | WaitingFor::TargetSelection { player, .. } => {
+                asked.push(player);
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: picks(player),
+                    })
+                    .expect("each player chooses permanents they control");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority can be passed");
+            }
+            other => panic!("unexpected prompt: {}", other.variant_name()),
+        }
+    }
+    assert!(
+        runner.state().stack.is_empty(),
+        "the enter trigger resolved"
+    );
+    Disciple {
+        runner,
+        my_bear,
+        my_forest,
+        their_bear,
+        their_elf,
+        far_wolf,
+        asked,
+    }
+}
+
+/// Passes every window until `player`'s turn has begun and its untap step
+/// has happened.
+fn advance_to_main_of(runner: &mut GameRunner, player: engine::types::player::PlayerId) {
+    for _ in 0..400 {
+        if runner.state().active_player == player && runner.state().phase == Phase::PreCombatMain {
+            return;
+        }
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: Vec::new(),
+                bands: Vec::new(),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(runner.state())
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("no action for {}", other.variant_name())),
+        };
+        runner.act(action).expect("passing the turn");
+    }
+    panic!("never reached {player:?}'s main phase");
+}
+
+#[test]
+fn disciple_of_caelus_nin_keeps_phased_out_permanents_out() {
+    let mut d = disciple_enters(DISCIPLE_OF_CAELUS_NIN);
+    assert_eq!(
+        d.asked,
+        vec![P0, P1, P2],
+        "each player chooses, starting with P0"
+    );
+    let phased = |d: &Disciple, id: ObjectId| d.runner.state().objects[&id].is_phased_out();
+    assert!(
+        !phased(&d, d.my_bear) && !phased(&d, d.their_bear),
+        "chosen ones stay"
+    );
+    assert!(phased(&d, d.my_forest) && phased(&d, d.their_elf) && phased(&d, d.far_wolf));
+
+    // CR 702.26a: on P1's and P2's untap steps their permanents would phase
+    // in; the Disciple's lock keeps them out.
+    advance_to_main_of(&mut d.runner, P1);
+    assert!(phased(&d, d.their_elf), "P1's elf can't phase in");
+    advance_to_main_of(&mut d.runner, P2);
+    assert!(phased(&d, d.far_wolf), "P2's wolf can't phase in");
+    advance_to_main_of(&mut d.runner, P0);
+    assert!(phased(&d, d.my_forest), "P0's forest can't phase in");
+
+    // Control: without the lock line, the untap step phases them back in.
+    let mut d = disciple_enters(DISCIPLE_WITHOUT_LOCK);
+    assert!(phased(&d, d.their_elf));
+    advance_to_main_of(&mut d.runner, P1);
+    assert!(
+        !phased(&d, d.their_elf),
+        "P1's elf phases in on P1's untap step"
+    );
+}
+

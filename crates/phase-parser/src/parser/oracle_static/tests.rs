@@ -49791,3 +49791,27 @@ fn top_card_condition_binds_that_card_in_an_ability_grant() {
         "{control:#?}"
     );
 }
+
+/// CR 702.26a + CR 101.2: a phasing lock on a typed subject lowers to the
+/// matching `CantPhaseIn` / `CantPhaseOut` static over that subject — the bare
+/// plural ("Permanents can't phase in.", Disciple of Caelus Nin) and a
+/// controller-scoped subject alike.
+#[test]
+fn subject_phasing_locks_lower_to_their_static_modes() {
+    let lock = parse_static_line("Permanents can't phase in.").expect("a phase-in lock");
+    assert_eq!(lock.mode, StaticMode::CantPhaseIn);
+    let Some(TargetFilter::Typed(typed)) = lock.affected else {
+        panic!("a typed subject: {:?}", lock.affected);
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Permanent]);
+    assert_eq!(typed.controller, None, "every permanent");
+
+    let lock =
+        parse_static_line("Creatures you control can't phase out.").expect("a phase-out lock");
+    assert_eq!(lock.mode, StaticMode::CantPhaseOut);
+    let Some(TargetFilter::Typed(typed)) = lock.affected else {
+        panic!("a typed subject: {:?}", lock.affected);
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+    assert_eq!(typed.controller, Some(ControllerRef::You));
+}

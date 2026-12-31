@@ -130985,3 +130985,58 @@ fn entry_face_choice_offers_face_up_or_face_down_return() {
         }
     ));
 }
+
+/// CR 608.2d: "each player chooses up to <count> <objects> they control" is a
+/// resolution-time pick each seat makes in turn, bounded from zero to `count`,
+/// not an announce-time target slot. Reverting the strip exemption returns the
+/// `TargetOnly` root with an up-to `multi_target`, where only the controller
+/// announces.
+#[test]
+fn scoped_up_to_object_choice_is_a_resolution_time_pick() {
+    // Synthetic minimal pair on the quantifier: the exact count already lowers
+    // to a per-seat pick, so the up-to form must reach the same head.
+    for (oracle, cardinality, min) in [
+        (
+            "Each player chooses up to six lands they control. Destroy all lands that weren't chosen this way.",
+            ObjectSelectionCardinality::UpTo { count: 6 },
+            0,
+        ),
+        (
+            "Each player chooses six lands they control. Destroy all lands that weren't chosen this way.",
+            ObjectSelectionCardinality::Exactly { count: 6 },
+            6,
+        ),
+        (
+            "Each player chooses up to one creature they control. Destroy all creatures that weren't chosen this way.",
+            ObjectSelectionCardinality::UpTo { count: 1 },
+            0,
+        ),
+    ] {
+        let parsed = sorcery(oracle, "Scoped pick");
+        let root = &parsed.abilities[0];
+        let Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::ScopedPlayer,
+            filter: TargetFilter::Typed(filter),
+            min: got_min,
+            cardinality: Some(got),
+            ..
+        } = root.effect.as_ref()
+        else {
+            panic!("{oracle}: expected a per-seat pick, got {:?}", root.effect);
+        };
+        assert_eq!(*got, cardinality, "{oracle}");
+        assert_eq!(*got_min, min, "{oracle}");
+        assert_eq!(filter.controller, Some(ControllerRef::ScopedPlayer));
+        assert_eq!(root.player_scope, Some(PlayerFilter::All));
+        assert!(root.multi_target.is_none(), "{oracle}: no announced targets");
+    }
+    // Control: the singular "a creature" keeps its own zone-choice reading.
+    let single = sorcery(
+        "Each player chooses a creature they control. Destroy all creatures that weren't chosen this way.",
+        "Scoped single",
+    );
+    assert!(!matches!(
+        single.abilities[0].effect.as_ref(),
+        Effect::ChooseObjectsIntoTrackedSet { .. }
+    ));
+}

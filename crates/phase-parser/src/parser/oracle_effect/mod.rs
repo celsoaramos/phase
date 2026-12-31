@@ -75011,6 +75011,7 @@ fn parse_effect_chain_ir_body(
         let (text_no_qty, mut multi_target) =
             if imperative::aggregate_return_choice_cardinality(text_no_temporal, ctx).is_some()
                 || return_put_into_graveyard_this_way_choice(text_no_temporal).is_some()
+                || imperative::is_scoped_up_to_object_choice(text_no_temporal, ctx)
             {
                 (text_no_temporal.to_string(), None)
             } else {
