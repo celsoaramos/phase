@@ -302,7 +302,15 @@ pub(crate) fn check_swallowed_clauses(
 ///   raised cap on loyalty activations;
 /// - CR 707.12: "for each copy, the player may cast the copy …" (Eye of the Storm) — the
 ///   copies cast one by one;
-/// - CR 608.2d: the rules of a bidding, which are all its ability says (Illicit Auction).
+/// - CR 608.2d: the rules of a bidding, which are all its ability says (Illicit Auction);
+/// - CR 118.11: "exile that many cards from the top of your library instead" (Ashiok, Wicked
+///   Manipulator) — the static that pays life with the library;
+/// - CR 601.2f: "if you do, it has affinity for artifacts" (Chiss-Goria, Forge Tyrant) — the
+///   keyword the cards have while they may be cast;
+/// - CR 120.4a: "if excess damage would be dealt …, instead that damage is dealt to that
+///   creature's controller" (Megatron, Destructive Force) — the damage's excess recipient;
+/// - CR 400.11b + CR 700.3: a pair offered from outside the game (Extrapolate the
+///   Impossible) and blockers split in two (Raging River).
 fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let picks_host = || {
         evidence.any_effect(|effect| {
@@ -329,7 +337,52 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let bids = || evidence.any_effect(|effect| matches!(effect, Effect::BidLife { .. }));
     let casts_copies =
         || evidence.any_effect(|effect| matches!(effect, Effect::CastCopyOfCard { .. }));
-    let restated: [(&str, &dyn Fn() -> bool); 3] = [
+    let pays_with_library = || {
+        evidence.any_static_mode(|mode| {
+            matches!(mode, StaticMode::Other(name)
+                if name == crate::types::statics::LIFE_PAYMENTS_EXILE_LIBRARY)
+        })
+    };
+    let gives_affinity = || {
+        evidence.any::<ContinuousModification>(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::AddKeyword {
+                    keyword: crate::types::keywords::Keyword::Affinity(_)
+                }
+            )
+        })
+    };
+    let spills_over = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::DealDamage {
+                    excess: Some(crate::types::ability::ExcessRecipient::TargetController { .. }),
+                    ..
+                }
+            )
+        })
+    };
+    let offers_pair =
+        || evidence.any_effect(|effect| matches!(effect, Effect::OfferFromOutside { .. }));
+    let splits_blockers =
+        || evidence.any_effect(|effect| matches!(effect, Effect::SplitBlockers { .. }));
+    let restated: [(&str, &dyn Fn() -> bool); 8] = [
+        (
+            "exile that many cards from the top of your library instead",
+            &pays_with_library,
+        ),
+        ("if you do, it has affinity for artifacts", &gives_affinity),
+        (
+            "if excess damage would be dealt to that creature this way, instead that damage is dealt to that creature's controller",
+            &spills_over,
+        ),
+        ("you may reveal exactly two cards", &offers_pair),
+        (
+            "for each attacking creature you control, choose",
+            &splits_blockers,
+        ),
         (
             "if you do, it enters attached to that creature",
             &picks_host,
