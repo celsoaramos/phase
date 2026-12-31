@@ -1312,6 +1312,7 @@ fn entry_projection_coverage_over_the_export() {
             "Painter's Servant",
             "Primal Clay",
             "Primal Plasma",
+            "Radiant Destiny",
             "Realmwright",
             "Riders of Gavony",
             "Rukarumel, Biologist",

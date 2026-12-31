@@ -17811,6 +17811,124 @@ pub(crate) fn parse_has_more_life_than_you(
     ))
 }
 
+/// The side of a "more"/"fewer" player comparison.
+#[derive(Clone, Copy)]
+enum ComparativeDirection {
+    More,
+    Fewer,
+}
+
+/// CR 119.1 / CR 402.1 / CR 404.1 + CR 109.5: "who has [at least N] more|fewer
+/// <life | cards in hand | [<type>] cards in their graveyard> than you [do]" on
+/// a player target — a per-candidate comparison of the candidate's own value
+/// with yours (Keeper of the Light: "more life than you do"; Keeper of the
+/// Mind: "at least two more cards in hand than you do"; Keeper of the Dead: "at
+/// least two fewer creature cards in their graveyard than you do"). Consumes
+/// its own `who `, like [`parse_has_more_life_than_you`].
+///
+/// "At least N more" is the candidate's value ≥ yours + N; "at least N fewer"
+/// is ≤ yours − N; without "at least" the comparison is strict. Only the "you"
+/// anchor is read: a "they" anchor (the Oath cycle's upkeep player) has no
+/// player scope for these values and declines.
+fn parse_has_comparative_than_anchor(input: &str) -> OracleResult<'_, PlayerFilter> {
+    let (input, _) = tag("who has ").parse(input)?;
+    let (input, margin) = opt(delimited(
+        tag("at least "),
+        nom_primitives::parse_number,
+        tag(" "),
+    ))
+    .parse(input)?;
+    let (input, direction) = alt((
+        value(ComparativeDirection::More, tag("more ")),
+        value(ComparativeDirection::Fewer, tag("fewer ")),
+    ))
+    .parse(input)?;
+    let graveyard_cards = |scope| {
+        move |card_types: Vec<TypeFilter>| QuantityRef::ZoneCardCount {
+            zone: crate::types::ability::ZoneRef::Graveyard,
+            card_types,
+            filter: None,
+            scope,
+        }
+    };
+    let (input, (theirs, yours)) = terminated(
+        alt((
+            value(
+                (
+                    QuantityRef::LifeTotal {
+                        player: PlayerScope::ScopedPlayer,
+                    },
+                    QuantityRef::LifeTotal {
+                        player: PlayerScope::Controller,
+                    },
+                ),
+                tag("life"),
+            ),
+            value(
+                (
+                    QuantityRef::HandSize {
+                        player: PlayerScope::ScopedPlayer,
+                    },
+                    QuantityRef::HandSize {
+                        player: PlayerScope::Controller,
+                    },
+                ),
+                tag("cards in hand"),
+            ),
+            map(
+                terminated(
+                    opt(terminated(nom_quantity::parse_type_filter_list, tag(" "))),
+                    tag("cards in their graveyard"),
+                ),
+                move |card_types| {
+                    let card_types = card_types.unwrap_or_default();
+                    (
+                        graveyard_cards(crate::types::ability::CountScope::ScopedPlayer)(
+                            card_types.clone(),
+                        ),
+                        graveyard_cards(crate::types::ability::CountScope::Controller)(card_types),
+                    )
+                },
+            ),
+        )),
+        tag(" than "),
+    )
+    .parse(input)?;
+    let (input, anchor) = parse_comparison_anchor(input)?;
+    if anchor != ControllerRef::You {
+        return Err(oracle_err(input));
+    }
+    let margin = i32::try_from(margin.unwrap_or(0)).map_err(|_| oracle_err(input))?;
+    let yours = QuantityExpr::Ref { qty: yours };
+    let (comparator, value) = match (direction, margin) {
+        (ComparativeDirection::More, 0) => (Comparator::GT, yours),
+        (ComparativeDirection::Fewer, 0) => (Comparator::LT, yours),
+        (ComparativeDirection::More, n) => (
+            Comparator::GE,
+            QuantityExpr::Offset {
+                inner: Box::new(yours),
+                offset: n,
+            },
+        ),
+        (ComparativeDirection::Fewer, n) => (
+            Comparator::LE,
+            QuantityExpr::Offset {
+                inner: Box::new(yours),
+                offset: -n,
+            },
+        ),
+    };
+    Ok((
+        input,
+        PlayerFilter::PlayerAttribute {
+            relation: PlayerRelation::All,
+            attr: Box::new(theirs),
+            comparator,
+            value: Box::new(value),
+        },
+    ))
+}
+
 /// CR 109.4 + CR 107.1: "who controls N or more <type>" — the numeric-threshold
 /// axis of the attacked-player relative clause (Owlbear Cub's "attacks a player
 /// who controls eight or more lands"). Composed from the shared number
@@ -18187,6 +18305,7 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
         Err(_) => match parse_most_property_player_predicate(input, head_relation) {
             Ok(ok) => ok,
             Err(_) => alt((
+                parse_has_comparative_than_anchor,
                 |i| parse_lost_life_this_turn_player_predicate(i, head_relation),
                 |i| parse_other_than_event_object_controller_predicate(i, head_relation),
                 |i| parse_who_look_back_player_predicate(i, head_relation),
@@ -18194,6 +18313,29 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
             ))
             .parse(input)?,
         },
+    };
+    // CR 601.2c + CR 602.2b: "as you activate this ability" / "as you cast this
+    // spell" fixes the comparison to that moment (Keeper of the Light: "…more
+    // life than you do as you activate this ability"): it narrows the choice
+    // and is not rechecked on resolution (CR 608.2b; ruling).
+    let rest_lower = rest.to_lowercase();
+    let (predicate, rest) = match nom_on_lower(rest, &rest_lower, |i| {
+        value(
+            (),
+            alt((
+                tag::<_, _, OracleError<'_>>(" as you activate this ability"),
+                tag(" as you cast this spell"),
+            )),
+        )
+        .parse(i)
+    }) {
+        Some((_, after)) => (
+            PlayerFilter::AtAnnouncement {
+                player: Box::new(predicate),
+            },
+            after,
+        ),
+        None => (predicate, rest),
     };
     let mut filters = vec![predicate];
     let rest_lower = rest.to_lowercase();
@@ -21127,6 +21269,7 @@ fn try_parse_perpetual_become(tp: TextPair) -> Option<Effect> {
             toughness: toughness as i32,
             keywords,
         },
+        selection: Default::default(),
     })
 }
 
@@ -21168,6 +21311,7 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
                     power,
                     toughness,
                 },
+                selection: Default::default(),
             },
             onset,
         ));
@@ -21187,6 +21331,7 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
                     power,
                     toughness,
                 },
+                selection: Default::default(),
             },
             onset,
         ));
@@ -21205,6 +21350,7 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
                     power,
                     toughness,
                 },
+                selection: Default::default(),
             },
             onset,
         ));
@@ -21242,6 +21388,7 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
                 power,
                 toughness,
             },
+            selection: Default::default(),
         },
         onset,
     ))
@@ -21274,7 +21421,96 @@ fn perpetual_base_pt_verb(input: &str) -> OracleResult<'_, ContinuousEffectOnset
 /// crewed Vehicle). The clause tail must be fully consumed so compound riders
 /// on other perpetual forms fall through to `Unimplemented`.
 fn try_parse_perpetual_modify_pt(tp: TextPair, ctx: &ParseContext) -> Option<Effect> {
-    try_parse_perpetual_modify_pt_single(tp, ctx).or_else(|| perpetual_modify_pt_gap(tp))
+    try_parse_perpetual_modify_pt_single(tp, ctx)
+        .or_else(|| try_parse_zone_cards_perpetual_modify_pt(tp))
+        .or_else(|| perpetual_modify_pt_gap(tp))
+}
+
+/// Digital-only Alchemy (no CR entry for "perpetually"): the mass zone form
+/// "[each] [subtype] [type] card(s) in your hand/graveyard perpetually get(s)
+/// +N/+M" (Kithkin Brinefarer, Thoughtweft's Call, Blighted Nightmare,
+/// Advanced Floral Invocations, Elvish Elegy) → [`Effect::ApplyPerpetual`]
+/// with [`PerpetualSelection::All`] over a card filter pinned to that zone: no
+/// "target" word, so no target slot (CR 115.10a), and the resolver edits EVERY
+/// matching card there. Only "your" zone is modelled: another player's zone
+/// has no scoped player axis on the filter, and `controller: None` would edit
+/// every player's cards. Fixed deltas only (`parse_pt_modifier` reads digits,
+/// never X); any rider or unconsumed tail declines so the clause stays an
+/// honest gap.
+fn try_parse_zone_cards_perpetual_modify_pt(tp: TextPair) -> Option<Effect> {
+    fn tail_done(tail: &str) -> bool {
+        tail.is_empty() || tail == "."
+    }
+
+    let ((filter, power, toughness), rest) = nom_on_lower(tp.original, tp.lower, |input| {
+        let (input, _) = opt(tag("each ")).parse(input)?;
+        // "kithkin creature cards": a subtype word ahead of a core-type word.
+        let (input, subtype) = opt(terminated(
+            nom_subtype_before_core_type,
+            peek(parse_hand_card_type_axis),
+        ))
+        .parse(input)?;
+        let (input, type_filter) = parse_hand_card_type_axis(input)?;
+        let (input, _) = alt((tag("cards "), tag("card "))).parse(input)?;
+        let (input, _) = tag("in your ").parse(input)?;
+        let (input, zone) = alt((
+            value(Zone::Hand, tag("hand")),
+            value(Zone::Graveyard, tag("graveyard")),
+        ))
+        .parse(input)?;
+        let (input, _) = tag(" perpetually ").parse(input)?;
+        let (input, _) = alt((tag("gets "), tag("get "))).parse(input)?;
+        let (input, (power, toughness)) = nom_primitives::parse_pt_modifier(input)?;
+        let mut typed = TypedFilter::card().with_type(type_filter);
+        if let Some(subtype) = subtype {
+            typed = typed.with_type(subtype);
+        }
+        typed = typed.properties(vec![FilterProp::InZone { zone }]);
+        typed.controller = Some(ControllerRef::You);
+        Ok((input, (TargetFilter::Typed(typed), power, toughness)))
+    })?;
+    tail_done(rest).then_some(Effect::ApplyPerpetual {
+        target: filter,
+        modification: crate::types::ability::PerpetualModification::ModifyPowerToughness {
+            power: QuantityExpr::Fixed { value: power },
+            toughness: QuantityExpr::Fixed { value: toughness },
+            keywords: Vec::new(),
+        },
+        selection: crate::types::ability::PerpetualSelection::All,
+    })
+}
+
+/// A subtype word followed by a core-type word ("kithkin " of "kithkin
+/// creature cards"). Consumes the word and its trailing space; the core-type
+/// word is left for [`parse_hand_card_type_axis`]. Type words themselves are
+/// refused so "creature cards" never reads "creature" as a subtype.
+fn nom_subtype_before_core_type(input: &str) -> OracleResult<'_, TypeFilter> {
+    use nom::bytes::complete::take_while1;
+    let (rest, word) = take_while1(|c: char| c.is_ascii_alphabetic()).parse(input)?;
+    if alt((
+        tag::<_, _, OracleError<'_>>("creature"),
+        tag("instant"),
+        tag("sorcery"),
+        tag("artifact"),
+        tag("enchantment"),
+        tag("nonland"),
+        tag("land"),
+        tag("planeswalker"),
+        tag("permanent"),
+        tag("card"),
+    ))
+    .parse(word)
+    .is_ok_and(|(left, _)| left.is_empty() || left == "s")
+    {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = tag(" ").parse(rest)?;
+    let mut chars = word.chars();
+    let canonical = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => return Err(oracle_err(input)),
+    };
+    Ok((rest, TypeFilter::Subtype(canonical)))
 }
 
 /// Mixed perpetual rider: " and gains/gain <keyword list>" (Jaheira, Stirring
@@ -21448,11 +21684,10 @@ fn parse_zone_list_tail(input: &str) -> OracleResult<'_, ()> {
 /// the generic pump and silently turn a permanent edit into an
 /// until-end-of-turn one. Fail closed instead.
 ///
-/// Zone-wide subjects ("creature cards in your graveyard perpetually get +1/+1")
-/// land here too: `Effect::target_filter` surfaces any typed `ApplyPerpetual`
-/// filter as a stack target slot, so the resolver would edit the one chosen card
-/// instead of every matching card. They stay honest-red until the effect can
-/// express an untargeted population.
+/// Zone-wide subjects with a fixed delta in "your" hand or graveyard are owned
+/// by `try_parse_zone_cards_perpetual_modify_pt` (an untargeted
+/// `PerpetualSelection::All` population); any other zone-wide shape (dynamic
+/// amount, another player's zone, a compound subject) still lands here.
 /// A "<subject> perpetually gain(s) your choice of …" clause: a resolution-time
 /// choice among perpetual keyword grants, which no arm models. Recorded as a gap
 /// so the clause is never lowered to an until-end-of-turn keyword choice.
@@ -21643,6 +21878,7 @@ fn try_parse_perpetual_modify_pt_dynamic(tp: TextPair) -> Option<Effect> {
             // shape stays fixed-form-only and fails closed here.
             keywords: Vec::new(),
         },
+        selection: Default::default(),
     })
 }
 
@@ -21696,6 +21932,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
                     },
                     keywords,
                 },
+                selection: Default::default(),
             });
         }
     }
@@ -21726,6 +21963,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
                 // No printed "that <type>" inner carries a keyword rider.
                 keywords: Vec::new(),
             },
+            selection: Default::default(),
         });
     }
 
@@ -21761,6 +21999,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
                 },
                 keywords,
             },
+            selection: Default::default(),
         });
     }
 
@@ -21800,6 +22039,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
             // No printed self-subject inner carries a keyword rider.
             keywords: Vec::new(),
         },
+        selection: Default::default(),
     })
 }
 
@@ -22057,6 +22297,7 @@ fn try_parse_perpetual_grant_keywords(tp: TextPair, ctx: &ParseContext) -> Optio
     tail_done(rest).then_some(Effect::ApplyPerpetual {
         target,
         modification: crate::types::ability::PerpetualModification::GrantKeywords { keywords },
+        selection: Default::default(),
     })
 }
 
@@ -22140,6 +22381,7 @@ fn try_parse_perpetual_grant_ability(tp: TextPair, ctx: &ParseContext) -> Option
     Some(Effect::ApplyPerpetual {
         target,
         modification: crate::types::ability::PerpetualModification::GrantAbility { modifications },
+        selection: Default::default(),
     })
 }
 
@@ -22216,6 +22458,7 @@ fn try_parse_perpetual_modify_cost(tp: TextPair, ctx: &ParseContext) -> Option<E
         target,
         // CR 601.2f: perpetual self-spell cost modifier (digital-only "perpetually" grant).
         modification: crate::types::ability::PerpetualModification::ModifyCost { mode, amount },
+        selection: Default::default(),
     })
 }
 
@@ -22316,6 +22559,7 @@ fn try_parse_perpetual_grant_self_alt_cost(tp: TextPair, ctx: &ParseContext) -> 
     Some(Effect::ApplyPerpetual {
         target,
         modification: crate::types::ability::PerpetualModification::GrantAbility { modifications },
+        selection: Default::default(),
     })
 }
 
@@ -22466,6 +22710,7 @@ fn try_parse_typed_cards_in_hand_perpetual_gain_cost(tp: TextPair) -> Option<Eff
         // matching card in the named hand.
         target: cards_in_hand_filter(type_filter, controller),
         modification: crate::types::ability::PerpetualModification::ModifyCost { mode, amount },
+        selection: Default::default(),
     })
 }
 
@@ -24301,7 +24546,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -24397,6 +24642,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::VotedFor { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chain_local_result(exclude),
+        PlayerFilter::AtAnnouncement { player } => player_filter_reads_chain_local_result(player),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(player_filter_reads_chain_local_result),
@@ -33968,11 +34214,29 @@ fn try_parse_verb_and_target<'a>(
             TargetedImperativeAst::ZoneCounterProxy(Box::new(ZoneCounterImperativeAst::Destroy {
                 target,
                 all: true,
+                selection: None,
             })),
             rem,
         ));
     }
     if let Some((_, rest)) = nom_on_lower(text, lower, |i| value((), tag("destroy ")).parse(i)) {
+        // CR 608.2c + CR 608.2d: "one of those permanents at random" (Haphazard
+        // Bombardment) — a member of the intervening-if population, picked as
+        // the effect resolves (`parse_chosen_intervening_population`).
+        if let Some((target, selection, rem)) =
+            imperative::parse_chosen_intervening_population(rest, ctx)
+        {
+            return Some((
+                TargetedImperativeAst::ZoneCounterProxy(Box::new(
+                    ZoneCounterImperativeAst::Destroy {
+                        target,
+                        all: false,
+                        selection: Some(selection),
+                    },
+                )),
+                rem,
+            ));
+        }
         let (target, rem) = parse_target_with_ctx(rest, ctx);
         // CR 608.2c: mirror of the Entry-35 return-verb guard, scoped to
         // the primary span this arm consumed: a trailing "and <instruction>"
@@ -33985,6 +34249,7 @@ fn try_parse_verb_and_target<'a>(
             TargetedImperativeAst::ZoneCounterProxy(Box::new(ZoneCounterImperativeAst::Destroy {
                 target,
                 all: false,
+                selection: None,
             })),
             rem,
         ));
@@ -36250,7 +36515,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
-            | QuantityRef::NotedForSourceThisTurn { .. }
+            | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
@@ -46466,6 +46731,9 @@ fn declares_exactly_one_player(clause: &ClauseIr) -> bool {
             TargetFilter::Or { filters } | TargetFilter::And { filters } => {
                 filters.iter().all(player_only)
             }
+            // CR 115.1: a relative-clause player predicate ("target opponent who
+            // has more life than you do") narrows which player, never adds an object.
+            TargetFilter::PlayerMatching { .. } => true,
             leaf => leaf.denotes_player_target(),
         }
     }
@@ -48698,9 +48966,47 @@ fn seat_order_is_unobservable(body: &AbilityDefinition) -> bool {
             // coordinator, which announces every seat's choice in APNAP order
             // before any permanent is sacrificed.
             Effect::Sacrifice { .. } => lone_link,
+            // CR 101.4 + CR 608.2d: a lone choice among a chosen discard and a
+            // sacrifice ("discard a card or sacrifice a permanent") takes the
+            // obligation coordinator, which takes every seat's option and
+            // object in APNAP order before any of them happens.
+            Effect::ChooseOneOf {
+                chooser: PlayerFilter::Controller,
+                branches,
+                kind: ChooseOneOfKind::Ordinary,
+            } => {
+                lone_link
+                    && branches.len() >= 2
+                    && branches.iter().all(is_coordinated_obligation_option)
+            }
             _ => false,
         }
     })
+}
+
+/// CR 701.9a + CR 701.21a: an option the obligation coordinator collects — one
+/// chosen card discarded from hand, or one permanent sacrificed — with no rider
+/// of its own.
+fn is_coordinated_obligation_option(option: &AbilityDefinition) -> bool {
+    let mut bare = AbilityDefinition::new(option.kind, (*option.effect).clone());
+    bare.description = option.description.clone();
+    bare == *option
+        && match &*option.effect {
+            Effect::Discard {
+                count: QuantityExpr::Fixed { value: 1 },
+                target: TargetFilter::Controller | TargetFilter::ScopedPlayer,
+                selection: crate::types::ability::CardSelectionMode::Chosen,
+                unless_filter: None,
+                filter: None,
+            } => true,
+            Effect::Sacrifice {
+                count:
+                    crate::types::ability::SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
+                min_count: 0,
+                ..
+            } => true,
+            _ => false,
+        }
 }
 
 /// CR 608.2c: the instructions "target opponent does the same" repeats — every
@@ -64802,6 +65108,7 @@ fn rewrite_choose_tracked_set_exclusion(def: &mut AbilityDefinition) {
     // `try_parse_choose_objects_into_tracked_set` handles the un-stripped case).
     maybe_convert_choose_head_into_tracked_set(def);
     maybe_convert_choose_head_with_set_reader(def);
+    bind_exact_choice_readers(def);
     if maybe_convert_one_per_distinct_quality_choice(def) {
         bind_not_chosen_mass_effect(def);
         return;
@@ -64937,6 +65244,56 @@ fn maybe_convert_choose_head_with_set_reader(def: &mut AbilityDefinition) {
     def.multi_target = None;
     if let Some(sub) = def.sub_ability.as_deref_mut() {
         rebind_parent_target_subject_to_tracked_set(&mut sub.effect);
+    }
+}
+
+/// CR 608.2c: the condition an exact choice ("choose exactly N <objects>")
+/// puts on the instruction after it — that many objects were chosen.
+fn exact_choice_gate_condition(count: u32) -> AbilityCondition {
+    AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::TrackedSetSize,
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed {
+            value: i32::try_from(count).unwrap_or(i32::MAX),
+        },
+    }
+}
+
+/// CR 608.2c: after a "choose exactly N <objects>" head, "the chosen
+/// <objects>" in the instructions that follow names the chosen set. The head
+/// is recognized by its shape: an exact tracked-set choice by the controller
+/// whose next instruction carries the exact-choice gate. The binding stops at
+/// the first instruction that names objects of its own (CR 115.1), after which
+/// a parent-target reference names those.
+fn bind_exact_choice_readers(def: &mut AbilityDefinition) {
+    let Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::Controller,
+        cardinality: Some(ObjectSelectionCardinality::Exactly { count }),
+        ..
+    } = *def.effect
+    else {
+        return;
+    };
+    let gate = exact_choice_gate_condition(count);
+    if def
+        .sub_ability
+        .as_deref()
+        .and_then(|sub| sub.condition.as_ref())
+        != Some(&gate)
+    {
+        return;
+    }
+    let mut node = def.sub_ability.as_deref_mut();
+    while let Some(sub) = node {
+        if sub.multi_target.is_some()
+            || matches!(sub.effect.target_filter(), Some(TargetFilter::Typed(_)))
+        {
+            return;
+        }
+        rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
+        node = sub.sub_ability.as_deref_mut();
     }
 }
 
@@ -69807,6 +70164,9 @@ fn parse_effect_chain_ir_body(
     // two distinct printed abilities (CR 607.2d). Seeded into each `chunk_ctx`
     // and read back after, mirroring `chain_chosen_player_count`.
     let mut chain_pending_choice_type: Option<ChoiceType> = None;
+    // CR 608.2c: the count a "choose exactly N <objects>" chunk armed; the next
+    // chunk's instruction acts only when that many objects were chosen.
+    let mut chain_exact_choice_gate: Option<u32> = None;
     // CR 201.4a + CR 608.2c: Chain-spanning characteristic of the most recent
     // "choose a <characteristic> card name" clause, carried to a later "… with
     // that name" consumer. Seeded from the incoming ctx (not `None`) so a chain
@@ -77890,6 +78250,20 @@ fn parse_effect_chain_ir_body(
         // chunk leaves the seeded copy untouched — so taking it back either
         // publishes new slots or preserves the existing ones for the next chunk.
         chain_declared_target_slots = std::mem::take(&mut chunk_ctx.declared_target_slots);
+
+        // CR 608.2c: "choose exactly two creatures you control. You draw X cards
+        // and the chosen creatures get +X/+X ..." (Spry and Mighty) — the
+        // instruction after an exact choice acts on exactly that many chosen
+        // objects, so it does nothing when fewer could be chosen. The gate the
+        // choice armed lands on the instruction this chunk assembled.
+        if let Some(count) = chain_exact_choice_gate.take() {
+            if let Some(reader) = builder.last_mut() {
+                if reader.condition.is_none() {
+                    reader.condition = Some(exact_choice_gate_condition(count));
+                }
+            }
+        }
+        chain_exact_choice_gate = chunk_ctx.exact_choice_gate.take();
 
         // CR 608.2c + CR 109.4 (issue #1670): Arm the chain-spanning "its
         // controller" antecedent. The consuming-chunk CLEAR was hoisted above to

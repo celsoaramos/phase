@@ -1862,7 +1862,7 @@ pub struct GameObject {
     /// CR 607.2e + CR 400.7: the numbers noted for this battlefield object by
     /// its noting ability (`StaticMode::NoteAsPutInto`, Bell Borca), each with
     /// the turn it was noted on. Read by its linked ability through
-    /// `QuantityRef::NotedForSourceThisTurn`; cleared when the object leaves
+    /// `QuantityRef::NotedForSource`; cleared when the object leaves
     /// the battlefield, since a new object has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub noted_values: Vec<NotedValue>,

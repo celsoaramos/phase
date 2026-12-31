@@ -3755,6 +3755,15 @@ fn player_filter_contains_input(
             false,
             None,
         ),
+        PlayerFilter::AtAnnouncement { player } => player_filter_contains_input(
+            player,
+            predicate,
+            raw_reference,
+            scalar_filter,
+            population_leaf,
+            _object_information_available,
+            _slot_context,
+        ),
         PlayerFilter::SourceChosenPlayers { except } => except.as_deref().is_some_and(|except| {
             player_filter_contains_input(
                 except,
@@ -4072,7 +4081,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }

@@ -7810,6 +7810,7 @@ mod tests {
                     cost: crate::types::ability::AbilityCost::Tap,
                     payer: TargetFilter::ScopedPlayer,
                 },
+                terms: Default::default(),
                 instances: 1,
                 // CR 603.10 + CR 101.4: a delivery paused mid-way holds a
                 // completed step's `ZoneChanged` and the discard pick not yet
@@ -9662,6 +9663,7 @@ mod tests {
                                 cost: pay_life(),
                                 payer: TargetFilter::ScopedPlayer,
                             },
+                            terms: Default::default(),
                             instances: 1,
                             phase: crate::types::game_state::SimultaneousUnlessPhase::Collecting(
                                 crate::types::game_state::SimultaneousUnlessCollection {

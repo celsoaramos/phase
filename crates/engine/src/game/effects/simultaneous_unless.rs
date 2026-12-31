@@ -32,13 +32,17 @@ use crate::game::costs::{
 };
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{
-    AbilityCost, EffectError, EffectKind, RepeatForTiming, ResolvedAbility, TargetFilter, TargetRef,
+    AbilityCost, AbilityDefinition, CardSelectionMode, ChooseOneOfKind, CostObjectCount,
+    DiscardSelfScope, Effect, EffectError, EffectKind, PlayerFilter, QuantityExpr, RepeatForTiming,
+    ResolvedAbility, SacrificeCost, SacrificeRequirement, SacrificeSelection, TargetFilter,
+    TargetRef, UnlessPayModifier,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
-    DiscardCause, GameState, PendingPlayerScopeSacrificeCompletion, PendingSimultaneousUnless,
-    SimultaneousUnlessAnswer, SimultaneousUnlessCollection, SimultaneousUnlessDelivery,
-    SimultaneousUnlessPhase, SimultaneousUnlessSeatAnswer, WaitingFor,
+    DiscardCause, GameState, ParentTargetOccurrences, PendingPlayerScopeSacrificeCompletion,
+    PendingSimultaneousUnless, SimultaneousChoiceTerms, SimultaneousUnlessAnswer,
+    SimultaneousUnlessCollection, SimultaneousUnlessDelivery, SimultaneousUnlessPhase,
+    SimultaneousUnlessSeatAnswer, WaitingFor,
 };
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
@@ -90,6 +94,157 @@ fn per_instance_template(ability: &ResolvedAbility) -> Option<ResolvedAbility> {
     template.repeat_for = None;
     template.unless_pay = None;
     Some(template)
+}
+
+/// CR 101.4 + CR 608.2d: the terms of a scoped obligation ("you and defending
+/// player each discard a card or sacrifice a permanent"): every seat chooses,
+/// in APNAP order, which printed option it takes and the object it acts on,
+/// and only then do the actions happen. Admits a one-seat template
+/// (`split_player_scope_chain` has cleared its scope) whose whole effect is an
+/// ordinary choice among two or more plain options, each a single chosen
+/// discard from hand or a single sacrifice. Returns the options as costs, in
+/// printed order (the pools' one authority, shared with the unless poll), and
+/// the printed options themselves.
+pub(super) fn obligation_terms(
+    template: &ResolvedAbility,
+) -> Option<(AbilityCost, Vec<AbilityDefinition>)> {
+    let Effect::ChooseOneOf {
+        chooser: PlayerFilter::Controller,
+        branches,
+        kind: ChooseOneOfKind::Ordinary,
+    } = &template.effect
+    else {
+        return None;
+    };
+    let plain = template.sub_ability.is_none()
+        && template.else_ability.is_none()
+        && template.condition.is_none()
+        && !template.optional
+        && template.optional_for.is_none()
+        && template.optional_player.is_none()
+        && template.unless_pay.is_none()
+        && template.repeat_for.is_none()
+        && template.repeat_until.is_none()
+        && template.multi_target.is_none()
+        && template.distribute.is_none()
+        && template.player_scope.is_none()
+        && template.targets.is_empty();
+    if !plain || branches.len() < 2 {
+        return None;
+    }
+    let costs = branches
+        .iter()
+        .map(obligation_branch_cost)
+        .collect::<Option<Vec<_>>>()?;
+    Some((AbilityCost::OneOf { costs }, branches.clone()))
+}
+
+/// CR 701.9a + CR 701.21a: a printed option of an obligation as the cost whose
+/// pool it shares: one chosen card from the seat's hand, or one permanent the
+/// seat controls. `None` for an option with any rider of its own.
+fn obligation_branch_cost(branch: &AbilityDefinition) -> Option<AbilityCost> {
+    let mut bare = AbilityDefinition::new(branch.kind, (*branch.effect).clone());
+    bare.description = branch.description.clone();
+    if bare != *branch {
+        return None;
+    }
+    match &*branch.effect {
+        Effect::Discard {
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::Controller | TargetFilter::ScopedPlayer,
+            selection: CardSelectionMode::Chosen,
+            unless_filter: None,
+            filter: None,
+        } => Some(AbilityCost::Discard {
+            count: QuantityExpr::Fixed { value: 1 },
+            filter: None,
+            selection: CardSelectionMode::Chosen,
+            self_scope: DiscardSelfScope::FromHand,
+        }),
+        Effect::Sacrifice {
+            target,
+            count: SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
+            min_count: 0,
+        } => Some(AbilityCost::Sacrifice(SacrificeCost::new(
+            target.clone(),
+            SacrificeRequirement::ObjectCount {
+                bounds: CostObjectCount::Exactly { count: 1 },
+            },
+        ))),
+        _ => None,
+    }
+}
+
+/// CR 101.4 + CR 608.2d: begin an obligation poll over `players`, already in
+/// APNAP order. Each seat answers once; nothing happens until every seat has.
+pub(super) fn start_obligation(
+    state: &mut GameState,
+    template: &ResolvedAbility,
+    players: &[PlayerId],
+    events: &mut Vec<GameEvent>,
+    depth: u32,
+) -> Result<ResolutionProgress, EffectError> {
+    let Some((cost, branches)) = obligation_terms(template) else {
+        return Err(EffectError::InvalidParam(
+            "CR 101.4: an obligation poll lost its admitted shape".to_string(),
+        ));
+    };
+    let mut seats = players.iter().copied();
+    let Some(first) = seats.next() else {
+        return Ok(ResolutionProgress::Complete);
+    };
+    state.pending_simultaneous_unless = Some(Box::new(PendingSimultaneousUnless {
+        ability: Box::new(template.clone()),
+        unless_pay: UnlessPayModifier {
+            cost,
+            payer: TargetFilter::ScopedPlayer,
+        },
+        terms: SimultaneousChoiceTerms::Obligation { branches },
+        instances: 1,
+        phase: SimultaneousUnlessPhase::Collecting(SimultaneousUnlessCollection {
+            current_player: first,
+            next_instance: 0,
+            remaining_players: seats.collect(),
+            answers: Vec::new(),
+            hidden_discards: Vec::new(),
+        }),
+        trigger_event: state.current_trigger_event.clone(),
+        // CR 608.2c: bind the carrier to the resolution that wrote it.
+        resolving_entry: state.resolving_stack_entry.as_ref().map(|entry| entry.id),
+    }));
+    match walk(state) {
+        WalkOutcome::Prompted => Ok(ResolutionProgress::Waiting),
+        // CR 101.3: no seat could take any option; nothing happens.
+        WalkOutcome::Complete => {
+            let carrier = state
+                .pending_simultaneous_unless
+                .take()
+                .expect("the walk keeps the carrier it completes");
+            match deliver(state, *carrier, events, depth)? {
+                DeliveryOutcome::Delivered { .. } => Ok(ResolutionProgress::Complete),
+                DeliveryOutcome::Paused => Ok(ResolutionProgress::Waiting),
+            }
+        }
+    }
+}
+
+/// CR 101.4 + CR 608.2d: the cost of the printed option `branch` of the open
+/// obligation poll, the seat's answer to its branch choice. `None` when no
+/// obligation poll is collecting or `branch` is not one of its options.
+pub(crate) fn obligation_branch_answer(
+    state: &GameState,
+    branch: &AbilityDefinition,
+) -> Option<AbilityCost> {
+    let carrier = state.pending_simultaneous_unless.as_deref()?;
+    carrier.collection()?;
+    let SimultaneousChoiceTerms::Obligation { branches } = &carrier.terms else {
+        return None;
+    };
+    let index = branches.iter().position(|printed| printed == branch)?;
+    match &carrier.unless_pay.cost {
+        AbilityCost::OneOf { costs } => costs.get(index).cloned(),
+        _ => None,
+    }
 }
 
 /// Where a step of the poll left it.
@@ -151,6 +306,7 @@ pub(super) fn start(
     state.pending_simultaneous_unless = Some(Box::new(PendingSimultaneousUnless {
         ability: Box::new(template),
         unless_pay,
+        terms: SimultaneousChoiceTerms::Unless,
         instances,
         phase: SimultaneousUnlessPhase::Collecting(SimultaneousUnlessCollection {
             current_player: first,
@@ -224,13 +380,30 @@ pub(crate) fn answer_branch(
             "CR 118.12a: the chosen unless cost is not a branch of this poll".to_string(),
         )
     })?;
+    match pick_prompt(state, carrier, collection, branch) {
+        Some(prompt) => {
+            state.waiting_for = prompt;
+            Ok(WalkOutcome::Prompted)
+        }
+        None => Ok(record_and_walk(state, SimultaneousUnlessAnswer::Declined)),
+    }
+}
+
+/// CR 101.4: the current seat's pick prompt for `branch` over its live pool, or
+/// `None` when that pool is empty.
+fn pick_prompt(
+    state: &GameState,
+    carrier: &PendingSimultaneousUnless,
+    collection: &SimultaneousUnlessCollection,
+    branch: SingleChoicePayment<'_>,
+) -> Option<WaitingFor> {
     let seat = collection.current_player;
     let pool = live_pool(state, carrier, collection, seat, branch);
     if pool.is_empty() {
-        return Ok(record_and_walk(state, SimultaneousUnlessAnswer::Declined));
+        return None;
     }
     let pending_effect = Box::new(seat_instruction(carrier, seat).into());
-    state.waiting_for = match branch {
+    Some(match branch {
         SingleChoicePayment::SacrificeOne { .. } => WaitingFor::WardSacrificeChoice {
             player: seat,
             permanents: pool,
@@ -250,8 +423,7 @@ pub(crate) fn answer_branch(
             remaining: 1,
             filter: None,
         },
-    };
-    Ok(WalkOutcome::Prompted)
+    })
 }
 
 /// CR 101.4 + CR 101.4a: the current seat's pick on `prompt`. The pick must be
@@ -439,6 +611,9 @@ fn seat_prompt(
     let seat = collection.current_player;
     let bound = seat_instruction(carrier, seat);
     let mut available = available_branches(state, carrier, collection, &bound);
+    if let SimultaneousChoiceTerms::Obligation { branches } = &carrier.terms {
+        return obligation_prompt(state, carrier, collection, branches, available);
+    }
     let cost = match available.len() {
         0 => return None,
         1 => available.remove(0),
@@ -453,6 +628,56 @@ fn seat_prompt(
         cost,
         None,
     ))
+}
+
+/// CR 101.4 + CR 608.2d: an obligation seat's prompt. It can't choose an option
+/// it can't take: with one option left it picks that option's object at once,
+/// with several it first chooses among them (its choice is public, CR 101.4b),
+/// and with none it takes no action (`None`, CR 101.3).
+fn obligation_prompt(
+    state: &GameState,
+    carrier: &PendingSimultaneousUnless,
+    collection: &SimultaneousUnlessCollection,
+    branches: &[AbilityDefinition],
+    available: Vec<AbilityCost>,
+) -> Option<WaitingFor> {
+    match available.as_slice() {
+        [] => None,
+        [only] => pick_prompt(state, carrier, collection, single_choice_payment(only)?),
+        _ => {
+            let offered = obligation_offered_branches(carrier, branches, &available);
+            Some(WaitingFor::ChooseOneOfBranch {
+                player: collection.current_player,
+                controller: carrier.ability.controller,
+                source_id: carrier.ability.source_id,
+                branch_descriptions: super::choose_one_of::branch_descriptions(&offered),
+                branches: offered,
+                parent_occurrences: ParentTargetOccurrences::default(),
+                context: carrier.ability.context.clone(),
+                continuation: None,
+                replacement_applied: Default::default(),
+                remaining_players: Vec::new(),
+                trigger_context: None,
+            })
+        }
+    }
+}
+
+/// The printed options whose costs are among `available`, in printed order.
+fn obligation_offered_branches(
+    carrier: &PendingSimultaneousUnless,
+    branches: &[AbilityDefinition],
+    available: &[AbilityCost],
+) -> Vec<AbilityDefinition> {
+    let AbilityCost::OneOf { costs } = &carrier.unless_pay.cost else {
+        return Vec::new();
+    };
+    branches
+        .iter()
+        .zip(costs)
+        .filter(|(_, cost)| available.contains(cost))
+        .map(|(branch, _)| branch.clone())
+        .collect()
 }
 
 /// CR 118.3 + CR 118.12a: the branches of the unless cost the current seat can
@@ -585,7 +810,7 @@ pub(crate) fn deliver(
             "CR 101.4: a delivery was asked to deliver twice".to_string(),
         ));
     };
-    let delivery = begin_delivery(collection);
+    let delivery = begin_delivery(collection, &carrier.terms);
     carrier.phase = SimultaneousUnlessPhase::Delivering(delivery);
     // Nothing of the delivery is in the buffer yet.
     let span_start = events.len();
@@ -594,12 +819,20 @@ pub(crate) fn deliver(
 
 /// CR 101.4 + CR 614.1: the delivery cursor of a completed collection: every
 /// answer in answer order, which is APNAP order.
-fn begin_delivery(collection: &SimultaneousUnlessCollection) -> SimultaneousUnlessDelivery {
+fn begin_delivery(
+    collection: &SimultaneousUnlessCollection,
+    terms: &SimultaneousChoiceTerms,
+) -> SimultaneousUnlessDelivery {
     let mut unpaid = Vec::new();
     let mut sacrifices = Vec::new();
     for SimultaneousUnlessSeatAnswer { player, answer } in &collection.answers {
         match answer {
-            SimultaneousUnlessAnswer::Declined => unpaid.push(*player),
+            // CR 101.3: an obligation seat records no option only when it
+            // could take none, so it has nothing to deliver.
+            SimultaneousUnlessAnswer::Declined => match terms {
+                SimultaneousChoiceTerms::Unless => unpaid.push(*player),
+                SimultaneousChoiceTerms::Obligation { .. } => {}
+            },
             // Liveness is checked when the batch is performed.
             SimultaneousUnlessAnswer::Sacrifice { permanent } => {
                 sacrifices.push((*player, *permanent));
@@ -654,6 +887,12 @@ fn drive_delivery_steps(
     let step_depth = depth.max(1);
     let template = (*carrier.ability).clone();
     let controller = template.controller;
+    // CR 118.12: a discard chosen to pay an unless cost is a cost; one an
+    // obligation makes is the effect's own (CR 701.9a).
+    let discard_cause = match carrier.terms {
+        SimultaneousChoiceTerms::Unless => DiscardCause::Cost,
+        SimultaneousChoiceTerms::Obligation { .. } => DiscardCause::Effect,
+    };
 
     // CR 701.9a + CR 118.12a + CR 400.7: discards, one card per step. The
     // discard node is a cost payment, so its discards are not an effect's (no
@@ -668,7 +907,7 @@ fn drive_delivery_steps(
         let node = super::scoped_discard::scoped_discard_delivery_node(
             &template,
             vec![TargetRef::Object(pin.object_id)],
-            DiscardCause::Cost,
+            discard_cause,
         );
         let continuations_before = ability_continuation_frames(state);
         super::resolve_unpaid_unless_ability_chain(state, &node, events, step_depth)?;
@@ -720,6 +959,9 @@ fn drive_delivery_steps(
     let completion = PendingPlayerScopeSacrificeCompletion {
         effect_kind: Some(EffectKind::Sacrifice),
         deferred_events: held,
+        // CR 608.2c: an obligation's sacrifices join the chain set its discards
+        // published, so "put into a graveyard this way" reads both.
+        publish_tracked_set: !carrier.terms.is_unless(),
         ..PendingPlayerScopeSacrificeCompletion::default()
     };
     match super::perform_player_scope_sacrifices(
@@ -1013,6 +1255,16 @@ fn refresh_live_prompt(state: &mut GameState) -> Option<SimultaneousUnlessReconc
             let available = available_branches(state, carrier, collection, &bound);
             (!same_members(costs, &available)).then_some(StalePrompt::Branches)
         }
+        WaitingFor::ChooseOneOfBranch {
+            branches: offered, ..
+        } => match &carrier.terms {
+            SimultaneousChoiceTerms::Obligation { branches } => {
+                let available = available_branches(state, carrier, collection, &bound);
+                let live = obligation_offered_branches(carrier, branches, &available);
+                (!same_members(offered, &live)).then_some(StalePrompt::Branches)
+            }
+            SimultaneousChoiceTerms::Unless => None,
+        },
         _ => None,
     }?;
     match stale {
@@ -1133,6 +1385,13 @@ fn carrier_prompt_is_live(state: &GameState, carrier: &PendingSimultaneousUnless
         } => {
             *player == collection.current_player
                 && pending_effect.source_id == carrier.ability.source_id
+        }
+        WaitingFor::ChooseOneOfBranch {
+            player, source_id, ..
+        } => {
+            !carrier.terms.is_unless()
+                && *player == collection.current_player
+                && *source_id == carrier.ability.source_id
         }
         _ => false,
     }

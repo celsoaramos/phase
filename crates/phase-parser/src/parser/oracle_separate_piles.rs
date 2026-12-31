@@ -32,8 +32,8 @@ use crate::parser::oracle_nom::primitives::parse_number;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, AggregateFunction, ControllerRef, Effect, EffectScope,
-    LibraryPosition, PileSource, PlayerScope, QuantityExpr, TargetFilter, TypeFilter, TypedFilter,
-    VoterScope,
+    LibraryPosition, PileLayout, PilePick, PileSource, PlayerScope, QuantityExpr, TargetFilter,
+    TypeFilter, TypedFilter, VoterScope,
 };
 use crate::types::zones::{EtbTapState, Zone};
 
@@ -69,6 +69,7 @@ pub(crate) fn parse_separate_into_piles_ir(
     let effect = try_parse_reveal_separate(text, kind)
         .or_else(|| try_parse_target_player_separate(text, kind))
         .or_else(|| try_parse_each_player_separate(text, kind))
+        .or_else(|| try_parse_each_player_separate_pick_at_random(text, kind))
         .or_else(|| {
             // Fall through to the battlefield partition shape (Make an Example family).
             let (rest, partition_subject) = parse_separates_line(text)?;
@@ -122,6 +123,7 @@ pub(crate) fn parse_separate_into_piles_ir(
                 chosen_pile_effect: Box::new(sub_def),
                 pile_source: crate::types::ability::PileSource::Battlefield,
                 unchosen_pile_effect: None,
+                layout: PileLayout::default(),
             })
         })?;
 
@@ -187,6 +189,7 @@ fn try_parse_target_player_separate(text: &str, kind: AbilityKind) -> Option<Eff
         chosen_pile_effect: Box::new(sub_def),
         pile_source: PileSource::Battlefield,
         unchosen_pile_effect: None,
+        layout: PileLayout::default(),
     })
 }
 
@@ -241,6 +244,64 @@ fn try_parse_each_player_separate(text: &str, kind: AbilityKind) -> Option<Effec
         chosen_pile_effect: Box::new(parse_mass_pile_disposition(chosen, kind)?),
         pile_source: PileSource::Battlefield,
         unchosen_pile_effect: Some(Box::new(parse_mass_pile_disposition(other, kind)?)),
+        layout: PileLayout::default(),
+    })
+}
+
+/// CR 700.3 + CR 700.3a + CR 101.4: "Starting with you, each player separates
+/// all permanents they control into three piles. Then each player chooses one
+/// of their piles at random and sacrifices those permanents." (Whims of the
+/// Fates). Every player separates their own objects, in turn order starting
+/// with the controller, into the printed number of piles; then one pile of
+/// each player is picked at random and the disposition acts on it.
+fn try_parse_each_player_separate_pick_at_random(text: &str, kind: AbilityKind) -> Option<Effect> {
+    let res: nom::IResult<&str, (&str, u32, &str), OracleError<'_>> = (
+        nom::sequence::preceded(
+            (
+                opt(tag_no_case("starting with you, ")),
+                tag_no_case("each player separates all "),
+            ),
+            nom::bytes::complete::take_until(" they control into "),
+        ),
+        nom::sequence::delimited(tag(" they control into "), parse_number, tag(" piles. ")),
+        nom::sequence::preceded(
+            (
+                tag_no_case("then each player chooses one of their piles at random and "),
+                opt(tag("then ")),
+            ),
+            nom::combinator::rest,
+        ),
+    )
+        .parse(text);
+    let (_, (population, count, disposition)) = res.ok()?;
+    // CR 700.3a: a separation makes at least two piles.
+    let count = u8::try_from(count).ok().filter(|count| *count >= 2)?;
+    let (object_filter, tail) = parse_type_phrase_folding(population);
+    if !tail.trim().is_empty() || !matches!(object_filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    // CR 608.2c: the disposition acts on each member of the picked pile.
+    let mut parsed = parse_effect_chain_with_context_and_provenance(
+        disposition,
+        kind,
+        &mut ParseContext::default(),
+    )
+    .value;
+    if parsed.sub_ability.is_some() || !matches!(*parsed.effect, Effect::Sacrifice { .. }) {
+        return None;
+    }
+    rewrite_sub_effect_target_to_parent(&mut parsed.effect);
+    Some(Effect::SeparateIntoPiles {
+        partition_subject: VoterScope::AllPlayers,
+        object_filter,
+        chooser: PlayerScope::Controller,
+        chosen_pile_effect: Box::new(parsed),
+        pile_source: PileSource::Battlefield,
+        unchosen_pile_effect: None,
+        layout: PileLayout {
+            count,
+            pick: PilePick::AtRandom,
+        },
     })
 }
 
@@ -409,6 +470,7 @@ fn try_parse_reveal_separate(text: &str, kind: AbilityKind) -> Option<Effect> {
         chosen_pile_effect,
         pile_source: PileSource::RevealedFromLibraryTop { count },
         unchosen_pile_effect,
+        layout: PileLayout::default(),
     })
 }
 
@@ -604,6 +666,7 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
                 chosen_pile_effect: Box::new(chosen_effect),
                 pile_source: PileSource::ExiledThisWay,
                 unchosen_pile_effect: Some(Box::new(unchosen_effect)),
+                layout: PileLayout::default(),
             },
         ));
     }
@@ -627,6 +690,7 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
                 chosen_pile_effect,
                 pile_source: PileSource::ExiledThisWay,
                 unchosen_pile_effect,
+                layout: PileLayout::default(),
             },
         ));
     }
@@ -701,6 +765,7 @@ fn try_parse_controller_separates_exiled(
                 kind,
                 make_unchosen_pile_effect(unchosen_zone),
             ))),
+            layout: PileLayout::default(),
         },
     ))
 }
@@ -745,6 +810,7 @@ pub(crate) fn try_parse_faced_piles_choice(
         chosen_pile_effect: Box::new(AbilityDefinition::new(kind, make_change_zone_effect(zone))),
         pile_source: PileSource::ExiledThisWayByFacing,
         unchosen_pile_effect: None,
+        layout: PileLayout::default(),
     })
 }
 
@@ -870,6 +936,72 @@ fn parse_exiled_pile_disposition(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CR 700.3a: "each player separates ... into N piles. Then each player
+    /// chooses one of their piles at random and <verb> those permanents" —
+    /// the printed pile count and the random pick reach the layout; the
+    /// population and the disposition are read, not fixed.
+    #[test]
+    fn each_player_separates_into_n_piles_picked_at_random() {
+        for (text, count, filter) in [
+            (
+                "Starting with you, each player separates all permanents they control into three piles. Then each player chooses one of their piles at random and sacrifices those permanents.",
+                3,
+                TypeFilter::Permanent,
+            ),
+            (
+                "Each player separates all creatures they control into four piles. Then each player chooses one of their piles at random and sacrifices those creatures.",
+                4,
+                TypeFilter::Creature,
+            ),
+        ] {
+            let Some(Effect::SeparateIntoPiles {
+                partition_subject,
+                object_filter,
+                chosen_pile_effect,
+                layout,
+                ..
+            }) = try_parse_each_player_separate_pick_at_random(text, AbilityKind::Spell)
+            else {
+                panic!("{text:?} must parse");
+            };
+            assert_eq!(partition_subject, VoterScope::AllPlayers, "{text:?}");
+            assert_eq!(
+                object_filter,
+                TargetFilter::Typed(TypedFilter::new(filter)),
+                "{text:?}"
+            );
+            assert_eq!(
+                layout,
+                PileLayout {
+                    count,
+                    pick: PilePick::AtRandom
+                },
+                "{text:?}"
+            );
+            assert!(
+                matches!(
+                    &*chosen_pile_effect.effect,
+                    Effect::Sacrifice {
+                        target: TargetFilter::ParentTarget,
+                        ..
+                    }
+                ),
+                "{text:?}"
+            );
+        }
+        // A pick that is not random, or a single pile, is not this shape.
+        for declined in [
+            "Each player separates all permanents they control into three piles. Then each player chooses one of their piles and sacrifices those permanents.",
+            "Each player separates all permanents they control into one piles. Then each player chooses one of their piles at random and sacrifices those permanents.",
+        ] {
+            assert!(
+                try_parse_each_player_separate_pick_at_random(declined, AbilityKind::Spell)
+                    .is_none(),
+                "{declined:?}"
+            );
+        }
+    }
 
     #[test]
     fn creatures_they_control_marker() {

@@ -91,8 +91,16 @@ fn phasing_of_zhalfir_tokens_go_to_each_destroyed_creatures_controller() {
 
     advance_saga(&mut runner);
 
-    assert_eq!(phyrexians(&runner, P0), 1, "one token for the Saga controller's creature");
-    assert_eq!(phyrexians(&runner, P1), 2, "two tokens for the opponent's two creatures");
+    assert_eq!(
+        phyrexians(&runner, P0),
+        1,
+        "one token for the Saga controller's creature"
+    );
+    assert_eq!(
+        phyrexians(&runner, P1),
+        2,
+        "two tokens for the opponent's two creatures"
+    );
 }
 
 const PRINCESS_TAKES_FLIGHT: &str = "(As this Saga enters and after your draw step, add a lore \
@@ -116,14 +124,17 @@ fn princess_takes_flight_returns_the_card_chapter_one_exiled() {
 
     advance_saga(&mut runner);
     let exiled = runner.state().objects[&giant].zone;
-    assert_eq!(exiled, engine::types::zones::Zone::Exile, "chapter I exiles the giant");
+    assert_eq!(
+        exiled,
+        engine::types::zones::Zone::Exile,
+        "chapter I exiles the giant"
+    );
     advance_saga(&mut runner);
     advance_saga(&mut runner);
 
-    let back = runner
-        .state()
-        .battlefield
-        .iter()
-        .any(|id| runner.state().objects[id].name == "Hill Giant" && runner.state().objects[id].controller == P1);
+    let back = runner.state().battlefield.iter().any(|id| {
+        runner.state().objects[id].name == "Hill Giant"
+            && runner.state().objects[id].controller == P1
+    });
     assert!(back, "chapter III returns the exiled giant to its owner");
 }

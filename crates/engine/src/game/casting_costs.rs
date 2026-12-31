@@ -9077,6 +9077,8 @@ pub(crate) fn handle_return_to_hand_for_cost(
         }
     }
 
+    tap_returning_mana_sources_first(state, player, &pending, chosen, events);
+
     // CR 603.10a: permanents returned as one cost leave together;
     // `finish_cost_object_moves` stamps the group across any replacement-choice
     // pause via `CostMoveLedger`.
@@ -9115,6 +9117,59 @@ pub(crate) fn handle_return_to_hand_for_cost(
         CostMoveLedger::default(),
         events,
     )
+}
+
+/// CR 601.2g + CR 601.2h: a spell's mana abilities are activated before its costs are
+/// paid, so a land can tap for mana and then be returned for the additional cost (Fear of
+/// Isolation with exactly two Islands). The mana is normally produced after the selection,
+/// when a returned land is already gone. When the rest of the board can't pay the mana cost
+/// without the chosen permanents and can with them, produce it now; the finalizer spends it
+/// from the pool. Every other cast keeps its order, and so does one whose taps would stop
+/// on a choice.
+fn tap_returning_mana_sources_first(
+    state: &mut GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    chosen: &[ObjectId],
+    events: &mut Vec<GameEvent>,
+) {
+    if pending.activation_ability_index.is_some()
+        || pending.payment_mode != CastPaymentMode::Auto
+        || !chosen
+            .iter()
+            .any(|id| state.objects.get(id).is_some_and(|object| !object.tapped))
+    {
+        return;
+    }
+    let mut without_chosen = state.clone();
+    for id in chosen {
+        if let Some(object) = without_chosen.objects.get_mut(id) {
+            object.tapped = true;
+        }
+    }
+    if super::casting::can_pay_cost_after_auto_tap(
+        &without_chosen,
+        player,
+        pending.object_id,
+        &pending.cost,
+    ) {
+        return;
+    }
+    // Checks that the full board can pay, and that nothing is left waiting.
+    let mut tapped = state.clone();
+    let mut tapped_events = events.clone();
+    if auto_activate_spell_mana_abilities_before_deferred_sacrifice(
+        &mut tapped,
+        player,
+        pending,
+        None,
+        &mut tapped_events,
+    )
+    .is_ok()
+    {
+        *state = tapped;
+        *events = tapped_events;
+    }
 }
 
 /// CR 118.3 + CR 122.1 + CR 601.2b: Complete remove-counter-as-cost after
@@ -10163,6 +10218,16 @@ pub(crate) fn handle_exile_for_cost(
     )
 }
 
+/// CR 118.3 + CR 601.2h: the fewest cards an "exile N cards" cost takes. A stated number is
+/// paid in full; only "any number" may take none (CR 107.1c).
+fn exile_cost_minimum(count: u32) -> usize {
+    if count == EXILE_COST_ANY_NUMBER {
+        0
+    } else {
+        count as usize
+    }
+}
+
 /// CR 601.2h + CR 701.13: Resolve a battlefield exile-permanent additional cost
 /// (Food Chain class; Lunar Hatchling's "Exile a land you control"). The player
 /// has chosen permanents they control on the battlefield; validate count and
@@ -11096,7 +11161,7 @@ fn surface_next_interactive_activation_cost_leg(
             kind: PayCostKind::ExileFromZone { zone },
             choices: eligible,
             count: maximum,
-            min_count: 0,
+            min_count: exile_cost_minimum(count),
             resume,
         }));
     }
@@ -16459,7 +16524,7 @@ fn pay_additional_cost_with_source(
                 kind: PayCostKind::ExileFromZone { zone: narrow_zone },
                 choices: eligible,
                 count: maximum,
-                min_count: 0,
+                min_count: exile_cost_minimum(count),
                 resume: CostResume::SpellCost {
                     spell: Box::new(pending),
                     cost: Box::new(cost.clone()),

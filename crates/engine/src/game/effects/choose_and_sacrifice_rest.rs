@@ -475,8 +475,7 @@ pub(crate) fn step_keeper_count(
     };
 
     let filter_ctx = FilterContext::from_source_with_controller(source_id, source_controller);
-    let mut eligible =
-        compute_eligible_creatures(state, target_player, choose_filter, &filter_ctx);
+    let mut eligible = compute_eligible_creatures(state, target_player, choose_filter, &filter_ctx);
     // CR 700.8d: only a permanent that can fill some slot can be kept.
     if let Some(slots) = keeper_slots {
         eligible.retain(|id| {

@@ -17,7 +17,7 @@
 
 use crate::game::players::apnap_order_from;
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, PileSource, PlayerScope, ResolvedAbility, VoterScope,
+    Effect, EffectError, EffectKind, PilePick, PileSource, PlayerScope, ResolvedAbility, VoterScope,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -41,6 +41,7 @@ pub fn resolve(
         chosen_pile_effect,
         pile_source,
         unchosen_pile_effect,
+        layout,
     } = &ability.effect
     else {
         return Err(EffectError::InvalidParam(
@@ -53,9 +54,11 @@ pub fn resolve(
     // CR 102.2: in the chooser position `Opponent` names an opponent of the
     // SUBJECT, picked by that subject ("one of their piles is chosen by one of
     // their opponents of their choice"), so there is no single chooser here.
-    let chooser_rule = match chooser {
-        PlayerScope::Opponent { .. } => PileChooser::OpponentOfSubject,
-        _ => PileChooser::Fixed,
+    let chooser_rule = match (layout.pick, chooser) {
+        // "chooses one of their piles at random": no player decides.
+        (PilePick::AtRandom, _) => PileChooser::AtRandom,
+        (PilePick::Chosen, PlayerScope::Opponent { .. }) => PileChooser::OpponentOfSubject,
+        (PilePick::Chosen, _) => PileChooser::Fixed,
     };
 
     match pile_source {
@@ -67,6 +70,7 @@ pub fn resolve(
             object_filter,
             chooser_id,
             chooser_rule,
+            layout.count,
             chosen_pile_effect,
             unchosen_pile_effect,
         ),
@@ -113,6 +117,7 @@ fn resolve_battlefield(
     object_filter: &crate::types::ability::TargetFilter,
     chooser_id: PlayerId,
     chooser_rule: PileChooser,
+    pile_count: u8,
     chosen_pile_effect: &crate::types::ability::AbilityDefinition,
     unchosen_pile_effect: &Option<Box<crate::types::ability::AbilityDefinition>>,
 ) -> Result<(), EffectError> {
@@ -188,11 +193,7 @@ fn resolve_battlefield(
     let mut completed: crate::im::Vector<PileResult> = crate::im::Vector::new();
     while let Some((pid, pool)) = subject_pools.first() {
         if pool.is_empty() {
-            completed.push_back(PileResult {
-                subject: *pid,
-                pile_a: crate::im::Vector::new(),
-                pile_b: crate::im::Vector::new(),
-            });
+            completed.push_back(empty_partition(*pid, pile_count));
             subject_pools.remove(0);
         } else {
             break;
@@ -200,6 +201,7 @@ fn resolve_battlefield(
     }
 
     if subject_pools.is_empty() {
+        // CR 700.3d: every pile is empty, so the picked piles hold nothing.
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::SeparateIntoPiles,
             source_id: ability.source_id,
@@ -223,9 +225,71 @@ fn resolve_battlefield(
         source_id: ability.source_id,
         pile_source: PileSource::Battlefield,
         chooser_rule,
+        pile_count,
+        set_aside: crate::im::Vector::new(),
     };
 
     Ok(())
+}
+
+/// CR 700.3d: the partition of a subject with nothing to separate — every one
+/// of its `pile_count` piles is empty.
+fn empty_partition(subject: PlayerId, pile_count: u8) -> PileResult {
+    let mut result = PileResult::two(subject, crate::im::Vector::new(), crate::im::Vector::new());
+    result.further_piles = (2..pile_count).map(|_| crate::im::Vector::new()).collect();
+    result
+}
+
+/// CR 700.3a: record one pile the subject set aside from `eligible`. Returns
+/// the finished partition once the last pile (what remains) is formed, or the
+/// still-open state — the piles set aside so far and what is left to separate.
+pub(crate) fn set_aside_pile(
+    subject: PlayerId,
+    pile_count: u8,
+    mut set_aside: crate::im::Vector<crate::im::Vector<ObjectId>>,
+    pile: crate::im::Vector<ObjectId>,
+    remaining: crate::im::Vector<ObjectId>,
+) -> Result<PileResult, PartitionInProgress> {
+    set_aside.push_back(pile);
+    // CR 700.3a: the last pile is everything not set aside.
+    if set_aside.len() + 1 < usize::from(pile_count.max(2)) {
+        return Err(PartitionInProgress {
+            set_aside,
+            remaining,
+        });
+    }
+    set_aside.push_back(remaining);
+    let pile_a = set_aside.pop_front().unwrap_or_default();
+    let pile_b = set_aside.pop_front().unwrap_or_default();
+    let mut result = PileResult::two(subject, pile_a, pile_b);
+    result.further_piles = set_aside;
+    Ok(result)
+}
+
+/// A subject's partition with more piles still to set aside.
+pub(crate) struct PartitionInProgress {
+    pub set_aside: crate::im::Vector<crate::im::Vector<ObjectId>>,
+    pub remaining: crate::im::Vector<ObjectId>,
+}
+
+/// CR 700.3: "each player chooses one of their piles at random" — pick one
+/// pile of each completed partition uniformly at random with the game's seeded
+/// RNG (replay-deterministic). Returns the picked pile's index per partition.
+fn pick_piles_at_random(
+    state: &mut GameState,
+    completed: &crate::im::Vector<PileResult>,
+) -> Vec<usize> {
+    use rand::Rng;
+    completed
+        .iter()
+        .map(|result| {
+            let pile_count = result.piles().count();
+            state
+                .rng
+                .draw(crate::types::game_state::RandomDraw::Outcome)
+                .random_range(0..pile_count)
+        })
+        .collect()
 }
 
 /// CR 700.3 + CR 608.2d: RevealedFromLibraryTop pile source — the Fact or Fiction
@@ -317,6 +381,8 @@ fn resolve_revealed_from_library_top(
             source_id: ability.source_id,
             pile_source: ps,
             chooser_rule,
+            pile_count: 2,
+            set_aside: Default::default(),
         };
         return Ok(());
     }
@@ -347,6 +413,8 @@ fn resolve_revealed_from_library_top(
             source_id: ability.source_id,
             pile_source: ps,
             chooser_rule: PileChooser::Fixed,
+            pile_count: 2,
+            set_aside: Default::default(),
         };
     }
 
@@ -403,6 +471,8 @@ fn resolve_exiled_this_way(
             source_id: ability.source_id,
             pile_source: PileSource::ExiledThisWay,
             chooser_rule,
+            pile_count: 2,
+            set_aside: Default::default(),
         };
         return Ok(());
     }
@@ -445,6 +515,8 @@ fn resolve_exiled_this_way(
             source_id: ability.source_id,
             pile_source: PileSource::ExiledThisWay,
             chooser_rule: PileChooser::Fixed,
+            pile_count: 2,
+            set_aside: Default::default(),
         };
     }
 
@@ -477,11 +549,7 @@ fn resolve_exiled_by_facing(
                     .is_some_and(|obj| obj.zone == crate::types::zones::Zone::Exile)
             })
             .partition(|id| state.objects.get(id).is_some_and(|obj| obj.face_down));
-    let piles = PileResult {
-        subject: ability.controller,
-        pile_a,
-        pile_b,
-    };
+    let piles = PileResult::two(ability.controller, pile_a, pile_b);
     let resolved = |events: &mut Vec<GameEvent>| {
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::SeparateIntoPiles,
@@ -509,6 +577,14 @@ fn resolve_exiled_by_facing(
                 Err(_) => resolved(events),
             }
         }
+        PileChooser::AtRandom => resolve_random_piles(
+            state,
+            ability.source_id,
+            chosen_pile_effect,
+            unchosen_pile_effect.as_deref(),
+            &std::iter::once(piles).collect(),
+            events,
+        )?,
         PileChooser::Fixed => {
             if piles.pile_a.is_empty() && piles.pile_b.is_empty() {
                 resolved(events);
@@ -559,26 +635,88 @@ pub fn apply_pile_effect(
             }
         })
         .ok_or(EffectError::PlayerNotFound)?;
-    for (result, side) in results {
-        let chosen: &crate::im::Vector<ObjectId> = match side {
-            crate::types::game_state::PileSide::A => &result.pile_a,
-            crate::types::game_state::PileSide::B => &result.pile_b,
-        };
-        if chosen.is_empty() {
-            continue;
-        }
-        for &object_id in chosen.iter() {
-            let mut chain =
-                sub_effect_as_resolved(chosen_pile_effect, source_id, source_controller);
-            chain.set_unpinned_targets(vec![crate::types::ability::TargetRef::Object(object_id)]);
-            super::resolve_ability_chain(state, &chain, events, 1)?;
-        }
+    let chosen = results.iter().map(|(result, side)| match side {
+        crate::types::game_state::PileSide::A => &result.pile_a,
+        crate::types::game_state::PileSide::B => &result.pile_b,
+    });
+    apply_to_pile_members(
+        state,
+        source_id,
+        source_controller,
+        chosen_pile_effect,
+        chosen,
+        events,
+    )
+}
+
+/// CR 700.3 + CR 608.2c: resolve `pile_effect` once for each member of each
+/// given pile, under `source_controller`.
+fn apply_to_pile_members<'a>(
+    state: &mut GameState,
+    source_id: ObjectId,
+    source_controller: PlayerId,
+    pile_effect: &crate::types::ability::AbilityDefinition,
+    piles: impl Iterator<Item = &'a crate::im::Vector<ObjectId>>,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let members: Vec<ObjectId> = piles.flat_map(|pile| pile.iter().copied()).collect();
+    for object_id in members {
+        let mut chain = sub_effect_as_resolved(pile_effect, source_id, source_controller);
+        chain.set_unpinned_targets(vec![crate::types::ability::TargetRef::Object(object_id)]);
+        super::resolve_ability_chain(state, &chain, events, 1)?;
     }
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::SeparateIntoPiles,
         source_id,
         subject: None,
     });
+    Ok(())
+}
+
+/// CR 700.3: "Then each player chooses one of their piles at random and
+/// sacrifices those permanents" — once every subject has separated, pick each
+/// subject's pile at random and act on every picked pile.
+pub(crate) fn resolve_random_piles(
+    state: &mut GameState,
+    source_id: ObjectId,
+    chosen_pile_effect: &crate::types::ability::AbilityDefinition,
+    unchosen_pile_effect: Option<&crate::types::ability::AbilityDefinition>,
+    completed: &crate::im::Vector<PileResult>,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let source_controller = state
+        .objects
+        .get(&source_id)
+        .map(|o| o.controller)
+        .unwrap_or(state.active_player);
+    let picks = pick_piles_at_random(state, completed);
+    apply_to_pile_members(
+        state,
+        source_id,
+        source_controller,
+        chosen_pile_effect,
+        completed
+            .iter()
+            .zip(&picks)
+            .filter_map(|(result, pick)| result.piles().nth(*pick)),
+        events,
+    )?;
+    if let Some(unchosen) = unchosen_pile_effect {
+        apply_to_pile_members(
+            state,
+            source_id,
+            source_controller,
+            unchosen,
+            completed.iter().zip(&picks).flat_map(|(result, pick)| {
+                result
+                    .piles()
+                    .enumerate()
+                    .filter(move |(index, _)| index != pick)
+                    .map(|(_, pile)| pile)
+            }),
+            events,
+        )?;
+    }
     Ok(())
 }
 
@@ -851,6 +989,7 @@ mod tests {
                 chosen_pile_effect: sacrifice_sub(),
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: None,
+                layout: Default::default(),
             },
             Vec::new(),
             source_id,
@@ -971,6 +1110,7 @@ mod tests {
                     chosen_pile_effect: sacrifice_sub(),
                     pile_source: ps,
                     unchosen_pile_effect: None,
+                    layout: Default::default(),
                 },
                 Vec::new(),
                 source_id,

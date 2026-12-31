@@ -16417,7 +16417,7 @@ pub(crate) fn parse_as_enters_discard_keyword_counters(
 /// choice arms. No choice-bearing kind is admitted.
 ///
 /// Allowlist: a kind is admitted only with a runtime test under the drain
-/// (`CreateEmblem`, `LoseLife`, `GainLife`). Unimplemented, conditional,
+/// (`CreateEmblem`, `LoseLife`, `GainLife`, `NoteNumber`). Unimplemented, conditional,
 /// optional and non-admitted bodies decline so coverage stays honest.
 fn as_enters_one_shot_is_admissible(execute: &AbilityDefinition) -> bool {
     // Node leg: walk `execute` and its `sub_ability` chain.
@@ -16480,6 +16480,10 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
             amount,
             player: TargetFilter::Controller,
         } => amount_reads_only_controller_life(amount),
+        // CR 607.2e + CR 614.1c: "As ~ enters, note your life total" (Sigarda's
+        // Splendor) — a number noted for the entrant, read by its linked
+        // ability; your life total is not changed by the entry.
+        Effect::NoteNumber { value, .. } => amount_reads_only_controller_life(value),
         // CR 701.9a: "discard your hand" (Heightened Awareness) — the whole
         // hand, so no choice is made, and the entrant is no longer in a hand.
         Effect::Discard {
