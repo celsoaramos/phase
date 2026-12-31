@@ -28637,11 +28637,10 @@ fn strip_temporal_suffix_next_turns_upkeep() {
     );
 }
 
-/// CR 505.1 + CR 603.7a: "at the beginning of your next main phase" produces
-/// `AtNextPhaseForPlayer` — controller-scoped variant. The `player` field
-/// is a `PlayerId(0)` placeholder rewritten by
-/// `effects::delayed_trigger::resolve` at resolution time. Used by Mana
-/// Sculpt's delayed mana generation.
+/// CR 505.1 + CR 603.7a: "at the beginning of your next main phase" fires at
+/// whichever of the controller's main phases begins first, precombat or
+/// postcombat (`your_next_main_phase_condition`). Used by Mana Sculpt's
+/// delayed mana generation.
 #[test]
 fn strip_temporal_suffix_your_next_main_phase() {
     let (text, cond) = strip_temporal_suffix(
@@ -28651,15 +28650,7 @@ fn strip_temporal_suffix_your_next_main_phase() {
         text,
         "add an amount of {C} equal to the amount of mana spent to cast that spell"
     );
-    assert_eq!(
-        cond,
-        Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
-            phase: Phase::PreCombatMain,
-            player: crate::types::player::PlayerId(0),
-            gate: crate::types::ability::TurnGate::None,
-            binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
-        })
-    );
+    assert_eq!(cond, Some(super::lower::your_next_main_phase_condition()));
 }
 
 /// CR 603.7a + CR 500.1: the player-relative next-step suffix composes the
@@ -28835,7 +28826,7 @@ fn strip_temporal_prefix_upkeep() {
 
 /// CR 505.1 + CR 603.7a: "At the beginning of your next main phase, …"
 /// prefix-position form used by Mana Drain. Mirrors the suffix-position
-/// arm in `strip_temporal_suffix`.
+/// arm in `strip_temporal_suffix`: either of the controller's main phases.
 #[test]
 fn strip_temporal_prefix_your_next_main_phase() {
     let (text, cond) = strip_temporal_prefix(
@@ -28845,14 +28836,19 @@ fn strip_temporal_prefix_your_next_main_phase() {
         text,
         "add an amount of {C} equal to that spell's mana value"
     );
-    assert_eq!(
-        cond,
-        Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
-            phase: Phase::PreCombatMain,
-            player: crate::types::player::PlayerId(0),
-            gate: crate::types::ability::TurnGate::None,
-            binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
-        })
+    assert_eq!(cond, Some(super::lower::your_next_main_phase_condition()));
+    // "your next first main phase" still names the precombat step alone.
+    let (_, first) =
+        strip_temporal_prefix("at the beginning of your next first main phase, add {C}");
+    assert!(
+        matches!(
+            first,
+            Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
+                phase: Phase::PreCombatMain,
+                ..
+            })
+        ),
+        "{first:?}"
     );
 }
 
@@ -29160,7 +29156,7 @@ fn subject_first_multi_untap_chooses_at_resolution() {
 ///   the OUTER level (the Wizard gate evaluates at spell resolution per
 ///   CR 608.2c, not at delayed-trigger firing),
 /// - sub_ability's effect is `CreateDelayedTrigger` with
-///   `AtNextPhaseForPlayer { PreCombatMain, PlayerId(0) /* placeholder */ }`,
+///   the controller's next main phase (`your_next_main_phase_condition`),
 /// - delayed trigger's inner effect is `Mana { Colorless { count:
 ///   Ref(triggering-spell spent-mana) } }`.
 #[test]
@@ -29204,7 +29200,7 @@ fn mana_sculpt_full_parse_tree() {
         other => panic!("expected QuantityCheck on outer sub_ability, got {other:?}"),
     }
 
-    // Sub_ability effect: CreateDelayedTrigger at PreCombatMain.
+    // Sub_ability effect: CreateDelayedTrigger at the next main phase.
     let Effect::CreateDelayedTrigger {
         condition: delayed_cond,
         effect: delayed_effect_def,
@@ -29216,15 +29212,10 @@ fn mana_sculpt_full_parse_tree() {
             sub.effect
         );
     };
-    assert!(
-        matches!(
-            delayed_cond,
-            DelayedTriggerCondition::AtNextPhaseForPlayer {
-                phase: Phase::PreCombatMain,
-                ..
-            }
-        ),
-        "expected AtNextPhaseForPlayer(PreCombatMain), got {delayed_cond:?}"
+    assert_eq!(
+        *delayed_cond,
+        super::lower::your_next_main_phase_condition(),
+        "either of the controller's main phases"
     );
 
     // Inner delayed effect: Mana(Colorless, Ref(triggering-spell spent-mana)).
@@ -29263,7 +29254,7 @@ fn mana_sculpt_full_parse_tree() {
 /// Asserts:
 /// - primary effect is `Counter` targeting stack spell,
 /// - sub_ability's effect is `CreateDelayedTrigger` with
-///   `AtNextPhaseForPlayer { PreCombatMain, PlayerId(0) /* placeholder */ }`,
+///   the controller's next main phase (`your_next_main_phase_condition`),
 /// - delayed trigger's inner effect is `Mana { Colorless { count:
 ///   Ref(ObjectManaValue{CostPaidObject}) } }`.
 #[test]
@@ -29280,7 +29271,7 @@ fn mana_drain_full_parse_tree() {
         def.effect
     );
 
-    // Sub_ability effect: CreateDelayedTrigger at PreCombatMain.
+    // Sub_ability effect: CreateDelayedTrigger at the next main phase.
     let sub = def.sub_ability.as_ref().expect("sub_ability must exist");
     let Effect::CreateDelayedTrigger {
         condition: delayed_cond,
@@ -29293,15 +29284,10 @@ fn mana_drain_full_parse_tree() {
             sub.effect
         );
     };
-    assert!(
-        matches!(
-            delayed_cond,
-            DelayedTriggerCondition::AtNextPhaseForPlayer {
-                phase: Phase::PreCombatMain,
-                ..
-            }
-        ),
-        "expected AtNextPhaseForPlayer(PreCombatMain), got {delayed_cond:?}"
+    assert_eq!(
+        *delayed_cond,
+        super::lower::your_next_main_phase_condition(),
+        "either of the controller's main phases"
     );
 
     // Inner delayed effect: Mana(Colorless, Ref(ObjectManaValue{Demonstrative})).

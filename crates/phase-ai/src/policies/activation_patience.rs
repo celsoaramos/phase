@@ -1022,13 +1022,26 @@ fn phase_opens_with_triggers(state: &GameState, player: PlayerId, phase: Phase) 
         || state
             .delayed_triggers
             .iter()
-            .any(|delayed| match delayed.condition {
-                DelayedTriggerCondition::AtNextPhase { phase: at } => at == phase,
+            .any(|delayed| match &delayed.condition {
+                DelayedTriggerCondition::AtNextPhase { phase: at } => *at == phase,
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: at,
                     player: for_player,
                     ..
-                } => at == phase && for_player == player,
+                } => *at == phase && *for_player == player,
+                // CR 505.1 + CR 603.7a: "your next main phase" waits for either of
+                // its controller's main phases (one `Phase` alternative each).
+                DelayedTriggerCondition::WhenNextEvent {
+                    trigger,
+                    or_trigger,
+                    ..
+                } => std::iter::once(trigger.as_ref())
+                    .chain(or_trigger.as_deref())
+                    .any(|def| {
+                        def.mode == TriggerMode::Phase
+                            && def.phase == Some(phase)
+                            && (def.valid_target.is_none() || delayed.controller == player)
+                    }),
                 DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
                 | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
                 | DelayedTriggerCondition::WhenLeavesPlay { .. }
@@ -1036,8 +1049,7 @@ fn phase_opens_with_triggers(state: &GameState, player: PlayerId, phase: Phase) 
                 | DelayedTriggerCondition::WhenLeavesPlayFiltered { .. }
                 | DelayedTriggerCondition::WhenEntersBattlefield { .. }
                 | DelayedTriggerCondition::WhenDiesOrExiled { .. }
-                | DelayedTriggerCondition::WheneverEvent { .. }
-                | DelayedTriggerCondition::WhenNextEvent { .. } => false,
+                | DelayedTriggerCondition::WheneverEvent { .. } => false,
             })
 }
 

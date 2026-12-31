@@ -11803,6 +11803,26 @@ pub(super) fn next_main_phase_this_turn_condition() -> DelayedTriggerCondition {
     }
 }
 
+/// CR 505.1 + CR 603.7a + CR 603.7b: "at the beginning of your next main
+/// phase" fires ONCE, at whichever of the controller's two main phases begins
+/// first — the postcombat main phase of the current turn when the trigger is
+/// created during the controller's precombat main phase or combat (Mana
+/// Drain's ruling), otherwise the precombat main phase of their next turn. It
+/// has no stated duration, so it waits across turns until it fires. Each
+/// alternative is scoped to the controller's own turn.
+pub(super) fn your_next_main_phase_condition() -> DelayedTriggerCondition {
+    let main = |phase| {
+        crate::types::ability::TriggerDefinition::new(crate::types::triggers::TriggerMode::Phase)
+            .phase(phase)
+            .valid_target(TargetFilter::Controller)
+    };
+    DelayedTriggerCondition::WhenNextEvent {
+        trigger: Box::new(main(Phase::PostCombatMain)),
+        or_trigger: Some(Box::new(main(Phase::PreCombatMain))),
+        lifetime: crate::types::ability::DelayedTriggerLifetime::Persistent,
+    }
+}
+
 /// CR 608.2c: a "this way" gate that heads a coordinated instruction list ("If
 /// that player can't, they discard a card, they lose 2 life, …, then you
 /// sacrifice this enchantment" — Doom Foretold) is read once, about the
@@ -11924,16 +11944,11 @@ pub(super) fn strip_temporal_suffix(text: &str) -> (&str, Option<DelayedTriggerC
                 phase: Phase::EndCombat,
             },
         ),
-        // CR 505.1: Precombat main phase of the controller. "Your" binds
-        // `player` to the ability's controller; resolved at resolve time.
+        // CR 505.1: "your next main phase" is whichever of the controller's
+        // two main phases begins first (`your_next_main_phase_condition`).
         (
             " at the beginning of your next main phase",
-            DelayedTriggerCondition::AtNextPhaseForPlayer {
-                phase: Phase::PreCombatMain,
-                player: crate::types::player::PlayerId(0),
-                gate: crate::types::ability::TurnGate::None,
-                binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
-            },
+            your_next_main_phase_condition(),
         ),
         // CR 603.7a + CR 500.7: anaphoric "that turn's end step" — the extra
         // turn granted by an earlier clause of the chain. The parser leaves the
@@ -12156,11 +12171,16 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
                 },
                 tag("at the beginning of that player's next end step, "),
             ),
-            // CR 505.1 + CR 603.7a: "your next main phase" → PreCombatMain.
-            // PlayerId(0) rewritten to ability.controller at resolve time
-            // in effects::delayed_trigger::resolve. Fork (MagicFinder) — CR
-            // 505.1: "first main phase" / "precombat main phase" name that same
-            // step explicitly (Plasm Capture: "your next first main phase").
+            // CR 505.1 + CR 603.7a: "your next main phase" is whichever of the
+            // controller's two main phases begins first.
+            value(
+                your_next_main_phase_condition(),
+                tag("at the beginning of your next main phase, "),
+            ),
+            // CR 505.1 + CR 603.7a: "first main phase" / "precombat main phase"
+            // name the precombat step explicitly (Plasm Capture: "your next
+            // first main phase"). PlayerId(0) rewritten to ability.controller
+            // at resolve time in effects::delayed_trigger::resolve.
             value(
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
@@ -12169,7 +12189,6 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
                 },
                 alt((
-                    tag("at the beginning of your next main phase, "),
                     tag("at the beginning of your next first main phase, "),
                     tag("at the beginning of your next precombat main phase, "),
                 )),

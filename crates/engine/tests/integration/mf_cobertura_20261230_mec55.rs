@@ -617,3 +617,178 @@ fn exile_until_found_card_into_hand_keeps_its_own_destination() {
     }
     assert_eq!(state.objects[&board.spell].zone, Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// Scattering Stroke
+// ---------------------------------------------------------------------------
+
+const SCATTERING_STROKE: &str = "Counter target spell. Clash with an opponent. If you win, at the beginning of your next main phase, you may add an amount of {C} equal to that spell's mana value. (Each clashing player reveals the top card of their library, then puts that card on their choice of the top or bottom. A player wins if their card had a greater mana value.)";
+
+/// Three players, P0's `phase`. P0 casts a four-mana instant and counters it
+/// with Scattering Stroke, clashing with P1. With `p0_wins` P0's top card has
+/// mana value 6 and P1's is a land (mana value 0); otherwise the reverse.
+fn cast_stroke(phase: Phase, p0_wins: bool) -> GameRunner {
+    let mut s = GameScenario::new_n_player(3, 55);
+    s.at_phase(phase);
+    let six = ManaCost::Cost {
+        generic: 6,
+        shards: vec![],
+    };
+    if p0_wins {
+        s.add_spell_to_library_top(P0, "Heavy Top", false)
+            .with_mana_cost(six);
+        s.add_land_to_library_top(P1, "Light Top");
+    } else {
+        s.add_land_to_library_top(P0, "Light Top");
+        s.add_spell_to_library_top(P1, "Heavy Top", false)
+            .with_mana_cost(six);
+    }
+    s.add_land_to_library_top(P2, "Other Top");
+    let big = s
+        .add_spell_to_hand_from_oracle(P0, "Big Instant", true, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost {
+            generic: 4,
+            shards: vec![],
+        })
+        .id();
+    let stroke = s
+        .add_spell_to_hand_from_oracle(P0, "Scattering Stroke", true, SCATTERING_STROKE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue; 2],
+        })
+        .id();
+    s.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]); 8],
+    );
+    let mut runner = s.build();
+    for (spell, target) in [(big, None), (stroke, Some(TargetRef::Object(big)))] {
+        let card_id = runner.state().objects[&spell].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: spell,
+                card_id,
+                targets: vec![],
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("cast");
+        let mut target = target;
+        for _ in 0..8 {
+            let action = match &runner.state().waiting_for {
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                    target: target.take(),
+                },
+                WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+                _ => break,
+            };
+            runner.act(action).expect("answer the cast prompt");
+        }
+    }
+    settle(&mut runner);
+    assert_eq!(
+        runner.state().objects[&big].zone,
+        Zone::Graveyard,
+        "countered"
+    );
+    runner
+}
+
+/// Answers the clash, the optional mana and priority until the stack is empty.
+fn settle(runner: &mut GameRunner) {
+    for _ in 0..32 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::ClashChooseOpponent { .. } => {
+                GameAction::ChooseClashOpponent { opponent: P1 }
+            }
+            WaitingFor::ClashCardPlacement { .. } => GameAction::ChooseTopOrBottom { top: true },
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                GameAction::PassPriority
+            }
+            _ => return,
+        };
+        runner.act(action).expect("settle");
+    }
+}
+
+/// From P0's precombat main phase, through a combat with no attackers, to
+/// the postcombat main phase, settling what triggers there. Every step is
+/// left by passing priority, so no phase's beginning is processed twice.
+fn to_postcombat_main(runner: &mut GameRunner) {
+    for _ in 0..24 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("no attackers");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            ref other => panic!("unexpected prompt before the second main: {other:?}"),
+        }
+    }
+    settle(runner);
+}
+
+fn colorless(runner: &GameRunner) -> u32 {
+    runner.state().players[0]
+        .mana_pool
+        .count_color(ManaType::Colorless) as u32
+}
+
+/// CR 505.1 + CR 603.7b: cast in P0's precombat main phase, "your next main
+/// phase" is that same turn's postcombat main phase.
+#[test]
+fn scattering_stroke_adds_the_mana_in_the_same_turns_postcombat_main() {
+    let mut runner = cast_stroke(Phase::PreCombatMain, true);
+    assert_eq!(colorless(&runner), 0);
+    to_postcombat_main(&mut runner);
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    assert_eq!(runner.state().active_player, P0);
+    assert_eq!(colorless(&runner), 4, "the countered spell's mana value");
+}
+
+/// CR 505.1 + CR 603.7a: cast in P0's end step, the mana waits through the
+/// other players' main phases and arrives in P0's next precombat main phase.
+#[test]
+fn scattering_stroke_from_the_end_step_waits_for_its_controllers_next_main() {
+    let mut runner = cast_stroke(Phase::End, true);
+    let mut seen_other_main = false;
+    for _ in 0..12 {
+        runner.advance_to_phase(Phase::PreCombatMain);
+        settle(&mut runner);
+        let state = runner.state();
+        if state.active_player == P0 && state.phase == Phase::PreCombatMain {
+            break;
+        }
+        assert_eq!(
+            colorless(&runner),
+            0,
+            "no mana on {:?}'s turn",
+            state.active_player
+        );
+        seen_other_main = true;
+        runner.advance_to_phase(Phase::PostCombatMain);
+        settle(&mut runner);
+        assert_eq!(colorless(&runner), 0);
+        runner.advance_to_phase(Phase::End);
+    }
+    assert!(seen_other_main, "the other players' turns passed first");
+    assert_eq!(runner.state().active_player, P0);
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+    assert_eq!(colorless(&runner), 4);
+}
+
+/// Control: losing the clash adds no mana in the postcombat main phase.
+#[test]
+fn scattering_stroke_adds_nothing_when_the_clash_is_lost() {
+    let mut runner = cast_stroke(Phase::PreCombatMain, false);
+    to_postcombat_main(&mut runner);
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    assert_eq!(colorless(&runner), 0);
+}
