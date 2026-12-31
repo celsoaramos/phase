@@ -17521,10 +17521,10 @@ pub(crate) fn fan_out_control_boundary(template: &ResolvedAbility) -> FanOutCont
 /// Each entry partitions the action's members by recipient on its own (each
 /// seat takes what that seat owns), so a seat's population is exactly what the
 /// printed text hands that seat. A population that drops the selected
-/// recipient (Scrambleverse's "for which they were chosen") would publish
-/// changes no printed instruction makes, so such producers stay unsupported
-/// (CR 608.2c, CR 608.2e). Aminatou's −6 is not a fan-out: it parses as one
-/// mass change with a per-object recipient.
+/// recipient would publish changes no printed instruction makes, so such
+/// producers stay unsupported (CR 608.2c, CR 608.2e). Aminatou's −6 and
+/// Scrambleverse are not fan-outs: each parses as one mass change with a
+/// per-object recipient.
 pub(crate) fn allowlisted_fan_out_control_populations() -> [TargetFilter; 4] {
     use crate::types::ability::{ControllerRef, FilterProp, TypedFilter};
     let owned_by_seat = || FilterProp::Owned {

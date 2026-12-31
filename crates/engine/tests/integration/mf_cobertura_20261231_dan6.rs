@@ -756,6 +756,41 @@ fn scrambleverse_with_only_lands_does_nothing() {
     assert_eq!(runner.state().objects[&land].controller, P1);
 }
 
+/// O mesmo sorteio sobre "cada uma daquelas criaturas" que a própria mágica revelou.
+#[test]
+fn a_random_opponent_per_revealed_creature_takes_that_creature() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let revealed: Vec<ObjectId> = (0..2)
+        .map(|index| {
+            scenario
+                .add_creature_to_library_top(P0, &format!("Quiet Bear {index}"), 2, 2)
+                .id()
+        })
+        .collect();
+    let bystander = scenario.add_creature(P0, "Quiet Elk", 2, 2).id();
+    let muster = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Quiet Muster",
+            false,
+            "Reveal cards from the top of your library until you reveal two creature cards. Put \
+             those creature cards onto the battlefield, then shuffle. For each of those creatures, \
+             choose an opponent at random. Each opponent gains control of the permanent for which \
+             they were chosen.",
+        )
+        .id();
+    let mut runner = scenario.build();
+    cast_plain(&mut runner, muster);
+    settle_with(&mut runner, |_| None);
+    let state = runner.state();
+    for id in &revealed {
+        assert_eq!(state.objects[id].zone, Zone::Battlefield);
+        assert_ne!(state.objects[id].controller, P0, "an opponent holds it");
+    }
+    assert_eq!(state.objects[&bystander].controller, P0);
+}
+
 // ---------------------------------------------------------------------------
 // A tabela do dado define o X do texto
 // ---------------------------------------------------------------------------

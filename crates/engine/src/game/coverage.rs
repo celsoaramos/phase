@@ -18148,24 +18148,25 @@ mod tests {
         }
     }
 
-    /// CR 611.2c + CR 608.2e: the printed scoped producers whose seat template
-    /// isn't an allowlisted shape (a per-seat choice, a retained following
-    /// node, a single-object control head, or a population that drops the
-    /// selected recipient: Scrambleverse's random choice) fail closed: coverage
-    /// marks them unsupported, and Zidane doesn't trigger on their changes.
+    /// CR 611.2c + CR 608.2e: scoped producers whose seat template isn't an
+    /// allowlisted shape (a per-seat choice, a retained following node, a
+    /// single-object control head, or a population no printed producer has) fail
+    /// closed: coverage marks them unsupported, and Zidane doesn't trigger on
+    /// their changes. No printed card is one today, so the text here is synthetic.
     #[test]
-    fn printed_scoped_producers_off_the_allowlist_are_unsupported() {
+    fn scoped_producers_off_the_allowlist_are_unsupported() {
         // Inniaz, the Gale Force left this list: its handoff now parses as one
         // per-player choice by the controller followed by a single `GiveControl`
         // to each object's seat neighbor, with no player-scoped fan-out.
         // Aminatou, the Fateshifter left it too: its −6 parses as one mass
         // control change whose recipient is each permanent's seat neighbor
-        // against the chosen direction.
+        // against the chosen direction. Scrambleverse left it as well: its random
+        // choice assigns each permanent its player, and one `GiveControl` hands
+        // every permanent to the player chosen for it.
         for (name, types, text) in [(
-            "Scrambleverse",
+            "Off-Allowlist Producer",
             "Sorcery",
-            "For each nonland permanent, choose a player at random. Then each player gains \
-                 control of each permanent for which they were chosen. Untap those permanents.",
+            "Each player gains control of all tapped lands they own.",
         )] {
             let parsed =
                 crate::parser::parse_oracle_text(text, name, &[], &[types.to_string()], &[]);

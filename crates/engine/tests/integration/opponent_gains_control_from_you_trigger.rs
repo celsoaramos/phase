@@ -2431,18 +2431,16 @@ fn controller_changes(events: &[GameEvent]) -> Vec<(ObjectId, ControlChangeEvide
         .collect()
 }
 
-/// F2 (maintainer round 2; CR 608.2c + CR 608.2e): Scrambleverse's parsed
-/// population drops "for which they were chosen", so it doesn't partition the
-/// permanents by their randomly chosen recipient, and a land (never a
-/// Scrambleverse member: "for each nonland permanent") can be handed to a
-/// seat. Not an allowlisted shape: every change it publishes is `Unrecorded`,
-/// so no land loss is observed and P1's Zidane creates nothing.
+/// CR 608.2c + CR 608.2e: Scrambleverse hands each nonland permanent to the player
+/// chosen for it, so a land ("for each nonland permanent") never changes hands and
+/// each change it does make is observed. No land leaves P1, and P1's Zidane, which
+/// stays with P1 here, creates nothing.
 ///
 /// Paired positive on the same board: Brooding Saurian's allowlisted action
 /// ("each player gains control of all nontoken permanents they own") hands
 /// P0's land back from P1, an opponent gaining a permanent from P1: P1 +1.
 #[test]
-fn scrambleverse_publishes_no_observed_land_loss() {
+fn scrambleverse_moves_no_land() {
     for scramble in [true, false] {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
@@ -2475,16 +2473,19 @@ fn scrambleverse_publishes_no_observed_land_loss() {
         assert!(!changes.is_empty(), "REACH: the spell changed control");
         if scramble {
             assert!(
-                changes.iter().all(|(_, evidence)| evidence.is_unrecorded()),
-                "Scrambleverse publishes no observed change: {changes:?}"
+                changes
+                    .iter()
+                    .all(|(_, evidence)| !evidence.is_unrecorded()),
+                "every handoff is observed: {changes:?}"
             );
             assert!(
                 changes
                     .iter()
-                    .filter(|(id, _)| *id == p1_land || *id == p0_land)
-                    .all(|(_, evidence)| evidence.is_unrecorded()),
-                "no land loss is observed"
+                    .all(|(id, _)| *id != p1_land && *id != p0_land),
+                "no land changes hands"
             );
+            assert_eq!(controller(&runner, p0_land), P1, "P1 keeps the taken land");
+            assert_eq!(controller(&runner, zidane), P1, "REACH: Zidane stayed");
             assert_eq!(treasures(&runner, P1) - before, 0, "P1 creates nothing");
         } else {
             assert_eq!(
