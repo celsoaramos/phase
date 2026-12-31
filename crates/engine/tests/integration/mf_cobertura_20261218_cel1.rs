@@ -48764,3 +48764,85 @@ fn reincarnation_returns_only_from_the_dead_creatures_owners_graveyard() {
     assert_eq!(st.objects[&bear].zone, Zone::Battlefield, "o urso volta");
     assert_eq!(st.objects[&bear].controller, P1, "sob o controle do dono");
 }
+
+const COUNTERFLUX: &str = "This spell can't be countered.\nCounter target spell you don't control.\nOverload {1}{U}{U}{R} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")";
+
+/// CR 702.96a + CR 702.96b: Counterflux com sobrecarga contra-ataca cada mágica
+/// que P0 não controla (as de P1 e P2), e a mágica de P0 resolve.
+#[test]
+fn counterflux_overloaded_counters_each_spell_you_dont_control() {
+    use engine::types::actions::AlternativeCastDecision;
+    let mut s = GameScenario::new_n_player(3, 93);
+    s.at_phase(Phase::PreCombatMain);
+    let flux = s
+        .add_spell_to_hand(P0, "Counterflux", true)
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            shards: vec![
+                engine::types::mana::ManaCostShard::Blue,
+                engine::types::mana::ManaCostShard::Blue,
+                engine::types::mana::ManaCostShard::Red,
+            ],
+            generic: 0,
+        })
+        .from_oracle_text_with_keywords(&["Overload"], COUNTERFLUX)
+        .id();
+    let gain = "You gain 3 life.";
+    let mine = s
+        .add_spell_to_hand_from_oracle(P0, "Mine", true, gain)
+        .with_mana_cost(free())
+        .id();
+    let first = s
+        .add_spell_to_hand_from_oracle(P1, "Theirs One", true, gain)
+        .with_mana_cost(free())
+        .id();
+    let second = s
+        .add_spell_to_hand_from_oracle(P2, "Theirs Two", true, gain)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Blue,
+            ManaType::Blue,
+            ManaType::Red,
+            ManaType::Colorless,
+        ],
+    );
+    let cast = |runner: &mut GameRunner, player: PlayerId, spell: ObjectId| {
+        for _ in 0..6 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { player: p } if p == player => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                other => panic!("pergunta inesperada: {other:?}"),
+            }
+        }
+        assert!(try_cast(runner, spell), "conjura");
+    };
+    cast(&mut runner, P0, mine);
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    cast(&mut runner, P1, first);
+    runner.act(GameAction::PassPriority).expect("P1 passa");
+    cast(&mut runner, P2, second);
+    runner.act(GameAction::PassPriority).expect("P2 passa");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player } if player == P0
+    ));
+    let _ = runner
+        .cast(flux)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .commit();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    assert_eq!(st.objects[&first].zone, Zone::Graveyard);
+    assert_eq!(st.objects[&second].zone, Zone::Graveyard);
+    assert_eq!(
+        [P0, P1, P2].map(|p| life(&runner, p)),
+        [23, 20, 20],
+        "só a mágica de P0 resolve"
+    );
+}
