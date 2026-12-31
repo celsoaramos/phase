@@ -133,6 +133,7 @@ fn feroz_creates_a_ban_that_taxes_creature_spells() {
 // Mana de uso restrito
 // ---------------------------------------------------------------------------
 
+const ELFHAME_DRUID: &str = "{T}: Add {G}. Spend this mana only to cast kicked spells.";
 const VOLSHE: &str =
     "{T}: Add {U}. Spend this mana only to cast an instant or sorcery spell or a kicked spell.";
 
@@ -189,4 +190,60 @@ fn volshe_tideturner_pays_for_instants_and_kicked_spells() {
     assert!(volshe_pays(true, "You gain 1 life.", false));
     assert!(volshe_pays(false, "Kicker {U}", true));
     assert!(!volshe_pays(false, "Flying", false));
+}
+
+/// CR 702.33d: "kicked spells" olha o reforço declarado, não um tipo de mágica. Os terrenos pagam
+/// o custo base; o reforço de {G} só pode sair da Druid.
+#[test]
+fn elfhame_druid_pays_for_a_kicked_spell() {
+    for kick in [true, false] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let druid = scenario
+            .add_creature_from_oracle(P0, "Elfhame Druid", 0, 2, ELFHAME_DRUID)
+            .id();
+        scenario.add_basic_land(P0, ManaColor::Green);
+        let spell = scenario
+            .add_creature_to_hand_from_oracle(P0, "Quiet Drake", 2, 2, "Kicker {G}")
+            .with_mana_cost(ManaCost::Cost {
+                generic: 0,
+                shards: vec![ManaCostShard::Green],
+            })
+            .id();
+        let mut runner = scenario.build();
+        cast_with_kicker(&mut runner, spell, kick);
+        assert_eq!(runner.state().objects[&spell].zone, Zone::Battlefield);
+        assert_eq!(
+            !runner.state().objects[&spell].kickers_paid.is_empty(),
+            kick
+        );
+        assert_eq!(runner.state().objects[&druid].tapped, kick);
+    }
+}
+
+fn cast_with_kicker(runner: &mut GameRunner, spell: ObjectId, kick: bool) {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .expect("castable");
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::OptionalCostChoice { .. }
+        ),
+        "the kicker is offered: {:?}",
+        runner.state().waiting_for
+    );
+    settle_with(runner, |waiting| {
+        matches!(waiting, WaitingFor::OptionalCostChoice { .. }).then_some(
+            GameAction::DecideOptionalCost {
+                index: usize::from(!kick),
+            },
+        )
+    });
 }

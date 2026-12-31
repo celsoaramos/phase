@@ -2189,6 +2189,22 @@ fn parse_spell_property_clause(rest: &str) -> Option<Vec<ManaSpendRestriction>> 
         )]);
     }
 
+    // CR 702.33d: "kicked spells" / "a kicked spell" (Elfhame Druid, Volshe
+    // Tideturner) — a property of the cast, not a type of spell.
+    if nom_on_lower(rest, &rest_lower, |i| {
+        value(
+            (),
+            all_consuming(alt((tag("kicked spells"), tag("a kicked spell")))),
+        )
+        .parse(i)
+    })
+    .is_some()
+    {
+        return Some(vec![ManaSpendRestriction::SpellProperty(
+            SpellProperty::Kicked,
+        )]);
+    }
+
     // CR 108.3: "spells you don't own" / "a spell you don't own".
     if nom_on_lower(rest, &rest_lower, |i| {
         value(

@@ -1310,7 +1310,8 @@ export type SpellProperty =
   | "Commander"
   | "NotOwnedByCaster"
   | "NoAbilities"
-  | "WithoutXInManaCost";
+  | "WithoutXInManaCost"
+  | "Kicked";
 
 export type ManaRestriction =
   // "Spend this mana only to cast spells."

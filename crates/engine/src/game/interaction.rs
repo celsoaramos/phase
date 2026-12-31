@@ -6164,6 +6164,7 @@ fn interaction_mana_spell_property(property: SpellProperty) -> InteractionManaSp
         SpellProperty::NotOwnedByCaster => InteractionManaSpellProperty::NotOwnedByCaster,
         SpellProperty::NoAbilities => InteractionManaSpellProperty::NoAbilities,
         SpellProperty::WithoutXInManaCost => InteractionManaSpellProperty::WithoutXInManaCost,
+        SpellProperty::Kicked => InteractionManaSpellProperty::Kicked,
     }
 }
 

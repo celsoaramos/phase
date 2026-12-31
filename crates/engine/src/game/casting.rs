@@ -4186,6 +4186,14 @@ pub(super) fn build_spell_meta(
             .casting_restrictions
             .contains(&crate::types::ability::CastingRestriction::CantSpendMana),
         mana_sources: permitted_mana_sources(state, caster, obj),
+        // CR 601.2b + CR 702.33d: kicker is declared before mana is paid, and the
+        // cast in progress carries the declaration until the spell is finalized.
+        was_kicked: match state.pending_cast.as_ref() {
+            Some(pending) if pending.object_id == object_id => {
+                !pending.ability.context.kickers_paid.is_empty()
+            }
+            _ => !obj.kickers_paid.is_empty(),
+        },
         spend_only_on_x_colors,
         spend_only_on_x_generic_count,
         // CR 903.3 + CR 903.3d / CR 108.3: ownership and commander designation
@@ -40274,6 +40282,10 @@ pub fn handle_cancel_cast(
     clear_cast_scoped_creature_type_choice(state, pending.object_id);
     if pending.activation_ability_index.is_none() {
         super::casting_costs::withdraw_legacy_spell_graveyard_replacement(state, pending.object_id);
+        // CR 733.1: the kicker declaration is reversed with the cast.
+        if let Some(spell) = state.objects.get_mut(&pending.object_id) {
+            spell.kickers_paid.clear();
+        }
     }
 
     let convoked_creatures = if pending.convoked_creatures.is_empty() {
