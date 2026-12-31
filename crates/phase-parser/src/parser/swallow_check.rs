@@ -6341,8 +6341,8 @@ fn distributed_x_cost_if_is_only_if_marker(stripped: &str, evidence: &UnitEviden
     !has_other_if
 }
 
-/// Three "if" clauses that state no condition of their own, each with the typed carrier
-/// that says the same thing:
+/// "If" clauses that state no condition of their own, each with the typed carrier that says
+/// the same thing:
 ///
 /// - CR 601.2c: "must choose at least one Flagbearer on the battlefield if able"
 ///   (Coalition Honor Guard) — `StaticMode::TargetsMustInclude`;
@@ -6350,10 +6350,22 @@ fn distributed_x_cost_if_is_only_if_marker(stripped: &str, evidence: &UnitEviden
 ///   (Brilliant Ultimatum) — a free `Effect::CastFromZone`;
 /// - CR 608.2d: "if two or more permanents a player controls are tied for greatest, their
 ///   controller chooses one of them" (Juxtapose) — a choice among those with the greatest
-///   value, made by their controller.
+///   value, made by their controller;
+/// - CR 107.3a: "if you cast this spell this way, X can't be 0" on a flashback line (Light
+///   Up the Night) — the restriction that floors the announced X.
 ///
 /// Text-scoped: any other bare "if" of the unit still reports.
-fn restated_if_is_only_if_marker(stripped: &str, evidence: &UnitEvidence) -> bool {
+fn restated_if_is_only_if_marker(
+    stripped: &str,
+    evidence: &UnitEvidence,
+    parsed: &ParsedAbilities,
+) -> bool {
+    let floored_x = parsed.casting_restrictions.iter().any(|restriction| {
+        matches!(
+            restriction,
+            crate::types::ability::CastingRestriction::FlashbackAnnouncedXFloor { .. }
+        )
+    });
     let must_include =
         evidence.any_static_mode(|mode| matches!(mode, StaticMode::TargetsMustInclude { .. }));
     let free_cast = evidence.any_effect(|effect| {
@@ -6379,6 +6391,7 @@ fn restated_if_is_only_if_marker(stripped: &str, evidence: &UnitEvidence) -> boo
     let mut restated = false;
     for (carried, clause) in [
         (must_include, "on the battlefield if able"),
+        (floored_x, "if you cast this spell this way, x can't be 0"),
         (
             free_cast,
             "if you cast a spell this way, you cast it without paying its mana cost",
@@ -6531,7 +6544,7 @@ fn detect_condition_if(
         return;
     }
     if effect_outlives_its_source(cleaned, parsed)
-        || restated_if_is_only_if_marker(cleaned, evidence)
+        || restated_if_is_only_if_marker(cleaned, evidence, parsed)
     {
         return;
     }
@@ -13005,6 +13018,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         for (name, text, types) in [
             ("Coalition Honor Guard", FLAGBEARER, "Creature"),
             ("Brilliant Ultimatum", "Exile the top five cards of your library. An opponent separates those cards into two piles. You may play lands and cast spells from one of those piles. If you cast a spell this way, you cast it without paying its mana cost.", "Sorcery"),
+            ("Light Up the Night", "Light Up the Night deals X damage to any target. It deals X plus 1 damage instead if that target is a creature or planeswalker.\nFlashback—{3}{R}, Remove X loyalty counters from among planeswalkers you control. If you cast this spell this way, X can't be 0. (You may cast this card from your graveyard for its flashback cost. Then exile it.)", "Sorcery"),
             ("Juxtapose", "You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them.", "Sorcery"),
         ] {
             let parsed = parse_named(text, name, &[types]);
