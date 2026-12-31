@@ -93,7 +93,10 @@ fn a_fog_with_an_attacker_or_a_full_graveyard_is_still_considered() {
     });
     assert!(considers_casting(&state, RESPITE), "an attack to prevent");
 
+    // In its own upkeep the robot now holds the spell for the main phase, graveyard or not;
+    // the opponent's upkeep has no such later window.
     let mut state = respite();
+    state.active_player = HUMAN;
     let human = &mut state.players[0];
     for _ in 0..6 {
         let card = human.library.pop_back().expect("a library card");
