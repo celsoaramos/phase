@@ -1172,6 +1172,9 @@ export type CostResume =
       cost_source: "Morph" | "Megamorph" | "Disguise" | "ManifestManaCost";
       remaining_cost?: unknown;
     }
+  // CR 508.1h: one attacker's cost paid with permanents. The declaration it
+  // belongs to is opaque to the client.
+  | { type: "AttackDeclaration"; attack: unknown }
   // CR 805.6: one hero's step of a collective tap-creatures payment. The
   // client renders it as an ordinary any-subset prompt; the engine owns the
   // session (per-hero prompts, combined threshold).

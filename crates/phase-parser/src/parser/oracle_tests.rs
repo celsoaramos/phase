@@ -41218,29 +41218,43 @@ fn divergent_transformations_repeats_reveal_until_and_scoped_shuffle_per_target(
 /// CR 701.24c + CR 608.2c: a subject-elided "then shuffles the rest into their
 /// library" names a rest pile only its antecedent defines. After a hand choice
 /// (Worldpurge: the unchosen hand cards) that pile is NOT in the library, so a
-/// bare `Shuffle` would silently drop the move. It keeps the explicit
-/// `shuffle` gap until the rest-pile move is represented. (After an exile-until,
-/// Wand of Wonder's exiled misses are moved back: mf_cobertura_20261231_dan6.)
+/// bare `Shuffle` would silently drop the move: the unkept cards go there first.
 #[test]
-fn third_person_rest_shuffle_without_library_rest_pile_stays_an_explicit_gap() {
+fn third_person_rest_shuffle_puts_away_all_but_the_kept_cards() {
     let name = "Worldpurge";
     let oracle = "Return all permanents to their owners' hands. Each player chooses up to seven cards in their hand, then shuffles the rest into their library. Each player loses all unspent mana.";
     let parsed = parse(oracle, name, &[], &["Sorcery"], &[]);
     let defs = reveal_chain_defs(&parsed.abilities[0]);
     assert!(
-        defs.iter().any(|d| matches!(
-            &*d.effect,
-            Effect::Unimplemented { name, description: Some(text) }
-                if name == "shuffle" && text.contains("shuffles the rest")
-        )),
-        "{name} must keep the explicit `shuffle` gap, got {defs:?}"
-    );
-    assert!(
         !defs
             .iter()
-            .any(|d| matches!(&*d.effect, Effect::Shuffle { .. })),
-        "{name} must not claim a bare library Shuffle, got {defs:?}"
+            .any(|d| matches!(&*d.effect, Effect::Unimplemented { .. })),
+        "{name} has no gap, got {defs:?}"
     );
+    let put_away = defs
+        .iter()
+        .find(|d| {
+            matches!(
+                &*d.effect,
+                Effect::ChangeZone {
+                    origin: Some(Zone::Hand),
+                    destination: Zone::Library,
+                    ..
+                }
+            )
+        })
+        .expect("the rest goes from the hand to the library");
+    assert_eq!(put_away.player_scope, Some(PlayerFilter::All));
+    assert_eq!(
+        put_away.target_choice_timing,
+        TargetChoiceTiming::Resolution
+    );
+    assert!(matches!(
+        put_away.sub_ability.as_deref().map(|next| &*next.effect),
+        Some(Effect::Shuffle {
+            target: TargetFilter::ScopedPlayer
+        })
+    ));
 }
 
 /// Printed Oracle text of M'Odo, the Gnarled Oracle (MTGJSON AtomicCards / Scryfall).

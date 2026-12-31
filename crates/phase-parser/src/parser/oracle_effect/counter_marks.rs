@@ -117,13 +117,13 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .constraint(TriggerConstraint::OnlyDuringYourTurn);
     Some(AbilityDefinition::new(
         kind,
-        Effect::CreateDelayedTrigger {
-            condition: DelayedTriggerCondition::WheneverEvent {
+        Effect::create_delayed_trigger(
+            DelayedTriggerCondition::WheneverEvent {
                 trigger: Box::new(trigger),
                 expiry: WheneverEventExpiry::ThisGame,
             },
-            effect: Box::new(choose),
-            uses_tracked_set: false,
-        },
+            choose,
+            None,
+        ),
     ))
 }
