@@ -17764,7 +17764,7 @@ fn x_annotation_marks_ability_uncopyable(line: &str) -> bool {
 fn kicker_x_floor(cost: &AdditionalCost, min_x_value: u32) -> Option<CastingRestriction> {
     let announces_x = matches!(cost, AdditionalCost::Kicker { costs, .. }
         if costs.iter().any(|cost| matches!(cost, AbilityCost::Mana { cost } if cost.has_x())));
-    (min_x_value > 0 && announces_x).then(|| CastingRestriction::AnnouncedXBound {
+    (min_x_value > 0 && announces_x).then_some(CastingRestriction::AnnouncedXBound {
         comparator: Comparator::GE,
         bound: QuantityExpr::Fixed {
             value: min_x_value as i32,
