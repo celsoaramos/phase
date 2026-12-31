@@ -254,3 +254,129 @@ fn nightshade_assassin_x_is_the_number_chosen() {
     );
     assert_eq!(state.objects[&brute].toughness, Some(3));
 }
+
+// ---------------------------------------------------------------------------
+// Death in Heaven
+// ---------------------------------------------------------------------------
+
+const DEATH_IN_HEAVEN: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI, II \u{2014} Target player mills two cards, then exiles their graveyard.\nIII \u{2014} Put all creature cards exiled with this enchantment onto the battlefield face down under your control. They're 2/2 Cyberman artifact creatures.";
+
+struct HeavenBoard {
+    runner: GameRunner,
+    saga: ObjectId,
+    /// P1's creature card on top of their library (milled, then exiled).
+    milled_creature: ObjectId,
+    /// P1's land card under it (milled, then exiled).
+    milled_land: ObjectId,
+    /// A creature card already in P1's graveyard (exiled with it).
+    buried_creature: ObjectId,
+    /// P2's creature card already in exile, not exiled by the Saga.
+    other_exile: ObjectId,
+}
+
+/// Three players at P0's upkeep; P0's Saga has one lore counter, so chapter
+/// II triggers after the draw step. Its target is always P1.
+fn heaven_board() -> HeavenBoard {
+    let mut s = GameScenario::new_n_player(3, 55);
+    s.at_phase(Phase::Upkeep);
+    let saga = s
+        .add_creature(P0, "Death in Heaven", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(DEATH_IN_HEAVEN)
+        .id();
+    s.with_counter(saga, CounterType::Lore, 1);
+    for player in [P0, P1, P2] {
+        s.with_library_top(player, &["Draw 1", "Draw 2", "Draw 3"]);
+    }
+    let milled_land = s.add_land_to_library_top(P1, "Milled Forest").id();
+    let milled_creature = s.add_creature_to_library_top(P1, "Milled Bear", 3, 3).id();
+    let buried_creature = s.add_creature_to_graveyard(P1, "Buried Giant", 5, 5).id();
+    let other_exile = s.add_creature_to_exile(P2, "Stranger", 4, 4).id();
+    HeavenBoard {
+        runner: s.build(),
+        saga,
+        milled_creature,
+        milled_land,
+        buried_creature,
+        other_exile,
+    }
+}
+
+/// Passes priority, targeting P1 for each chapter, until P0's precombat
+/// main of a turn after `after_turn`, with an empty stack.
+fn run_to_p0_main(runner: &mut GameRunner, after_turn: u32) {
+    for _ in 0..600 {
+        let state = runner.state();
+        if state.phase == Phase::PreCombatMain
+            && state.active_player == P0
+            && state.turn_number > after_turn
+            && state.stack.is_empty()
+            && matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            return;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("legal action");
+    }
+    panic!("did not reach P0's main phase");
+}
+
+#[test]
+fn death_in_heaven_chapter_two_mills_then_exiles_the_graveyard() {
+    let mut board = heaven_board();
+    let start = board.runner.state().turn_number;
+    run_to_p0_main(&mut board.runner, start - 1);
+    let state = board.runner.state();
+    for card in [
+        board.milled_creature,
+        board.milled_land,
+        board.buried_creature,
+    ] {
+        assert_eq!(state.objects[&card].zone, Zone::Exile, "{card:?} exiled");
+    }
+    assert_eq!(state.objects[&board.saga].zone, Zone::Battlefield);
+}
+
+/// CR 714.2b + CR 708.2a + CR 708.3 + CR 607.2a: chapter III returns only the
+/// creature cards the Saga exiled, face down under P0's control as 2/2
+/// Cyberman artifact creatures; the land it exiled and a creature card some
+/// other effect exiled stay in exile.
+#[test]
+fn death_in_heaven_chapter_three_returns_its_creatures_face_down() {
+    let mut board = heaven_board();
+    let start = board.runner.state().turn_number;
+    run_to_p0_main(&mut board.runner, start - 1);
+    let second = board.runner.state().turn_number;
+    run_to_p0_main(&mut board.runner, second);
+    let state = board.runner.state();
+    for card in [board.milled_creature, board.buried_creature] {
+        let obj = &state.objects[&card];
+        assert_eq!(obj.zone, Zone::Battlefield, "{} returns", obj.name);
+        assert!(obj.face_down, "{} is face down", obj.name);
+        assert_eq!(obj.controller, P0);
+        assert_eq!((obj.power, obj.toughness), (Some(2), Some(2)));
+        assert!(obj.card_types.core_types.contains(&CoreType::Artifact));
+        assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+        assert!(obj.card_types.subtypes.iter().any(|t| t == "Cyberman"));
+    }
+    assert_eq!(state.objects[&board.milled_land].zone, Zone::Exile);
+    assert_eq!(state.objects[&board.other_exile].zone, Zone::Exile);
+    assert_ne!(
+        state.objects[&board.saga].zone,
+        Zone::Battlefield,
+        "sacrificed after III"
+    );
+}

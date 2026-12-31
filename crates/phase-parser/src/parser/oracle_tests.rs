@@ -26912,6 +26912,65 @@ fn last_counter_self_trigger_casts_its_exiled_source() {
     );
 }
 
+/// CR 708.2a + CR 708.3: "put … onto the battlefield face down" keeps the
+/// face-down entry for a mass put (Death in Heaven) and a chosen put
+/// (Tezzeret, Cruel Machinist), and a trailing "They're …" sentence refines
+/// the profile. Control: the same put without "face down" enters face up.
+#[test]
+fn put_onto_the_battlefield_face_down_keeps_the_face_down_profile() {
+    let mass = parse_effect_chain(
+        "Put all creature cards exiled with this enchantment onto the battlefield face down under your control. They're 2/2 Cyberman artifact creatures.",
+        AbilityKind::Spell,
+    );
+    let Effect::ChangeZoneAll {
+        origin,
+        destination: Zone::Battlefield,
+        enters_under: Some(ControllerRef::You),
+        face_down_profile: Some(profile),
+        ..
+    } = mass.effect.as_ref()
+    else {
+        panic!("expected a face-down mass put, got {:?}", mass.effect);
+    };
+    assert_eq!(*origin, Some(Zone::Exile));
+    assert_eq!((profile.power, profile.toughness), (Some(2), Some(2)));
+    assert_eq!(profile.extra_core_types, vec![CoreType::Artifact]);
+    assert_eq!(profile.subtypes, vec!["Cyberman".to_string()]);
+    assert!(mass.sub_ability.is_none(), "the spec sentence is folded in");
+
+    let chosen = parse_effect_chain(
+        "Put any number of cards from your hand onto the battlefield face down. They're 5/5 artifact creatures.",
+        AbilityKind::Spell,
+    );
+    let Effect::ChangeZone {
+        origin: Some(Zone::Hand),
+        destination: Zone::Battlefield,
+        face_down_profile: Some(profile),
+        ..
+    } = chosen.effect.as_ref()
+    else {
+        panic!("expected a face-down chosen put, got {:?}", chosen.effect);
+    };
+    assert_eq!((profile.power, profile.toughness), (Some(5), Some(5)));
+    assert_eq!(profile.extra_core_types, vec![CoreType::Artifact]);
+
+    let face_up = parse_effect_chain(
+        "Put all creature cards exiled with this enchantment onto the battlefield under your control.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            face_up.effect.as_ref(),
+            Effect::ChangeZoneAll {
+                face_down_profile: None,
+                ..
+            }
+        ),
+        "no face down without the words, got {:?}",
+        face_up.effect
+    );
+}
+
 /// CR 107.3f + CR 107.3i + CR 701.20a: "reveal X <type> cards in your hand"
 /// chooses X by the reveal (Nightshade Assassin), so it is an any-number reveal
 /// of the typed cards and the later -X/-X reads the number revealed, not a cost

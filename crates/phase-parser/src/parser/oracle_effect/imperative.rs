@@ -13952,6 +13952,7 @@ pub(super) fn parse_put_ast(
                 library_position,
                 library_shuffle: _,
                 random_order,
+                face_down_profile,
                 ..
             } => {
                 // CR 608.2c: "Put all <filter> revealed this way into <z1> and
@@ -13992,6 +13993,7 @@ pub(super) fn parse_put_ast(
                     random_order,
                     rest_destination,
                     rest_library_position,
+                    face_down_profile,
                 })
             }
             Effect::ChangeZone {
@@ -14003,6 +14005,7 @@ pub(super) fn parse_put_ast(
                 enters_attacking,
                 up_to,
                 enter_with_counters,
+                face_down_profile,
                 ..
             } => {
                 // CR 608.2c + CR 400.7: A bare "put those cards / put them onto
@@ -14034,6 +14037,7 @@ pub(super) fn parse_put_ast(
                     tracked_pick,
                     enter_with_counters,
                     attach_host,
+                    face_down_profile,
                 })
             }
             _ => None,
@@ -14108,6 +14112,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
             // complement move, which `lower_imperative_family_ast` emits; the
             // bare (non-partition) lowering never carries it.
             rest_library_position: _,
+            face_down_profile,
         } => {
             // CR 110.2a: fail closed. This lowering receives NO text, which
             // is exactly why `EntersUnderSpec::UnboundAnaphor` carries the
@@ -14129,7 +14134,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
                 enters_attacking: false,
                 enter_with_counters: vec![],
                 conditional_enter_with_counters: vec![],
-                face_down_profile: None,
+                face_down_profile,
                 library_position,
                 library_shuffle: Default::default(),
                 random_order,
@@ -14149,6 +14154,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
             tracked_pick,
             enter_with_counters,
             attach_host,
+            face_down_profile,
         } => {
             // CR 303.4i: a host is installed as an `Attach` sub by
             // `lower_imperative_family_ast`, the only producer of this AST's
@@ -14216,7 +14222,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
                     enters_attacking: false,
                     enter_with_counters: vec![],
                     conditional_enter_with_counters: vec![],
-                    face_down_profile: None,
+                    face_down_profile: face_down_profile.clone(),
                     library_position: None,
                     library_shuffle: Default::default(),
                     random_order: false,
@@ -14239,7 +14245,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
                     up_to,
                     enter_with_counters,
                     conditional_enter_with_counters: vec![],
-                    face_down_profile: None,
+                    face_down_profile,
                     enters_modified_if: None,
                 }
             }
@@ -23647,6 +23653,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             random_order,
             rest_destination: Some(rest_destination),
             rest_library_position,
+            face_down_profile,
         }) => {
             // CR 110.2a: fail closed before the partition is materialized — a
             // wrong controller on the primary pile would otherwise ship
@@ -23704,7 +23711,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 enters_attacking: false,
                 enter_with_counters: vec![],
                 conditional_enter_with_counters: vec![],
-                face_down_profile: None,
+                face_down_profile,
                 // CR 401.4: `library_position` is the PRIMARY move's own
                 // position (set only when the primary destination is a library
                 // pile); randomness for the primary is routed above.
@@ -23763,6 +23770,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             tracked_pick,
             enter_with_counters,
             attach_host: Some(host),
+            face_down_profile,
         }) => {
             // CR 110.2a: fail closed before the attachment is installed; an
             // executable Attach beneath an honest gap would attach a permanent
@@ -23787,6 +23795,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 tracked_pick,
                 enter_with_counters,
                 attach_host: None,
+                face_down_profile,
             }));
             clause.multi_target = multi_target;
             // CR 701.3a: the moved object is SelfRef; the host is the iterated
@@ -23817,6 +23826,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             tracked_pick,
             enter_with_counters,
             attach_host: None,
+            face_down_profile,
         }) => {
             let effect = lower_put_ast(PutImperativeAst::ZoneChange {
                 origin,
@@ -23831,6 +23841,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 tracked_pick,
                 enter_with_counters,
                 attach_host: None,
+                face_down_profile,
             });
             let mut clause = parsed_clause(effect);
             clause.multi_target = Some(*choice_count);
@@ -42375,6 +42386,7 @@ mod put_attach_host_lowering_tests {
             tracked_pick: AnaphorNumber::Plural,
             enter_with_counters: Vec::new(),
             attach_host,
+            face_down_profile: None,
         })
     }
 

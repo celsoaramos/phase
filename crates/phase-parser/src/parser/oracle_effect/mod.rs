@@ -78108,6 +78108,13 @@ fn try_parse_put_zone_change_parts(
             };
             let enter_transformed = destination == Zone::Battlefield
                 && parse_battlefield_transformed_qualifier(after.lower);
+            // CR 708.2a + CR 708.3: "onto the battlefield face down" puts the
+            // object onto the battlefield as a face-down 2/2 (Death in Heaven,
+            // Tezzeret, Cruel Machinist); a trailing "They're …" sentence
+            // refines the profile (`FaceDownProfileSpec`).
+            let face_down_profile = (destination == Zone::Battlefield
+                && parse_battlefield_face_down_qualifier(after.lower))
+            .then(crate::types::ability::FaceDownProfile::vanilla_2_2);
             if is_mass && enter_with_counters.is_empty() {
                 // No printed mass put-onto-battlefield card currently combines
                 // `all`/`each` with transformed, attacking, or up-to qualifiers;
@@ -78139,7 +78146,7 @@ fn try_parse_put_zone_change_parts(
                         enters_attacking: false,
                         enter_with_counters: vec![],
                         conditional_enter_with_counters: vec![],
-                        face_down_profile: None,
+                        face_down_profile: face_down_profile.clone(),
                         library_position,
                         library_shuffle: Default::default(),
                         random_order,
@@ -78210,7 +78217,7 @@ fn try_parse_put_zone_change_parts(
                     up_to,
                     enter_with_counters,
                     conditional_enter_with_counters: vec![],
-                    face_down_profile: None,
+                    face_down_profile,
                     enters_modified_if: None,
                 },
                 choice_count,
@@ -78378,6 +78385,23 @@ fn parse_battlefield_transformed_qualifier(tail_lower: &str) -> bool {
         tail_lower.as_bytes().get(pos) == Some(&b' ')
             && transformed_clause(&tail_lower[pos..]).is_ok()
     })
+}
+
+/// CR 708.2a + CR 708.3: whether a put's battlefield destination is
+/// immediately qualified "face down" ("… onto the battlefield face down
+/// [under your control]").
+fn parse_battlefield_face_down_qualifier(tail_lower: &str) -> bool {
+    preceded(
+        tag::<_, _, OracleError<'_>>(" face down"),
+        alt((
+            value((), eof),
+            value((), tag(" ")),
+            value((), tag(",")),
+            value((), tag(".")),
+        )),
+    )
+    .parse(tail_lower)
+    .is_ok()
 }
 
 /// CR 508.4 + CR 614.1: Detect inline entry-qualifier clauses ("tapped" or
