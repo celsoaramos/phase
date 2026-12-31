@@ -89369,19 +89369,25 @@ fn a_cast_this_way_gate_defers_a_consequence_but_never_a_casting_property() {
     // live before the cast and cannot be deferred past it (Brilliant Ultimatum).
     // Not CR 601.2a: that arm is about effects making a spell GAIN ABILITIES,
     // which is not what an alternative cost does.
-    let property = parse_effect_chain(
-        "Exile the top five cards of your library. An opponent separates those cards into two \
-         piles. You may play lands and cast spells from one of those piles. If you cast a \
-         spell this way, you cast it without paying its mana cost.",
-        AbilityKind::Spell,
-    );
+    // The synthetic wording without "play lands and" leaves the sentence to the
+    // general reading; the printed one is read together with its pile.
+    let [printed, property] = ["play lands and cast", "cast"].map(|verbs| {
+        parse_effect_chain(
+            &format!(
+                "Exile the top five cards of your library. An opponent separates those cards \
+                 into two piles. You may {verbs} spells from one of those piles. If you cast a \
+                 spell this way, you cast it without paying its mana cost."
+            ),
+            AbilityKind::Spell,
+        )
+    });
     // REACH GUARD for the negative assertion below. Without it the assertion also
     // passes when the sentence never lowered at all, which would make it green
     // for the wrong reason.
     //
-    // MEASURED, and NOT the obvious "no `Unimplemented` anywhere": this chain
-    // legitimately carries two, for "An opponent separates those cards into two
-    // piles" and "play lands" — neither is the sentence under test. What has to
+    // MEASURED, and NOT the obvious "no `Unimplemented` anywhere": the synthetic
+    // chain legitimately carries one, for "An opponent separates those cards into
+    // two piles", which is not the sentence under test. What has to
     // be present is the CONSEQUENT itself, and it lowers to the free-cast
     // property of the granted cast: `CastFromZone { target: ParentTarget,
     // without_paying_mana_cost: true }`. That is exactly the shape
@@ -89390,7 +89396,7 @@ fn a_cast_this_way_gate_defers_a_consequence_but_never_a_casting_property() {
     fn carries_the_free_cast_property(def: &AbilityDefinition) -> bool {
         fn walk(def: &AbilityDefinition) -> bool {
             if let Effect::CastFromZone {
-                target: TargetFilter::ParentTarget,
+                target: TargetFilter::ParentTarget | TargetFilter::ExiledBySource,
                 without_paying_mana_cost: true,
                 ..
             } = &*def.effect
@@ -89403,13 +89409,14 @@ fn a_cast_this_way_gate_defers_a_consequence_but_never_a_casting_property() {
         walk(def)
     }
     assert!(
-        carries_the_free_cast_property(&property),
+        carries_the_free_cast_property(&printed) && carries_the_free_cast_property(&property),
         "reach guard: \"you cast it without paying its mana cost\" must still lower to the \
          free-cast property of the granted cast, or the negative assertion below proves \
          nothing"
     );
     assert!(
-        !wraps_a_spell_cast_delayed_trigger(&property),
+        !wraps_a_spell_cast_delayed_trigger(&printed)
+            && !wraps_a_spell_cast_delayed_trigger(&property),
         "\"you cast it without paying its mana cost\" describes HOW the cast happens \
          (CR 601.2) and must not be deferred past it"
     );
@@ -100003,63 +100010,60 @@ fn mana_spend_rider_folds_nothing_without_a_matching_grant() {
         "colorless mana alone is relaxed: {effects:?}"
     );
 
-    for narrower in [
-        "You may cast spells from among cards in exile your opponents own with ice counters on \
-         them, and you may spend mana from snow sources as though it were mana of any color to \
-         cast those spells.",
-    ] {
-        let chain = parse_effect_chain(narrower, AbilityKind::Spell);
-        let effects = collect_chain_effects(&chain);
-        let widened = effects.iter().any(|effect| match effect {
+    let narrower = "You may cast spells from among cards in exile your opponents own with ice \
+                    counters on them, and you may spend mana from snow sources as though it \
+                    were mana of any color to cast those spells.";
+    let chain = parse_effect_chain(narrower, AbilityKind::Spell);
+    let effects = collect_chain_effects(&chain);
+    let widened = effects.iter().any(|effect| match effect {
+        Effect::CastFromZone {
+            mana_spend_permission,
+            ..
+        } => mana_spend_permission.is_some(),
+        Effect::GrantCastingPermission {
+            permission:
+                CastingPermission::PlayFromExile {
+                    mana_spend_permission,
+                    ..
+                },
+            ..
+        } => mana_spend_permission.is_some(),
+        _ => false,
+    });
+    assert!(
+        !widened,
+        "a concession narrower than \"mana\" must not widen the grant: {effects:?}"
+    );
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
             Effect::CastFromZone {
-                mana_spend_permission,
+                mana_spend_permission: None,
                 ..
-            } => mana_spend_permission.is_some(),
-            Effect::GrantCastingPermission {
-                permission:
-                    CastingPermission::PlayFromExile {
-                        mana_spend_permission,
-                        ..
-                    },
-                ..
-            } => mana_spend_permission.is_some(),
-            _ => false,
-        });
-        assert!(
-            !widened,
-            "a concession narrower than \"mana\" must not widen the grant: {effects:?}"
-        );
-        assert!(
-            effects.iter().any(|effect| matches!(
-                effect,
-                Effect::CastFromZone {
+            } | Effect::GrantCastingPermission {
+                permission: CastingPermission::PlayFromExile {
                     mana_spend_permission: None,
                     ..
-                } | Effect::GrantCastingPermission {
-                    permission: CastingPermission::PlayFromExile {
-                        mana_spend_permission: None,
-                        ..
-                    },
-                    ..
-                }
-            )),
-            "the grant the rider follows still lowers, without a concession: {effects:?}"
-        );
-        assert!(
-            effects.iter().any(|effect| matches!(
-                effect,
-                Effect::Unimplemented { name, .. }
-                    if name == UNREPRESENTABLE_MANA_SPEND_CONCESSION_GAP
-            )),
-            "the single-kind rider after a grant is an honest gap, not a static: {effects:?}"
-        );
-        assert!(
-            !effects
-                .iter()
-                .any(|effect| matches!(effect, Effect::GenericEffect { .. })),
-            "no bare board-wide static survives: {effects:?}"
-        );
-    }
+                },
+                ..
+            }
+        )),
+        "the grant the rider follows still lowers, without a concession: {effects:?}"
+    );
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Unimplemented { name, .. }
+                if name == UNREPRESENTABLE_MANA_SPEND_CONCESSION_GAP
+        )),
+        "the single-kind rider after a grant is an honest gap, not a static: {effects:?}"
+    );
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::GenericEffect { .. })),
+        "no bare board-wide static survives: {effects:?}"
+    );
 }
 
 /// CR 609.4b: a single-kind concession with NO cast grant before it

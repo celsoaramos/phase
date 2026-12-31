@@ -25343,22 +25343,26 @@ mod choice_assignment_gains_control_tests {
         );
     }
 
-    /// A3.2 (SHAPE, synthetic pair): Scrambleverse's plural "of each permanent"
-    /// is not this grammar and declines at the singular determiner. Paired
-    /// reach-guard: the singular "of the permanent" after the same player
-    /// choice is recognized.
+    /// A3.2 (SHAPE, synthetic pair): Scrambleverse's "of each permanent", where one
+    /// player may be chosen for several, names the same assignment as the singular
+    /// "of the permanent". Paired guard: another plural is not this grammar.
     #[test]
-    fn each_permanent_grammar_declines_and_the_permanent_is_recognized() {
+    fn each_permanent_and_the_permanent_are_recognized() {
+        for sentence in [
+            "each player gains control of each permanent for which they were chosen.",
+            PLAYER_SENTENCE,
+        ] {
+            assert_eq!(
+                try_parse_choice_assignment_gains_control(sentence, &player_choice()),
+                Some(ContinuationAst::ChoiceAssignmentGainsControl)
+            );
+        }
         assert_eq!(
             try_parse_choice_assignment_gains_control(
-                "each player gains control of each permanent for which they were chosen.",
+                "each player gains control of all permanents for which they were chosen.",
                 &player_choice(),
             ),
             None
-        );
-        assert_eq!(
-            try_parse_choice_assignment_gains_control(PLAYER_SENTENCE, &player_choice()),
-            Some(ContinuationAst::ChoiceAssignmentGainsControl)
         );
     }
 

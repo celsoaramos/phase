@@ -57019,8 +57019,9 @@ pub(super) fn effect_installs_continuous_effect(effect: &Effect) -> bool {
 /// `effects::repeats_per_object_player_choice`), which binds a member only to
 /// a repetition that pauses for its answer.
 ///
-/// A choice at random never pauses, so the runtime settles one player per object of any
-/// counted population ("for each nonland permanent, choose a player at random").
+/// A choice at random never pauses, so the runtime settles one player per object of a
+/// counted population ("for each nonland permanent, choose a player at random") and
+/// records nothing for a published one.
 fn clause_records_choice_assignment(clause: &ClauseIr) -> bool {
     let at_random = matches!(
         &clause.parsed.effect,
@@ -57030,14 +57031,16 @@ fn clause_records_choice_assignment(clause: &ClauseIr) -> bool {
         }
     );
     clause.repeat_for.as_ref().is_some_and(|count| {
-        count.iterates_published_population()
-            || (at_random
-                && matches!(
-                    count,
-                    QuantityExpr::Ref {
-                        qty: QuantityRef::ObjectCount { .. }
-                    }
-                ))
+        if at_random {
+            matches!(
+                count,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount { .. }
+                }
+            )
+        } else {
+            count.iterates_published_population()
+        }
     }) && clause.player_scope.is_none()
         && clause.parsed.sub_ability.is_none()
         && matches!(
