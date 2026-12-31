@@ -131087,3 +131087,52 @@ fn damage_equal_to_damage_dealt_to_it_reads_the_declared_recipient() {
         each.effect
     );
 }
+
+/// CR 101.4 + CR 608.2c + CR 109.5: "Each player with the highest number loses
+/// that much life. If you are one of those players, …" (Menacing Ogre) — "that
+/// much" is each such player's own chosen number, and the gate asks whether
+/// you are among the players the clause before named. With no earlier player
+/// scope, "those players" has no antecedent and the gate is not read.
+#[test]
+fn one_of_those_players_gate_reads_the_prior_player_scope() {
+    let def = parse_effect_chain(
+        "Each player secretly chooses a number. Then those numbers are revealed. Each player with the highest number loses that much life. If you are one of those players, draw a card.",
+        AbilityKind::Spell,
+    );
+    let lose = def
+        .sub_ability
+        .as_deref()
+        .and_then(|reveal| reveal.sub_ability.as_deref())
+        .expect("reveal then life loss");
+    let Effect::LoseLife { amount, .. } = &*lose.effect else {
+        panic!("{:?}", lose.effect);
+    };
+    assert_eq!(
+        *amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::PlayerChosenNumber {
+                player: PlayerScope::ScopedPlayer,
+            }
+        }
+    );
+    let scope = lose.player_scope.clone().expect("highest-number scope");
+    let draw = lose.sub_ability.as_deref().expect("gated draw");
+    assert!(
+        matches!(&*draw.effect, Effect::Draw { .. }),
+        "{:?}",
+        draw.effect
+    );
+    assert_eq!(
+        draw.condition,
+        Some(AbilityCondition::ScopedPlayerMatches { filter: scope })
+    );
+
+    let bare = parse_effect_chain(
+        "If you are one of those players, draw a card.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !format!("{bare:?}").contains("ScopedPlayerMatches"),
+        "{bare:?}"
+    );
+}

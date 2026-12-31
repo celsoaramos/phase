@@ -69208,6 +69208,15 @@ fn strip_chain_leading_conditional(
             );
         }
     }
+    if let Some((condition, body)) = strip_one_of_those_players_guard(text, clauses) {
+        return (
+            Some(LeadingCondition::Ordinary(
+                Box::new(condition),
+                LeadingConditionRoute::General,
+            )),
+            body,
+        );
+    }
     if let Some((condition, body)) = strip_scoped_discard_rider(text, clauses) {
         return (
             Some(LeadingCondition::Ordinary(
@@ -69308,6 +69317,30 @@ fn has_optional_scoped_discard_antecedent(prior: &[ClauseIr]) -> bool {
                 ..
             } if selection.is_chosen())
         })
+}
+
+/// CR 608.2c + CR 109.5: "If you are one of those players, <instruction>"
+/// (Menacing Ogre: "Each player with the highest number loses that much life.
+/// If you are one of those players, …"). "Those players" are the players the
+/// clause right before named, so the gate asks whether you are among that
+/// clause's player scope. `None` when that clause names no player scope.
+fn strip_one_of_those_players_guard(
+    text: &str,
+    prior: &[ClauseIr],
+) -> Option<(AbilityCondition, String)> {
+    let filter = prior.last()?.player_scope.clone()?;
+    let (head, body) = conditions::split_leading_conditional(text)?;
+    let lower = head.to_lowercase();
+    let phrase = conditions::parse_leading_conditional_prefix(&lower)?;
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("you are "), tag("you're "))),
+        tag("one of "),
+        alt((tag("those players"), tag("them"))),
+        opt(tag(",")),
+    ))
+    .parse(phrase.trim())
+    .ok()?;
+    Some((AbilityCondition::ScopedPlayerMatches { filter }, body))
 }
 
 /// CR 701.9c + CR 608.2c: A discard rider whose antecedent is a coordinated

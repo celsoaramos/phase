@@ -42263,8 +42263,34 @@ fn scoped_player_matches_filter(
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::ControlsCount { .. }
-        | PlayerFilter::TrackedSetPossessor { .. }
-        | PlayerFilter::PlayerAttribute { .. } => false,
+        | PlayerFilter::TrackedSetPossessor { .. } => false,
+        // CR 608.2c + CR 109.5: "if you are one of those players" after "each
+        // player with the highest number …" (Menacing Ogre) — the candidate
+        // satisfies the relation and its own scalar compares to `value`, read
+        // exactly as the `player_scope` iteration reads it for that player.
+        PlayerFilter::PlayerAttribute {
+            relation,
+            attr,
+            comparator,
+            value,
+        } => {
+            let Some(player) = state.players.iter().find(|p| p.id == candidate) else {
+                return false;
+            };
+            crate::game::players::matches_relation(state, candidate, controller, *relation) && {
+                let threshold = crate::game::quantity::resolve_quantity_with_ctx(
+                    state,
+                    value,
+                    controller,
+                    crate::game::quantity::QuantityContext {
+                        scoped_player: Some(candidate),
+                        ..crate::game::quantity::QuantityContext::new(ability.source_id)
+                    },
+                );
+                candidate_player_scalar_with_state(state, player, controller, attr)
+                    .is_some_and(|lhs| comparator.evaluate(lhs, threshold))
+            }
+        }
     }
 }
 

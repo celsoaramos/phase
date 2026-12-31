@@ -1029,3 +1029,86 @@ fn whipkeeper_reads_only_its_targets_damage() {
     assert_eq!(runner.state().objects[&other].damage_marked, 2);
     assert!(runner.state().objects[&whipkeeper].tapped);
 }
+
+// ── Menacing Ogre ───────────────────────────────────────────────────────────
+
+const MENACING_OGRE: &str = "Trample, haste\nWhen this creature enters, each player secretly chooses a number. Then those numbers are revealed. Each player with the highest number loses that much life. If you are one of those players, put two +1/+1 counters on this creature.";
+
+/// Three players; P0 casts Menacing Ogre and each player answers the secret
+/// number with `numbers[seat]`. Returns the runner, the Ogre, and the seats in
+/// the order they were asked.
+fn menacing_ogre(numbers: [&str; 3]) -> (GameRunner, ObjectId, Vec<PlayerId>) {
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    let ogre = sc
+        .add_creature_to_hand_from_oracle(P0, "Menacing Ogre", 3, 3, MENACING_OGRE)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&ogre].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: ogre,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut asked = Vec::new();
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { player, .. } => {
+                asked.push(player);
+                act(
+                    &mut runner,
+                    GameAction::ChooseOption {
+                        choice: numbers[player.0 as usize].to_string(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() && asked.len() == 3 => {
+                break;
+            }
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert_eq!(asked.len(), 3, "every player chooses a number");
+    (runner, ogre, asked)
+}
+
+fn plus_one_counters(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 101.4 + CR 608.2c: you and P1 tie for the highest number, so each of you
+/// loses that much life and the Ogre gets two +1/+1 counters; P2 is untouched.
+#[test]
+fn menacing_ogre_drains_the_tied_highest_and_grows_when_you_are_one() {
+    let (runner, ogre, asked) = menacing_ogre(["5", "5", "2"]);
+    assert_eq!(asked, vec![P0, P1, P2]);
+    assert_eq!(lives(&runner), vec![15, 15, 20]);
+    assert_eq!(plus_one_counters(&runner, ogre), 2);
+}
+
+/// Control: when you didn't choose the highest number, only the players who
+/// did lose life, each their own number, and the Ogre gets no counters.
+#[test]
+fn menacing_ogre_does_not_grow_when_you_are_not_among_the_highest() {
+    let (runner, ogre, _) = menacing_ogre(["1", "3", "3"]);
+    assert_eq!(lives(&runner), vec![20, 17, 17]);
+    assert_eq!(plus_one_counters(&runner, ogre), 0);
+}
+
+/// Everyone choosing 0 ties for the highest number: nobody loses life and you
+/// are one of those players, so the Ogre still gets its counters.
+#[test]
+fn menacing_ogre_grows_when_everyone_chooses_zero() {
+    let (runner, ogre, _) = menacing_ogre(["0", "0", "0"]);
+    assert_eq!(lives(&runner), vec![20, 20, 20]);
+    assert_eq!(plus_one_counters(&runner, ogre), 2);
+}

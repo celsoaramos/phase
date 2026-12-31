@@ -1984,6 +1984,45 @@ fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&Ab
     }
 }
 
+/// CR 101.4 + CR 608.2c: "Each player with the highest number loses that much
+/// life" (Menacing Ogre). The clause iterates the players whose secretly
+/// chosen number equals the highest one, and "that much" names that number:
+/// each such player's own chosen number. Bound only when an earlier
+/// instruction of the same ability had the players choose a number, so a
+/// "that much" fed by a trigger event keeps its event reading.
+fn bind_that_much_to_scoped_chosen_number(
+    def: &mut AbilityDefinition,
+    prior: &[AbilityDefinition],
+) {
+    let Some(PlayerFilter::PlayerAttribute {
+        attr, comparator, ..
+    }) = &def.player_scope
+    else {
+        return;
+    };
+    let chosen = QuantityRef::PlayerChosenNumber {
+        player: PlayerScope::ScopedPlayer,
+    };
+    if **attr != chosen || *comparator != Comparator::EQ {
+        return;
+    }
+    let players_chose_a_number = prior.iter().any(|d| {
+        matches!(
+            &*d.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::NumberRange { .. },
+                ..
+            }
+        )
+    });
+    if !players_chose_a_number {
+        return;
+    }
+    if let Some(amount) = scalar_amount_mut(def.effect.as_mut()) {
+        amount.rebind_event_context_amount(&chosen);
+    }
+}
+
 /// CR 115.1 + CR 608.2c: "Choose any target, then mill three cards. ~ deals
 /// damage to that permanent or player …" (Heretic's Punishment). When an
 /// earlier instruction of the same ability only designated a target that may
@@ -4840,6 +4879,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         } else if let Some(scope) = per_seat_reveal_follow_up_scope(&def, defs.last()) {
             def.player_scope = Some(scope);
         }
+        bind_that_much_to_scoped_chosen_number(&mut def, &defs);
         // CR 101.4 + CR 800.4: Stamp the turn-order override from the chunk's
         // "Starting with you, " prefix (Join Forces). The iteration site reads
         // this via `players::apnap_order_from(state, starting_with, controller)`
