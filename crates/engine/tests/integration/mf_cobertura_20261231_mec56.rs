@@ -1308,3 +1308,84 @@ fn urzas_sylex_spares_the_lands_every_player_chose() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Do or Die — "Separate all creatures target player controls into two piles.
+// Destroy all creatures in the pile of that player's choice. They can't be
+// regenerated." (CR 700.3: you separate, the target player chooses, and the
+// chosen pile is destroyed without regeneration, CR 701.19c.)
+// ---------------------------------------------------------------------------
+
+const DO_OR_DIE: &str = "Separate all creatures target player controls into two piles. Destroy all creatures in the pile of that player's choice. They can't be regenerated.";
+
+#[test]
+fn do_or_die_destroys_the_pile_the_target_player_chooses() {
+    use engine::types::ability::{ReplacementDefinition, TargetFilter};
+    use engine::types::game_state::PileSide;
+    use engine::types::replacements::ReplacementEvent;
+    let mut s = GameScenario::new_n_player(3, 77);
+    s.at_phase(Phase::PreCombatMain);
+    let kept = s.add_creature(P1, "Kept Bear", 2, 2).id();
+    // Infrastructure: the shield a regeneration ability would create.
+    let shielded = {
+        let mut builder = s.add_creature(P1, "Shielded Wolf", 3, 3);
+        let id = builder.id();
+        builder.with_replacement_definition(
+            ReplacementDefinition::new(ReplacementEvent::Destroy)
+                .valid_card(TargetFilter::SelfRef)
+                .description("Regenerate".to_string())
+                .regeneration_shield(),
+        );
+        id
+    };
+    let lost = s.add_creature(P1, "Lost Elk", 3, 3).id();
+    let mine = s.add_creature(P0, "My Bear", 2, 2).id();
+    let far = s
+        .add_creature(engine::types::player::PlayerId(2), "Far Wolf", 2, 2)
+        .id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Do or Die", false, DO_OR_DIE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let outcome = runner.cast(spell).target_players(&[P1]).resolve();
+    match outcome.final_waiting_for() {
+        WaitingFor::SeparatePilesPartition {
+            player, eligible, ..
+        } => {
+            assert_eq!(*player, P0, "the caster separates");
+            assert_eq!(eligible.len(), 3, "only the target player's creatures");
+            assert!(!eligible.contains(&mine) && !eligible.contains(&far));
+        }
+        other => panic!("expected the partition, got {}", other.variant_name()),
+    }
+    runner
+        .act(GameAction::SubmitPilePartition { pile_a: vec![kept] })
+        .expect("partition accepted");
+    match &runner.state().waiting_for {
+        WaitingFor::SeparatePilesChoice { player, .. } => {
+            assert_eq!(*player, P1, "the target player chooses")
+        }
+        other => panic!("expected the pile choice, got {}", other.variant_name()),
+    }
+    runner
+        .act(GameAction::ChoosePile { pile: PileSide::B })
+        .expect("pile choice accepted");
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(kept), Zone::Battlefield, "the other pile stays");
+    assert_eq!(zone(lost), Zone::Graveyard, "the chosen pile is destroyed");
+    assert_eq!(
+        zone(shielded),
+        Zone::Graveyard,
+        "a regeneration shield does not save it"
+    );
+    assert_eq!(
+        zone(mine),
+        Zone::Battlefield,
+        "control: the caster's creature"
+    );
+    assert_eq!(
+        zone(far),
+        Zone::Battlefield,
+        "control: a third player's creature"
+    );
+}

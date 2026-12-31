@@ -155,6 +155,19 @@ fn try_parse_target_player_separate(text: &str, kind: AbilityKind) -> Option<Eff
     .parse(text);
     let (rest, object_filter) = res.ok()?;
     let rest = rest.trim_start_matches('.').trim_start();
+    // CR 700.3 + CR 608.2c: "Destroy all creatures in the pile of that player's
+    // choice. They can't be regenerated." (Do or Die) — the target player picks
+    // the pile and the instruction itself acts on that pile's members.
+    if let Some(chosen_pile_effect) = parse_target_player_chosen_pile_instruction(rest, kind) {
+        return Some(Effect::SeparateIntoPiles {
+            partition_subject: VoterScope::TargetPlayerByController,
+            object_filter,
+            chooser: PlayerScope::Target,
+            chosen_pile_effect: Box::new(chosen_pile_effect),
+            pile_source: PileSource::Battlefield,
+            unchosen_pile_effect: None,
+        });
+    }
     // "That player <verb> all <noun> in the pile of their choice." — the verb
     // clause is parsed by the chain parser once the pile tail is removed.
     let res: nom::IResult<&str, &str, OracleError<'_>> = nom::sequence::terminated(
@@ -188,6 +201,29 @@ fn try_parse_target_player_separate(text: &str, kind: AbilityKind) -> Option<Eff
         pile_source: PileSource::Battlefield,
         unchosen_pile_effect: None,
     })
+}
+
+/// CR 700.3 + CR 608.2c: "<Mass instruction> in the pile of that player's
+/// choice[. They can't be regenerated.]" — the imperative form of the target
+/// player's pile choice. The mass instruction is lowered to its per-member form
+/// by [`parse_mass_pile_disposition`]; a trailing rider sentence folds into it.
+fn parse_target_player_chosen_pile_instruction(
+    text: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let res: nom::IResult<&str, &str, OracleError<'_>> = nom::sequence::terminated(
+        nom::bytes::complete::take_until(" in the pile of that player's choice"),
+        (tag(" in the pile of that player's choice"), opt(tag("."))),
+    )
+    .parse(text);
+    let (rider, instruction) = res.ok()?;
+    let rider = rider.trim().trim_end_matches('.');
+    let clause = if rider.is_empty() {
+        instruction.to_string()
+    } else {
+        format!("{instruction}. {rider}")
+    };
+    parse_mass_pile_disposition(&clause, kind)
 }
 
 /// CR 700.3 + CR 102.2 + CR 608.2c: "Each player separates all [permanents] they
@@ -1195,5 +1231,43 @@ mod parent_controller_population_tests {
                     if reference.as_ref() == &TargetFilter::ParentTarget
             )));
         }
+    }
+
+    /// CR 700.3 + CR 608.2c: the imperative target-player pile form — the
+    /// instruction names the pile "of that player's choice" and a rider
+    /// sentence folds into its per-member form; the Liliana −6 sentence and a
+    /// pile with no instruction stay outside it.
+    #[test]
+    fn target_player_chosen_pile_instruction_lowers_to_its_member_form() {
+        let parsed = parse_target_player_chosen_pile_instruction(
+            "Destroy all creatures in the pile of that player's choice. They can't be regenerated.",
+            AbilityKind::Spell,
+        )
+        .expect("the destroy instruction acts on the chosen pile");
+        assert!(matches!(
+            parsed.effect.as_ref(),
+            Effect::Destroy {
+                target: TargetFilter::ParentTarget,
+                cant_regenerate: true,
+            }
+        ));
+        let plain = parse_target_player_chosen_pile_instruction(
+            "Tap all creatures in the pile of that player's choice.",
+            AbilityKind::Spell,
+        )
+        .expect("a rider is optional");
+        assert!(matches!(
+            plain.effect.as_ref(),
+            Effect::SetTapState {
+                target: TargetFilter::ParentTarget,
+                scope: EffectScope::Single,
+                ..
+            }
+        ));
+        assert!(parse_target_player_chosen_pile_instruction(
+            "That player sacrifices all permanents in the pile of their choice.",
+            AbilityKind::Spell,
+        )
+        .is_none());
     }
 }
