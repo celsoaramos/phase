@@ -12,8 +12,8 @@
    "trechos": [
     "{1}, {T}: Until end of turn, creatures your opponents control lose hexproof and shroud and can't have hexproof or shroud."
    ],
-   "resultado": "defeito",
-   "nota": "Só tira hexproof e shroud; falta 'não podem ter hexproof ou shroud' até o fim do turno."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. As criaturas de todos os oponentes perdem hexproof e shroud e não podem ganhá-los de volta até o fim do turno; as suas ficam como estão; mesa de 3 jogadores."
   },
   {
    "carta": "Assault Suit",
@@ -30,8 +30,8 @@
    "trechos": [
     "Whenever a player attacks enchanted player with one or more creatures, that attacking player may tap or untap target permanent of their choice."
    ],
-   "resultado": "defeito",
-   "nota": "Só vira (tap); falta a escolha entre virar e desvirar, feita pelo jogador que ataca."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Quem ataca o jogador encantado escolhe o alvo, decide se usa e escolhe entre virar e desvirar; mesa de 3 jogadores."
   },
   {
    "carta": "Hostage Taker",
@@ -75,8 +75,8 @@
    "trechos": [
     "You may have this creature enter as a copy of any creature on the battlefield, except it enters with X additional +1/+1 counters on it."
    ],
-   "resultado": "defeito",
-   "nota": "Faltam os X marcadores +1/+1 na cópia."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. A cópia entra com os X marcadores +1/+1 pagos; com X = 0 não ganha nenhum, e recusar a cópia também não."
   },
   {
    "carta": "Bathe in Light",
@@ -140,8 +140,8 @@
     "Put that card onto the battlefield and attach Shifting Shadow to it",
     "then put all other cards revealed this way on the bottom of your library in a random order."
    ],
-   "resultado": "defeito",
-   "nota": "Não anexa a Aura à nova criatura."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Destrói a criatura, põe em campo a primeira criatura revelada e a Aura passa para ela."
   },
   {
    "carta": "Sword of Hours",
@@ -149,8 +149,8 @@
    "trechos": [
     "If the result is greater than the damage dealt or the result is 12, double the number of +1/+1 counters on that creature."
    ],
-   "resultado": "defeito",
-   "nota": "Falta a rolagem de d12; dobra os marcadores sempre."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Rola o d12 e só dobra os marcadores se o resultado passa do dano causado ou é 12."
   },
   {
    "carta": "Sword of the Paruns",
@@ -177,8 +177,8 @@
    "trechos": [
     "You may have this creature enter as a copy of any creature on the battlefield, except if this creature was embalmed, the token has no mana cost, it's white, and it's a Zombie in addition to its other types."
    ],
-   "resultado": "defeito",
-   "nota": "O tipo Zumbi entra sempre; falta a parte do embalsamar (branca, sem custo de mana, Zumbi só no token)."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Conjurado da mão é uma cópia igual ao original; branco, sem custo de mana e Zumbi só no token do embalsamar."
   },
   {
    "carta": "Swift Reconfiguration",
@@ -222,8 +222,8 @@
    "trechos": [
     "As long as you're the monarch, damage doesn't cause you to lose life."
    ],
-   "resultado": "defeito",
-   "nota": "A estática não tem efeito ('dano não faz você perder vida' enquanto é monarca)."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Enquanto você é o monarca o dano não tira vida, mas é causado: o vínculo com a vida funciona e o dano de combate toma a coroa; mesa de 3 jogadores."
   },
   {
    "carta": "Arterial Alchemy",
@@ -277,8 +277,8 @@
     "and up to one Elf card from among them into your hand.",
     "Put the rest on the bottom of your library in a random order."
    ],
-   "resultado": "defeito",
-   "nota": "Só a parte do terreno; falta 'até um card de Elfo para a mão'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. A segunda escolha \"and up to one Elf card\" com o verbo elidido virou a segunda retenção do Dig: o terreno entra virado, só o Elf pode ir para a mão e o resto vai para o fundo; recusando as duas, as seis voltam ao fundo (CR 608.2c + CR 701.20e)."
   },
   {
    "carta": "Brass Infiniscope",
@@ -332,8 +332,8 @@
     "At the beginning of each upkeep, creatures you control gain flying until end of turn if a creature you control has flying.",
     "The same is true for fear, first strike, double strike, landwalk, protection, trample, and vigilance."
    ],
-   "resultado": "defeito",
-   "nota": "Landwalk fica como palavra-chave desconhecida, e a condição é contínua em vez de checada na resolução."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. O que as criaturas ganham é decidido na resolução e dura até o fim do turno, mesmo se quem tinha a habilidade morrer; landwalk e proteção passam as habilidades concretas."
   },
   {
    "carta": "Conspicuous Snoop",
@@ -341,8 +341,8 @@
    "trechos": [
     "As long as the top card of your library is a Goblin card, this creature has all activated abilities of that card."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'jogue com o card do topo revelado' e a concessão das habilidades ativadas do Goblin do topo."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Enquanto o topo do grimório é um card de Goblin, a criatura tem e usa as habilidades ativadas dele; quando o topo deixa de ser Goblin, elas somem (CR 401.2 + CR 613.1f)."
   },
   {
    "carta": "Contaminant Grafter",
@@ -396,8 +396,8 @@
    "trechos": [
     "If two cards that share all their card types were milled this way, sacrifice this enchantment."
    ],
-   "resultado": "defeito",
-   "nota": "Sacrifica sempre; falta a condição de os dois cards moídos compartilharem todos os tipos."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Só é sacrificada se as duas cartas trituradas têm exatamente os mesmos tipos; duas cópias juntas pedem a ordem dos gatilhos."
   },
   {
    "carta": "Dinosaurs on a Spaceship",
@@ -460,8 +460,8 @@
    "trechos": [
     "You may have this enchantment enter as a copy of an enchantment you control"
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'entrar como cópia de um encantamento que você controla'; só sobra o gatilho concedido a si mesma."
+   "resultado": "certa",
+   "nota": "Já corrigida na card/mf-relatos-20261230-14; a linha saiu do confirmed-misparses.toml. Entra como cópia do encantamento, e na manutenção pode sair e voltar como outra cópia."
   },
   {
    "carta": "Field-Tested Frying Pan",
@@ -507,8 +507,8 @@
    "trechos": [
     "You may have this creature enter as a copy of any creature on the battlefield, except it has vanishing 3 if that creature doesn't have vanishing."
    ],
-   "resultado": "defeito",
-   "nota": "Põe Vanishing 3 sempre, mesmo se a criatura copiada já tem vanishing, e a cópia não entra com os 3 marcadores de tempo."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Ganha vanishing 3 e entra com três marcadores de tempo só se a criatura copiada não tem vanishing; se tem, vale o dela."
   },
   {
    "carta": "Fugitive of the Judoon",
@@ -554,8 +554,8 @@
     "Idris has all activated and triggered abilities of the exiled card",
     "and gets +X/+X, where X is the exiled card's mana value."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'tem todas as habilidades ativadas e desencadeadas do card exilado'; só o +X/+X está lá."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Tem as habilidades ativadas e desencadeadas do artefato exilado e o +X/+X; o artefato volta quando ela sai."
   },
   {
    "carta": "Illuna, Apex of Wishes",
@@ -635,8 +635,8 @@
    "trechos": [
     "Whenever an enchanted creature or enchantment creature you control attacks, draw a card."
    ],
-   "resultado": "defeito",
-   "nota": "Mesa de 3: uma criatura encantada por outra Aura ataca e não compra; o filtro só aceita a criatura encantada pela própria Kestia."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Compra por qualquer criatura encantada, ou criatura encantamento, sua que ataque, não só pela que Kestia encanta."
   },
   {
    "carta": "Kheru Mind-Eater",
@@ -663,8 +663,8 @@
    "trechos": [
     "Spend this mana only to cast a creature spell of the chosen type or a legendary creature spell."
    ],
-   "resultado": "defeito",
-   "nota": "A mana da Ringhart Crest só serve para o tipo escolhido; falta 'ou uma mágica de criatura lendária'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. A mana da Ringhart Crest paga criatura do tipo escolhido ou criatura lendária, e nada mais."
   },
   {
    "carta": "Lazav, Dimir Mastermind",
@@ -690,8 +690,8 @@
    "trechos": [
     "When this creature enters, create a 1/1 blue Wizard creature token with \"{1}, Sacrifice this token: Counter target noncreature spell unless its controller pays {1}.\""
    ],
-   "resultado": "defeito",
-   "nota": "O token Wizard sai sem a habilidade de anular; o 'unless pays {1}' foi parar no gatilho de entrada."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. O token Wizard tem a habilidade de anular a menos que o controlador pague {1}; a entrada da criatura não pede pagamento."
   },
   {
    "carta": "March from Velis Vel",
@@ -700,8 +700,8 @@
     "Choose a nonbasic land type.",
     "Each land you control of that type becomes a copy of target creature you control until end of turn and gains haste until end of turn."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'e ganham ímpeto até o fim do turno'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Só os seus terrenos do tipo escolhido viram cópia da criatura, com ímpeto, e voltam no fim do turno."
   },
   {
    "carta": "March of the Canonized",
@@ -736,8 +736,8 @@
    "trechos": [
     "You may have Moritte enter as a copy of a permanent you control, except it's legendary and snow in addition to its other types and, if it's a creature, it enters with two additional +1/+1 counters on it and has changeling."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'snow' e os dois marcadores +1/+1 a mais quando copia uma criatura."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Copiando criatura fica lendária, da neve, com dois marcadores +1/+1 e changeling; copiando um artefato fica só lendária e da neve."
   },
   {
    "carta": "Mr. Foxglove",
@@ -764,8 +764,8 @@
     "When this creature enters, you may reveal X black cards in your hand.",
     "If you do, target creature gets -X/-X until end of turn."
    ],
-   "resultado": "defeito",
-   "nota": "Falta revelar X cards pretos; o −X/−X usa o X do custo (zero)."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. \"reveal X black cards in your hand\" deixa escolher quantas cartas pretas revelar, e o -X/-X usa esse número: revelando duas, a 4/4 do oponente fica 2/2 (CR 107.3f + CR 107.3i)."
   },
   {
    "carta": "Noble Quarry",
@@ -800,8 +800,8 @@
    "trechos": [
     "As long as you have the city's blessing, they also have vigilance."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'com a bênção da cidade elas também têm vigilância'; a estática ficou vazia."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. \"they also have vigilance\" vale para as criaturas do tipo escolhido enquanto você tem a bênção da cidade; sem a bênção, só o +1/+1 (CR 611.3a)."
   },
   {
    "carta": "Roar of Resistance",
@@ -854,8 +854,8 @@
    "trechos": [
     "If you win, at the beginning of your next main phase, you may add an amount of {C} equal to that spell's mana value."
    ],
-   "resultado": "defeito",
-   "nota": "Mesa de 3: anula e ganha o clash, mas a mana fica para a fase principal pré-combate do próximo turno; pula a fase principal pós-combate do mesmo turno."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. \"your next main phase\" dispara na primeira fase principal do controlador que começar, inclusive a pós-combate do mesmo turno; clash perdido não dá mana (CR 505.1 + CR 603.7a)."
   },
   {
    "carta": "Shields of Velis Vel",
@@ -956,8 +956,8 @@
    "trechos": [
     "When you cast a spell this way, its owner loses life equal to its mana value."
    ],
-   "resultado": "defeito",
-   "nota": "A perda de vida dispara na próxima mágica que você conjurar, qualquer uma; falta 'conjurada desta forma' (o card exilado)."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Exila o topo do grimório do oponente sorteado, e só conjurar esse card faz o dono dele perder vida igual ao valor de mana; outra mágica não dispara nada (CR 608.2c + CR 603.7c)."
   },
   {
    "carta": "Tower Winder",
@@ -1002,8 +1002,8 @@
    "trechos": [
     "Put that card onto the battlefield and the rest on the bottom of your library in a random order."
    ],
-   "resultado": "defeito",
-   "nota": "O terreno exilado não entra no campo; só o resto vai para o fundo."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. O terreno achado pelo exílio entra no campo e as cartas puladas vão para o fundo; ela vai para o exílio com três marcadores de tempo (CR 608.2c)."
   },
   {
    "carta": "Voracious Bibliophile",
@@ -1011,8 +1011,8 @@
    "trechos": [
     "Whenever you cast a spell with one or more targets, draw that many cards."
    ],
-   "resultado": "defeito",
-   "nota": "Dispara em qualquer mágica sua; falta 'com um ou mais alvos', e o número de cards não é o de alvos."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Só dispara com mágica que tem alvo e compra uma carta por alvo; mesa de 3 jogadores."
   },
   {
    "carta": "Vraska the Unseen",
@@ -1076,8 +1076,8 @@
     "III — Put all creature cards exiled with this enchantment onto the battlefield face down under your control.",
     "They're 2/2 Cyberman artifact creatures."
    ],
-   "resultado": "defeito",
-   "nota": "O capítulo III devolve as criaturas com a face para cima; falta 'com a face para baixo, como artefatos criatura Cyberman 2/2'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. O capítulo III põe as criaturas exiladas pela Saga viradas para baixo sob o seu controle, como 2/2 Cyberman artefato; o que outro efeito exilou fica no exílio (CR 708.2a + CR 708.3)."
   },
   {
    "carta": "Haldir, Lórien Lieutenant",
@@ -1113,8 +1113,8 @@
     "This creature must be blocked by exactly one creature if able.",
     "Whenever this creature attacks, create X tokens that are copies of it and that are tapped and attacking, where X is the number of creatures defending player controls."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'deve ser bloqueada por exatamente uma criatura se possível'; virou uma habilidade vazia."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Ela e as cópias devem ser bloqueadas por exatamente uma criatura cada, se possível; X conta só as criaturas do jogador defensor; mesa de 3 jogadores."
   },
   {
    "carta": "Planar Chaos",
@@ -1132,8 +1132,8 @@
     "If a creature card with flying was exiled with this creature's delve ability, this creature has flying.",
     "The same is true for first strike, double strike, deathtouch, haste, hexproof, indestructible, lifelink, reach, trample, and vigilance."
    ],
-   "resultado": "defeito",
-   "nota": "Ganha todas as palavras-chave sem condição; falta checar as criaturas exiladas pelo delve."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec55; a linha saiu do confirmed-misparses.toml. Só tem as palavras-chave das criaturas exiladas pelo delve dela; sem nenhuma, não ganha nada."
   },
   {
    "carta": "The First Doctor",
