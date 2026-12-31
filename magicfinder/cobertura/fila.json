@@ -971,10 +971,10 @@
   },
   {
    "carta": "Gauntlets of Chaos",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 20,
-   "motivo": "trocar o controle de uma permanente sua por uma do oponente que compartilhe um tipo, depois destruir as Auras delas: falta a troca com tipo compartilhado e a condição de troca efetuada (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: o segundo alvo precisa ser artefato, criatura ou terreno em comum com o primeiro; feita a troca, as Auras dos dois são destruídas; mesa de 3 jogadores; teste gauntlets_of_chaos_exchanges_and_destroys_the_auras",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Tahngarth, First Mate",
@@ -2715,17 +2715,17 @@
   },
   {
    "carta": "Confusion in the Ranks",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 281,
-   "motivo": "Trocar o controle do permanente que entrou com um alvo escolhido pelo seu controlador que compartilhe tipo não é representável. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: quem controla a permanente que entrou escolhe o alvo, entre as dos outros jogadores que têm um tipo em comum; mesa de 3 jogadores; teste confusion_in_the_ranks_lets_the_entering_side_choose",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Exchange of Words",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 282,
-   "motivo": "trocar as caixas de texto de duas criaturas: o motor não tem troca de texto",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: as duas criaturas trocam todo o texto de regras enquanto o encantamento está em campo; nome, tipos e P/R ficam; se um alvo some, nada muda; testes exchange_of_words_swaps_the_rules_text_while_it_stays e exchange_of_words_does_nothing_with_one_target_gone",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Stitcher Geralf",
@@ -6260,10 +6260,10 @@
   },
   {
    "carta": "Mana Short",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 581,
-   "motivo": "\"loses all unspent mana\" por efeito precisa passar pelas substituições \"If you would lose unspent mana, that mana becomes X instead\" (CR 614.1a + CR 616.1); só existe o caminho do fim de etapa",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: vira os terrenos do jogador alvo e esvazia a reserva dele, mesmo que ele não perca mana no fim das etapas; mesa de 3 jogadores; teste mana_short_empties_the_target_players_pool",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Omarthis, Ghostfire Initiate",
@@ -6496,9 +6496,10 @@
   },
   {
    "carta": "Deadpool, Trading Card",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 1,
-   "motivo": "trocar a caixa de texto com outra criatura: não existe camada de troca de texto no motor"
+   "motivo": "lido e jogado: ao entrar pode trocar a caixa de texto com outra criatura, escolhida sem alvo; pode recusar; testes deadpool_trades_his_text_box_as_he_enters e deadpool_may_keep_his_text_box",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Fluttershy",
@@ -9649,9 +9650,9 @@
   },
   {
    "carta": "Legerdemain",
-   "estado": "bloqueada",
-   "motivo": "\"another target permanent that shares one of those types with it\": a legalidade do segundo alvo depende do primeiro (compartilhar artefato ou criatura com ele); o motor não tem filtro de alvo que se refira a um alvo anterior do mesmo feitiço",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: só troca permanentes que têm em comum artefato ou criatura; teste legerdemain_needs_a_shared_artifact_or_creature_type",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Strength of the Tajuru",
@@ -9768,9 +9769,9 @@
   },
   {
    "carta": "Power Sink",
-   "estado": "bloqueada",
-   "motivo": "\"lose all unspent mana\" por efeito precisa passar pelas substituições \"If you would lose unspent mana, that mana becomes X instead\" (CR 614.1a, escolha CR 616.1 quando há tipos diferentes); o motor só tem esse caminho no esvaziamento de fim de etapa",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: só quem não pagou vira os terrenos e perde toda a mana; teste power_sink_empties_the_pool_only_when_unpaid",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Surgical Extraction",
@@ -10019,9 +10020,9 @@
   },
   {
    "carta": "Wyll's Reversal",
-   "estado": "bloqueada",
-   "motivo": "o alvo \"spell or ability with one or more targets\" sai como só mágica (a parte \"or ability with one or more targets\" sobra), a troca de alvos não fica presa ao alvo escolhido e o d20 ainda precisa somar o maior poder entre suas criaturas; três peças ao mesmo tempo",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: O alvo agora é mágica ou habilidade com um ou mais alvos (CR 115.9a): a propriedade \"com um único alvo\" virou contagem com comparador (EQ 1 / GE 1), e o \"that spell or ability\" das duas faixas do d20 aponta para o alvo escolhido. Teste wyll_s_reversal_redirects_and_copies_the_chosen_spell_at_15_or_more: com Worldspine Wurm (poder 15) o d20 cai em 15+, o Shock de P0 é redirecionado para P1 e copiado, e P1 fica com 16. Teste wyll_s_reversal_cannot_choose_a_spell_without_targets: uma Divination na pilha não é alvo legal. Parser: chosen_stack_object_with_one_or_more_targets_is_the_retarget_subject.",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "You Cannot Pass!",
@@ -10279,9 +10280,9 @@
   },
   {
    "carta": "Intrude on the Mind",
-   "estado": "bloqueada",
-   "motivo": "\"Reveal the top five cards of your library and separate them into two piles. An opponent chooses one of those piles\": a pilha de cartas reveladas do topo (PileSource::RevealedFromLibraryTop) só conhece o oponente separando e você escolhendo; aqui é você quem separa e um oponente quem escolhe, a revelação vem na mesma frase da separação, e o leitor de pilhas no meio da cadeia consome o resto do texto, então o Thopter com \"+1/+1 counter on it for each card put into your graveyard this way\" ficaria sem leitura",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: você separa as pilhas, um oponente escolhe, e o Tóptero conta as cartas que foram para o cemitério; mesa de 3 jogadores; teste intrude_on_the_mind_counts_the_pile_put_into_the_graveyard",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Spoils of the Vault",
@@ -15558,9 +15559,9 @@
   },
   {
    "carta": "Cobra Trap",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: O custo alternativo {G} virou um efeito PayCost na resolução; falta o custo alternativo com a condição de permanente destruída por oponente.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito; lido e jogado: O custo alternativo {G} virou um casting option com condição: uma permanente não criatura sua destruída neste turno por mágica ou habilidade de um oponente (CR 701.8a + CR 609.1 + CR 118.9). O motor passou a guardar cada destruição do turno (com quem a causou) e a nova QuantityRef DestroyedThisTurn lê esse registro. No teste, o Shatter de P1 destrói o Sol Ring de P0 e o Cobra Trap sai por {G} e cria quatro Snakes; com o Shatter conjurado pelo próprio P0, a condição falha e {G} não basta. Testes cobra_trap_costs_g_after_an_opponent_destroys_your_noncreature_permanent e trap_alternative_cost_reads_a_destroyed_this_turn_condition.",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Halo Fountain",
@@ -15612,9 +15613,9 @@
   },
   {
    "carta": "Aspiring Champion",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: O dano usa o poder da própria Champion (Source) e sai dela; deveria ser a criatura revelada, se for Demon.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito; lido e jogado: \"That creature\" e \"it\" agora são a carta revelada que entrou no campo: a condição Demon testa essa carta, ela causa o dano e o valor é o poder dela (CR 608.2c + CR 120.1). Teste aspiring_champion_revealed_demon_deals_its_power_to_each_opponent (3 jogadores): revelado um Demon of Death's Gate, P1 fica com 8 (3 do combate + 9) e P2 com 11; controle aspiring_champion_revealed_non_demon_deals_no_damage com Grizzly Bears. Parser: revealed_permanent_is_the_subject_of_the_gated_damage.",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Behemoth of Vault 0",
@@ -15630,9 +15631,9 @@
   },
   {
    "carta": "Boltbender",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: O filtro StackSpell aceita só mágicas; \"and/or abilities\" fica de fora.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito; lido e jogado: Ao ser virada para cima, a habilidade não escolhe mais uma única mágica como alvo: oferece novos alvos a cada mágica e habilidade na pilha, uma por vez, sem mirar nenhuma, e o jogador mantém os alvos das que não quer mudar (CR 115.7d). No teste, P0 conjura Shock em P1 e Giant Growth no próprio Grizzly Bears, vira Boltbender para cima, mantém o alvo do Giant Growth e passa o Shock para o Grizzly Bears de P1: P1 fica com 20 de vida, o urso dele morre e o de P0 fica 5/5. Teste boltbender_offers_new_targets_for_each_spell_on_the_stack. O registro de protocolo 6ec3064b cobre o campo novo do efeito.",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Breathkeeper Seraph",
@@ -15672,9 +15673,9 @@
   },
   {
    "carta": "Into the Pit",
-   "estado": "bloqueada",
-   "motivo": "a triagem achou lendo: a habilidade de conjurar do topo não leva o custo de sacrificar uma criatura.",
-   "branch": "card/mf-cobertura-20261230-cel62"
+   "estado": "corrigida",
+   "motivo": "a triagem achou o defeito; lido e jogado: A permissão de conjurar do topo do grimório passa a levar o custo adicional de sacrificar uma permanente que não seja terreno (CR 601.2f): ao conjurar a carta do topo, P0 escolhe entre as permanentes que não são terreno (o próprio Into the Pit e um Hill Giant; o Mountain não é oferecido), sacrifica o Hill Giant e a carta resolve. Teste into_the_pit_casts_from_the_top_by_sacrificing_a_nonland_permanent. O registro de protocolo 830d0d5f cobre o campo renomeado.",
+   "branch": "card/mf-cobertura-20261231-cel65"
   },
   {
    "carta": "Lavabrink Floodgates",
@@ -15955,6 +15956,12 @@
    "estado": "corrigida",
    "motivo": "a triagem achou o defeito jogando; lido e jogado: Ao destrancar a porta, os dois marcadores +1/+1 e o marcador de atropelar vão para a criatura manifestada: o segundo item da lista de marcadores lia ParentTarget, que não tem alvo aqui, e agora repete o LastCreated (CR 608.2c + CR 701.62a). Teste experimental_lab_unlock_counters_land_on_the_manifested_creature, com a carta real e a porta destrancada pela ação especial",
    "branch": "card/mf-cobertura-20261230-cel63"
+  },
+  {
+   "carta": "Falco Spara, Pactweaver",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: A mesma peça: conjurar do topo do grimório agora exige remover um marcador de uma criatura de P0 (CR 601.2f). São oferecidos o Grizzly Bears com marcador +1/+1 e o próprio Falco, que entra com um marcador de escudo, mas não um Hill Giant sem marcador; o marcador sai e a carta resolve. Teste falco_spara_casts_from_the_top_by_removing_a_counter.",
+   "branch": "card/mf-cobertura-20261231-cel65"
   }
  ]
 }
