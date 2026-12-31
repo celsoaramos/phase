@@ -525,3 +525,95 @@ fn conspicuous_snoop_ignores_a_non_goblin_top_card() {
     let (runner, snoop) = snoop_board("Elf");
     assert_eq!(granted_draw(&runner, snoop), None);
 }
+
+// ---------------------------------------------------------------------------
+// Venture Forth
+// ---------------------------------------------------------------------------
+
+const VENTURE_FORTH: &str = "Exile cards from the top of your library until you exile a land card. Put that card onto the battlefield and the rest on the bottom of your library in a random order. Exile Venture Forth with three time counters on it.\nSuspend 3—{1}{G}";
+
+/// Generic "until you exile a land card" body with a hand destination: the
+/// same found-card-and-rest instruction over another zone.
+const FOUND_LAND_TO_HAND: &str = "Exile cards from the top of your library until you exile a land card. Put that card into your hand and the rest on the bottom of your library in a random order.";
+
+struct ExileUntilBoard {
+    runner: GameRunner,
+    spell: ObjectId,
+    land: ObjectId,
+    skipped: Vec<ObjectId>,
+    deep: ObjectId,
+}
+
+/// Three players, P0's main phase. P0's library, top first: two nonland
+/// cards, a Forest, then a card below it that the loop never reaches.
+fn cast_exile_until(name: &str, oracle: &str) -> ExileUntilBoard {
+    let mut s = GameScenario::new_n_player(3, 55);
+    s.at_phase(Phase::PreCombatMain);
+    let deep = s.add_creature_to_library_top(P0, "Deep Card", 1, 1).id();
+    let land = s.add_land_to_library_top(P0, "Forest").id();
+    let skipped = vec![
+        s.add_creature_to_library_top(P0, "Skipped B", 2, 2).id(),
+        s.add_spell_to_library_top(P0, "Skipped A", true).id(),
+    ];
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, name, false, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    s.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]); 4],
+    );
+    let mut runner = s.build();
+    runner.cast(spell).resolve();
+    ExileUntilBoard {
+        runner,
+        spell,
+        land,
+        skipped,
+        deep,
+    }
+}
+
+/// CR 608.2c + CR 400.7: Venture Forth puts the land it found onto the
+/// battlefield, puts the other exiled cards on the bottom of the library, and
+/// exiles itself with three time counters (CR 702.62a).
+#[test]
+fn venture_forth_puts_the_found_land_onto_the_battlefield_and_the_rest_on_the_bottom() {
+    let board = cast_exile_until("Venture Forth", VENTURE_FORTH);
+    let state = board.runner.state();
+    assert_eq!(state.objects[&board.land].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&board.land].controller, P0);
+    let library = &state.players[0].library;
+    assert_eq!(
+        library.front(),
+        Some(&board.deep),
+        "the deep card is on top"
+    );
+    let bottom: Vec<ObjectId> = library.iter().rev().take(2).copied().collect();
+    for card in &board.skipped {
+        assert_eq!(state.objects[card].zone, Zone::Library);
+        assert!(bottom.contains(card), "{card:?} goes to the bottom");
+    }
+    let spell = &state.objects[&board.spell];
+    assert_eq!(spell.zone, Zone::Exile);
+    assert_eq!(spell.counters.get(&CounterType::Time), Some(&3));
+}
+
+/// Control: the same instruction with a hand destination puts the found land
+/// into the hand, not onto the battlefield, and still bottoms the rest.
+#[test]
+fn exile_until_found_card_into_hand_keeps_its_own_destination() {
+    let board = cast_exile_until("Land Seeker", FOUND_LAND_TO_HAND);
+    let state = board.runner.state();
+    assert_eq!(state.objects[&board.land].zone, Zone::Hand);
+    let library = &state.players[0].library;
+    assert_eq!(library.front(), Some(&board.deep));
+    let bottom: Vec<ObjectId> = library.iter().rev().take(2).copied().collect();
+    for card in &board.skipped {
+        assert!(bottom.contains(card), "{card:?} goes to the bottom");
+    }
+    assert_eq!(state.objects[&board.spell].zone, Zone::Graveyard);
+}

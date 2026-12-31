@@ -130687,3 +130687,68 @@ fn instead_damage_to_that_permanent_or_player_with_unpreventable_rider() {
         assert!(damage.sub_ability.is_none(), "{name}");
     }
 }
+
+/// CR 608.2c + CR 400.7: after an exile-until loop, "Put that card <zone> and
+/// the rest on the bottom of your library …" (Venture Forth) moves the found
+/// card to its own zone first and then bottoms the rest; the positional
+/// "on the bottom of" placement must not swallow the found card's destination.
+#[test]
+fn exile_until_found_card_and_rest_keep_both_destinations() {
+    fn chain(text: &str) -> Vec<Effect> {
+        let parsed = parse_oracle_text(text, "Seeker", &[], &["Sorcery".to_string()], &[]);
+        assert_eq!(parsed.abilities.len(), 1, "{:?}", parsed.abilities);
+        let mut out = Vec::new();
+        let mut node = Some(&parsed.abilities[0]);
+        while let Some(def) = node {
+            out.push((*def.effect).clone());
+            node = def.sub_ability.as_deref();
+        }
+        out
+    }
+    for (dest, text) in [
+        (
+            Zone::Battlefield,
+            "Exile cards from the top of your library until you exile a land card. Put that card onto the battlefield and the rest on the bottom of your library in a random order.",
+        ),
+        (
+            Zone::Hand,
+            "Exile cards from the top of your library until you exile a nonland card. Put that card into your hand and the rest on the bottom of your library in a random order.",
+        ),
+    ] {
+        let effects = chain(text);
+        assert!(
+            matches!(effects[0], Effect::ExileFromTopUntil { .. }),
+            "{effects:?}"
+        );
+        assert!(
+            matches!(&effects[1], Effect::ChangeZone { destination, target: TargetFilter::ParentTarget, .. }
+                if *destination == dest),
+            "the found card goes to {dest:?}: {effects:?}"
+        );
+        assert!(
+            matches!(
+                &effects[2],
+                Effect::PutAtLibraryPosition {
+                    position: LibraryPosition::Bottom,
+                    ..
+                }
+            ),
+            "the rest go to the bottom: {effects:?}"
+        );
+    }
+    // Control: a bare positional put of the found card is still one reposition.
+    let effects = chain(
+        "Exile cards from the top of your library until you exile a land card. Put that card on the bottom of your library.",
+    );
+    assert!(
+        matches!(
+            &effects[1],
+            Effect::PutAtLibraryPosition {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{effects:?}"
+    );
+    assert_eq!(effects.len(), 2, "{effects:?}");
+}

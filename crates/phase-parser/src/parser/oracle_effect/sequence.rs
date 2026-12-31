@@ -2965,6 +2965,9 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
     if let Some(restated) = restate_elided_second_from_among_keep(text) {
         return split_clause_sequence(&restated);
     }
+    if let Some(restated) = restate_exile_until_found_card_and_rest(text) {
+        return split_clause_sequence(&restated);
+    }
     let mut chunks = Vec::new();
     let mut current = String::new();
     let mut chars = text.chars().peekable();
@@ -3711,6 +3714,50 @@ fn reorder_self_and_named_graveyard_exile(text: &str) -> Option<String> {
     Some(format!(
         "{head_text}exile {count_text}cards named {name_text} from your graveyard. If you do, exile ~{tail_text}"
     ))
+}
+
+/// CR 608.2c + CR 400.7: after an exile-until loop, "Put that card <zone> and
+/// the rest on the bottom of your library …" (Venture Forth) is two
+/// instructions over the exiled cards, followed in order: the found card moves
+/// first, then the rest. As one clause the positional "on the bottom of"
+/// placement swallows the found card's own destination, so restate the
+/// remainder as its own sentence ("… . Put the rest …"), the shape the
+/// exile-until continuation already reads when it is printed that way: the
+/// rest are the cards the loop exiled other than the found card.
+fn restate_exile_until_found_card_and_rest(text: &str) -> Option<String> {
+    type E<'a> = OracleError<'a>;
+    fn within_sentence(s: &str) -> bool {
+        all_consuming(take_till::<_, _, E>(|c| c == '.'))
+            .parse(s)
+            .is_ok()
+    }
+    let lower = text.to_ascii_lowercase();
+    let (_, before_rest, _) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+            let (input, _) = (
+                alt((
+                    tag::<_, _, E>("until you exile "),
+                    tag("until they exile "),
+                    tag("until that player exiles "),
+                )),
+                verify(take_until(". "), within_sentence),
+                tag(". "),
+                alt((tag("put "), tag("puts "))),
+                alt((tag("that card "), tag("it "))),
+                peek(alt((tag("onto "), tag("into ")))),
+            )
+                .parse(input)?;
+            let (after_and, dest) = terminated(
+                verify(take_until(" and the rest "), within_sentence),
+                tag(" and the rest "),
+            )
+            .parse(input)?;
+            Ok((after_and, lower.len() - input.len() + dest.len()))
+        })?;
+    // The lowering is ASCII-only, so offsets into `lower` hold in `text`.
+    let head = &text[..before_rest];
+    let tail = &text[before_rest + " and the rest ".len()..];
+    Some(format!("{head}. Put the rest {tail}"))
 }
 
 /// CR 608.2c + CR 701.20e: a from-among keep whose sentence names a second keep

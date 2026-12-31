@@ -2167,7 +2167,6 @@ face = [
   { key = "vengeful archon", class = "wrong_count", clauses = ["{X}: Prevent the next X damage that would be dealt to you this turn.", "If damage is prevented this way, this creature deals that much damage to target player or planeswalker."] },
   { key = "venom, deadly devourer", class = "wrong_object", clauses = ["When you do, put X +1/+1 counters on target Symbiote, where X is the exiled card's toughness."] },
   { key = "venser's diffusion", class = "target_wrong", clauses = ["Return target nonland permanent or suspended card to its owner's hand."] },
-  { key = "venture forth", class = "missing_effect", clauses = ["Put that card onto the battlefield and the rest on the bottom of your library in a random order."] },
   { key = "verdant command", class = "target_wrong", clauses = ["Counter target loyalty ability of a planeswalker."] },
   { key = "verdant crescendo", class = "wrong_zone", clauses = ["Search your library and graveyard for a card named Nissa, Nature's Artisan, reveal it, put it into your hand, then shuffle."] },
   { key = "verdant rejuvenation", class = "wrong_zone", clauses = ["Put those cards onto the battlefield."] },
