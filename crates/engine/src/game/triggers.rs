@@ -21186,7 +21186,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::PlayerEnergy { .. }
         | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -21953,6 +21953,7 @@ fn count_scope_binding_diverges(scope: &crate::types::ability::CountScope) -> bo
 pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: BindingReader) -> bool {
     match player {
         PlayerFilter::AllExcept { exclude, .. } => player_filter_binding_diverges(exclude, reader),
+        PlayerFilter::AtAnnouncement { player } => player_filter_binding_diverges(player, reader),
         // CR 607.2d: the source's persisted choice reads the same for every
         // reader; only the exception can diverge.
         PlayerFilter::SourceChosenPlayers { except } => except
@@ -25920,6 +25921,7 @@ fn evaluate_trigger_condition_with_source(
             // has no single-player "whose turn" semantic. Fail-closed. A union
             // of player sets is likewise set-valued.
             | PlayerFilter::AllExcept { .. }
+            | PlayerFilter::AtAnnouncement { .. }
             | PlayerFilter::AnyOf { .. }
             | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::HighestSpeed
@@ -57585,6 +57587,7 @@ pub mod tests {
         crate::types::game_state::PendingSimultaneousUnless {
             ability: template,
             unless_pay,
+            terms: Default::default(),
             instances: 2,
             phase: crate::types::game_state::SimultaneousUnlessPhase::Collecting(
                 crate::types::game_state::SimultaneousUnlessCollection {

@@ -745,6 +745,10 @@ fn parse_control_presence_conditions(input: &str) -> OracleResult<'_, StaticCond
         // heads); they are adjacent so the threshold-count family is
         // discoverable in one place.
         parse_attached_to_referent_count_ge,
+        // Fork (MagicFinder) — CR 122.1: "N or more <noun phrase> have a <kind>
+        // counter on them" — the counter-presence sibling of the two arms above.
+        // Its required " have|has <counter spec>" tail is disjoint from theirs.
+        parse_counter_bearing_count_threshold,
         parse_source_controlled_or_your_commander,
         parse_control_conditions,
     ))
@@ -7693,6 +7697,33 @@ fn parse_attached_to_referent_count_ge(input: &str) -> OracleResult<'_, StaticCo
             comparator: Comparator::GE,
             rhs: QuantityExpr::Fixed { value: n as i32 },
         },
+    ))
+}
+
+/// Fork (MagicFinder) — CR 122.1 + CR 603.4: Parse "<count threshold> <noun
+/// phrase> have|has <counter spec>" → `QuantityComparison(ObjectCount(<noun> +
+/// Counters) <cmp> N)` (Haphazard Bombardment: "if two or more permanents you
+/// don't control have an aim counter on them").
+///
+/// The noun phrase is read by the same `parse_type_phrase_folding` authority the
+/// other count arms use, so its controller suffix ("you don't control", "an
+/// opponent controls") flows through. The counter spec is the one the
+/// "with … counter(s) on it/them" and "that has … counter on it" filter suffixes
+/// share (`parse_counter_spec_after_lead`), so every counter form they accept —
+/// a typed counter, an untyped "a counter", "N or more +1/+1 counters" — is
+/// accepted here, and the produced `FilterProp::Counters` is identical. The
+/// copula is required: a bare noun phrase is not a condition.
+fn parse_counter_bearing_count_threshold(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (n, comparator)) = parse_count_threshold(input)?;
+    let (rest, filter) = parse_type_phrase_nonempty(rest)?;
+    let (rest, _) = alt((tag(" have "), tag(" has "))).parse(rest)?;
+    let (prop, consumed) =
+        crate::parser::oracle_target::parse_counter_spec_after_lead(rest, Comparator::GE)
+            .ok_or_else(|| oracle_err(rest))?;
+    let filter = crate::parser::oracle_static::add_property(filter, prop);
+    Ok((
+        &rest[consumed..],
+        make_quantity_comparison(QuantityRef::ObjectCount { filter }, comparator, n),
     ))
 }
 
@@ -20355,6 +20386,67 @@ mod tests {
             } => assert_eq!(comparator, Comparator::GE),
             other => panic!("expected QuantityComparison GE 3, got {other:?}"),
         }
+    }
+
+    /// Fork (MagicFinder) — CR 122.1 + CR 603.4: "N or more <noun phrase> have a
+    /// <kind> counter on them" counts the noun phrase's objects that carry the
+    /// counter (Haphazard Bombardment). The controller suffix and the counter
+    /// spec both flow through; the copula is required.
+    #[test]
+    fn test_noun_phrase_have_counter_count_threshold() {
+        let (rest, c) = parse_inner_condition(
+            "two or more permanents you don't control have an aim counter on them",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        let StaticCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::ObjectCount {
+                            filter: TargetFilter::Typed(tf),
+                        },
+                },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 2 },
+        } = c
+        else {
+            panic!("expected an object count GE 2, got {c:?}");
+        };
+        assert_eq!(tf.type_filters, vec![TypeFilter::Permanent]);
+        assert_eq!(tf.controller, Some(ControllerRef::Opponent));
+        assert!(
+            tf.properties.iter().any(|p| matches!(
+                p,
+                FilterProp::Counters {
+                    counters: crate::types::counter::CounterMatch::OfType(
+                        crate::types::counter::CounterType::Generic(kind)
+                    ),
+                    comparator: Comparator::GE,
+                    ..
+                } if kind == "aim"
+            )),
+            "expected an aim-counter filter, got {tf:?}"
+        );
+
+        let (rest, c) =
+            parse_inner_condition("exactly one creature you control has a +1/+1 counter on it")
+                .unwrap();
+        assert_eq!(rest, "");
+        assert!(matches!(
+            c,
+            StaticCondition::QuantityComparison {
+                comparator: Comparator::EQ,
+                rhs: QuantityExpr::Fixed { value: 1 },
+                ..
+            }
+        ));
+
+        // A bare noun phrase is not a condition.
+        assert!(
+            parse_counter_bearing_count_threshold("two or more permanents you don't control")
+                .is_err()
+        );
     }
 
     /// CR 508.1 + CR 118.9: Lethargy Trap — "three or more creatures are attacking"

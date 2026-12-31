@@ -1543,6 +1543,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             chosen_pile_effect,
             pile_source: _,
             unchosen_pile_effect,
+            layout: _,
         } => {
             let mut acc = Axes::CONSERVATIVE
                 .or(scan_target_filter(object_filter, target_ctx, mode))
@@ -2211,7 +2212,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 acc
             }
         },
-        Effect::NoteNumber { value } => scan_quantity_expr(value, mode),
+        Effect::NoteNumber { value, .. } => scan_quantity_expr(value, mode),
         Effect::AddTargetReplacement {
             replacement,
             target,
@@ -3856,7 +3857,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_object_scope(scope));
             acc
         }
-        QuantityRef::SelfManaValue | QuantityRef::NotedForSourceThisTurn { .. } => Axes::NONE,
+        QuantityRef::SelfManaValue | QuantityRef::NotedForSource { .. } => Axes::NONE,
         QuantityRef::TimesMutated => Axes::NONE,
         QuantityRef::CrewHistoryCount { .. } | QuantityRef::Devoured { .. } => Axes::NONE,
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -7287,6 +7288,7 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_filter(exclude, mode));
             acc
         }
+        PlayerFilter::AtAnnouncement { player } => scan_player_filter(player, mode),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .map_or(Axes::NONE, |except| scan_player_filter(except, mode)),

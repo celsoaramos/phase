@@ -4329,6 +4329,7 @@ fn separate_piles_materializes_targetless_coin_children_before_execution() {
                 chosen_pile_effect: Box::new(coin),
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: None,
+                layout: Default::default(),
             })
             .with_mana_cost(ManaCost::zero())
             .id();

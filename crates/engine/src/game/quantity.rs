@@ -2784,7 +2784,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -3235,7 +3235,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -3549,7 +3549,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         QuantityRef::TimesMutated => CharacteristicKinds::EMPTY,
         // CR 607.2e: the noted numbers are a record on the source, not one of
         // its characteristics.
-        QuantityRef::NotedForSourceThisTurn { .. } => CharacteristicKinds::EMPTY,
+        QuantityRef::NotedForSource { .. } => CharacteristicKinds::EMPTY,
         QuantityRef::CrewHistoryCount { .. } => CharacteristicKinds::EMPTY,
         // CR 702.82b + CR 400.7: the devour records are sacrifice-time
         // snapshots, so no live characteristic is read.
@@ -3940,7 +3940,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -6887,18 +6887,24 @@ fn resolve_ref(
                 })
                 .unwrap_or(0)
         }
-        // CR 607.2e: the numbers the source's linked noting ability noted for
-        // it this turn, reduced by `function`; with none noted the value is 0
-        // (Bell Borca, Spectral Sergeant's ruling).
-        QuantityRef::NotedForSourceThisTurn { function } => {
+        // CR 607.2e: a number the source's linked noting ability noted for it.
+        // This turn's notes reduce by `function`, with none noted the value is
+        // 0 (Bell Borca, Spectral Sergeant's ruling); `Latest` is the most
+        // recent note (Sigarda's Splendor), 0 when none was noted for it.
+        QuantityRef::NotedForSource { selection } => {
             source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
-                .map(|object| {
-                    let noted = object
-                        .noted_values
-                        .iter()
-                        .filter(|noted| noted.turn == state.turn_number)
-                        .map(|noted| noted.value);
-                    reduce_property_values(noted, *function)
+                .map(|object| match selection {
+                    crate::types::ability::NotedSelection::ThisTurn { function } => {
+                        let noted = object
+                            .noted_values
+                            .iter()
+                            .filter(|noted| noted.turn == state.turn_number)
+                            .map(|noted| noted.value);
+                        reduce_property_values(noted, *function)
+                    }
+                    crate::types::ability::NotedSelection::Latest => {
+                        object.noted_values.last().map_or(0, |noted| noted.value)
+                    }
                 })
                 .unwrap_or(0)
         }
@@ -12728,7 +12734,9 @@ pub(crate) fn player_count_matching_ids(
                     // CR 102.1 + CR 608.2c: the union of the members (count
                     // context). Delegates to the single-authority predicate in
                     // `matches_player_scope`, which answers any-member.
-                    PlayerFilter::AnyOf { .. } | PlayerFilter::SourceChosenPlayers { .. } => {
+                    PlayerFilter::AnyOf { .. }
+                    | PlayerFilter::SourceChosenPlayers { .. }
+                    | PlayerFilter::AtAnnouncement { .. } => {
                         crate::game::effects::matches_player_scope(
                             state, p.id, filter, controller, source_id,
                         )

@@ -2420,7 +2420,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -2558,6 +2558,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
             exclude,
             relation: _,
         } => legacy_player_filter(exclude),
+        PlayerFilter::AtAnnouncement { player } => legacy_player_filter(player),
         PlayerFilter::SourceChosenPlayers { except } => {
             except.as_deref().is_some_and(legacy_player_filter)
         }
@@ -4035,7 +4036,7 @@ fn legacy_effect(x: &Effect) -> bool {
                 || replacements.iter().any(legacy_replacement_definition)
         }
         Effect::CreateBoon { trigger, .. } => legacy_trigger_definition(trigger),
-        Effect::NoteNumber { value } => legacy_quantity_expr(value),
+        Effect::NoteNumber { value, .. } => legacy_quantity_expr(value),
         Effect::ForceAttack {
             target,
             required_defender,
@@ -7397,7 +7398,7 @@ fn rw_effect(
         // no profiled read would conflict with.
         Effect::RevealChosenNumbers { players: _ } => (ext_write(StateKind::Other), None),
         // Notes a number on the resolving player — same per-player store class as chosen numbers.
-        Effect::NoteNumber { value } => {
+        Effect::NoteNumber { value, .. } => {
             let mut p = ext_write(StateKind::Other);
             p.merge(rw_quantity_expr(value));
             (p, None)
@@ -7760,7 +7761,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         QuantityRef::TargetControllerCounter { kind: _ } => reads_player_of(StateKind::PlayerLife),
         QuantityRef::Variable { name: _ }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. } => RwProfile::empty(),
@@ -8799,6 +8800,7 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
             exclude,
             relation: _,
         } => rw_player_filter(exclude),
+        PlayerFilter::AtAnnouncement { player } => rw_player_filter(player),
         // CR 607.2d: the source's linked chosen players are a per-source
         // referent, like the owners of its exiled cards.
         PlayerFilter::SourceChosenPlayers { except } => {

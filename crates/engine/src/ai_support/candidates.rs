@@ -8085,6 +8085,8 @@ mod tests {
             source_id: ObjectId(1),
             pile_source: crate::types::ability::PileSource::Battlefield,
             chooser_rule: crate::types::game_state::PileChooser::Fixed,
+            pile_count: 2,
+            set_aside: Default::default(),
         };
         candidate_actions(state)
             .into_iter()

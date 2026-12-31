@@ -5252,17 +5252,20 @@ fn slot_legal_targets(
     slot: AbilityTargetSlot<'_>,
     ability: &ResolvedAbility,
 ) -> Vec<TargetRef> {
+    // CR 608.2b + CR 601.2c: a restriction fixed to the moment the ability was
+    // announced held when the target was chosen and is not tested again.
+    let filter = slot.filter().without_announcement_restrictions();
     let mut legal = match view {
-        Some(view) if crate::types::ability::filter_reads_declared_slot(slot.filter()) => {
+        Some(view) if crate::types::ability::filter_reads_declared_slot(&filter) => {
             targeting::find_legal_targets_for_ability_with_view(
                 state,
-                slot.filter(),
+                &filter,
                 ability,
                 ability.controller,
                 view,
             )
         }
-        _ => targeting::find_legal_targets_for_ability(state, slot.filter(), ability),
+        _ => targeting::find_legal_targets_for_ability(state, &filter, ability),
     };
     if let Some(domain) = damage_any_target_legal_targets(state, ability, slot) {
         legal.retain(|target| domain.contains(target));

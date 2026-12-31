@@ -1588,6 +1588,7 @@ mod tests {
                     chosen_pile_effect: Box::new(fight_def()),
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: None,
+                    layout: Default::default(),
                 },
             ),
         ));
@@ -1602,6 +1603,7 @@ mod tests {
                     chosen_pile_effect: Box::new(benign_def()),
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(Box::new(fight_def())),
+                    layout: Default::default(),
                 },
             ),
         ));

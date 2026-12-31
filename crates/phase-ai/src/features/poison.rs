@@ -267,6 +267,7 @@ fn scope_reaches_only_opponents(scope: &PlayerFilter) -> bool {
         PlayerFilter::AnyOf { filters } => {
             !filters.is_empty() && filters.iter().all(scope_reaches_only_opponents)
         }
+        PlayerFilter::AtAnnouncement { player } => scope_reaches_only_opponents(player),
         // Each can name the controller, e.g. an opponent of a triggering opponent.
         PlayerFilter::Controller
         | PlayerFilter::All

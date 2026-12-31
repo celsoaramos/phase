@@ -6614,6 +6614,8 @@ pub(super) fn handle_resolution_choice(
                 source_id,
                 pile_source,
                 chooser_rule: crate::types::game_state::PileChooser::Fixed,
+                pile_count: 2,
+                set_aside: Default::default(),
             };
             ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
         }
@@ -6636,6 +6638,8 @@ pub(super) fn handle_resolution_choice(
                 source_id,
                 pile_source,
                 chooser_rule,
+                pile_count,
+                set_aside,
             },
             GameAction::SubmitPilePartition { pile_a },
         ) => {
@@ -6670,11 +6674,32 @@ pub(super) fn handle_resolution_choice(
                 &pile_b_vec,
                 events,
             );
-            completed.push_back(crate::types::game_state::PileResult {
-                subject: player,
-                pile_a: pile_a_vec,
-                pile_b: pile_b_vec,
-            });
+            // CR 700.3a: with more than two piles, the subject sets aside one
+            // pile at a time from what is left; the last pile is the rest.
+            match effects::separate_piles::set_aside_pile(
+                player, pile_count, set_aside, pile_a_vec, pile_b_vec,
+            ) {
+                Ok(result) => completed.push_back(result),
+                Err(open) => {
+                    state.waiting_for = WaitingFor::SeparatePilesPartition {
+                        player,
+                        eligible: open.remaining,
+                        remaining_subjects,
+                        completed,
+                        chooser,
+                        chosen_pile_effect,
+                        unchosen_pile_effect,
+                        source_id,
+                        pile_source,
+                        chooser_rule,
+                        pile_count,
+                        set_aside: open.set_aside,
+                    };
+                    return Ok(ResolutionChoiceOutcome::WaitingFor(
+                        state.waiting_for.clone(),
+                    ));
+                }
+            }
             if let Some((next_pid, next_pool)) = remaining_subjects.pop_front() {
                 state.waiting_for = WaitingFor::SeparatePilesPartition {
                     player: next_pid,
@@ -6687,8 +6712,24 @@ pub(super) fn handle_resolution_choice(
                     source_id,
                     pile_source,
                     chooser_rule,
+                    pile_count,
+                    set_aside: crate::im::Vector::new(),
                 };
                 ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
+            } else if chooser_rule == crate::types::game_state::PileChooser::AtRandom {
+                // CR 700.3: "Then each player chooses one of their piles at
+                // random" — every subject has separated; no one is prompted.
+                effects::separate_piles::resolve_random_piles(
+                    state,
+                    source_id,
+                    &chosen_pile_effect,
+                    unchosen_pile_effect.as_deref(),
+                    &completed,
+                    events,
+                )
+                .map_err(|e| EngineError::InvalidAction(format!("pile sub-effect: {e:?}")))?;
+                let active = state.active_player;
+                ResolutionChoiceOutcome::WaitingFor(finish_with_continuation(state, active, events))
             } else if chooser_rule == crate::types::game_state::PileChooser::OpponentOfSubject {
                 let Ok(next) = effects::separate_piles::open_opponent_pile_choice(
                     state,
@@ -8518,6 +8559,22 @@ pub(super) fn handle_resolution_choice(
             },
             GameAction::ChooseBranch { index },
         ) => {
+            // CR 101.4 + CR 608.2d: an option of an open obligation poll is
+            // recorded, not resolved; the poll delivers every seat's action
+            // together.
+            if effects::simultaneous_unless::binds(state, player, source_id) {
+                let branch = branches.get(index).ok_or_else(|| {
+                    EngineError::InvalidAction(format!(
+                        "branch index {index} is outside 0..{}",
+                        branches.len()
+                    ))
+                })?;
+                let waiting_for =
+                    super::engine_payment_choices::answer_simultaneous_obligation_branch(
+                        state, branch, events,
+                    )?;
+                return Ok(action_result_outcome(events, waiting_for));
+            }
             // CR 614.6 + CR 616.1: a branch answer to a parked token substitute
             // applies the substitute to its decider's part of the event; any
             // other branch choice resolves as before.
