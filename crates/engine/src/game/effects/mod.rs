@@ -20157,23 +20157,21 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
         } if grants_created_exile_reader(additional_modifications) => return true,
         _ => {}
     }
-    if let Effect::ChangeZoneAll { target, .. } = effect {
+    if let Effect::ChangeZoneAll { target, .. }
+    | Effect::DestroyAll { target, .. }
+    | Effect::PhaseOut { target } = effect
+    {
         // CR 608.2c: a mass zone move can consume the selected set through a
         // typed property as well as a bare `TrackedSet` leg. In particular,
         // "exile the rest" uses `Not(InTrackedSet)` inside its typed filter;
         // the search choice must publish its chosen set before this effect
         // resolves or that complement would include the chosen cards too.
+        // CR 701.8a + CR 702.26b: likewise "destroy all other permanents"
+        // (Urza's Sylex) and "all permanents ... that weren't chosen this way
+        // phase out" (Disciple of Caelus Nin) after each player's choice.
         if filter_references_tracked_set(target)
             || filter_properties_reference_tracked_membership(target)
         {
-            return true;
-        }
-    }
-    // CR 608.2c + CR 702.26b: "each permanent ... that wasn't chosen this way
-    // phases out" (Disciple of Caelus Nin) reads the chosen set through a typed
-    // `Not(InTrackedSet)` property, like the mass zone move above.
-    if let Effect::PhaseOut { target } = effect {
-        if filter_properties_reference_tracked_membership(target) {
             return true;
         }
     }

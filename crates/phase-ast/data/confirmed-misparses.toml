@@ -2050,7 +2050,6 @@ face = [
   { key = "urborg panther", class = "cost_wrong", clauses = ["{B}, Sacrifice this creature: Destroy target creature blocking it.", "Sacrifice a creature named Feral Shadow, a creature named Breathstealer, and this creature: Search your library for a card named Spirit of the Night, put that card onto the battlefield, then shuffle."] },
   { key = "ursine guide", class = "dropped_qualifier", clauses = ["Whenever you cast a spell that isn't from your starting deck, conjure a card named Bear Cub onto the battlefield."] },
   { key = "urza's avenger", class = "missing_effect", clauses = ["{0}: This creature gets -1/-1 and gains your choice of banding, flying, first strike, or trample until end of turn."] },
-  { key = "urza's sylex", class = "wrong_object", clauses = ["{2}{W}{W}, {T}, Exile Urza's Sylex: Each player chooses six lands they control.", "Destroy all other permanents."] },
   { key = "urza, planeswalker", class = "dropped_qualifier", clauses = ["[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast."] },
   { key = "urza, planeswalker [c396db03-bf11-4e20-b630-4f9aa8fd78da]", class = "dropped_qualifier", clauses = ["[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast."] },
   { key = "urza, planeswalker [df2af646-3e5b-43a3-8f3e-50565889f456]", class = "dropped_qualifier", clauses = ["[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast."] },

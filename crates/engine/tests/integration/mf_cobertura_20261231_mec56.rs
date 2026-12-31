@@ -1214,3 +1214,97 @@ fn cephalid_shrine_taxes_each_spell_by_its_namesakes_in_graveyards() {
     assert!(cast_at_cephalid_shrine(&mut runner, second_echo, false));
     assert_eq!(zone(&runner, second_echo), Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// Urza's Sylex — "Each player chooses six lands they control. Destroy all
+// other permanents." (CR 608.2c: every player's choice joins one set, and the
+// destruction spares the whole set, not only the last chooser's lands.)
+// ---------------------------------------------------------------------------
+
+const URZAS_SYLEX: &str = "{2}{W}{W}, {T}, Exile Urza's Sylex: Each player chooses six lands they control. Destroy all other permanents. Activate only as a sorcery.\nWhen Urza's Sylex is put into exile from the battlefield, you may pay {2}. If you do, search your library for a planeswalker card, reveal it, put it into your hand, then shuffle.";
+
+#[test]
+fn urzas_sylex_spares_the_lands_every_player_chose() {
+    let mut s = GameScenario::new_n_player(3, 76);
+    s.at_phase(Phase::PreCombatMain);
+    let mut lands = std::collections::HashMap::new();
+    let mut spare_land = Vec::new();
+    let mut creatures = Vec::new();
+    for (index, player) in [P0, P1, P2].into_iter().enumerate() {
+        let kept: Vec<ObjectId> = (0..6)
+            .map(|n| s.add_land(player, &format!("Land {index}-{n}")).id())
+            .collect();
+        lands.insert(player, kept);
+        spare_land.push(s.add_land(player, &format!("Spare Land {index}")).id());
+        creatures.push(s.add_creature(player, &format!("Bear {index}"), 2, 2).id());
+    }
+    let sylex = s
+        .add_artifact_from_oracle(P0, "Urza's Sylex", URZAS_SYLEX)
+        .id();
+    s.with_mana_pool(
+        P0,
+        (0..4)
+            .map(|_| ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: sylex,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the Sylex can be activated");
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseObjectsSelection { player, .. } => {
+                asked.push(player);
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: lands[&player]
+                            .iter()
+                            .map(|id| TargetRef::Object(*id))
+                            .collect(),
+                    })
+                    .expect("each player chooses six lands they control");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority can be passed");
+            }
+            WaitingFor::OptionalCostChoice { .. } | WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: false })
+                    .expect("the {2} search is declined");
+            }
+            other => panic!("unexpected prompt: {}", other.variant_name()),
+        }
+    }
+    assert_eq!(asked, vec![P0, P1, P2], "each player chooses");
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    for player in [P0, P1, P2] {
+        for land in &lands[&player] {
+            assert_eq!(
+                zone(*land),
+                Zone::Battlefield,
+                "{player:?}'s chosen land stays"
+            );
+        }
+    }
+    for id in spare_land.iter().chain(&creatures) {
+        assert_eq!(
+            zone(*id),
+            Zone::Graveyard,
+            "every other permanent is destroyed"
+        );
+    }
+    assert_eq!(
+        zone(sylex),
+        Zone::Exile,
+        "the Sylex exiled itself as a cost"
+    );
+}
+
