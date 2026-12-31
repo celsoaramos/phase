@@ -921,9 +921,16 @@ fn kiora_zero_eligible_cards_bottom_without_parking_a_choice() {
     let mut runner = scenario.build();
     runner.cast(kraken).commit();
     runner.resolve_top();
-    runner
-        .act(GameAction::DecideOptionalEffect { accept: true })
-        .expect("accepting Kiora's optional cast must succeed");
+    // CR 608.2h: the "mana value less than X" bound is frozen when the offer is
+    // judged, so with no eligible looked-at card the "you may cast" is never
+    // offered (nothing could be cast) and the rest goes to the bottom at once.
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::OptionalEffectChoice { .. }
+        ),
+        "no legal MV < X spell must not offer the optional cast"
+    );
 
     assert_eq!(
         runner.state().last_revealed_ids,
