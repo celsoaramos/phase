@@ -560,7 +560,6 @@ face = [
   { key = "emrakul's evangel", class = "cost_wrong", clauses = ["{T}, Sacrifice this creature and any number of other non-Eldrazi creatures:"] },
   { key = "enchantment alteration", class = "dropped_qualifier", clauses = ["Attach target Aura attached to a creature or land to another permanent of that type."] },
   { key = "end-blaze epiphany", class = "wrong_duration", clauses = ["When that creature dies this turn, exile a number of cards from the top of your library equal to its power", "then choose a card exiled this way."] },
-  { key = "endless detour", class = "target_wrong", clauses = ["The owner of target spell, nonland permanent, or card in a graveyard puts it on their choice of the top or bottom of their library."] },
   { key = "enduring courage", class = "target_wrong", clauses = ["When Enduring Courage dies, if it was a creature, return it to the battlefield under its owner's control.", "It's an enchantment."] },
   { key = "enduring friendship", class = "extra_effect", clauses = ["Whenever you cast an instant or sorcery spell, creatures you control that are Otters and/or enchantments get +1/+1 until end of turn.", "It's an enchantment.", "Double team"] },
   { key = "enduring innocence", class = "wrong_player", clauses = ["When Enduring Innocence dies, if it was a creature, return it to the battlefield under its owner's control.", "It's an enchantment."] },

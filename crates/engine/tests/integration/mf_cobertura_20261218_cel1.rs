@@ -49071,3 +49071,100 @@ fn behemoth_of_vault_0_without_enough_energy_destroys_nothing() {
     };
     assert_eq!(outcome, (Zone::Battlefield, 2));
 }
+
+const ENDLESS_DETOUR: &str = "The owner of target spell, nonland permanent, or card in a graveyard puts it on their choice of the top or bottom of their library.";
+
+/// Alvos possíveis de Endless Detour na mesa de 3.
+#[derive(Clone, Copy)]
+enum DetourTarget {
+    /// O Urso de P1 no campo.
+    Permanent,
+    /// Um terreno no cemitério de P2.
+    GraveyardLand,
+    /// Uma mágica de P1 na pilha.
+    Spell,
+}
+
+/// P0 conjura Endless Detour no alvo pedido. Devolve (zona final do alvo, quem
+/// escolheu topo ou fundo, se o alvo ficou no topo do grimório do dono).
+fn endless_detour(kind: DetourTarget) -> (Zone, Vec<PlayerId>, bool) {
+    let mut s = GameScenario::new_n_player(3, 97);
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1, P2] {
+        s.with_library_top(p, &["Library Card"; 3]);
+    }
+    let detour = s
+        .add_spell_to_hand_from_oracle(P0, "Endless Detour", true, ENDLESS_DETOUR)
+        .with_mana_cost(free())
+        .id();
+    let bear = s.add_vanilla(P1, 2, 2);
+    let land = s.add_land_to_graveyard(P2, "Old Land").id();
+    let shock = s
+        .add_spell_to_hand_from_oracle(P1, "Gift", true, "You gain 3 life.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let (target, owner) = match kind {
+        DetourTarget::Permanent => (bear, P1),
+        DetourTarget::GraveyardLand => (land, P2),
+        DetourTarget::Spell => {
+            runner.act(GameAction::PassPriority).expect("P0 passa");
+            assert!(try_cast(&mut runner, shock), "P1 conjura");
+            for _ in 0..2 {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            (shock, P1)
+        }
+    };
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player } if player == P0
+    ));
+    let _ = runner.cast(detour).target_object(target).commit();
+    let mut choosers = Vec::new();
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TopOrBottomChoice { player, .. } => {
+                choosers.push(player);
+                runner
+                    .act(GameAction::ChooseTopOrBottom { top: true })
+                    .expect("topo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let on_top = st.players[owner.0 as usize].library.front() == Some(&target);
+    (st.objects[&target].zone, choosers, on_top)
+}
+
+/// CR 109.2 + CR 401.7: o Urso no campo vai para o topo do grimório de P1, que escolhe.
+#[test]
+fn endless_detour_tucks_a_nonland_permanent() {
+    assert_eq!(
+        endless_detour(DetourTarget::Permanent),
+        (Zone::Library, vec![P1], true)
+    );
+}
+
+/// CR 109.2 + CR 400.1: um terreno no cemitério é "card in a graveyard".
+#[test]
+fn endless_detour_tucks_any_card_in_a_graveyard() {
+    assert_eq!(
+        endless_detour(DetourTarget::GraveyardLand),
+        (Zone::Library, vec![P2], true)
+    );
+}
+
+/// CR 109.2: a mágica de P1 sai da pilha para o grimório dele e não resolve.
+#[test]
+fn endless_detour_tucks_a_spell() {
+    assert_eq!(
+        endless_detour(DetourTarget::Spell),
+        (Zone::Library, vec![P1], true)
+    );
+}

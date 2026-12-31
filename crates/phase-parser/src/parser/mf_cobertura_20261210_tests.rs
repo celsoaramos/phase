@@ -9024,3 +9024,67 @@ fn energy_amount_equal_to_a_targets_mana_value_announces_the_destroyed_target() 
         }
     ));
 }
+
+/// CR 109.2 + CR 400.1: in "target spell, nonland permanent, or card in a
+/// graveyard" (Endless Detour) the zone belongs to the bare "card" leg only:
+/// the spell is on the stack, the permanent on the battlefield, and the card
+/// may be any card in a graveyard, lands included. Bare type legs borrow the
+/// trailing noun instead, and share its zone.
+#[test]
+fn a_trailing_card_in_a_graveyard_keeps_its_zone_to_itself() {
+    use crate::types::ability::{FilterProp, TypeFilter, TypedFilter};
+    use crate::types::zones::Zone;
+    let card_in_graveyard = TargetFilter::Typed(TypedFilter {
+        type_filters: vec![TypeFilter::Card],
+        properties: vec![FilterProp::InZone {
+            zone: Zone::Graveyard,
+        }],
+        ..Default::default()
+    });
+    let nonland_permanent = TargetFilter::Typed(TypedFilter {
+        type_filters: vec![
+            TypeFilter::Permanent,
+            TypeFilter::Non(Box::new(TypeFilter::Land)),
+        ],
+        ..Default::default()
+    });
+    for (text, expected) in [
+        (
+            "target spell, nonland permanent, or card in a graveyard",
+            vec![
+                TargetFilter::StackSpell,
+                nonland_permanent.clone(),
+                card_in_graveyard.clone(),
+            ],
+        ),
+        (
+            "target nonland permanent or card in a graveyard",
+            vec![nonland_permanent.clone(), card_in_graveyard.clone()],
+        ),
+        (
+            "target spell or card in a graveyard",
+            vec![TargetFilter::StackSpell, card_in_graveyard.clone()],
+        ),
+    ] {
+        let (filter, rest) = crate::parser::oracle_target::parse_target(text);
+        assert_eq!(rest, "", "{text}");
+        assert_eq!(filter, TargetFilter::Or { filters: expected }, "{text}");
+    }
+    // Bare type legs borrow the trailing noun, so they keep its zone (Rob the
+    // Hoard): every leg is a card in your graveyard.
+    let (filter, _) = crate::parser::oracle_target::parse_target(
+        "target artifact, enchantment, or legendary card from your graveyard",
+    );
+    let TargetFilter::Or { filters } = filter else {
+        panic!("expected Or: {filter:?}");
+    };
+    assert_eq!(filters.len(), 3);
+    for leg in &filters {
+        assert!(
+            matches!(leg, TargetFilter::Typed(typed) if typed.properties.contains(&FilterProp::InZone {
+                zone: Zone::Graveyard,
+            })),
+            "{leg:?}"
+        );
+    }
+}
