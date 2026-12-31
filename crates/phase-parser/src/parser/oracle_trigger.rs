@@ -28713,6 +28713,17 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
                 // casts, not every player's. Without this the caster filter stays
                 // unset (any player).
                 def.valid_target = Some(TargetFilter::SourceChosenPlayer);
+            } else if nom_primitives::scan_at_word_boundaries(who, |input| {
+                tag::<_, _, OracleError<'_>>("another player").parse(input)
+            })
+            .is_some()
+            {
+                // CR 102.1 + CR 601.2: "another player casts" (Aerial
+                // Extortionist) is every player but you — teammates included,
+                // so not `Opponent`; your own casts don't trigger it.
+                def.valid_target = Some(TargetFilter::Not {
+                    filter: Box::new(TargetFilter::Controller),
+                });
             }
 
             // Parse the spell quality generically (e.g., "creature spell", "multicolored spell")

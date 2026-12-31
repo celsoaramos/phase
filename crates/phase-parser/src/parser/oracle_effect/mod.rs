@@ -745,17 +745,26 @@ pub(crate) fn is_bare_plural_object_pronoun(text: &str) -> bool {
     matches!(text, "them" | "themselves")
 }
 
+/// CR 608.2c + CR 607.2a: whether a plural anaphor in this ability names the
+/// source's linked exile pile introduced by its intervening-if ("if there are
+/// four or more cards exiled with this artifact"): no earlier clause of the
+/// ability produced a nearer set for the pronoun to bind.
+pub(super) fn intervening_if_linked_exile_pool(ctx: &ParseContext) -> bool {
+    matches!(
+        ctx.plural_object_pronoun_ref,
+        Some(TargetFilter::ExiledBySource)
+    ) && !ctx.chain_prior_publishers.includes_exile()
+        && ctx.pending_tracked_set.is_none()
+        && ctx.chain_prior_object_set.is_none()
+        && ctx.chain_declared_object_target.is_none()
+        && ctx.plural_demonstrative_object_ref.is_none()
+}
+
 /// CR 608.2c + CR 607.2a: A return can name the linked pool in its
 /// intervening-if. An earlier clause's more specific card set takes precedence.
 fn intervening_if_return_pool(text: &str, ctx: &ParseContext) -> Option<TargetFilter> {
     let pool = ctx.plural_object_pronoun_ref.as_ref()?;
-    if !matches!(pool, TargetFilter::ExiledBySource)
-        || ctx.chain_prior_publishers.includes_exile()
-        || ctx.pending_tracked_set.is_some()
-        || ctx.chain_prior_object_set.is_some()
-        || ctx.chain_declared_object_target.is_some()
-        || ctx.plural_demonstrative_object_ref.is_some()
-    {
+    if !intervening_if_linked_exile_pool(ctx) {
         return None;
     }
 

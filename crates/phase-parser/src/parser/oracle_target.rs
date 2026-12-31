@@ -5297,6 +5297,14 @@ fn parse_type_phrase_folding_unbound<'a>(
                     || (left_card_suffix
                         && !right_is_bare_card
                         && starts_with_or_article_type_segment(after_trimmed))
+                    // CR 109.1 + CR 115.1a: an "other"-led disjunct is a second
+                    // object class that excludes the source: "up to three target
+                    // creatures and/or other planeswalkers" (Sorin, Lord of
+                    // Innistrad). The leg reader adds `FilterProp::Another`.
+                    || (matches!(*separator, "or " | "and/or ")
+                        && alt((tag::<_, _, OracleError<'_>>("other "), tag("another ")))
+                            .parse(after_trimmed)
+                            .is_ok_and(|(rest, _)| starts_with_type_word(rest)))
             };
             if let Some(original_rest) = (can_recurse || qualified_card_candidate)
                 .then(|| pair.original_remainder(&lower[pos + rest_offset + separator.len()..]))

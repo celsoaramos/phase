@@ -8573,6 +8573,27 @@ fn build_become_clause(
         // `parse_except_clause` whose tags are lowercase).
         let (target, remainder) =
             ctx.with_player_antecedents(|scoped| parse_target_with_ctx(&after_copy_owned, scoped));
+        // CR 603.2c + CR 707.2: "a copy of an artifact or creature card from
+        // among those cards" in a batched trigger (Spirit of Resilience) copies
+        // one of the cards the trigger's events carried, not any such object.
+        let (target, remainder) = match ctx
+            .in_trigger
+            .then(|| {
+                preceded(
+                    multispace0::<_, OracleError<'_>>,
+                    alt((tag("from among those cards"), tag("from among them"))),
+                )
+                .parse(remainder)
+                .ok()
+            })
+            .flatten()
+        {
+            Some((rest, _)) => (
+                crate::parser::oracle_static::add_property(target, FilterProp::TriggerBatchMember),
+                rest,
+            ),
+            None => (target, remainder),
+        };
         // CR 707.9: optional `, except <body> [and <body>]*`. The card name
         // for any SetName override comes from the parse context (set by
         // `parse_oracle_text`). When `ctx.card_name` is `None` or empty
