@@ -346,14 +346,13 @@ fn devastating_summons_sacrifices_x_lands_and_creates_two_x_x_elementals() {
     }
 }
 
-/// CR 602.1a + CR 107.3a + CR 702.177a: Winter's Exhaust cost is
-/// "{2}{U}{B}, {T}, Exile X artifact cards from your graveyard". An activated
-/// ability's pre-colon cost is not announced by the engine yet
-/// (`cost_needs_activation_x_announcement` has no exile arm) — the typed arm in
-/// `oracle_cost.rs` is fenced to a spell's additional cost — so the exile leg
-/// is a 0-card cost: the activation is legal, no artifact leaves the graveyard,
-/// the {T} cost is paid, and the once-on-the-same-permanent Exhaust restriction still
-/// refuses a second activation.
+/// CR 602.1a + CR 107.3a + CR 602.2b + CR 702.177a: Winter's Exhaust cost is
+/// "{2}{U}{B}, {T}, Exile X artifact cards from your graveyard". The activation
+/// announces X; announcing 0 makes the exile leg a 0-card cost: the activation
+/// is legal, no artifact leaves the graveyard, the {T} cost is paid, and the
+/// once-on-the-same-permanent Exhaust restriction still refuses a second
+/// activation. (Exiling X > 0 is witnessed by
+/// `mf_cobertura_20261218_cel1::winter_exhaust_exiles_x_artifact_cards`.)
 #[test]
 fn winter_cursed_rider_exhaust_activates_at_base_x_zero() {
     let mut scenario = GameScenario::new();
@@ -405,8 +404,14 @@ fn winter_cursed_rider_exhaust_activates_at_base_x_zero() {
                     .expect("a zero-card selection must pay a zero-card cost");
             }
             WaitingFor::Priority { .. } => break,
-            other @ (WaitingFor::ChooseXValue { .. } | WaitingFor::ManaPayment { .. }) => {
-                panic!("an activation must not announce X or prompt for mana here: {other:?}")
+            // CR 107.3a + CR 602.2b: the activation announces X.
+            WaitingFor::ChooseXValue { .. } => {
+                runner
+                    .act(GameAction::ChooseX { value: 0 })
+                    .expect("announce X = 0");
+            }
+            other @ WaitingFor::ManaPayment { .. } => {
+                panic!("an activation must not prompt for mana here: {other:?}")
             }
             other => panic!("unexpected prompt during Winter's activation: {other:?}"),
         }
