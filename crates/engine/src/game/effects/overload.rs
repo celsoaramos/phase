@@ -29,10 +29,13 @@
 //!   dropped — `ChangeZoneAll` does not carry them and the overload corpus
 //!   exiles to a hidden zone where they have no semantics.)
 //!
-//! Effects with no all-matching counterpart (e.g. `Counter` — Counterflux)
-//! are preserved unchanged; the overloaded cast simply has no useful effect
-//! for those. CR 702.96a's clarification that the transformation applies
-//! only to the word "target" in the spell's text matches this behavior.
+//! - `Counter { target }` → `CounterAll { target }` (Counterflux: "Counter
+//!   target spell you don't control" → counter each spell you don't control).
+//!
+//! Effects with no all-matching counterpart are preserved unchanged; the
+//! overloaded cast simply has no useful effect for those. CR 702.96a's
+//! clarification that the transformation applies only to the word "target" in
+//! the spell's text matches this behavior.
 
 #[cfg(test)]
 use crate::types::ability::TapStateChange;
@@ -220,6 +223,15 @@ fn transform_effect_in_place(effect: &mut Effect) {
             player_filter: None,
             damage_source: None,
         },
+        // CR 702.96b + CR 701.6a: Counterflux overload — "counter target spell
+        // you don't control" becomes "counter each spell you don't control".
+        // A counter that carries a rider on the countered object keeps its
+        // single-target form (no overload card prints one).
+        Effect::Counter {
+            target,
+            source_rider: None,
+            countered_spell_zone: None,
+        } => Effect::CounterAll { target },
         // CR 702.96a + CR 701.26a/b: overload's text change (replace every
         // "target" with "each") promotes single-target tap/untap to its mass
         // scope, carrying the tap/untap polarity through. (Only the Tap polarity
@@ -341,9 +353,8 @@ fn transform_effect_in_place(effect: &mut Effect) {
                 end_cost,
             }
         }
-        // Effects without an all-matching counterpart (e.g. `Counter` for
-        // Counterflux) are preserved as-is. No overload corpus card has a
-        // meaningful transformation for these today.
+        // Effects without an all-matching counterpart are preserved as-is. No
+        // overload corpus card has a meaningful transformation for these today.
         other => other,
     };
 }
@@ -885,15 +896,28 @@ mod tests {
         );
     }
 
+    /// CR 702.96b + CR 701.6a: Counterflux's "counter target spell" becomes
+    /// "counter each spell"; a counter with a rider keeps its single form.
     #[test]
-    fn counter_preserved_unchanged() {
+    fn counter_promotes_to_counter_all() {
         let mut def = leaf(Effect::Counter {
             target: creature_filter(),
             source_rider: None,
             countered_spell_zone: None,
         });
         transform_ability_def(&mut def);
-        assert!(matches!(*def.effect, Effect::Counter { .. }));
+        assert!(
+            matches!(&*def.effect, Effect::CounterAll { target } if *target == creature_filter())
+        );
+        let mut redirected = leaf(Effect::Counter {
+            target: creature_filter(),
+            source_rider: None,
+            countered_spell_zone: Some(
+                crate::types::ability::SpellStackToGraveyardReplacement::Exile,
+            ),
+        });
+        transform_ability_def(&mut redirected);
+        assert!(matches!(*redirected.effect, Effect::Counter { .. }));
     }
 
     #[test]

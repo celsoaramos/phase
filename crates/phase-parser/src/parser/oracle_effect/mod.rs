@@ -14486,6 +14486,25 @@ fn try_parse_choose_one_of_inline(
     if left_orig.is_empty() || right_orig.is_empty() {
         return None;
     }
+    // CR 608.2d: "<player> may A or B" — the subject's may governs the whole
+    // disjunction (Lavabrink Floodgates: "that player may put a doom counter on
+    // this artifact or remove a doom counter from it"), so it makes the choice
+    // optional rather than becoming a second, inner may on the first option.
+    let left_lower = left_orig.to_lowercase();
+    let (subject_may, left_orig) = match nom_on_lower(left_orig, &left_lower, |i| {
+        value(
+            (),
+            alt((
+                tag::<_, _, OracleError<'_>>("that player may "),
+                tag("the player may "),
+                tag("they may "),
+            )),
+        )
+        .parse(i)
+    }) {
+        Some(((), rest)) if !rest.trim().is_empty() => (true, rest.trim()),
+        _ => (false, left_orig),
+    };
 
     // Attempt to parse each branch independently as a clause. Snapshot the
     // warnings buffer so we can roll back any side-effect warnings emitted
@@ -14603,6 +14622,7 @@ fn try_parse_choose_one_of_inline(
             ChooseOneOfKind::Ordinary
         },
     });
+    clause.optional |= subject_may;
     clause.head_text = Some(String::new());
     for (index, history) in [left_lowered.history, right_lowered.history]
         .into_iter()

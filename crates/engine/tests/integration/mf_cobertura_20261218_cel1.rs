@@ -48522,3 +48522,744 @@ fn psychic_theft_uncast_card_returns_to_its_owner() {
     assert_eq!(runner.state().objects[&kin].zone, Zone::Hand);
     assert_eq!(hand_size(&runner, P1), 1);
 }
+
+const HUNGRY_LYNX: &str = "Cats you control have protection from Rats. (They can't be blocked, targeted, or dealt damage by Rats.)\nAt the beginning of your end step, target opponent creates a 1/1 black Rat creature token with deathtouch.\nWhenever a Rat dies, put a +1/+1 counter on each Cat you control.";
+
+/// CR 109.2 + CR 205.3m + CR 702.16a: "Cats you control" inclui um artefato
+/// com o tipo Cat (não criatura); um Cat de outro jogador e um artefato sem
+/// tipo Cat ficam de fora.
+#[test]
+fn hungry_lynx_protects_a_noncreature_cat() {
+    use engine::types::keywords::KeywordKind;
+    let mut s = GameScenario::new_n_player(3, 88);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Hungry Lynx", 2, 2, HUNGRY_LYNX)
+        .with_subtypes(vec!["Cat"]);
+    let idol = s
+        .add_artifact_from_oracle(P0, "Cat Idol", "")
+        .with_subtypes(vec!["Cat"])
+        .id();
+    let plain = s.add_artifact_from_oracle(P0, "Plain Idol", "").id();
+    let theirs = s
+        .add_artifact_from_oracle(P1, "Their Cat Idol", "")
+        .with_subtypes(vec!["Cat"])
+        .id();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let st = runner.state();
+    let protected = |id| {
+        engine::game::keywords::object_has_effective_keyword_kind(st, id, KeywordKind::Protection)
+    };
+    assert_eq!(
+        (protected(idol), protected(plain), protected(theirs)),
+        (true, false, false)
+    );
+}
+
+const ZOMBIE_MASTER: &str = "Other Zombie creatures have swampwalk. (They can't be blocked as long as defending player controls a Swamp.)\nOther Zombies have \"{B}: Regenerate this permanent.\"";
+
+/// CR 109.2 + CR 205.3m: "Other Zombies" inclui um artefato Zombie (de qualquer
+/// jogador), que ganha a regeneração; a passagem por pântano é só das criaturas
+/// Zombie.
+#[test]
+fn zombie_master_grants_regeneration_to_a_noncreature_zombie() {
+    use engine::types::keywords::KeywordKind;
+    let mut s = GameScenario::new_n_player(2, 89);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Zombie Master", 2, 3, ZOMBIE_MASTER)
+        .with_subtypes(vec!["Zombie"]);
+    let idol = s
+        .add_artifact_from_oracle(P1, "Zombie Idol", "")
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let ghoul = s
+        .add_creature(P1, "Ghoul", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let st = runner.state();
+    let abilities = |id: ObjectId| st.objects[&id].abilities.len();
+    let walks = |id| {
+        engine::game::keywords::object_has_effective_keyword_kind(st, id, KeywordKind::Landwalk)
+    };
+    assert_eq!((abilities(idol), abilities(ghoul)), (1, 1));
+    assert_eq!((walks(idol), walks(ghoul)), (false, true));
+}
+
+const ARCANE_ARTISAN: &str = "{2}{U}, {T}: Target player draws a card, then exiles a card from their hand. If a creature card is exiled this way, that player creates a token that's a copy of that card.\nWhen this creature leaves the battlefield, exile all tokens created with it at the beginning of the next end step.";
+
+/// CR 607.2c + CR 603.7c + CR 111.1: a Artisan dá a P1 uma cópia ficha do
+/// card exilado; quando sai do campo, só as fichas criadas com ela vão para o
+/// exílio na etapa final — uma ficha de outra origem fica.
+#[test]
+fn arcane_artisan_exiles_only_the_tokens_created_with_it() {
+    let mut s = GameScenario::new_n_player(3, 90);
+    s.at_phase(Phase::PreCombatMain);
+    let artisan = s
+        .add_creature_from_oracle(P0, "Arcane Artisan", 0, 3, ARCANE_ARTISAN)
+        .id();
+    let other = s.add_creature(P1, "Other Token", 1, 1).id();
+    let library_bear = s
+        .add_creature_to_library_top(P1, "Grizzly Bears", 2, 2)
+        .id();
+    s.with_library_top(P0, &["Card A", "Card B"]);
+    s.with_library_top(P2, &["Card C", "Card D"]);
+    let kill = s
+        .add_spell_to_hand_from_oracle(P0, "Fim", false, "Destroy target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().objects.get_mut(&other).unwrap().is_token = true;
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Blue, ManaType::Blue],
+    );
+    runner.activate(artisan, 0).target_player(P1).resolve();
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&library_bear].zone, Zone::Exile);
+    let copies: Vec<ObjectId> = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            let o = &runner.state().objects[id];
+            o.name == "Grizzly Bears" && o.controller == P1 && o.is_token
+        })
+        .collect();
+    assert_eq!(copies.len(), 1, "P1 cria a cópia ficha");
+    let copy = copies[0];
+    // A Artisan é destruída, e o jogo segue até a etapa final.
+    cast_with_target(&mut runner, kill, TargetRef::Object(artisan)).expect("conjura Fim");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&artisan].zone, Zone::Graveyard);
+    runner.advance_to_end_step();
+    resolve_stack(&mut runner);
+    let zone = |id: ObjectId| runner.state().objects.get(&id).map(|o| o.zone);
+    assert_ne!(
+        zone(copy),
+        Some(Zone::Battlefield),
+        "a ficha criada com ela sai"
+    );
+    assert_eq!(zone(other), Some(Zone::Battlefield), "a outra ficha fica");
+}
+
+const LAVABRINK_FLOODGATES: &str = "{T}: Add {R}{R}.\nAt the beginning of each player's upkeep, that player may put a doom counter on this artifact or remove a doom counter from it. Then if it has three or more doom counters on it, sacrifice this artifact. When you do, it deals 6 damage to each creature.";
+
+/// CR 608.2d + CR 503.1a: na manutenção de P1 (o artefato é de P0), quem
+/// decide e escolhe entre pôr ou tirar o marcador é P1. Pondo o terceiro
+/// marcador, o artefato é sacrificado e causa 6 de dano a cada criatura.
+#[test]
+fn lavabrink_floodgates_the_upkeep_player_chooses() {
+    let mut s = GameScenario::new_n_player(3, 91);
+    // Fim do turno de P0: o próximo turno (e a manutenção) é de P1.
+    s.at_phase(Phase::End);
+    let gates = s
+        .add_artifact_from_oracle(P0, "Lavabrink Floodgates", LAVABRINK_FLOODGATES)
+        .id();
+    let bear = s.add_creature(P2, "Bear", 2, 2).id();
+    for p in [P0, P1, P2] {
+        s.with_library_top(p, &["Card A", "Card B"]);
+    }
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&gates)
+        .unwrap()
+        .counters
+        .insert(
+            engine::types::counter::CounterType::Generic("doom".to_string()),
+            2,
+        );
+    runner.advance_to_upkeep();
+    assert_eq!(runner.state().active_player, P1, "manutenção de P1");
+    let mut askers = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                askers.push(player);
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita");
+            }
+            WaitingFor::ChooseOneOfBranch { player, .. } => {
+                askers.push(player);
+                runner
+                    .act(GameAction::ChooseBranch { index: 0 })
+                    .expect("põe o marcador");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    assert!(!askers.is_empty(), "a escolha é oferecida");
+    assert!(askers.iter().all(|p| *p == P1), "só P1 escolhe: {askers:?}");
+    let st = runner.state();
+    assert_eq!(
+        st.objects[&gates].zone,
+        Zone::Graveyard,
+        "terceiro marcador: sacrificado"
+    );
+    assert_eq!(
+        st.objects[&bear].zone,
+        Zone::Graveyard,
+        "6 de dano em cada criatura"
+    );
+}
+
+const REINCARNATION: &str = "Choose target creature. When that creature dies this turn, return a creature card from its owner's graveyard to the battlefield under the control of that creature's owner.";
+
+/// CR 108.3 + CR 608.2c: o card devolvido vem do cemitério do DONO da criatura
+/// escolhida (P1) e entra sob o controle dele; os cards dos cemitérios de P0 e
+/// P2 não podem ser escolhidos.
+#[test]
+fn reincarnation_returns_only_from_the_dead_creatures_owners_graveyard() {
+    let mut s = GameScenario::new_n_player(3, 92);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Reincarnation", true, REINCARNATION)
+        .with_mana_cost(free())
+        .id();
+    let kill = s
+        .add_spell_to_hand_from_oracle(P0, "Fim", true, "Destroy target creature.")
+        .with_mana_cost(free())
+        .id();
+    let bear = s.add_creature(P1, "Bear", 2, 2).id();
+    let mine = s.add_creature_to_graveyard(P0, "Dragon P0", 5, 5).id();
+    let other = s.add_creature_to_graveyard(P2, "Dragon P2", 5, 5).id();
+    let mut runner = s.build();
+    cast_with_target(&mut runner, spell, TargetRef::Object(bear)).expect("conjura");
+    resolve_stack(&mut runner);
+    cast_with_target(&mut runner, kill, TargetRef::Object(bear)).expect("destrói");
+    let foreign = [mine, other].map(|id| format!("ObjectId({})", id.0));
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                for action in &actions {
+                    let text = format!("{action:?}");
+                    assert!(
+                        foreign.iter().all(|id| !text.contains(id.as_str())),
+                        "card de outro cemitério oferecido: {text}"
+                    );
+                }
+                let action = actions.into_iter().next().expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let st = runner.state();
+    assert_eq!(st.objects[&mine].zone, Zone::Graveyard);
+    assert_eq!(st.objects[&other].zone, Zone::Graveyard);
+    assert_eq!(st.objects[&bear].zone, Zone::Battlefield, "o urso volta");
+    assert_eq!(st.objects[&bear].controller, P1, "sob o controle do dono");
+}
+
+const COUNTERFLUX: &str = "This spell can't be countered.\nCounter target spell you don't control.\nOverload {1}{U}{U}{R} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")";
+
+/// CR 702.96a + CR 702.96b: Counterflux com sobrecarga contra-ataca cada mágica
+/// que P0 não controla (as de P1 e P2), e a mágica de P0 resolve.
+#[test]
+fn counterflux_overloaded_counters_each_spell_you_dont_control() {
+    use engine::types::actions::AlternativeCastDecision;
+    let mut s = GameScenario::new_n_player(3, 93);
+    s.at_phase(Phase::PreCombatMain);
+    let flux = s
+        .add_spell_to_hand(P0, "Counterflux", true)
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            shards: vec![
+                engine::types::mana::ManaCostShard::Blue,
+                engine::types::mana::ManaCostShard::Blue,
+                engine::types::mana::ManaCostShard::Red,
+            ],
+            generic: 0,
+        })
+        .from_oracle_text_with_keywords(&["Overload"], COUNTERFLUX)
+        .id();
+    let gain = "You gain 3 life.";
+    let mine = s
+        .add_spell_to_hand_from_oracle(P0, "Mine", true, gain)
+        .with_mana_cost(free())
+        .id();
+    let first = s
+        .add_spell_to_hand_from_oracle(P1, "Theirs One", true, gain)
+        .with_mana_cost(free())
+        .id();
+    let second = s
+        .add_spell_to_hand_from_oracle(P2, "Theirs Two", true, gain)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Blue,
+            ManaType::Blue,
+            ManaType::Red,
+            ManaType::Colorless,
+        ],
+    );
+    let cast = |runner: &mut GameRunner, player: PlayerId, spell: ObjectId| {
+        for _ in 0..6 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { player: p } if p == player => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                other => panic!("pergunta inesperada: {other:?}"),
+            }
+        }
+        assert!(try_cast(runner, spell), "conjura");
+    };
+    cast(&mut runner, P0, mine);
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    cast(&mut runner, P1, first);
+    runner.act(GameAction::PassPriority).expect("P1 passa");
+    cast(&mut runner, P2, second);
+    runner.act(GameAction::PassPriority).expect("P2 passa");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player } if player == P0
+    ));
+    let _ = runner
+        .cast(flux)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .commit();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    assert_eq!(st.objects[&first].zone, Zone::Graveyard);
+    assert_eq!(st.objects[&second].zone, Zone::Graveyard);
+    assert_eq!(
+        [P0, P1, P2].map(|p| life(&runner, p)),
+        [23, 20, 20],
+        "só a mágica de P0 resolve"
+    );
+}
+
+/// CR 709.5e + CR 701.62a + CR 122.1: destrancar a porta Experimental Lab
+/// manifesta pavor, e "that creature" recebe os dois marcadores +1/+1 e o
+/// marcador de atropelar.
+#[test]
+fn experimental_lab_unlock_counters_land_on_the_manifested_creature() {
+    use engine::game::game_object::{RoomDoor, RoomUnlockState};
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::Keyword;
+    let Some(db) = super::support::shared_card_db() else {
+        return;
+    };
+    let mut s = GameScenario::new_n_player(2, 94);
+    s.at_phase(Phase::PreCombatMain);
+    let lab = s.add_real_card(P0, "Experimental Lab", Zone::Battlefield, db);
+    for name in ["Top", "Second", "Third"] {
+        s.add_creature_to_library_top(P0, name, 2, 2);
+    }
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&lab)
+        .unwrap()
+        .room_unlocks = Some(RoomUnlockState {
+        left_unlocked: false,
+        right_unlocked: false,
+    });
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Green,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    runner
+        .act(GameAction::UnlockRoomDoor {
+            object_id: lab,
+            door: RoomDoor::Left,
+        })
+        .expect("destranca a porta");
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ManifestDreadChoice { cards, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("escolhe a carta manifestada");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let manifested: Vec<_> = st
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.face_down)
+        .collect();
+    assert_eq!(manifested.len(), 1, "uma criatura manifestada");
+    let creature = manifested[0];
+    assert_eq!(
+        creature.counters.get(&CounterType::Plus1Plus1).copied(),
+        Some(2)
+    );
+    assert_eq!(
+        creature
+            .counters
+            .get(&CounterType::Keyword(
+                engine::types::keywords::KeywordKind::Trample,
+            ))
+            .copied(),
+        Some(1),
+        "{:?}",
+        creature.counters
+    );
+    assert!(creature.has_keyword(&Keyword::Trample));
+}
+
+/// P0 controla Arwen, Weaver of Hope (2/1), com ou sem One with the Stars nela,
+/// e conjura um Urso 2/2. Devolve os marcadores +1/+1 com que o Urso entra.
+fn arwen_counters_on_entering_bear(enchanted: bool) -> Option<u32> {
+    use engine::game::game_object::AttachTarget;
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::counter::CounterType;
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new_n_player(2, 95);
+    s.at_phase(Phase::PreCombatMain);
+    let arwen = s.add_real_card(P0, "Arwen, Weaver of Hope", Zone::Battlefield, db);
+    let stars = s.add_real_card(P0, "One with the Stars", Zone::Battlefield, db);
+    let bear = s
+        .add_creature_to_hand(P0, "Bear", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    if enchanted {
+        let state = runner.state_mut();
+        state.objects.get_mut(&stars).unwrap().attached_to = Some(AttachTarget::Object(arwen));
+        state
+            .objects
+            .get_mut(&arwen)
+            .unwrap()
+            .attachments
+            .push(stars);
+        state.layers_dirty.mark_full();
+    } else {
+        let _ = runner.state_mut().objects.remove(&stars);
+    }
+    assert!(try_cast(&mut runner, bear), "conjura o Urso");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    assert_eq!(st.objects[&bear].zone, Zone::Battlefield);
+    Some(
+        st.objects[&bear]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+    )
+}
+
+/// CR 614.1d + CR 122.6: com Arwen criatura, o Urso entra com marcadores iguais à
+/// resistência dela (1).
+#[test]
+fn arwen_weaver_of_hope_adds_counters_equal_to_her_toughness() {
+    let Some(counters) = arwen_counters_on_entering_bear(false) else {
+        return;
+    };
+    assert_eq!(counters, 1);
+}
+
+/// CR 208.3: sob One with the Stars, Arwen não é criatura e não tem
+/// resistência, então o Urso entra sem marcadores adicionais.
+#[test]
+fn arwen_weaver_of_hope_that_is_not_a_creature_adds_none() {
+    let Some(counters) = arwen_counters_on_entering_bear(true) else {
+        return;
+    };
+    assert_eq!(counters, 0);
+}
+
+/// Mesa de 3: P0 controla Behemoth of Vault 0 com `energy` de energia; P1
+/// controla uma relíquia de valor de mana 3 e P2 um berloque de valor 1. P0
+/// destrói a Behemoth; o gatilho mira a relíquia e P0 aceita pagar. Devolve (zona da relíquia, energia de P0).
+fn behemoth_dies_with_energy(energy: u32) -> Option<(Zone, u32)> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new_n_player(3, 96);
+    s.at_phase(Phase::PreCombatMain);
+    let behemoth = s.add_real_card(P0, "Behemoth of Vault 0", Zone::Battlefield, db);
+    let relic = s
+        .add_artifact_from_oracle(P1, "Relic", "")
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let trinket = s
+        .add_artifact_from_oracle(P2, "Trinket", "")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let murder = s
+        .add_spell_to_hand(P0, "Murder", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    runner.state_mut().players[0].energy = energy;
+    let _ = runner.cast(murder).target_object(behemoth).commit();
+    let mut targeted = false;
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                targeted = true;
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(relic)],
+                    })
+                    .expect("mira a relíquia");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita pagar");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    assert!(targeted, "o gatilho pede o alvo");
+    assert_eq!(runner.state().objects[&behemoth].zone, Zone::Graveyard);
+    let st = runner.state();
+    assert_eq!(st.objects[&trinket].zone, Zone::Battlefield);
+    Some((st.objects[&relic].zone, st.players[0].energy))
+}
+
+/// CR 115.1 + CR 603.12 + CR 701.8a: com energia suficiente, P0 paga o valor de
+/// mana da relíquia (3) e o gatilho reflexivo a destrói.
+#[test]
+fn behemoth_of_vault_0_pays_the_targets_mana_value_and_destroys_it() {
+    let Some(outcome) = behemoth_dies_with_energy(5) else {
+        return;
+    };
+    assert_eq!(outcome, (Zone::Graveyard, 2));
+}
+
+/// Controle: com 2 de energia não dá para pagar 3; a relíquia fica.
+#[test]
+fn behemoth_of_vault_0_without_enough_energy_destroys_nothing() {
+    let Some(outcome) = behemoth_dies_with_energy(2) else {
+        return;
+    };
+    assert_eq!(outcome, (Zone::Battlefield, 2));
+}
+
+const ENDLESS_DETOUR: &str = "The owner of target spell, nonland permanent, or card in a graveyard puts it on their choice of the top or bottom of their library.";
+
+/// Alvos possíveis de Endless Detour na mesa de 3.
+#[derive(Clone, Copy)]
+enum DetourTarget {
+    /// O Urso de P1 no campo.
+    Permanent,
+    /// Um terreno no cemitério de P2.
+    GraveyardLand,
+    /// Uma mágica de P1 na pilha.
+    Spell,
+}
+
+/// P0 conjura Endless Detour no alvo pedido. Devolve (zona final do alvo, quem
+/// escolheu topo ou fundo, se o alvo ficou no topo do grimório do dono).
+fn endless_detour(kind: DetourTarget) -> (Zone, Vec<PlayerId>, bool) {
+    let mut s = GameScenario::new_n_player(3, 97);
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1, P2] {
+        s.with_library_top(p, &["Library Card"; 3]);
+    }
+    let detour = s
+        .add_spell_to_hand_from_oracle(P0, "Endless Detour", true, ENDLESS_DETOUR)
+        .with_mana_cost(free())
+        .id();
+    let bear = s.add_vanilla(P1, 2, 2);
+    let land = s.add_land_to_graveyard(P2, "Old Land").id();
+    let shock = s
+        .add_spell_to_hand_from_oracle(P1, "Gift", true, "You gain 3 life.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let (target, owner) = match kind {
+        DetourTarget::Permanent => (bear, P1),
+        DetourTarget::GraveyardLand => (land, P2),
+        DetourTarget::Spell => {
+            runner.act(GameAction::PassPriority).expect("P0 passa");
+            assert!(try_cast(&mut runner, shock), "P1 conjura");
+            for _ in 0..2 {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            (shock, P1)
+        }
+    };
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player } if player == P0
+    ));
+    let _ = runner.cast(detour).target_object(target).commit();
+    let mut choosers = Vec::new();
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TopOrBottomChoice { player, .. } => {
+                choosers.push(player);
+                runner
+                    .act(GameAction::ChooseTopOrBottom { top: true })
+                    .expect("topo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let on_top = st.players[owner.0 as usize].library.front() == Some(&target);
+    (st.objects[&target].zone, choosers, on_top)
+}
+
+/// CR 109.2 + CR 401.7: o Urso no campo vai para o topo do grimório de P1, que escolhe.
+#[test]
+fn endless_detour_tucks_a_nonland_permanent() {
+    assert_eq!(
+        endless_detour(DetourTarget::Permanent),
+        (Zone::Library, vec![P1], true)
+    );
+}
+
+/// CR 109.2 + CR 400.1: um terreno no cemitério é "card in a graveyard".
+#[test]
+fn endless_detour_tucks_any_card_in_a_graveyard() {
+    assert_eq!(
+        endless_detour(DetourTarget::GraveyardLand),
+        (Zone::Library, vec![P2], true)
+    );
+}
+
+/// CR 109.2: a mágica de P1 sai da pilha para o grimório dele e não resolve.
+#[test]
+fn endless_detour_tucks_a_spell() {
+    assert_eq!(
+        endless_detour(DetourTarget::Spell),
+        (Zone::Library, vec![P1], true)
+    );
+}
+
+/// O que se viu ao conjurar Thieving Skydiver com kicker X = 1.
+#[derive(Debug, PartialEq)]
+struct SkydiverOutcome {
+    /// Mínimo pedido no anúncio de X.
+    min_x: u32,
+    /// Se anunciar X = 0 foi recusado.
+    zero_refused: bool,
+    /// Quem controla o Equipamento de P1 (MV 1) e o artefato de P1 (MV 3).
+    blade_controller: PlayerId,
+    relic_controller: PlayerId,
+    /// Se o Equipamento ficou preso ao Skydiver.
+    blade_on_diver: bool,
+}
+
+fn thieving_skydiver_kicked_for_one() -> Option<SkydiverOutcome> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new_n_player(3, 61);
+    s.at_phase(Phase::PreCombatMain);
+    let diver = s.add_real_card(P0, "Thieving Skydiver", Zone::Hand, db);
+    let blade = s
+        .add_artifact_from_oracle(
+            P1,
+            "Short Blade",
+            "Equipped creature gets +1/+0.\nEquip {1}",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let relic = s
+        .add_artifact_from_oracle(P1, "Heavy Relic", "")
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    give_mana(&mut runner, 0, &[ManaType::Blue; 6]);
+    assert!(try_cast(&mut runner, diver), "conjura o Skydiver");
+    let (mut min_x, mut zero_refused) = (u32::MAX, false);
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalCost { index: 0 })
+                    .expect("paga o kicker");
+            }
+            WaitingFor::ChooseXValue { min, .. } => {
+                min_x = min;
+                zero_refused = runner.act(GameAction::ChooseX { value: 0 }).is_err();
+                runner.act(GameAction::ChooseX { value: 1 }).expect("X = 1");
+            }
+            WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(blade)],
+                    })
+                    .expect("alvo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    Some(SkydiverOutcome {
+        min_x,
+        zero_refused,
+        blade_controller: st.objects[&blade].controller,
+        relic_controller: st.objects[&relic].controller,
+        blade_on_diver: st.objects[&blade].attached_to
+            == Some(engine::game::game_object::AttachTarget::Object(diver)),
+    })
+}
+
+/// CR 107.3a + CR 601.2b: "Kicker {X}. X can't be 0." — com o kicker pago, o X
+/// anunciado tem mínimo 1 e 0 é recusado. CR 702.33d: chutada, ela toma o
+/// Equipamento de MV 1 (X ou menos) e o prende a si; o artefato de MV 3 fica.
+#[test]
+fn thieving_skydiver_kicked_x_cant_be_zero_and_steals_the_equipment() {
+    let Some(outcome) = thieving_skydiver_kicked_for_one() else {
+        return;
+    };
+    assert_eq!(
+        outcome,
+        SkydiverOutcome {
+            min_x: 1,
+            zero_refused: true,
+            blade_controller: P0,
+            relic_controller: P1,
+            blade_on_diver: true,
+        }
+    );
+}

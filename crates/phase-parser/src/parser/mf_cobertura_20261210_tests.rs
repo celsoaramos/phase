@@ -3,7 +3,9 @@
 
 use super::test_helpers::parse;
 use crate::types::ability::TurnWindow;
-use crate::types::ability::{DoubleTarget, Effect, ManaProduction, TargetFilter};
+use crate::types::ability::{
+    DoubleTarget, Effect, ManaProduction, QuantityExpr, QuantityRef, TargetFilter,
+};
 
 /// CR 106.1 + CR 109.1: Meteor Crater — "Choose a color of a permanent you
 /// control. Add one mana of that color." is the Mox Amber production.
@@ -8934,4 +8936,184 @@ fn another_player_casts_scopes_the_caster_to_not_you() {
         }),
         "{trigger:#?}"
     );
+}
+
+/// CR 903.3: "from another legendary source that's not a commander" excludes a
+/// commander from the SOURCE filter of the copied ability.
+#[test]
+fn ability_source_not_a_commander_restricts_the_source() {
+    let parsed = parse(
+        "{1}, {T}: Copy target activated or triggered ability you control from another legendary source that's not a commander. You may choose new targets for the copy. (Mana abilities can't be targeted.)",
+        "The Peregrine Dynamo",
+        &[],
+        &["Artifact", "Creature"],
+        &["Construct"],
+    );
+    let debug = format!("{:?}", parsed.abilities[0].effect);
+    assert!(
+        debug.contains("AbilitySourceMatches")
+            && debug.contains("IsCommander")
+            && debug.contains("Legendary"),
+        "{debug}"
+    );
+}
+
+/// CR 608.2d: "that player may A or B" — the subject's may covers the whole
+/// choice, and that player (not the controller) chooses the option.
+#[test]
+fn that_player_may_a_or_b_is_one_optional_choice_by_that_player() {
+    use crate::types::ability::PlayerFilter;
+    let parsed = parse(
+        "At the beginning of each player's upkeep, that player may put a doom counter on this artifact or remove a doom counter from it. Then if it has three or more doom counters on it, sacrifice this artifact. When you do, it deals 6 damage to each creature.",
+        "Lavabrink Floodgates",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(execute.optional, "{execute:#?}");
+    let Effect::ChooseOneOf {
+        chooser, branches, ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("{execute:#?}");
+    };
+    assert_eq!(*chooser, PlayerFilter::ScopedPlayer);
+    assert!(
+        branches.iter().all(|branch| !branch.optional),
+        "{branches:#?}"
+    );
+}
+
+/// CR 115.1 + CR 118.1 + CR 608.2c: "you may pay an amount of {E} equal to
+/// target nonland permanent's mana value. When you do, destroy that permanent."
+/// The payment's amount announces the target, and the reflexive destroy names it.
+#[test]
+fn energy_amount_equal_to_a_targets_mana_value_announces_the_destroyed_target() {
+    let t = "When this creature dies, you may pay an amount of {E} equal to target nonland permanent's mana value. When you do, destroy that permanent.";
+    let parsed = crate::parser::parse_oracle_text(
+        t,
+        "Behemoth of Vault 0",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let Effect::PayCost {
+        cost: crate::types::ability::AbilityCost::PayEnergy { amount },
+        ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("{execute:#?}");
+    };
+    assert!(
+        matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::TargetObjectManaValue { .. }
+            }
+        ),
+        "{amount:?}"
+    );
+    let sub = execute.sub_ability.as_deref().expect("reflexive destroy");
+    assert!(matches!(
+        sub.effect.as_ref(),
+        Effect::Destroy {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+}
+
+/// CR 109.2 + CR 400.1: in "target spell, nonland permanent, or card in a
+/// graveyard" (Endless Detour) the zone belongs to the bare "card" leg only:
+/// the spell is on the stack, the permanent on the battlefield, and the card
+/// may be any card in a graveyard, lands included. Bare type legs borrow the
+/// trailing noun instead, and share its zone.
+#[test]
+fn a_trailing_card_in_a_graveyard_keeps_its_zone_to_itself() {
+    use crate::types::ability::{FilterProp, TypeFilter, TypedFilter};
+    use crate::types::zones::Zone;
+    let card_in_graveyard = TargetFilter::Typed(TypedFilter {
+        type_filters: vec![TypeFilter::Card],
+        properties: vec![FilterProp::InZone {
+            zone: Zone::Graveyard,
+        }],
+        ..Default::default()
+    });
+    let nonland_permanent = TargetFilter::Typed(TypedFilter {
+        type_filters: vec![
+            TypeFilter::Permanent,
+            TypeFilter::Non(Box::new(TypeFilter::Land)),
+        ],
+        ..Default::default()
+    });
+    for (text, expected) in [
+        (
+            "target spell, nonland permanent, or card in a graveyard",
+            vec![
+                TargetFilter::StackSpell,
+                nonland_permanent.clone(),
+                card_in_graveyard.clone(),
+            ],
+        ),
+        (
+            "target nonland permanent or card in a graveyard",
+            vec![nonland_permanent.clone(), card_in_graveyard.clone()],
+        ),
+        (
+            "target spell or card in a graveyard",
+            vec![TargetFilter::StackSpell, card_in_graveyard.clone()],
+        ),
+    ] {
+        let (filter, rest) = crate::parser::oracle_target::parse_target(text);
+        assert_eq!(rest, "", "{text}");
+        assert_eq!(filter, TargetFilter::Or { filters: expected }, "{text}");
+    }
+    // Bare type legs borrow the trailing noun, so they keep its zone (Rob the
+    // Hoard): every leg is a card in your graveyard.
+    let (filter, _) = crate::parser::oracle_target::parse_target(
+        "target artifact, enchantment, or legendary card from your graveyard",
+    );
+    let TargetFilter::Or { filters } = filter else {
+        panic!("expected Or: {filter:?}");
+    };
+    assert_eq!(filters.len(), 3);
+    for leg in &filters {
+        assert!(
+            matches!(leg, TargetFilter::Typed(typed) if typed.properties.contains(&FilterProp::InZone {
+                zone: Zone::Graveyard,
+            })),
+            "{leg:?}"
+        );
+    }
+}
+
+/// CR 107.3a + CR 601.2b: "Kicker {X}. X can't be 0." (Thieving Skydiver) is a
+/// floor on the X announced with the kicker. The permanent spell has no spell
+/// ability, so the floor is one of the card's announcement bounds.
+#[test]
+fn x_cant_be_zero_beside_a_kicker_x_is_an_announcement_floor() {
+    use crate::types::ability::{CastingRestriction, Comparator};
+    let r = parse(
+        "Kicker {X}. X can't be 0. (You may pay an additional {X} as you cast this spell.)\nFlying\nWhen this creature enters, if it was kicked, gain control of target artifact with mana value X or less. If that artifact is an Equipment, attach it to this creature.",
+        "Thieving Skydiver",
+        &[
+            crate::types::keywords::Keyword::Flying,
+            crate::types::keywords::Keyword::Kicker(crate::types::mana::ManaCost::Cost {
+                shards: vec![crate::types::mana::ManaCostShard::X],
+                generic: 0,
+            }),
+        ],
+        &["Creature"],
+        &["Human", "Rogue"],
+    );
+    assert_eq!(
+        r.casting_restrictions,
+        vec![CastingRestriction::AnnouncedXBound {
+            comparator: Comparator::GE,
+            bound: QuantityExpr::Fixed { value: 1 },
+        }]
+    );
+    assert!(r.additional_cost.is_some());
 }

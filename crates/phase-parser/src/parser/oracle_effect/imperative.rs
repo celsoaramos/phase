@@ -15676,19 +15676,25 @@ pub(super) fn lower_shuffle_ast(ast: ShuffleImperativeAst) -> ParsedEffectClause
 }
 
 /// CR 122.1 + CR 608.2c: Lower a multi-typed counter list to a ParsedEffectClause
-/// whose primary effect retains the shared recipient. Later source-bound entries
-/// preserve `SelfRef`; other entries use `ParentTarget` to reuse the chosen or
-/// anaphoric recipient. Both are context-ref filters, so later entries introduce
-/// no additional target-selection slots.
+/// whose primary effect retains the shared recipient. A recipient the head reads
+/// from context instead of announcing (`SelfRef`, the object an earlier
+/// instruction created or manifested, the triggering object) is named again by
+/// every later entry, since it reads the same object at each link; other entries
+/// use `ParentTarget` to reuse the chosen recipient. Both are context-ref
+/// filters, so later entries introduce no additional target-selection slots.
 pub(super) fn lower_put_counter_list(
     entries: Vec<(crate::types::counter::CounterType, QuantityExpr)>,
     target: TargetFilter,
     multi_target: Option<MultiTargetSpec>,
 ) -> ParsedEffectClause {
-    let later_target = if matches!(&target, TargetFilter::SelfRef) {
-        TargetFilter::SelfRef
-    } else {
-        TargetFilter::ParentTarget
+    // CR 608.2c + CR 701.62a: "manifest dread, then put two +1/+1 counters and
+    // a trample counter on that creature" — every kind lands on the one
+    // manifested creature, which has no announced target for `ParentTarget`.
+    let later_target = match &target {
+        TargetFilter::SelfRef | TargetFilter::LastCreated | TargetFilter::TriggeringSource => {
+            target.clone()
+        }
+        _ => TargetFilter::ParentTarget,
     };
     let mut iter = entries.into_iter();
     let (first_type, first_count) = iter
@@ -26928,6 +26934,30 @@ mod tests {
                 next = def.sub_ability.as_deref();
             }
             assert!(next.is_none(), "the list terminates after its final entry");
+        }
+    }
+
+    /// CR 608.2c: a recipient read from context is named by every later entry.
+    #[test]
+    fn put_counter_list_repeats_a_context_read_recipient() {
+        let entries = vec![
+            (CounterType::Plus1Plus1, QuantityExpr::Fixed { value: 2 }),
+            (
+                CounterType::Keyword(KeywordKind::Trample),
+                QuantityExpr::Fixed { value: 1 },
+            ),
+        ];
+        for target in [TargetFilter::LastCreated, TargetFilter::TriggeringSource] {
+            let clause = lower_put_counter_list(entries.clone(), target.clone(), None);
+            let later = clause.sub_ability.as_deref().expect("second entry");
+            assert_eq!(
+                later.effect.as_ref(),
+                &Effect::PutCounter {
+                    counter_type: CounterType::Keyword(KeywordKind::Trample),
+                    count: QuantityExpr::Fixed { value: 1 },
+                    target,
+                }
+            );
         }
     }
 
@@ -41576,9 +41606,8 @@ mod tests {
 
     /// Behemoth of Vault 0 ("…you may pay an amount of {E} equal to target
     /// nonland permanent's mana value…") still reaches the separate
-    /// `an amount of {e} equal to` arm: an energy cost, never scaled. Only the
-    /// variant is pinned for its verbatim tail (today's amount is the
-    /// quantity-parser fallback, not derived from the card).
+    /// `an amount of {e} equal to` arm: an energy cost, never scaled, whose
+    /// amount reads the announced target's mana value.
     #[test]
     fn pay_any_amount_fold_keeps_energy_equal_to_arm_reachable() {
         let behemoth = parse_pay_residue_cost(
@@ -41589,7 +41618,11 @@ mod tests {
             matches!(
                 behemoth,
                 Some(PayResidueCost {
-                    cost: AbilityCost::PayEnergy { .. },
+                    cost: AbilityCost::PayEnergy {
+                        amount: QuantityExpr::Ref {
+                            qty: QuantityRef::TargetObjectManaValue { .. }
+                        }
+                    },
                     scale: None,
                 })
             ),

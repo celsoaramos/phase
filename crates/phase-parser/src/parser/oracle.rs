@@ -9322,6 +9322,9 @@ fn parse_normalized_oracle_ir(
         if !is_ability_cost_static {
             if let Some(extracted) = parse_router_keyword_list(&line, mtgjson_keyword_names) {
                 if let Some(cost) = parse_kicker_additional_cost_line(&line, &lower) {
+                    if let Some(floor) = kicker_x_floor(&cost, min_x_value) {
+                        emitter.casting_restriction_at(item_line, floor);
+                    }
                     merge_kicker_additional_cost(&mut result.additional_cost, cost);
                     additional_cost_line.get_or_insert(item_line);
                 }
@@ -11375,6 +11378,9 @@ fn parse_normalized_oracle_ir(
         if is_kicker_family_line(&lower) {
             let mut recorded = false;
             if let Some(cost) = parse_kicker_additional_cost_line(&line, &lower) {
+                if let Some(floor) = kicker_x_floor(&cost, min_x_value) {
+                    emitter.casting_restriction_at(item_line, floor);
+                }
                 merge_kicker_additional_cost(&mut result.additional_cost, cost);
                 additional_cost_line.get_or_insert(item_line);
                 recorded = true;
@@ -17775,6 +17781,21 @@ pub(crate) fn strip_x_cant_be_zero_suffix(line: &str) -> String {
 fn x_annotation_marks_ability_uncopyable(line: &str) -> bool {
     let lower = line.to_lowercase();
     scan_contains(&lower, "this ability can't be copied and x can't be 0")
+}
+
+/// CR 107.3a + CR 601.2b: "Kicker {X}. X can't be 0." (Thieving Skydiver)
+/// bounds the X announced with the kicker. A permanent spell has no spell
+/// ability to carry the floor, so it is one of the card's announcement bounds.
+/// `None` when the line prints no floor or its kicker cost has no {X}.
+fn kicker_x_floor(cost: &AdditionalCost, min_x_value: u32) -> Option<CastingRestriction> {
+    let announces_x = matches!(cost, AdditionalCost::Kicker { costs, .. }
+        if costs.iter().any(|cost| matches!(cost, AbilityCost::Mana { cost } if cost.has_x())));
+    (min_x_value > 0 && announces_x).then_some(CastingRestriction::AnnouncedXBound {
+        comparator: Comparator::GE,
+        bound: QuantityExpr::Fixed {
+            value: min_x_value as i32,
+        },
+    })
 }
 
 fn x_annotation_min_value(line: &str) -> u32 {

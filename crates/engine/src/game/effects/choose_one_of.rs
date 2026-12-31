@@ -391,6 +391,11 @@ fn choosing_players(
         PlayerFilter::TargetPlayer => {
             crate::game::filter::target_player_from_ability_or_root(state, Some(ability))
         }
+        // CR 608.2c + CR 608.2d: "that player" of a per-player trigger ("At the
+        // beginning of each player's upkeep, that player may … or …") — the
+        // player the resolving copy is scoped to, else the controller, as
+        // `speed_effects::players_for_filter` reads it.
+        PlayerFilter::ScopedPlayer => Some(ability.scoped_player.unwrap_or(ability.controller)),
         _ => None,
     };
     if let Some(player) = anchored {

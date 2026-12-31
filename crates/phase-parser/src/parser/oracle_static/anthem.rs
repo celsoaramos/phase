@@ -354,7 +354,8 @@ pub(crate) fn parse_typed_you_control(
                         .map(|(canonical, _)| canonical)
                         .unwrap_or_else(|| descriptor.trim_end_matches('s').to_string());
                     TargetFilter::Typed(
-                        typed_filter_for_subtype(&subtype_name).controller(ControllerRef::You),
+                        typed_filter_for_bare_subtype_noun(&subtype_name)
+                            .controller(ControllerRef::You),
                     )
                 } else {
                     return None;
