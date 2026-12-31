@@ -110846,6 +110846,28 @@ mod bare_pronoun_after_object_creation_tests {
         }
     }
 
+    /// CR 115.1 + CR 608.2d: a target opponent narrowed by a relative clause is still one
+    /// player, so a following "they may" names that opponent and offers the may to them.
+    #[test]
+    fn they_may_after_a_relative_clause_target_opponent_names_that_opponent() {
+        for text in [
+            "Target player draws a card. Choose target opponent. They may discard a card.",
+            "Target player draws a card. Choose target opponent who has more life than you do. They may discard a card.",
+            "Target player draws a card. Choose target opponent who has more life than you do as you cast this spell. They may discard a card.",
+        ] {
+            let json = chain_json(text);
+            let mut readers = Vec::new();
+            effect_nodes(&json, "Discard", &mut readers);
+            assert_eq!(readers.len(), 1, "reach guard: the Discard node: {text}: {json}");
+            let group = &json[0]["sub_ability"]["declares_chosen_group"];
+            assert!(group.is_number(), "reach: the declaring node: {text}: {json}");
+            let expected = serde_json::json!({ "type": "DeclaredPlayer", "group": group });
+            assert_eq!(readers[0]["target"], expected, "{text}: {json}");
+            let discard_node = &json[0]["sub_ability"]["sub_ability"];
+            assert_eq!(discard_node["optional_player"], expected, "{text}: {json}");
+        }
+    }
+
     /// With no declaration, the same token clause leaves nothing for "that player" to bind.
     #[test]
     fn player_only_readers_bind_no_player_across_a_token_clause_without_a_declaration() {

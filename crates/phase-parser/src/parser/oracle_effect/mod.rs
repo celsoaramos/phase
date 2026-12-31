@@ -46547,6 +46547,9 @@ fn declares_exactly_one_player(clause: &ClauseIr) -> bool {
             TargetFilter::Or { filters } | TargetFilter::And { filters } => {
                 filters.iter().all(player_only)
             }
+            // CR 115.1: a relative-clause player predicate ("target opponent who
+            // has more life than you do") narrows which player, never adds an object.
+            TargetFilter::PlayerMatching { .. } => true,
             leaf => leaf.denotes_player_target(),
         }
     }
