@@ -2,9 +2,10 @@
 //! played through the engine with their real Oracle text, each beside a
 //! control case, on a three-player table.
 
-use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
+use engine::types::attack_target::AttackTarget;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
@@ -352,4 +353,161 @@ fn fishers_talent_levels_two_and_three_replace_the_token() {
     assert_eq!(tokens, vec!["Shark 3/3".to_string()]);
     let (tokens, _, _) = fishers_talent_upkeep(3, true, true);
     assert_eq!(tokens, vec!["Octopus 8/8".to_string()]);
+}
+
+// ---------------------------------------------------------------------------
+// Kaalia of the Vast
+// ---------------------------------------------------------------------------
+
+const KAALIA_OF_THE_VAST: &str = "Flying\nWhenever Kaalia attacks an opponent, you may put an Angel, Demon, or Dragon creature card from your hand onto the battlefield tapped and attacking that opponent.";
+
+/// Three players; P0 controls Kaalia and holds a Dragon, an Angel and a
+/// non-Angel, non-Demon, non-Dragon creature card; P1 controls a planeswalker. Declares
+/// Kaalia's attack on `attack`, accepts the "you may", picks the Dragon when
+/// offered and records the entry destinations offered. Returns the runner
+/// after combat damage begins, whether the trigger asked at all, the cards
+/// offered, the destinations offered, and the ids of Kaalia, the Dragon,
+/// the other creature card and P1's planeswalker.
+struct KaaliaRun {
+    runner: GameRunner,
+    asked: bool,
+    offered: Vec<ObjectId>,
+    destinations: Option<Vec<AttackTarget>>,
+    dragon: ObjectId,
+    angel: ObjectId,
+    bear: ObjectId,
+}
+
+fn kaalia_attacks(attack: impl Fn(ObjectId) -> AttackTarget) -> KaaliaRun {
+    let mut sc = GameScenario::new_n_player(3, 58);
+    sc.at_phase(Phase::PreCombatMain);
+    let kaalia = sc
+        .add_creature(P0, "Kaalia of the Vast", 2, 2)
+        .from_oracle_text_with_keywords(&["Flying"], KAALIA_OF_THE_VAST)
+        .id();
+    let dragon = sc
+        .add_creature_to_hand(P0, "Hand Dragon", 5, 5)
+        .with_subtypes(vec!["Dragon"])
+        .id();
+    let angel = sc
+        .add_creature_to_hand(P0, "Hand Angel", 4, 4)
+        .with_subtypes(vec!["Angel"])
+        .id();
+    let bear = sc
+        .add_creature_to_hand(P0, "Hand Bear", 2, 2)
+        .with_subtypes(vec!["Bear"])
+        .id();
+    let walker = sc
+        .add_planeswalker_from_oracle(P1, "Defending Walker", "Test", 3, "+1: You gain 1 life.")
+        .id();
+    let mut runner = sc.build();
+    let target = attack(walker);
+    let mut run = KaaliaRun {
+        runner: {
+            runner.advance_to_combat();
+            runner
+        },
+        asked: false,
+        offered: Vec::new(),
+        destinations: None,
+        dragon,
+        angel,
+        bear,
+    };
+    let mut declared = false;
+    for _ in 0..200 {
+        let state = run.runner.state();
+        if matches!(
+            state.phase,
+            Phase::CombatDamage | Phase::EndCombat | Phase::PostCombatMain
+        ) {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => {
+                let attacks = if declared {
+                    Vec::new()
+                } else {
+                    vec![(kaalia, target.clone())]
+                };
+                declared = true;
+                GameAction::DeclareAttackers {
+                    attacks,
+                    bands: Vec::new(),
+                }
+            }
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: Vec::new(),
+            },
+            WaitingFor::OptionalEffectChoice { .. } => {
+                run.asked = true;
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::ChooseFromZoneChoice { cards, .. }
+            | WaitingFor::RevealChoice { cards, .. }
+            | WaitingFor::EffectZoneChoice { cards, .. } => {
+                run.offered.extend(cards.iter().copied());
+                GameAction::SelectCards {
+                    cards: vec![dragon],
+                }
+            }
+            WaitingFor::EntryAttackTargetChoice { valid_targets, .. } => {
+                let first = valid_targets[0].clone();
+                run.destinations = Some(valid_targets);
+                GameAction::ChooseEntryAttackTarget { target: first }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        run.runner.act(action).expect("answer");
+    }
+    run
+}
+
+fn attack_of(
+    runner: &GameRunner,
+    id: ObjectId,
+) -> Option<(engine::types::player::PlayerId, AttackTarget)> {
+    runner
+        .state()
+        .combat
+        .as_ref()?
+        .attackers
+        .iter()
+        .find(|a| a.object_id == id)
+        .map(|a| (a.defending_player, a.attack_target.clone()))
+}
+
+/// CR 508.4 + CR 603.2: Kaalia attacking P1 puts the Dragon (not the Bear)
+/// onto the battlefield tapped and attacking P1, the opponent Kaalia
+/// attacks, never P2.
+#[test]
+fn kaalia_puts_a_dragon_in_attacking_the_opponent_it_attacks() {
+    let run = kaalia_attacks(|_| AttackTarget::Player(P1));
+    assert!(run.asked, "\"you may put\" asks Kaalia's controller");
+    assert!(run.offered.contains(&run.dragon), "{:?}", run.offered);
+    assert!(run.offered.contains(&run.angel), "{:?}", run.offered);
+    assert!(!run.offered.contains(&run.bear), "{:?}", run.offered);
+    // No prompt at all means the one destination named, P1, was the only one.
+    if let Some(destinations) = &run.destinations {
+        assert_eq!(destinations, &vec![AttackTarget::Player(P1)]);
+    }
+    assert_eq!(run.runner.state().objects[&run.angel].zone, Zone::Hand);
+    let dragon = &run.runner.state().objects[&run.dragon];
+    assert_eq!(dragon.zone, Zone::Battlefield);
+    assert!(dragon.tapped);
+    assert_eq!(
+        attack_of(&run.runner, run.dragon),
+        Some((P1, AttackTarget::Player(P1)))
+    );
+}
+
+/// CR 508.1b + CR 603.2: attacking a planeswalker is not attacking an
+/// opponent, so Kaalia's ability does not trigger and the Dragon stays in
+/// hand.
+#[test]
+fn kaalia_attacking_a_planeswalker_does_not_trigger() {
+    let run = kaalia_attacks(AttackTarget::Planeswalker);
+    assert!(!run.asked, "no trigger for a planeswalker attack");
+    assert_eq!(run.runner.state().objects[&run.dragon].zone, Zone::Hand);
 }
