@@ -373,3 +373,99 @@ fn perennial_gravewarden_stays_after_only_an_entry() {
     assert_eq!(zone(&runner, warden), Zone::Graveyard);
 }
 
+
+// ---------------------------------------------------------------------------
+// "Each player discards a card and sacrifices a creature of their choice."
+// ---------------------------------------------------------------------------
+
+const RANKLE: &str = "Flying\nRankle has lifelink and haste as long as an opponent controls no creatures.\nWhen Rankle enters, you may pay 1 life. When you do, each player discards a card and sacrifices a creature of their choice.\nWhenever a player discards a card, Rankle perpetually gets +1/+0.";
+
+struct RankleRun {
+    runner: GameRunner,
+    rankle: ObjectId,
+    hands: Vec<ObjectId>,
+    creatures: Vec<ObjectId>,
+}
+
+fn rankle_enters(pay: bool) -> RankleRun {
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let rankle = s
+        .add_creature_to_hand_from_oracle(P0, "Rankle, Pitiless Trickster", 3, 3, RANKLE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+            generic: 1,
+        })
+        .id();
+    let hands = vec![
+        s.add_card_to_hand(P0, "Junk 0"),
+        s.add_card_to_hand(P1, "Junk 1"),
+        s.add_card_to_hand(P2, "Junk 2"),
+    ];
+    let creatures = vec![
+        s.add_creature(P1, "Bear 1", 2, 2).id(),
+        s.add_creature(P2, "Bear 2", 2, 2).id(),
+    ];
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        P0,
+        &[ManaType::Black, ManaType::Black, ManaType::Colorless],
+    );
+    cast(&mut runner, rankle);
+    for _ in 0..200 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: pay })
+                    .expect("decide");
+            }
+            WaitingFor::GameOver { .. } => break,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let action = actions
+                    .iter()
+                    .find(|a| matches!(a, GameAction::PassPriority))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("a legal action");
+                runner.act(action).expect("act");
+            }
+        }
+    }
+    RankleRun {
+        runner,
+        rankle,
+        hands,
+        creatures,
+    }
+}
+
+#[test]
+fn rankle_makes_each_player_discard_and_sacrifice() {
+    let run = rankle_enters(true);
+    let r = &run.runner;
+    assert_eq!(r.state().players[0].life, 19, "paid 1 life");
+    for id in &run.hands {
+        assert_eq!(zone(r, *id), Zone::Graveyard, "each player discarded");
+    }
+    for id in &run.creatures {
+        assert_eq!(zone(r, *id), Zone::Graveyard, "each opponent sacrificed");
+    }
+    // Rankle is its controller's only creature, so it is the one sacrificed.
+    assert_eq!(zone(r, run.rankle), Zone::Graveyard);
+}
+
+/// Control: declining the life payment means the reflexive trigger never
+/// happens.
+#[test]
+fn rankle_does_nothing_when_the_life_is_not_paid() {
+    let run = rankle_enters(false);
+    let r = &run.runner;
+    assert_eq!(r.state().players[0].life, 20);
+    for id in run.hands.iter().chain(&run.creatures) {
+        assert_ne!(zone(r, *id), Zone::Graveyard);
+    }
+    assert_eq!(zone(r, run.rankle), Zone::Battlefield);
+}

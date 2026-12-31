@@ -6661,6 +6661,19 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
             return true;
         }
     }
+    // CR 701.21a + CR 608.2c: "sacrifices <count> <permanent>" with the player
+    // subject elided ("Each player discards a card and sacrifices a creature of
+    // their choice." — Rankle, Pitiless Trickster). Only a player sacrifices, so
+    // the conjugated verb plus a count is a fresh player predicate, never a
+    // continuation of the noun phrase before the " and ".
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("sacrifices ").parse(s) {
+        if (nom_primitives::parse_number, multispace1)
+            .parse(rest.trim_start())
+            .is_ok()
+        {
+            return true;
+        }
+    }
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("get ").parse(s) {
         let rest = rest.trim_start();
         if alt((
