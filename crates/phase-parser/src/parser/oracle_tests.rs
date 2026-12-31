@@ -2906,8 +2906,8 @@ fn activation_restriction_list_building_block() {
     for hostile in [
         // A single item belongs to the single-restriction authority.
         "during your turn",
-        // Paradox Kraken: the zone-vs-zone leaf has no grammar.
-        "if there are more cards in your graveyard than your library and only as a sorcery",
+        // A zone-vs-zone leaf against an opponent's zone has no grammar.
+        "if there are more cards in an opponent's graveyard than your library and only as a sorcery",
         // An item outside the restriction grammar.
         "one spark ability per turn, and only as a sorcery",
         // An unknown timing item.
@@ -3081,13 +3081,14 @@ fn restriction_list_with_unparsed_leg_stays_red() {
     );
 }
 
-/// CR 602.5: Paradox Kraken's zone-vs-zone condition has no grammar, so its
-/// whole two-item instruction stays red — the sorcery item is not committed
-/// on its own.
+/// CR 602.5: a zone-vs-zone condition with no grammar keeps the whole
+/// two-item instruction red — the sorcery item is not committed on its own.
 #[test]
-fn paradox_kraken_unparsed_leaf_keeps_whole_list_red() {
+fn zone_vs_zone_unparsed_leaf_keeps_whole_list_red() {
+    // Paradox Kraken's text with the left zone moved to an opponent's
+    // graveyard: that comparison has no grammar (only "your" on both sides).
     let r = parse(
-        "When this card is put into your graveyard from anywhere, conjure a card named Kraken Hatchling into your hand.\n{1}{U}: Return this card from your graveyard to the battlefield. Activate only if there are more cards in your graveyard than your library and only as a sorcery.",
+        "When this card is put into your graveyard from anywhere, conjure a card named Kraken Hatchling into your hand.\n{1}{U}: Return this card from your graveyard to the battlefield. Activate only if there are more cards in an opponent's graveyard than your library and only as a sorcery.",
         "Paradox Kraken",
         &[],
         &["Creature"],

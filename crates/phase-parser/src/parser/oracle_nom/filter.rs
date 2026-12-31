@@ -337,16 +337,14 @@ pub fn parse_activated_ability(input: &str) -> OracleResult<'_, FilterProp> {
     .parse(input)
 }
 
-/// The keyword abilities that are activated abilities and carry an
-/// `AbilityTag` (CR 702.142a boast, CR 702.177a exhaust, CR 702.107a outlast,
-/// CR 702.29a cycling, CR 702.6a equip).
+/// The activated-ability keywords that are not keyword kinds of their own, so
+/// the object's `ability_tag` is the only way to see them (CR 702.142a boast,
+/// CR 702.177a exhaust). Cycling, equip and outlast are keyword kinds and stay
+/// with `HasKeywordKind` ("with a cycling ability").
 fn parse_activated_keyword_tag(input: &str) -> OracleResult<'_, AbilityTag> {
     alt((
         value(AbilityTag::Exhaust, tag("exhaust")),
         value(AbilityTag::Boast, tag("boast")),
-        value(AbilityTag::Outlast, tag("outlast")),
-        value(AbilityTag::Cycling, tag("cycling")),
-        value(AbilityTag::Equip, tag("equip")),
     ))
     .parse(input)
 }

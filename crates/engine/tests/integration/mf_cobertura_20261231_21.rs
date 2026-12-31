@@ -236,6 +236,7 @@ fn axavar_end_step(kill_something: bool) -> (GameRunner, ObjectId, Vec<ObjectId>
 #[test]
 fn axavar_heists_at_end_step_after_a_permanent_left() {
     let (runner, _, lib, seen) = axavar_end_step(true);
+    assert_eq!(seen.heist_offers.len(), 3, "heist looked at three cards");
     assert_eq!(
         runner.state().players[0]
             .hand
@@ -713,4 +714,62 @@ fn sleuth_instructor_seeks_and_cloaks_the_card() {
 fn sleuth_instructor_cloaks_nothing_above_mana_value_three() {
     let (runner, bear) = sleuth_turned_up(4);
     assert_eq!(zone(&runner, bear), Zone::Library);
+}
+
+// ---------------------------------------------------------------------------
+// Coverage: the cards of this round carry no gap any more.
+// ---------------------------------------------------------------------------
+
+fn gaps(name: &str, keywords: &[&str], types: &[&str], oracle: &str) -> Vec<String> {
+    use engine::types::keywords::Keyword;
+    let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &keywords, &types, &[]);
+    let mut face_keywords: Vec<Keyword> = keywords
+        .iter()
+        .filter_map(|k| k.parse::<Keyword>().ok())
+        .filter(|k| !matches!(k, Keyword::Unknown(_)))
+        .collect();
+    face_keywords.extend(parsed.extracted_keywords.iter().cloned());
+    engine::game::coverage::card_face_gaps(&engine::types::card::CardFace {
+        name: name.to_string(),
+        oracle_text: Some(oracle.to_string()),
+        keywords: face_keywords,
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        modal: parsed.modal,
+        parse_warnings: parsed.parse_warnings,
+        ..Default::default()
+    })
+}
+
+#[test]
+fn round_cards_have_no_coverage_gaps() {
+    for (name, keywords, oracle) in [
+        (
+            "Impetuous Lootmonger",
+            &["First strike"][..],
+            IMPETUOUS_LOOTMONGER,
+        ),
+        ("Axavar, Fate Thief", &["Warp"][..], AXAVAR),
+        ("Paradox Kraken", &[][..], PARADOX_KRAKEN),
+        (
+            "Perennial Gravewarden",
+            &["Menace"][..],
+            PERENNIAL_GRAVEWARDEN,
+        ),
+        ("Rankle, Pitiless Trickster", &["Flying"][..], RANKLE),
+        ("Sala, Deck Boss", &[][..], SALA),
+        ("Chomping Mastasaur", &[][..], CHOMPING_MASTASAUR),
+        ("Hamza, Might of the Yathan", &[][..], HAMZA),
+        ("Sleuth Instructor", &["Disguise"][..], SLEUTH_INSTRUCTOR),
+    ] {
+        assert_eq!(
+            gaps(name, keywords, &["Creature"], oracle),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
 }
