@@ -613,3 +613,52 @@ fn finale_of_devastation_searching_only_the_graveyard_does_not_shuffle() {
     assert_eq!(entered, Some(offered[0]));
     assert!(!shuffled, "the library was not searched");
 }
+
+// ---------------------------------------------------------------------------
+// Chandra, Fire of Kaladesh // Chandra, Roaring Flame
+// ---------------------------------------------------------------------------
+
+const CHANDRA_ROARING_FLAME: &str = "+1: Chandra deals 2 damage to target player or planeswalker.\n\u{2212}2: Chandra deals 2 damage to target creature.\n\u{2212}7: Chandra deals 6 damage to each opponent. Each player dealt damage this way gets an emblem with \"At the beginning of your upkeep, this emblem deals 3 damage to you.\"";
+
+/// CR 114.2 + CR 503.1a + CR 120.3a: after the \u{2212}7, the emblem each damaged
+/// opponent got deals 3 damage to that player at the beginning of their own
+/// upkeep: P1's upkeep costs P1 3 life and nobody else anything, and
+/// Chandra's controller, who got no emblem, never takes the 3.
+#[test]
+fn chandra_roaring_flame_emblem_burns_its_owner_at_their_upkeep() {
+    let mut sc = GameScenario::new_n_player(3, 60);
+    sc.at_phase(Phase::PreCombatMain);
+    let chandra = sc
+        .add_planeswalker_from_oracle(
+            P0,
+            "Chandra, Roaring Flame",
+            "Chandra",
+            7,
+            CHANDRA_ROARING_FLAME,
+        )
+        .id();
+    let mut runner = sc.build();
+    runner.activate(chandra, 2).resolve();
+    let lives = |runner: &GameRunner| -> Vec<i32> {
+        runner.state().players.iter().map(|p| p.life).collect()
+    };
+    assert_eq!(lives(&runner), vec![20, 14, 14]);
+    runner.advance_to_upkeep();
+    for _ in 0..20 {
+        if runner.state().stack.is_empty()
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+            && runner.state().phase != Phase::Upkeep
+        {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().active_player, P1);
+    assert_eq!(lives(&runner), vec![20, 11, 14]);
+}
