@@ -10231,6 +10231,16 @@ pub(crate) fn handle_exile_for_cost(
     )
 }
 
+/// CR 118.3 + CR 601.2h: the fewest cards an "exile N cards" cost takes. A stated number is
+/// paid in full; only "any number" may take none (CR 107.1c).
+fn exile_cost_minimum(count: u32) -> usize {
+    if count == EXILE_COST_ANY_NUMBER {
+        0
+    } else {
+        count as usize
+    }
+}
+
 /// CR 601.2h + CR 701.13: Resolve a battlefield exile-permanent additional cost
 /// (Food Chain class; Lunar Hatchling's "Exile a land you control"). The player
 /// has chosen permanents they control on the battlefield; validate count and
@@ -11164,7 +11174,7 @@ fn surface_next_interactive_activation_cost_leg(
             kind: PayCostKind::ExileFromZone { zone },
             choices: eligible,
             count: maximum,
-            min_count: 0,
+            min_count: exile_cost_minimum(count),
             resume,
         }));
     }
@@ -16514,7 +16524,7 @@ fn pay_additional_cost_with_source(
                 kind: PayCostKind::ExileFromZone { zone: narrow_zone },
                 choices: eligible,
                 count: maximum,
-                min_count: 0,
+                min_count: exile_cost_minimum(count),
                 resume: CostResume::SpellCost {
                     spell: Box::new(pending),
                     cost: Box::new(cost.clone()),
