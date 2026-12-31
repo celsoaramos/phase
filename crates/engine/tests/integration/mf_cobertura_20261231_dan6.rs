@@ -754,3 +754,95 @@ fn scrambleverse_with_only_lands_does_nothing() {
     settle_with(&mut runner, |_| None);
     assert_eq!(runner.state().objects[&land].controller, P1);
 }
+
+// ---------------------------------------------------------------------------
+// A tabela do dado define o X do texto
+// ---------------------------------------------------------------------------
+
+const WAND: &str = "{4}, {T}: Roll a d20. Each opponent exiles cards from the top of their library until they exile an instant or sorcery card, then shuffles the rest into their library. You may cast up to X instant and/or sorcery spells from among cards exiled this way without paying their mana costs.\n1—9 | X is one.\n10—19 | X is two.\n20 | X is three.";
+
+/// CR 706.3a: o resultado diz quantas das mágicas exiladas dá para conjurar de graça; o
+/// resto de cada grimório volta para ele.
+#[test]
+fn wand_of_wonder_casts_as_many_as_the_roll_says() {
+    let third = PlayerId(2);
+    let mut casts_seen = std::collections::BTreeSet::new();
+    for seed in 0..12 {
+        let mut scenario = GameScenario::new_n_player(3, seed);
+        scenario.at_phase(Phase::PreCombatMain);
+        let wand = scenario
+            .add_artifact_from_oracle(P0, "Wand of Wonder", WAND)
+            .id();
+        scenario.with_mana_pool(
+            P0,
+            (0..4)
+                .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+                .collect(),
+        );
+        let mut runner = scenario.build();
+        let mut spells = vec![];
+        for player in [P1, third] {
+            for (name, core) in [
+                ("Quiet Land", CoreType::Land),
+                ("Quiet Bear", CoreType::Creature),
+                ("Quiet Bolt", CoreType::Instant),
+                ("Deep Bolt", CoreType::Instant),
+            ] {
+                let state = runner.state_mut();
+                let id = create_object(
+                    state,
+                    CardId(state.next_object_id),
+                    player,
+                    name.to_string(),
+                    Zone::Library,
+                );
+                let object = state.objects.get_mut(&id).unwrap();
+                object.card_types.core_types = vec![core];
+                object.base_card_types = object.card_types.clone();
+                object.mana_cost = ManaCost::Cost {
+                    generic: 3,
+                    shards: vec![],
+                };
+                object.base_mana_cost = object.mana_cost.clone();
+                if name == "Quiet Bolt" {
+                    spells.push(id);
+                }
+            }
+        }
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: wand,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("activates");
+        let mut offered = vec![];
+        settle_with(&mut runner, |waiting| match waiting {
+            WaitingFor::CastOffer {
+                player,
+                kind: CastOfferKind::FreeCastWindow { candidates, .. },
+            } => {
+                assert_eq!(*player, P0);
+                let mut offer = candidates.clone();
+                offer.sort_by_key(|id| id.0);
+                offered.push(offer);
+                Some(GameAction::FreeCastWindowChoice {
+                    selection: Some(candidates[0]),
+                })
+            }
+            _ => None,
+        });
+        assert_eq!(offered[0], spells, "one card from each opponent");
+        casts_seen.insert(offered.len());
+        let state = runner.state();
+        for player in [P1, third] {
+            assert_eq!(state.library_of(player).len(), 3, "the rest went back");
+        }
+        let exiled = spells
+            .iter()
+            .filter(|id| state.objects[id].zone == Zone::Exile)
+            .count();
+        assert_eq!(exiled, spells.len() - offered.len());
+    }
+    assert_eq!(casts_seen.into_iter().collect::<Vec<_>>(), [1, 2]);
+}

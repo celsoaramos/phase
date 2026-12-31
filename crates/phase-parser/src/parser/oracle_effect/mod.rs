@@ -69872,6 +69872,44 @@ fn controller_separates_revealed_clauses(
 /// The reveal, the separation, the choice, the pick and the rest.
 const PICK_FROM_CHOSEN_PILE_CHUNKS: usize = 5;
 
+/// CR 701.24c + CR 608.2c: "then shuffle(s) the rest into their library" after "exile
+/// cards from the top … until you exile a <kind> card" — every card that loop exiled but
+/// the ones it stopped at goes back, and the library is shuffled once. The loop stops at
+/// the cards that match, so the rest are those that don't. Where in the library they go
+/// first doesn't matter, so this is the loop's own cleanup placement.
+fn shuffle_exiled_rest(kind: AbilityKind, stops_at: &TargetFilter) -> (Effect, AbilityDefinition) {
+    let rest = TargetFilter::Not {
+        filter: Box::new(stops_at.clone()),
+    };
+    let move_rest = Effect::ChangeZoneAll {
+        actor: crate::types::ability::LibraryInstructionActor::Controller,
+        origin: Some(Zone::Exile),
+        destination: Zone::Library,
+        target: TargetFilter::TrackedSetFiltered {
+            id: TrackedSetId(0),
+            filter: Box::new(rest),
+            caused_by: None,
+        },
+        enters_under: None,
+        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position: Some(LibraryPosition::Bottom),
+        library_shuffle: Default::default(),
+        random_order: true,
+        host_restriction: None,
+    };
+    let shuffle = AbilityDefinition::new(
+        kind,
+        Effect::Shuffle {
+            target: TargetFilter::Controller,
+        },
+    );
+    (move_rest, shuffle)
+}
+
 /// The sentences of an exchange of chosen permanents (`group_exchange`).
 const GROUP_EXCHANGE_CHUNKS: usize = 3;
 
@@ -77606,9 +77644,10 @@ fn parse_effect_chain_ir_body(
         // clause parses with the caster default, so bind it to the reveal's
         // player; an explicit subject ("that player shuffles …") already
         // produced a non-default target. After any other antecedent the
-        // subject-elided "rest" is not a library pile (Wand of Wonder's exiled
-        // misses, Worldpurge's unchosen hand cards): a bare shuffle would drop
-        // the move, so keep the clause an explicit gap.
+        // subject-elided "rest" is not a library pile: the misses of an exile-until
+        // loop are in exile and go back first (Wand of Wonder), and where they are
+        // unknown (Worldpurge's unchosen hand cards) a bare shuffle would drop
+        // the move, so the clause stays an explicit gap.
         if let Effect::Shuffle {
             target: TargetFilter::Controller,
         } = clause.effect
@@ -77628,10 +77667,21 @@ fn parse_effect_chain_ir_body(
                 (Some(_), Some(player)) => {
                     clause.effect = Effect::Shuffle { target: player };
                 }
-                (Some(imperative::ShuffleRestClause::ThirdPerson), None) => {
-                    clause.effect = Effect::unimplemented("shuffle", normalized_text);
-                }
-                (Some(imperative::ShuffleRestClause::Imperative) | None, _) => {}
+                (Some(form), None) => match effective_prev_effect.as_ref() {
+                    Some(Effect::ExileFromTopUntil {
+                        until: UntilCondition::NextMatches { filter, .. },
+                        ..
+                    }) => {
+                        let (move_rest, shuffle) = shuffle_exiled_rest(kind, filter);
+                        clause.effect = move_rest;
+                        clause.sub_ability = Some(Box::new(shuffle));
+                    }
+                    _ if form == imperative::ShuffleRestClause::ThirdPerson => {
+                        clause.effect = Effect::unimplemented("shuffle", normalized_text);
+                    }
+                    _ => {}
+                },
+                (None, _) => {}
             }
         }
         'source_clause: {
