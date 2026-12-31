@@ -47,6 +47,47 @@ function baseState(waitingFor: WaitingFor) {
   });
 }
 
+describe("SeparatePilesModal pile facing (via CardChoiceModal)", () => {
+  afterEach(cleanup);
+
+  function show(waitingFor: WaitingFor) {
+    useMultiplayerStore.setState({ activePlayerId: 1 });
+    useGameStore.setState({ gameMode: "online", gameState: baseState(waitingFor), waitingFor });
+    render(<CardChoiceModal />);
+  }
+
+  it("says which pile is face down when the cards were only looked at", () => {
+    show({
+      type: "SeparatePilesPartition",
+      data: {
+        player: 1,
+        eligible: [10, 11, 12],
+        remaining_subjects: [],
+        completed: [],
+        chooser: 0,
+        source_id: 99,
+        pile_source: { type: "LookedAtLibraryTop", data: { count: 3 } },
+      },
+    });
+    expect(screen.getByText("Pile A (face down):")).toBeInTheDocument();
+    expect(screen.getByText("Pile B (face up):")).toBeInTheDocument();
+  });
+
+  it("asks for the pile to turn face up", () => {
+    show({
+      type: "SeparatePilesChoice",
+      data: {
+        player: 1,
+        pending: [],
+        current: { subject: 1, pile_a: [10], pile_b: [11, 12] },
+        source_id: 99,
+        pile_source: { type: "ExiledThisWayInOrder", data: { first_pile: 1 } },
+      },
+    });
+    expect(screen.getByText("Choose the pile to turn face up.")).toBeInTheDocument();
+  });
+});
+
 describe("SeparatePilesPartitionModal (via CardChoiceModal)", () => {
   beforeEach(() => {
     dispatchMock.mockClear();
