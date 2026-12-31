@@ -3,7 +3,9 @@
 
 use super::test_helpers::parse;
 use crate::types::ability::TurnWindow;
-use crate::types::ability::{DoubleTarget, Effect, ManaProduction, TargetFilter};
+use crate::types::ability::{
+    DoubleTarget, Effect, ManaProduction, QuantityExpr, QuantityRef, TargetFilter,
+};
 
 /// CR 106.1 + CR 109.1: Meteor Crater — "Choose a color of a permanent you
 /// control. Add one mana of that color." is the Mox Amber production.
@@ -8981,4 +8983,44 @@ fn that_player_may_a_or_b_is_one_optional_choice_by_that_player() {
         branches.iter().all(|branch| !branch.optional),
         "{branches:#?}"
     );
+}
+
+/// CR 115.1 + CR 118.1 + CR 608.2c: "you may pay an amount of {E} equal to
+/// target nonland permanent's mana value. When you do, destroy that permanent."
+/// The payment's amount announces the target, and the reflexive destroy names it.
+#[test]
+fn energy_amount_equal_to_a_targets_mana_value_announces_the_destroyed_target() {
+    let t = "When this creature dies, you may pay an amount of {E} equal to target nonland permanent's mana value. When you do, destroy that permanent.";
+    let parsed = crate::parser::parse_oracle_text(
+        t,
+        "Behemoth of Vault 0",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let Effect::PayCost {
+        cost: crate::types::ability::AbilityCost::PayEnergy { amount },
+        ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("{execute:#?}");
+    };
+    assert!(
+        matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::TargetObjectManaValue { .. }
+            }
+        ),
+        "{amount:?}"
+    );
+    let sub = execute.sub_ability.as_deref().expect("reflexive destroy");
+    assert!(matches!(
+        sub.effect.as_ref(),
+        Effect::Destroy {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
 }

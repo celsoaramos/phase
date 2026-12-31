@@ -6641,7 +6641,13 @@ fn introduces_chosen_object_target(effect: &Effect) -> bool {
             _ => false,
         }
     }
+    // CR 115.1 + CR 608.2c: a target announced by the instruction's amount
+    // ("pay an amount of {E} equal to target nonland permanent's mana value.
+    // When you do, destroy that permanent" — Behemoth of Vault 0) is the
+    // referent of a later "that permanent", never the trigger event.
     effect.target_filter().is_some_and(is_chosen)
+        || crate::types::ability::effect_target_slot_filter(effect)
+            .is_some_and(|slot| is_chosen(&slot.filter))
 }
 
 /// Thin wrapper: parse trigger line through IR production + lowering.

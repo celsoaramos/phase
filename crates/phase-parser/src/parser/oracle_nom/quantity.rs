@@ -6936,9 +6936,34 @@ fn parse_object_mana_value_ref(input: &str) -> OracleResult<'_, QuantityRef> {
         return Ok((after, QuantityRef::ObjectManaValue { scope }));
     }
 
-    let (rest, scope) = parse_object_possessive_scope(input)?;
-    let (rest, _) = alt((tag(" mana value"), tag(" converted mana cost"))).parse(rest)?;
-    Ok((rest, QuantityRef::ObjectManaValue { scope }))
+    if let Ok((rest, scope)) = terminated(
+        parse_object_possessive_scope,
+        alt((tag(" mana value"), tag(" converted mana cost"))),
+    )
+    .parse(input)
+    {
+        return Ok((rest, QuantityRef::ObjectManaValue { scope }));
+    }
+    // CR 202.3 + CR 115.1: a targeted possessive the possessive scope cannot
+    // read ("an amount of {E} equal to target nonland permanent's mana value",
+    // Behemoth of Vault 0) reads the ref's own target slot, like the of-form.
+    let (rest, filter) = preceded(
+        peek(super::target::parse_declared_target_prefix),
+        terminated(
+            nom::combinator::map_parser(take_until("'s "), all_consuming(parse_named_power_target)),
+            (
+                tag("'s"),
+                alt((tag(" mana value"), tag(" converted mana cost"))),
+            ),
+        ),
+    )
+    .parse(input)?;
+    Ok((
+        rest,
+        QuantityRef::TargetObjectManaValue {
+            filter: Box::new(filter),
+        },
+    ))
 }
 
 /// Bridge the `parse_target` building block into the nom `OracleResult` world,

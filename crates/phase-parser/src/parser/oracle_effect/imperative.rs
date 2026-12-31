@@ -41457,9 +41457,8 @@ mod tests {
 
     /// Behemoth of Vault 0 ("…you may pay an amount of {E} equal to target
     /// nonland permanent's mana value…") still reaches the separate
-    /// `an amount of {e} equal to` arm: an energy cost, never scaled. Only the
-    /// variant is pinned for its verbatim tail (today's amount is the
-    /// quantity-parser fallback, not derived from the card).
+    /// `an amount of {e} equal to` arm: an energy cost, never scaled, whose
+    /// amount reads the announced target's mana value.
     #[test]
     fn pay_any_amount_fold_keeps_energy_equal_to_arm_reachable() {
         let behemoth = parse_pay_residue_cost(
@@ -41470,7 +41469,11 @@ mod tests {
             matches!(
                 behemoth,
                 Some(PayResidueCost {
-                    cost: AbilityCost::PayEnergy { .. },
+                    cost: AbilityCost::PayEnergy {
+                        amount: QuantityExpr::Ref {
+                            qty: QuantityRef::TargetObjectManaValue { .. }
+                        }
+                    },
                     scale: None,
                 })
             ),

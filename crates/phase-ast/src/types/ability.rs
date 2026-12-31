@@ -34002,6 +34002,13 @@ pub fn effect_target_slot_filter(effect: &Effect) -> Option<QuantitySlotDerivati
             ..
         }
         | Effect::DoublePTAll { target, .. } => filter_target_slot_filter(target),
+        // CR 115.1 + CR 118.1: a resolution payment whose amount reads a target
+        // ("you may pay an amount of {E} equal to target nonland permanent's
+        // mana value", Behemoth of Vault 0) announces that target as its slot.
+        Effect::PayCost {
+            cost: AbilityCost::PayEnergy { amount } | AbilityCost::PayLife { amount },
+            ..
+        } => quantity_expr_target_slot_filter(amount),
         _ => None,
     }
 }

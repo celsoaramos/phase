@@ -48996,3 +48996,78 @@ fn arwen_weaver_of_hope_that_is_not_a_creature_adds_none() {
     };
     assert_eq!(counters, 0);
 }
+
+/// Mesa de 3: P0 controla Behemoth of Vault 0 com `energy` de energia; P1
+/// controla uma relíquia de valor de mana 3 e P2 um berloque de valor 1. P0
+/// destrói a Behemoth; o gatilho mira a relíquia e P0 aceita pagar. Devolve (zona da relíquia, energia de P0).
+fn behemoth_dies_with_energy(energy: u32) -> Option<(Zone, u32)> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new_n_player(3, 96);
+    s.at_phase(Phase::PreCombatMain);
+    let behemoth = s.add_real_card(P0, "Behemoth of Vault 0", Zone::Battlefield, db);
+    let relic = s
+        .add_artifact_from_oracle(P1, "Relic", "")
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let trinket = s
+        .add_artifact_from_oracle(P2, "Trinket", "")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let murder = s
+        .add_spell_to_hand(P0, "Murder", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    runner.state_mut().players[0].energy = energy;
+    let _ = runner.cast(murder).target_object(behemoth).commit();
+    let mut targeted = false;
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                targeted = true;
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(relic)],
+                    })
+                    .expect("mira a relíquia");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita pagar");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    assert!(targeted, "o gatilho pede o alvo");
+    assert_eq!(runner.state().objects[&behemoth].zone, Zone::Graveyard);
+    let st = runner.state();
+    assert_eq!(st.objects[&trinket].zone, Zone::Battlefield);
+    Some((st.objects[&relic].zone, st.players[0].energy))
+}
+
+/// CR 115.1 + CR 603.12 + CR 701.8a: com energia suficiente, P0 paga o valor de
+/// mana da relíquia (3) e o gatilho reflexivo a destrói.
+#[test]
+fn behemoth_of_vault_0_pays_the_targets_mana_value_and_destroys_it() {
+    let Some(outcome) = behemoth_dies_with_energy(5) else {
+        return;
+    };
+    assert_eq!(outcome, (Zone::Graveyard, 2));
+}
+
+/// Controle: com 2 de energia não dá para pagar 3; a relíquia fica.
+#[test]
+fn behemoth_of_vault_0_without_enough_energy_destroys_nothing() {
+    let Some(outcome) = behemoth_dies_with_energy(2) else {
+        return;
+    };
+    assert_eq!(outcome, (Zone::Battlefield, 2));
+}
