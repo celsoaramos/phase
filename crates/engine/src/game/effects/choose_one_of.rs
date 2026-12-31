@@ -66,6 +66,7 @@ pub fn resolve(
     let trigger_context = ResolvingTriggerContext::capture(state);
     let mut context = ability.context.clone();
     context.branch_instruction_card_type = ability.instruction_card_type;
+    context.branch_chosen_x = ability.chosen_x;
     prompt_next(
         state,
         PromptRequest {
@@ -241,6 +242,11 @@ pub(crate) fn resolve_branch(
     let mut resolved = build_resolved_from_def(branch, source_id, controller);
     resolved.context = context;
     let instruction_card_type = resolved.context.branch_instruction_card_type.take();
+    // CR 107.3a: X is one value for the whole spell, including the branch chosen
+    // now ("search … for a creature card with mana value X or less").
+    if let Some(x) = resolved.context.branch_chosen_x.take() {
+        resolved.set_chosen_x_recursive(x);
+    }
     if resolved.instruction_card_type.is_some() {
         resolved.instruction_card_type = instruction_card_type.or(resolved.instruction_card_type);
     }

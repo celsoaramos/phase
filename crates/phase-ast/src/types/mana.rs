@@ -832,28 +832,24 @@ impl ManaRestriction {
         // Warrior, or Wizard"), Codsworth ("Aura and/or Equipment"), Cormela
         // ("Instant and/or Sorcery"), Fíli and Kíli ("Dwarf, Equipment, and
         // Saga") and Séance Board ("Instant, Sorcery, Demon, and Spirit"). Lower
-        // case first so the connector spellings ("And/or") match. Comma
-        // splitting comes first because it also detaches the punctuation a list
-        // word carries ("Vampire,"). An alternative then names one quality,
+        // case first so the connector spellings ("And/or") match. The comma
+        // split also detaches the punctuation a list word carries ("Vampire,"),
+        // and the trim drops the spaces the connectives leave. An alternative then names one quality,
         // which may itself be two words ("Time Lord" is the one two-word creature
         // type; CR 205.3m, Gallifrey Council Chamber), or it is a compound of
         // qualities ("Colorless Eldrazi" must match every word).
-        required
-            .to_lowercase()
-            .split(',')
-            .flat_map(|clause| clause.split(" and/or "))
-            .flat_map(|clause| clause.split(" and "))
-            .flat_map(|clause| clause.split(" or "))
+        let lowered = required.to_lowercase();
+        let mut alternatives = Self::type_phrase_alternatives(&lowered)
             .map(str::trim)
-            .filter(|alternative| !alternative.is_empty())
-            .any(|alternative| {
-                qualities
-                    .iter()
-                    .any(|quality| quality.eq_ignore_ascii_case(alternative))
-                    || alternative
-                        .split_whitespace()
-                        .all(|part| Self::has_quality_word(part, &qualities))
-            })
+            .filter(|alternative| !alternative.is_empty());
+        alternatives.any(|alternative| {
+            qualities
+                .iter()
+                .any(|quality| quality.eq_ignore_ascii_case(alternative))
+                || alternative
+                    .split_whitespace()
+                    .all(|part| Self::has_quality_word(part, &qualities))
+        })
     }
 
     /// One word of a restricted-spend phrase. CR 106.6: a negated word ("noncreature",
