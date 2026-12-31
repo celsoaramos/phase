@@ -461,6 +461,7 @@ fn spry_and_mighty_with_one_creature_does_nothing() {
 const KEEPER_LIGHT: &str = "{W}, {T}: Choose target opponent who has more life than you do as you activate this ability. You gain 3 life.";
 const KEEPER_FLAME: &str = "{R}, {T}: Choose target opponent who has more life than you do as you activate this ability. This creature deals 2 damage to that player.";
 const KEEPER_MIND: &str = "{U}, {T}: Choose target opponent who has at least two more cards in hand than you do as you activate this ability. Draw a card.";
+const KEEPER_BEASTS: &str = "{G}, {T}: Choose target opponent who controls more creatures than you do as you activate this ability. Create a 2/2 green Beast creature token.";
 
 /// A three-player table with P0's Keeper on the battlefield and stocked
 /// libraries; `setup` adds the rest before the game starts.
@@ -669,4 +670,51 @@ fn keeper_of_the_mind_refuses_an_opponent_only_one_card_ahead() {
         sc.add_creature_to_hand(P2, "Distant A", 1, 1);
     });
     assert!(activation_refused(&mut runner, keeper, ManaType::Blue));
+}
+
+/// "Controls more creatures than you": P0 controls the Keeper (1), P1 controls
+/// 2 (legal), P2 controls 1. P0 creates a 2/2 green Beast.
+#[test]
+fn keeper_of_the_beasts_needs_an_opponent_with_more_creatures() {
+    use engine::types::ability::TargetRef;
+
+    let (mut runner, keeper) = keeper_table("Keeper of the Beasts", KEEPER_BEASTS, |sc| {
+        sc.add_creature(P1, "Rival Bear", 2, 2);
+        sc.add_creature(P1, "Rival Elk", 2, 2);
+        sc.add_creature(P2, "Distant Bear", 2, 2);
+    });
+    let offered = activate_keeper(&mut runner, keeper, ManaType::Green, |_, legal| {
+        legal[0].clone()
+    });
+    if let Some(first) = offered.first() {
+        assert_eq!(first, &vec![TargetRef::Player(P1)]);
+    }
+    assert_eq!(
+        announced_targets(&runner),
+        vec![TargetRef::Player(P1)],
+        "the only opponent the comparison admits"
+    );
+    settle(&mut runner);
+    let beasts: Vec<_> = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter_map(|id| runner.state().objects.get(id))
+        .filter(|obj| obj.controller == P0 && obj.name == "Beast")
+        .collect();
+    assert_eq!(beasts.len(), 1);
+    assert_eq!((beasts[0].power, beasts[0].toughness), (Some(2), Some(2)));
+}
+
+/// Control: P0 controls the Keeper and a Bear (2); P1 controls 2 and P2 controls
+/// 1, so no opponent controls more creatures and the ability can't be activated.
+#[test]
+fn keeper_of_the_beasts_refuses_when_no_opponent_controls_more_creatures() {
+    let (mut runner, keeper) = keeper_table("Keeper of the Beasts", KEEPER_BEASTS, |sc| {
+        sc.add_creature(P0, "Home Bear", 2, 2);
+        sc.add_creature(P1, "Rival Bear", 2, 2);
+        sc.add_creature(P1, "Rival Elk", 2, 2);
+        sc.add_creature(P2, "Distant Bear", 2, 2);
+    });
+    assert!(activation_refused(&mut runner, keeper, ManaType::Green));
 }
