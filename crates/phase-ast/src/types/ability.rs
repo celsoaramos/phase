@@ -29332,6 +29332,12 @@ pub enum Effect {
         /// at random).
         #[serde(default, skip_serializing_if = "PileLayout::is_two_chosen")]
         layout: PileLayout,
+        /// CR 700.3: who puts each subject's objects into piles — the subject
+        /// itself (Make an Example) or the ability's controller ("separate all
+        /// creatures that player controls into two piles" — Fight or Flight,
+        /// Stand or Fall).
+        #[serde(default, skip_serializing_if = "PilePartitioner::is_subject")]
+        partitioner: PilePartitioner,
     },
     /// CR 613.4d: Switch a creature's power and toughness. Applied in layer 7d.
     SwitchPT {
@@ -36352,6 +36358,22 @@ pub enum PileSource {
     Graveyard,
 }
 
+/// CR 700.3: who separates a subject's objects into piles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PilePartitioner {
+    /// Each subject separates the objects it controls or owns.
+    #[default]
+    Subject,
+    /// The ability's controller separates each subject's objects.
+    Controller,
+}
+
+impl PilePartitioner {
+    pub fn is_subject(&self) -> bool {
+        matches!(self, Self::Subject)
+    }
+}
+
 /// Default pile source is Battlefield (backward-compatible with Make an Example).
 fn default_pile_source_battlefield() -> PileSource {
     PileSource::Battlefield
@@ -36442,6 +36464,12 @@ pub enum VoterScope {
     /// graveyard and separate them into two piles. An opponent chooses one of
     /// those piles."). Pile separation only — never a voter set.
     Controller,
+    /// CR 700.3: the one player the enclosing scope names — the
+    /// player whose turn it is in a "that player" trigger ("At the beginning of
+    /// combat on each opponent's turn, separate all creatures that player
+    /// controls into two piles" — Fight or Flight). Pile separation only —
+    /// never a voter set.
+    ScopedPlayer,
     /// CR 115.1 + CR 701.38c: the controller and the player the ability
     /// targets each make one choice ("You and target opponent each secretly
     /// choose 1, 2, or 3" — Expert-Level Safe). A choice, not a vote, so

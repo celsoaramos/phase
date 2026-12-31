@@ -3,5 +3,5 @@
     "full",
     "wire"
   ],
-  "reason": "Optional obligation in the simultaneous choice coordinator: SimultaneousChoiceTerms::Obligation gains a taking axis"
+  "reason": "Optional obligation in the simultaneous choice coordinator (SimultaneousChoiceTerms::Obligation gains a taking axis); pile separation from the graveyard and by the controller for another player (PileSource::Graveyard, VoterScope::ScopedPlayer, SeparateIntoPiles.partitioner, PileChooser::OwnerOfPile)"
 }

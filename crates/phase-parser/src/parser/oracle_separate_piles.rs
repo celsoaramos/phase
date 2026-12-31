@@ -31,10 +31,13 @@ use crate::parser::oracle_nom::error::OracleError;
 use crate::parser::oracle_nom::primitives::parse_number;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::types::ability::{
-    AbilityDefinition, AbilityKind, AggregateFunction, ControllerRef, Effect, EffectScope,
-    LibraryPosition, PileLayout, PilePick, PileSource, PlayerScope, QuantityExpr, TargetFilter,
-    TypeFilter, TypedFilter, VoterScope,
+    AbilityDefinition, AbilityKind, AggregateFunction, ContinuousModification, ControllerRef,
+    Duration, Effect, EffectScope, FilterProp, LibraryPosition, PileLayout, PilePartitioner,
+    PilePick, PileSource, PlayerScope, QuantityExpr, StaticDefinition, TargetFilter, TypeFilter,
+    TypedFilter, VoterScope,
 };
+use crate::types::identifiers::TrackedSetId;
+use crate::types::statics::StaticMode;
 use crate::types::zones::{EtbTapState, Zone};
 
 use super::oracle_effect::parse_effect_chain_with_context_and_provenance;
@@ -64,6 +67,14 @@ pub(crate) fn parse_separate_into_piles_ir(
     kind: AbilityKind,
     ctx: &ParseContext,
 ) -> Option<PileIr> {
+    if let Some((effect, then)) = try_parse_pile_choice_restricts_combat(text, kind) {
+        return Some(
+            PileIr::new(effect)
+                .with_then(Some(then))
+                .with_source(text)
+                .with_context(ctx),
+        );
+    }
     // Try the reveal-from-library shape first (Fact or Fiction family).
     let mut history = Vec::new();
     let effect = try_parse_reveal_separate(text, kind)
@@ -125,6 +136,7 @@ pub(crate) fn parse_separate_into_piles_ir(
                 pile_source: crate::types::ability::PileSource::Battlefield,
                 unchosen_pile_effect: None,
                 layout: PileLayout::default(),
+                partitioner: PilePartitioner::Subject,
             })
         })?;
 
@@ -191,6 +203,7 @@ fn try_parse_target_player_separate(text: &str, kind: AbilityKind) -> Option<Eff
         pile_source: PileSource::Battlefield,
         unchosen_pile_effect: None,
         layout: PileLayout::default(),
+        partitioner: PilePartitioner::Subject,
     })
 }
 
@@ -246,6 +259,7 @@ fn try_parse_each_player_separate(text: &str, kind: AbilityKind) -> Option<Effec
         pile_source: PileSource::Battlefield,
         unchosen_pile_effect: Some(Box::new(parse_mass_pile_disposition(other, kind)?)),
         layout: PileLayout::default(),
+        partitioner: PilePartitioner::Subject,
     })
 }
 
@@ -303,7 +317,137 @@ fn try_parse_each_player_separate_pick_at_random(text: &str, kind: AbilityKind) 
             count,
             pick: PilePick::AtRandom,
         },
+        partitioner: PilePartitioner::Subject,
     })
+}
+
+/// CR 700.3 + CR 608.2c + CR 508.1c / CR 509.1b: "[For each defending player,]
+/// separate all <creatures> that player controls into two piles [and that
+/// player chooses one]. Only <creatures> in <the chosen pile(s) | the pile of
+/// their choice> can <attack|block> this turn." (Fight or Flight, Stand or
+/// Fall). The controller separates the objects of "that player" — the player
+/// the trigger names, or each defending player (CR 802.2: every opponent of
+/// the attacking player) — and that player picks one of their piles; every
+/// object not in a chosen pile, including one that becomes a creature later
+/// (CR 611.2c), can't attack or block this turn.
+fn try_parse_pile_choice_restricts_combat(
+    text: &str,
+    kind: AbilityKind,
+) -> Option<(Effect, AbilityDefinition)> {
+    // "that player chooses one" after the separation, or "the pile of their
+    // choice" in the restriction: exactly one of them names the chooser.
+    #[derive(Clone, Copy, PartialEq)]
+    enum ChosenPileRef {
+        Chosen,
+        OfTheirChoice,
+    }
+    let res: nom::IResult<&str, (Option<&str>, &str, Option<&str>), OracleError<'_>> = (
+        opt(tag_no_case("for each defending player, ")),
+        nom::sequence::delimited(
+            tag_no_case("separate all "),
+            nom::bytes::complete::take_until(" that player controls into two piles"),
+            tag(" that player controls into two piles"),
+        ),
+        opt(tag(" and that player chooses one")),
+    )
+        .parse(text);
+    let (rest, (each_defending, population, chooses_one)) = res.ok()?;
+    let res: nom::IResult<&str, (&str, ChosenPileRef, StaticMode), OracleError<'_>> = (
+        nom::sequence::delimited(
+            (
+                tag("."),
+                nom::character::complete::multispace0,
+                tag_no_case("only "),
+            ),
+            nom::bytes::complete::take_until(" in the "),
+            tag(" in "),
+        ),
+        alt((
+            value(
+                ChosenPileRef::OfTheirChoice,
+                tag("the pile of their choice"),
+            ),
+            value(
+                ChosenPileRef::Chosen,
+                alt((tag("the chosen piles"), tag("the chosen pile"))),
+            ),
+        )),
+        nom::sequence::delimited(
+            tag(" can "),
+            alt((
+                value(StaticMode::CantAttack, tag("attack")),
+                value(StaticMode::CantBlock, tag("block")),
+            )),
+            (tag(" this turn"), opt(tag("."))),
+        ),
+    )
+        .parse(rest);
+    let (after, (restricted, pile_ref, mode)) = res.ok()?;
+    if !after.trim().is_empty() {
+        return None;
+    }
+    // The chooser is named once: by "and that player chooses one" before "the
+    // chosen pile(s)", or by "the pile of their choice" alone.
+    let names_chooser = match pile_ref {
+        ChosenPileRef::Chosen => chooses_one.is_some(),
+        ChosenPileRef::OfTheirChoice => chooses_one.is_none(),
+    };
+    if !names_chooser {
+        return None;
+    }
+    let (object_filter, tail) = parse_type_phrase_folding(population);
+    if !tail.trim().is_empty() || !matches!(object_filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let (restricted_filter, tail) = parse_type_phrase_folding(restricted);
+    let TargetFilter::Typed(mut restricted_typed) = restricted_filter else {
+        return None;
+    };
+    if !tail.trim().is_empty() {
+        return None;
+    }
+    // CR 608.2c: the chosen piles are the set the pile choice publishes.
+    restricted_typed.properties.push(FilterProp::Not {
+        prop: Box::new(FilterProp::InTrackedSet {
+            id: TrackedSetId(0),
+        }),
+    });
+    let restriction = StaticDefinition::new(mode.clone())
+        .affected(TargetFilter::Typed(restricted_typed))
+        .modifications(vec![ContinuousModification::AddStaticMode {
+            mode: mode.clone(),
+        }])
+        .description(match mode {
+            StaticMode::CantAttack => "can't attack".to_string(),
+            _ => "can't block".to_string(),
+        });
+    let mut then = AbilityDefinition::new(
+        kind,
+        Effect::GenericEffect {
+            static_abilities: vec![restriction],
+            duration: Some(Duration::UntilEndOfTurn),
+            target: None,
+            end_cost: None,
+        },
+    );
+    then.duration = Some(Duration::UntilEndOfTurn);
+    let effect = Effect::SeparateIntoPiles {
+        partition_subject: if each_defending.is_some() {
+            VoterScope::EachOpponent
+        } else {
+            VoterScope::ScopedPlayer
+        },
+        object_filter,
+        chooser: PlayerScope::ScopedPlayer,
+        // The choice itself does nothing to the chosen pile; the restriction
+        // that follows reads it.
+        chosen_pile_effect: Box::new(AbilityDefinition::new(kind, Effect::NoOp)),
+        pile_source: PileSource::Battlefield,
+        unchosen_pile_effect: None,
+        layout: PileLayout::default(),
+        partitioner: PilePartitioner::Controller,
+    };
+    Some((effect, then))
 }
 
 /// CR 404.1 + CR 700.3 + CR 608.2d: "Separate all <cards> in your graveyard into
@@ -352,6 +496,7 @@ fn try_parse_controller_separates_graveyard(text: &str, kind: AbilityKind) -> Op
             make_change_zone_effect(other_zone),
         ))),
         layout: PileLayout::default(),
+        partitioner: PilePartitioner::Subject,
     })
 }
 
@@ -581,6 +726,7 @@ fn try_parse_reveal_separate(text: &str, kind: AbilityKind) -> Option<Effect> {
         pile_source: PileSource::RevealedFromLibraryTop { count },
         unchosen_pile_effect,
         layout: PileLayout::default(),
+        partitioner: PilePartitioner::Subject,
     })
 }
 
@@ -777,6 +923,7 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
                 pile_source: PileSource::ExiledThisWay,
                 unchosen_pile_effect: Some(Box::new(unchosen_effect)),
                 layout: PileLayout::default(),
+                partitioner: PilePartitioner::Subject,
             },
         ));
     }
@@ -801,6 +948,7 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
                 pile_source: PileSource::ExiledThisWay,
                 unchosen_pile_effect,
                 layout: PileLayout::default(),
+                partitioner: PilePartitioner::Subject,
             },
         ));
     }
@@ -876,6 +1024,7 @@ fn try_parse_controller_separates_exiled(
                 make_unchosen_pile_effect(unchosen_zone),
             ))),
             layout: PileLayout::default(),
+            partitioner: PilePartitioner::Subject,
         },
     ))
 }
@@ -921,6 +1070,7 @@ pub(crate) fn try_parse_faced_piles_choice(
         pile_source: PileSource::ExiledThisWayByFacing,
         unchosen_pile_effect: None,
         layout: PileLayout::default(),
+        partitioner: PilePartitioner::Subject,
     })
 }
 
@@ -1109,6 +1259,83 @@ mod tests {
                 try_parse_each_player_separate_pick_at_random(declined, AbilityKind::Spell)
                     .is_none(),
                 "{declined:?}"
+            );
+        }
+    }
+
+    /// CR 700.3 + CR 608.2c + CR 508.1c / CR 509.1b: the controller separates
+    /// the creatures "that player" (the trigger's player, or each defending
+    /// player) controls, that player picks a pile, and the creatures outside
+    /// the chosen piles can't attack or block this turn. The chooser must be
+    /// named exactly once ("and that player chooses one" with "the chosen
+    /// pile(s)", or "the pile of their choice" alone); otherwise it declines.
+    #[test]
+    fn controller_separates_that_players_creatures_and_restricts_combat() {
+        for (text, subject, mode) in [
+            (
+                "Separate all creatures that player controls into two piles. Only creatures in the pile of their choice can attack this turn.",
+                VoterScope::ScopedPlayer,
+                StaticMode::CantAttack,
+            ),
+            (
+                "For each defending player, separate all creatures that player controls into two piles and that player chooses one. Only creatures in the chosen piles can block this turn.",
+                VoterScope::EachOpponent,
+                StaticMode::CantBlock,
+            ),
+        ] {
+            let Some((
+                Effect::SeparateIntoPiles {
+                    partition_subject,
+                    chooser,
+                    chosen_pile_effect,
+                    pile_source,
+                    unchosen_pile_effect,
+                    partitioner,
+                    ..
+                },
+                then,
+            )) = try_parse_pile_choice_restricts_combat(text, AbilityKind::Spell)
+            else {
+                panic!("{text:?} must parse");
+            };
+            assert_eq!(partition_subject, subject, "{text:?}");
+            assert_eq!(chooser, PlayerScope::ScopedPlayer, "{text:?}");
+            assert_eq!(partitioner, PilePartitioner::Controller, "{text:?}");
+            assert_eq!(pile_source, PileSource::Battlefield, "{text:?}");
+            assert!(matches!(*chosen_pile_effect.effect, Effect::NoOp), "{text:?}");
+            assert!(unchosen_pile_effect.is_none(), "{text:?}");
+            let Effect::GenericEffect {
+                static_abilities,
+                duration,
+                ..
+            } = &*then.effect
+            else {
+                panic!("{text:?}: {:?}", then.effect);
+            };
+            assert_eq!(*duration, Some(Duration::UntilEndOfTurn), "{text:?}");
+            let [restriction] = static_abilities.as_slice() else {
+                panic!("{text:?}: {static_abilities:?}");
+            };
+            assert_eq!(restriction.mode, mode, "{text:?}");
+            let Some(TargetFilter::Typed(affected)) = &restriction.affected else {
+                panic!("{text:?}: {:?}", restriction.affected);
+            };
+            assert!(affected.properties.contains(&FilterProp::Not {
+                prop: Box::new(FilterProp::InTrackedSet {
+                    id: TrackedSetId(0)
+                }),
+            }));
+        }
+        for text in [
+            // The chooser named twice, or not at all.
+            "Separate all creatures that player controls into two piles and that player chooses one. Only creatures in the pile of their choice can attack this turn.",
+            "Separate all creatures that player controls into two piles. Only creatures in the chosen pile can attack this turn.",
+            // Another instruction after the restriction.
+            "Separate all creatures that player controls into two piles. Only creatures in the pile of their choice can attack this turn. Draw a card.",
+        ] {
+            assert!(
+                try_parse_pile_choice_restricts_combat(text, AbilityKind::Spell).is_none(),
+                "{text:?}"
             );
         }
     }

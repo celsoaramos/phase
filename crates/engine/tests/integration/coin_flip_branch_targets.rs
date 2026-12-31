@@ -4330,6 +4330,7 @@ fn separate_piles_materializes_targetless_coin_children_before_execution() {
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: None,
                 layout: Default::default(),
+                partitioner: engine::types::ability::PilePartitioner::Subject,
             })
             .with_mana_cost(ManaCost::zero())
             .id();

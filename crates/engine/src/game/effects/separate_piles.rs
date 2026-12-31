@@ -17,7 +17,8 @@
 
 use crate::game::players::apnap_order_from;
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, PilePick, PileSource, PlayerScope, ResolvedAbility, VoterScope,
+    Effect, EffectError, EffectKind, PilePartitioner, PilePick, PileSource, PlayerScope,
+    ResolvedAbility, VoterScope,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -42,6 +43,7 @@ pub fn resolve(
         pile_source,
         unchosen_pile_effect,
         layout,
+        partitioner,
     } = &ability.effect
     else {
         return Err(EffectError::InvalidParam(
@@ -58,6 +60,9 @@ pub fn resolve(
         // "chooses one of their piles at random": no player decides.
         (PilePick::AtRandom, _) => PileChooser::AtRandom,
         (PilePick::Chosen, PlayerScope::Opponent { .. }) => PileChooser::OpponentOfSubject,
+        // CR 700.3: "that player chooses one" / "the pile of their choice" —
+        // the player whose objects were separated picks among them.
+        (PilePick::Chosen, PlayerScope::ScopedPlayer) => PileChooser::OwnerOfPile,
         (PilePick::Chosen, _) => PileChooser::Fixed,
     };
 
@@ -67,6 +72,7 @@ pub fn resolve(
             ability,
             events,
             *pile_source,
+            *partitioner,
             partition_subject,
             object_filter,
             chooser_id,
@@ -117,6 +123,7 @@ fn resolve_battlefield(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
     pile_source: PileSource,
+    partitioner: PilePartitioner,
     partition_subject: &VoterScope,
     object_filter: &crate::types::ability::TargetFilter,
     chooser_id: PlayerId,
@@ -129,8 +136,19 @@ fn resolve_battlefield(
 
     // CR 700.3 + CR 115.1: each entry is (partitioner, whose permanents). The
     // subject normally partitions their own objects; under
-    // `TargetPlayerByController` (Liliana of the Veil −6) the controller
-    // partitions the target player's.
+    // `TargetPlayerByController` (Liliana of the Veil −6) or a `Controller`
+    // partitioner (Fight or Flight, Stand or Fall) the controller partitions
+    // the subject's.
+    let partitioner_of = |owner: PlayerId| match (partition_subject, partitioner) {
+        (VoterScope::TargetPlayerByController, _) | (_, PilePartitioner::Controller) => controller,
+        _ => owner,
+    };
+    let in_game = |pid: &PlayerId| {
+        state
+            .players
+            .iter()
+            .any(|p| p.id == *pid && !p.is_eliminated)
+    };
     let subjects: Vec<(PlayerId, PlayerId)> = match partition_subject {
         VoterScope::TargetPlayerByController => ability
             .targets
@@ -139,14 +157,20 @@ fn resolve_battlefield(
                 crate::types::ability::TargetRef::Player(pid) => Some(*pid),
                 _ => None,
             })
-            .filter(|pid| {
-                state
-                    .players
-                    .iter()
-                    .any(|p| p.id == *pid && !p.is_eliminated)
-            })
-            .map(|owner| vec![(controller, owner)])
+            .filter(in_game)
+            .map(|owner| vec![(partitioner_of(owner), owner)])
             .unwrap_or_default(),
+        // CR 700.3: "that player" — the one player the enclosing scope names.
+        VoterScope::ScopedPlayer => crate::game::filter::controller_ref_player(
+            state,
+            ability.source_id,
+            Some(controller),
+            Some(ability),
+            &crate::types::ability::ControllerRef::ScopedPlayer,
+        )
+        .filter(in_game)
+        .map(|owner| vec![(partitioner_of(owner), owner)])
+        .unwrap_or_default(),
         // CR 101.4: APNAP order starting at the active player; CR 800.4f drops
         // eliminated players.
         _ => apnap_order_from(state, None, controller)
@@ -157,12 +181,14 @@ fn resolve_battlefield(
                 VoterScope::AllPlayers => true,
                 // CR 700.3: the controller separates their own permanents.
                 VoterScope::Controller => *pid == controller,
-                // Choice scopes, never a pile-separation subject.
+                // Choice scopes, never a pile-separation subject; the
+                // single-player subjects are read above.
                 VoterScope::ControllerLabels
                 | VoterScope::TargetPlayerByController
+                | VoterScope::ScopedPlayer
                 | VoterScope::ControllerAndTargetPlayer => false,
             })
-            .map(|pid| (pid, pid))
+            .map(|pid| (partitioner_of(pid), pid))
             .collect(),
     };
 
@@ -580,9 +606,10 @@ fn resolve_exiled_by_facing(
     match chooser_rule {
         // CR 608.2d: "An opponent chooses one of those piles" — the controller
         // picks which opponent (trivial with one opponent).
-        PileChooser::OpponentOfSubject => {
-            match open_opponent_pile_choice(
+        rule @ (PileChooser::OpponentOfSubject | PileChooser::OwnerOfPile) => {
+            match open_next_pile_choice(
                 state,
+                rule,
                 std::iter::once(piles).collect(),
                 crate::im::Vector::new(),
                 PileChoiceTail {
@@ -659,6 +686,10 @@ pub fn apply_pile_effect(
         crate::types::game_state::PileSide::A => &result.pile_a,
         crate::types::game_state::PileSide::B => &result.pile_b,
     });
+    let chosen_members: Vec<ObjectId> = chosen
+        .clone()
+        .flat_map(|pile| pile.iter().copied())
+        .collect();
     apply_to_pile_members(
         state,
         source_id,
@@ -666,7 +697,12 @@ pub fn apply_pile_effect(
         chosen_pile_effect,
         chosen,
         events,
-    )
+    )?;
+    // CR 608.2c: a later instruction of this resolution that names "the
+    // chosen pile(s)" ("Only creatures in the chosen piles can block this
+    // turn" — Stand or Fall) reads these objects.
+    super::publish_tracked_set(state, chosen_members);
+    Ok(())
 }
 
 /// CR 700.3 + CR 608.2c: resolve `pile_effect` once for each member of each
@@ -868,6 +904,27 @@ pub(crate) struct PileChoiceTail {
 /// choice is offered for them.
 pub(crate) fn open_opponent_pile_choice(
     state: &GameState,
+    pending: crate::im::Vector<PileResult>,
+    decided: crate::im::Vector<(PileResult, PileSide)>,
+    tail: PileChoiceTail,
+) -> Result<WaitingFor, crate::im::Vector<(PileResult, PileSide)>> {
+    open_next_pile_choice(
+        state,
+        PileChooser::OpponentOfSubject,
+        pending,
+        decided,
+        tail,
+    )
+}
+
+/// CR 608.2c + CR 700.3: open the choice of the next undecided pile under a
+/// rule that chooses every pile before any is acted on
+/// ([`PileChooser::chooses_every_pile_first`]); `Err` returns the decided
+/// piles once none is left. A partition whose piles are both empty offers no
+/// choice (CR 700.3d).
+pub(crate) fn open_next_pile_choice(
+    state: &GameState,
+    rule: PileChooser,
     mut pending: crate::im::Vector<PileResult>,
     decided: crate::im::Vector<(PileResult, PileSide)>,
     tail: PileChoiceTail,
@@ -875,6 +932,33 @@ pub(crate) fn open_opponent_pile_choice(
     while let Some(current) = pending.pop_front() {
         if current.pile_a.is_empty() && current.pile_b.is_empty() {
             continue;
+        }
+        if rule == PileChooser::OwnerOfPile {
+            // CR 700.3: every object of one subject's piles is controlled by
+            // the player they were taken from — that player chooses.
+            let owner = current
+                .pile_a
+                .iter()
+                .chain(current.pile_b.iter())
+                .find_map(|id| state.objects.get(id).map(|obj| obj.controller))
+                .unwrap_or(current.subject);
+            let PileChoiceTail {
+                chosen_pile_effect,
+                unchosen_pile_effect,
+                source_id,
+                pile_source,
+            } = tail;
+            return Ok(WaitingFor::SeparatePilesChoice {
+                player: owner,
+                pending,
+                current,
+                chosen_pile_effect,
+                unchosen_pile_effect,
+                source_id,
+                pile_source,
+                chooser_rule: rule,
+                decided,
+            });
         }
         let candidates: Vec<PlayerId> = crate::game::players::opponents(state, current.subject)
             .into_iter()
@@ -1010,6 +1094,7 @@ mod tests {
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: None,
                 layout: Default::default(),
+                partitioner: crate::types::ability::PilePartitioner::Subject,
             },
             Vec::new(),
             source_id,
@@ -1131,6 +1216,7 @@ mod tests {
                     pile_source: ps,
                     unchosen_pile_effect: None,
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
                 Vec::new(),
                 source_id,

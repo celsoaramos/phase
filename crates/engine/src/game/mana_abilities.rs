@@ -9027,6 +9027,7 @@ mod tests {
                     pile_source: crate::types::ability::PileSource::Battlefield,
                     unchosen_pile_effect: None,
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
             ),
             (
@@ -9073,6 +9074,7 @@ mod tests {
                 pile_source: crate::types::ability::PileSource::Battlefield,
                 unchosen_pile_effect: None,
                 layout: Default::default(),
+                partitioner: crate::types::ability::PilePartitioner::Subject,
             },
             Effect::Vote {
                 choices: vec!["a".to_string(), "b".to_string()],

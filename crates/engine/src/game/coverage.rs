@@ -26009,6 +26009,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(payload("separate_unchosen")),
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
             ),
             AbilityDefinition::new(

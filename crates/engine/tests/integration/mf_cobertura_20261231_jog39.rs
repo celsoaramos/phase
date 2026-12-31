@@ -495,3 +495,307 @@ fn death_or_glory_with_an_empty_pile_chosen_returns_everything() {
         [Zone::Battlefield, Zone::Battlefield, Zone::Battlefield]
     );
 }
+
+// ── Fight or Flight / Stand or Fall ─────────────────────────────────────────
+
+const FIGHT_OR_FLIGHT: &str = "At the beginning of combat on each opponent's turn, separate all creatures that player controls into two piles. Only creatures in the pile of their choice can attack this turn.";
+
+const STAND_OR_FALL: &str = "At the beginning of combat on your turn, for each defending player, separate all creatures that player controls into two piles and that player chooses one. Only creatures in the chosen piles can block this turn.";
+
+/// Who did what at the pile prompts: the separations (separator, eligible)
+/// and the choices (chooser).
+#[derive(Debug, Default)]
+struct PileRun {
+    separated: Vec<(PlayerId, Vec<ObjectId>)>,
+    chose: Vec<PlayerId>,
+}
+
+/// Answers the pile prompts, and passes priority, until `stop` holds: each
+/// separation puts the offered creatures of `pile_a` into pile A, and each
+/// choice takes `pick`.
+fn drive_piles(
+    runner: &mut GameRunner,
+    run: &mut PileRun,
+    pile_a: &[ObjectId],
+    pick: PileSide,
+    stop: impl Fn(&GameRunner, &PileRun) -> bool,
+) {
+    for _ in 0..60 {
+        if stop(runner, run) {
+            return;
+        }
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::SeparatePilesPartition {
+                player, eligible, ..
+            } => {
+                run.separated
+                    .push((player, eligible.iter().copied().collect()));
+                GameAction::SubmitPilePartition {
+                    pile_a: pile_a
+                        .iter()
+                        .copied()
+                        .filter(|id| eligible.contains(id))
+                        .collect(),
+                }
+            }
+            WaitingFor::SeparatePilesChoice { player, .. } => {
+                run.chose.push(player);
+                GameAction::ChoosePile { pile: pick }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(runner, action);
+    }
+    panic!("the prompts never reached the stop");
+}
+
+fn piles_done(runner: &GameRunner, run: &PileRun) -> bool {
+    !run.chose.is_empty()
+        && runner.state().stack.is_empty()
+        && matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+}
+
+fn at_attacks(runner: &GameRunner, _: &PileRun) -> bool {
+    matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareAttackers { .. }
+    )
+}
+
+fn valid_attackers(runner: &GameRunner) -> Vec<ObjectId> {
+    match &runner.state().waiting_for {
+        WaitingFor::DeclareAttackers {
+            valid_attacker_ids, ..
+        } => valid_attacker_ids.clone(),
+        other => panic!("expected the attack declaration, got {other:?}"),
+    }
+}
+
+fn sorted(mut ids: Vec<ObjectId>) -> Vec<ObjectId> {
+    ids.sort();
+    ids
+}
+
+fn enter_battlefield(runner: &mut GameRunner, id: ObjectId) {
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), id, Zone::Battlefield, &mut events);
+    runner.state_mut().layers_dirty.mark_full();
+}
+
+struct FlightTable {
+    runner: GameRunner,
+    bears: ObjectId,
+    ogre: ObjectId,
+    giant: ObjectId,
+    late: ObjectId,
+}
+
+/// Three players; P0 controls Fight or Flight. It is `active`'s turn. P1
+/// controls three creatures and holds a creature card with haste; P2 controls
+/// a creature.
+fn flight_table(active: PlayerId) -> FlightTable {
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Fight or Flight", FIGHT_OR_FLIGHT);
+    let bears = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let ogre = sc.add_creature(P1, "Gray Ogre", 2, 2).id();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let late = sc
+        .add_creature_to_hand(P1, "Raging Goblin", 1, 1)
+        .haste()
+        .id();
+    sc.add_creature(P2, "Grizzly Bears", 2, 2);
+    sc.add_creature(P0, "Grizzly Bears", 2, 2);
+    let mut runner = sc.build();
+    runner.state_mut().active_player = active;
+    runner.state_mut().priority_player = active;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: active };
+    FlightTable {
+        runner,
+        bears,
+        ogre,
+        giant,
+        late,
+    }
+}
+
+/// CR 700.3 + CR 508.1c: at the beginning of combat on P1's turn, P0 separates
+/// P1's creatures (not P2's), P1 picks a pile, and only the creatures of that
+/// pile can attack. A creature that enters afterward was in no pile and can't
+/// attack either (Fight or Flight ruling, CR 611.2c).
+#[test]
+fn fight_or_flight_lets_only_the_chosen_pile_attack() {
+    let mut t = flight_table(P1);
+    let (bears, ogre, giant, late) = (t.bears, t.ogre, t.giant, t.late);
+    t.runner.advance_to_phase(Phase::BeginCombat);
+    let mut run = PileRun::default();
+    drive_piles(&mut t.runner, &mut run, &[bears], PileSide::B, piles_done);
+    assert_eq!(run.separated.len(), 1);
+    assert_eq!(
+        run.separated[0].0, P0,
+        "Fight or Flight's controller separates"
+    );
+    assert_eq!(
+        sorted(run.separated[0].1.clone()),
+        sorted(vec![bears, ogre, giant]),
+        "only the active player's creatures are separated"
+    );
+    assert_eq!(run.chose, vec![P1], "that player chooses the pile");
+    enter_battlefield(&mut t.runner, late);
+    drive_piles(&mut t.runner, &mut run, &[], PileSide::A, at_attacks);
+    assert_eq!(
+        sorted(valid_attackers(&t.runner)),
+        sorted(vec![ogre, giant]),
+        "the other pile and the creature that entered later can't attack"
+    );
+    assert!(t
+        .runner
+        .declare_attackers(&[(bears, engine::game::combat::AttackTarget::Player(P0))])
+        .is_err());
+}
+
+/// Control: P1 picks the other pile, so only that pile's creature can attack.
+#[test]
+fn fight_or_flight_follows_the_pile_that_player_picks() {
+    let mut t = flight_table(P1);
+    let (bears, ogre, giant) = (t.bears, t.ogre, t.giant);
+    t.runner.advance_to_phase(Phase::BeginCombat);
+    let mut run = PileRun::default();
+    drive_piles(&mut t.runner, &mut run, &[bears], PileSide::A, at_attacks);
+    assert_eq!(valid_attackers(&t.runner), vec![bears]);
+    let _ = (ogre, giant);
+}
+
+/// Control: on its controller's own turn Fight or Flight doesn't trigger.
+#[test]
+fn fight_or_flight_does_nothing_on_your_turn() {
+    let mut t = flight_table(P0);
+    t.runner.advance_to_phase(Phase::BeginCombat);
+    let mut run = PileRun::default();
+    drive_piles(&mut t.runner, &mut run, &[], PileSide::A, at_attacks);
+    assert!(run.separated.is_empty() && run.chose.is_empty());
+    assert_eq!(
+        valid_attackers(&t.runner).len(),
+        1,
+        "P0's creature can attack"
+    );
+}
+
+struct FallTable {
+    runner: GameRunner,
+    attacker: ObjectId,
+    p1: [ObjectId; 2],
+    p2: [ObjectId; 2],
+    late: ObjectId,
+}
+
+/// Three players; it is P0's turn and P0 controls Stand or Fall and an
+/// attacker. P1 and P2 each control two creatures; P1 holds a third.
+fn fall_table() -> FallTable {
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Stand or Fall", STAND_OR_FALL);
+    let attacker = sc.add_creature(P0, "Hill Giant", 3, 3).id();
+    let p1 = [
+        sc.add_creature(P1, "Grizzly Bears", 2, 2).id(),
+        sc.add_creature(P1, "Gray Ogre", 2, 2).id(),
+    ];
+    let p2 = [
+        sc.add_creature(P2, "Grizzly Bears", 2, 2).id(),
+        sc.add_creature(P2, "Gray Ogre", 2, 2).id(),
+    ];
+    let late = sc.add_creature_to_hand(P1, "Wall of Wood", 0, 3).id();
+    FallTable {
+        runner: sc.build(),
+        attacker,
+        p1,
+        p2,
+        late,
+    }
+}
+
+/// Drives combat to P1's block declaration after P0 attacks P1.
+fn to_p1_blocks(runner: &mut GameRunner, run: &mut PileRun, attacker: ObjectId) -> Vec<ObjectId> {
+    drive_piles(runner, run, &[], PileSide::A, at_attacks);
+    act(
+        runner,
+        GameAction::DeclareAttackers {
+            attacks: vec![(attacker, engine::game::combat::AttackTarget::Player(P1))],
+            bands: vec![],
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers {
+                player,
+                valid_blocker_ids,
+                ..
+            } => {
+                assert_eq!(player, P1);
+                return valid_blocker_ids;
+            }
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("no block declaration");
+}
+
+/// CR 700.3 + CR 802.2 + CR 509.1b: for each defending player (every opponent
+/// of the attacking player), P0 separates that player's creatures and that
+/// player picks a pile; only creatures in the chosen piles can block. A
+/// creature that enters afterward can't block.
+#[test]
+fn stand_or_fall_lets_only_the_chosen_piles_block() {
+    let mut t = fall_table();
+    let (p1, p2, late) = (t.p1, t.p2, t.late);
+    t.runner.advance_to_phase(Phase::BeginCombat);
+    let mut run = PileRun::default();
+    drive_piles(
+        &mut t.runner,
+        &mut run,
+        &[p1[0], p2[0]],
+        PileSide::B,
+        piles_done,
+    );
+    assert_eq!(
+        run.separated
+            .iter()
+            .map(|(who, ids)| (*who, sorted(ids.clone())))
+            .collect::<Vec<_>>(),
+        vec![(P0, sorted(p1.to_vec())), (P0, sorted(p2.to_vec()))],
+        "P0 separates each defending player's creatures, in turn order"
+    );
+    assert_eq!(
+        run.chose,
+        vec![P1, P2],
+        "each of those players picks a pile"
+    );
+    enter_battlefield(&mut t.runner, late);
+    let blockers = to_p1_blocks(&mut t.runner, &mut run, t.attacker);
+    assert_eq!(
+        blockers,
+        vec![p1[1]],
+        "only P1's chosen pile can block; the other pile and the late creature can't"
+    );
+    assert!(t.runner.declare_blockers(&[(p1[0], t.attacker)]).is_err());
+}
+
+/// Control: the chosen pile is the other one.
+#[test]
+fn stand_or_fall_follows_the_pile_each_player_picks() {
+    let mut t = fall_table();
+    let p1 = t.p1;
+    t.runner.advance_to_phase(Phase::BeginCombat);
+    let mut run = PileRun::default();
+    drive_piles(
+        &mut t.runner,
+        &mut run,
+        &[p1[0], t.p2[0]],
+        PileSide::A,
+        piles_done,
+    );
+    let blockers = to_p1_blocks(&mut t.runner, &mut run, t.attacker);
+    assert_eq!(blockers, vec![p1[0]]);
+}

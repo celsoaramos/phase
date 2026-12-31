@@ -68967,6 +68967,7 @@ mod tests {
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: None,
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
             ),
             (
@@ -68982,6 +68983,7 @@ mod tests {
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(payload()),
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
             ),
             (
@@ -69626,6 +69628,7 @@ mod tests {
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: None,
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 }),
             ),
             (

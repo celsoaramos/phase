@@ -6723,9 +6723,10 @@ pub(super) fn handle_resolution_choice(
                 .map_err(|e| EngineError::InvalidAction(format!("pile sub-effect: {e:?}")))?;
                 let active = state.active_player;
                 ResolutionChoiceOutcome::WaitingFor(finish_with_continuation(state, active, events))
-            } else if chooser_rule == crate::types::game_state::PileChooser::OpponentOfSubject {
-                let Ok(next) = effects::separate_piles::open_opponent_pile_choice(
+            } else if chooser_rule.chooses_every_pile_first() {
+                let Ok(next) = effects::separate_piles::open_next_pile_choice(
                     state,
+                    chooser_rule,
                     completed,
                     crate::im::Vector::new(),
                     effects::separate_piles::PileChoiceTail {
@@ -6781,10 +6782,11 @@ pub(super) fn handle_resolution_choice(
             // CR 608.2c: "For each player, one of their piles is chosen … Destroy
             // all lands in the chosen piles. Tap all lands in the other piles." —
             // every pile is chosen before any is acted on.
-            if chooser_rule == crate::types::game_state::PileChooser::OpponentOfSubject {
+            if chooser_rule.chooses_every_pile_first() {
                 decided.push_back((current, pile));
-                let decided = match effects::separate_piles::open_opponent_pile_choice(
+                let decided = match effects::separate_piles::open_next_pile_choice(
                     state,
+                    chooser_rule,
                     pending,
                     decided,
                     effects::separate_piles::PileChoiceTail {

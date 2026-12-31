@@ -1543,6 +1543,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             pile_source: _,
             unchosen_pile_effect,
             layout: _,
+            partitioner: _,
         } => {
             let mut acc = Axes::CONSERVATIVE
                 .or(scan_target_filter(object_filter, target_ctx, mode))

@@ -18654,11 +18654,21 @@ pub enum PileChooser {
     /// Fates): once every subject has separated, each subject's pile is picked
     /// at random, with no player prompted.
     AtRandom,
+    /// CR 700.3 + CR 608.2c: the player whose objects were separated chooses
+    /// one of those piles ("separate all creatures that player controls into
+    /// two piles and that player chooses one" — Stand or Fall), and no pile is
+    /// acted on until every pile has been chosen.
+    OwnerOfPile,
 }
 
 impl PileChooser {
     fn is_fixed(&self) -> bool {
         matches!(self, Self::Fixed)
+    }
+
+    /// CR 608.2c: every pile is chosen, pile by pile, before any is acted on.
+    pub fn chooses_every_pile_first(&self) -> bool {
+        matches!(self, Self::OpponentOfSubject | Self::OwnerOfPile)
     }
 }
 
