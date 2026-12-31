@@ -48,8 +48,8 @@
    "trechos": [
     "Whenever a permanent you control is turned face up, you may return this card from your graveyard to the battlefield face up or face down."
    ],
-   "resultado": "defeito",
-   "nota": "Falta a opção de voltar com a face para baixo."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec56. Lido e jogado em mesa de 3: ao virar uma permanente sua para cima, ela pode voltar do cemitério com a face para cima ou para baixo, à escolha; teste deathmist_raptor_returns_face_up_or_face_down."
   },
   {
    "carta": "Wrexial, the Risen Deep",
@@ -102,8 +102,8 @@
    "trechos": [
     "Whenever Kaalia attacks an opponent, you may put an Angel, Demon, or Dragon creature card from your hand onto the battlefield tapped and attacking that opponent."
    ],
-   "resultado": "defeito",
-   "nota": "Mesa de 3: dispara mesmo atacando um planeswalker, e a criatura que entra pode atacar qualquer jogador em vez de 'aquele oponente'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec56. Lido e jogado em mesa de 3: o gatilho só dispara atacando um oponente, e a criatura entra atacando aquele oponente; atacando um planeswalker não dispara; teste kaalia_puts_a_dragon_in_attacking_the_opponent_it_attacks."
   },
   {
    "carta": "Predators' Hour",
@@ -313,8 +313,8 @@
    "trechos": [
     "Each player dealt damage this way gets an emblem with \"At the beginning of your upkeep, this emblem deals 3 damage to you.\""
    ],
-   "resultado": "defeito",
-   "nota": "O −7 causa 3 de dano ao controlador na hora; falta o emblema para cada jogador que recebeu dano."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec56. Lido e jogado em mesa de 3: o emblema que cada oponente recebe do −7 causa 3 de dano a esse jogador no começo da manutenção dele; o controlador de Chandra não leva nada; teste chandra_roaring_flame_emblem_burns_its_owner_at_their_upkeep."
   },
   {
    "carta": "Cloudform",
@@ -432,8 +432,8 @@
    "trechos": [
     "If you cast a spell this way, you may cast it as though it had flash."
    ],
-   "resultado": "defeito",
-   "nota": "Falta conjurar 'como se tivesse lampejo' as mágicas vindas do topo do grimório."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec56. Lido e jogado em mesa de 3: a mágica conjurada do topo do grimório pode ser conjurada como se tivesse lampejo; da mão, não, nem cards de criatura sem a permissão; teste elsha_casts_a_sorcery_from_the_top_as_though_it_had_flash."
   },
   {
    "carta": "Embodiment of Insight",
@@ -479,8 +479,8 @@
    "trechos": [
     "If you search your library this way, shuffle."
    ],
-   "resultado": "defeito",
-   "nota": "Mesa de 3: a busca não acha nem põe a criatura no campo (nem no grimório nem no cemitério); só o +X/+X com X≥10 funciona."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec56. Lido e jogado em mesa de 3: a busca põe a criatura no campo e só embaralha quando o grimório foi buscado; buscando só o cemitério não embaralha; teste finale_of_devastation_searching_the_library_shuffles_it."
   },
   {
    "carta": "Fisher's Talent",
@@ -489,8 +489,8 @@
     "You may reveal it if it's a land card.",
     "Create a 1/1 blue Fish creature token if you revealed it this way."
    ],
-   "resultado": "defeito",
-   "nota": "Mesa de 3: no nível 1 cria um Octopus 8/8 na manutenção, com ou sem terreno no topo; as substituições de nível 2 e 3 valem sempre."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec56. Lido e jogado em mesa de 3: no nível 1 o Fish só sai se a revelação opcional do terreno foi feita; nos níveis 2 e 3 as substituições trocam o token; teste fishers_talent_level_one_makes_a_fish_only_for_a_revealed_land."
   },
   {
    "carta": "Flawless Forgery",
@@ -791,8 +791,8 @@
    "trechos": [
     "If that spell would be put into a graveyard, put it on the bottom of its owner's library instead."
    ],
-   "resultado": "defeito",
-   "nota": "Mesa de 3: a ativação resolve, mas o card exilado não fica conjurável; nem conjura nem vai para o fundo."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec56. Lido e jogado em mesa de 3: o card exilado pela ativação fica conjurável e, se iria ao cemitério, vai para o fundo do grimório; um card que ele não exilou não pode ser escolhido; teste quintorius_casts_the_card_it_exiled_and_bottoms_it."
   },
   {
    "carta": "Radiant Destiny",
@@ -818,8 +818,8 @@
    "trechos": [
     "The Last Centurion — When you cast this spell from anywhere other than exile, exile it with three time counters on it. It gains suspend. Then investigate."
    ],
-   "resultado": "defeito",
-   "nota": "Falta a condição 'conjurada de qualquer lugar menos do exílio', e o suspend concedido fica sem custo."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec56. Lido e jogado em mesa de 3: conjurada de qualquer lugar menos do exílio, ela se exila com três marcadores de tempo e ganha suspend; do exílio, não; teste rory_williams_suspends_itself_only_when_not_cast_from_exile."
   },
   {
    "carta": "Sand Scout",
