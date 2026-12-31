@@ -281,6 +281,18 @@ fn combat_damage_still_ahead(ctx: &PolicyContext<'_>) -> bool {
     let Some(combat) = ctx.state.combat.as_ref() else {
         return false;
     };
+    // CR 509.1a + CR 510.1: only a creature attacks or blocks, so only a creature takes combat
+    // damage that indestructible answers. 31/12/2026 ("jogada ruim do robô" 6b9817c6): Heroic
+    // Intervention against a lone attacker with nothing but lands in play. A land or Vehicle
+    // that becomes a creature first leaves the same cast available.
+    if !ctx.state.battlefield.iter().any(|id| {
+        ctx.state.objects.get(id).is_some_and(|object| {
+            object.controller == ctx.ai_player
+                && object.card_types.core_types.contains(&CoreType::Creature)
+        })
+    }) {
+        return false;
+    }
     match ctx.state.phase {
         Phase::DeclareAttackers => true,
         // CR 509.1 + CR 510.1: with the blocks declared, only a creature in combat takes combat
