@@ -27847,6 +27847,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     toughness: QuantityExpr::Fixed { value: 0 },
                     keywords: Vec::new(),
                 },
+                selection: Default::default(),
             },
         ] {
             let mut features = HashMap::new();
@@ -29662,6 +29663,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                         },
                         keywords: Vec::new(),
                     },
+                    selection: Default::default(),
                 },
             )
         };
@@ -29763,6 +29765,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     },
                     keywords: Vec::new(),
                 },
+                selection: Default::default(),
             },
         );
         assert!(

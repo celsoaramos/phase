@@ -7201,8 +7201,8 @@ fn strip_constraint_sentences(text: &str) -> String {
 fn split_triggers_only_if_sentence(text: String) -> (String, Option<TriggerCondition>) {
     let masked_lower =
         nom_primitives::mask_double_quoted_spans_preserving_len(&text).to_ascii_lowercase();
-    let Some((before, condition, _)) =
-        scan_preceded(&masked_lower, parse_triggers_only_if_sentence)
+    let Some((before, (kind, condition), _)) =
+        scan_preceded(&masked_lower, parse_trigger_zone_sentence)
     else {
         return (text, None);
     };
@@ -7214,14 +7214,56 @@ fn split_triggers_only_if_sentence(text: String) -> (String, Option<TriggerCondi
     let Some(condition) = static_condition_to_trigger_condition(&condition) else {
         return (text, None);
     };
+    let condition = match kind {
+        TriggerZoneSentence::Only => condition,
+        // CR 113.6 + CR 113.6b: "This ability also triggers if ~ is in your
+        // graveyard" (Phoenix of Iteration, Soul Shredder) adds a zone to the
+        // one a permanent's ability normally functions from (the battlefield);
+        // only a source-zone condition can be "also"ed this way.
+        TriggerZoneSentence::Also => match condition {
+            TriggerCondition::SourceInZone { zone } if zone != Zone::Battlefield => {
+                TriggerCondition::Or {
+                    conditions: vec![
+                        TriggerCondition::SourceInZone {
+                            zone: Zone::Battlefield,
+                        },
+                        TriggerCondition::SourceInZone { zone },
+                    ],
+                }
+            }
+            _ => return (text, None),
+        },
+    };
     (text[..preceding.len()].to_string(), Some(condition))
 }
 
-/// "this ability triggers only if [condition]" closing the text, with its
-/// terminal period if present.
-fn parse_triggers_only_if_sentence(input: &str) -> OracleResult<'_, StaticCondition> {
+/// Which closing trigger-zone sentence was read: "triggers only if" replaces
+/// the trigger's functioning condition; "also triggers if" adds to it.
+#[derive(Clone, Copy)]
+enum TriggerZoneSentence {
+    Only,
+    Also,
+}
+
+/// "this ability triggers only if [condition]" / "this ability also triggers
+/// if [condition]" closing the text, with its terminal period if present.
+fn parse_trigger_zone_sentence(
+    input: &str,
+) -> OracleResult<'_, (TriggerZoneSentence, StaticCondition)> {
     terminated(
-        preceded(tag("this ability triggers only if "), parse_inner_condition),
+        pair(
+            alt((
+                value(
+                    TriggerZoneSentence::Only,
+                    tag("this ability triggers only if "),
+                ),
+                value(
+                    TriggerZoneSentence::Also,
+                    tag("this ability also triggers if "),
+                ),
+            )),
+            parse_inner_condition,
+        ),
         (opt(tag(".")), multispace0, eof),
     )
     .parse(input)
