@@ -71,6 +71,11 @@ impl ManaSpendPolicy {
                 any_type: inputs,
                 ..Self::default()
             },
+            ManaSpendPermission::AnyColorFrom(input) if inputs.contains(input) => Self {
+                any_color: ManaTypeSet::of(input),
+                ..Self::default()
+            },
+            ManaSpendPermission::AnyColorFrom(_) => Self::default(),
         }
     }
 

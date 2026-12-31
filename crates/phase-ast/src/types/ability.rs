@@ -6909,6 +6909,10 @@ pub enum ManaSpendPermission {
     /// pays a colorless (`{C}`) requirement. Like `AnyColor`, it never changes
     /// the mana actually spent (CR 609.4b), and never pays `{S}`.
     AnyTypeOrColor,
+    /// CR 609.4b: `AnyColor` for one type of mana only — "spend colorless mana as
+    /// though it were mana of any color" (Abstruse Appropriation). Every other mana
+    /// pays only what it is.
+    AnyColorFrom(crate::types::mana::ManaType),
 }
 
 /// CR 609.4b: Physical input and allowed substitution for a payment.
@@ -6954,12 +6958,14 @@ impl AbilityDefinition {
 impl ManaSpendPermission {
     /// CR 118.14 + CR 609.4b: May any mana pay a `required` mana type under this
     /// permission? "Any type" includes colorless (CR 106.1b); "any color" does
-    /// not (CR 106.1a). The single payment-time projection of the permission:
+    /// not (CR 106.1a). `AnyColorFrom` relaxes only one type of mana, so not any
+    /// mana may. The single payment-time projection of the permission:
     /// it decides eligibility, never the type of mana actually spent.
     pub const fn allows_payment_as(self, required: crate::types::mana::ManaType) -> bool {
         match self {
             Self::AnyColor => !matches!(required, crate::types::mana::ManaType::Colorless),
             Self::AnyTypeOrColor => true,
+            Self::AnyColorFrom(_) => false,
         }
     }
 
@@ -6971,7 +6977,15 @@ impl ManaSpendPermission {
             (Self::AnyColor, Self::AnyColor) => Self::AnyColor,
             (Self::AnyColor, Self::AnyTypeOrColor)
             | (Self::AnyTypeOrColor, Self::AnyColor)
-            | (Self::AnyTypeOrColor, Self::AnyTypeOrColor) => Self::AnyTypeOrColor,
+            | (Self::AnyTypeOrColor, Self::AnyTypeOrColor)
+            | (Self::AnyTypeOrColor, Self::AnyColorFrom(_))
+            | (Self::AnyColorFrom(_), Self::AnyTypeOrColor) => Self::AnyTypeOrColor,
+            (Self::AnyColor, Self::AnyColorFrom(_)) | (Self::AnyColorFrom(_), Self::AnyColor) => {
+                Self::AnyColor
+            }
+            // Two single-type concessions have no common carrier; the first stands,
+            // which never allows a payment neither of them would.
+            (Self::AnyColorFrom(input), Self::AnyColorFrom(_)) => Self::AnyColorFrom(input),
         }
     }
 

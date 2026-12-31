@@ -25093,17 +25093,25 @@ fn mana_spend_restriction_colors_without_x_curly_apostrophe() {
     );
 }
 
-// CR 106.6: Volshe Tideturner is deferred with the `Kicked` follow-up — its
-// three-clause disjunction fails on the first fragment ("an instant"), so the
-// clause stays a loud gap rather than silently dropping the kicked branch.
+// CR 106.6 + CR 702.33d: Volshe Tideturner — the type union "an instant or
+// sorcery spell" is one clause beside "a kicked spell", and a kicked spell is a
+// property of the cast, never a spell type.
 #[test]
-fn mana_spend_restriction_volshe_trailing_disjunction_stays_gap() {
+fn mana_spend_restriction_volshe_type_union_beside_a_kicked_spell() {
     use crate::parser::oracle_effect::mana::parse_mana_spend_restriction;
+    use crate::types::ability::ManaSpendRestriction;
+    use crate::types::mana::SpellProperty;
     assert_eq!(
         parse_mana_spend_restriction(
             "spend this mana only to cast an instant or sorcery spell or a kicked spell"
         ),
-        None
+        Some((
+            vec![ManaSpendRestriction::Any(vec![
+                ManaSpendRestriction::SpellType("Instant or Sorcery".to_string()),
+                ManaSpendRestriction::SpellProperty(SpellProperty::Kicked),
+            ])],
+            vec![]
+        ))
     );
 }
 

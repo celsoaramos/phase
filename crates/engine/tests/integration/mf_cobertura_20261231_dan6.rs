@@ -1,13 +1,13 @@
 //! Cobertura de cartas, 31/12/2026: fichas com nome de carta e mana de uso restrito.
 
-use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType};
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -246,4 +246,80 @@ fn cast_with_kicker(runner: &mut GameRunner, spell: ObjectId, kick: bool) {
             },
         )
     });
+}
+
+const ABSTRUSE: &str = "Devoid (This card has no color.)\nExile target nonland permanent. You may cast that card for as long as it remains exiled, and you may spend colorless mana as though it were mana of any color to cast that spell.";
+
+/// CR 609.4b: a mana incolor paga o {G} da carta exilada; a vermelha continua só vermelha.
+#[test]
+fn abstruse_appropriation_lets_only_colorless_mana_pay_any_color() {
+    for (mana, castable) in [(ManaType::Colorless, true), (ManaType::Red, false)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let bear = scenario
+            .add_creature(P1, "Quiet Bear", 2, 2)
+            .with_mana_cost(ManaCost::Cost {
+                generic: 0,
+                shards: vec![ManaCostShard::Green],
+            })
+            .id();
+        let abstruse = scenario
+            .add_spell_to_hand_from_oracle(P0, "Abstruse Appropriation", true, ABSTRUSE)
+            .id();
+        let mut runner = scenario.build();
+        runner.cast(abstruse).target_object(bear).resolve();
+        assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            mana,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+        let cast = runner.cast(bear).try_resolve().is_ok();
+        assert_eq!(cast, castable, "{mana:?}");
+        if castable {
+            assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+            assert_eq!(runner.state().objects[&bear].controller, P0);
+        }
+    }
+}
+
+/// "Its controller creates": a ficha com nome de carta vai para quem controlava o terreno.
+#[test]
+fn a_named_token_goes_to_the_player_the_text_names() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let land = scenario
+        .add_land_from_oracle(P1, "Quiet Field", "{T}: Add {C}.")
+        .id();
+    let confluencer = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Dwarven Confluencer",
+            1,
+            1,
+            "{T}: Destroy target nontoken land. Its controller creates a Mana Confluence token. (It's a land with \"{T}, Pay 1 life: Add one mana of any color.\")",
+        )
+        .id();
+    let mut runner = scenario.build();
+    let confluence = face(
+        "Mana Confluence",
+        (CoreType::Land, &[]),
+        ManaCost::NoCost,
+        "{T}, Pay 1 life: Add one mana of any color.",
+    );
+    super::support::install_synthetic_card_db(runner.state_mut(), &[confluence]);
+    runner
+        .activate(confluencer, 0)
+        .target_object(land)
+        .resolve();
+    let owners: Vec<_> = runner
+        .state()
+        .battlefield
+        .iter()
+        .map(|id| &runner.state().objects[id])
+        .filter(|object| object.is_token)
+        .map(|token| (token.name.clone(), token.controller))
+        .collect();
+    assert_eq!(owners, [("Mana Confluence".to_string(), P1)]);
 }

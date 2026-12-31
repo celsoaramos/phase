@@ -1516,9 +1516,9 @@ export interface TopOfLibraryCastLatch {
   source: ObjectId;
   frequency: CastFrequency;
   alt_cost?: SerializedAbilityCost;
-  // Mirrors the engine `ManaSpendPermission` enum (fieldless variants,
-  // serialized as bare strings).
-  mana_spend_permission?: "AnyTypeOrColor" | "AnyColor";
+  // Mirrors the engine `ManaSpendPermission` enum (fieldless variants
+  // serialize as bare strings).
+  mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaType };
   enters_modifications?: PendingEntersModifications;
 }
 
@@ -3103,10 +3103,10 @@ export type CastOfferKind =
   | {
       type: "GraveyardPaidCast";
       hit_card: ObjectId;
-      // Mirrors the engine `ManaSpendPermission` enum (fieldless variants,
-      // serialized as bare strings). Not consumed by the modal — the paid-cast
+      // Mirrors the engine `ManaSpendPermission` enum (fieldless variants
+      // serialize as bare strings). Not consumed by the modal — the paid-cast
       // copy is fixed — but carried to mirror the serialized shape.
-      mana_spend_permission?: "AnyTypeOrColor" | "AnyColor";
+      mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaType };
       cast_transformed?: boolean;
       // CR 601.2b: an additional mana cost the grant attaches to this cast
       // ("by paying {R}{R} in addition to its other costs", Ogre Battlecaster).

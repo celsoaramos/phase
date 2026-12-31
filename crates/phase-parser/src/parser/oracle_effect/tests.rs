@@ -99934,10 +99934,11 @@ fn emblem_clause_with_single_kind_concession_keeps_unrepresentable_gap() {
 
 /// CR 609.4b: the rider modifies the grant it FOLLOWS. Without a cast grant
 /// directly before it nothing is folded and the clause is the standalone
-/// concession gap. A concession narrower than "mana" after a grant ("colorless
-/// mana as though …", Abstruse Appropriation; "mana from snow sources as though
-/// …", Draugr Necromancer's wording) is an honest gap: the grant lowers, the
-/// rider is `Unimplemented`, and the grant is never widened to every mana.
+/// concession gap. A concession for one type of mana ("colorless mana as though
+/// …", Abstruse Appropriation) folds as that type's own permission; one for a kind
+/// of source ("mana from snow sources as though …", Draugr Necromancer's wording)
+/// is an honest gap: the grant lowers, the rider is `Unimplemented`, and the grant
+/// is never widened to every mana.
 #[test]
 fn mana_spend_rider_folds_nothing_without_a_matching_grant() {
     let without_grant = parse_effect_chain(
@@ -99962,10 +99963,30 @@ fn mana_spend_rider_folds_nothing_without_a_matching_grant() {
         "no board-wide static: {effects:?}"
     );
 
-    for narrower in [
+    let one_type = parse_effect_chain(
         "Exile target nonland permanent. You may cast that card for as long as it remains \
          exiled, and you may spend colorless mana as though it were mana of any color to cast \
          that spell.",
+        AbilityKind::Spell,
+    );
+    let effects = collect_chain_effects(&one_type);
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::GrantCastingPermission {
+                permission: CastingPermission::PlayFromExile {
+                    mana_spend_permission: Some(ManaSpendPermission::AnyColorFrom(
+                        crate::types::mana::ManaType::Colorless
+                    )),
+                    ..
+                },
+                ..
+            }
+        )),
+        "colorless mana alone is relaxed: {effects:?}"
+    );
+
+    for narrower in [
         "You may cast spells from among cards in exile your opponents own with ice counters on \
          them, and you may spend mana from snow sources as though it were mana of any color to \
          cast those spells.",
@@ -100175,11 +100196,14 @@ fn mana_spend_rider_grammar() {
             "Mana of any color can be spent to cast that spell",
             Some(Concession(ManaSpendPermission::AnyColor)),
         ),
-        // Narrower than "mana": reported as a single kind.
+        // One type of mana: the concession carries it.
         (
             "you may spend colorless mana as though it were mana of any color to cast that spell",
-            Some(SingleKind),
+            Some(Concession(ManaSpendPermission::AnyColorFrom(
+                crate::types::mana::ManaType::Colorless,
+            ))),
         ),
+        // Narrower than "mana" by its source: reported as a single kind.
         (
             "you may spend mana from snow sources as though it were mana of any color to cast \
              those spells",

@@ -15249,8 +15249,9 @@ fn static_mode_reads_filter_population(
             spell_filter.as_ref().is_some_and(has_filter)
                 || activation_source_filter.as_ref().is_some_and(has_filter)
         }
-        StaticMode::MaxUntapPerType { filter, .. }
-        | StaticMode::TargetsMustInclude { filter } => has_filter(filter),
+        StaticMode::MaxUntapPerType { filter, .. } | StaticMode::TargetsMustInclude { filter } => {
+            has_filter(filter)
+        }
         // Filter-free: nothing to read.
         StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
@@ -16963,7 +16964,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
 /// class as `Draw`/`Discard`/`Mill`/`Token` — not a separate pattern.
 fn effect_has_iteration_bound_recipient(effect: &Effect) -> bool {
     let recipient = match effect {
-        Effect::Token { owner, .. } => owner,
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => owner,
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
@@ -27208,7 +27209,7 @@ fn extract_event_context_filter(effect: &Effect) -> Option<&TargetFilter> {
             target: Some(ref filter),
             ..
         } => filter,
-        Effect::Token { owner, .. } => owner,
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => owner,
         Effect::RevealTop { player, .. } => player,
         Effect::ExileTop { player, .. } => player,
         // CR 119.3 + CR 603.7c: LoseLife with event-context target (e.g., TriggeringPlayer

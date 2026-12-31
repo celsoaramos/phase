@@ -1,5 +1,6 @@
 //! CR 707.13 + CR 709.3c + CR 709.4a: database-build gate for copies created
-//! from a card NAME (`Effect::CreateCardCopyByName`).
+//! from a card NAME (`Effect::CreateCardCopyByName`), and for tokens named after a
+//! card (`Effect::CreateTokenCopyFromPool` with a `Named` filter, CR 111.11).
 //!
 //! CR 707.13 takes the copy's characteristics from the Oracle card reference for
 //! the card with the chosen name. The engine materializes that copy from a single
@@ -96,6 +97,15 @@ fn gate_from(def: &mut AbilityDefinition, is_single_faced_card: &impl Fn(&str) -
         } if !is_single_faced_card(name) => {
             gap(def);
             gap_dependent_casts(def.sub_ability.as_deref_mut());
+            true
+        }
+        // CR 111.11: a token named after a card needs that card; a name that is no
+        // card's ("a Hat token", defined only by its reminder text) creates nothing.
+        Effect::CreateTokenCopyFromPool {
+            type_filter: TargetFilter::Named { name },
+            ..
+        } if !is_single_faced_card(name) => {
+            gap(def);
             true
         }
         _ => false,

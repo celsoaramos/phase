@@ -337,7 +337,9 @@ fn payload_mint(payload: &AbilityDefinition) -> Option<PayloadMint> {
     let mut current = Some(payload);
     while let Some(definition) = current {
         let mint = match definition.effect.as_ref() {
-            Effect::Token { .. } | Effect::CopyTokenOf { .. } => Some(PayloadMint::Token),
+            Effect::Token { .. }
+            | Effect::CopyTokenOf { .. }
+            | Effect::CreateTokenCopyFromPool { .. } => Some(PayloadMint::Token),
             Effect::CopySpell { .. } => Some(PayloadMint::Copy),
             Effect::Choose { choice_type, .. } => {
                 Some(PayloadMint::ChosenValue(choice_type.clone()))
@@ -3524,7 +3526,9 @@ fn declared_those_tokens_antecedent(
             matches!(clause.disposition, ClauseDisposition::Emit { .. })
                 && matches!(
                     clause.parsed.effect,
-                    Effect::Token { .. } | Effect::CopyTokenOf { .. }
+                    Effect::Token { .. }
+                        | Effect::CopyTokenOf { .. }
+                        | Effect::CreateTokenCopyFromPool { .. }
                 )
         })
         .map(|clause| clause.id)
@@ -18935,7 +18939,9 @@ fn retarget_effect_to_chosen_player(effect: &mut Effect, index: u8, original_cla
     };
     match effect {
         Effect::Draw { target, .. } => rebind(target),
-        Effect::Token { owner, .. } => rebind(owner),
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
+            rebind(owner)
+        }
         Effect::Mill { target, .. } => rebind(target),
         Effect::LoseUnspentMana { target } => rebind(target),
         Effect::Scry { target, .. } => rebind(target),
@@ -23512,7 +23518,9 @@ fn rebind_controller_to_triggering_source(mut clause: ParsedEffectClause) -> Par
         }
     };
     match &mut clause.effect {
-        Effect::Token { owner, .. } => rebind(owner),
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
+            rebind(owner)
+        }
         Effect::Draw { target, .. } => rebind(target),
         Effect::DiscardCard { target, .. } => rebind(target),
         Effect::Mill { target, .. } => rebind(target),
@@ -39685,7 +39693,7 @@ fn rewrite_recipient_chain(def: &mut AbilityDefinition, filter: &TargetFilter) -
 /// family is one match arm per family.
 fn rewrite_recipient_on_link(def: &mut AbilityDefinition, filter: &TargetFilter) -> bool {
     match def.effect.as_mut() {
-        Effect::Token { owner, .. } => {
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
             *owner = filter.clone();
             true
         }
@@ -51176,7 +51184,10 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         // above); `target` is left untouched so it keeps the copy *source*
         // (SelfRef/ParentTarget). Placed before the object-targeting group so
         // the `owner` channel wins over the `target == Any` injection.
-        Effect::CopyTokenOf { ref mut owner, .. } if *owner == TargetFilter::Controller => {
+        Effect::CopyTokenOf { ref mut owner, .. }
+        | Effect::CreateTokenCopyFromPool { ref mut owner, .. }
+            if *owner == TargetFilter::Controller =>
+        {
             *owner = subject_filter;
         }
         // CR 701.20a + CR 115.1 (issue #8428): "target opponent reveals THEIR
@@ -55777,10 +55788,10 @@ pub(crate) enum ManaSpendRider {
     /// "spend mana as though it were mana of any color/type …" / "Mana of any
     /// type can be spent …" — the concession `ManaSpendPermission` models.
     Concession(ManaSpendPermission),
-    /// "spend **colorless** mana as though …" (Abstruse Appropriation), "spend
-    /// mana **from snow sources** as though …" (Draugr Necromancer): only one
-    /// kind of mana is relaxed. `ManaSpendPermission` has no such shape, and
-    /// widening it to every mana would grant what the card does not print.
+    /// "spend mana **from snow sources** as though …" (Draugr Necromancer): only
+    /// one kind of mana is relaxed, and not by its type. `ManaSpendPermission` has
+    /// no such shape, and widening it to every mana would grant what the card does
+    /// not print.
     SingleKind,
 }
 
@@ -55805,7 +55816,10 @@ pub(crate) fn mana_spend_concession_is_single_kind(lower: &str) -> Option<bool> 
     has_phrase.then(|| {
         matches!(
             nom_primitives::scan_at_word_boundaries(lower, parse_spend_as_though_any_mana),
-            Some(ManaSpendRider::SingleKind)
+            Some(
+                ManaSpendRider::SingleKind
+                    | ManaSpendRider::Concession(ManaSpendPermission::AnyColorFrom(_))
+            )
         )
     })
 }
@@ -55854,10 +55868,12 @@ pub(crate) fn parse_typed_mana_spend_concession(
 fn parse_spend_as_though_any_mana(input: &str) -> OracleResult<'_, ManaSpendRider> {
     alt((
         map(parse_typed_mana_spend_concession, |concession| {
-            if concession.input_type.is_some() {
-                ManaSpendRider::SingleKind
-            } else {
-                ManaSpendRider::Concession(concession.permission)
+            match (concession.input_type, concession.permission) {
+                (None, permission) => ManaSpendRider::Concession(permission),
+                (Some(input), ManaSpendPermission::AnyColor) => {
+                    ManaSpendRider::Concession(ManaSpendPermission::AnyColorFrom(input))
+                }
+                (Some(_), _) => ManaSpendRider::SingleKind,
             }
         }),
         value(

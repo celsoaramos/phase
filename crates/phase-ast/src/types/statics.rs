@@ -1309,6 +1309,30 @@ impl RevealObligation {
     }
 }
 
+/// The words naming a mana type in a serialized static-mode segment.
+const MANA_TYPE_WORDS: [(crate::types::mana::ManaType, &str); 6] = [
+    (crate::types::mana::ManaType::White, "white"),
+    (crate::types::mana::ManaType::Blue, "blue"),
+    (crate::types::mana::ManaType::Black, "black"),
+    (crate::types::mana::ManaType::Red, "red"),
+    (crate::types::mana::ManaType::Green, "green"),
+    (crate::types::mana::ManaType::Colorless, "colorless"),
+];
+
+fn mana_type_word(mana_type: crate::types::mana::ManaType) -> &'static str {
+    MANA_TYPE_WORDS
+        .iter()
+        .find(|(named, _)| *named == mana_type)
+        .map_or("colorless", |(_, word)| word)
+}
+
+fn mana_type_from_word(word: &str) -> Option<crate::types::mana::ManaType> {
+    MANA_TYPE_WORDS
+        .iter()
+        .find(|(_, named)| *named == word)
+        .map(|(mana_type, _)| *mana_type)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StaticMode {
     Continuous,
@@ -4328,6 +4352,9 @@ impl fmt::Display for StaticMode {
                     Some(crate::types::ability::ManaSpendPermission::AnyTypeOrColor) => {
                         write!(f, ",anymana")?;
                     }
+                    Some(crate::types::ability::ManaSpendPermission::AnyColorFrom(input)) => {
+                        write!(f, ",anycolor_from={}", mana_type_word(*input))?;
+                    }
                     None => {}
                 }
                 if matches!(graveyard_destination_replacement, Some(Zone::Exile)) {
@@ -4440,6 +4467,9 @@ impl fmt::Display for StaticMode {
                     }
                     Some(crate::types::ability::ManaSpendPermission::AnyTypeOrColor) => {
                         write!(f, ",anymana")?;
+                    }
+                    Some(crate::types::ability::ManaSpendPermission::AnyColorFrom(input)) => {
+                        write!(f, ",anycolor_from={}", mana_type_word(*input))?;
                     }
                     None => {}
                 }
@@ -5027,7 +5057,10 @@ impl FromStr for StaticMode {
                         } else if rest.contains(&"anycolor") {
                             Some(crate::types::ability::ManaSpendPermission::AnyColor)
                         } else {
-                            None
+                            rest.iter()
+                                .find_map(|seg| seg.strip_prefix("anycolor_from="))
+                                .and_then(mana_type_from_word)
+                                .map(crate::types::ability::ManaSpendPermission::AnyColorFrom)
                         },
                         enters_modifications: Default::default(),
                     }
@@ -5189,6 +5222,10 @@ impl FromStr for StaticMode {
                         // CR 609.4b: any-color-only spend concession.
                         mana_spend_permission =
                             Some(crate::types::ability::ManaSpendPermission::AnyColor);
+                    } else if let Some(word) = seg.strip_prefix("anycolor_from=") {
+                        // CR 609.4b: any-color concession for one type of mana.
+                        mana_spend_permission = mana_type_from_word(word)
+                            .map(crate::types::ability::ManaSpendPermission::AnyColorFrom);
                     } else if seg == "flash" {
                         // CR 601.3b: cast-as-though-flash concession.
                         grants_flash = true;
