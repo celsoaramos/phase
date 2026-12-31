@@ -17486,6 +17486,37 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
             continue 'parse_constraints;
         }
 
+        // CR 602.5b: "Activate no more times each turn than <quantity>" (Withering
+        // Wisps: "… than the number of snow Swamps you control") — a per-turn
+        // activation limit read from the game as the ability is activated.
+        if let Some((offset, (), rest)) =
+            scan_last_at_word_boundaries_with_offset(lower.as_str(), |i| {
+                value(
+                    (),
+                    (
+                        tag("activate "),
+                        opt(tag("this ability ")),
+                        tag("no more times each turn than "),
+                    ),
+                )
+                .parse(i)
+            })
+        {
+            let quantity = rest.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+            if let Some(count) = crate::parser::oracle_quantity::parse_cda_quantity(quantity) {
+                constraints
+                    .restrictions
+                    .push(ActivationRestriction::MaxTimesEachTurn { count });
+                remaining = remaining[..offset]
+                    .trim_end_matches(|c: char| c == '.' || c == ',' || c.is_whitespace())
+                    .to_string();
+                if remaining.trim().is_empty() {
+                    break;
+                }
+                continue;
+            }
+        }
+
         if let Some((prefix_len, suffix_len)) = strip_activated_constraint_suffix(
             &lower,
             &[
@@ -17499,7 +17530,9 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
                 .to_string();
             constraints
                 .restrictions
-                .push(ActivationRestriction::MaxTimesEachTurn { count: 2 });
+                .push(ActivationRestriction::MaxTimesEachTurn {
+                    count: QuantityExpr::Fixed { value: 2 },
+                });
             if lower[..prefix_len].trim().is_empty() {
                 break;
             }
@@ -17519,7 +17552,9 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
                 .to_string();
             constraints
                 .restrictions
-                .push(ActivationRestriction::MaxTimesEachTurn { count: 3 });
+                .push(ActivationRestriction::MaxTimesEachTurn {
+                    count: QuantityExpr::Fixed { value: 3 },
+                });
             if lower[..prefix_len].trim().is_empty() {
                 break;
             }

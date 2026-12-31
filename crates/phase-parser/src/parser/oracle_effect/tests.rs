@@ -131177,3 +131177,38 @@ fn card_name_choice_characteristic_reads_card_type_lists() {
     assert_eq!(read("a nonbasic land card name"), None);
     assert_eq!(read("a creature, nonland card name"), None);
 }
+
+/// CR 602.5b: "Activate no more times each turn than <quantity>" (Withering
+/// Wisps) records a per-turn activation limit read from the game; "no more
+/// than twice each turn" keeps its fixed limit.
+#[test]
+fn activation_limit_each_turn_reads_a_quantity() {
+    use crate::types::ability::ActivationRestriction;
+    let limits = |oracle: &str| {
+        let parsed = parse_oracle_text(oracle, "Probe", &[], &["Enchantment".to_string()], &[]);
+        parsed.abilities[0]
+            .activation_restrictions
+            .iter()
+            .filter_map(|r| match r {
+                ActivationRestriction::MaxTimesEachTurn { count } => Some(count.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let dynamic = limits(
+        "{B}: ~ deals 1 damage to each player. Activate no more times each turn than the number of snow Swamps you control.",
+    );
+    assert!(
+        matches!(
+            dynamic.as_slice(),
+            [QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { .. }
+            }]
+        ),
+        "{dynamic:?}"
+    );
+    assert_eq!(
+        limits("{B}: ~ deals 1 damage to each player. Activate no more than twice each turn."),
+        vec![QuantityExpr::Fixed { value: 2 }]
+    );
+}

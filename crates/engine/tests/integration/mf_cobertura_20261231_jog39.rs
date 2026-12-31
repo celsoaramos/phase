@@ -1395,3 +1395,67 @@ fn council_of_the_absolute_names_a_noncreature_nonland_card_and_locks_it() {
     );
     assert_eq!(runner.state().objects[&other].zone, Zone::Stack);
 }
+
+// ── Withering Wisps ─────────────────────────────────────────────────────────
+
+const WITHERING_WISPS: &str = "At the beginning of the end step, if no creatures are on the battlefield, sacrifice this enchantment.\n{B}: This enchantment deals 1 damage to each creature and each player. Activate no more times each turn than the number of snow Swamps you control.";
+
+/// Three players; P0 controls Withering Wisps, `snow_swamps` snow Swamps and
+/// one Swamp that isn't snow (so there is always one more {B} than the limit
+/// allows); P1 controls a 1/5.
+fn wisps_table(snow_swamps: usize) -> (GameRunner, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    let wisps = sc
+        .add_enchantment_from_oracle(P0, "Withering Wisps", WITHERING_WISPS)
+        .id();
+    for _ in 0..snow_swamps {
+        sc.add_land(P0, "Snow-Covered Swamp")
+            .as_snow()
+            .with_subtypes(vec!["Swamp"]);
+    }
+    sc.add_land(P0, "Swamp").with_subtypes(vec!["Swamp"]);
+    let wall = sc.add_creature(P1, "Wall of Stone", 1, 5).id();
+    (sc.build(), wisps, wall)
+}
+
+fn activate_wisps(runner: &mut GameRunner, wisps: ObjectId) -> bool {
+    let ok = runner
+        .act(GameAction::ActivateAbility {
+            source_id: wisps,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_ok();
+    if ok {
+        runner.advance_until_stack_empty();
+    }
+    ok
+}
+
+/// CR 602.5b: with two snow Swamps the ability activates twice this turn and
+/// not a third time, though a third {B} is available. Each activation deals 1
+/// damage to each creature and each player.
+#[test]
+fn withering_wisps_activates_as_many_times_as_your_snow_swamps() {
+    let (mut runner, wisps, wall) = wisps_table(2);
+    assert!(activate_wisps(&mut runner, wisps));
+    assert!(activate_wisps(&mut runner, wisps));
+    assert!(
+        !activate_wisps(&mut runner, wisps),
+        "a third activation is over the limit"
+    );
+    assert_eq!(lives(&runner), vec![18, 18, 18]);
+    assert_eq!(runner.state().objects[&wall].damage_marked, 2);
+}
+
+/// Control: one snow Swamp allows one activation; the Swamp that isn't snow
+/// doesn't count.
+#[test]
+fn withering_wisps_counts_only_snow_swamps() {
+    let (mut runner, wisps, wall) = wisps_table(1);
+    assert!(activate_wisps(&mut runner, wisps));
+    assert!(!activate_wisps(&mut runner, wisps));
+    assert_eq!(lives(&runner), vec![19, 19, 19]);
+    assert_eq!(runner.state().objects[&wall].damage_marked, 1);
+}

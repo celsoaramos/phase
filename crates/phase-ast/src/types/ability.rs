@@ -44301,8 +44301,13 @@ pub enum ActivationRestriction {
     BeforeCombatDamage,
     OnlyOnceEachTurn,
     OnlyOnce,
+    /// CR 602.5b: "Activate no more than twice each turn" / "Activate no more
+    /// times each turn than the number of snow Swamps you control" (Withering
+    /// Wisps) — the per-turn activation limit, read as the ability is
+    /// activated. A fixed limit is `Fixed`; old card data stored it as a bare
+    /// integer, which `QuantityExpr` still reads.
     MaxTimesEachTurn {
-        count: u8,
+        count: QuantityExpr,
     },
     RequiresCondition {
         condition: Option<ParsedCondition>,
