@@ -2981,6 +2981,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+        | StaticMode::TargetsMustInclude { .. }
         | StaticMode::MaxUntapPerType { .. }
         | StaticMode::EntersWithAdditionalCounters { .. }
         | StaticMode::CountersCantBeRemoved { .. }

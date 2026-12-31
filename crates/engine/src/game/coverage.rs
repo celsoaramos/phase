@@ -339,6 +339,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // turns.rs::max_untap_subset_prompt (→ WaitingFor::ChooseUntapSubset),
             // with turns.rs::execute_untap_with_choices keeping a cap clamp as a
             // safety net. Parameterized — no registry entry; coverage support here.
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             // CR 509.1a + CR 509.1b: ExtraBlockers carries the additional-blocker
             // count (Yare, Brave the Sands). Runtime enforcement is in
@@ -15900,6 +15901,14 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     .iter()
                     .any(|r| matches!(r, crate::types::ability::CastingRestriction::SpendOnlyOnX { .. }))
                     && crate::parser::oracle_casting::extract_spend_only_on_x_prefix(line).is_some())
+                // CR 106.3: "Spend only mana produced by …" is parsed to
+                // CastingRestriction::SpendOnlyManaProducedBy { source }.
+                || (face.casting_restrictions.iter().any(|r| {
+                    matches!(
+                        r,
+                        crate::types::ability::CastingRestriction::SpendOnlyManaProducedBy { .. }
+                    )
+                }) && lower.starts_with("spend only mana produced by "))
                 // CR 107.3a + CR 601.2b: "X can't be greater than …" is parsed to
                 // CastingRestriction::AnnouncedXBound { comparator: LE, .. }.
                 || (face.casting_restrictions.iter().any(|r| {
@@ -16167,6 +16176,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             // on the verb phrase; the type filter half is the reused TargetFilter
             // and is validated by parser tests.
             StaticMode::MaxUntapPerType { .. } => effective_lower.contains("can't untap more than"),
+            StaticMode::TargetsMustInclude { .. } => {
+                effective_lower.contains("is choosing targets")
+            }
             // CR 301.5 + CR 303.4: positive "can be attached only to {filter}"
             // restriction. Anchor on the verb phrase; the filter half is the
             // reused TargetFilter and is validated by parser tests.
@@ -25003,7 +25015,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         );
     }
 
-    /// Unrecognized spend-only lines (like "Spend only mana produced by basic lands to cast this spell")
+    /// Unrecognized spend-only lines (like "Spend only mana from snow sources to cast this spell")
     /// must not be swallowed by a generic "spend only " prefix check when SpendOnlyOnX does not match.
     ///
     /// Tests both the `check_silent_drops` pipeline guard and the discriminating `audit_card_lines`
@@ -25017,7 +25029,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         use crate::types::mana::ManaColor;
 
         const UNRECOGNIZED_ORACLE: &str =
-            "Spend only mana produced by basic lands to cast this spell.\nDraw two cards.";
+            "Spend only mana from snow sources to cast this spell.\nDraw two cards.";
 
         let mut unrecognized_face = make_face();
         // Give face SpendOnlyOnX to prove that having a SpendOnlyOnX restriction does NOT
@@ -25059,7 +25071,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             unrecognized_findings.iter().any(|f| matches!(
                 f,
                 SemanticFinding::SilentDrop { oracle_line }
-                    if oracle_line == "Spend only mana produced by basic lands to cast this spell."
+                    if oracle_line == "Spend only mana from snow sources to cast this spell."
             )),
             "Unrecognized spend-only line must be emitted as SilentDrop by audit_card_lines: {unrecognized_findings:?}"
         );
@@ -25098,6 +25110,23 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             supported_findings.is_empty(),
             "Supported SpendOnlyOnX card should have no semantic findings: {supported_findings:?}"
         );
+
+        // 4. "Spend only mana produced by …" (Imperiosaur) is covered only when the face
+        // carries its restriction.
+        const PRODUCED_BY: &str = "Spend only mana produced by basic lands to cast this spell.";
+        let dropped = |face: &CardFace| {
+            audit_card_lines(PRODUCED_BY, face).iter().any(|f| {
+                matches!(f, SemanticFinding::SilentDrop { oracle_line } if oracle_line == PRODUCED_BY)
+            })
+        };
+        let mut produced_by_face = make_face();
+        assert!(dropped(&produced_by_face));
+        produced_by_face
+            .casting_restrictions
+            .push(CastingRestriction::SpendOnlyManaProducedBy {
+                source: TargetFilter::Any,
+            });
+        assert!(!dropped(&produced_by_face));
     }
 
     #[test]

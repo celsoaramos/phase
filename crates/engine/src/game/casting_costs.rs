@@ -5038,6 +5038,19 @@ pub(super) fn continue_deferred_target_selection(
         }
         return finish_unprompted_spell_declaration(state, player, pending, events);
     }
+    // A settled replay of already announced targets is not announced again.
+    let requirements_before = pending.target_constraints.len();
+    if resume_target_prefix.is_none() {
+        super::ability_utils::add_announcement_requirements(
+            state,
+            player,
+            &pending.ability,
+            &target_slots,
+            &mut pending.target_constraints,
+        );
+    }
+    let fresh_progress =
+        fresh_progress.filter(|_| pending.target_constraints.len() == requirements_before);
     // CR 115.1 + CR 701.9b: Random-target abilities short-circuit to RNG-driven
     // selection here too. The deferred-selection path is reached after additional
     // costs are paid; the random pick still uses `state.rng`.
@@ -21391,6 +21404,9 @@ fn option_allowed_for_context(
     let Some(ctx) = payment_context else {
         return true;
     };
+    if !ctx.permits_mana_source(opt.object_id) {
+        return false;
+    }
     opt.restrictions
         .iter()
         .all(|restriction| restriction.allows(ctx))

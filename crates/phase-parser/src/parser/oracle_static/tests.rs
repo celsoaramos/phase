@@ -39566,6 +39566,7 @@ fn top_of_library_frequency_display_roundtrip() {
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     };
     let once = StaticMode::TopOfLibraryCastPermission {
         library: crate::types::ability::ControllerRef::You,
@@ -39576,6 +39577,7 @@ fn top_of_library_frequency_display_roundtrip() {
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     };
     // Unlimited keeps the historical compact form (no freq= segment).
     assert_eq!(unlimited.to_string(), "TopOfLibraryCastPermission(Cast)");
@@ -39809,6 +39811,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
         },
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     };
     let encoded = serde_json::to_value(&with_rider).unwrap();
     assert_eq!(
@@ -39825,6 +39828,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     };
     let encoded = serde_json::to_value(&without_rider).unwrap();
     // Reach guard: the variant payload object is where the key would live.
@@ -49795,4 +49799,28 @@ fn top_card_condition_binds_that_card_in_an_ability_grant() {
             ))),
         "{control:#?}"
     );
+}
+
+/// CR 702.26a + CR 101.2: a phasing lock on a typed subject lowers to the
+/// matching `CantPhaseIn` / `CantPhaseOut` static over that subject — the bare
+/// plural ("Permanents can't phase in.", Disciple of Caelus Nin) and a
+/// controller-scoped subject alike.
+#[test]
+fn subject_phasing_locks_lower_to_their_static_modes() {
+    let lock = parse_static_line("Permanents can't phase in.").expect("a phase-in lock");
+    assert_eq!(lock.mode, StaticMode::CantPhaseIn);
+    let Some(TargetFilter::Typed(typed)) = lock.affected else {
+        panic!("a typed subject: {:?}", lock.affected);
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Permanent]);
+    assert_eq!(typed.controller, None, "every permanent");
+
+    let lock =
+        parse_static_line("Creatures you control can't phase out.").expect("a phase-out lock");
+    assert_eq!(lock.mode, StaticMode::CantPhaseOut);
+    let Some(TargetFilter::Typed(typed)) = lock.affected else {
+        panic!("a typed subject: {:?}", lock.affected);
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+    assert_eq!(typed.controller, Some(ControllerRef::You));
 }

@@ -1859,6 +1859,8 @@ fn rule_static_predicate_to_activation_compound_mode(
         RuleStaticPredicate::CantUntap
         | RuleStaticPredicate::CantBeActivated
         | RuleStaticPredicate::CantBeSacrificed
+        | RuleStaticPredicate::CantPhaseIn
+        | RuleStaticPredicate::CantPhaseOut
         | RuleStaticPredicate::MustAttack
         | RuleStaticPredicate::MustBlock
         | RuleStaticPredicate::MustBeBlocked { .. }
@@ -3932,6 +3934,7 @@ fn parse_gated_top_card_look_and_cast(tp: &TextPair<'_>) -> Option<Vec<StaticDef
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     })
     .affected(filter.clone())
     .condition(condition)
@@ -8178,6 +8181,9 @@ pub(crate) fn strip_rule_static_subject<'a>(
         " may look at the top card of your library",
         " loses all abilities",
         " lose all abilities",
+        // CR 702.26a: "<subject> can't phase in/out" (Disciple of Caelus Nin).
+        " can't phase in",
+        " can't phase out",
     ] {
         let Some(subject_end) = lower.find(marker) else {
             continue;
@@ -8535,6 +8541,9 @@ pub(crate) fn parse_rule_static_predicate_nom(
             RuleStaticPredicate::CantBeSacrificed,
             tag("can't be sacrificed"),
         ),
+        // CR 702.26a + CR 101.2: the two phasing locks.
+        value(RuleStaticPredicate::CantPhaseIn, tag("can't phase in")),
+        value(RuleStaticPredicate::CantPhaseOut, tag("can't phase out")),
         // NOTE: "can't become untapped" / "can't be untapped" (CR 701.26b) is the
         // BROAD untap prohibition and is NOT a rule-static predicate. It would
         // conflate with `StaticMode::CantUntap`, which is the untap-step-only

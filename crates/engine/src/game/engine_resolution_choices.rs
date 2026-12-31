@@ -6667,6 +6667,13 @@ pub(super) fn handle_resolution_choice(
                 .copied()
                 .filter(|id| !seen.contains(id))
                 .collect();
+            effects::separate_piles::show_face_up_pile(
+                state,
+                player,
+                pile_source,
+                &pile_b_vec,
+                events,
+            );
             // CR 700.3a: with more than two piles, the subject sets aside one
             // pile at a time from what is left; the last pile is the rest.
             match effects::separate_piles::set_aside_pile(
@@ -6822,10 +6829,11 @@ pub(super) fn handle_resolution_choice(
                         EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
                     })?;
                 }
-                effects::separate_piles::publish_other_pile(
+                effects::separate_piles::publish_pile_for_following_instructions(
                     state,
                     source_id,
                     pile_source,
+                    &chosen_pile_effect,
                     unchosen_pile_effect.as_deref(),
                     &decided,
                 );
@@ -6860,10 +6868,11 @@ pub(super) fn handle_resolution_choice(
                     EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
                 })?;
             }
-            effects::separate_piles::publish_other_pile(
+            effects::separate_piles::publish_pile_for_following_instructions(
                 state,
                 source_id,
                 pile_source,
+                &chosen_pile_effect,
                 unchosen_pile_effect.as_deref(),
                 &[(current, pile)],
             );

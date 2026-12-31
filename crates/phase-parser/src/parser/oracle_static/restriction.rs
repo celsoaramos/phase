@@ -5682,6 +5682,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             enters_modifications,
             enters_with_counter,
             when_used: None,
+            timing_permission: top_of_library_flash_rider(rest),
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -5740,6 +5741,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,
+            timing_permission: None,
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -5787,6 +5789,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
         enters_modifications,
         enters_with_counter,
         when_used: None,
+        timing_permission: top_of_library_flash_rider(trailing),
     })
     .affected(filter)
     .description(text.to_string());
@@ -5929,6 +5932,29 @@ fn top_of_library_counter_rider(
         })
         .filter(|(_, rest)| is_bare_sentence_end(rest))
         .map(|(rider, _)| rider)
+}
+
+/// CR 601.3b + CR 702.8a: "If you cast a spell this way, you may cast it as
+/// though it had flash" (Elsha of the Infinite): the timing permission rides on
+/// the grant and applies only to a spell cast through it. The rider must be the
+/// tail's last sentence.
+fn top_of_library_flash_rider(
+    trailing: &str,
+) -> Option<crate::types::ability::CastTimingPermission> {
+    let (body, _) = opt(terminated(tag::<_, _, OracleError<'_>>("."), space0))
+        .parse(trailing)
+        .ok()?;
+    let (rest, _) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("if you cast a spell this way"),
+            tag("if you cast it this way"),
+        )),
+        tag(", you may cast it as though it had flash"),
+    )
+        .parse(body)
+        .ok()?;
+    is_bare_sentence_end(rest)
+        .then_some(crate::types::ability::CastTimingPermission::AsThoughHadFlash)
 }
 
 fn top_of_library_gains_rider(trailing: &str) -> crate::types::ability::PendingEntersModifications {
@@ -6133,6 +6159,7 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
         enters_modifications,
         enters_with_counter,
         when_used: None,
+        timing_permission: None,
     })
     .affected(affected)
     .description(text.to_string());

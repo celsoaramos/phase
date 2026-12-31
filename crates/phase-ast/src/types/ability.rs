@@ -26355,6 +26355,10 @@ pub enum RememberRetention {
     /// affected, so each record joins the earlier ones ("the Borg assimilated
     /// with this Saga" after a copied chapter I — The Best of Both Worlds).
     Accumulate,
+    /// CR 608.2c: records nothing (`target` is unread); drops every accumulated
+    /// record but the latest, so what follows reads "the last chosen card" of a
+    /// repeated process that remembered each one (Forgotten Lore).
+    KeepLatest,
 }
 
 impl RememberRetention {
@@ -33149,6 +33153,13 @@ pub fn counter_battlefield_rider(
 /// CR 115.1 + CR 702.26a: True when a `PhaseOut`/`PhaseIn` filter denotes a
 /// population to expand at resolution rather than a single declared target.
 pub fn phase_out_or_in_filter_is_mass(filter: &TargetFilter) -> bool {
+    // CR 608.2c + CR 702.26b: a population drawn from an earlier instruction's
+    // choices ("each permanent ... that wasn't chosen this way phases out" —
+    // Disciple of Caelus Nin) is read when that instruction has been followed,
+    // so it is expanded at resolution and never announced as a target.
+    if filter.references_tracked_set() {
+        return true;
+    }
     match filter {
         TargetFilter::Controller | TargetFilter::Player | TargetFilter::ScopedPlayer => true,
         TargetFilter::Typed(tf) => {
@@ -36434,6 +36445,18 @@ pub enum PileSource {
     /// face-down cards exiled this way and pile B the face-up ones. The
     /// facing is what names each pile in the card's text.
     ExiledThisWayByFacing,
+    /// CR 700.3 + CR 701.20e: the controller looks at the top `count` cards of
+    /// their library and separates them "into a face-down pile and a face-up
+    /// pile" (Riddles in the Dark). Pile A is the face-down pile, which only the
+    /// controller knows; pile B is shown to every player once separated.
+    LookedAtLibraryTop { count: u32 },
+    /// CR 700.3 + CR 406.3: earlier instructions of the same resolution exiled
+    /// two piles the same way, one after the other (Hostile Negotiations), so
+    /// there is no partition step. The controller looks at both before the pile
+    /// choice. Pile A is the first `first_pile` cards exiled
+    /// this way and pile B the rest. The order they were exiled in is all that
+    /// tells the piles apart.
+    ExiledThisWayInOrder { first_pile: u32 },
 }
 
 /// Default pile source is Battlefield (backward-compatible with Make an Example).
@@ -44515,6 +44538,12 @@ pub enum CastingRestriction {
     /// Parameterized over the allowed mana colors for paying {X}.
     SpendOnlyOnX {
         colors: Vec<ManaColor>,
+    },
+    /// CR 106.3 + CR 601.2h: "Spend only mana produced by <permanents> to cast
+    /// this spell." (Imperiosaur, Myr Superion). Restricts how the cost is paid,
+    /// never when the spell may be cast.
+    SpendOnlyManaProducedBy {
+        source: TargetFilter,
     },
     /// CR 107.3a + CR 601.2b: a bound the value of X the caster announces for
     /// this spell's {X} must meet — `X <comparator> bound`. "X can't be greater

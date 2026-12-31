@@ -16767,15 +16767,17 @@ pub(crate) enum AffirmativeReflexiveConnector {
     BareControllerIf,
     OtherSubjectIf,
     EchoedDiscardIf,
+    EchoedRevealIf,
     ControllerWhen,
 }
 
 impl AffirmativeReflexiveConnector {
     fn condition(self) -> AbilityCondition {
         match self {
-            Self::BareControllerIf | Self::OtherSubjectIf | Self::EchoedDiscardIf => {
-                AbilityCondition::effect_performed()
-            }
+            Self::BareControllerIf
+            | Self::OtherSubjectIf
+            | Self::EchoedDiscardIf
+            | Self::EchoedRevealIf => AbilityCondition::effect_performed(),
             Self::ControllerWhen => AbilityCondition::WhenYouDo,
         }
     }
@@ -16834,7 +16836,32 @@ fn parse_affirmative_reflexive_connector_form(
             tag("if those permanents are exchanged this way, "),
         ),
         parse_discard_this_way_affirmative_connector,
+        value(
+            AffirmativeReflexiveConnector::EchoedRevealIf,
+            (tag("if "), parse_you_revealed_it_this_way, tag(", ")),
+        ),
     ))
+    .parse(input)
+}
+
+/// CR 608.2c + CR 701.20a: "you revealed it this way" — the echoed-verb form of
+/// "if you do" after an optional reveal of one named card ("You may reveal it
+/// if it's a land card. Create a 1/1 blue Fish creature token if you revealed
+/// it this way." — Fisher's Talent). The reveal was optional, so the gate reads
+/// whether that instruction was performed, exactly as "if you do" does. A
+/// described card ("if you reveal a creature card this way") is a filter on the
+/// found card and is read by `parse_you_reveal_this_way_condition` instead.
+pub(crate) fn parse_you_revealed_it_this_way(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("you "),
+            alt((tag("revealed"), tag("reveal"))),
+            tag(" "),
+            alt((tag("it"), tag("that card"))),
+            tag(" this way"),
+        ),
+    )
     .parse(input)
 }
 
@@ -18275,12 +18302,42 @@ mod tests {
         }
     }
 
+    /// CR 608.2c + CR 701.20a: the echoed reveal names the one card an optional
+    /// reveal offered; a described card is a filter, not this gate.
+    #[test]
+    fn you_revealed_it_this_way_names_the_offered_card_only() {
+        for text in [
+            "you revealed it this way",
+            "you reveal it this way",
+            "you revealed that card this way",
+        ] {
+            assert!(
+                all_consuming(parse_you_revealed_it_this_way)
+                    .parse(text)
+                    .is_ok(),
+                "{text}"
+            );
+        }
+        for text in [
+            "you reveal a creature card this way",
+            "a creature card is revealed this way",
+            "you revealed it",
+        ] {
+            assert!(
+                all_consuming(parse_you_revealed_it_this_way)
+                    .parse(text)
+                    .is_err(),
+                "{text}"
+            );
+        }
+    }
+
     // --- parse_reflexive_conditional_connector (CR 603.12 / 608.2c) ---
 
     #[test]
     fn reflexive_connector_preserves_form_condition_and_remainder() {
         use AffirmativeReflexiveConnector::{
-            BareControllerIf, ControllerWhen, EchoedDiscardIf, OtherSubjectIf,
+            BareControllerIf, ControllerWhen, EchoedDiscardIf, EchoedRevealIf, OtherSubjectIf,
         };
         let effect = AbilityCondition::effect_performed();
         let not_effect = AbilityCondition::Not {
@@ -18300,6 +18357,11 @@ mod tests {
             (
                 "if you discard a card this way, ",
                 Some(EchoedDiscardIf),
+                &effect,
+            ),
+            (
+                "if you revealed it this way, ",
+                Some(EchoedRevealIf),
                 &effect,
             ),
             (

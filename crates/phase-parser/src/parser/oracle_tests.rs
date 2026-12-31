@@ -44950,7 +44950,8 @@ fn spell_replacement_lines_keep_their_routes_and_riders_join_the_spell() {
     assert_eq!(installed.event, ReplacementEvent::Moved);
     assert_eq!(installed.expiry, Some(RestrictionExpiry::EndOfTurn));
 
-    // Durational lead (Plagiarize): the draw replacement route.
+    // Durational lead (Plagiarize): the resolving spell installs the draw
+    // replacement on the player it targets, for the rest of the turn.
     let plagiarize = parse_oracle_text(
         "Until end of turn, if target player would draw a card, instead that player skips that draw and you draw a card.",
         "Plagiarize",
@@ -44959,13 +44960,37 @@ fn spell_replacement_lines_keep_their_routes_and_riders_join_the_spell() {
         &[],
     );
     assert!(
-        plagiarize
-            .replacements
-            .iter()
-            .any(|r| r.event == ReplacementEvent::Draw),
-        "Plagiarize keeps its draw replacement route: {:?}",
+        plagiarize.replacements.is_empty(),
+        "Plagiarize hosts nothing on the card: {:?}",
         plagiarize.replacements
     );
+    let spell = plagiarize.abilities.first().expect("Plagiarize is a spell");
+    assert!(
+        matches!(
+            spell.effect.as_ref(),
+            Effect::TargetOnly {
+                target: TargetFilter::Player
+            }
+        ),
+        "the spell declares the player target: {:?}",
+        spell.effect
+    );
+    let installed =
+        std::iter::successors(spell.sub_ability.as_deref(), |d| d.sub_ability.as_deref())
+            .find_map(|d| match d.effect.as_ref() {
+                Effect::AddTargetReplacement {
+                    replacement,
+                    target: TargetFilter::ParentTarget,
+                } => Some(replacement),
+                _ => None,
+            })
+            .expect("Plagiarize installs its draw replacement on the targeted player");
+    assert_eq!(installed.event, ReplacementEvent::Draw);
+    assert_eq!(installed.expiry, Some(RestrictionExpiry::EndOfTurn));
+    assert!(matches!(
+        installed.execute.as_deref().map(|e| e.effect.as_ref()),
+        Some(Effect::Draw { .. })
+    ));
 
     // Instruction + rider (Blind Fury): both halves on the spell, the doubler
     // installed by the resolution for the stated turn.

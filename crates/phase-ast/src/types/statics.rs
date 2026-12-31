@@ -2080,6 +2080,12 @@ pub enum StaticMode {
         /// spends the permission.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
+        /// CR 601.3b + CR 702.8a: "If you cast a spell this way, you may cast
+        /// it as though it had flash" (Elsha of the Infinite). The timing
+        /// permission applies only to a spell cast through this grant, the
+        /// same axis `CastWithAlternativeCost::timing_permission` carries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timing_permission: Option<CastTimingPermission>,
     },
     /// CR 702.170a + CR 702.170f: GRANT half of plot-from-library — "The top
     /// card of your library has plot." The top card of the controller's library
@@ -2980,6 +2986,15 @@ pub enum StaticMode {
     /// Runtime: `turns::execute_draw` queues each granted draw after the active
     /// player's (team's) draws, in turn order (CR 121.2c + CR 805.6a).
     DrawsDuringEachOtherPlayersDrawStep,
+    /// CR 601.2c + CR 602.2b: while an opponent of this permanent's controller is
+    /// choosing targets for a spell they cast or an ability they activate, that
+    /// player must choose at least one permanent matching `filter` if able (the
+    /// Flagbearers: "that player must choose at least one Flagbearer on the
+    /// battlefield if able"). Triggered abilities, copies and new targets are not
+    /// announced this way and are free of it.
+    TargetsMustInclude {
+        filter: TargetFilter,
+    },
     /// CR 502.3: "Players can't untap more than `max` `filter` during their
     /// untap steps." A continuous restriction on the untap turn-based action:
     /// while any source with this static is on the battlefield, the active
@@ -3266,6 +3281,7 @@ pub enum StaticModeKind {
     UntapsDuringEachOtherPlayersUntapStep,
     DrawsDuringEachOtherPlayersDrawStep,
     MaxUntapPerType,
+    TargetsMustInclude,
     EntersWithAdditionalCounters,
     CountersCantBeRemoved,
     CountsAsNamed,
@@ -3500,6 +3516,7 @@ impl StaticMode {
                 StaticModeKind::DrawsDuringEachOtherPlayersDrawStep
             }
             StaticMode::MaxUntapPerType { .. } => StaticModeKind::MaxUntapPerType,
+            StaticMode::TargetsMustInclude { .. } => StaticModeKind::TargetsMustInclude,
             StaticMode::EntersWithAdditionalCounters { .. } => {
                 StaticModeKind::EntersWithAdditionalCounters
             }
@@ -3667,6 +3684,7 @@ impl StaticMode {
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             | StaticMode::EntersWithAdditionalCounters { .. }
             | StaticMode::CountersCantBeRemoved { .. }
@@ -3788,6 +3806,7 @@ impl Hash for StaticMode {
             // CR 502.3: filter is a non-Hash TargetFilter; hash the enum
             // discriminant alongside the cap so creature/artifact/land caps
             // with the same max don't collide.
+            StaticMode::TargetsMustInclude { filter } => std::mem::discriminant(filter).hash(state),
             StaticMode::MaxUntapPerType { filter, max } => {
                 std::mem::discriminant(filter).hash(state);
                 max.hash(state);
@@ -4113,6 +4132,7 @@ impl StaticMode {
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             | StaticMode::EntersWithAdditionalCounters { .. }
             | StaticMode::CountersCantBeRemoved { .. }
@@ -4344,6 +4364,7 @@ impl fmt::Display for StaticMode {
                 enters_modifications: _,
                 enters_with_counter: _,
                 when_used: _,
+                timing_permission: _,
             } => {
                 if *library != ControllerRef::You || mana_spend_permission.is_some() {
                     let payload = serde_json::to_string(&(
@@ -4715,6 +4736,9 @@ impl fmt::Display for StaticMode {
             }
             // CR 502.3: Debug format, one-way (mirrors BlockRestriction). The
             // `filter` carries a TargetFilter, so no from_str reconstruction.
+            StaticMode::TargetsMustInclude { filter } => {
+                write!(f, "TargetsMustInclude({filter:?})")
+            }
             StaticMode::MaxUntapPerType { filter, max } => {
                 write!(f, "MaxUntapPerType({max},{filter:?})")
             }
@@ -5052,6 +5076,7 @@ impl FromStr for StaticMode {
                 enters_modifications: Default::default(),
                 enters_with_counter: None,
                 when_used: None,
+                timing_permission: None,
             },
             s if s.starts_with("TopOfLibraryCastPermission(") => {
                 // Display form: "TopOfLibraryCastPermission(<play_mode>
@@ -5076,6 +5101,7 @@ impl FromStr for StaticMode {
                                 enters_modifications: Default::default(),
                                 enters_with_counter: None,
                                 when_used: None,
+                                timing_permission: None,
                             }
                         },
                     ));
@@ -5101,6 +5127,7 @@ impl FromStr for StaticMode {
                     enters_modifications: Default::default(),
                     enters_with_counter: None,
                     when_used: None,
+                    timing_permission: None,
                 }
             }
             // CR 702.170a grant + CR 702.170f permission markers; both nullary —
@@ -5871,6 +5898,7 @@ mod tests {
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,
+            timing_permission: None,
         };
         assert_eq!(play.to_string().parse::<StaticMode>().unwrap(), play);
     }
