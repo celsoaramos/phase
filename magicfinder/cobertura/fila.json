@@ -852,10 +852,10 @@
   },
   {
    "carta": "Spry and Mighty",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 5,
-   "motivo": "\"exactly two\" se perde e falta a diferença de poder do par escolhido",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "\"choose exactly two\" escolhe exatamente duas criaturas na resolução; com menos de duas a mágica não faz nada; X é o maior poder escolhido menos o menor",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Riders of Gavony",
@@ -2269,8 +2269,8 @@
    "carta": "Turtle Tracks",
    "estado": "bloqueada",
    "grupo": 217,
-   "motivo": "\"under their control\" depois de busca por alvo/cada jogador fica sem vínculo (change_zone_enters_under_anaphor)",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "\"any number of target players may each search … put it onto the battlefield under their control, then shuffle\" precisa repetir a cadeia inteira para cada jogador-alvo (CR 608.2e + CR 110.2a); a busca lê só o primeiro jogador-alvo e o parser não espalha a cadeia sobre o grupo declarado",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Curse of Surveillance",
@@ -3409,10 +3409,10 @@
   },
   {
    "carta": "Whims of the Fates",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 397,
-   "motivo": "a separação em pilhas do motor é de duas pilhas com escolha de um jogador; a carta pede três pilhas por jogador (das próprias permanentes) e escolha aleatória da pilha sacrificada.",
-   "branch": "card/mf-cobertura-20261227-jog28"
+   "motivo": "separação em três pilhas, uma de cada jogador sorteada e sacrificada",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Bramblearmor Brawler",
@@ -4112,10 +4112,10 @@
   },
   {
    "carta": "Sigarda's Splendor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 6,
-   "motivo": "precisa de um total de vida anotado por objeto (\"As ~ enters, note your life total\" + \"the last noted life total for ~\"); NoteNumber atual é por jogador",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "\"the last noted life total for this enchantment\" agora lê as anotações do próprio encantamento (CR 607.2e), e a anotação ao entrar e a da manutenção ficam nele",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Scriv, the Obligator",
@@ -4267,10 +4267,10 @@
   },
   {
    "carta": "Eumidian Wastewaker",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 76,
-   "motivo": "\"you and defending player each discard a card or sacrifice a permanent\" pede que cada jogador escolha, em ordem APNAP, o ramo (descartar ou sacrificar) e o objeto antes de qualquer ação, e que tudo aconteça junto (CR 101.4); o motor só coordena escolhas simultâneas de um descarte sozinho ou de um sacrifício sozinho, e o ramo \"ou\" (ChooseOneOf) roda assento por assento, o que revela o descarte de um jogador antes de o outro escolher (CR 101.4a); falta um coordenador próprio para escolha de ramo com entrega conjunta",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "escolha conjunta descartar ou sacrificar (APNAP, entrega simultânea); token de terreno não conta",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Reins of Power",
@@ -12171,9 +12171,9 @@
   },
   {
    "carta": "Clarion Ultimatum",
-   "estado": "bloqueada",
-   "motivo": "\"For each of those permanents, you may search your library for a card with the same name as that permanent\": busca por nome de cada permanente escolhido não é lida",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "a escolha de cinco permanentes mantém a contagem; busca opcional por nome para cada uma, cartas entram viradas",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Soul Burn",
@@ -12192,9 +12192,9 @@
   },
   {
    "carta": "Keeper of the Dead",
-   "estado": "bloqueada",
-   "motivo": "\"target opponent who has at least two fewer creature cards in their graveyard than you do as you activate this ability\": a comparação vale só na ativação, mas o motor reconfere a restrição do alvo na resolução (CR 608.2b); a contagem de cards de criatura no cemitério também não é lida por jogador candidato.",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"at least two fewer creature cards in their graveyard than you\" lido na ativação e o segundo alvo é criatura não preta desse jogador; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Eelectrocute",
@@ -12242,9 +12242,9 @@
   },
   {
    "carta": "Haphazard Bombardment",
-   "estado": "bloqueada",
-   "motivo": "fim de turno: a condição \"if two or more permanents you don't control have an aim counter on them\" não é lida (\"N or more <permanentes> <predicado>\" sem sujeito jogador), e \"destroy one of those permanents at random\" liga a um alvo-pai inexistente em vez do conjunto nomeado na condição, então não destruiria nada; a entrada (quatro permanentes escolhidas com contador de mira) é lida",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "escolha sem alvo de quatro permanentes, condição de marcador e destruição ao acaso na resolução",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Paliano, the High City",
@@ -12828,9 +12828,9 @@
   },
   {
    "carta": "Keeper of the Mind",
-   "estado": "bloqueada",
-   "motivo": "\"target opponent who has at least two more cards in hand than you do as you activate this ability\": restrição de alvo válida só na ativação; o motor reconfere filtros de alvo de jogador na resolução e falharia a habilidade se a mão mudasse.",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"at least two more cards in hand than you\" (mão ≥ a sua + 2) lido na ativação; teste com 3 jogadores e controle com oponente uma carta à frente",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Razor Boomerang",
@@ -13588,9 +13588,9 @@
   },
   {
    "carta": "Keeper of the Beasts",
-   "estado": "bloqueada",
-   "motivo": "\"target opponent who controls more creatures than you do as you activate this ability\": a comparação existe, mas o motor a reconfere na resolução; \"as you activate this ability\" pede checagem só na ativação.",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"controls more creatures than you\" lido na ativação; teste com 3 jogadores e controle sem oponente com mais criaturas",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Taste of Paradise",
@@ -13652,9 +13652,9 @@
   },
   {
    "carta": "Keeper of the Flame",
-   "estado": "bloqueada",
-   "motivo": "\"target opponent who has more life than you do as you activate this ability\": restrição de alvo válida só na ativação; o motor reconfere o filtro na resolução.",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "só o oponente com mais vida pode ser escolhido e leva 2 de dano; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Runesword",
@@ -13962,9 +13962,9 @@
   },
   {
    "carta": "Keeper of the Light",
-   "estado": "bloqueada",
-   "motivo": "\"target opponent who has more life than you do as you activate this ability\": restrição de alvo válida só na ativação; o motor reconfere o filtro na resolução.",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"target opponent who has more life than you do as you activate this ability\" restringe o alvo só na ativação (CR 601.2c + CR 602.2b) e não é reconferido na resolução (CR 608.2b); teste com 3 jogadores, com queda de vida antes da resolução e controle sem oponente elegível",
+   "branch": "card/mf-cobertura-20261231-jog38"
   },
   {
    "carta": "Wild Mammoth",
