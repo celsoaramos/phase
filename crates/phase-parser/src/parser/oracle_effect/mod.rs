@@ -73703,7 +73703,13 @@ fn parse_effect_chain_ir_body(
                         if consequent_is_a_property_of_the_granted_cast(&probe) {
                             (text_after_prefix, None)
                         } else {
-                            (body, Some(condition))
+                            (
+                                body,
+                                Some(bind_cast_this_way_gate_to_granted_set(
+                                    condition,
+                                    builder.clauses(),
+                                )),
+                            )
                         }
                     }
                 }
@@ -73861,8 +73867,12 @@ fn parse_effect_chain_ir_body(
                 &mut inner_def,
                 WhereXBinding::new(where_x_expression.as_deref(), &inner_where_x_antecedents),
             );
+            // CR 603.7c: a condition watching the chain's published set needs
+            // that set at creation.
+            let watches_set =
+                when_next_event_names_tracked_set(&prefix_condition).then_some(TrackedSetId(0));
             let delayed_effect =
-                Effect::create_delayed_trigger(prefix_condition.clone(), inner_def, None);
+                Effect::create_delayed_trigger(prefix_condition.clone(), inner_def, watches_set);
             let cascade_snap = super::swallow_check::CascadeSnapshot {
                 is_optional,
                 opponent_may_scope: opponent_may_scope.as_ref(),
@@ -82724,6 +82734,54 @@ fn temporal_antecedent_is_proven(
 /// A chain whose cast permission declared no card target (e.g. Discord, Lord of Disharmony:
 /// "you may cast a copy of a spell with that name") has no object target for `ParentTarget`
 /// to bind to, so its consequent is kept unwrapped as a sequential instruction.
+/// CR 603.7c + CR 608.2c: when the chain's cast permission was granted to the
+/// card set an earlier instruction published ("Exile the top card … you may
+/// play that card … When you cast a spell this way, …" — The Ruinous Powers),
+/// the spell cast "this way" is a member of that set, not a declared target, so
+/// the gate's `valid_card` names the set.
+#[inline(never)]
+fn bind_cast_this_way_gate_to_granted_set(
+    mut condition: DelayedTriggerCondition,
+    clauses: &[ClauseIr],
+) -> DelayedTriggerCondition {
+    let granted_to_set = clauses
+        .iter()
+        .rev()
+        .find_map(|clause| match &clause.parsed.effect {
+            Effect::CastFromZone { target, .. }
+            | Effect::CastCopyOfCard { target, .. }
+            | Effect::GrantCastingPermission { target, .. } => Some(target),
+            _ => None,
+        })
+        .is_some_and(|target| matches!(target, TargetFilter::TrackedSet { .. }));
+    if let (true, DelayedTriggerCondition::WhenNextEvent { trigger, .. }) =
+        (granted_to_set, &mut condition)
+    {
+        if matches!(trigger.valid_card, Some(TargetFilter::ParentTarget)) {
+            trigger.valid_card = Some(tracked_set_filter());
+        }
+    }
+    condition
+}
+
+/// CR 603.7c: whether a `WhenNextEvent` condition's object filter names the
+/// creating resolution's published set (the `TrackedSet(0)` sentinel).
+fn when_next_event_names_tracked_set(condition: &DelayedTriggerCondition) -> bool {
+    let DelayedTriggerCondition::WhenNextEvent {
+        trigger,
+        or_trigger,
+        ..
+    } = condition
+    else {
+        return false;
+    };
+    std::iter::once(trigger.as_ref())
+        .chain(or_trigger.as_deref())
+        .flat_map(|def| [&def.valid_card, &def.valid_source, &def.valid_target])
+        .flatten()
+        .any(|filter| *filter == tracked_set_filter())
+}
+
 fn chain_granted_cast_permission_has_card_target(clauses: &[ClauseIr]) -> bool {
     for clause in clauses.iter().rev() {
         let target = match &clause.parsed.effect {

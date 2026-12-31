@@ -12036,10 +12036,11 @@ pub(super) fn strip_temporal_suffix(text: &str) -> (&str, Option<DelayedTriggerC
 /// keyed to the card, it would otherwise fire on a cast of that card by some
 /// other route this turn.
 ///
-/// Two prefixes, not three: `"if you cast it this way, "` has ZERO corpus
-/// members (26 cards print `"if you cast a spell this way, "`, 7 print
-/// `"when you cast that spell, "`), so it is not carried here on the strength of
-/// a sibling recognizer that happens to list it.
+/// Three prefixes: 26 cards print `"if you cast a spell this way, "`, 7 print
+/// `"when you cast that spell, "`, and The Ruinous Powers prints `"when you
+/// cast a spell this way, "` over an until-end-of-turn play permission.
+/// `"if you cast it this way, "` has ZERO corpus members, so it is not carried
+/// here on the strength of a sibling recognizer that happens to list it.
 ///
 /// EXCLUSION BY DELEGATION, not by a hand-typed list: the enters-with-counter
 /// rider peels the SAME prefix and is owned by
@@ -12056,6 +12057,9 @@ pub(crate) fn strip_cast_this_way_gate(text: &str) -> Option<(&str, DelayedTrigg
             (),
             alt((
                 tag::<_, _, OracleError<'_>>("if you cast a spell this way, "),
+                // CR 603.7: "when you cast a spell this way" (The Ruinous Powers)
+                // is the same back-reference to the chain's cast permission.
+                tag("when you cast a spell this way, "),
                 tag("when you cast that spell, "),
             )),
         )

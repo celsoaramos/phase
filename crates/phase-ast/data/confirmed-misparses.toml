@@ -2033,7 +2033,6 @@ face = [
   { key = "the pieces are coming together", class = "dropped_qualifier", clauses = ["Artifact spells you cast this turn cost {2} less to cast."] },
   { key = "the raven's warning", class = "missing_effect", clauses = ["III — You may put a card you own from outside the game on top of your library."] },
   { key = "the ringhart crest", class = "condition_wrong", clauses = ["Spend this mana only to cast a creature spell of the chosen type or a legendary creature spell."] },
-  { key = "the ruinous powers", class = "trigger_wrong", clauses = ["When you cast a spell this way, its owner loses life equal to its mana value."] },
   { key = "the savant", class = "wrong_duration", clauses = ["Those creatures don't untap during their controllers' next untap steps."] },
   { key = "the spot, living portal", class = "wrong_object", clauses = ["When The Spot dies, put him on the bottom of his owner's library."] },
   { key = "the swamp kitten", class = "wrong_player", clauses = ["Land creatures and/or creatures you control with menace get +1/+1."] },

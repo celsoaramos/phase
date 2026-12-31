@@ -792,3 +792,123 @@ fn scattering_stroke_adds_nothing_when_the_clash_is_lost() {
     assert_eq!(runner.state().phase, Phase::PostCombatMain);
     assert_eq!(colorless(&runner), 0);
 }
+
+// ---------------------------------------------------------------------------
+// The Ruinous Powers: "When you cast a spell this way" waits for the exiled
+// card, not for any spell its controller casts.
+// ---------------------------------------------------------------------------
+
+const THE_RUINOUS_POWERS: &str = "At the beginning of your upkeep, choose an opponent at random. Exile the top card of that player's library. Until end of turn, you may play that card and you may spend mana as though it were mana of any color to cast it. When you cast a spell this way, its owner loses life equal to its mana value.";
+
+struct RuinousBoard {
+    runner: GameRunner,
+    quick: ObjectId,
+}
+
+/// P0 controls The Ruinous Powers. Each opponent's library starts with a
+/// mana value 3 green creature card; P0 holds a one-mana instant and only
+/// blue mana. The upkeep trigger resolves, then P0 reaches the main phase.
+fn ruinous_board() -> RuinousBoard {
+    let mut s = GameScenario::new_n_player(3, 55);
+    s.at_phase(Phase::Untap);
+    s.add_enchantment_from_oracle(P0, "The Ruinous Powers", THE_RUINOUS_POWERS);
+    for (player, name) in [(P1, "First Beast"), (P2, "Second Beast")] {
+        s.add_creature_to_library_top(player, name, 3, 3)
+            .with_mana_cost(ManaCost::Cost {
+                generic: 2,
+                shards: vec![ManaCostShard::Green],
+            });
+    }
+    s.add_land_to_library_top(P0, "Drawn Land");
+    let quick = s
+        .add_spell_to_hand_from_oracle(P0, "Quick Study", true, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Blue],
+        })
+        .id();
+    s.add_land_to_library_top(P0, "Second Land");
+    let mut runner = s.build();
+    runner.advance_to_upkeep();
+    runner.advance_until_stack_empty();
+    // Leave the upkeep by passing priority, so its beginning is not processed
+    // a second time.
+    for _ in 0..24 {
+        if runner.state().phase == Phase::PreCombatMain {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+    runner.state_mut().players[0].mana_pool.clear();
+    for _ in 0..8 {
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            ManaType::Blue,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    }
+    RuinousBoard { runner, quick }
+}
+
+fn cast_and_resolve(runner: &mut GameRunner, spell: ObjectId) {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast");
+    for _ in 0..8 {
+        match runner.state().waiting_for {
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("pay");
+            }
+            _ => break,
+        }
+    }
+    runner.advance_until_stack_empty();
+}
+
+fn lives(runner: &GameRunner) -> [i32; 3] {
+    [P0, P1, P2].map(|p| runner.life(p))
+}
+
+#[test]
+fn the_ruinous_powers_drains_the_owner_when_the_exiled_card_is_cast() {
+    let mut board = ruinous_board();
+    let exiled: Vec<ObjectId> = board.runner.state().exile.iter().copied().collect();
+    assert_eq!(exiled.len(), 1, "one card exiled: {exiled:?}");
+    let beast = exiled[0];
+    let owner = board.runner.state().objects[&beast].owner;
+    assert_ne!(owner, P0);
+    let before = lives(&board.runner);
+
+    // Another spell P0 casts is not cast "this way".
+    cast_and_resolve(&mut board.runner, board.quick);
+    assert_eq!(lives(&board.runner), before, "the instant drains no one");
+
+    // The exiled card, cast with blue mana spent as though it were green.
+    cast_and_resolve(&mut board.runner, beast);
+    assert_eq!(board.runner.state().objects[&beast].zone, Zone::Battlefield);
+    let mut expected = before;
+    expected[owner.0 as usize] -= 3;
+    assert_eq!(
+        lives(&board.runner),
+        expected,
+        "only the owner, {owner:?}, loses its mana value"
+    );
+}
+
+#[test]
+fn the_ruinous_powers_without_the_exiled_card_drains_no_one() {
+    let mut board = ruinous_board();
+    let before = lives(&board.runner);
+    cast_and_resolve(&mut board.runner, board.quick);
+    board.runner.advance_to_end_step();
+    board.runner.advance_until_stack_empty();
+    assert_eq!(lives(&board.runner), before);
+}
