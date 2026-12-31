@@ -49446,3 +49446,106 @@ fn falco_spara_casts_from_the_top_by_removing_a_counter() {
         }
     );
 }
+
+#[derive(Debug, PartialEq)]
+struct BoltbenderOutcome {
+    /// The spells offered new targets, in the order they were asked about.
+    offered: Vec<&'static str>,
+    p1_life: i32,
+    p1_bear: Zone,
+    p0_bear_power: i32,
+}
+
+/// P0 plays Boltbender face down, then casts Shock at P1 and Giant Growth on
+/// P0's Grizzly Bears, and turns Boltbender face up with both on the stack.
+/// The trigger offers each spell new targets: Giant Growth keeps its target
+/// and Shock moves to P1's Grizzly Bears.
+fn boltbender_retargets_the_stack() -> Option<BoltbenderOutcome> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let boltbender = s.add_real_card(P0, "Boltbender", Zone::Hand, db);
+    let shock = s.add_real_card(P0, "Shock", Zone::Hand, db);
+    let growth = s.add_real_card(P0, "Giant Growth", Zone::Hand, db);
+    let p0_bear = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let p1_bear = s.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 3]);
+    let card_id = runner.state().objects[&boltbender].card_id;
+    runner
+        .act(GameAction::PlayFaceDown {
+            object_id: boltbender,
+            card_id,
+        })
+        .expect("Boltbender is cast face down");
+    resolve_stack(&mut runner);
+    assert!(runner.state().objects[&boltbender].face_down);
+
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Red, ManaType::Red, ManaType::Red, ManaType::Green],
+    );
+    cast_with_target(&mut runner, shock, TargetRef::Player(P1)).expect("Shock is cast");
+    cast_with_target(&mut runner, growth, TargetRef::Object(p0_bear)).expect("Growth is cast");
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: boltbender,
+            x: 0,
+        })
+        .expect("Boltbender is turned face up for its disguise cost");
+
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::RetargetChoice { stack_entry_id, .. } => {
+                if stack_entry_id == Some(shock) {
+                    offered.push("Shock");
+                    GameAction::RetargetSpell {
+                        new_targets: vec![Some(TargetRef::Object(p1_bear))],
+                    }
+                } else if stack_entry_id == Some(growth) {
+                    offered.push("Giant Growth");
+                    GameAction::RetargetSpell {
+                        new_targets: vec![None],
+                    }
+                } else {
+                    panic!("an unexpected stack object is offered: {stack_entry_id:?}");
+                }
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("answer the prompt");
+    }
+    let state = runner.state();
+    Some(BoltbenderOutcome {
+        offered,
+        p1_life: life(&runner, P1),
+        p1_bear: state.objects[&p1_bear].zone,
+        p0_bear_power: state.objects[&p0_bear].power.unwrap_or(0),
+    })
+}
+
+#[test]
+fn boltbender_offers_new_targets_for_each_spell_on_the_stack() {
+    let Some(outcome) = boltbender_retargets_the_stack() else {
+        return;
+    };
+    assert_eq!(
+        outcome,
+        BoltbenderOutcome {
+            offered: vec!["Giant Growth", "Shock"],
+            p1_life: 20,
+            p1_bear: Zone::Graveyard,
+            p0_bear_power: 5,
+        }
+    );
+}

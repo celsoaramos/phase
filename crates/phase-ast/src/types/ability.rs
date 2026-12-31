@@ -31729,9 +31729,21 @@ pub enum Effect {
     /// may be beyond the spell's own legality ("The new target must be a
     /// player." — Rebound, Silver Wyvern, Reflecting Mirror); the chooser may
     /// pick only a legal target that also matches it (CR 115.7a).
+    /// `subjects` says which stack objects are retargeted: `Single` (the
+    /// default) is the one object `target` selects, a target or a context
+    /// reference; `All` makes `target` a non-targeting population filter and
+    /// offers the retarget for every matching spell and ability on the stack
+    /// ("you may choose new targets for any number of other spells and/or
+    /// abilities" — Boltbender), each of which may keep its targets
+    /// (CR 115.7d).
     ChangeTargets {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        subjects: EffectScope,
         scope: RetargetScope,
         #[serde(default)]
         forced_to: Option<TargetFilter>,
@@ -38948,7 +38960,11 @@ impl Effect {
             // target slot and so resolution-time re-validation (CR 608.2b) checks
             // it against the StackSpell/StackAbility filter instead of the
             // battlefield-only default (which would always fizzle a stack target).
-            | Effect::ChangeTargets { target, .. }
+            | Effect::ChangeTargets {
+                target,
+                subjects: EffectScope::Single,
+                ..
+            }
             // CR 702.55a: Haunt — "exile it haunting target creature". The
             // haunted creature is a real target chosen as the haunt trigger goes
             // on the stack, so it must be surfaced for the target-slot path.
@@ -39153,6 +39169,12 @@ impl Effect {
             // CR 506.4 + CR 115.1: likewise a mass removal from combat.
             Effect::RemoveFromCombat {
                 scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 115.7d + CR 115.1: retargeting every matching stack object
+            // ("any number of other spells and/or abilities") targets none.
+            Effect::ChangeTargets {
+                subjects: EffectScope::All,
                 ..
             } => None,
 
@@ -39683,7 +39705,11 @@ impl Effect {
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
-            | Effect::ChangeTargets { target, .. }
+            | Effect::ChangeTargets {
+                target,
+                subjects: EffectScope::Single,
+                ..
+            }
             | Effect::ExileHaunting { target }
             | Effect::SetSchemeInMotion { target } => Some(target),
 
@@ -39799,6 +39825,12 @@ impl Effect {
             // CR 506.4 + CR 115.1: likewise a mass removal from combat.
             Effect::RemoveFromCombat {
                 scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 115.7d + CR 115.1: retargeting every matching stack object
+            // ("any number of other spells and/or abilities") targets none.
+            Effect::ChangeTargets {
+                subjects: EffectScope::All,
                 ..
             } => None,
 

@@ -36521,6 +36521,23 @@ fn resolve_chain_body(
         return Ok(progress);
     }
 
+    // CR 115.7d: a retarget over every matching stack object ("choose new
+    // targets for any number of other spells and/or abilities" — Boltbender)
+    // that opened a prompt parked its remaining objects with this node's own
+    // sub_ability at their end (`change_targets::resolve_each_subject`), so the
+    // sub runs once, after the last object. Processing it here as well would
+    // run it ahead of them and then again.
+    if matches!(
+        ability.effect,
+        Effect::ChangeTargets {
+            subjects: EffectScope::All,
+            ..
+        }
+    ) && matches!(state.waiting_for, WaitingFor::RetargetChoice { .. })
+    {
+        return Ok(progress);
+    }
+
     // CR 615.5: `PreventDamage` with a chained `ContinuationStep` sub-ability
     // installs the sub as the shield's `runtime_execute` continuation — it runs
     // once per fired damage prevention event (Gatta and Luzzu's "prevent that

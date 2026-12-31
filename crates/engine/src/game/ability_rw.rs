@@ -11539,6 +11539,7 @@ mod tests {
         // ChangeTargets: a StackShape write only — NOT the conservative board read.
         let ct = ability_rw_profile(&ra(Effect::ChangeTargets {
             target: TargetFilter::StackSpell,
+            subjects: EffectScope::Single,
             scope: crate::types::game_state::RetargetScope::Single,
             forced_to: None,
             new_target: None,
@@ -11555,6 +11556,7 @@ mod tests {
             !conflicts(
                 &ra(Effect::ChangeTargets {
                     target: TargetFilter::StackSpell,
+                    subjects: EffectScope::Single,
                     scope: crate::types::game_state::RetargetScope::Single,
                     forced_to: None,
                     new_target: None,

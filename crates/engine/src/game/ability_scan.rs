@@ -2853,6 +2853,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::ChangeTargets {
             target,
             forced_to,
+            subjects: _,
             scope: _,
             new_target,
         } => {

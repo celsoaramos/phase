@@ -1176,6 +1176,11 @@ fn parse_stack_object_legs(input: &str) -> OracleResult<'_, Vec<TargetFilter>> {
                 // spell and ability …" (Whirlwind Denial) names the same set
                 // of stack objects as the disjunction.
                 tag("spell and ability"),
+                // The plural spellings of a population ("any number of other
+                // spells and/or abilities" — Boltbender) name the same set.
+                tag("spells and/or abilities"),
+                tag("spells or abilities"),
+                tag("spells and abilities"),
             )),
         ),
         // Order-free disjunction of any mix of (type-restricted) spell legs and

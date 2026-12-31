@@ -9167,3 +9167,64 @@ fn top_of_library_permission_carries_an_additional_or_alternative_cost() {
     assert_eq!(citadel.mode, CastCostMode::Alternative);
     assert!(matches!(citadel.cost, AbilityCost::PayLife { .. }));
 }
+
+/// CR 115.7d + CR 115.1: "choose new targets for any number of other spells
+/// and/or abilities" (Boltbender) offers the retarget for every matching stack
+/// object and targets none of them, while "choose new targets for target spell
+/// or ability" still targets the one object it changes.
+#[test]
+fn choose_new_targets_for_any_number_of_stack_objects_targets_none() {
+    use crate::types::ability::EffectScope;
+    use crate::types::game_state_kinds::RetargetScope;
+    let card = parse(
+        "When this creature is turned face up, you may choose new targets for any number of other spells and/or abilities.",
+        "Boltbender",
+        &[],
+        &["Creature"],
+        &["Goblin", "Wizard"],
+    );
+    let execute = card.triggers[0].execute.as_deref().expect("execute");
+    let Effect::ChangeTargets {
+        target,
+        subjects,
+        scope,
+        forced_to,
+        new_target,
+    } = &*execute.effect
+    else {
+        panic!("expected a retarget, got {:?}", execute.effect);
+    };
+    assert_eq!(*subjects, EffectScope::All);
+    assert_eq!(*scope, RetargetScope::All);
+    assert!(forced_to.is_none() && new_target.is_none());
+    assert_eq!(
+        *target,
+        TargetFilter::Or {
+            filters: vec![
+                TargetFilter::StackSpell,
+                TargetFilter::StackAbility {
+                    controller: None,
+                    tag: None,
+                    kind: None,
+                },
+            ],
+        }
+    );
+    assert!(
+        execute.effect.target_filter().is_none(),
+        "nothing is targeted"
+    );
+
+    let single = parse(
+        "You may choose new targets for target spell or ability.",
+        "Redirect Test",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let Effect::ChangeTargets { subjects, .. } = &*single.abilities[0].effect else {
+        panic!("expected a retarget, got {:?}", single.abilities[0].effect);
+    };
+    assert_eq!(*subjects, EffectScope::Single);
+    assert!(single.abilities[0].effect.target_filter().is_some());
+}

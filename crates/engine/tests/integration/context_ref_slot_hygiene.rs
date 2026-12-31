@@ -751,6 +751,7 @@ fn chimera_retarget_subject_binds_to_the_triggering_spell() {
     let retarget_ability = ResolvedAbility::new(
         Effect::ChangeTargets {
             target: TargetFilter::TriggeringSource,
+            subjects: engine::types::ability::EffectScope::Single,
             scope: RetargetScope::All,
             forced_to: None,
             new_target: None,

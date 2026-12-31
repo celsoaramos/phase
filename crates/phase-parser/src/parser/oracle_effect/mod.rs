@@ -80342,6 +80342,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
         );
         return Some(Effect::ChangeTargets {
             target,
+            subjects: EffectScope::Single,
             scope: RetargetScope::Single,
             forced_to: Some(forced_to),
             new_target: None,
@@ -80365,6 +80366,31 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     ))
     .parse(lower)
     .ok()?;
+
+    // CR 115.7d + CR 115.1: "any number of <spells and/or abilities>" offers the
+    // retarget for every matching object on the stack and targets none of them;
+    // the player keeps the targets of any object it does not mean to change.
+    // "other" excludes the ability doing the retargeting, which is resolving
+    // and so is never one of the objects it offers.
+    let (rest, subjects) = alt((
+        value(
+            EffectScope::All,
+            terminated(tag::<_, _, E>("any number of "), opt(tag("other "))),
+        ),
+        success(EffectScope::Single),
+    ))
+    .parse(rest)
+    .ok()?;
+    if subjects == EffectScope::All {
+        let target = scan_stack_object_target(rest.trim_end_matches('.'))?;
+        return Some(Effect::ChangeTargets {
+            target,
+            subjects,
+            scope,
+            forced_to: None,
+            new_target: None,
+        });
+    }
 
     // Split off trailing "to [target]" — forced retarget destination.
     let (spell_phrase, forced_to) =
@@ -80417,6 +80443,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
 
     Some(Effect::ChangeTargets {
         target,
+        subjects,
         scope,
         forced_to,
         new_target: None,

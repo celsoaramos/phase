@@ -187,7 +187,6 @@ face = [
   { key = "body launderer", class = "dropped_qualifier", clauses = ["When this creature dies, return another target non-Rogue creature card with equal or lesser power from your graveyard to the battlefield."] },
   { key = "boggart forager", class = "target_wrong", clauses = ["{R}, Sacrifice this creature: Target player shuffles their library."] },
   { key = "boiling rock rioter", class = "dropped_qualifier", clauses = ["Whenever this creature attacks, you may cast an Ally spell from among cards you own exiled with this creature."] },
-  { key = "boltbender", class = "wrong_object", clauses = ["When this creature is turned face up, you may choose new targets for any number of other spells and/or abilities."] },
   { key = "bombardment", class = "missing_effect", clauses = ["Until end of turn, cards you own that aren't on the battlefield lose all card types, costs, names, and abilities and become red sorceries named Missile that cost {R} with \"Missile deals 2 damage to any target.\""] },
   { key = "bone harvest", class = "trigger_wrong", clauses = ["Draw a card at the beginning of the next turn's upkeep."] },
   { key = "bonus round", class = "wrong_player", clauses = ["Until end of turn, whenever a player casts an instant or sorcery spell, that player copies it and may choose new targets for the copy."] },

@@ -605,6 +605,7 @@ fn hallow_targets_axe_via_bolt_bend(
     let bolt_bend_ability = ResolvedAbility::new(
         Effect::ChangeTargets {
             target: TargetFilter::StackSpell,
+            subjects: engine::types::ability::EffectScope::Single,
             scope: RetargetScope::Single,
             forced_to: None,
             new_target: None,
@@ -866,6 +867,7 @@ fn hallow_targets_axe_with_shock_also_on_stack_via_bolt_bend() -> (GameRunner, O
     let bolt_bend_ability = ResolvedAbility::new(
         Effect::ChangeTargets {
             target: TargetFilter::StackSpell,
+            subjects: engine::types::ability::EffectScope::Single,
             scope: RetargetScope::Single,
             forced_to: None,
             new_target: None,
