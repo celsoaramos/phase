@@ -32,6 +32,7 @@ use engine::types::game_state::{StackEntry, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::phase::Phase;
+use engine::types::statics::StaticMode;
 use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 
@@ -56,9 +57,23 @@ pub(super) fn assess_idle_protection(ctx: &PolicyContext<'_>) -> Option<GateDeci
     // which is no reason to spend it at a healthy life total.
     let life_is_incidental =
         ctx.state.players[ctx.ai_player.0 as usize].life > INCIDENTAL_LIFE_FLOOR;
+    // 30/12/2026 (flag 1532706f): Flare of Fortitude also says "your life total can't
+    // change", which answers an opponent's spell or ability, or combat.
+    let locks_life = effects.iter().any(|effect| is_life_lock(effect));
+    if locks_life
+        && (ctx.state.combat.is_some()
+            || ctx
+                .state
+                .stack
+                .iter()
+                .any(|entry| is_opponent(ctx.state, ctx.ai_player, entry.controller)))
+    {
+        return None;
+    }
     if !effects.iter().any(|effect| is_protection_only(effect))
         || !effects.iter().all(|effect| {
             is_protection_only(effect)
+                || is_life_lock(effect)
                 || (life_is_incidental && matches!(effect, Effect::GainLife { .. }))
                 || is_one_counter_amass(effect)
         })
@@ -297,6 +312,22 @@ fn combat_damage_still_ahead(ctx: &PolicyContext<'_>) -> bool {
             }),
         _ => false,
     }
+}
+
+/// "Until end of turn, your life total can't change" (CR 119.7 + CR 119.8).
+fn is_life_lock(effect: &Effect) -> bool {
+    let Effect::GenericEffect {
+        static_abilities,
+        duration: Some(Duration::UntilEndOfTurn),
+        ..
+    } = effect
+    else {
+        return false;
+    };
+    !static_abilities.is_empty()
+        && static_abilities
+            .iter()
+            .all(|st| matches!(st.mode, StaticMode::CantGainLife | StaticMode::CantLoseLife))
 }
 
 /// Until-end-of-turn grant of hexproof/shroud/indestructible and nothing else.

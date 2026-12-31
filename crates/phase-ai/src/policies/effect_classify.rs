@@ -1922,6 +1922,9 @@ fn quantity_weight(
     factor * f64::from(magnitude)
 }
 
+/// Base power from which "loses all abilities and is N/N" makes a creature better.
+const BIG_BASE_POWER: i32 = 5;
+
 /// Determines whether an Aura is beneficial or harmful to its target by inspecting
 /// both static modes (CantAttack, CantBeBlocked, etc.) and continuous modifications.
 pub(crate) fn aura_polarity(source: &GameObject) -> EffectPolarity {
@@ -1931,6 +1934,23 @@ pub(crate) fn aura_polarity(source: &GameObject) -> EffectPolarity {
             EffectPolarity::Contextual => continue,
             polarity => return polarity,
         }
+    }
+
+    // CR 613.1f: an Aura that strips every ability is removal, whatever it gives back
+    // (Minimus Containment's Treasure ability, Darksteel Mutation's indestructible), unless
+    // it leaves a big body behind (Almost Perfect's 9/10).
+    let modifications = || {
+        source
+            .static_definitions
+            .iter_unchecked()
+            .flat_map(|sd| &sd.modifications)
+    };
+    if modifications().any(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. }))
+        && !modifications().any(
+            |m| matches!(m, ContinuousModification::SetPower { value } if *value >= BIG_BASE_POWER),
+        )
+    {
+        return EffectPolarity::Harmful;
     }
 
     // Then check continuous modifications (AddPower, AddKeyword, etc.).
