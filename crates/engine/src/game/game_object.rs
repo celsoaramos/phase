@@ -990,6 +990,10 @@ impl GameObject {
             .regenerated
             .filter(|(on, _)| *on == turn)
             .map(|(_, times)| (0, times));
+        history.attacked_battle_on = history
+            .attacked_battle_on
+            .filter(|on| *on == turn)
+            .map(|_| 0);
         if *history == ObjectHistory::default() {
             self.history = None;
         }
