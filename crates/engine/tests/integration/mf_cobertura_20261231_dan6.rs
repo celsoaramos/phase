@@ -186,7 +186,7 @@ fn volshe_pays(instant: bool, text: &str, kick: bool) -> bool {
 /// CR 106.6: a mana paga mágica instantânea, feitiço ou mágica reforçada, e nada mais.
 #[test]
 fn volshe_tideturner_pays_for_instants_and_kicked_spells() {
-    assert!(volshe_pays(true, "Draw a card.", false));
+    assert!(volshe_pays(true, "You gain 1 life.", false));
     assert!(volshe_pays(false, "Kicker {U}", true));
     assert!(!volshe_pays(false, "Flying", false));
 }

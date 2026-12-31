@@ -2007,6 +2007,9 @@ pub(crate) enum TargetedImperativeAst {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) enum SearchCreationImperativeAst {
+    /// CR 111.11: "create a <card name> token" — carries the finished
+    /// `Effect::CreateTokenCopyFromPool` naming that card.
+    TokenNamedAfterCard(Box<crate::types::ability::Effect>),
     /// A search the parser recognized but can't represent (CR 701.23a: a zone
     /// list naming a zone the engine can't search). Lowers to an honest
     /// `Effect::unimplemented` named `gap` and carrying the printed clause,
