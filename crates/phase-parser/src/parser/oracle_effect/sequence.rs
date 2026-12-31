@@ -7870,7 +7870,10 @@ pub(super) fn parse_copy_retarget_clause(input: &str) -> OracleResult<'_, bool> 
         (
             opt(parse_inline_copy_retarget_connector),
             opt(alt((tag(", and "), tag("and ")))),
-            opt(tag("you ")),
+            // CR 707.10c: the permission is the copy's controller's, whoever the
+            // earlier instruction let make the copy ("They may choose new targets
+            // for that copy" — Parnesse, the Subtle Brush).
+            opt(alt((tag("you "), tag("they "), tag("that player ")))),
             tag("may choose "),
             alt((tag("a new target "), tag("new targets "))),
             tag("for "),

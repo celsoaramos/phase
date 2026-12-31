@@ -1422,7 +1422,6 @@ face = [
   { key = "parasitic implant", class = "wrong_object", clauses = ["At the beginning of your upkeep, enchanted creature's controller sacrifices it and you create a 1/1 colorless Phyrexian Myr artifact creature token."] },
   { key = "pardic dragon", class = "wrong_player", clauses = ["Whenever an opponent casts a spell, if this card is suspended, that player may put a time counter on this card."] },
   { key = "park re-entry", class = "dropped_qualifier", clauses = ["Return up to two target creature cards that each have a hat and/or mana value 3 or less from your graveyard to the battlefield."] },
-  { key = "parnesse, the subtle brush", class = "target_wrong", clauses = ["Whenever you copy a spell, up to one target opponent may also copy that spell.", "They may choose new targets for that copy."] },
   { key = "paroxysm", class = "wrong_object", clauses = ["If that card is a land card, destroy that creature.", "Otherwise, it gets +3/+3 until end of turn."] },
   { key = "patriar's humiliation", class = "wrong_duration", clauses = ["Target creature perpetually loses all abilities"] },
   { key = "patriarch's bidding", class = "dropped_qualifier", clauses = ["Each player returns all creature cards of a type chosen this way from their graveyard to the battlefield."] },

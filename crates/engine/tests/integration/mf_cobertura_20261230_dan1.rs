@@ -773,14 +773,17 @@ const PARNESSE: &str = "Whenever you or a permanent you control becomes the targ
 const SHOCK: &str = "Shock deals 2 damage to any target.";
 const FORK: &str = "Copy target instant or sorcery spell. You may choose new targets for the copy.";
 
-/// CR 707.10 + CR 707.10c: P0 copies a Shock aimed at P1. The targeted opponent
-/// P2 also copies it, controls that copy and points it at P0's creature.
-#[test]
-fn parnesse_targeted_opponent_copies_and_retargets() {
+/// P0 copies their own Shock aimed at P1 and Parnesse triggers. P0 targets
+/// `target`, who copies it too when `accepts` and points that copy at P1's wall.
+/// Returns (who was asked to copy, who retargeted, P1's life, damage on the wall).
+fn parnesse(
+    target: Option<PlayerId>,
+    accepts: bool,
+) -> (Vec<PlayerId>, Vec<PlayerId>, i32, u32) {
     let mut s = GameScenario::new_n_player(3, 1);
     s.at_phase(Phase::PreCombatMain);
     s.add_creature_from_oracle(P0, "Parnesse, the Subtle Brush", 4, 4, PARNESSE);
-    let bear = s.add_creature(P1, "P1 Wall", 0, 9).id();
+    let wall = s.add_creature(P1, "P1 Wall", 0, 9).id();
     let shock = s
         .add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
         .with_mana_cost(generic(0))
@@ -810,34 +813,45 @@ fn parnesse_targeted_opponent_copies_and_retargets() {
                 sorted(target_prompt(waiting).1),
                 vec![TargetRef::Player(P1), TargetRef::Player(P2)]
             );
-            choose(TargetRef::Player(P2))
+            GameAction::ChooseTarget {
+                target: target.map(TargetRef::Player),
+            }
         }
         WaitingFor::OptionalEffectChoice { player, .. } => {
             may.push(*player);
-            GameAction::DecideOptionalEffect { accept: true }
+            GameAction::DecideOptionalEffect { accept: accepts }
         }
         WaitingFor::CopyRetarget { player, .. } => {
             retargets.push(*player);
-            if *player == P2 {
-                choose(TargetRef::Object(bear))
-            } else {
+            if *player == P0 {
                 GameAction::KeepAllCopyTargets
+            } else {
+                choose(TargetRef::Object(wall))
             }
         }
         other => panic!("unexpected prompt {other:?}"),
     });
-    assert_eq!(
+    (
         may,
-        vec![P2],
-        "the targeted opponent decides whether to copy"
-    );
-    assert_eq!(
         retargets,
-        vec![P0, P2],
-        "each copy's controller retargets it"
-    );
-    assert_eq!(life(&runner, P1), 16, "the original and P0's copy hit P1");
-    assert_eq!(runner.state().objects[&bear].damage_marked, 2);
+        life(&runner, P1),
+        runner.state().objects[&wall].damage_marked,
+    )
+}
+
+/// CR 707.10 + CR 707.10c: the targeted opponent decides, controls the copy they
+/// make and chooses its new targets.
+#[test]
+fn parnesse_targeted_opponent_copies_and_retargets() {
+    assert_eq!(parnesse(Some(P2), true), (vec![P2], vec![P0, P2], 16, 2));
+}
+
+/// CR 608.2d + CR 115.6: the opponent may decline, and P0 may target nobody; in
+/// both cases only the original and P0's copy resolve.
+#[test]
+fn parnesse_no_copy_when_declined_or_untargeted() {
+    assert_eq!(parnesse(Some(P2), false), (vec![P2], vec![P0], 16, 0));
+    assert_eq!(parnesse(None, true), (vec![], vec![P0], 16, 0));
 }
 
 // ---------------------------------------------------------------------------

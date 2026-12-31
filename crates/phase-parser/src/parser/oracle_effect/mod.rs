@@ -19817,6 +19817,9 @@ fn parse_effect_clause_inner_with_damage_context(
     // <body>" — the exclusion anchor declares a cast-time target, so the whole
     // shape parses here (TargetOnly head + AllExcept-scoped body) rather than
     // through the scope-only strip seam (which declines it; see lower.rs guard).
+    if let Some(clause) = try_parse_targeted_player_may_copy_spell(tp, ctx) {
+        return clause;
+    }
     if let Some(clause) = try_parse_each_player_other_than_target(text, ctx) {
         return clause;
     }
@@ -38888,6 +38891,51 @@ fn distribute_compound_subject_over_choice(
     clause.head_text = Some(owner_text);
     clause.sub_ability = Some(Box::new(parsed_body));
     clause.history = history;
+    Some(clause)
+}
+
+/// CR 707.10 + CR 608.2d: "[up to one] target opponent may [also] copy that spell"
+/// (Parnesse, the Subtle Brush) — in a trigger, the targeted player decides and
+/// puts the copy of the triggering spell onto the stack, so they control it. The
+/// declared player heads the clause; a target that wasn't chosen copies nothing.
+#[inline(never)]
+fn try_parse_targeted_player_may_copy_spell(
+    tp: TextPair<'_>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    if !ctx.in_trigger {
+        return None;
+    }
+    let (_, (up_to_one, player, _, _, _)) = all_consuming((
+        opt(tag::<_, _, OracleError<'_>>("up to one ")),
+        alt((
+            value(
+                TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+                tag("target opponent may "),
+            ),
+            value(TargetFilter::Player, tag("target player may ")),
+        )),
+        opt(tag("also ")),
+        tag("copy that spell"),
+        opt(tag(".")),
+    ))
+    .parse(tp.lower.trim())
+    .ok()?;
+    let mut copy = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::CopySpell {
+            target: TargetFilter::TriggeringSource,
+            retarget: CopyRetargetPermission::KeepOriginalTargets,
+            copier: Some(ControllerRef::TargetPlayer),
+            additional_modifications: Vec::new(),
+            starting_loyalty_from_casualty_sacrifice: false,
+        },
+    );
+    copy.optional = true;
+    copy.optional_player = Some(TargetFilter::Player);
+    let mut clause = parsed_clause(Effect::TargetOnly { target: player });
+    clause.multi_target = up_to_one.map(|_| MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 }));
+    clause.sub_ability = Some(Box::new(copy));
     Some(clause)
 }
 
@@ -75881,6 +75929,20 @@ fn parse_effect_chain_ir_body(
                             )
                         })
                     })
+                })
+                .or_else(|| {
+                    // CR 707.10c: "They may choose new targets for that copy" after
+                    // "target opponent may copy that spell", whose copy sits under
+                    // the clause that declares the opponent.
+                    let previous = &non_absorbed.first()?.parsed;
+                    let declared_copy = matches!(previous.effect, Effect::TargetOnly { .. })
+                        .then_some(previous.sub_ability.as_deref())
+                        .flatten()
+                        .filter(|sub| matches!(&*sub.effect, Effect::CopySpell { .. }))?;
+                    parse_followup_continuation_ast(normalized_text, &declared_copy.effect, ctx)
+                        .filter(|continuation| {
+                            matches!(continuation, ContinuationAst::CopyMayRetarget { .. })
+                        })
                 })
                 .or_else(|| {
                     // CR 608.2c: when the nearest non-absorbed clause is
