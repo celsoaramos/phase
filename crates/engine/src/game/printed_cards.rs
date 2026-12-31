@@ -904,7 +904,8 @@ pub(crate) fn copiable_values_from_face(
 /// CR 707.2: Keyword abilities are copiable values. When a copy snapshot carries
 /// a keyword but its `trigger_definitions` omit the synthesized companion
 /// trigger (e.g. Persist without an explicit printed dies trigger), install the
-/// missing keyword trigger so copies function correctly.
+/// missing keyword trigger so copies function correctly. The "enters with N
+/// counters" replacement of Fading and Vanishing is installed the same way.
 pub(crate) fn ensure_keyword_triggers_for_copiable_values(values: &mut CopiableValues) {
     let triggers = Arc::make_mut(&mut values.trigger_definitions);
     let origins = Arc::make_mut(&mut values.trigger_printed_origins);
@@ -921,6 +922,16 @@ pub(crate) fn ensure_keyword_triggers_for_copiable_values(values: &mut CopiableV
             }
             triggers.push(trigger);
             origins.push(None);
+        }
+        // CR 702.63a + CR 707.9a: a keyword added by a copy exception also brings
+        // the "enters with N counters" ability it represents.
+        if let Some(replacement) =
+            crate::database::synthesis::missing_keyword_entry_counter_replacement(
+                keyword,
+                &values.replacement_definitions,
+            )
+        {
+            Arc::make_mut(&mut values.replacement_definitions).push(replacement);
         }
     }
 }

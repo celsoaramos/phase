@@ -403,6 +403,11 @@ pub(crate) fn resolve_copy_token_specs(
         let double_faced = copied_double_faces(state, &source);
         specs.push(CopyTokenSpec {
             blocking_attacker: None,
+            // CR 707.9f: read before `source.values` moves into the spec.
+            additional_modifications: super::become_copy::settle_conditional_copy_exceptions(
+                &source.values,
+                additional_modifications.clone(),
+            ),
             values: Box::new(source.values),
             // Created copy-tokens derive their descriptor from their
             // own base at injection (copy exceptions included), so the
@@ -412,7 +417,6 @@ pub(crate) fn resolve_copy_token_specs(
                 ..source.display
             },
             extra_keywords: extra_keywords.clone(),
-            additional_modifications: additional_modifications.clone(),
             tapped: entry.tapped,
             enters_attacking: entry.enters_attacking,
             attack_request: entry.attack_request.clone(),
@@ -3651,6 +3655,7 @@ fn add_copy_subtype(
                 | RemoveSupertype { .. }
                 | AddCounterOnEnter { .. }
                 | SetStartingLoyalty { .. }
+                | CopyExceptionIf { .. }
                 | RemoveManaCost => false,
             });
     if has_matching_type

@@ -1175,7 +1175,8 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::RetainAllOtherAbilitiesFromSource
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
-        | ContinuousModification::RemoveManaCost => None,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => None,
     }
 }
 
@@ -1528,6 +1529,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -1859,6 +1861,7 @@ fn rule_static_predicate_to_activation_compound_mode(
         | RuleStaticPredicate::MustAttack
         | RuleStaticPredicate::MustBlock
         | RuleStaticPredicate::MustBeBlocked { .. }
+        | RuleStaticPredicate::MustBeBlockedByExactly { .. }
         | RuleStaticPredicate::Goaded
         | RuleStaticPredicate::BlockOnlyCreaturesWithFlying
         | RuleStaticPredicate::Shroud
@@ -2092,6 +2095,32 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
     let mut defs = Vec::new();
     let mut attached_scope: Option<TargetFilter> = None;
     for segment in &segments {
+        // CR 611.3a: a plural "they [also] have/get" continuation after an
+        // optional "As long as <condition>," names the objects the previous
+        // sentence's static affects (Radiant Destiny: "Creatures you control of
+        // the chosen type get +1/+1. As long as you have the city's blessing,
+        // they also have vigilance."). Parse it with a self subject, then give
+        // it that affected set.
+        if let (Some(restated), Some(antecedent)) = (
+            restate_plural_pronoun_continuation(segment),
+            defs.last()
+                .and_then(|def: &StaticDefinition| def.affected.clone())
+                .filter(|f| *f != TargetFilter::SelfRef),
+        ) {
+            let mut segment_defs = parse_static_line_multi_inner(&restated);
+            if segment_defs.is_empty()
+                || segment_defs
+                    .iter()
+                    .any(|def| def.affected.as_ref() != Some(&TargetFilter::SelfRef))
+            {
+                return None;
+            }
+            for def in &mut segment_defs {
+                def.affected = Some(antecedent.clone());
+            }
+            defs.extend(segment_defs);
+            continue;
+        }
         let mut segment_defs = parse_static_line_multi_inner(segment);
         // CR 608.2c: In an Aura/Equipment, a continuation sentence whose subject is
         // the pronoun "It" refers to the enchanted/equipped creature, not the
@@ -2148,6 +2177,67 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
         defs.extend(segment_defs);
     }
     Some(defs)
+}
+
+/// CR 401.2 + CR 611.3a: in "As long as the top card of your library is
+/// <quality>, <effect> … that card …" (Conspicuous Snoop: "… this creature has
+/// all activated abilities of that card"), "that card" is the condition's
+/// subject. Restate it as "the top card of your library" so the effect names
+/// the card it reads. `None` when the line is not of that shape.
+fn bind_condition_top_card_anaphor(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    if lower.len() != text.len() {
+        return None;
+    }
+    const SUBJECT: &str = "the top card of your library";
+    let (anaphor_at, _) = (
+        tag::<_, _, OracleError<'_>>("as long as "),
+        tag(SUBJECT),
+        tag(" is "),
+        take_until(", "),
+        tag(", "),
+        take_until("that card"),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let start = lower.len() - anaphor_at.len();
+    let (after, _) = terminated(
+        tag::<_, _, OracleError<'_>>("that card"),
+        peek(alt((eof, tag(" "), tag("."), tag(",")))),
+    )
+    .parse(anaphor_at)
+    .ok()?;
+    let end = lower.len() - after.len();
+    Some(format!("{}{SUBJECT}{}", &text[..start], &text[end..]))
+}
+
+/// CR 611.3a: restate "[As long as <condition>, ]they [also] have|get <grant>."
+/// with a self subject ("… ~ has|gets <grant>."), so the sentence parses as
+/// the ordinary self static whose affected set the caller then replaces with
+/// the previous sentence's. `None` when the sentence is not such a
+/// continuation.
+fn restate_plural_pronoun_continuation(segment: &str) -> Option<String> {
+    let trimmed = segment.trim();
+    let lower = trimmed.to_lowercase();
+    if lower.len() != trimmed.len() {
+        return None;
+    }
+    let (rest, (condition, verb)) = (
+        opt(recognize((
+            tag::<_, _, OracleError<'_>>("as long as "),
+            take_until(", "),
+            tag(", "),
+        ))),
+        preceded(
+            (tag("they "), opt(tag("also "))),
+            alt((value("has ", tag("have ")), value("gets ", tag("get ")))),
+        ),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let condition = condition.map_or("", |c| &trimmed[..c.len()]);
+    let grant = &trimmed[trimmed.len() - rest.len()..];
+    Some(format!("{condition}~ {verb}{grant}"))
 }
 
 /// CR 608.2c: rebind a pronoun continuation's self-reference to the attached
@@ -4041,6 +4131,9 @@ fn parse_each_player_look_and_play_exiled(
 
 fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
+    if let Some(restated) = bind_condition_top_card_anaphor(&stripped) {
+        return parse_static_line_multi_dispatch(&restated);
+    }
     let lower = stripped.to_lowercase();
     let tp = TextPair::new(&stripped, &lower);
 
@@ -4774,24 +4867,25 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
 /// in `layers.rs`). Emit it as a sibling of the continuous static, reusing that
 /// static's `affected`/`condition` so it covers exactly the same objects.
 fn append_cant_have_keyword_denials(text: &str, defs: &mut Vec<StaticDefinition>) {
-    // Identify the SPECIFIC keyword the line denies, parsed from the clause
+    // Identify the SPECIFIC keywords the line denies, parsed from the clause
     // "... can't have or gain [keyword]" / "... can't have [keyword]". Keying the
     // emission off any `RemoveKeyword` alone would mis-target a line that removes
     // one keyword but denies a different one ("lose flying ... can't have or gain
     // trample"); the denied keyword must come from the can't-have clause itself.
-    let Some(denied) = parse_cant_have_or_gain_keyword(&text.to_lowercase()) else {
-        return;
-    };
+    let denied_keywords = parse_cant_have_or_gain_keywords(&text.to_lowercase());
     let mut siblings: Vec<StaticDefinition> = Vec::new();
-    for def in defs.iter() {
+    for (def, denied) in defs
+        .iter()
+        .flat_map(|def| denied_keywords.iter().map(move |denied| (def, denied)))
+    {
         if !matches!(def.mode, StaticMode::Continuous) {
             continue;
         }
         // Reuse the affected/condition scope of the continuous static that strips
         // the denied keyword now, so the forward denial covers identical objects.
-        let strips_denied = def.modifications.iter().any(|m| {
-            matches!(m, ContinuousModification::RemoveKeyword { keyword } if *keyword == denied)
-        });
+        let strips_denied = def.modifications.iter().any(
+            |m| matches!(m, ContinuousModification::RemoveKeyword { keyword } if keyword == denied),
+        );
         if strips_denied {
             siblings.push(StaticDefinition {
                 mode: StaticMode::CantHaveKeyword {
@@ -4805,19 +4899,29 @@ fn append_cant_have_keyword_denials(text: &str, defs: &mut Vec<StaticDefinition>
     defs.extend(siblings);
 }
 
-/// Extract the keyword denied by a "... can't have or gain [keyword]" /
-/// "... can't have [keyword]" clause from the already-lowercased line, using the
-/// canonical keyword combinator rather than coincidentally matching a removal.
-fn parse_cant_have_or_gain_keyword(lower: &str) -> Option<Keyword> {
-    let tail =
-        if let Ok((_, (_, after))) = nom_primitives::split_once_on(lower, "can't have or gain ") {
-            after
-        } else if let Ok((_, (_, after))) = nom_primitives::split_once_on(lower, "can't have ") {
-            after
-        } else {
-            return None;
+/// CR 113.11: the keywords denied by a "... can't have or gain <keywords>" /
+/// "... can't have <keywords>" clause ("hexproof or shroud") of the
+/// already-lowercased line, read by the canonical keyword combinator rather than by
+/// coincidentally matching a removal.
+pub(crate) fn parse_cant_have_or_gain_keywords(lower: &str) -> Vec<Keyword> {
+    let Some(tail) = ["can't have or gain ", "can't have "]
+        .iter()
+        .find_map(|marker| nom_primitives::split_once_on(lower, marker).ok())
+        .map(|(_, (_, after))| after)
+    else {
+        return Vec::new();
+    };
+    let mut rest = tail.trim().trim_end_matches('.');
+    let mut keywords = Vec::new();
+    while !rest.is_empty() {
+        let (part, after) = match nom_primitives::split_once_on(rest, " or ") {
+            Ok((_, pair)) => pair,
+            Err(_) => (rest, ""),
         };
-    crate::parser::oracle_keyword::parse_granted_keyword_fragment(tail.trim().trim_end_matches('.'))
+        keywords.extend(crate::parser::oracle_keyword::parse_granted_keyword_fragment(part.trim()));
+        rest = after;
+    }
+    keywords
 }
 
 pub(crate) fn push_or_filter_branch(filters: &mut Vec<TargetFilter>, filter: TargetFilter) {
@@ -7920,9 +8024,11 @@ pub(crate) fn parse_creature_subject_filter(subject: &str) -> Option<TargetFilte
             return Some(scoped_subject_filter(base, controller, has_other));
         }
         // CR 205.3m: Use parse_subtype for irregular plurals (Elves→Elf, Dwarves→Dwarf)
+        // CR 109.2: with no "creatures" head noun, the plural subtype names every
+        // permanent of that subtype.
         if let Some((canonical, _)) = parse_subtype(descriptor_text) {
             return Some(scoped_subject_filter(
-                TypedFilter::creature().subtype(canonical),
+                typed_filter_for_bare_subtype_noun(&canonical),
                 controller,
                 has_other,
             ));
@@ -8496,6 +8602,9 @@ pub(crate) fn parse_combat_rule_static_predicate_with_defended_nom(
         map(parse_must_be_blocked_requirement, |min_blockers| {
             (RuleStaticPredicate::MustBeBlocked { min_blockers }, None)
         }),
+        map(parse_must_be_blocked_by_exactly, |count| {
+            (RuleStaticPredicate::MustBeBlockedByExactly { count }, None)
+        }),
         value(
             (RuleStaticPredicate::Goaded, None),
             alt((tag("is goaded"), tag("are goaded"))),
@@ -8524,6 +8633,16 @@ pub(crate) fn parse_must_be_blocked_requirement(input: &str) -> OracleResult<'_,
             tag(" or more creatures if able"),
         ),
     ))
+    .parse(input)
+}
+
+/// CR 509.1c: "must be blocked by exactly one creature if able" (Nacatl War-Pride).
+pub(crate) fn parse_must_be_blocked_by_exactly(input: &str) -> OracleResult<'_, u32> {
+    nom::sequence::delimited(
+        tag("must be blocked by exactly "),
+        nom_primitives::parse_number,
+        (alt((tag(" creatures"), tag(" creature"))), tag(" if able")),
+    )
     .parse(input)
 }
 

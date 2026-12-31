@@ -42,6 +42,7 @@ use crate::types::ability::{
     ZoneRef,
 };
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
+use crate::types::ability::{ContinuousModification, StaticDefinition};
 use crate::types::ability::{TurnStartValue, TurnWindow};
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
@@ -8393,6 +8394,46 @@ pub(crate) fn parse_graveyard_keyword_grant_sentence(input: &str) -> OracleResul
     let (input, _keyword) = parse_keyword_name(input)?;
     let (input, _) = opt(tag(".")).parse(input)?;
     Ok((input, ()))
+}
+
+/// CR 611.3a + CR 702.66a + CR 607.2q: "if a <type> card with <keyword> was exiled
+/// with this creature's delve ability, this creature has <keyword>." (Soulflayer) —
+/// a static grant gated on the cards linked to this permanent by its delve payment,
+/// the source's linked-exile pool. Lowercased input, as for
+/// [`parse_graveyard_keyword_grant_sentence`].
+pub(crate) fn parse_delve_exile_keyword_grant_sentence(
+    input: &str,
+) -> OracleResult<'_, StaticDefinition> {
+    let (rest, _) = tag("if ").parse(input)?;
+    let (rest, card_text) = take_until(" was exiled with ").parse(rest)?;
+    let (rest, _) = tag(" was exiled with ").parse(rest)?;
+    let (rest, _) = parse_exiled_with_source_self_ref(rest)?;
+    let (rest, _) = tag("'s delve ability, ").parse(rest)?;
+    let (rest, _) = parse_exiled_with_source_self_ref(rest)?;
+    let (rest, _) = tag(" has ").parse(rest)?;
+    let (rest, keyword) = parse_keyword_name(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    let (filter, unread) = parse_type_phrase_folding(card_text);
+    if matches!(filter, TargetFilter::Any) || !unread.trim().is_empty() {
+        return Err(oracle_err(input));
+    }
+    let Ok(keyword) = keyword.parse::<Keyword>();
+    if matches!(keyword, Keyword::Unknown(_)) {
+        return Err(oracle_err(input));
+    }
+    let pool = TargetFilter::And {
+        filters: vec![
+            TargetFilter::ExiledBySource,
+            add_filter_property(filter, FilterProp::InZone { zone: Zone::Exile }),
+        ],
+    };
+    Ok((
+        rest,
+        StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .condition(StaticCondition::IsPresent { filter: Some(pool) })
+            .modifications(vec![ContinuousModification::AddKeyword { keyword }]),
+    ))
 }
 
 fn add_filter_property(filter: TargetFilter, prop: FilterProp) -> TargetFilter {

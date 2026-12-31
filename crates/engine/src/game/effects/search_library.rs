@@ -314,7 +314,14 @@ pub(crate) fn max_each_filter_assignment(
     }
     let mut slot_owner = vec![None; filters.len()];
     (0..candidates.len())
-        .filter(|&card| augment(card, &fits, &mut slot_owner, &mut vec![false; filters.len()]))
+        .filter(|&card| {
+            augment(
+                card,
+                &fits,
+                &mut slot_owner,
+                &mut vec![false; filters.len()],
+            )
+        })
         .count()
 }
 
@@ -443,15 +450,17 @@ pub(crate) fn selection_has_distinct_quality(
         }),
         // CR 202.1: distinct printed mana costs, the same key the distinct count
         // uses; a card without a mana cost contributes nothing.
-        SharedQuality::ManaCost => distinct_string_sets(state, chosen, |obj| {
-            crate::game::filter::object_shared_quality_values_public(
-                obj,
-                &SharedQuality::ManaCost,
-                &state.all_creature_types,
-            )
-            .into_iter()
-            .collect()
-        }),
+        SharedQuality::ManaCost | SharedQuality::CardTypeSet => {
+            distinct_string_sets(state, chosen, |obj| {
+                crate::game::filter::object_shared_quality_values_public(
+                    obj,
+                    quality,
+                    &state.all_creature_types,
+                )
+                .into_iter()
+                .collect()
+            })
+        }
     }
 }
 

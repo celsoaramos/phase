@@ -3,7 +3,9 @@
 
 use super::test_helpers::parse;
 use crate::types::ability::TurnWindow;
-use crate::types::ability::{DoubleTarget, Effect, ManaProduction, TargetFilter};
+use crate::types::ability::{
+    DoubleTarget, Effect, ManaProduction, QuantityExpr, QuantityRef, TargetFilter,
+};
 
 /// CR 106.1 + CR 109.1: Meteor Crater — "Choose a color of a permanent you
 /// control. Add one mana of that color." is the Mox Amber production.
@@ -8552,4 +8554,568 @@ fn each_creature_deals_damage_to_itself_equal_to_its_power() {
             .contains(&crate::types::ability::FilterProp::Tapped),
         "{tapped:?}"
     );
+}
+
+/// CR 608.2c + CR 122.1: "goad each creature that had a double strike counter put
+/// on it this way" goads the tracked set of the counter placement, not every
+/// creature (Spectacular Showdown); the bare "a counter" form stays the same.
+#[test]
+fn goad_each_creature_that_had_a_named_counter_put_on_it_this_way() {
+    let parsed = parse(
+        "Put a double strike counter on target creature, then goad each creature that had a double strike counter put on it this way.",
+        "Spectacular Showdown",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let sub = parsed.abilities[0].sub_ability.as_ref().expect("goad sub");
+    let Effect::GoadAll { target } = &*sub.effect else {
+        panic!("{:?}", sub.effect);
+    };
+    assert!(
+        matches!(target, TargetFilter::TrackedSetFiltered { .. }),
+        "{target:?}"
+    );
+}
+
+/// CR 608.2c: after a look/reveal puts one card onto the battlefield, the next
+/// bare "it" is that card (forwarded as `ParentTarget`), never the spell or the
+/// trigger's attacker (Aethermage's Touch, Winota, Joiner of Forces).
+#[test]
+fn it_after_a_dig_onto_the_battlefield_is_the_card_put_there() {
+    fn grant_target(def: &crate::types::ability::AbilityDefinition) -> TargetFilter {
+        let sub = def.sub_ability.as_ref().expect("grant sub");
+        let Effect::GenericEffect {
+            static_abilities, ..
+        } = &*sub.effect
+        else {
+            panic!("{:?}", sub.effect);
+        };
+        let affected = static_abilities[0].affected.clone().expect("affected");
+        assert!(
+            def.forward_result,
+            "the dig forwards the card it put: {affected:?}"
+        );
+        affected
+    }
+    let touch = parse(
+        "Reveal the top four cards of your library. You may put a creature card from among them onto the battlefield. It gains \"At the beginning of your end step, return this creature to its owner's hand.\" Then put the rest of the cards revealed this way on the bottom of your library in any order.",
+        "Aethermage's Touch",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert_eq!(
+        grant_target(&touch.abilities[0]),
+        TargetFilter::ParentTarget
+    );
+    let winota = parse(
+        "Whenever a non-Human creature you control attacks, look at the top six cards of your library. You may put a Human creature card from among them onto the battlefield tapped and attacking. It gains indestructible until end of turn. Put the rest of the cards on the bottom of your library in a random order.",
+        "Winota, Joiner of Forces",
+        &[],
+        &["Creature"],
+        &["Human", "Warrior"],
+    );
+    let execute = winota.triggers[0].execute.as_ref().expect("execute");
+    assert_eq!(grant_target(execute), TargetFilter::ParentTarget);
+}
+
+/// CR 400.1 + CR 406.1: a single return target located in exile ("target exiled
+/// card with flashback you own") moves from exile to hand, keeping the flashback
+/// and owner requirements.
+#[test]
+fn return_target_exiled_card_moves_from_exile() {
+    let parsed = parse(
+        "Return target exiled card with flashback you own to your hand.",
+        "Runic Repetition",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let Effect::ChangeZone {
+        origin,
+        destination,
+        target: TargetFilter::Typed(card),
+        ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("{:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(
+        (*origin, *destination),
+        (
+            Some(crate::types::zones::Zone::Exile),
+            crate::types::zones::Zone::Hand
+        )
+    );
+    assert_eq!(card.properties.len(), 3, "{card:?}");
+}
+
+/// CR 118.3 + CR 701.26b: "Untap <count> tapped creatures you control" is one
+/// chosen-object untap leg per creature named, beside the other costs of the
+/// line — one for "a", two for "two", fifteen for "fifteen" (Halo Fountain).
+#[test]
+fn untap_n_tapped_creatures_cost_is_one_untap_leg_per_creature() {
+    use crate::types::ability::{AbilityCost, FilterProp, TapStateChange};
+    let parsed = parse(
+        "{W}, {T}, Untap a tapped creature you control: Create a 1/1 green and white Citizen creature token.\n{W}{W}, {T}, Untap two tapped creatures you control: Draw a card.\n{W}{W}{W}{W}{W}, {T}, Untap fifteen tapped creatures you control: You win the game.",
+        "Halo Fountain",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let untap_legs = |index: usize| {
+        let Some(AbilityCost::Composite { costs }) = &parsed.abilities[index].cost else {
+            panic!("{:?}", parsed.abilities[index].cost);
+        };
+        costs
+            .iter()
+            .filter(|cost| {
+                let AbilityCost::EffectCost { effect } = cost else {
+                    return false;
+                };
+                matches!(
+                    effect.as_ref(),
+                    Effect::SetTapState {
+                        state: TapStateChange::Untap,
+                        target: TargetFilter::Typed(creature),
+                        ..
+                    } if creature.properties.contains(&FilterProp::Tapped)
+                ) && cost.chosen_object_effect_filter().is_some()
+            })
+            .count()
+    };
+    assert_eq!([untap_legs(0), untap_legs(1), untap_legs(2)], [1, 2, 15]);
+}
+
+/// CR 601.2c + CR 702.33d: in "If this spell was kicked, it deals … to target
+/// …", "it" is the spell and the clause declares its own target — even when
+/// the amount reads the earlier target (Orim's Thunder) and when no earlier
+/// instruction targets at all (Unstable Footing).
+#[test]
+fn kicked_damage_clause_keeps_the_target_it_declares() {
+    use crate::types::ability::TypeFilter;
+    let kicked_damage_target = |oracle: &str, name: &str| {
+        let parsed = parse(oracle, name, &[], &["Instant"], &[]);
+        let sub = parsed.abilities[0]
+            .sub_ability
+            .as_ref()
+            .unwrap_or_else(|| panic!("{parsed:#?}"));
+        let Effect::DealDamage { target, .. } = &*sub.effect else {
+            panic!("{:?}", sub.effect);
+        };
+        target.clone()
+    };
+    let orim = kicked_damage_target(
+        "Kicker {R} (You may pay an additional {R} as you cast this spell.)\nDestroy target artifact or enchantment. If this spell was kicked, it deals damage equal to that permanent's mana value to target creature.",
+        "Orim's Thunder",
+    );
+    let TargetFilter::Typed(creature) = &orim else {
+        panic!("{orim:?}");
+    };
+    assert_eq!(creature.type_filters, vec![TypeFilter::Creature]);
+    let footing = kicked_damage_target(
+        "Kicker {R} (You may pay an additional {R} as you cast this spell.)\nDamage can't be prevented this turn. If this spell was kicked, it deals 5 damage to target player or planeswalker.",
+        "Unstable Footing",
+    );
+    assert!(
+        !matches!(footing, TargetFilter::ParentTarget),
+        "{footing:?}"
+    );
+}
+
+#[test]
+fn doubling_counters_on_the_creatures_that_got_one_this_way_reads_the_tracked_set() {
+    let parsed = parse(
+        "Put a +1/+1 counter on target creature you control, then double the number of +1/+1 counters on each creature that had a +1/+1 counter put on it this way.",
+        "Fangs of Kalonia",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let def = &parsed.abilities[0];
+    let sub = def.sub_ability.as_ref().expect("doubling sub");
+    let Effect::MultiplyCounter { target, .. } = &*sub.effect else {
+        panic!("{:?}", sub.effect);
+    };
+    assert!(
+        matches!(target, TargetFilter::TrackedSetFiltered { .. }),
+        "{target:?} / parent {:?}",
+        def
+    );
+}
+
+#[test]
+fn cast_from_among_cards_revealed_this_way_is_the_peeked_set() {
+    let parsed = parse(
+        "Whenever you cast a spell from your hand, reveal the top X cards of your library, where X is that spell's mana value. You may cast a spell with mana value X or less from among cards revealed this way without paying its mana cost. Put the rest on the bottom of your library in a random order.",
+        "Sunbird's Invocation",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let cast = execute.sub_ability.as_ref().expect("cast sub");
+    let Effect::CastFromZone {
+        target,
+        driver,
+        constraint,
+        ..
+    } = &*cast.effect
+    else {
+        panic!("{:?}", cast.effect);
+    };
+    assert!(
+        matches!(target, TargetFilter::ExiledBySource)
+            && matches!(
+                driver,
+                crate::types::ability::CastFromZoneDriver::DuringResolution
+            ),
+        "{:?}",
+        cast
+    );
+    let bound = format!("{constraint:?}");
+    assert!(
+        bound.contains("ManaValue") && bound.contains("EventSource"),
+        "X is the cast spell's mana value: {bound}"
+    );
+}
+
+/// CR 608.2c: "Its owner shuffles it into their library, then investigates."
+/// (Blink) — the elided subject of "investigates" is the owner who moved the
+/// card, not the ability's controller.
+#[test]
+fn then_continuation_after_an_owner_move_runs_for_that_owner() {
+    let def = crate::parser::oracle_effect::parse_effect_chain(
+        "Choose target creature. Its owner shuffles it into their library, then investigates.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let mut node = Some(&def);
+    let mut scope = None;
+    while let Some(current) = node {
+        if matches!(current.effect.as_ref(), Effect::Investigate) {
+            scope = Some(current.player_scope.clone());
+        }
+        node = current.sub_ability.as_deref();
+    }
+    let published = format!("{scope:?}");
+    assert!(
+        published.contains("TrackedSetPossessor")
+            && published.contains("Owner")
+            && published.contains("OwnerLibraryShuffleSubject"),
+        "the shuffle's owners investigate: {def:#?}"
+    );
+}
+
+/// CR 611.2c: "That spell has undaunted." after a cast-from-exile grant gives
+/// the keyword to the spell cast through it (a player grant of
+/// `CastWithKeyword` keyed to the exiled card), never to the trigger's source.
+#[test]
+fn that_spell_has_keyword_rides_the_exile_cast_grant() {
+    let def = crate::parser::oracle_effect::parse_effect_chain(
+        "Look at the top four cards of your library. You may exile a creature card from among them. Put the rest on the bottom of your library in any order. For as long as that card remains exiled, you may cast it. That spell has undaunted.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let text = format!("{def:?}");
+    assert!(
+        text.contains("CastWithKeyword")
+            && text.contains("Undaunted")
+            && !text.contains("TriggeringSource"),
+        "{def:#?}"
+    );
+}
+
+/// CR 115.1a + CR 109.1: "target creatures and/or other planeswalkers" is a
+/// union of both classes; the planeswalker leg excludes the source.
+#[test]
+fn and_or_other_type_leg_joins_the_target_union() {
+    use crate::types::ability::{FilterProp, TypeFilter};
+    let def = crate::parser::oracle_effect::parse_effect_chain(
+        "Destroy up to three target creatures and/or other planeswalkers.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let Effect::Destroy { target, .. } = def.effect.as_ref() else {
+        panic!("{def:#?}");
+    };
+    let TargetFilter::Or { filters } = target else {
+        panic!("{target:#?}");
+    };
+    let legs: Vec<_> = filters
+        .iter()
+        .map(|leg| match leg {
+            TargetFilter::Typed(typed) => (
+                typed.type_filters.clone(),
+                typed.properties.contains(&FilterProp::Another),
+            ),
+            other => panic!("{other:#?}"),
+        })
+        .collect();
+    assert_eq!(
+        legs,
+        vec![
+            (vec![TypeFilter::Creature], false),
+            (vec![TypeFilter::Planeswalker], true)
+        ]
+    );
+}
+
+/// CR 603.2c + CR 608.2d: "become a copy of an artifact or creature card from
+/// among those cards" in a batched trigger picks one of the trigger's cards as
+/// the copy resolves — a batch-member filter chosen at resolution, not a
+/// stack target over the battlefield.
+#[test]
+fn copy_from_among_those_cards_is_a_resolution_choice_of_the_batch() {
+    use crate::types::ability::{FilterProp, TargetChoiceTiming};
+    let parsed = parse(
+        "Whenever one or more cards leave your graveyard, put a +1/+1 counter on this creature, then you may have this creature become a copy of an artifact or creature card from among those cards until end of turn.",
+        "Spirit of Resilience",
+        &[],
+        &["Creature"],
+        &["Spirit", "Warrior"],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let copy = execute.sub_ability.as_deref().expect("copy");
+    let Effect::BecomeCopy { target, .. } = copy.effect.as_ref() else {
+        panic!("{copy:#?}");
+    };
+    assert!(
+        crate::types::ability::filter_contains_filter_prop(target, &|prop| matches!(
+            prop,
+            FilterProp::TriggerBatchMember
+        )),
+        "{target:#?}"
+    );
+    assert_eq!(copy.target_choice_timing, TargetChoiceTiming::Resolution);
+}
+
+/// CR 607.2a + CR 608.2c: "if there are four or more cards exiled with this
+/// artifact, choose one of them at random" picks from the artifact's linked
+/// exile pile, whoever owns those cards — not from every card its controller
+/// owns in exile.
+#[test]
+fn one_of_them_after_linked_exile_count_reads_the_linked_pile() {
+    use crate::types::ability::{CardSelectionMode, ZoneChoiceCandidateSource, ZoneOwner};
+    let parsed = parse(
+        "Imprint — Whenever a player casts an instant or sorcery spell from their hand, exile it instead of putting it into a graveyard as it resolves.\nAt the beginning of your upkeep, if there are four or more cards exiled with this artifact, choose one of them at random. You may cast it without paying its mana cost.",
+        "River Song's Diary",
+        &[],
+        &["Artifact"],
+        &["Book"],
+    );
+    let upkeep = parsed.triggers[1].execute.as_deref().expect("execute");
+    let Effect::ChooseFromZone {
+        zone_owner,
+        filter,
+        candidate_source,
+        selection,
+        ..
+    } = upkeep.effect.as_ref()
+    else {
+        panic!("{upkeep:#?}");
+    };
+    assert_eq!(*zone_owner, ZoneOwner::AllOwners);
+    assert_eq!(filter.as_ref(), Some(&TargetFilter::ExiledBySource));
+    assert_eq!(*candidate_source, ZoneChoiceCandidateSource::Direct);
+    assert_eq!(*selection, CardSelectionMode::Random);
+}
+
+/// CR 102.1 + CR 601.2: "Whenever another player casts a spell from anywhere
+/// other than their hand" scopes the caster to every player but you.
+#[test]
+fn another_player_casts_scopes_the_caster_to_not_you() {
+    let parsed = parse(
+        "Whenever another player casts a spell from anywhere other than their hand, draw a card.",
+        "Aerial Extortionist",
+        &[],
+        &["Creature"],
+        &["Bird", "Soldier"],
+    );
+    let trigger = &parsed.triggers[0];
+    assert_eq!(
+        trigger.valid_target,
+        Some(TargetFilter::Not {
+            filter: Box::new(TargetFilter::Controller)
+        }),
+        "{trigger:#?}"
+    );
+}
+
+/// CR 903.3: "from another legendary source that's not a commander" excludes a
+/// commander from the SOURCE filter of the copied ability.
+#[test]
+fn ability_source_not_a_commander_restricts_the_source() {
+    let parsed = parse(
+        "{1}, {T}: Copy target activated or triggered ability you control from another legendary source that's not a commander. You may choose new targets for the copy. (Mana abilities can't be targeted.)",
+        "The Peregrine Dynamo",
+        &[],
+        &["Artifact", "Creature"],
+        &["Construct"],
+    );
+    let debug = format!("{:?}", parsed.abilities[0].effect);
+    assert!(
+        debug.contains("AbilitySourceMatches")
+            && debug.contains("IsCommander")
+            && debug.contains("Legendary"),
+        "{debug}"
+    );
+}
+
+/// CR 608.2d: "that player may A or B" — the subject's may covers the whole
+/// choice, and that player (not the controller) chooses the option.
+#[test]
+fn that_player_may_a_or_b_is_one_optional_choice_by_that_player() {
+    use crate::types::ability::PlayerFilter;
+    let parsed = parse(
+        "At the beginning of each player's upkeep, that player may put a doom counter on this artifact or remove a doom counter from it. Then if it has three or more doom counters on it, sacrifice this artifact. When you do, it deals 6 damage to each creature.",
+        "Lavabrink Floodgates",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(execute.optional, "{execute:#?}");
+    let Effect::ChooseOneOf {
+        chooser, branches, ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("{execute:#?}");
+    };
+    assert_eq!(*chooser, PlayerFilter::ScopedPlayer);
+    assert!(
+        branches.iter().all(|branch| !branch.optional),
+        "{branches:#?}"
+    );
+}
+
+/// CR 115.1 + CR 118.1 + CR 608.2c: "you may pay an amount of {E} equal to
+/// target nonland permanent's mana value. When you do, destroy that permanent."
+/// The payment's amount announces the target, and the reflexive destroy names it.
+#[test]
+fn energy_amount_equal_to_a_targets_mana_value_announces_the_destroyed_target() {
+    let t = "When this creature dies, you may pay an amount of {E} equal to target nonland permanent's mana value. When you do, destroy that permanent.";
+    let parsed = crate::parser::parse_oracle_text(
+        t,
+        "Behemoth of Vault 0",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let Effect::PayCost {
+        cost: crate::types::ability::AbilityCost::PayEnergy { amount },
+        ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("{execute:#?}");
+    };
+    assert!(
+        matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::TargetObjectManaValue { .. }
+            }
+        ),
+        "{amount:?}"
+    );
+    let sub = execute.sub_ability.as_deref().expect("reflexive destroy");
+    assert!(matches!(
+        sub.effect.as_ref(),
+        Effect::Destroy {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+}
+
+/// CR 109.2 + CR 400.1: in "target spell, nonland permanent, or card in a
+/// graveyard" (Endless Detour) the zone belongs to the bare "card" leg only:
+/// the spell is on the stack, the permanent on the battlefield, and the card
+/// may be any card in a graveyard, lands included. Bare type legs borrow the
+/// trailing noun instead, and share its zone.
+#[test]
+fn a_trailing_card_in_a_graveyard_keeps_its_zone_to_itself() {
+    use crate::types::ability::{FilterProp, TypeFilter, TypedFilter};
+    use crate::types::zones::Zone;
+    let card_in_graveyard = TargetFilter::Typed(TypedFilter {
+        type_filters: vec![TypeFilter::Card],
+        properties: vec![FilterProp::InZone {
+            zone: Zone::Graveyard,
+        }],
+        ..Default::default()
+    });
+    let nonland_permanent = TargetFilter::Typed(TypedFilter {
+        type_filters: vec![
+            TypeFilter::Permanent,
+            TypeFilter::Non(Box::new(TypeFilter::Land)),
+        ],
+        ..Default::default()
+    });
+    for (text, expected) in [
+        (
+            "target spell, nonland permanent, or card in a graveyard",
+            vec![
+                TargetFilter::StackSpell,
+                nonland_permanent.clone(),
+                card_in_graveyard.clone(),
+            ],
+        ),
+        (
+            "target nonland permanent or card in a graveyard",
+            vec![nonland_permanent.clone(), card_in_graveyard.clone()],
+        ),
+        (
+            "target spell or card in a graveyard",
+            vec![TargetFilter::StackSpell, card_in_graveyard.clone()],
+        ),
+    ] {
+        let (filter, rest) = crate::parser::oracle_target::parse_target(text);
+        assert_eq!(rest, "", "{text}");
+        assert_eq!(filter, TargetFilter::Or { filters: expected }, "{text}");
+    }
+    // Bare type legs borrow the trailing noun, so they keep its zone (Rob the
+    // Hoard): every leg is a card in your graveyard.
+    let (filter, _) = crate::parser::oracle_target::parse_target(
+        "target artifact, enchantment, or legendary card from your graveyard",
+    );
+    let TargetFilter::Or { filters } = filter else {
+        panic!("expected Or: {filter:?}");
+    };
+    assert_eq!(filters.len(), 3);
+    for leg in &filters {
+        assert!(
+            matches!(leg, TargetFilter::Typed(typed) if typed.properties.contains(&FilterProp::InZone {
+                zone: Zone::Graveyard,
+            })),
+            "{leg:?}"
+        );
+    }
+}
+
+/// CR 107.3a + CR 601.2b: "Kicker {X}. X can't be 0." (Thieving Skydiver) is a
+/// floor on the X announced with the kicker. The permanent spell has no spell
+/// ability, so the floor is one of the card's announcement bounds.
+#[test]
+fn x_cant_be_zero_beside_a_kicker_x_is_an_announcement_floor() {
+    use crate::types::ability::{CastingRestriction, Comparator};
+    let r = parse(
+        "Kicker {X}. X can't be 0. (You may pay an additional {X} as you cast this spell.)\nFlying\nWhen this creature enters, if it was kicked, gain control of target artifact with mana value X or less. If that artifact is an Equipment, attach it to this creature.",
+        "Thieving Skydiver",
+        &[
+            crate::types::keywords::Keyword::Flying,
+            crate::types::keywords::Keyword::Kicker(crate::types::mana::ManaCost::Cost {
+                shards: vec![crate::types::mana::ManaCostShard::X],
+                generic: 0,
+            }),
+        ],
+        &["Creature"],
+        &["Human", "Rogue"],
+    );
+    assert_eq!(
+        r.casting_restrictions,
+        vec![CastingRestriction::AnnouncedXBound {
+            comparator: Comparator::GE,
+            bound: QuantityExpr::Fixed { value: 1 },
+        }]
+    );
+    assert!(r.additional_cost.is_some());
 }

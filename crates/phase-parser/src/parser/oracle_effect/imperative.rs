@@ -3934,13 +3934,17 @@ pub(super) fn parse_targeted_action_ast(
                 // CR 608.2c: A population can name the source zone with a
                 // location ("in your graveyard") even when the return does
                 // not have a "from" phrase. BounceAll scans the battlefield.
+                // CR 400.1 + CR 406.1: a single target located off the
+                // battlefield the same way ("target exiled card with
+                // flashback you own", Runic Repetition) moves from that zone,
+                // not from the battlefield a bare bounce reads.
                 let origin = if is_mass {
                     match target.population_zones().as_slice() {
                         [zone] if *zone != Zone::Battlefield => Some(*zone),
                         _ => origin,
                     }
                 } else {
-                    origin
+                    origin.or_else(|| explicit_off_battlefield_location(&target))
                 };
                 if is_mass && origin.is_none() && !spans_zones {
                     // CR 205.3a + CR 608.2c: a mass bounce may carry its
@@ -6721,6 +6725,21 @@ fn parse_hand_reveal_target_and_card_filter(
             ),
             tag::<_, _, OracleError<'_>>("any number of "),
         ),
+        // CR 107.3f + CR 701.20a: "reveal X <type> cards in your hand" — X is not
+        // defined anywhere else, so its controller chooses it as the reveal
+        // happens, by choosing which matching cards to reveal (Nightshade
+        // Assassin); later instructions read X as the number revealed
+        // (`compute_sentence_where_x`). An untyped "X cards from <hand>" keeps the
+        // counted reveal below.
+        value(
+            (
+                ObjectSelectionCardinality::AnyNumber,
+                " cards",
+                " cards in ",
+                " cards from ",
+            ),
+            terminated(tag("x "), not(tag("cards"))),
+        ),
         // CR 608.2d: "up to <N> [type] cards from your hand" (Vault 21: House
         // Gambit) — the bounded form of "any number": zero through N matching
         // cards, and only the chosen ones are revealed.
@@ -8319,6 +8338,23 @@ pub(super) fn parse_choose_ast(
     // "an opponent chooses N of them" — anaphoric reference to a previously
     // revealed/exiled set, producing ChooseFromZone.
     if let Some((count, chooser, selection)) = parse_choose_anaphoric(lower) {
+        // CR 607.2a + CR 608.2c: "if there are four or more cards exiled with
+        // this artifact, choose one of them" (River Song's Diary) — the pronoun
+        // names the source's linked exile pile its intervening-if counted,
+        // whoever owns those cards, unless an earlier clause of this ability
+        // produced a nearer set.
+        if super::intervening_if_linked_exile_pool(ctx) {
+            return Some(ChooseImperativeAst::FromZone {
+                count,
+                zones: vec![Zone::Exile],
+                zone_owner: ZoneOwner::AllOwners,
+                filter: TargetFilter::ExiledBySource,
+                chooser,
+                up_to: false,
+                selection,
+                candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+            });
+        }
         return Some(ChooseImperativeAst::FromTrackedSet {
             count,
             chooser,
@@ -12816,6 +12852,27 @@ fn prevent_recipient_phrase(lower: &str) -> Option<(&str, &str)> {
 /// creature" / "the creature" / "it") can bind to via `ParentTarget`. When
 /// false the anaphor recognizer is a no-op and the target falls back to `Any`.
 
+/// CR 400.1 + CR 406.1: the one zone every leg of a single return target names
+/// with an explicit location ("target exiled card with flashback you own"),
+/// when that zone is not the battlefield. `None` when any leg names no
+/// location or the legs disagree.
+fn explicit_off_battlefield_location(target: &TargetFilter) -> Option<Zone> {
+    fn leg_zone(filter: &TargetFilter) -> Option<Zone> {
+        match filter {
+            TargetFilter::Typed(typed) => typed.properties.iter().find_map(|prop| match prop {
+                FilterProp::InZone { zone } => Some(*zone),
+                _ => None,
+            }),
+            TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+                let mut zones = filters.iter().map(leg_zone);
+                let first = zones.next()??;
+                zones.all(|zone| zone == Some(first)).then_some(first)
+            }
+            _ => None,
+        }
+    }
+    leg_zone(target).filter(|zone| *zone != Zone::Battlefield)
+}
 #[cfg(test)]
 fn parse_prevent_effect(text: &str, parent_target_available: bool) -> Effect {
     parse_prevent_effect_with_context(text, parent_target_available, None)
@@ -14101,6 +14158,7 @@ pub(super) fn parse_put_ast(
                 library_position,
                 library_shuffle: _,
                 random_order,
+                face_down_profile,
                 ..
             } => {
                 // CR 608.2c: "Put all <filter> revealed this way into <z1> and
@@ -14141,6 +14199,7 @@ pub(super) fn parse_put_ast(
                     random_order,
                     rest_destination,
                     rest_library_position,
+                    face_down_profile,
                 })
             }
             Effect::ChangeZone {
@@ -14152,6 +14211,7 @@ pub(super) fn parse_put_ast(
                 enters_attacking,
                 up_to,
                 enter_with_counters,
+                face_down_profile,
                 ..
             } => {
                 // CR 608.2c + CR 400.7: A bare "put those cards / put them onto
@@ -14183,6 +14243,7 @@ pub(super) fn parse_put_ast(
                     tracked_pick,
                     enter_with_counters,
                     attach_host,
+                    face_down_profile,
                 })
             }
             _ => None,
@@ -14257,6 +14318,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
             // complement move, which `lower_imperative_family_ast` emits; the
             // bare (non-partition) lowering never carries it.
             rest_library_position: _,
+            face_down_profile,
         } => {
             // CR 110.2a: fail closed. This lowering receives NO text, which
             // is exactly why `EntersUnderSpec::UnboundAnaphor` carries the
@@ -14278,7 +14340,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
                 enters_attacking: false,
                 enter_with_counters: vec![],
                 conditional_enter_with_counters: vec![],
-                face_down_profile: None,
+                face_down_profile,
                 library_position,
                 library_shuffle: Default::default(),
                 random_order,
@@ -14298,6 +14360,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
             tracked_pick,
             enter_with_counters,
             attach_host,
+            face_down_profile,
         } => {
             // CR 303.4i: a host is installed as an `Attach` sub by
             // `lower_imperative_family_ast`, the only producer of this AST's
@@ -14365,7 +14428,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
                     enters_attacking: false,
                     enter_with_counters: vec![],
                     conditional_enter_with_counters: vec![],
-                    face_down_profile: None,
+                    face_down_profile: face_down_profile.clone(),
                     library_position: None,
                     library_shuffle: Default::default(),
                     random_order: false,
@@ -14388,7 +14451,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
                     up_to,
                     enter_with_counters,
                     conditional_enter_with_counters: vec![],
-                    face_down_profile: None,
+                    face_down_profile,
                     enters_modified_if: None,
                 }
             }
@@ -15698,19 +15761,25 @@ pub(super) fn lower_shuffle_ast(ast: ShuffleImperativeAst) -> ParsedEffectClause
 }
 
 /// CR 122.1 + CR 608.2c: Lower a multi-typed counter list to a ParsedEffectClause
-/// whose primary effect retains the shared recipient. Later source-bound entries
-/// preserve `SelfRef`; other entries use `ParentTarget` to reuse the chosen or
-/// anaphoric recipient. Both are context-ref filters, so later entries introduce
-/// no additional target-selection slots.
+/// whose primary effect retains the shared recipient. A recipient the head reads
+/// from context instead of announcing (`SelfRef`, the object an earlier
+/// instruction created or manifested, the triggering object) is named again by
+/// every later entry, since it reads the same object at each link; other entries
+/// use `ParentTarget` to reuse the chosen recipient. Both are context-ref
+/// filters, so later entries introduce no additional target-selection slots.
 pub(super) fn lower_put_counter_list(
     entries: Vec<(crate::types::counter::CounterType, QuantityExpr)>,
     target: TargetFilter,
     multi_target: Option<MultiTargetSpec>,
 ) -> ParsedEffectClause {
-    let later_target = if matches!(&target, TargetFilter::SelfRef) {
-        TargetFilter::SelfRef
-    } else {
-        TargetFilter::ParentTarget
+    // CR 608.2c + CR 701.62a: "manifest dread, then put two +1/+1 counters and
+    // a trample counter on that creature" — every kind lands on the one
+    // manifested creature, which has no announced target for `ParentTarget`.
+    let later_target = match &target {
+        TargetFilter::SelfRef | TargetFilter::LastCreated | TargetFilter::TriggeringSource => {
+            target.clone()
+        }
+        _ => TargetFilter::ParentTarget,
     };
     let mut iter = entries.into_iter();
     let (first_type, first_count) = iter
@@ -18021,6 +18090,14 @@ pub(super) fn that_player_library_filter(ctx: &ParseContext) -> TargetFilter {
     }
     if matches!(ctx.relative_player_scope, Some(ControllerRef::ScopedPlayer)) {
         return TargetFilter::ScopedPlayer;
+    }
+    // CR 608.2c + CR 109.4: after "choose an opponent [at random]", "that
+    // player's library" is the chosen player's (The Ruinous Powers), through
+    // the same anaphor filter "that player mills" uses.
+    if let Some(filter) =
+        super::subject::chosen_player_anaphor_filter(ctx.relative_player_scope.as_ref())
+    {
+        return filter;
     }
     if matches!(ctx.relative_player_scope, Some(ControllerRef::TargetPlayer)) {
         return TargetFilter::TriggeringPlayer;
@@ -23866,6 +23943,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             random_order,
             rest_destination: Some(rest_destination),
             rest_library_position,
+            face_down_profile,
         }) => {
             // CR 110.2a: fail closed before the partition is materialized — a
             // wrong controller on the primary pile would otherwise ship
@@ -23923,7 +24001,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 enters_attacking: false,
                 enter_with_counters: vec![],
                 conditional_enter_with_counters: vec![],
-                face_down_profile: None,
+                face_down_profile,
                 // CR 401.4: `library_position` is the PRIMARY move's own
                 // position (set only when the primary destination is a library
                 // pile); randomness for the primary is routed above.
@@ -23982,6 +24060,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             tracked_pick,
             enter_with_counters,
             attach_host: Some(host),
+            face_down_profile,
         }) => {
             // CR 110.2a: fail closed before the attachment is installed; an
             // executable Attach beneath an honest gap would attach a permanent
@@ -24006,6 +24085,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 tracked_pick,
                 enter_with_counters,
                 attach_host: None,
+                face_down_profile,
             }));
             clause.multi_target = multi_target;
             // CR 701.3a: the moved object is SelfRef; the host is the iterated
@@ -24036,6 +24116,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             tracked_pick,
             enter_with_counters,
             attach_host: None,
+            face_down_profile,
         }) => {
             let effect = lower_put_ast(PutImperativeAst::ZoneChange {
                 origin,
@@ -24050,6 +24131,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 tracked_pick,
                 enter_with_counters,
                 attach_host: None,
+                face_down_profile,
             });
             let mut clause = parsed_clause(effect);
             clause.multi_target = Some(*choice_count);
@@ -27044,6 +27126,30 @@ mod tests {
                 next = def.sub_ability.as_deref();
             }
             assert!(next.is_none(), "the list terminates after its final entry");
+        }
+    }
+
+    /// CR 608.2c: a recipient read from context is named by every later entry.
+    #[test]
+    fn put_counter_list_repeats_a_context_read_recipient() {
+        let entries = vec![
+            (CounterType::Plus1Plus1, QuantityExpr::Fixed { value: 2 }),
+            (
+                CounterType::Keyword(KeywordKind::Trample),
+                QuantityExpr::Fixed { value: 1 },
+            ),
+        ];
+        for target in [TargetFilter::LastCreated, TargetFilter::TriggeringSource] {
+            let clause = lower_put_counter_list(entries.clone(), target.clone(), None);
+            let later = clause.sub_ability.as_deref().expect("second entry");
+            assert_eq!(
+                later.effect.as_ref(),
+                &Effect::PutCounter {
+                    counter_type: CounterType::Keyword(KeywordKind::Trample),
+                    count: QuantityExpr::Fixed { value: 1 },
+                    target,
+                }
+            );
         }
     }
 
@@ -41770,9 +41876,8 @@ mod tests {
 
     /// Behemoth of Vault 0 ("…you may pay an amount of {E} equal to target
     /// nonland permanent's mana value…") still reaches the separate
-    /// `an amount of {e} equal to` arm: an energy cost, never scaled. Only the
-    /// variant is pinned for its verbatim tail (today's amount is the
-    /// quantity-parser fallback, not derived from the card).
+    /// `an amount of {e} equal to` arm: an energy cost, never scaled, whose
+    /// amount reads the announced target's mana value.
     #[test]
     fn pay_any_amount_fold_keeps_energy_equal_to_arm_reachable() {
         let behemoth = parse_pay_residue_cost(
@@ -41783,7 +41888,11 @@ mod tests {
             matches!(
                 behemoth,
                 Some(PayResidueCost {
-                    cost: AbilityCost::PayEnergy { .. },
+                    cost: AbilityCost::PayEnergy {
+                        amount: QuantityExpr::Ref {
+                            qty: QuantityRef::TargetObjectManaValue { .. }
+                        }
+                    },
                     scale: None,
                 })
             ),
@@ -42745,6 +42854,7 @@ mod put_attach_host_lowering_tests {
             tracked_pick: AnaphorNumber::Plural,
             enter_with_counters: Vec::new(),
             attach_host,
+            face_down_profile: None,
         })
     }
 

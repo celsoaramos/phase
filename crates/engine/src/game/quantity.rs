@@ -2812,6 +2812,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -2867,6 +2868,35 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
+}
+
+/// CR 608.2c + CR 608.2b: the targets a count of "the chosen permanents" reads. An
+/// instruction that holds no target of its own ("Then if one or more of the chosen
+/// permanents are still on the battlefield" — Disorienting Choice) reads the
+/// resolving spell's or ability's: its legal announced targets that are still the
+/// objects announced (CR 400.7).
+fn chosen_targets_for_count<'a>(
+    state: &GameState,
+    targets: &'a [TargetRef],
+    ability: Option<&ResolvedAbility>,
+) -> std::borrow::Cow<'a, [TargetRef]> {
+    let Some(ability) = ability.filter(|_| targets.is_empty()) else {
+        return targets.into();
+    };
+    let root = crate::game::targeting::resolving_root_ability(state, ability);
+    if std::ptr::eq(root, ability) {
+        return targets.into();
+    }
+    crate::game::ability_utils::declared_target_entries_in_chain(root)
+        .into_iter()
+        .enumerate()
+        .filter(|(slot, entry)| {
+            !root.illegal_target_slots.contains(slot)
+                && entry.pin.as_ref().is_none_or(|pin| pin.is_current(state))
+        })
+        .map(|(_, entry)| entry.target)
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// CR 115.1 + CR 115.3 + CR 601.2c: how many distinct objects and players among
@@ -2986,7 +3016,8 @@ pub(crate) fn continuous_modification_dynamic_quantity(
         | ContinuousModification::RetainAllOtherAbilitiesFromSource
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
-        | ContinuousModification::RemoveManaCost => None,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => None,
     }
 }
 
@@ -3221,6 +3252,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -3586,6 +3618,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::EventContextActivationPayment { .. }
@@ -3924,6 +3957,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -6708,7 +6742,7 @@ fn resolve_ref(
             ctx,
             targets,
             ability,
-            |obj| obj.power,
+            |obj| creature_pt(obj, obj.power),
             |lki| lki.power,
         ),
         // CR 208.4b + CR 613.4a-b: base power is the current layer-7a/7b
@@ -6719,7 +6753,7 @@ fn resolve_ref(
             ctx,
             targets,
             ability,
-            |obj| obj.layer_base_power.or(obj.base_power),
+            |obj| creature_pt(obj, obj.layer_base_power.or(obj.base_power)),
             |lki| lki.base_power,
         ),
         QuantityRef::Intensity {
@@ -6741,7 +6775,7 @@ fn resolve_ref(
             ctx,
             targets,
             ability,
-            |obj| obj.toughness,
+            |obj| creature_pt(obj, obj.toughness),
             |lki| lki.toughness,
         ),
         QuantityRef::ObjectManaValue { scope } => {
@@ -6772,7 +6806,7 @@ fn resolve_ref(
         // instances of "target" counts once — restricted to `filter`'s class.
         QuantityRef::TargetCount { filter } => count_distinct_chosen_targets(
             state,
-            targets,
+            chosen_targets_for_count(state, targets, ability).iter(),
             filter.as_ref(),
             ctx.source,
             ctx.controller.unwrap_or(controller),
@@ -7651,6 +7685,8 @@ fn resolve_ref(
             .last_effect_excess_amount
             .or_else(|| enclosing_trigger_event_excess(state))
             .unwrap_or(0),
+        // CR 608.2h + CR 706.4: the damage event alone, never the die result.
+        QuantityRef::TriggeringDamageAmount => enclosing_trigger_event_amount(state).unwrap_or(0),
         // CR 608.2c: If an earlier effect in this same resolution captured an
         // explicit object context, use that object before the original trigger
         // event. This covers "sacrifice another creature. ... that creature's
@@ -10782,6 +10818,18 @@ where
         Some(Zone::Battlefield),
         |id| read_object_pt_by_id(state, id, obj_extract, lki_extract),
     )
+}
+
+/// CR 208.3: a noncreature permanent has no power or toughness, even with a
+/// power and toughness printed on it, so a live battlefield read of one is 0
+/// (Arwen, Weaver of Hope enchanted by One with the Stars grants none). Off the
+/// battlefield, an object keeps its printed values.
+fn creature_pt(obj: &crate::game::game_object::GameObject, value: Option<i32>) -> Option<i32> {
+    if obj.zone == Zone::Battlefield && !obj.card_types.core_types.contains(&CoreType::Creature) {
+        Some(0)
+    } else {
+        value
+    }
 }
 
 fn resolve_object_pt<F, G>(
@@ -28065,6 +28113,14 @@ mod tests {
         );
         state.objects.get_mut(&source).unwrap().power = Some(4);
         state.objects.get_mut(&source).unwrap().toughness = Some(3);
+        // CR 208.3: only a creature permanent has power.
+        state
+            .objects
+            .get_mut(&source)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(crate::types::card_type::CoreType::Creature);
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
             source_id: source,
             target: TargetRef::Player(PlayerId(1)),

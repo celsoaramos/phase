@@ -618,6 +618,9 @@ pub struct DeclaredSlotEntry {
     pub index: Option<usize>,
     /// The slot's target filter, matched against a demonstrative's noun.
     pub filter: TargetFilter,
+    /// CR 601.2c: the player the text makes choose this target ("that opponent
+    /// chooses target creature"); `None` for the ability's controller.
+    pub chooser: Option<TargetFilter>,
 }
 
 /// CR 608.2c: how the immediately preceding instruction produced the chain's
@@ -1762,6 +1765,16 @@ impl ParseContext {
             trigger_condition_scope: self.trigger_condition_scope,
             departure_subject_noun: self.departure_subject_noun(),
             demonstrative_object_ref: self.event_mana_value_pin().map(|pin| Box::new(pin.clone())),
+            // CR 205.3i + CR 608.2c: "each land you control of that type" (March from
+            // Velis Vel) is read against the land type chosen earlier in the chain.
+            pending_choice_type: self.pending_choice_type.clone().filter(|choice| {
+                matches!(
+                    choice,
+                    crate::types::ability::ChoiceType::LandType
+                        | crate::types::ability::ChoiceType::NonbasicLandType
+                        | crate::types::ability::ChoiceType::BasicLandType
+                )
+            }),
             ..Self::default()
         }
     }

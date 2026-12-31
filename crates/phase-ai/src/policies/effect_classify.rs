@@ -2127,6 +2127,7 @@ pub(crate) fn static_mode_polarity(mode: &StaticMode) -> EffectPolarity {
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDoesntCauseLifeLoss
         | StaticMode::Protection
         | StaticMode::CastWithFlash => EffectPolarity::Beneficial,
         // Continuous, cost changes, and others depend on modifications/context
@@ -2817,7 +2818,8 @@ fn modification_rides_a_trick(modification: &ContinuousModification) -> bool {
             | ContinuousModification::RemoveSupertype { .. }
             | ContinuousModification::AddCounterOnEnter { .. }
             | ContinuousModification::SetStartingLoyalty { .. }
-            | ContinuousModification::RemoveManaCost => false,
+            | ContinuousModification::RemoveManaCost
+            | ContinuousModification::CopyExceptionIf { .. } => false,
         }
 }
 
@@ -2903,6 +2905,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDoesntCauseLifeLoss
         | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -2933,6 +2936,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantUntap
         | StaticMode::MustBeBlocked { .. }
         | StaticMode::MustBeBlockedByAll { .. }
+        | StaticMode::MustBeBlockedByExactly { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
@@ -3015,6 +3019,7 @@ fn static_mode_is_bound_to_combat(mode: &StaticMode) -> bool {
             | StaticMode::CantBeBlockedUnlessAllBlock
             | StaticMode::MustBeBlocked { .. }
             | StaticMode::MustBeBlockedByAll { .. }
+            | StaticMode::MustBeBlockedByExactly { .. }
             | StaticMode::CanAttackWithDefender
     )
 }

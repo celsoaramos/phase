@@ -1222,6 +1222,14 @@ pub fn prune_controller_untap_step_effects(state: &mut GameState, active_player:
                 // Keep the effect if NOT controlled by active player (not their untap step yet)
                 !is_active_controlled
             }
+            // CR 611.2a: a description fixed on one player's permanents
+            // ("creatures that player controls don't untap during the player's
+            // next untap step", Pollen Lullaby) expires after that player's next
+            // untap step.
+            TargetFilter::Typed(TypedFilter {
+                controller: Some(crate::types::ability::ControllerRef::SpecificPlayer { id }),
+                ..
+            }) => *id != active_player,
             // CR 109.5 + CR 611.2a: A filter-scoped restriction such as
             // "Lands you control don't untap during your next untap step"
             // expires after the resolving spell controller's next untap.
@@ -5409,6 +5417,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -5842,6 +5851,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -6065,6 +6075,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -7512,6 +7523,9 @@ fn modification_characteristic_writes_at(
         // is unreachable through the layer pipeline (its apply site asserts), but
         // it is classified truthfully rather than as EMPTY.
         ContinuousModification::RemoveManaCost => CharacteristicKinds::MANA_COST,
+        ContinuousModification::CopyExceptionIf { modification, .. } => {
+            modification_characteristic_writes_at(modification, depth)
+        }
 
         // ---- Writes no characteristic. ----
         // CR 510.1a: combat damage ASSIGNMENT rules, not characteristics.
@@ -11336,7 +11350,8 @@ fn apply_cant_have_keyword_denials(
     }
     for (id, keyword) in denials {
         if let Some(obj) = state.objects.get_mut(&id) {
-            obj.retain_keywords(|k| k != &keyword);
+            // CR 702.11e: "hexproof" covers every "hexproof from [quality]".
+            obj.retain_keywords(|k| !super::keywords::keyword_matches_removal(k, &keyword));
         }
     }
 }
@@ -13220,6 +13235,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDoesntCauseLifeLoss
         | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -13253,6 +13269,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantUntap
         | StaticMode::MustBeBlocked { by: None, .. }
         | StaticMode::MustBeBlockedByAll { blockers: None }
+        | StaticMode::MustBeBlockedByExactly { .. }
         | StaticMode::Goaded
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
@@ -15203,6 +15220,13 @@ fn apply_continuous_effect_filtered(
             // consumed at copy resolution (token_copy.rs bakes it into the token;
             // become_copy.rs strips it from the copied values), never via a
             // continuous effect. Reaching this arm means a wiring bug.
+            ContinuousModification::CopyExceptionIf { .. } => {
+                debug_assert!(
+                    false,
+                    "CopyExceptionIf must be settled at copy resolution time, \
+                     not via apply_continuous_effect"
+                );
+            }
             ContinuousModification::RemoveManaCost => {
                 debug_assert!(
                     false,
@@ -15849,7 +15873,8 @@ pub(crate) fn apply_type_or_color_modification(
         | ContinuousModification::RetainAllOtherAbilitiesFromSource
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => return TypeColorModification::OtherLayer,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => return TypeColorModification::OtherLayer,
     }
     TypeColorModification::Applied
 }

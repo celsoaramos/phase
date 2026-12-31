@@ -3827,6 +3827,17 @@ impl<'a> AbilityActivation<'a> {
                         })
                         .expect("SelectCards (cost payment) must be accepted");
                 }
+                // CR 602.2b + CR 601.2d: announce how a divided effect is split among
+                // the declared targets — evenly, as the cast driver defaults to.
+                WaitingFor::DistributeAmong { total, targets, .. } => {
+                    let distribution = default_distribution(*total, targets);
+                    act_collect(
+                        runner,
+                        GameAction::DistributeAmong { distribution },
+                        &mut events,
+                    )
+                    .expect("the default division must be accepted");
+                }
                 other => panic!(
                     "AbilityActivation driver does not handle WaitingFor::{} yet — extend the \
                      driver or drive this case manually",

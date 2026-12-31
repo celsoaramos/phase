@@ -7419,10 +7419,14 @@ fn create_entry_copy_spec_for_replacement(
     };
     Some(CopyTokenSpec {
         blocking_attacker: None,
+        additional_modifications:
+            crate::game::effects::become_copy::settle_conditional_copy_exceptions(
+                &values,
+                additional_modifications.clone(),
+            ),
         values: Box::new(values),
         display,
         extra_keywords: Vec::new(),
-        additional_modifications: additional_modifications.clone(),
         tapped: false,
         enters_attacking: false,
         attack_request: TokenAttackRequest::Unspecified,
@@ -11666,7 +11670,10 @@ fn object_replacement_candidate_applies_on_entry_board(
     // die to an opponent's rolls too.
     | ProposedEvent::RollDice { player_id, .. }
     | ProposedEvent::Planeswalk { player_id, .. }
-    | ProposedEvent::GameLoss { player_id, .. } = event
+    | ProposedEvent::GameLoss { player_id, .. }
+    // CR 500.7 + CR 614.10: "If an opponent would begin an extra turn"
+    // (Stranglehold) skips only the opponents' extra turns.
+    | ProposedEvent::BeginTurn { player_id, .. } = event
     {
         // CR 614.1a: player-scoped replacements apply only to matching player events.
         let player_ok = match &repl_def.valid_player {
@@ -32841,6 +32848,14 @@ mod tests {
         // Hawkeye = ObjectId(10), controlled by P0, power 2.
         let mut state = test_state_with_damage_repl(ObjectId(10), PlayerId(0), vec![repl]);
         state.objects.get_mut(&ObjectId(10)).unwrap().power = Some(2);
+        // CR 208.3: only a creature permanent has power.
+        state
+            .objects
+            .get_mut(&ObjectId(10))
+            .unwrap()
+            .card_types
+            .core_types
+            .push(crate::types::card_type::CoreType::Creature);
 
         // A noncombat damage source P0 controls (ObjectId(50)).
         let mut src = GameObject::new(

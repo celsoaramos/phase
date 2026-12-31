@@ -2608,7 +2608,7 @@ fn chosen_objects_per_leg(effect: &Effect) -> u32 {
 /// CR 118.3: one leg of a chosen-object effect cost, carried out by the payer
 /// on the object they chose. The object is described, not targeted (CR
 /// 115.10a), so it is handed to the effect as its only object.
-fn apply_chosen_object_effect(
+pub(super) fn apply_chosen_object_effect(
     state: &mut GameState,
     payer: PlayerId,
     source_id: ObjectId,
@@ -2696,7 +2696,7 @@ fn board_after_chosen_legs(
 /// `board`. A greedy walk suffices: every admitted shape either keeps its
 /// population (counters) or removes exactly the chosen object from it
 /// (control), so any choice leaves the same number of options for the rest.
-fn chosen_object_legs_payable(
+pub(super) fn chosen_object_legs_payable(
     board: &GameState,
     payer: PlayerId,
     source_id: ObjectId,
@@ -2720,6 +2720,35 @@ fn chosen_object_legs_payable(
     true
 }
 
+/// CR 601.2h + CR 118.3: whether each run of identical chosen-object legs in one
+/// cost ("untap two tapped creatures you control" — two legs) can be paid
+/// together, every repetition with its own object.
+pub(super) fn chosen_object_leg_groups_payable(
+    state: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    costs: &[AbilityCost],
+) -> bool {
+    let mut checked: Vec<&AbilityCost> = Vec::new();
+    costs.iter().all(|leg| {
+        let AbilityCost::EffectCost { effect } = leg else {
+            return true;
+        };
+        if leg.chosen_object_effect_filter().is_none() || checked.contains(&leg) {
+            return true;
+        }
+        checked.push(leg);
+        let repetitions = costs.iter().filter(|other| *other == leg).count();
+        chosen_object_legs_payable(
+            state,
+            payer,
+            source_id,
+            effect,
+            u32::try_from(repetitions).unwrap_or(u32::MAX),
+        )
+    })
+}
+
 /// CR 614.17b + CR 118.3: whether a chosen-object effect cost can't be paid on
 /// the current board, so a player can't choose to pay it.
 pub(super) fn chosen_object_effect_cost_impossible(
@@ -2737,7 +2766,7 @@ pub(super) fn chosen_object_effect_cost_impossible(
 /// those the description admits once the earlier choices are paid, and after
 /// which the remaining legs can still all be paid (partial payments aren't
 /// allowed, so a choice that strands a later leg is no choice at all).
-fn next_chosen_object_leg_options(
+pub(super) fn next_chosen_object_leg_options(
     state: &GameState,
     payer: PlayerId,
     source_id: ObjectId,

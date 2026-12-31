@@ -392,6 +392,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
@@ -842,7 +843,9 @@ pub(crate) fn shared_quality_characteristic_reads(quality: &SharedQuality) -> Ch
             CharacteristicKinds::SUBTYPES.union(CharacteristicKinds::ABILITIES)
         }
         // CR 205.2.
-        SharedQuality::CardType | SharedQuality::PermanentType => CharacteristicKinds::CORE_TYPES,
+        SharedQuality::CardType | SharedQuality::CardTypeSet | SharedQuality::PermanentType => {
+            CharacteristicKinds::CORE_TYPES
+        }
         // CR 205.3i: land types are subtypes.
         SharedQuality::LandType => CharacteristicKinds::SUBTYPES,
     }
@@ -913,7 +916,9 @@ fn filter_prop_characteristic_reads_at(
         // CR 205.3m + CR 702.73a: creature-type reads see through Changeling, so
         // they read layer 6 as well as layer 4.
         // CR 205.3j: planeswalker types are subtypes; Changeling doesn't grant them.
-        FilterProp::IsChosenPlaneswalkerType => CharacteristicKinds::SUBTYPES,
+        FilterProp::IsChosenPlaneswalkerType | FilterProp::IsChosenLandType => {
+            CharacteristicKinds::SUBTYPES
+        }
         FilterProp::IsChosenCreatureType | FilterProp::IsAnyChosenCreatureType => {
             CharacteristicKinds::SUBTYPES.union(CharacteristicKinds::ABILITIES)
         }
@@ -1409,6 +1414,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
@@ -2314,6 +2320,18 @@ impl ReplacementDefinitionFilterExt for ReplacementDefinition {
     }
 }
 
+/// CR 601.2c + CR 115.1: `ability` declares a target "of an opponent's choice"
+/// and no opponent has been elected or targeted yet, so a description of that
+/// target relative to its announcer still covers every opponent.
+pub(crate) fn awaits_announcing_opponent(ability: &ResolvedAbility) -> bool {
+    ability.target_chooser == Some(TargetFilter::Opponent)
+        && ability.context.announcing_opponent.is_none()
+        && !ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Player(_)))
+}
+
 fn scoped_player_or_controller(
     state: &GameState,
     ability: Option<&ResolvedAbility>,
@@ -2324,6 +2342,20 @@ fn scoped_player_or_controller(
     // `ControllerRef::ScopedPlayer` to the current recipient while "you"
     // stays bound to the ability's controller.
     scoped_iteration_player
+        // CR 601.2c + CR 115.1: in a target "of an opponent's choice they
+        // control" the player described is the opponent announcing that target
+        // (Magus of the Arena, Evangelize).
+        .or_else(|| {
+            ability
+                .filter(|a| a.target_chooser == Some(TargetFilter::Opponent))
+                .and_then(|a| {
+                    crate::game::targeting::resolve_effect_player_ref(
+                        state,
+                        a,
+                        &TargetFilter::Opponent,
+                    )
+                })
+        })
         .or_else(|| ability.and_then(|a| a.scoped_player))
         .or_else(|| crate::game::quantity::triggering_event_player(state))
         .or(source_controller)
@@ -3573,6 +3605,7 @@ fn filter_prop_contains_input(
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
             | FilterProp::IsChosenPlaneswalkerType
+            | FilterProp::IsChosenLandType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::SharesColorWithMostCommonColor
@@ -4070,6 +4103,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::EventContextActivationPayment { .. }
@@ -4464,6 +4498,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
@@ -5093,6 +5128,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -7961,6 +7997,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
@@ -9153,6 +9190,16 @@ fn filter_inner_for_object(
                         // CR 800.4 + CR 102.1: A player who has left the game is
                         // no longer one of the people in the game.
                         if !super::players::is_alive(state, obj_ctrl) {
+                            return false;
+                        }
+                    }
+                    ControllerRef::ScopedPlayer
+                        if ability.is_some_and(awaits_announcing_opponent) =>
+                    {
+                        let controller = ability.map(|a| a.controller);
+                        if !controller.is_some_and(|controller| {
+                            crate::game::players::is_opponent(state, controller, obj_ctrl)
+                        }) {
                             return false;
                         }
                     }
@@ -10482,6 +10529,22 @@ fn is_last_chosen_planeswalker_type(
     }
 }
 
+/// CR 205.3i: whether `subtypes` hold the land type this resolution last chose.
+fn is_last_chosen_land_type(
+    choice: &Option<crate::types::ability::ChoiceValue>,
+    subtypes: &[String],
+) -> bool {
+    match choice {
+        Some(crate::types::ability::ChoiceValue::LandType(chosen)) => {
+            subtypes.iter().any(|subtype| subtype == chosen)
+        }
+        Some(crate::types::ability::ChoiceValue::BasicLandType(chosen)) => subtypes
+            .iter()
+            .any(|subtype| subtype == chosen.as_subtype_str()),
+        _ => false,
+    }
+}
+
 /// CR 702.73a: Changeling subtype matching for snapshots that may read
 /// unlayered characteristics.
 ///
@@ -11259,6 +11322,13 @@ fn spell_object_matches_filter_inner_unchecked(
             all_creature_types,
             context,
         ),
+        // CR 109.1 + CR 601.2a: a filter frozen to one card at resolution ("That
+        // spell has undaunted." — Durnan of the Yawning Portal) names the spell
+        // being cast only when it is that card. A spell-cast history record has
+        // no object identity to compare, so it fails closed.
+        TargetFilter::SpecificObject { id } => context
+            .and_then(|context| context.spell_object_id)
+            .is_some_and(|spell| spell == *id),
         TargetFilter::None
         | TargetFilter::Player
         // CR 118.12a: unless-payer population, never an object filter.
@@ -11276,7 +11346,6 @@ fn spell_object_matches_filter_inner_unchecked(
         | TargetFilter::SourceOrPaired
         | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
-        | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
         | TargetFilter::PlayerWhoChoseLabel { .. }
         | TargetFilter::PlayerMatching { .. }
@@ -11393,6 +11462,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
             | FilterProp::IsChosenPlaneswalkerType
+            | FilterProp::IsChosenLandType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
@@ -11643,6 +11713,9 @@ fn spell_object_matches_property(
                         .and_then(|source| chosen_parity(&source.chosen_attributes)),
                 )
             })
+        }),
+        FilterProp::IsChosenLandType => context.is_some_and(|context| {
+            is_last_chosen_land_type(&context.state.last_named_choice, &record.subtypes)
         }),
         FilterProp::IsChosenPlaneswalkerType => context.is_some_and(|context| {
             is_last_chosen_planeswalker_type(&context.state.last_named_choice, &record.subtypes)
@@ -12091,6 +12164,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::PowerGTSource
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -12400,6 +12474,31 @@ fn is_source_departure_successor(
                 ability.is_own_departure_successor_in(state, object.zone, None)
             })
     })
+}
+
+/// CR 607.2c + CR 603.10a: the battlefield incarnation that held the linked
+/// abilities when a phase-delayed ability was created by that object's own
+/// departure ("When this creature leaves the battlefield, exile all tokens
+/// created with it at the beginning of the next end step" — Arcane Artisan).
+/// The delayed ability's source binding may follow the source to the object it
+/// became (CR 400.7e lets the trigger find it), but "created with it" still
+/// names the permanent that created the tokens. The departure the delayed
+/// ability carries records that permanent exactly.
+fn departed_linked_source(source: &SourceContext<'_>) -> Option<ObjectIncarnationRef> {
+    let event = source.ability?.context.creation_lookback_event.as_deref()?;
+    let crate::types::events::GameEvent::ZoneChanged {
+        object_id,
+        from: Some(Zone::Battlefield),
+        record,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    (*object_id == source.id)
+        .then(|| record.trigger_source_context())
+        .flatten()
+        .map(|context| context.identity.reference)
 }
 
 /// CR 607.2c + CR 400.7: the exact source incarnation "[this object]" names in
@@ -14675,9 +14774,12 @@ fn matches_filter_prop(
             .is_none_or(|trigger_object| !trigger_object.is_object(obj)),
         // CR 607.2c + CR 701.7a: put onto the battlefield (a token: created) by an
         // effect of this exact source incarnation.
-        FilterProp::PutOntoBattlefieldWithSource => obj
-            .entered_via_ability_source
-            .is_some_and(|stamp| provenance_source(state, source) == Some(stamp)),
+        FilterProp::PutOntoBattlefieldWithSource => {
+            obj.entered_via_ability_source.is_some_and(|stamp| {
+                provenance_source(state, source) == Some(stamp)
+                    || departed_linked_source(source) == Some(stamp)
+            })
+        }
         // CR 603.2c + CR 400.7: "one of them" in a batched trigger's body — the
         // object must be one the resolving trigger's event batch carried, and
         // still that same object.
@@ -14772,6 +14874,9 @@ fn matches_filter_prop(
             &state.all_creature_types,
         ),
         // CR 205.3e + CR 205.3m + CR 702.73a: Match the candidate's live subtype.
+        FilterProp::IsChosenLandType => {
+            is_last_chosen_land_type(&state.last_named_choice, &obj.card_types.subtypes)
+        }
         FilterProp::IsChosenPlaneswalkerType => {
             is_last_chosen_planeswalker_type(&state.last_named_choice, &obj.card_types.subtypes)
         }
@@ -15305,6 +15410,24 @@ pub(crate) fn entry_targets_satisfy(
     }
 }
 
+/// CR 115.3 + CR 601.2c: how many targets the spell or ability `stack_obj_id` has —
+/// an object or player chosen for two instances of "target" counts once. `None` when
+/// it isn't on the stack.
+pub(crate) fn stack_entry_target_count(state: &GameState, stack_obj_id: ObjectId) -> Option<usize> {
+    let entry = crate::game::targeting::targetable_stack_spell_entries(state)
+        .find(|entry| entry.id == stack_obj_id)?;
+    let mut targets: Vec<TargetRef> = Vec::new();
+    for target in stack_entry_counted_targets(state, entry)
+        .into_iter()
+        .flatten()
+    {
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    Some(targets.len())
+}
+
 /// CR 115.9b: each chosen target of a stack entry, `None` when it is ignored —
 /// an object no longer in the zone it was targeted in, or a player who left
 /// the game.
@@ -15622,6 +15745,9 @@ fn zone_change_record_matches_property(
             &record.keywords,
             &state.all_creature_types,
         ),
+        FilterProp::IsChosenLandType => {
+            is_last_chosen_land_type(&state.last_named_choice, &record.subtypes)
+        }
         FilterProp::IsChosenPlaneswalkerType => {
             is_last_chosen_planeswalker_type(&state.last_named_choice, &record.subtypes)
         }
@@ -16463,6 +16589,21 @@ fn shared_quality_values(
             .iter()
             .map(|card_type| format!("{card_type:?}").to_ascii_lowercase())
             .collect(),
+        // CR 205.2a: one value naming every card type, so two objects share it only
+        // when their card types are the same.
+        SharedQuality::CardTypeSet => {
+            let mut card_types: Vec<String> = source
+                .core_types
+                .iter()
+                .map(|card_type| format!("{card_type:?}").to_ascii_lowercase())
+                .collect();
+            if card_types.is_empty() {
+                return HashSet::new();
+            }
+            card_types.sort_unstable();
+            card_types.dedup();
+            HashSet::from([card_types.join(" ")])
+        }
         // CR 110.4: only the six permanent types count; Kindred/Tribal and
         // other non-permanent card types (CR 205.2a) are excluded, so two
         // permanents sharing only Kindred do NOT share a permanent type.
@@ -33039,6 +33180,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
             | FilterProp::IsChosenPlaneswalkerType
+            | FilterProp::IsChosenLandType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor

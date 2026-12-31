@@ -99,17 +99,31 @@ fn event_condition_names_tracked_set(condition: &DelayedTriggerCondition) -> boo
             _ => false,
         }
     }
-    let DelayedTriggerCondition::WheneverEvent { trigger, .. } = condition else {
-        return false;
+    // CR 603.7c: a one-shot `WhenNextEvent` watching the set ("When you cast a
+    // spell this way" over an exiled card — The Ruinous Powers) names it the
+    // same way, in either of its alternatives.
+    let triggers: Vec<&crate::types::ability::TriggerDefinition> = match condition {
+        DelayedTriggerCondition::WheneverEvent { trigger, .. } => vec![trigger.as_ref()],
+        DelayedTriggerCondition::WhenNextEvent {
+            trigger,
+            or_trigger,
+            ..
+        } => std::iter::once(trigger.as_ref())
+            .chain(or_trigger.as_deref())
+            .collect(),
+        _ => return false,
     };
-    [
-        &trigger.valid_card,
-        &trigger.valid_source,
-        &trigger.valid_target,
-    ]
-    .into_iter()
-    .flatten()
-    .any(names_sentinel)
+    triggers
+        .into_iter()
+        .flat_map(|trigger| {
+            [
+                &trigger.valid_card,
+                &trigger.valid_source,
+                &trigger.valid_target,
+            ]
+        })
+        .flatten()
+        .any(names_sentinel)
 }
 
 fn declared_death_watch_slot(condition: &DelayedTriggerCondition) -> Option<usize> {
@@ -465,7 +479,10 @@ pub fn resolve(
         .context
         .forwarded_result_context
         .as_ref()
-        .map_or_else(|| ability.targets.clone(), |forwarded| forwarded.targets.clone());
+        .map_or_else(
+            || ability.targets.clone(),
+            |forwarded| forwarded.targets.clone(),
+        );
     let references_empty_parent = parent_targets.is_empty()
         && over_fire_prone_triggers.iter().any(|trigger| {
             [
@@ -2228,6 +2245,27 @@ fn bind_tracked_set_to_condition(condition: &mut DelayedTriggerCondition, real_i
             .flatten()
             {
                 bind_explicit_tracked_set_sentinel(filter, real_id);
+            }
+            return;
+        }
+        // CR 603.7c: the one-shot form binds the same explicit sentinel, in
+        // both alternatives.
+        DelayedTriggerCondition::WhenNextEvent {
+            trigger,
+            or_trigger,
+            ..
+        } => {
+            for trigger in std::iter::once(trigger.as_mut()).chain(or_trigger.as_deref_mut()) {
+                for filter in [
+                    &mut trigger.valid_card,
+                    &mut trigger.valid_source,
+                    &mut trigger.valid_target,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    bind_explicit_tracked_set_sentinel(filter, real_id);
+                }
             }
             return;
         }

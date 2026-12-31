@@ -16464,12 +16464,18 @@ fn apply_non_priority_pass_action(
                             "ExileFromManaZone cost cannot resume a spell cast".into(),
                         ));
                     }
-                    // CR 118.12: a chosen-object effect cost is asked only by an
-                    // unless payment.
-                    PayCostKind::EffectOnChosen { .. } => {
-                        return Err(EngineError::InvalidAction(
-                            "EffectOnChosen cost cannot resume a spell cast".into(),
-                        ));
+                    // CR 118.3 + CR 601.2h: one leg of a chosen-object
+                    // activation cost ("untap a tapped creature you control").
+                    PayCostKind::EffectOnChosen { effect, .. } => {
+                        casting_costs::handle_effect_on_chosen_for_cost(
+                            state,
+                            *player,
+                            *pending_cast.clone(),
+                            effect,
+                            choices,
+                            &chosen,
+                            &mut events,
+                        )?
                     }
                 }
             }
@@ -20206,9 +20212,13 @@ fn apply_non_priority_pass_action(
                             )
                             .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
                         }
-                        DistributionUnit::EvenSplitDamage
-                        | DistributionUnit::Counters(_)
-                        | DistributionUnit::Life => {
+                        DistributionUnit::Counters(_) => {
+                            let mut divided = (*pending_effect).clone();
+                            divided.distribution = Some(distribution.clone());
+                            effects::counters::resolve_add(state, &divided, &mut events)
+                                .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                        }
+                        DistributionUnit::EvenSplitDamage | DistributionUnit::Life => {
                             return Err(EngineError::InvalidAction(
                                 "no resolver pauses for this division unit at resolution"
                                     .to_string(),
@@ -21773,13 +21783,6 @@ pub(super) fn begin_pending_trigger_target_selection(
     }
 
     let ability = trigger.ability.clone();
-    // CR 601.2c + CR 603.3d + CR 109.5: a targeted "of their choice" trigger routes
-    // target selection to the scoped (upkeep) player, not the source's controller.
-    let player = ability
-        .target_chooser
-        .as_ref()
-        .and_then(|f| crate::game::targeting::resolve_effect_player_ref(state, &ability, f))
-        .unwrap_or(trigger.controller);
     let source_id = trigger.source_id;
     let target_constraints = trigger.target_constraints.clone();
     let description = trigger.description.clone();
@@ -21799,6 +21802,13 @@ pub(super) fn begin_pending_trigger_target_selection(
         subject_match_count,
         damage_total,
     );
+    // CR 601.2c + CR 603.3d + CR 109.5: a targeted "of their choice" trigger routes
+    // target selection to the player it names, not the source's controller — the
+    // scoped (upkeep) player, or one read from the triggering event ("that attacking
+    // player", Curse of Inertia; "of that player's choice"), so the event context
+    // must already be in place.
+    let player =
+        super::ability_utils::target_announcer(state, &ability).unwrap_or(trigger_controller);
     // CR 603.3d: only proven target absence earns a removal report. Slot
     // synthesis errors still go through the no-prompt cleanup; aborting
     // the action would leave this construction blocking priority. Errors

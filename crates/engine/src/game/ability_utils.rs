@@ -4967,11 +4967,27 @@ pub(crate) fn flatten_specified_targets_in_chain(ability: &ResolvedAbility) -> V
 /// top-level `ability.effect`; a divided effect only reaches the
 /// `WaitingFor::DistributeAmong` sites when it is the top-level node.
 fn distributing_node(ability: &ResolvedAbility) -> Option<&ResolvedAbility> {
-    matches!(
-        ability.effect,
-        Effect::DealDamage { .. } | Effect::PutCounter { .. }
-    )
-    .then_some(ability)
+    divisible_pool(&ability.effect).map(|_| ability)
+}
+
+/// CR 601.2d + CR 615.7: the amount an effect can divide among its recipients:
+/// the damage it deals, the counters it puts, or the damage it prevents.
+pub(crate) fn divisible_pool(effect: &Effect) -> Option<QuantityExpr> {
+    match effect {
+        Effect::DealDamage { amount, .. } => Some(amount.clone()),
+        Effect::PutCounter { count, .. } => Some(count.clone()),
+        Effect::PreventDamage {
+            amount,
+            amount_dynamic,
+            ..
+        } => amount_dynamic.clone().or(match amount {
+            PreventionAmount::Next(n) => Some(QuantityExpr::Fixed {
+                value: i32::try_from(*n).unwrap_or(i32::MAX),
+            }),
+            _ => None,
+        }),
+        _ => None,
+    }
 }
 
 /// CR 601.2d: The targets a division is distributed among — the distributing
@@ -4999,10 +5015,19 @@ pub fn distribution_targets(ability: &ResolvedAbility) -> Vec<TargetRef> {
 /// node (Shatterskull Smashing, Fight with Fire, Death to Our Enemies) — is
 /// among targets and was announced when the spell/ability was put on the stack
 /// (CR 601.2d; CR 603.12). An even split has no choice.
+///
+/// A counters division is chosen on resolution when the instruction states its
+/// recipients without "target" (Stumpsquall Hydra: "distribute X +1/+1 counters
+/// among it and any number of commanders"), which it carries as its choice timing.
 pub(crate) fn resolution_time_division(
     ability: &ResolvedAbility,
 ) -> Option<&crate::types::game_state::DistributionUnit> {
     let unit = ability.distribute.as_ref()?;
+    if matches!(unit, DistributionUnit::Counters(_)) {
+        return (ability.target_choice_timing == TargetChoiceTiming::Resolution
+            && matches!(ability.effect, Effect::PutCounter { .. }))
+        .then_some(unit);
+    }
     if !ability
         .effect
         .target_filter()
@@ -5010,9 +5035,9 @@ pub(crate) fn resolution_time_division(
     {
         return None;
     }
-    // Only the damage resolver pauses for a resolution-time division; a counters
-    // or life division among a tracked set has no resolver that offers the
-    // choice, so it is not classified as one (fail closed, not silently).
+    // The damage resolver is the only one that pauses for a division among a
+    // tracked set; a life division has no resolver that offers the choice, so it
+    // is not classified as one (fail closed, not silently).
     match unit {
         DistributionUnit::Damage => Some(unit),
         DistributionUnit::Counters(_)
@@ -6792,6 +6817,63 @@ pub(crate) fn companion_target_player_retarget_options(
         .then(|| companion_target_player_legal_targets(state, ability, trigger_events, controller))
 }
 
+/// CR 601.2c + CR 603.3d: the player `ability`'s `target_chooser` names as the
+/// announcer of its targets, or `None` for the default (its controller). For a
+/// trigger, call it with the trigger's event context in place.
+pub(crate) fn target_announcer(state: &GameState, ability: &ResolvedAbility) -> Option<PlayerId> {
+    let named = crate::game::targeting::resolve_effect_player_ref(
+        state,
+        ability,
+        ability.target_chooser.as_ref()?,
+    )?;
+    if crate::game::players::is_alive(state, named) {
+        return Some(named);
+    }
+    // CR 800.4g: a player who left the game can't announce the target; an opponent
+    // of the ability's controller does (Bladegriff Prototype's damage took the
+    // damaged player out).
+    crate::game::targeting::resolve_effect_player_ref(state, ability, &TargetFilter::Opponent)
+}
+
+/// CR 601.2c + CR 109.4: the player who announces the slot now being answered when
+/// its text names them through a target announced just before it ("you choose target
+/// creature an opponent controls, and THAT OPPONENT chooses target creature", Mogg
+/// Assassin). They are unknown when the slots are built. `None` when the current
+/// slot belongs to no such instruction.
+pub(crate) fn announcer_named_by_earlier_target(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    selection: &TargetSelectionProgress,
+) -> Option<PlayerId> {
+    let mut before = ability.clone();
+    let mut link = &mut before;
+    // Cut the chain before the first instruction announced by the controller of an
+    // earlier target; the slots left are the ones answered ahead of its own.
+    loop {
+        let next_is_named = link
+            .sub_ability
+            .as_deref()?
+            .target_chooser
+            .as_ref()
+            .is_some_and(|chooser| matches!(chooser, TargetFilter::ParentTargetController));
+        if next_is_named {
+            link.sub_ability = None;
+            break;
+        }
+        link = link.sub_ability.as_deref_mut()?;
+    }
+    let first_slot = build_target_slots(state, &before).ok()?.len();
+    if selection.current_slot != first_slot {
+        return None;
+    }
+    let named = selection.selected_slots.get(first_slot.checked_sub(1)?)?;
+    match named {
+        Some(TargetRef::Object(id)) => state.objects.get(id).map(|object| object.controller),
+        Some(TargetRef::Player(player)) => Some(*player),
+        None => None,
+    }
+}
+
 /// CR 601.2c + CR 115.1: Collect the target slots contributed by `ability` (and
 /// its chained sub-abilities), stamping each slot's announcing player from the
 /// link's own `target_chooser`. The chooser is scoped per link: it is set before
@@ -6804,12 +6886,10 @@ fn collect_target_slots(
     ability: &ResolvedAbility,
     acc: &mut SlotAccumulator,
 ) -> Result<(), TargetSlotBuildError> {
-    let resolved_chooser = ability.target_chooser.as_ref().and_then(|filter| {
-        crate::game::targeting::resolve_effect_player_ref(state, ability, filter)
-            // A chooser equal to the controller is the CR-601.2c default; leave the
-            // slot's `chooser` as None so default routing and serde-omission apply.
-            .filter(|&player| player != ability.controller)
-    });
+    let resolved_chooser = target_announcer(state, ability)
+        // A chooser equal to the controller is the CR-601.2c default; leave the
+        // slot's `chooser` as None so default routing and serde-omission apply.
+        .filter(|&player| player != ability.controller);
     let previous_chooser = std::mem::replace(&mut acc.current_chooser, resolved_chooser);
     // CR 115.1: stamp this link's own effect on the slots it is about to push.
     // Restored below so a chained sub-ability does not leak its kind upward.
@@ -7603,11 +7683,7 @@ pub(crate) fn distribution_pool_cap(
     distribute: Option<&crate::types::game_state::DistributionUnit>,
 ) -> Option<usize> {
     distribute?;
-    let amount = match &ability.effect {
-        Effect::DealDamage { amount, .. } => amount,
-        Effect::PutCounter { count, .. } => count,
-        _ => return None,
-    };
+    let amount = divisible_pool(&ability.effect)?;
     // CR 601.2d: "up to N divided as you choose" still divides the *resolved*
     // amount; peel the cap so the pool is the concrete number to distribute.
     let (inner, _) = amount.peel_up_to();
@@ -7970,6 +8046,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
@@ -9427,6 +9504,63 @@ impl TargetSpecPools<'_> {
     }
 }
 
+/// CR 601.2c + CR 115.1: a slot spec outlives the link that declares it, so
+/// "they control" in a target "of an opponent's choice" (Magus of the Arena) is
+/// written into the spec as the announcing opponent: that player once elected,
+/// any opponent while the election is still owed. `None` for every other link.
+#[inline(never)]
+fn bind_announcer_relative_target(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<ResolvedAbility> {
+    if ability.target_chooser != Some(TargetFilter::Opponent)
+        || !target_filter_contains_scoped_player_ref(ability.effect.target_filter()?)
+    {
+        return None;
+    }
+    let announcer = if crate::game::filter::awaits_announcing_opponent(ability)
+        && crate::game::players::choosable_opponents(state, ability.controller).len() > 1
+    {
+        ControllerRef::Opponent
+    } else {
+        ControllerRef::SpecificPlayer {
+            id: crate::game::targeting::resolve_effect_player_ref(
+                state,
+                ability,
+                &TargetFilter::Opponent,
+            )?,
+        }
+    };
+    let mut bound = ability.clone();
+    bind_scoped_player_controller(bound.effect.target_filter_mut()?, &announcer);
+    Some(bound)
+}
+
+/// Replaces the scoped player in `filter`'s controller and ownership axes.
+fn bind_scoped_player_controller(filter: &mut TargetFilter, player: &ControllerRef) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            if typed.controller == Some(ControllerRef::ScopedPlayer) {
+                typed.controller = Some(player.clone());
+            }
+            for prop in &mut typed.properties {
+                if let FilterProp::Owned { controller } = prop {
+                    if *controller == ControllerRef::ScopedPlayer {
+                        *controller = player.clone();
+                    }
+                }
+            }
+        }
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for inner in filters {
+                bind_scoped_player_controller(inner, player);
+            }
+        }
+        TargetFilter::Not { filter } => bind_scoped_player_controller(filter, player),
+        _ => {}
+    }
+}
+
 fn collect_target_slot_specs(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -9440,6 +9574,10 @@ fn collect_target_slot_specs(
         for spec in &mut specs[start..] {
             spec.path.insert(0, ChainStep::SubAbility);
         }
+        return;
+    }
+    if let Some(bound) = bind_announcer_relative_target(state, ability) {
+        collect_target_slot_specs(state, &bound, specs, next_instance, pools);
         return;
     }
 
@@ -11264,12 +11402,36 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
             ))
 }
 
-/// CR 601.2b + CR 601.2c: whether `sub` is gated on a specific additional-cost
-/// origin (Gift, Teamwork) that the cast declared unpaid. Only origin-keyed
-/// gates are read: their payment is recorded per instance at declaration, so an
-/// unrelated paid cost (a mandatory discard) cannot satisfy them.
+/// CR 601.2b + CR 601.2c: whether `sub` is gated on an additional cost that the
+/// cast declared unpaid. An origin-keyed gate (Gift, Teamwork) reads its
+/// per-instance record, so an unrelated paid cost (a mandatory discard) cannot
+/// satisfy it; a kicker gate ("If this spell was kicked, it deals 5 damage to
+/// target player or planeswalker" — Unstable Footing) reads the spell's
+/// payments the way its resolution does (CR 702.33g).
 fn unpaid_origin_cost_gate(sub: &ResolvedAbility) -> bool {
     match &sub.condition {
+        Some(AbilityCondition::AdditionalCostPaid {
+            subject: crate::types::ability::ObjectScope::Source,
+            source,
+            origin: None,
+            variant,
+            kicker_cost,
+            min_count,
+            ..
+        }) => {
+            // The declaration is ordered before target choice only for a gated
+            // node that declares stack targets
+            // (`casting::requires_additional_cost_declaration_before_targets`);
+            // any other node's targets are chosen before the cost is declared,
+            // so an empty record there is "not yet declared", not "unpaid".
+            node_has_stack_target_declaration(sub)
+                && !sub.context.additional_cost_paid_matches(
+                    *source,
+                    *variant,
+                    kicker_cost.as_ref(),
+                    *min_count,
+                )
+        }
         Some(AbilityCondition::AdditionalCostPaid {
             subject: crate::types::ability::ObjectScope::Source,
             origin: Some(origin),

@@ -1148,6 +1148,63 @@ pub(super) fn strip_source_still_in_zone_gate(text: &str) -> Option<(AbilityCond
     Some((source_zone_ability_condition(&condition)?, body))
 }
 
+/// CR 400.7 + CR 608.2c: an opening "If [N] or more of the chosen <noun> are still
+/// on the battlefield, …" after an instruction that chose targets (Disorienting
+/// Choice) counts the chosen targets that have stayed there. The gate's quantity
+/// is also what "that many" in its body counts.
+#[inline(never)]
+pub(super) fn strip_chosen_targets_still_on_battlefield_gate(
+    text: &str,
+    clauses: &[crate::parser::oracle_ir::effect_chain::ClauseIr],
+) -> Option<(AbilityCondition, String)> {
+    if !clauses.iter().any(|clause| {
+        matches!(clause.parsed.effect, Effect::TargetOnly { .. })
+            && (clause.multi_target.is_some() || clause.parsed.multi_target.is_some())
+    }) {
+        return None;
+    }
+    let (condition_fragment, body) = split_leading_conditional(text)?;
+    let condition_lower = condition_fragment.to_lowercase();
+    let (_, minimum) = all_consuming(delimited(
+        tag("if "),
+        terminated(nom_primitives::parse_number, tag(" or more ")),
+        (
+            tag("of the chosen "),
+            alt((
+                tag::<_, _, OracleError<'_>>("permanents"),
+                tag("creatures"),
+                tag("artifacts"),
+                tag("enchantments"),
+                tag("lands"),
+                tag("planeswalkers"),
+            )),
+            tag(" are "),
+            opt(tag("still ")),
+            tag("on the battlefield"),
+        ),
+    ))
+    .parse(condition_lower.trim())
+    .ok()?;
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::TargetCount {
+                    filter: Some(TargetFilter::Typed(TypedFilter::permanent().properties(
+                        vec![FilterProp::InZone {
+                            zone: Zone::Battlefield,
+                        }],
+                    ))),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed {
+                value: minimum as i32,
+            },
+        },
+        body,
+    ))
+}
+
 /// CR 120.3 + CR 608.2c: an opening "If <this object> deals damage to you this
 /// way, …" names the ability's source, so the body's "it" is the source
 /// (Mishra's War Machine: "If it deals damage to you this way, tap it").
@@ -4102,8 +4159,17 @@ fn parse_milled_shared_quality_head(i: &str) -> OracleResult<'_, (i32, bool, Sha
     ))
     .parse(i)?;
     let (i, nonland) = map(opt(tag(" nonland")), |m| m.is_some()).parse(i)?;
-    let (i, _) = tag(" cards that share a ").parse(i)?;
-    let (i, quality) = crate::parser::oracle_target::parse_shared_quality(i)?;
+    let (i, _) = tag(" cards that share ").parse(i)?;
+    // CR 205.2a: "share all their card types" (Demonic Covenant) compares the whole
+    // set of card types, not one type in common.
+    let (i, quality) = alt((
+        value(SharedQuality::CardTypeSet, tag("all their card types")),
+        preceded(
+            tag("a "),
+            crate::parser::oracle_target::parse_shared_quality,
+        ),
+    ))
+    .parse(i)?;
     let (i, _) = (
         alt((tag(" were "), tag(" are "))),
         alt((tag("milled"), tag("discarded"))),
@@ -6711,7 +6777,10 @@ pub(super) fn counter_gate_qty(cond: &AbilityCondition) -> Option<&QuantityRef> 
         AbilityCondition::QuantityCheck {
             lhs:
                 QuantityExpr::Ref {
-                    qty: qty @ QuantityRef::CountersOn { .. },
+                    // CR 608.2c: `TargetCount` is "one or more of the chosen
+                    // permanents are still on the battlefield" (Disorienting
+                    // Choice: "up to that many land cards").
+                    qty: qty @ (QuantityRef::CountersOn { .. } | QuantityRef::TargetCount { .. }),
                 },
             ..
         } => Some(qty),
@@ -7264,6 +7333,7 @@ fn quality_reads_as_the_same(quality: &SharedQuality) -> bool {
         | SharedQuality::CreatureType
         | SharedQuality::Color
         | SharedQuality::CardType
+        | SharedQuality::CardTypeSet
         | SharedQuality::PermanentType
         | SharedQuality::LandType => false,
     }
@@ -14742,6 +14812,38 @@ fn parse_die_result_condition(lower: &str) -> Option<AbilityCondition> {
         .parse(lower)
         .ok()
         .map(|(rest, _)| rest)?;
+    // "the result is greater than the damage dealt or the result is 12" (Sword of
+    // Hours): two tests of the same roll.
+    if let Ok((_, (first, second))) = nom_primitives::split_once_on(lower, " or the result is ") {
+        return Some(AbilityCondition::Or {
+            conditions: vec![
+                parse_die_result_condition(first)?,
+                parse_die_result_condition(&format!("the result is {second}"))?,
+            ],
+        });
+    }
+    // CR 608.2h: "the damage dealt" is the triggering damage, not the roll.
+    if let Ok((_, comparator)) = all_consuming(terminated(
+        alt((
+            value(
+                Comparator::GT,
+                tag::<_, _, OracleError<'_>>("greater than "),
+            ),
+            value(Comparator::LT, tag("less than ")),
+            value(Comparator::EQ, tag("equal to ")),
+        )),
+        tag("the damage dealt"),
+    ))
+    .parse(rest)
+    {
+        return Some(AbilityCondition::PreviousEffectAmount {
+            comparator,
+            rhs: QuantityExpr::Ref {
+                qty: QuantityRef::TriggeringDamageAmount,
+            },
+            channel: DamageChannel::Total,
+        });
+    }
     // CR 706.2: the threshold is a number ("6 or higher") or a quantity ("equal
     // to or less than the number of Robots you control" — Clowning Around).
     let (comparator, rhs) = parse_comparison_suffix(rest)

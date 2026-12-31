@@ -79,7 +79,9 @@ pub fn resolve(
             ability,
             events,
             *count,
+            partition_subject,
             chooser_id,
+            chooser_rule,
             chosen_pile_effect,
             unchosen_pile_effect,
         ),
@@ -292,14 +294,17 @@ fn pick_piles_at_random(
 
 /// CR 700.3 + CR 608.2d: RevealedFromLibraryTop pile source — the Fact or Fiction
 /// path. Reveal top N cards, an opponent separates them into two piles, controller
-/// chooses one pile.
+/// chooses one pile. Under a `Controller` partition subject the controller
+/// separates them and an opponent chooses (Steam Augury).
 #[allow(clippy::too_many_arguments)]
 fn resolve_revealed_from_library_top(
     state: &mut GameState,
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
     count: u32,
+    partition_subject: &VoterScope,
     chooser_id: PlayerId,
+    chooser_rule: PileChooser,
     chosen_pile_effect: &crate::types::ability::AbilityDefinition,
     unchosen_pile_effect: &Option<Box<crate::types::ability::AbilityDefinition>>,
 ) -> Result<(), EffectError> {
@@ -361,6 +366,26 @@ fn resolve_revealed_from_library_top(
     let eligible: crate::im::Vector<ObjectId> = revealed_ids.into_iter().collect();
 
     let ps = PileSource::RevealedFromLibraryTop { count };
+    // CR 700.3 + CR 608.2d: "separate them into two piles. An opponent chooses
+    // one of those piles" (Steam Augury) — the controller partitions; under
+    // `OpponentOfSubject` the controller then picks which opponent chooses.
+    if matches!(partition_subject, VoterScope::Controller) {
+        state.waiting_for = WaitingFor::SeparatePilesPartition {
+            player: controller,
+            eligible,
+            remaining_subjects: crate::im::Vector::new(),
+            completed: crate::im::Vector::new(),
+            chooser: chooser_id,
+            chosen_pile_effect: Box::new(chosen_pile_effect.clone()),
+            unchosen_pile_effect: unchosen_pile_effect.clone(),
+            source_id: ability.source_id,
+            pile_source: ps,
+            chooser_rule,
+            pile_count: 2,
+            set_aside: Default::default(),
+        };
+        return Ok(());
+    }
     if candidates.len() >= 2 {
         // Multiplayer: surface a choice prompt for the controller.
         state.waiting_for = WaitingFor::SeparatePilesChooseOpponent {

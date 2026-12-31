@@ -900,8 +900,9 @@ pub fn parse_announced_x_cap_line(lower: &str) -> Option<CastingRestriction> {
         .parse(lower.trim())
         .ok()?;
     let qty = super::oracle_quantity::parse_quantity_ref(rest.trim().trim_end_matches('.'))?;
-    Some(CastingRestriction::AnnouncedXAtMost {
-        maximum: crate::types::ability::QuantityExpr::Ref { qty },
+    Some(CastingRestriction::AnnouncedXBound {
+        comparator: crate::types::ability::Comparator::LE,
+        bound: crate::types::ability::QuantityExpr::Ref { qty },
     })
 }
 
@@ -4127,8 +4128,9 @@ mod announced_x_cap_tests {
             parse_casting_restriction_line(
                 "X can't be greater than the number of players in the game."
             ),
-            Some(vec![CastingRestriction::AnnouncedXAtMost {
-                maximum: QuantityExpr::Ref {
+            Some(vec![CastingRestriction::AnnouncedXBound {
+                comparator: crate::types::ability::Comparator::LE,
+                bound: QuantityExpr::Ref {
                     qty: QuantityRef::PlayerCount {
                         filter: PlayerFilter::All,
                     },
@@ -4137,7 +4139,7 @@ mod announced_x_cap_tests {
         );
         assert!(matches!(
             parse_casting_restriction_line("X can\u{2019}t be greater than the number of snow lands you control."),
-            Some(restrictions) if matches!(restrictions.as_slice(), [CastingRestriction::AnnouncedXAtMost { .. }])
+            Some(restrictions) if matches!(restrictions.as_slice(), [CastingRestriction::AnnouncedXBound { .. }])
         ));
     }
 
