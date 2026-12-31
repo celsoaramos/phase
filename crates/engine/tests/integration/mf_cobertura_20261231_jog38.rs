@@ -459,6 +459,7 @@ fn spry_and_mighty_with_one_creature_does_nothing() {
 // ---------------------------------------------------------------------------
 
 const KEEPER_LIGHT: &str = "{W}, {T}: Choose target opponent who has more life than you do as you activate this ability. You gain 3 life.";
+const KEEPER_FLAME: &str = "{R}, {T}: Choose target opponent who has more life than you do as you activate this ability. This creature deals 2 damage to that player.";
 
 /// A three-player table with P0's Keeper on the battlefield and stocked
 /// libraries; `setup` adds the rest before the game starts.
@@ -596,4 +597,31 @@ fn keeper_of_the_light_cannot_be_activated_without_a_richer_opponent() {
     set_life(&mut runner, P2, 7);
     assert!(activation_refused(&mut runner, keeper, ManaType::White));
     assert_eq!(player_life(&runner, P0), 20);
+}
+
+/// "That player" is the chosen opponent: P2 (more life than P0) takes 2; P1
+/// (less life) could not be chosen and takes nothing.
+#[test]
+fn keeper_of_the_flame_deals_two_to_the_chosen_richer_opponent() {
+    use engine::types::ability::TargetRef;
+
+    let (mut runner, keeper) = keeper_table("Keeper of the Flame", KEEPER_FLAME, |_| {});
+    set_life(&mut runner, P0, 12);
+    set_life(&mut runner, P1, 9);
+    set_life(&mut runner, P2, 15);
+    let offered = activate_keeper(&mut runner, keeper, ManaType::Red, |_, legal| {
+        legal[0].clone()
+    });
+    if let Some(first) = offered.first() {
+        assert_eq!(first, &vec![TargetRef::Player(P2)]);
+    }
+    assert_eq!(
+        announced_targets(&runner),
+        vec![TargetRef::Player(P2)],
+        "the only opponent the comparison admits"
+    );
+    settle(&mut runner);
+    assert_eq!(player_life(&runner, P2), 13);
+    assert_eq!(player_life(&runner, P1), 9);
+    assert_eq!(player_life(&runner, P0), 12);
 }
