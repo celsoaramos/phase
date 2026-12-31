@@ -19,7 +19,7 @@
 //!
 //! * `ActivateAbility` of a permanent the AI controls, not a mana ability
 //!   (CR 605.1a), whose cost spends mana and is otherwise only `{T}`.
-//! * No activation restriction, no condition, no modes — "activate only as a
+//! * No activation restriction, no condition — "activate only as a
 //!   sorcery" (CR 602.5d) or a condition makes "later" a different question.
 //! * Every effect in the chain is a pure card-quality or life effect: scry,
 //!   surveil, gain life. A draw is excluded on purpose: a card drawn in the
@@ -39,10 +39,14 @@
 //! line veto: the same activation stays available, for the same effect, in a
 //! later window of the same round.
 
+use engine::game::combat::has_summoning_sickness;
 use engine::game::mana_abilities;
-use engine::types::ability::{AbilityCost, AbilityDefinition, Effect};
+use engine::types::ability::{AbilityCost, AbilityDefinition, Effect, TargetFilter, TypeFilter};
 use engine::types::actions::GameAction;
+use engine::types::card_type::CoreType;
+use engine::types::counter::CounterType;
 use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::keywords::Keyword;
 use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -115,6 +119,15 @@ impl TacticalPolicy for ManaSinkWindowPolicy {
             return neutral("mana_sink_window_floating_mana");
         }
 
+        // A mode may grow an attacker or clear a blocker: that is a judgement the policy
+        // does not make once the main phase is there and something can attack.
+        if !ability.mode_abilities.is_empty()
+            && matches!(state.phase, Phase::PreCombatMain | Phase::BeginCombat)
+            && controls_possible_attacker(state, ctx.ai_player)
+        {
+            return neutral("mana_sink_window_attack_ahead");
+        }
+
         PolicyVerdict::reject(
             PolicyReason::new("mana_sink_window_hold").with_fact("phase", state.phase as i64),
         )
@@ -129,9 +142,15 @@ fn ability_is_deferrable_sink(ability: &AbilityDefinition) -> bool {
         && ability.activation_restrictions.is_empty()
         && ability.condition.is_none()
         && ability.ability_tag.is_none()
-        && ability.mode_abilities.is_empty()
         && !mana_abilities::is_mana_ability(ability)
-        && chain_is_deferrable(ability)
+        && if ability.mode_abilities.is_empty() {
+            chain_is_deferrable(ability)
+        } else {
+            // Bow of Nylea (flag aaeb95cd): one activation per round, so tapping it in the
+            // robot's own turn is what leaves it unusable in the opponent's.
+            ability.cost.as_ref().is_some_and(cost_taps)
+                && ability.mode_abilities.iter().all(mode_is_deferrable)
+        }
 }
 
 /// CR 602.1a: the cost is everything before the colon. Mana plus at most
@@ -154,6 +173,47 @@ fn spends_mana_and_maybe_taps(cost: &AbilityCost) -> bool {
         }
     }
     parts(cost) == Some(true)
+}
+
+fn cost_taps(cost: &AbilityCost) -> bool {
+    match cost {
+        AbilityCost::Tap => true,
+        AbilityCost::Composite { costs } => costs.iter().any(cost_taps),
+        _ => false,
+    }
+}
+
+/// A mode whose effect lasts, or is damage to a creature: the opponent's turn gives the
+/// same thing with more known (CR 117.1b).
+fn mode_is_deferrable(mode: &AbilityDefinition) -> bool {
+    chain_is_deferrable(mode)
+        || (mode.sub_ability.is_none()
+            && mode.else_ability.is_none()
+            && match mode.effect.as_ref() {
+                Effect::PutCounter { counter_type, .. } => {
+                    matches!(counter_type, CounterType::Plus1Plus1)
+                }
+                Effect::DealDamage { target, .. } => matches!(
+                    target,
+                    TargetFilter::Typed(typed)
+                        if typed.type_filters.as_slice() == [TypeFilter::Creature]
+                ),
+                Effect::PutAtLibraryPosition { .. } => true,
+                _ => false,
+            })
+}
+
+/// An untapped creature of `player` that could still attack this turn (CR 302.6, CR 702.3b).
+fn controls_possible_attacker(state: &GameState, player: PlayerId) -> bool {
+    state.battlefield.iter().any(|id| {
+        state.objects.get(id).is_some_and(|object| {
+            object.controller == player
+                && object.card_types.core_types.contains(&CoreType::Creature)
+                && !object.tapped
+                && !has_summoning_sickness(object)
+                && !object.has_keyword(&Keyword::Defender)
+        })
+    })
 }
 
 fn chain_is_deferrable(ability: &AbilityDefinition) -> bool {
