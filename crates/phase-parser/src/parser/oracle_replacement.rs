@@ -2819,6 +2819,30 @@ fn only_during_your_turn() -> ReplacementCondition {
     }
 }
 
+/// CR 500.7 + CR 614.1a: "<player> would begin|take an extra turn" — the
+/// player scope of an extra-turn replacement: "a player" is every player, "an
+/// opponent" each opponent, "you" the controller (`None`).
+fn parse_extra_turn_replacement_subject(
+    input: &str,
+) -> OracleResult<'_, Option<ReplacementPlayerScope>> {
+    terminated(
+        alt((
+            value(Some(ReplacementPlayerScope::AnyPlayer), tag("a player")),
+            value(
+                Some(ReplacementPlayerScope::Opponent),
+                alt((tag("an opponent"), tag("opponent"))),
+            ),
+            value(None, tag("you")),
+        )),
+        (
+            tag(" would "),
+            alt((tag("begin"), tag("take"))),
+            tag(" an extra turn"),
+        ),
+    )
+    .parse(input)
+}
+
 fn parse_lose_life_subject(input: &str) -> OracleResult<'_, Option<ReplacementPlayerScope>> {
     alt((
         value(
@@ -21151,17 +21175,19 @@ fn parse_event_substitution_replacement(
     norm_lower: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
-    // CR 500.7 + CR 614.10: "would begin an extra turn" / "would take an extra turn"
-    // — Stranglehold ("that player skips that turn instead") and similar.
-    // `OnlyExtraTurn` gates the replacement to fire only for extra turns.
-    if nom_primitives::scan_contains(norm_lower, "would begin an extra turn")
-        || nom_primitives::scan_contains(norm_lower, "would take an extra turn")
+    // CR 500.7 + CR 614.10: "<player> would begin an extra turn" / "would take an
+    // extra turn" — Stranglehold ("If an opponent would begin an extra turn,
+    // that player skips that turn instead"), Ugin's Nexus ("If a player …").
+    // `OnlyExtraTurn` gates the replacement to extra turns, and the subject
+    // scopes it to the player whose turn would begin (CR 614.1a).
+    if let Some(scope) =
+        nom_primitives::scan_at_word_boundaries(norm_lower, parse_extra_turn_replacement_subject)
     {
-        return Some(
-            ReplacementDefinition::new(ReplacementEvent::BeginTurn)
-                .condition(ReplacementCondition::OnlyExtraTurn)
-                .description(original_text.to_string()),
-        );
+        let mut def = ReplacementDefinition::new(ReplacementEvent::BeginTurn)
+            .condition(ReplacementCondition::OnlyExtraTurn)
+            .description(original_text.to_string());
+        def.valid_player = scope;
+        return Some(def);
     }
 
     // CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]"

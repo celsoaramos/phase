@@ -36,10 +36,10 @@ use super::oracle_util::TextPair;
 use crate::types::ability::{
     AbilityCost, AggregateFunction, AttachmentReferent, BeholdCostAction, BlightCount, ChoiceType,
     ChooseFromZoneConstraint, Comparator, ControllerRef, CostObjectCount, CostReduction,
-    CounterCostSelection, FilterProp, ObjectProperty, PlayerFilter, PlayerRelation, PlayerScope,
-    QuantityExpr, QuantityRef, SacrificeCost, SacrificeRequirement, TapCreaturesRequirement,
-    TargetFilter, TypedFilter, EXILE_COST_ANY_NUMBER, EXILE_COST_X, REMOVE_COUNTER_COST_ALL,
-    REMOVE_COUNTER_COST_ANY_NUMBER, REMOVE_COUNTER_COST_X,
+    CounterCostSelection, Effect, EffectScope, FilterProp, ObjectProperty, PlayerFilter,
+    PlayerRelation, PlayerScope, QuantityExpr, QuantityRef, SacrificeCost, SacrificeRequirement,
+    TapCreaturesRequirement, TapStateChange, TargetFilter, TypedFilter, EXILE_COST_ANY_NUMBER,
+    EXILE_COST_X, REMOVE_COUNTER_COST_ALL, REMOVE_COUNTER_COST_ANY_NUMBER, REMOVE_COUNTER_COST_X,
 };
 use crate::types::counter::parse_counter_match;
 use crate::types::zones::Zone;
@@ -315,9 +315,15 @@ fn parse_cost_components(text: &str, components: Vec<&str>, channel: CostChannel
     }
     let parts = filtered;
     if parts.len() > 1 {
+        // CR 601.2h: every component of a cost is paid, so a component that is
+        // itself several costs ("untap two tapped creatures you control") joins
+        // the line's list leg by leg.
         let mut costs: Vec<AbilityCost> = parts
             .iter()
-            .map(|p| parse_single_cost_in(p.trim(), channel))
+            .flat_map(|p| match parse_single_cost_in(p.trim(), channel) {
+                AbilityCost::Composite { costs } if !costs.is_empty() => costs,
+                cost => vec![cost],
+            })
             .collect();
         // CR 601.2b: "Sacrifice A, B, and C" splits into ["Sacrifice A", "B", "C"].
         // Bare noun-phrase continuations after a verb-cost are additional instances
@@ -1144,6 +1150,46 @@ fn tap_cost_filter(text: &str, count_word: CountWord) -> Option<TargetFilter> {
     })
 }
 
+/// CR 118.3 + CR 701.26b: "untap <count> tapped <type phrase>" as a cost (Halo
+/// Fountain, Crackleburr, Benthic Explorers). Each permanent named is one
+/// `EffectCost` leg that untaps one permanent the payer chooses; "two" is two
+/// identical legs, which the payment reads as repetitions of one chosen-object
+/// cost. `None` unless the phrase names a typed population of tapped permanents.
+fn parse_untap_chosen_cost(lower: &str) -> Option<AbilityCost> {
+    let (rest, count) = preceded(
+        tag::<_, _, OracleError<'_>>("untap "),
+        alt((
+            value(1u32, nom_primitives::parse_article),
+            terminated(nom_primitives::parse_number, tag(" ")),
+        )),
+    )
+    .parse(lower.trim())
+    .ok()?;
+    peek(tag::<_, _, OracleError<'_>>("tapped "))
+        .parse(rest)
+        .ok()?;
+    let filter = tap_cost_filter(rest, CountWord::Plain)?;
+    let TargetFilter::Typed(typed) = &filter else {
+        return None;
+    };
+    if !typed.properties.contains(&FilterProp::Tapped) || count == 0 {
+        return None;
+    }
+    let leg = AbilityCost::EffectCost {
+        effect: Box::new(Effect::SetTapState {
+            target: filter,
+            scope: EffectScope::Single,
+            state: TapStateChange::Untap,
+        }),
+    };
+    Some(match count {
+        1 => leg,
+        n => AbilityCost::Composite {
+            costs: vec![leg; n as usize],
+        },
+    })
+}
+
 fn is_meaningful_tap_x_filter(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Typed(filter) => {
@@ -1638,27 +1684,21 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                     constraint: None,
                 };
             }
-            // CR 118.8 + CR 107.3a + CR 601.2b: only a spell's additional cost
-            // announces this graveyard-exile X. An activation's pre-colon cost
-            // (CR 602.1a) keeps the numeric fallback's 0 until the engine models
-            // X announcement for this cost class.
-            if channel == CostChannel::SpellAdditionalCost {
-                // CR 107.3a + CR 601.2b: "Exile X <type> cards from your graveyard"
-                // (Haunting Misery, Chill Haunting) carries the same announced
-                // count with the printed type restriction. Gated on the filter's
-                // zone so a non-graveyard typed exile ("Exile X artifacts you
-                // control") keeps its existing parse.
-                let (filter, remainder) = parse_type_phrase_folding(rest_after_x);
-                if remainder.trim().is_empty()
-                    && extract_filter_zone(&filter) == Some(Zone::Graveyard)
-                {
-                    return AbilityCost::Exile {
-                        count: EXILE_COST_X,
-                        zone: Some(Zone::Graveyard),
-                        filter: Some(filter),
-                        constraint: None,
-                    };
-                }
+            // CR 107.3a + CR 601.2b + CR 602.2b: "Exile X <type> cards from your
+            // graveyard" carries the same announced count with the printed type
+            // restriction, in a spell's additional cost (Haunting Misery, Chill
+            // Haunting) and in an activation's cost (Ludevic, Necrogenius).
+            // Gated on the filter's zone so a non-graveyard typed exile ("Exile
+            // X artifacts you control") keeps its existing parse.
+            let (filter, remainder) = parse_type_phrase_folding(rest_after_x);
+            if remainder.trim().is_empty() && extract_filter_zone(&filter) == Some(Zone::Graveyard)
+            {
+                return AbilityCost::Exile {
+                    count: EXILE_COST_X,
+                    zone: Some(Zone::Graveyard),
+                    filter: Some(filter),
+                    constraint: None,
+                };
             }
         }
         // CR 601.2b + CR 602.2b: "Exile any number of <filter>" — the count is
@@ -1905,6 +1945,13 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                 filter,
             };
         }
+    }
+
+    // CR 118.3 + CR 701.26b: "Untap a tapped creature you control" / "Untap two
+    // tapped blue creatures you control" — each untap is a leg the payer pays by
+    // untapping a permanent of their choice.
+    if let Some(cost) = parse_untap_chosen_cost(&lower) {
+        return cost;
     }
 
     // "Collect evidence N" — exile cards with total mana value N or more from graveyard (CR 701.59a)
@@ -5565,12 +5612,11 @@ mod tests {
         );
     }
 
-    /// CR 602.1a + CR 107.3a: an activated ability's pre-colon cost keeps the
-    /// base numeric fallback for "Exile X <type> cards from your graveyard"
-    /// (Winter, Cursed Rider's Exhaust). The announced-X marker is scoped to a
-    /// spell's additional cost (`CostChannel::SpellAdditionalCost`).
+    /// CR 602.2b + CR 107.3a: an activated ability's pre-colon cost announces
+    /// X for "Exile X <type> cards from your graveyard" (Winter, Cursed Rider's
+    /// Exhaust), exactly as a spell's additional cost does.
     #[test]
-    fn cost_activation_exile_x_artifact_cards_from_graveyard_keeps_base_zero() {
+    fn cost_activation_exile_x_artifact_cards_from_graveyard_announces_x() {
         match parse_oracle_cost("{2}{U}{B}, {T}, Exile X artifact cards from your graveyard") {
             AbilityCost::Composite { costs } => {
                 let Some(AbilityCost::Exile {
@@ -5584,7 +5630,7 @@ mod tests {
                 else {
                     panic!("expected the exile leg: {costs:?}")
                 };
-                assert_eq!(*count, 0, "activation keeps the base numeric fallback");
+                assert_eq!(*count, EXILE_COST_X, "the activation announces X");
                 assert_eq!(*zone, Some(Zone::Graveyard));
                 let Some(TargetFilter::Typed(tf)) = filter else {
                     panic!("the artifact restriction must survive as a typed filter");

@@ -358,7 +358,13 @@ fn complete_cost_payment(
             // alternative cost's residual leaves the cast's other committed
             // costs on the pending (an imposed tax for a spell targeting Terror
             // of the Peaks); continue through the pending so they are paid.
-            if super::super::casting_costs::pending_carries_unpaid_committed_costs(&pending) {
+            // CR 601.2b + CR 601.2c: an optional collect evidence announced
+            // before targets ("you may collect evidence 6" — Deadly Cover-Up)
+            // still owes the cast its targets, chosen now that the payment is
+            // known.
+            if pending.deferred_target_selection
+                || super::super::casting_costs::pending_carries_unpaid_committed_costs(&pending)
+            {
                 return super::super::casting_costs::finish_pending_cost_or_cast(
                     state, player, pending, events,
                 );

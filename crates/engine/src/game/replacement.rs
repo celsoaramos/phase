@@ -11670,7 +11670,10 @@ fn object_replacement_candidate_applies_on_entry_board(
     // die to an opponent's rolls too.
     | ProposedEvent::RollDice { player_id, .. }
     | ProposedEvent::Planeswalk { player_id, .. }
-    | ProposedEvent::GameLoss { player_id, .. } = event
+    | ProposedEvent::GameLoss { player_id, .. }
+    // CR 500.7 + CR 614.10: "If an opponent would begin an extra turn"
+    // (Stranglehold) skips only the opponents' extra turns.
+    | ProposedEvent::BeginTurn { player_id, .. } = event
     {
         // CR 614.1a: player-scoped replacements apply only to matching player events.
         let player_ok = match &repl_def.valid_player {

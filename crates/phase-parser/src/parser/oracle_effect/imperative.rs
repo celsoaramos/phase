@@ -3934,13 +3934,17 @@ pub(super) fn parse_targeted_action_ast(
                 // CR 608.2c: A population can name the source zone with a
                 // location ("in your graveyard") even when the return does
                 // not have a "from" phrase. BounceAll scans the battlefield.
+                // CR 400.1 + CR 406.1: a single target located off the
+                // battlefield the same way ("target exiled card with
+                // flashback you own", Runic Repetition) moves from that zone,
+                // not from the battlefield a bare bounce reads.
                 let origin = if is_mass {
                     match target.population_zones().as_slice() {
                         [zone] if *zone != Zone::Battlefield => Some(*zone),
                         _ => origin,
                     }
                 } else {
-                    origin
+                    origin.or_else(|| explicit_off_battlefield_location(&target))
                 };
                 if is_mass && origin.is_none() && !spans_zones {
                     // CR 205.3a + CR 608.2c: a mass bounce may carry its
@@ -8249,6 +8253,23 @@ pub(super) fn parse_choose_ast(
     // "an opponent chooses N of them" — anaphoric reference to a previously
     // revealed/exiled set, producing ChooseFromZone.
     if let Some((count, chooser, selection)) = parse_choose_anaphoric(lower) {
+        // CR 607.2a + CR 608.2c: "if there are four or more cards exiled with
+        // this artifact, choose one of them" (River Song's Diary) — the pronoun
+        // names the source's linked exile pile its intervening-if counted,
+        // whoever owns those cards, unless an earlier clause of this ability
+        // produced a nearer set.
+        if super::intervening_if_linked_exile_pool(ctx) {
+            return Some(ChooseImperativeAst::FromZone {
+                count,
+                zones: vec![Zone::Exile],
+                zone_owner: ZoneOwner::AllOwners,
+                filter: TargetFilter::ExiledBySource,
+                chooser,
+                up_to: false,
+                selection,
+                candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+            });
+        }
         return Some(ChooseImperativeAst::FromTrackedSet {
             count,
             chooser,
@@ -12746,6 +12767,27 @@ fn prevent_recipient_phrase(lower: &str) -> Option<(&str, &str)> {
 /// creature" / "the creature" / "it") can bind to via `ParentTarget`. When
 /// false the anaphor recognizer is a no-op and the target falls back to `Any`.
 
+/// CR 400.1 + CR 406.1: the one zone every leg of a single return target names
+/// with an explicit location ("target exiled card with flashback you own"),
+/// when that zone is not the battlefield. `None` when any leg names no
+/// location or the legs disagree.
+fn explicit_off_battlefield_location(target: &TargetFilter) -> Option<Zone> {
+    fn leg_zone(filter: &TargetFilter) -> Option<Zone> {
+        match filter {
+            TargetFilter::Typed(typed) => typed.properties.iter().find_map(|prop| match prop {
+                FilterProp::InZone { zone } => Some(*zone),
+                _ => None,
+            }),
+            TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+                let mut zones = filters.iter().map(leg_zone);
+                let first = zones.next()??;
+                zones.all(|zone| zone == Some(first)).then_some(first)
+            }
+            _ => None,
+        }
+    }
+    leg_zone(target).filter(|zone| *zone != Zone::Battlefield)
+}
 #[cfg(test)]
 fn parse_prevent_effect(text: &str, parent_target_available: bool) -> Effect {
     parse_prevent_effect_with_context(text, parent_target_available, None)

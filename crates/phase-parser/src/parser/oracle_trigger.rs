@@ -2032,6 +2032,7 @@ fn condition_introduces_casting_player(cond_lower: &str) -> bool {
                     tag::<_, _, OracleError<'_>>("a player"),
                     tag("another player"),
                     tag("an opponent"),
+                    tag("enchanted player"),
                 )),
                 tag(" casts "),
             ),
@@ -7598,7 +7599,8 @@ fn hoist_unless_pay_modifier(
     ))
     .parse(after_unless);
     if let Ok((after_payer, payer)) = declared_target_payer {
-        if let Some((cost, _)) = parse_unless_they_branch_by_verb(after_payer) {
+        if let Some((first, after_first)) = parse_unless_they_branch_by_verb(after_payer) {
+            let cost = parse_unless_cost_continuations(first, after_first);
             let cleaned = text[..unless_pos].trim().to_string();
             return (cleaned, Some(UnlessPayModifier { cost, payer }));
         }
@@ -8930,13 +8932,17 @@ pub(crate) fn parse_unless_they_alt_cost_chain(after_unless: &str) -> Option<Unl
     let (first, after_first) = parse_unless_they_single_alt_cost(after_unless)?;
     let payer = first.payer;
 
-    // CR 118.12a: Greedily consume " or {alt_cost}" continuations to build
-    // a disjunctive `OneOf`. English elides the second-clause subject
-    // pronoun ("unless they sacrifice X or discard Y" — the "they" before
-    // "discard" is implicit). `parse_unless_they_continuation` accepts
-    // either form, dispatching by verb.
-    let mut costs = vec![first.cost];
-    let mut remainder = after_first;
+    let cost = parse_unless_cost_continuations(first.cost, after_first);
+    Some(UnlessAltCost { cost, payer })
+}
+
+/// CR 118.12a: Greedily consume " or {alt_cost}" continuations after the
+/// `first` alternative to build a disjunctive `OneOf`. English elides the
+/// second-clause subject ("unless they sacrifice X or discard Y", "unless target
+/// opponent sacrifices X or pays 3 life"): the player named or referred to before
+/// the first verb pays whichever alternative they choose.
+fn parse_unless_cost_continuations(first: AbilityCost, mut remainder: &str) -> AbilityCost {
+    let mut costs = vec![first];
     while let Ok((after_or, _)) = tag::<_, _, OracleError<'_>>(" or ").parse(remainder) {
         let Some((next_cost, after_next)) = parse_unless_they_continuation(after_or) else {
             break;
@@ -8944,13 +8950,10 @@ pub(crate) fn parse_unless_they_alt_cost_chain(after_unless: &str) -> Option<Unl
         costs.push(next_cost);
         remainder = after_next;
     }
-
-    let cost = if costs.len() == 1 {
-        costs.pop()?
-    } else {
-        AbilityCost::OneOf { costs }
-    };
-    Some(UnlessAltCost { cost, payer })
+    match <[AbilityCost; 1]>::try_from(costs) {
+        Ok([only]) => only,
+        Err(costs) => AbilityCost::OneOf { costs },
+    }
 }
 
 /// CR 118.12a: An "unless [subject] [verb] …" alternative cost together with
@@ -28762,6 +28765,17 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
                 // casts, not every player's. Without this the caster filter stays
                 // unset (any player).
                 def.valid_target = Some(TargetFilter::SourceChosenPlayer);
+            } else if nom_primitives::scan_at_word_boundaries(who, |input| {
+                tag::<_, _, OracleError<'_>>("another player").parse(input)
+            })
+            .is_some()
+            {
+                // CR 102.1 + CR 601.2: "another player casts" (Aerial
+                // Extortionist) is every player but you — teammates included,
+                // so not `Opponent`; your own casts don't trigger it.
+                def.valid_target = Some(TargetFilter::Not {
+                    filter: Box::new(TargetFilter::Controller),
+                });
             }
 
             // Parse the spell quality generically (e.g., "creature spell", "multicolored spell")

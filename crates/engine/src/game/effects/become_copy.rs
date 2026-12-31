@@ -89,7 +89,12 @@ pub fn resolve(
         let Some(target_id) = declared else {
             // CR 115.6 + CR 608.2c: "a copy of up to one other target creature" (Fleeting
             // Reflection) with no copy source chosen changes nothing.
-            if ability.targeting_is_optional() {
+            // CR 608.2d + CR 609.3: an untargeted copy source chosen as the
+            // copy resolves found no candidate, so nothing is copied.
+            if ability.targeting_is_optional()
+                || ability.target_choice_timing
+                    == crate::types::ability::TargetChoiceTiming::Resolution
+            {
                 events.push(GameEvent::EffectResolved {
                     kind: EffectKind::from(&ability.effect),
                     source_id: ability.source_id,
