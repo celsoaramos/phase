@@ -767,3 +767,91 @@ fn rory_williams_suspends_itself_only_when_not_cast_from_exile() {
     );
     assert_eq!(clues(&runner), 1, "the cast from exile did not trigger");
 }
+
+// ---------------------------------------------------------------------------
+// Deathmist Raptor
+// ---------------------------------------------------------------------------
+
+const DEATHMIST_RAPTOR: &str = "Deathtouch\nWhenever a permanent you control is turned face up, you may return this card from your graveyard to the battlefield face up or face down.\nMegamorph {4}{G} (You may cast this card face down as a 2/2 creature for {3}. Turn it face up any time for its megamorph cost and put a +1/+1 counter on it.)";
+
+/// P0 casts a Morph {G} creature face down, turns it face up and answers
+/// Deathmist Raptor's trigger with `branch` (`None` declines the "you may").
+/// Returns the runner and Raptor's id.
+fn deathmist_raptor_returns(branch: Option<usize>) -> (GameRunner, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 67);
+    sc.at_phase(Phase::PreCombatMain);
+    let raptor = sc
+        .add_creature_to_graveyard(P0, "Deathmist Raptor", 3, 3)
+        .from_oracle_text(DEATHMIST_RAPTOR)
+        .id();
+    let morph = sc
+        .add_creature_to_hand_from_oracle(P0, "Morph Probe", 3, 3, "Morph {G}")
+        .id();
+    sc.with_mana_pool(
+        P0,
+        (0..4)
+            .map(|_| ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&morph].card_id;
+    runner
+        .act(GameAction::PlayFaceDown {
+            object_id: morph,
+            card_id,
+        })
+        .expect("cast face down for {3}");
+    runner.advance_until_stack_empty();
+    assert!(runner.state().objects[&morph].face_down);
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: morph,
+            x: 0,
+        })
+        .expect("turn the morph face up for {G}");
+    let mut offered = 0;
+    for _ in 0..30 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect {
+                accept: branch.is_some(),
+            },
+            WaitingFor::ChooseOneOfBranch { branches, .. } => {
+                offered = branches.len();
+                GameAction::ChooseBranch {
+                    index: branch.expect("the branch choice follows acceptance"),
+                }
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("legal action");
+    }
+    if branch.is_some() {
+        assert_eq!(offered, 2, "CR 608.2d: face up or face down is offered");
+    }
+    (runner, raptor)
+}
+
+/// CR 608.2d + CR 708.3 + CR 708.2a: when a permanent P0 controls is turned
+/// face up, Deathmist Raptor may return from the graveyard face up (a 3/3
+/// with deathtouch) or face down (a vanilla 2/2 that megamorph can turn up).
+/// Declining leaves it in the graveyard.
+#[test]
+fn deathmist_raptor_returns_face_up_or_face_down() {
+    let (runner, raptor) = deathmist_raptor_returns(Some(0));
+    let obj = &runner.state().objects[&raptor];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    assert!(!obj.face_down, "the face-up branch");
+    assert_eq!((obj.power, obj.toughness), (Some(3), Some(3)));
+
+    let (runner, raptor) = deathmist_raptor_returns(Some(1));
+    let obj = &runner.state().objects[&raptor];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    assert!(obj.face_down, "the face-down branch");
+    assert_eq!((obj.power, obj.toughness), (Some(2), Some(2)));
+
+    let (runner, raptor) = deathmist_raptor_returns(None);
+    assert_eq!(runner.state().objects[&raptor].zone, Zone::Graveyard);
+}

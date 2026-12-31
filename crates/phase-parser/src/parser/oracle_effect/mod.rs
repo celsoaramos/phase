@@ -13118,6 +13118,77 @@ fn try_parse_create_token_choice(
     }))
 }
 
+/// CR 608.2d + CR 708.3: "<put or return ...> onto/to the battlefield face up
+/// or face down" (Deathmist Raptor) offers the entering face as a choice made
+/// while the instruction resolves. The instruction without the rider is the
+/// face-up branch; the same instruction with the " face down" rider is the
+/// face-down branch (turned face down before it enters, CR 708.3; vanilla 2/2
+/// unless the card says otherwise, CR 708.2a). Both halves are parsed by the
+/// ordinary battlefield-entry grammar, and the choice is declined unless both
+/// lower to a battlefield `ChangeZone` naming no announced target, so the
+/// entering object is the same whichever face is chosen.
+fn try_parse_entry_face_choice(
+    tp: TextPair<'_>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let instruction = tp.original.trim().trim_end_matches('.');
+    let lower = instruction.to_lowercase();
+    let (offset, (), _) = nom_primitives::scan_last_at_word_boundaries_with_offset(&lower, |i| {
+        value(
+            (),
+            terminated(tag::<_, _, OracleError<'_>>("face up or face down"), eof),
+        )
+        .parse(i)
+    })?;
+    let face_up_text = instruction[..offset].trim_end();
+    if face_up_text.is_empty() {
+        return None;
+    }
+    let face_down_text = format!("{face_up_text} face down");
+
+    let diagnostics_snapshot = ctx.diagnostics.len();
+    let face_up = parse_effect_clause(face_up_text, ctx);
+    let face_down = parse_effect_clause(&face_down_text, ctx);
+    let battlefield_entry = |clause: &ParsedEffectClause, face_down_wanted: bool| {
+        matches!(
+            &clause.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target,
+                face_down_profile,
+                ..
+            } if target.is_context_ref() && face_down_profile.is_some() == face_down_wanted
+        )
+    };
+    if !battlefield_entry(&face_up, false) || !battlefield_entry(&face_down, true) {
+        ctx.diagnostics.truncate(diagnostics_snapshot);
+        return None;
+    }
+
+    let (mut face_up_def, face_up_history) =
+        ability_definition_from_clause(AbilityKind::Spell, face_up);
+    face_up_def.description = Some(format!("{face_up_text} face up"));
+    let (mut face_down_def, face_down_history) =
+        ability_definition_from_clause(AbilityKind::Spell, face_down);
+    face_down_def.description = Some(face_down_text);
+
+    let mut clause = parsed_clause(Effect::ChooseOneOf {
+        chooser: PlayerFilter::Controller,
+        branches: vec![face_up_def, face_down_def],
+        kind: ChooseOneOfKind::Ordinary,
+    });
+    // The choice container owns no printed population; each branch owns its text.
+    clause.head_text = Some(String::new());
+    for (index, history) in [face_up_history, face_down_history].into_iter().enumerate() {
+        carry_nested_clause_history(
+            &mut clause.history,
+            history,
+            crate::parser::oracle_ir::history_provenance::InstructionStep::ChoiceBranch(index),
+        );
+    }
+    Some(clause)
+}
+
 /// CR 701.7a + CR 608.2c: One creation verb governs all of the noun phrases.
 fn try_parse_create_token_sequence(
     tp: TextPair<'_>,
@@ -19760,6 +19831,12 @@ fn parse_effect_clause_inner_with_damage_context(
     // must run before the generic "A or B" splitter and before simple `tap`
     // verb dispatch, otherwise the second instruction can be swallowed.
     if let Some(clause) = try_parse_tap_or_untap_choice(tp, ctx) {
+        return clause;
+    }
+
+    // CR 608.2d + CR 708.3: "... to the battlefield face up or face down" —
+    // the controller chooses the entering face as the instruction resolves.
+    if let Some(clause) = try_parse_entry_face_choice(tp, ctx) {
         return clause;
     }
 

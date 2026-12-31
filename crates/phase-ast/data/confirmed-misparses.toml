@@ -403,7 +403,6 @@ face = [
   { key = "death's oasis", class = "wrong_object", clauses = ["Then return a creature card with lesser mana value than the creature that died from your graveyard to your hand."] },
   { key = "death's presence", class = "wrong_object", clauses = ["Whenever a creature you control dies, put X +1/+1 counters on target creature you control, where X is the power of the creature that died."] },
   { key = "death-mask duplicant", class = "dropped_qualifier", clauses = ["The same is true for fear, first strike, double strike, haste, landwalk, protection, and trample."] },
-  { key = "deathmist raptor", class = "missing_effect", clauses = ["Whenever a permanent you control is turned face up, you may return this card from your graveyard to the battlefield face up or face down."] },
   { key = "deathrender", class = "missing_effect", clauses = ["Whenever equipped creature dies, you may put a creature card from your hand onto the battlefield and attach this Equipment to it."] },
   { key = "decimator beetle", class = "missing_effect", clauses = ["Whenever this creature attacks, remove a -1/-1 counter from target creature you control", "and put a -1/-1 counter on up to one target creature defending player controls."] },
   { key = "decoy gambit", class = "target_wrong", clauses = ["For each opponent, choose up to one target creature that player controls"] },

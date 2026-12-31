@@ -54945,3 +54945,20 @@ fn self_cast_trigger_reads_the_named_origin() {
         assert_eq!(def.condition, condition, "{line}");
     }
 }
+
+/// CR 113.6 + CR 608.2d: Deathmist Raptor's return is a face-up/face-down
+/// choice whose branches both move the card from the graveyard, so the
+/// trigger functions there.
+#[test]
+fn face_choice_self_return_triggers_from_the_graveyard() {
+    let def = parse_trigger_line(
+        "Whenever a permanent you control is turned face up, you may return this card from your graveyard to the battlefield face up or face down.",
+        "Deathmist Raptor",
+    );
+    assert_eq!(def.mode, TriggerMode::TurnFaceUp);
+    assert_eq!(def.trigger_zones, vec![Zone::Graveyard]);
+    assert!(matches!(
+        def.execute.as_deref().map(|e| &*e.effect),
+        Some(Effect::ChooseOneOf { branches, .. }) if branches.len() == 2
+    ));
+}

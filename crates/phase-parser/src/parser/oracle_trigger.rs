@@ -354,6 +354,17 @@ pub(super) fn self_recursion_trigger_zone(
         crate::types::ability::Effect::CreateDelayedTrigger { effect, .. } => {
             self_recursion_trigger_zone(effect, source_lower)
         }
+        // CR 608.2d + CR 113.6: a choice between self-returns that all move the
+        // source from one zone (Deathmist Raptor: "return this card from your
+        // graveyard to the battlefield face up or face down") fires while the
+        // source is in that zone, whichever branch is chosen.
+        crate::types::ability::Effect::ChooseOneOf { branches, .. } => {
+            let mut zones = branches
+                .iter()
+                .map(|branch| self_recursion_trigger_zone(branch, source_lower));
+            let first = zones.next().flatten()?;
+            zones.all(|zone| zone == Some(first)).then_some(first)
+        }
         _ => ability
             .sub_ability
             .as_deref()

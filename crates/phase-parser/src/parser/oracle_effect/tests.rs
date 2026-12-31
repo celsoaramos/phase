@@ -130929,3 +130929,59 @@ fn trailing_revealed_it_this_way_gates_on_the_optional_reveal() {
         assert_eq!(draw.expect("the draw").condition, None, "leading={leading}");
     }
 }
+
+/// CR 608.2d + CR 708.3 + CR 708.2a: "return ... to the battlefield face up
+/// or face down" (Deathmist Raptor) is a choice between the face-up return
+/// and the face-down return (vanilla 2/2 profile), both moving the same
+/// object; a plain face-down return stays a single face-down `ChangeZone`.
+#[test]
+fn entry_face_choice_offers_face_up_or_face_down_return() {
+    let def = parse_effect_chain(
+        "return this card from your graveyard to the battlefield face up or face down",
+        AbilityKind::Spell,
+    );
+    let Effect::ChooseOneOf {
+        branches, chooser, ..
+    } = &*def.effect
+    else {
+        panic!("expected a face choice, got {:?}", def.effect);
+    };
+    assert_eq!(*chooser, PlayerFilter::Controller);
+    let faces: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::ChangeZone {
+                origin,
+                destination,
+                target,
+                face_down_profile,
+                ..
+            } => {
+                assert_eq!(*origin, Some(Zone::Graveyard));
+                assert_eq!(*destination, Zone::Battlefield);
+                assert_eq!(*target, TargetFilter::SelfRef);
+                face_down_profile.clone()
+            }
+            other => panic!("expected a battlefield return, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        faces,
+        vec![
+            None,
+            Some(crate::types::ability::FaceDownProfile::vanilla_2_2())
+        ]
+    );
+
+    let control = parse_effect_chain(
+        "return this card from your graveyard to the battlefield face down",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*control.effect,
+        Effect::ChangeZone {
+            face_down_profile: Some(_),
+            ..
+        }
+    ));
+}
