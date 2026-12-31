@@ -462,6 +462,7 @@ const KEEPER_LIGHT: &str = "{W}, {T}: Choose target opponent who has more life t
 const KEEPER_FLAME: &str = "{R}, {T}: Choose target opponent who has more life than you do as you activate this ability. This creature deals 2 damage to that player.";
 const KEEPER_MIND: &str = "{U}, {T}: Choose target opponent who has at least two more cards in hand than you do as you activate this ability. Draw a card.";
 const KEEPER_BEASTS: &str = "{G}, {T}: Choose target opponent who controls more creatures than you do as you activate this ability. Create a 2/2 green Beast creature token.";
+const KEEPER_DEAD: &str = "{B}, {T}: Choose target opponent who has at least two fewer creature cards in their graveyard than you do as you activate this ability. Destroy target nonblack creature that player controls.";
 
 /// A three-player table with P0's Keeper on the battlefield and stocked
 /// libraries; `setup` adds the rest before the game starts.
@@ -717,4 +718,58 @@ fn keeper_of_the_beasts_refuses_when_no_opponent_controls_more_creatures() {
         sc.add_creature(P2, "Distant Bear", 2, 2);
     });
     assert!(activation_refused(&mut runner, keeper, ManaType::Green));
+}
+
+/// "At least two fewer creature cards in their graveyard than you": P0 has 3
+/// creature cards in its graveyard, P1 has 1 (legal) and P2 has 2. The second
+/// target is a nonblack creature that player controls: P1's white creature,
+/// not P1's black one nor P2's.
+#[test]
+fn keeper_of_the_dead_destroys_a_nonblack_creature_of_the_chosen_opponent() {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaColor;
+
+    let mut ids = Vec::new();
+    let (mut runner, keeper) = keeper_table("Keeper of the Dead", KEEPER_DEAD, |sc| {
+        for name in ["Dead A", "Dead B", "Dead C"] {
+            sc.add_creature_to_graveyard(P0, name, 1, 1);
+        }
+        sc.add_creature_to_graveyard(P1, "Rival Dead", 1, 1);
+        for name in ["Distant Dead A", "Distant Dead B"] {
+            sc.add_creature_to_graveyard(P2, name, 1, 1);
+        }
+        ids.push(
+            sc.add_creature(P1, "Rival Knight", 2, 2)
+                .with_color(vec![ManaColor::White])
+                .id(),
+        );
+        ids.push(
+            sc.add_creature(P1, "Rival Shade", 2, 2)
+                .with_color(vec![ManaColor::Black])
+                .id(),
+        );
+        ids.push(
+            sc.add_creature(P2, "Distant Knight", 2, 2)
+                .with_color(vec![ManaColor::White])
+                .id(),
+        );
+    });
+    let (knight, shade, distant) = (ids[0], ids[1], ids[2]);
+    let offered = activate_keeper(&mut runner, keeper, ManaType::Black, |slot, legal| {
+        if slot == 0 {
+            TargetRef::Player(P1)
+        } else {
+            assert!(legal.contains(&TargetRef::Object(knight)));
+            TargetRef::Object(knight)
+        }
+    });
+    if offered.len() == 2 {
+        assert_eq!(offered[0], vec![TargetRef::Player(P1)], "only P1 qualifies");
+        assert_eq!(offered[1], vec![TargetRef::Object(knight)]);
+    }
+    assert_eq!(announced_targets(&runner), vec![TargetRef::Player(P1)]);
+    settle(&mut runner);
+    assert_eq!(runner.state().objects[&knight].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&shade].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&distant].zone, Zone::Battlefield);
 }
