@@ -3544,6 +3544,15 @@ pub(super) fn target_choice_timing_for_parsed(
         {
             true
         }
+        // CR 603.2c + CR 608.2d + CR 707.2: "become a copy of an artifact or
+        // creature card from among those cards" (Spirit of Resilience) chooses
+        // one of the trigger's cards while the copy effect is applied; those
+        // cards may be in any zone, so the choice cannot be a stack target.
+        Effect::BecomeCopy { target, .. } => {
+            crate::types::ability::filter_contains_filter_prop(target, &|prop| {
+                matches!(prop, FilterProp::TriggerBatchMember)
+            })
+        }
         _ => false,
     };
     if has_untargeted_resolution_choice {
@@ -4919,7 +4928,50 @@ fn is_exile_resolving_return_rider(sub: &AbilityDefinition) -> bool {
     )
 }
 
+/// CR 400.7j + CR 603.7c: "exile it. You may cast it ... At the beginning of
+/// the next end step, ... return it to its owner's hand" (Planeswalker's
+/// Mischief) — the delayed return names the card this exile moved, which the
+/// creating effect can still find in exile. Only casting or play permissions
+/// for that card may stand between the exile and the delayed trigger.
+fn exile_feeds_delayed_return(def: &AbilityDefinition) -> bool {
+    if !matches!(
+        &*def.effect,
+        Effect::ChangeZone {
+            destination: Zone::Exile,
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ) {
+        return false;
+    }
+    let mut node = def.sub_ability.as_deref();
+    while let Some(sub) = node {
+        match &*sub.effect {
+            Effect::CastFromZone { .. } | Effect::GrantCastingPermission { .. } => {
+                node = sub.sub_ability.as_deref();
+            }
+            Effect::CreateDelayedTrigger { effect, .. } => {
+                return matches!(
+                    &*effect.effect,
+                    Effect::Bounce {
+                        target: TargetFilter::ParentTarget,
+                        ..
+                    } | Effect::ChangeZone {
+                        target: TargetFilter::ParentTarget,
+                        ..
+                    }
+                );
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 pub(super) fn rewire_result_anchored_subchain(def: &mut AbilityDefinition) {
+    if exile_feeds_delayed_return(def) {
+        def.forward_result = true;
+    }
     let self_ref_names_moved = parent_moves_its_source(def);
     if let Some(sub) = def.sub_ability.as_mut() {
         let sub_is_attach_with_zone_changed_cond = matches!(*sub.effect, Effect::Attach { .. })
@@ -14586,7 +14638,14 @@ pub(super) fn try_parse_distribute_damage(
 
 /// CR 601.2d: Parse "distribute N [type] counters among [targets]"
 /// → Effect::PutCounter with distribute flag set.
-pub(super) fn try_parse_distribute_counters(lower: &str, text: &str) -> Option<ParsedEffectClause> {
+///
+/// "among it and any number of <permanents>" (Stumpsquall Hydra) names no target,
+/// so who receives counters is chosen as the effect resolves (CR 608.2d).
+pub(super) fn try_parse_distribute_counters(
+    lower: &str,
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
     // "distribute " = 11 bytes; "distributes " = 12 bytes. Capture matched length for
     // the expected_min sanity check. Both infinitive and 3rd-person forms appear in Oracle text.
     let (after_lower, verb_len): (&str, usize) = {
@@ -14663,9 +14722,17 @@ pub(super) fn try_parse_distribute_counters(lower: &str, text: &str) -> Option<P
 
     // CR 115.1d: Detect "any number of" quantifier before the target phrase.
     let target_text = &text[target_offset..];
-    let (stripped_target, multi_target) =
-        strip_distribute_among_target_quantifier(target_text, &count_expr);
-    let (target, _) = parse_target(stripped_target);
+    let (target, multi_target) = match parse_self_and_any_number_recipients(target_text) {
+        Some(population) => {
+            ctx.declared_target_choice_timing = Some(TargetChoiceTiming::Resolution);
+            (population, None)
+        }
+        None => {
+            let (stripped_target, multi_target) =
+                strip_distribute_among_target_quantifier(target_text, &count_expr);
+            (parse_target(stripped_target).0, multi_target)
+        }
+    };
 
     // Verify the "among" comes after the counter word (sanity guard against false matches).
     let expected_min =
@@ -14699,6 +14766,47 @@ pub(super) fn try_parse_distribute_counters(lower: &str, text: &str) -> Option<P
     })
 }
 
+/// CR 115.10a + CR 608.2d: "it and any number of <permanents>" as the untargeted
+/// recipients of a division: the ability's source and every such permanent.
+fn parse_self_and_any_number_recipients(text: &str) -> Option<TargetFilter> {
+    let lower = text.to_lowercase();
+    let ((), rest) = nom_on_lower(text, &lower, |i| {
+        value(
+            (),
+            (
+                alt((
+                    tag::<_, _, OracleError<'_>>("it"),
+                    tag("~"),
+                    tag("this creature"),
+                )),
+                tag(" and any number of "),
+                not(alt((tag("target "), tag("other target ")))),
+            ),
+        )
+        .parse(i)
+    })?;
+    let (filter, remainder) = parse_target(rest);
+    if !matches!(filter, TargetFilter::Typed(_)) || !remainder.trim_matches(['.', ' ']).is_empty() {
+        return None;
+    }
+    Some(TargetFilter::Or {
+        filters: vec![TargetFilter::SelfRef, filter],
+    })
+}
+
+/// CR 601.2d + CR 615.7: "that would be dealt [this turn] to <recipients>,
+/// divided as you choose[, where X is …]" after a counted prevention amount.
+/// Returns the recipients and whether the window is "this turn".
+fn parse_postnominal_prevent_division(input: &str) -> OracleResult<'_, (&str, bool)> {
+    let (input, _) = tag(" that would be dealt").parse(input)?;
+    let (input, before) = opt(tag(" this turn")).parse(input)?;
+    let (input, _) = tag(" to ").parse(input)?;
+    let (input, recipients) = take_until(", divided as you choose").parse(input)?;
+    let (input, _) = tag(", divided as you choose").parse(input)?;
+    peek(alt((eof, tag("."), tag(", where ")))).parse(input)?;
+    Ok((input, (recipients, before.is_some())))
+}
+
 /// CR 601.2d + CR 615.7: Parse "prevent [qty] damage divided/distributed among [targets]"
 /// → Effect::PreventDamage with distribute flag. Called from the Prevent intercept arm
 /// in `lower_imperative_family_ast` before the standard prevent resolver.
@@ -14706,7 +14814,7 @@ pub(super) fn try_parse_prevent_distribute(text: &str) -> Option<ParsedEffectCla
     let lower = text.to_lowercase();
     // Quick-reject: require a distribution marker before spending effort on parsing.
     if !scan_contains_phrase(&lower, "distributed among")
-        && !scan_contains_phrase(&lower, "divided as you choose among")
+        && !scan_contains_phrase(&lower, "divided as you choose")
     {
         return None;
     }
@@ -14726,10 +14834,22 @@ pub(super) fn try_parse_prevent_distribute(text: &str) -> Option<ParsedEffectCla
     let after_damage_offset = lower.len() - after_damage.len();
     let (_, after_damage_tp) = tp.split_at(after_damage_offset);
 
-    let target_tp = after_damage_tp
-        .strip_after("divided as you choose among ")
-        .or_else(|| after_damage_tp.strip_after("distributed among "))?;
-    let target_text = target_tp.original.trim();
+    // Postnominal division: "prevent the next 5 damage that would be dealt this
+    // turn to any number of targets, divided as you choose" (Remedy).
+    let postnominal = parse_postnominal_prevent_division(after_damage)
+        .ok()
+        .map(|(_, division)| division);
+    let (target_text, this_turn) = match postnominal {
+        Some(division) => division,
+        None => (
+            after_damage_tp
+                .strip_after("divided as you choose among ")
+                .or_else(|| after_damage_tp.strip_after("distributed among "))?
+                .original
+                .trim(),
+            false,
+        ),
+    };
 
     let (stripped_target, multi_target) =
         strip_distribute_among_target_quantifier(target_text, &qty);
@@ -14739,6 +14859,8 @@ pub(super) fn try_parse_prevent_distribute(text: &str) -> Option<ParsedEffectCla
     // CR 615.7: Fixed amounts use Next(n); dynamic amounts use amount_dynamic.
     let (amount, amount_dynamic) = match &qty {
         QuantityExpr::Fixed { value } => (PreventionAmount::Next(*value as u32), None),
+        // `Next(1)` leaves the amount open to a trailing "where X is" binder.
+        _ if postnominal.is_some() => (PreventionAmount::Next(1), Some(qty)),
         _ => (PreventionAmount::All, Some(qty)),
     };
 
@@ -14756,7 +14878,7 @@ pub(super) fn try_parse_prevent_distribute(text: &str) -> Option<ParsedEffectCla
             recipient_scope: EffectScope::Single,
             scope: PreventionScope::AllDamage,
             damage_source_filter: None,
-            prevention_duration: None,
+            prevention_duration: this_turn.then_some(Duration::UntilEndOfTurn),
         },
         duration: None,
         sub_ability: None,
@@ -21540,7 +21662,8 @@ mod tests {
         let text = "distributes 3 +1/+1 counters among any number of target creatures you control";
         let lower = text.to_lowercase();
         let clause =
-            super::try_parse_distribute_counters(&lower, text).expect("Gap 2 should parse");
+            super::try_parse_distribute_counters(&lower, text, &mut ParseContext::default())
+                .expect("Gap 2 should parse");
         // Counter distribution uses DistributionUnit::Counters, NOT Damage
         assert!(matches!(
             clause.distribute,
@@ -21557,7 +21680,8 @@ mod tests {
         let text = "distribute a number of +1/+1 counters equal to the number of +1/+1 counters on ~ among any number of creatures you control";
         let lower = text.to_lowercase();
         let clause =
-            super::try_parse_distribute_counters(&lower, text).expect("the equal-to count parses");
+            super::try_parse_distribute_counters(&lower, text, &mut ParseContext::default())
+                .expect("the equal-to count parses");
         assert!(matches!(
             clause.effect,
             Effect::PutCounter {
@@ -21570,7 +21694,12 @@ mod tests {
         assert!(clause.multi_target.is_some());
         let bare =
             "distribute a number of +1/+1 counters among any number of creatures you control";
-        assert!(super::try_parse_distribute_counters(&bare.to_lowercase(), bare).is_none());
+        assert!(super::try_parse_distribute_counters(
+            &bare.to_lowercase(),
+            bare,
+            &mut ParseContext::default()
+        )
+        .is_none());
     }
 
     #[test]

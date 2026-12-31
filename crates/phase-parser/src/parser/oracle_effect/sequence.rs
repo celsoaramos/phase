@@ -4947,9 +4947,13 @@ mod r2_shuffle_boundary_tests {
 /// Uses `normalize_verb_token` for irregular forms (does→do, has→have, copies→copy)
 /// and the standard -s stripping for regular verbs.
 pub(super) fn starts_clause_text_or_conjugated(text: &str) -> bool {
-    if starts_clause_text(text) {
-        return true;
-    }
+    starts_clause_text(text) || starts_with_conjugated_clause_verb(text)
+}
+
+/// The clause opens with a third-person verb ("investigates", "draws") whose
+/// base form starts an instruction — a continuation whose subject was elided,
+/// even when the imperative recognizer also accepts the word as a prefix.
+pub(super) fn starts_with_conjugated_clause_verb(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let first_raw = lower.split_whitespace().next().unwrap_or("");
     // allow-noncombinator: punctuation trim on an already-tokenized word; not phrase dispatch.
@@ -7988,7 +7992,10 @@ pub(super) fn parse_copy_retarget_clause(input: &str) -> OracleResult<'_, bool> 
         (
             opt(parse_inline_copy_retarget_connector),
             opt(alt((tag(", and "), tag("and ")))),
-            opt(tag("you ")),
+            // CR 707.10c: the permission is the copy's controller's, whoever the
+            // earlier instruction let make the copy ("They may choose new targets
+            // for that copy" — Parnesse, the Subtle Brush).
+            opt(alt((tag("you "), tag("they "), tag("that player ")))),
             tag("may choose "),
             alt((tag("a new target "), tag("new targets "))),
             tag("for "),

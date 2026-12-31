@@ -4242,9 +4242,25 @@ fn genesis_villainous_branch_splits_destroy_and_lose_life() {
     let mut ctx = ParseContext::default();
     let full = "Target opponent faces a villainous choice — Destroy all Dalek creatures and each of your opponents loses life equal to the total power of Daleks that died this turn, or destroy all non-Dalek creatures";
     let clause = parse_effect_clause(full, &mut ctx);
-    let Effect::ChooseOneOf { branches, .. } = &clause.effect else {
-        panic!("expected ChooseOneOf, got {:?}", clause.effect);
+    // CR 115.1: "target opponent" is declared by the head; the choice under it is
+    // that targeted player's.
+    assert_eq!(
+        clause.effect,
+        Effect::TargetOnly {
+            target: TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+        }
+    );
+    let choice = clause
+        .sub_ability
+        .as_ref()
+        .expect("the declared opponent faces the choice");
+    let Effect::ChooseOneOf {
+        branches, chooser, ..
+    } = &*choice.effect
+    else {
+        panic!("expected ChooseOneOf, got {:?}", choice.effect);
     };
+    assert_eq!(*chooser, PlayerFilter::TargetPlayer);
     assert_eq!(branches.len(), 2, "must keep both choice branches");
 
     // Branch 1: DestroyAll{Dalek} with a LoseLife sub_ability.
@@ -35264,6 +35280,7 @@ fn unique_declared_creature_slot_ctx() -> ParseContext {
     ParseContext {
         chain_declared_slots: crate::parser::oracle_ir::context::DeclaredSlotRegistry::Known(vec![
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: Some(0),
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
@@ -35316,6 +35333,7 @@ fn delayed_subject_filter_declines_without_a_unique_declared_slot() {
         TargetFilter::ParentTarget
     );
     let slot = |index| crate::parser::oracle_ir::context::DeclaredSlotEntry {
+        chooser: None,
         index: Some(index),
         filter: TargetFilter::Typed(TypedFilter::creature()),
     };
@@ -105686,6 +105704,7 @@ fn p19_rf2_gate_admits_only_bound_or_trigger_referents() {
 #[test]
 fn p20_pronoun_entry_point_is_separate_from_the_shared_resolver() {
     let entries = vec![crate::parser::oracle_ir::context::DeclaredSlotEntry {
+        chooser: None,
         index: Some(0),
         filter: TargetFilter::Typed(TypedFilter::creature()),
     }];
@@ -105710,10 +105729,12 @@ fn p20_pronoun_entry_point_is_separate_from_the_shared_resolver() {
     several.chain_declared_slots =
         crate::parser::oracle_ir::context::DeclaredSlotRegistry::Known(vec![
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: Some(0),
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: Some(1),
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
@@ -105725,6 +105746,7 @@ fn p20_pronoun_entry_point_is_separate_from_the_shared_resolver() {
     unnumbered.chain_declared_slots =
         crate::parser::oracle_ir::context::DeclaredSlotRegistry::Known(vec![
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: None,
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
@@ -105742,10 +105764,12 @@ fn p20_pronoun_entry_point_is_separate_from_the_shared_resolver() {
     mixed.chain_declared_slots =
         crate::parser::oracle_ir::context::DeclaredSlotRegistry::Known(vec![
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: Some(0),
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: None,
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
@@ -105783,10 +105807,12 @@ fn p20b_parent_target_fallback_declines_incomplete_registries() {
     mixed.chain_declared_slots =
         crate::parser::oracle_ir::context::DeclaredSlotRegistry::Known(vec![
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: Some(0),
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
             crate::parser::oracle_ir::context::DeclaredSlotEntry {
+                chooser: None,
                 index: None,
                 filter: TargetFilter::Typed(TypedFilter::creature()),
             },
@@ -106866,6 +106892,7 @@ fn coordinated_member_declines_after_a_declared_player() {
 #[test]
 fn targeted_coordinated_member_declines_after_a_player_capable_slot() {
     let slot = |filter: TargetFilter| DeclaredSlotEntry {
+        chooser: None,
         index: Some(0),
         filter,
     };

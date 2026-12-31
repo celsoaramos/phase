@@ -16372,6 +16372,9 @@ card into your hand at the beginning of your next end step.";
         if let Some(cond) = condition {
             def = def.condition(cond);
         }
+        // CR 614.1a: "If an opponent would begin an extra turn" — Stranglehold
+        // watches its controller's opponents.
+        def.valid_player = Some(crate::types::ability::ReplacementPlayerScope::Opponent);
         obj.replacement_definitions = vec![def].into();
         state.objects.insert(obj_id, obj);
         state.battlefield.push_back(obj_id);

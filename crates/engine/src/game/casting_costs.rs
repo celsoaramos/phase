@@ -4786,6 +4786,32 @@ pub(crate) fn assign_next_announcing_opponent(
     assigned
 }
 
+/// CR 601.2c: the members of `candidates` who could announce the next target "of
+/// an opponent's choice" legally. "Target creature of an opponent's choice they
+/// control" (Magus of the Arena, Evangelize) leaves an opponent without a creature
+/// no legal target to announce, so electing them would make the declaration
+/// illegal. A declaration no candidate can complete keeps them all.
+fn announceable_opponents(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    candidates: &[PlayerId],
+) -> Vec<PlayerId> {
+    let able: Vec<PlayerId> = candidates
+        .iter()
+        .copied()
+        .filter(|&candidate| {
+            let mut elected = ability.clone();
+            assign_next_announcing_opponent(&mut elected, candidate)
+                && build_target_slots(state, &elected).is_ok()
+        })
+        .collect();
+    if able.is_empty() {
+        candidates.to_vec()
+    } else {
+        able
+    }
+}
+
 /// CR 601.2c + CR 601.2f: a spell whose deferred target declaration completed
 /// without a prompt (no slot left, a random choice, or one legal choice)
 /// determines its total cost exactly as the prompted completion does.
@@ -4831,62 +4857,68 @@ pub(super) fn continue_deferred_target_selection(
     let mut singleton_restamped = false;
     let (target_slots, mode_labels, fresh_progress) = loop {
         let mut replayed_answers = false;
-        let (slots, selection, checked_specs) =
-            if let Some(receipt) = resume_target_prefix.as_deref() {
-                if receipt.answered_count() == 0 {
-                    let slots = build_target_slots_with_distribution_cap(
-                        state,
-                        &pending.ability,
-                        pending.distribute.as_ref(),
-                    )?;
-                    let selection = begin_target_selection_for_ability(
-                        state,
-                        &pending.ability,
-                        &slots,
-                        &pending.target_constraints,
-                    )?;
-                    (slots, selection, None)
-                } else {
-                    replayed_answers = true;
-                    match replay_announcing_receipt(
-                        state,
-                        &pending.ability,
-                        pending.distribute.as_ref(),
-                        &pending.target_constraints,
-                        receipt,
-                    )? {
-                        Some(RebuiltDepartureTargetSelection::Empty) => {
-                            break (Vec::new(), Vec::new(), None)
-                        }
-                        Some(RebuiltDepartureTargetSelection::Walk {
-                            slots,
-                            selection,
-                            checked_specs,
-                        }) => (slots, selection, checked_specs),
-                        None => {
-                            return Err(EngineError::ActionNotAllowed(
-                                "Could not rebind parked target declarations".into(),
-                            ))
-                        }
-                    }
-                }
+        let (slots, selection, checked_specs) = if let Some(receipt) =
+            resume_target_prefix.as_deref()
+        {
+            if receipt.answered_count() == 0 {
+                let slots = build_target_slots_with_distribution_cap(
+                    state,
+                    &pending.ability,
+                    pending.distribute.as_ref(),
+                )?;
+                let selection = begin_target_selection_for_ability(
+                    state,
+                    &pending.ability,
+                    &slots,
+                    &pending.target_constraints,
+                )?;
+                (slots, selection, None)
             } else {
-                if candidates.len() >= 2 {
-                    if let Some(choice) = next_announcing_opponent_choice(&pending.ability) {
-                        return Ok(WaitingFor::ChooseAnnouncingOpponent {
-                            player,
-                            candidates,
-                            choice_index: choice.index,
-                            choice_count: choice.count,
-                            target_type: choice.target_type,
-                            pending_cast: Box::new(pending),
-                            resume_target_prefix: None,
-                        });
+                replayed_answers = true;
+                match replay_announcing_receipt(
+                    state,
+                    &pending.ability,
+                    pending.distribute.as_ref(),
+                    &pending.target_constraints,
+                    receipt,
+                )? {
+                    Some(RebuiltDepartureTargetSelection::Empty) => {
+                        break (Vec::new(), Vec::new(), None)
+                    }
+                    Some(RebuiltDepartureTargetSelection::Walk {
+                        slots,
+                        selection,
+                        checked_specs,
+                    }) => (slots, selection, checked_specs),
+                    None => {
+                        return Err(EngineError::ActionNotAllowed(
+                            "Could not rebind parked target declarations".into(),
+                        ))
                     }
                 }
-                let (slots, labels) = build_deferred_target_slots(state, &pending)?;
-                break (slots, labels, None);
-            };
+            }
+        } else {
+            if candidates.len() >= 2 {
+                while let Some(choice) = next_announcing_opponent_choice(&pending.ability) {
+                    let announceable = announceable_opponents(state, &pending.ability, &candidates);
+                    if let [only] = announceable.as_slice() {
+                        assign_next_announcing_opponent(&mut pending.ability, *only);
+                        continue;
+                    }
+                    return Ok(WaitingFor::ChooseAnnouncingOpponent {
+                        player,
+                        candidates: announceable,
+                        choice_index: choice.index,
+                        choice_count: choice.count,
+                        target_type: choice.target_type,
+                        pending_cast: Box::new(pending),
+                        resume_target_prefix: None,
+                    });
+                }
+            }
+            let (slots, labels) = build_deferred_target_slots(state, &pending)?;
+            break (slots, labels, None);
+        };
 
         // CR 800.4g: replay first, so a departing chooser's completed
         // declaration isn't put back up for election (and a lost answer is).
@@ -10006,6 +10038,41 @@ pub(crate) fn handle_behold_for_cost(
     finish_pending_cost_or_cast(state, player, pending, events)
 }
 
+/// CR 118.3 + CR 601.2h: the payer chose the object one leg of a chosen-object
+/// activation cost acts on ("untap a tapped creature you control" — Halo
+/// Fountain). The leg is paid on that object, then the activation's remaining
+/// costs follow (the next repetition of the leg is asked there).
+pub(crate) fn handle_effect_on_chosen_for_cost(
+    state: &mut GameState,
+    player: PlayerId,
+    mut pending: PendingCast,
+    effect: &Effect,
+    legal_choices: &[ObjectId],
+    chosen: &[ObjectId],
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let [object] = chosen else {
+        return Err(EngineError::InvalidAction(
+            "Choose exactly one object for this cost".to_string(),
+        ));
+    };
+    if !legal_choices.contains(object) {
+        return Err(EngineError::InvalidAction(
+            "That object can't be chosen for this cost".to_string(),
+        ));
+    }
+    super::engine_payment_choices::apply_chosen_object_effect(
+        state,
+        player,
+        pending.object_id,
+        effect,
+        *object,
+        events,
+    )?;
+    pending.mark_activation_cost_committed();
+    finish_pending_cost_or_cast(state, player, pending, events)
+}
+
 /// CR 118.9a + CR 601.2b + CR 601.2h: Complete the exile-for-cost cost after
 /// player selection. Covers escape (CR 702.138a, `zone = Graveyard`) and
 /// pitch spells (Force of Will and the rest of the pitch-spell family,
@@ -10968,6 +11035,12 @@ fn surface_next_interactive_activation_cost_leg(
     if let Some((count, zone, filter)) = super::casting::find_non_self_exile(cost) {
         let zone = ExileCostSourceZone::try_from_zone(zone)
             .expect("non-self activation exile costs use hand or graveyard");
+        // CR 107.3a + CR 602.2b: X was announced before any cost is paid, so an
+        // "Exile X cards from your graveyard" leg exiles exactly that many.
+        let count = match (count, pending.ability.chosen_x) {
+            (EXILE_COST_X, Some(chosen_x)) => chosen_x,
+            _ => count,
+        };
         // CR 118.3: with a "from a single graveyard" relation, only a
         // graveyard holding enough cards by itself can pay.
         let eligible = super::cost_payability::exile_cost_candidates_within_constraint(
@@ -11520,6 +11593,60 @@ fn surface_next_interactive_activation_cost_leg(
         }));
     }
 
+    // CR 118.3 + CR 601.2h + CR 602.2b: an effect cost on an object the payer
+    // chooses ("untap a tapped creature you control" — Halo Fountain) is paid a
+    // leg at a time. A leg is offered only the objects after which every
+    // repetition of it still left in the cost can be paid.
+    if let Some(leg @ AbilityCost::EffectCost { effect }) =
+        first_activation_cost_component_matching(cost, |cost| {
+            cost.chosen_object_effect_filter().is_some()
+        })
+    {
+        let repetitions = match cost {
+            AbilityCost::Composite { costs } => costs.iter().filter(|other| *other == leg).count(),
+            _ => 1,
+        };
+        let options = super::engine_payment_choices::next_chosen_object_leg_options(
+            state,
+            player,
+            source_id,
+            effect,
+            &[],
+            u32::try_from(repetitions).unwrap_or(u32::MAX),
+        )?;
+        if options.is_empty() {
+            return Err(EngineError::ActionNotAllowed(
+                "No object can pay this cost".to_string(),
+            ));
+        }
+        let leg = leg.clone();
+        let mut pending = pending.clone();
+        pending.activation_cost = remove_first_activation_cost_matching(
+            pending
+                .activation_cost
+                .take()
+                .expect("checked activation cost is present"),
+            |cost| *cost == leg,
+        );
+        let AbilityCost::EffectCost { effect } = leg else {
+            unreachable!("matched an effect cost above");
+        };
+        return Ok(Some(WaitingFor::PayCost {
+            player,
+            kind: PayCostKind::EffectOnChosen {
+                effect,
+                chosen: Vec::new(),
+                legs: 1,
+            },
+            choices: options,
+            count: 1,
+            min_count: 1,
+            resume: CostResume::Spell {
+                spell: Box::new(pending),
+            },
+        }));
+    }
+
     if let Some(AbilityCost::Behold {
         count,
         filter,
@@ -11822,10 +11949,15 @@ fn validate_x_mana_sacrifice_residual(
             | AbilityCost::Unimplemented { .. } => unsupported_sibling = true,
         });
     }
+    // CR 107.3a + CR 602.2b: a graveyard exile leg ("Exile X creature cards
+    // from your graveyard" — Ludevic, Necrogenius) is surfaced as its own
+    // choice once X is announced; a hand exile still has no continuation here.
+    let unhandled_non_self_exile = super::casting::find_non_self_exile(cost)
+        .is_some_and(|(_, zone, _)| zone != Zone::Graveyard);
     let unhandled_x_residual = matches!(activation_residual, ActivationResidual::XMana)
         && (unsupported_sacrifice
             || unsupported_sibling
-            || super::casting::find_non_self_exile(cost).is_some()
+            || unhandled_non_self_exile
             || super::casting::find_battlefield_exile_cost(cost).is_some()
             || super::casting::find_stack_exile_cost(cost).is_some());
     if unhandled_x_residual {
@@ -15599,7 +15731,10 @@ fn pay_additional_cost_with_source(
             // its own "X can't be greater than …" bounds this announcement too.
             let max =
                 spell_announced_x_cap(state, player, &pending).map_or(max, |cap| max.min(cap));
-            let min = pending.ability.min_x_value;
+            let min = spell_announced_x_floor(state, player, &pending)
+                .map_or(pending.ability.min_x_value, |floor| {
+                    pending.ability.min_x_value.max(floor)
+                });
             if min > max {
                 super::casting::handle_cancel_cast(state, &pending, events);
                 return Err(EngineError::ActionNotAllowed(format!(
@@ -16949,6 +17084,20 @@ fn spell_announced_x_cap(
     super::casting::announced_x_cap(state, player, pending.object_id)
 }
 
+/// CR 107.3a + CR 601.2b: the floor a spell's own announcement bound ("X can't
+/// be 0." beside a kicker {X}) puts on its announced X. Activations announce no
+/// spell's X, so they have none.
+fn spell_announced_x_floor(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+) -> Option<u32> {
+    if pending.activation_ability_index.is_some() {
+        return None;
+    }
+    super::casting::announced_x_floor(state, player, pending.object_id)
+}
+
 fn additional_cost_x_max(
     state: &GameState,
     player: PlayerId,
@@ -17321,6 +17470,13 @@ fn cost_needs_activation_x_announcement(cost: &AbilityCost) -> bool {
             filter: Some(_),
             shared_quality: _,
         } => is_bare_x_count(count),
+        // CR 107.3a + CR 602.2b: "Exile X cards from your graveyard" (Taigam,
+        // Sidisi's Hand) — X is announced before the exile is paid.
+        AbilityCost::Exile {
+            count: EXILE_COST_X,
+            zone: Some(Zone::Graveyard),
+            ..
+        } => true,
         AbilityCost::Composite { costs } => costs.iter().any(cost_needs_activation_x_announcement),
         _ => false,
     }
@@ -24796,7 +24952,10 @@ pub fn enter_payment_step(
                 pending.activation_ability_index.is_some() || pending.base_cost.is_some(),
                 "spell-cast PendingCast reached X announcement without a captured base_cost",
             );
-            let min = pending.ability.min_x_value;
+            let min = spell_announced_x_floor(state, player, pending)
+                .map_or(pending.ability.min_x_value, |floor| {
+                    pending.ability.min_x_value.max(floor)
+                });
             let excluded_sources = pending
                 .activation_cost
                 .as_ref()
@@ -40479,7 +40638,7 @@ its replicate cost was paid.)\nDraw a card.";
     /// CR 601.2h + CR 602.2b: Exile residuals remain outside the supported
     /// X-mana Count-sacrifice continuation, before any card changes zones.
     #[test]
-    fn x_residual_exile_forms_keep_the_original_guard() {
+    fn x_residual_exile_forms_keep_the_original_guard_except_the_graveyard() {
         let battlefield_filter: TargetFilter = TypedFilter::creature()
             .controller(ControllerRef::You)
             .into();
@@ -40580,6 +40739,13 @@ its replicate cost was paid.)\nDraw a card.";
                 )
             }));
             match result {
+                // CR 107.3a + CR 602.2b: a graveyard exile leg is surfaced as its
+                // own choice once X is announced; nothing is paid yet.
+                Ok(Ok(WaitingFor::PayCost {
+                    kind: PayCostKind::ExileFromZone { .. },
+                    choices,
+                    ..
+                })) if label == "graveyard" => assert_eq!(choices, vec![graveyard]),
                 Err(payload) => {
                     let message = payload
                         .downcast_ref::<String>()

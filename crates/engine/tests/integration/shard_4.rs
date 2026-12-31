@@ -550,6 +550,8 @@ mod mf_cobertura_20261230_jog35;
 mod mf_cobertura_20261230_jog36;
 mod mf_cobertura_20261230_mec54;
 mod mf_cobertura_20261230_mec55;
+mod mf_cobertura_20261230_dan1;
+mod mf_cobertura_20261230_dan2;
 mod mf_cobertura_20261231_dan3;
 mod mf_cobertura_20261231_mec56;
 mod mf_dice_rolls;

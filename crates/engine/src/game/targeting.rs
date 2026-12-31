@@ -2289,7 +2289,12 @@ fn parent_slot_base<'a>(state: &'a GameState, ability: &'a ResolvedAbility) -> &
         .as_deref()
         .and_then(|path| super::ability_utils::node_at(root, path))
     {
-        return base;
+        // An outcome that announces no target of its own can only name the ones
+        // announced before the flip (Mogg Assassin: "destroy the creature your
+        // opponent chose").
+        let announces = std::iter::successors(Some(base), |node| node.sub_ability.as_deref())
+            .any(super::ability_utils::node_has_stack_target_declaration);
+        return if announces { base } else { root };
     }
     // `resolving_modal_instruction` outlives its resolution, so it names a mode only of the carrier's chain.
     let Some(ordinal) = state

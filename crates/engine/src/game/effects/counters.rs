@@ -2138,6 +2138,11 @@ pub fn resolve_add(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
+    if ability.distribution.is_none()
+        && crate::game::ability_utils::resolution_time_division(ability).is_some()
+    {
+        return resolve_undivided_counters(state, ability, events);
+    }
     let additions = resolved_counter_additions(state, ability);
 
     let completion =
@@ -2175,6 +2180,51 @@ pub fn resolve_add(
     });
 
     Ok(())
+}
+
+/// CR 608.2d + CR 115.10a: an untargeted counters division is chosen while the
+/// effect is applied, among the recipients as they exist now. A recipient may
+/// be given none. With nothing to divide or nobody to receive it, nothing
+/// happens (CR 609.3); with one recipient, the whole amount goes there.
+fn resolve_undivided_counters(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let Effect::PutCounter { count, .. } = &ability.effect else {
+        return Err(EffectError::MissingParam("PutCounter".to_string()));
+    };
+    let total = crate::game::quantity::resolve_quantity_with_targets(state, count, ability);
+    let total = u32::try_from(total).unwrap_or(0);
+    let candidates = resolution_recipient_candidates(state, ability);
+    let mut node = ability.clone();
+    match (total, candidates.as_slice()) {
+        (0, _) | (_, []) => {
+            node.distribution = Some(Vec::new());
+            resolve_add(state, &node, events)
+        }
+        (_, [only]) => {
+            node.distribution = Some(vec![(TargetRef::Object(*only), total)]);
+            resolve_add(state, &node, events)
+        }
+        _ => {
+            node.sub_ability = None;
+            node.else_ability = None;
+            let Some(unit) = ability.distribute.clone() else {
+                return Err(EffectError::MissingParam("distribute".to_string()));
+            };
+            state.waiting_for = crate::types::game_state::WaitingFor::DistributeAmong {
+                player: ability.controller,
+                total,
+                targets: candidates.into_iter().map(TargetRef::Object).collect(),
+                unit,
+                scope: crate::types::game_state::DistributionScope::ResolutionCandidates {
+                    pending_effect: Box::new(node),
+                },
+            };
+            Ok(())
+        }
+    }
 }
 
 /// CR 115.10a + CR 608.2d: whether a `PutCounter` still awaits a recipient

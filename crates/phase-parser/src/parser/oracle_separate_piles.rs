@@ -367,8 +367,24 @@ fn rewrite_sub_effect_target_to_parent(effect: &mut Effect) {
 fn try_parse_reveal_separate(text: &str, kind: AbilityKind) -> Option<Effect> {
     // Sentence 1: "Reveal the top N cards of your library."
     let (rest, count) = parse_reveal_top_sentence(text)?;
-    // Sentence 2: "An opponent separates those cards into two piles."
-    let (rest, partition_subject) = parse_opponent_separates_sentence(rest)?;
+    // Sentence 2: "An opponent separates those cards into two piles." — or the
+    // controller separates them and an opponent picks the pile ("… and separate
+    // them into two piles. An opponent chooses one of those piles." — Steam
+    // Augury; CR 608.2d: the controller picks which opponent chooses).
+    let (rest, partition_subject, chooser) = match parse_opponent_separates_sentence(rest) {
+        Some((rest, subject)) => (rest, subject, PlayerScope::Controller),
+        None => {
+            let rest =
+                parse_opponent_chooses_pile_sentence(parse_controller_separates_sentence(rest)?)?;
+            (
+                rest,
+                VoterScope::Controller,
+                PlayerScope::Opponent {
+                    aggregate: AggregateFunction::Max,
+                },
+            )
+        }
+    };
     // Sentence 3: "Put one pile into your hand and the other into your graveyard."
     let rest = rest.trim_start();
     let (chosen_zone, unchosen_zone) = parse_pile_disposition_sentence(rest)?;
@@ -389,7 +405,7 @@ fn try_parse_reveal_separate(text: &str, kind: AbilityKind) -> Option<Effect> {
         // CR 700.3: revealed cards are the objects being separated —
         // no battlefield filter applies.
         object_filter: TargetFilter::Any,
-        chooser: PlayerScope::Controller,
+        chooser,
         chosen_pile_effect,
         pile_source: PileSource::RevealedFromLibraryTop { count },
         unchosen_pile_effect,
@@ -414,6 +430,11 @@ fn parse_reveal_top_sentence(input: &str) -> Option<(&str, u32)> {
     )
     .parse(rest);
     let (rest, ()) = res.ok()?;
+    // "… of your library and separate them into two piles" joins the partition
+    // to the reveal in one sentence (Steam Augury).
+    let res: nom::IResult<&str, Option<&str>, OracleError<'_>> =
+        opt(tag_no_case(" and")).parse(rest);
+    let (rest, _) = res.ok()?;
     let rest = rest.trim_start_matches('.').trim_start();
     Some((rest, count))
 }
@@ -635,6 +656,22 @@ fn parse_controller_separates_sentence(input: &str) -> Option<&str> {
     Some(rest.trim_start_matches('.').trim_start())
 }
 
+/// CR 700.3 + CR 608.2d: "An opponent chooses one of those piles." after the
+/// controller's partition. Chain chunks may arrive with or without their
+/// sentence period.
+fn parse_opponent_chooses_pile_sentence(input: &str) -> Option<&str> {
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case("an opponent chooses one of those piles"),
+            opt(tag(".")),
+            nom::character::complete::multispace0,
+        ),
+    )
+    .parse(input);
+    res.ok().map(|(rest, ())| rest)
+}
+
 /// CR 700.3 + CR 608.2c + CR 608.2d: the controller separates the cards this
 /// chain exiled and an opponent chooses a pile — "separate them into two piles.
 /// An opponent chooses one of those piles. Put that pile into your hand and the
@@ -645,18 +682,7 @@ fn try_parse_controller_separates_exiled(
     text: &str,
     kind: AbilityKind,
 ) -> Option<AbilityDefinition> {
-    let rest = parse_controller_separates_sentence(text)?;
-    // Chain chunks may arrive with or without their sentence period.
-    let res: nom::IResult<&str, (), OracleError<'_>> = value(
-        (),
-        (
-            tag_no_case("an opponent chooses one of those piles"),
-            opt(tag(".")),
-            nom::character::complete::multispace0,
-        ),
-    )
-    .parse(rest);
-    let (rest, ()) = res.ok()?;
+    let rest = parse_opponent_chooses_pile_sentence(parse_controller_separates_sentence(text)?)?;
     let (chosen_zone, unchosen_zone) = parse_pile_disposition_sentence(rest.trim_start())?;
     Some(AbilityDefinition::new(
         kind,
