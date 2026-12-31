@@ -9868,6 +9868,27 @@ fn departure_context_for_scope(
 fn battlefield_departure_counter_context(
     event: &GameEvent,
 ) -> BattlefieldDepartureCounterContext<'_> {
+    // CR 702.110b + CR 400.7: an exploit event carries the sacrificed
+    // creature's own departure record; it is a battlefield departure whose
+    // record-owned context is authoritative ("the exploited creature's
+    // toughness" — Profaner of the Dead).
+    if let GameEvent::CreatureExploited { record, .. } = event {
+        return match crate::types::game_state::battlefield_departure_source_context_from_record(
+            record,
+        ) {
+            BattlefieldDepartureSourceContext::Present(context) => {
+                BattlefieldDepartureCounterContext::Present { context }
+            }
+            BattlefieldDepartureSourceContext::Absent => {
+                BattlefieldDepartureCounterContext::Absent {
+                    object_id: record.object_id,
+                }
+            }
+            BattlefieldDepartureSourceContext::Malformed => {
+                BattlefieldDepartureCounterContext::Malformed
+            }
+        };
+    }
     let GameEvent::ZoneChanged {
         object_id,
         from: Some(Zone::Battlefield),

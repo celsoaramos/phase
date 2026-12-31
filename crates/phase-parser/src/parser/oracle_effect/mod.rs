@@ -1764,6 +1764,9 @@ fn nearest_referent_producer_is_single_hit_reveal_until(clauses: &[ClauseIr]) ->
                 Some(TargetFilter::ParentTarget)
             )
         });
+    // CR 608.2c: a mandatory single-card zone choice ("defending player chooses
+    // a nonland card in your graveyard. Return that card to your hand." —
+    // O-Kagachi Made Manifest) likewise names exactly one card.
     originator.is_some_and(|clause| {
         matches!(
             clause.parsed.effect,
@@ -1771,6 +1774,10 @@ fn nearest_referent_producer_is_single_hit_reveal_until(clauses: &[ClauseIr]) ->
                 count: QuantityExpr::Fixed { value: 1 },
                 matched_disposition: RevealUntilDisposition::KeepEach
                     | RevealUntilDisposition::RevealOnly,
+                ..
+            } | Effect::ChooseFromZone {
+                count: 1,
+                up_to: false,
                 ..
             }
         )
@@ -3571,6 +3578,114 @@ fn same_name_other_excludes_parent_target(effect: &mut Effect) {
             }
         }
     });
+}
+
+/// CR 122.1 + CR 608.2c: an "each/all <population>" conjunct after a single
+/// counter placement is a further recipient of the same counters, placed on
+/// every member of the population. "Other" in it is other than the primary
+/// recipient the population is compared with, not the ability's source.
+fn counter_mass_recipient_continuation(
+    text: &str,
+    primary: &Effect,
+    ctx: &mut ParseContext,
+) -> Option<Effect> {
+    let Effect::PutCounter {
+        counter_type,
+        count,
+        target: recipient,
+    } = primary
+    else {
+        return None;
+    };
+    let lower = text.to_lowercase();
+    alt((tag::<_, _, OracleError<'_>>("each "), tag("all ")))
+        .parse(lower.as_str())
+        .ok()?;
+    let (population, rest) = parse_target_with_ctx(text, ctx);
+    if !rest.trim().trim_end_matches('.').is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut filter) = population else {
+        return None;
+    };
+    if filter.type_filters.is_empty() {
+        return None;
+    }
+    // CR 608.2c: "it" in the population ("shares a creature type with it") is
+    // the primary recipient. The pronoun parses as the parent's target, which
+    // only names that recipient when it was a declared target; a context
+    // referent ("that creature" — the attacker) is bound directly.
+    let recipient_is_declared_target = matches!(recipient, TargetFilter::Typed(_));
+    for prop in &mut filter.properties {
+        match prop {
+            FilterProp::Another => {
+                *prop = FilterProp::DistinctFrom {
+                    reference: Box::new(recipient.clone()),
+                };
+            }
+            FilterProp::SharesQuality {
+                reference: Some(reference),
+                ..
+            } if !recipient_is_declared_target
+                && matches!(**reference, TargetFilter::ParentTarget) =>
+            {
+                *reference = Box::new(recipient.clone());
+            }
+            _ => {}
+        }
+    }
+    Some(Effect::PutCounterAll {
+        counter_type: counter_type.clone(),
+        count: count.clone(),
+        target: TargetFilter::Typed(filter),
+    })
+}
+
+/// CR 701.21a + CR 608.2c: a verbless "a/an <permanent> [of their choice]"
+/// conjunct after a sacrifice instruction ("Target player sacrifices an
+/// artifact and a land of their choice" — Structural Collapse; "that player
+/// sacrifices a creature and a planeswalker of their choice" — To the
+/// Slaughter) is a further sacrifice by the same player. The sacrificing player
+/// is the previous sacrifice's; a targeted player is read back through the
+/// parent target, as "that player" is.
+fn sacrifice_conjunct_continuation(
+    text: &str,
+    previous: &Effect,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))
+        .parse(lower.as_str())
+        .ok()?;
+    let Effect::Sacrifice {
+        target: TargetFilter::Typed(previous),
+        ..
+    } = previous
+    else {
+        return None;
+    };
+    // An unset controller is the subject the enclosing clause stamps later.
+    let controller = match previous.controller.clone() {
+        Some(ControllerRef::TargetPlayer) => Some(ControllerRef::ParentTargetController),
+        other => other,
+    };
+    let mut reparsed = parse_imperative_effect(&format!("sacrifice {text}"), ctx);
+    let Effect::Sacrifice {
+        target: TargetFilter::Typed(filter),
+        ..
+    } = &mut reparsed.effect
+    else {
+        return None;
+    };
+    // The imperative reparse defaults the sacrificing player to "you"; any
+    // other printed controller is not this conjunct's.
+    if !matches!(filter.controller, None | Some(ControllerRef::You))
+        || filter.type_filters.is_empty()
+    {
+        return None;
+    }
+    filter.controller = controller;
+    Some(reparsed)
 }
 
 /// CR 608.2c: the verb a verbless list slot re-heads with — the previous
@@ -7567,10 +7682,12 @@ pub(crate) fn parse_optional_period_and_end(input: &str) -> Option<()> {
 /// the real originating source/controller. A bare "can't become untapped" with
 /// no duration installs the permanent prohibition (no gate).
 ///
-/// The two NON-control host wordings peel here just as readily
-/// (`WhileHostOnBattlefield`, `UntilHostLeavesPlay`), and that chokepoint
-/// REFUSES both: they survive a control change the gate would end them on, so
-/// the line is demoted to `Effect::Unimplemented` at
+/// The two NON-control host wordings peel here just as readily. The presence
+/// reading (`WhileHostOnBattlefield`) takes its own `SourceOnBattlefield` gate
+/// at that chokepoint (`target_replacement_tracks_source_presence`). The event
+/// deadline (`UntilHostLeavesPlay`) is REFUSED: it survives a control change the
+/// control gate would end it on, so the line is demoted to
+/// `Effect::Unimplemented` at
 /// `parser::oracle::demote_unenforceable_replacement_lifetimes`.
 fn try_parse_cant_become_untapped_target_rider(lower: &str) -> Option<Effect> {
     let (rest, _) = alt((
@@ -7605,6 +7722,87 @@ fn try_parse_cant_become_untapped_target_rider(lower: &str) -> Option<Effect> {
         .valid_card(TargetFilter::SelfRef)
         .description("can't become untapped".to_string());
 
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
+        target: TargetFilter::Any,
+    })
+}
+
+/// CR 122.1 + CR 614.6 + CR 611.2b: an effect-created counter prohibition on an
+/// object or player an earlier clause chose (Suncleanser: "Remove all counters
+/// from target creature. It can't have counters put on it for as long as this
+/// creature remains on the battlefield." / "Target opponent loses all counters.
+/// That player can't get counters for as long as …"). Returns an
+/// `AddTargetReplacement` carrying the same AddCounter prevention the static
+/// prohibitions lower to (Melira's Keepers, Solemnity), installed on the
+/// inherited target (`TargetFilter::Any`): `valid_card: SelfRef` binds to the
+/// object host; a player prohibition latches the named player through
+/// `ReplacementPlayerScope::InstallTarget` and scopes it to that player as the
+/// RECIPIENT of player counters.
+///
+/// The duration is not encoded here: the clause shell peels a trailing "for as
+/// long as ~ remains on the battlefield" onto the sub-ability frame, and the
+/// install seam turns it into a `SourceOnBattlefield` gate
+/// (`target_replacement_tracks_source_presence`).
+fn try_parse_cant_get_counters_target_rider(lower: &str) -> Option<Effect> {
+    let cant = || {
+        (
+            tag::<_, _, OracleError<'_>>(" can"),
+            alt((tag("'t"), tag("\u{2019}t"))),
+        )
+    };
+    // CR 122.1: an optional counter kind ("can't have +1/+1 counters put on it").
+    // Typed arm first, then the bare noun, so a kind parser that consumed
+    // "counters" cannot strand the bare form.
+    let counters_noun = || {
+        alt((
+            map(
+                terminated(
+                    terminated(nom_primitives::parse_counter_type_typed, tag(" ")),
+                    tag("counters"),
+                ),
+                Some,
+            ),
+            value(None, tag::<_, _, OracleError<'_>>("counters")),
+        ))
+    };
+    let object_form = map(
+        (
+            alt((
+                tag::<_, _, OracleError<'_>>("that creature"),
+                tag("that permanent"),
+                tag("it"),
+            )),
+            cant(),
+            tag(" have "),
+            counters_noun(),
+            tag(" put on it"),
+        ),
+        |(_, _, _, kind, _)| (false, kind),
+    );
+    let player_form = map(
+        (tag("that player"), cant(), tag(" get "), counters_noun()),
+        |(_, _, _, kind)| (true, kind),
+    );
+    let (rest, (player, kind)) = alt((object_form, player_form)).parse(lower).ok()?;
+    parse_optional_period_and_end(rest)?;
+
+    let mut replacement = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .quantity_modification(crate::types::ability::QuantityModification::Prevent);
+    if let Some(kind) = kind {
+        replacement = replacement.counter_match(crate::types::counter::CounterMatch::OfType(kind));
+    }
+    if player {
+        replacement = replacement.description("can't get counters".to_string());
+        replacement.valid_player =
+            Some(crate::types::ability::ReplacementPlayerScope::InstallTarget);
+        replacement.counter_replacement_subject =
+            crate::types::ability::CounterReplacementSubject::PlayerRecipient;
+    } else {
+        replacement = replacement
+            .valid_card(TargetFilter::SelfRef)
+            .description("can't have counters put on it".to_string());
+    }
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(replacement),
         target: TargetFilter::Any,
@@ -19300,6 +19498,12 @@ fn parse_effect_clause_inner_with_damage_context(
     // [for as long as you control ~]" rider following a tap-target clause
     // (Spider-Woman). Installs the broad untap prohibition on the chosen target.
     if let Some(effect) = try_parse_cant_become_untapped_target_rider(&lower) {
+        return parsed_clause(effect);
+    }
+    // CR 122.1 + CR 614.6: "It can't have counters put on it" / "That player
+    // can't get counters" rider after a clause that chose the object or player
+    // (Suncleanser). Installs the counter prohibition on that target.
+    if let Some(effect) = try_parse_cant_get_counters_target_rider(&lower) {
         return parsed_clause(effect);
     }
     // CR 702.170c: "it becomes plotted" / "that card becomes plotted" as a
@@ -34558,6 +34762,30 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
         }
     }
 
+    // CR 122.1 + CR 608.2c: a mass recipient after a counter placement ("put a
+    // +1/+1 counter on that creature and each other creature you control that
+    // shares a creature type with it" — Holy Frazzle-Cannon) gets the same
+    // counters; see `counter_mass_recipient_continuation`.
+    if matches!(sub_clause.effect, Effect::Unimplemented { .. }) {
+        if let Some(effect) =
+            counter_mass_recipient_continuation(sub_text, &primary_effect, &mut continuation_ctx)
+        {
+            sub_clause = parsed_clause(effect);
+            shares_primary_verb = true;
+        }
+    }
+
+    // CR 701.21a + CR 608.2c: "sacrifices an artifact and a land of their
+    // choice" — see `sacrifice_conjunct_continuation`.
+    if matches!(sub_clause.effect, Effect::Unimplemented { .. }) {
+        if let Some(reparsed) =
+            sacrifice_conjunct_continuation(sub_text, &primary_effect, &mut continuation_ctx)
+        {
+            sub_clause = reparsed;
+            shares_primary_verb = true;
+        }
+    }
+
     // CR 608.2c: Verb carry-forward for mass-object continuations.
     // "untap it and all Samurai you control" splits into sub-text
     // "all Samurai you control"; prepend the primary verb so the existing
@@ -39664,6 +39892,30 @@ fn starts_counted_counter_placement(sub_lower: &str) -> bool {
 /// the `parse_word_bounded` combinator scanned at every word boundary — no `find()`
 /// heuristic. The bare-object-pronoun set is sourced from `is_bare_object_pronoun`
 /// so it has a single authority; the demonstratives are matched as two-word phrases.
+/// CR 122.1 + CR 608.2c: in "put a number of <kind> counters equal to
+/// <quantity> on <recipient>", the "equal to" phrase defines the count, as a
+/// trailing "where X is …" does. Its "that creature's power" never names the
+/// recipient (First Responder: "… counters equal to that creature's power on
+/// this creature"), so recipient-anaphor detection reads the clause without it.
+fn strip_counter_count_definition(lower: &str) -> String {
+    let Some((before, (), rest)) = nom_primitives::scan_preceded(lower, |input| {
+        value(
+            (),
+            (
+                alt((
+                    tag::<_, _, OracleError<'_>>("counters equal to "),
+                    tag("counter equal to "),
+                )),
+                take_until(" on "),
+            ),
+        )
+        .parse(input)
+    }) else {
+        return lower.to_string();
+    };
+    format!("{before}counters{rest}")
+}
+
 fn has_anaphoric_reference(lower: &str) -> bool {
     // Single-word object pronouns (it/itself/him/himself/her/herself/them/themselves).
     const PRONOUNS: [&str; 8] = [
@@ -47302,6 +47554,7 @@ fn lower_subject_predicate_ast_body(
                 );
             }
             inject_subject_into_token_tail(&mut clause, &subject, original_clause);
+            share_sacrificing_player_with_list_slots(&mut clause);
             if let Some(subject_filter) = subject.target.as_ref().or(subject.affected.as_ref()) {
                 sync_player_into_nested_shuffle_sub(&mut clause, subject_filter);
             }
@@ -50497,6 +50750,42 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
             }
         }
         _ => {}
+    }
+}
+
+/// CR 701.21a + CR 608.2c: the further sacrifices of one shared "sacrifices"
+/// ("Target player sacrifices an artifact and a land of their choice") are
+/// made by the subject that makes the first. A targeted player is read back
+/// on the tail through the parent target, as "that player" is.
+fn share_sacrificing_player_with_list_slots(clause: &mut ParsedEffectClause) {
+    let Effect::Sacrifice {
+        target: TargetFilter::Typed(head),
+        ..
+    } = &clause.effect
+    else {
+        return;
+    };
+    let controller = match head.controller.clone() {
+        Some(ControllerRef::TargetPlayer) => ControllerRef::ParentTargetController,
+        Some(other) => other,
+        None => return,
+    };
+    let mut next = clause.sub_ability.as_deref_mut();
+    while let Some(definition) = next {
+        if definition.instruction_join != InstructionJoin::ListSlot {
+            return;
+        }
+        let Effect::Sacrifice {
+            target: TargetFilter::Typed(slot),
+            ..
+        } = definition.effect.as_mut()
+        else {
+            return;
+        };
+        if slot.controller.is_none() {
+            slot.controller = Some(controller.clone());
+        }
+        next = definition.sub_ability.as_deref_mut();
     }
 }
 
@@ -73352,6 +73641,12 @@ fn parse_effect_chain_ir_body(
                 .get(chunk_idx)
                 .and_then(|expr| expr.clone())
         });
+        // CR 601.2b + CR 107.3i: a clause whose "for each …" population is
+        // locked "as you cast this spell" measures it at announcement into X.
+        let announce_locked_count = where_x_expression
+            .is_none()
+            .then(|| lower::announce_locked_for_each_count(&text, ctx))
+            .flatten();
         ctx.where_x_player_population = where_x_expression
             .as_ref()
             .filter(|expression| {
@@ -73534,6 +73829,7 @@ fn parse_effect_chain_ir_body(
                 .starting_with(starting_with.clone())
                 .prefix_delayed_condition(Some(prefix_condition))
                 .where_x_expression(where_x_expression.clone())
+                .announce_locked_count(announce_locked_count.clone())
                 .where_x_player_antecedents(chunk_ctx.player_antecedents())
                 .target_selection_mode(chunk_ctx.target_selection_mode)
                 .target_chooser(chunk_ctx.target_chooser.clone())
@@ -73571,6 +73867,7 @@ fn parse_effect_chain_ir_body(
                 .player_scope(player_scope)
                 .starting_with(starting_with.clone())
                 .where_x_expression(where_x_expression.clone())
+                .announce_locked_count(announce_locked_count.clone())
                 .where_x_player_antecedents(chunk_ctx.player_antecedents())
                 .push();
             continue;
@@ -74001,6 +74298,19 @@ fn parse_effect_chain_ir_body(
             } else {
                 (clause, InstructionJoin::Own)
             };
+        // CR 701.21a + CR 608.2c: "<player> sacrifices an artifact and a land of
+        // their choice" — the verbless "a land of their choice" conjunct is a
+        // further sacrifice by the same player.
+        let clause = match (&clause.effect, chunk_opens_new_sentence) {
+            (Effect::Unimplemented { .. }, false) => builder
+                .clauses()
+                .last()
+                .and_then(|prev| {
+                    sacrifice_conjunct_continuation(&text_no_qty, &prev.parsed.effect, ctx)
+                })
+                .unwrap_or(clause),
+            _ => clause,
+        };
 
         // CR 608.2c + CR 117.3a: Anchor-subject inheritance. Before this chunk is
         // stored in the IR, check whether a caster-defaulted player-scope effect
@@ -74320,7 +74630,8 @@ fn parse_effect_chain_ir_body(
         // CR 608.2c: a block-history clause's partner belongs to a population. It never
         // names this clause's recipient, or Ride Down's grant would bind to the creature it
         // just destroyed instead of the attackers.
-        let recipient_anaphor_lower = strip_block_history_clauses(&where_x_lower);
+        let recipient_anaphor_lower =
+            strip_counter_count_definition(&strip_block_history_clauses(&where_x_lower));
         let normalized_lower = normalized_text.to_lowercase();
         let reflexive_when_head = tag::<_, _, OracleError<'_>>("when ")
             .parse(normalized_lower.as_str())
@@ -74984,6 +75295,7 @@ fn parse_effect_chain_ir_body(
                 .starting_with(starting_with.clone())
                 .multi_target(multi_target)
                 .where_x_expression(where_x_expression)
+                .announce_locked_count(announce_locked_count.clone())
                 .where_x_player_antecedents(chunk_ctx.player_antecedents())
                 // CR 105.4: `clause` came from the REAL chunk parse, so this
                 // early-return arm must carry the same declared provenance the
@@ -75058,6 +75370,7 @@ fn parse_effect_chain_ir_body(
                     .starting_with(starting_with.clone())
                     .multi_target(multi_target)
                     .where_x_expression(where_x_expression)
+                    .announce_locked_count(announce_locked_count.clone())
                     .where_x_player_antecedents(chunk_ctx.player_antecedents())
                     // CR 105.4: same as the `KeywordOverride` arm above — this
                     // clause is a real chunk parse, so its declared provenance
@@ -76211,6 +76524,7 @@ fn parse_effect_chain_ir_body(
                         .starting_with(starting_with.clone())
                         .multi_target(multi_target)
                         .where_x_expression(where_x_expression)
+                        .announce_locked_count(announce_locked_count.clone())
                         .where_x_player_antecedents(chunk_ctx.player_antecedents())
                         .target_selection_mode(chunk_ctx.target_selection_mode)
                         .target_chooser(chunk_ctx.target_chooser.clone())
@@ -76439,6 +76753,7 @@ fn parse_effect_chain_ir_body(
                 .delayed_condition(delayed_condition)
                 .multi_target(multi_target)
                 .where_x_expression(where_x_expression)
+                .announce_locked_count(announce_locked_count.clone())
                 .where_x_player_antecedents(where_x_antecedents)
                 .unless_pay(unless_pay)
                 .target_selection_mode(chunk_ctx.target_selection_mode)

@@ -13580,7 +13580,7 @@ fn effect_fields_read_filter_population(
                         source_filters.iter().any(|filter| has_filter(filter))
                     }
                     EachDamageRecipient::Players(players) => has_player(players),
-                    EachDamageRecipient::EachController => false,
+                    EachDamageRecipient::EachController | EachDamageRecipient::EachSelf => false,
                 }
         }
         Effect::Counter {
@@ -26704,9 +26704,10 @@ fn bind_reveal_until_hit_anaphor<'a>(
 ) -> Cow<'a, ResolvedAbility> {
     let revealed = &state.last_revealed_ids;
     if !effect_refs_parent_target(&sub.effect)
-        || ability.targets.iter().any(
-            |target| matches!(target, TargetRef::Object(id) if !revealed.contains(id)),
-        )
+        || ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Object(id) if !revealed.contains(id)))
     {
         return Cow::Borrowed(ability);
     }
@@ -40638,12 +40639,17 @@ fn evaluate_target_matches_filter(
     let id = referent.id;
     let ctx = crate::game::filter::FilterContext::from_ability(ability);
     if use_lki {
-        if let Some(GameEvent::ZoneChanged {
-            object_id: _,
-            from: _,
-            to: _,
-            record,
-        }) = state.current_trigger_event.as_ref()
+        // CR 400.7 + CR 702.110b: a zone-change or exploit event's own departure
+        // record is the referent's last known information.
+        if let Some(
+            GameEvent::ZoneChanged {
+                object_id: _,
+                from: _,
+                to: _,
+                record,
+            }
+            | GameEvent::CreatureExploited { record, .. },
+        ) = state.current_trigger_event.as_ref()
         {
             if record.object_id == id {
                 return crate::game::filter::matches_target_filter_on_zone_change_record(

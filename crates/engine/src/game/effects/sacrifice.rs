@@ -957,6 +957,12 @@ pub fn resolve(
         Some(ControllerRef::ParentTargetController)
     ) {
         Vec::new()
+    } else if matches!(filter, TargetFilter::SelfRef) {
+        // CR 201.5 + CR 701.21a: "sacrifice this Aura" names only the source.
+        // Objects this sub-ability inherited from an earlier instruction (the
+        // enchanted creature that just got a counter, the Ordeal cycle) are
+        // not its subject; the source is found by the candidate pool below.
+        Vec::new()
     } else if ability.targets.is_empty()
         && (crate::game::targeting::is_pure_event_context_filter(filter)
             || matches!(

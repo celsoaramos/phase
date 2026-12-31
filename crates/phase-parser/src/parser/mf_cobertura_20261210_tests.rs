@@ -7902,3 +7902,652 @@ fn zero_loyalty_exemption_names_its_affected_permanents() {
     )
     .is_none_or(|def| !matches!(def.mode, StaticMode::StateBasedActionDoesntApply { .. })));
 }
+
+/// CR 122.1 + CR 614.6 + CR 611.2b: Suncleanser's two riders install a counter
+/// prohibition on the creature or player the mode chose, for as long as the
+/// source remains on the battlefield; a named kind narrows the prohibition.
+#[test]
+fn counter_prohibition_riders_bind_to_the_chosen_target() {
+    use crate::types::ability::{
+        CounterReplacementSubject, Duration, QuantityModification, ReplacementPlayerScope,
+    };
+    use crate::types::counter::CounterMatch;
+    use crate::types::replacements::ReplacementEvent;
+    let parsed = parse(
+        "When this creature enters, choose one —\n• Remove all counters from target creature. It can't have counters put on it for as long as this creature remains on the battlefield.\n• Target opponent loses all counters. That player can't get counters for as long as this creature remains on the battlefield.",
+        "Suncleanser",
+        &[],
+        &["Creature"],
+        &["Human", "Cleric"],
+    );
+    let modal = parsed.triggers[0].execute.as_ref().expect("the ETB effect");
+    let riders: Vec<_> = modal
+        .mode_abilities
+        .iter()
+        .map(|mode| mode.sub_ability.as_ref().expect("the rider"))
+        .collect();
+    assert_eq!(riders.len(), 2);
+    for rider in &riders {
+        assert_eq!(rider.duration, Some(Duration::WhileHostOnBattlefield));
+    }
+    let Effect::AddTargetReplacement {
+        replacement,
+        target,
+    } = &*riders[0].effect
+    else {
+        panic!("object rider: {:?}", riders[0].effect);
+    };
+    assert_eq!(replacement.event, ReplacementEvent::AddCounter);
+    assert_eq!(replacement.valid_card, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        replacement.quantity_modification,
+        Some(QuantityModification::Prevent)
+    );
+    assert_eq!(replacement.counter_match, None);
+    assert_eq!(*target, TargetFilter::Any);
+    let Effect::AddTargetReplacement {
+        replacement,
+        target,
+    } = &*riders[1].effect
+    else {
+        panic!("player rider: {:?}", riders[1].effect);
+    };
+    assert_eq!(replacement.event, ReplacementEvent::AddCounter);
+    assert_eq!(replacement.valid_card, None);
+    assert_eq!(
+        replacement.valid_player,
+        Some(ReplacementPlayerScope::InstallTarget)
+    );
+    assert_eq!(
+        replacement.counter_replacement_subject,
+        CounterReplacementSubject::PlayerRecipient
+    );
+    assert_eq!(*target, TargetFilter::Any);
+
+    // A named kind narrows the prohibition to that kind.
+    let parsed = parse(
+        "When this creature enters, tap target creature. That creature can't have +1/+1 counters put on it.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let rider = parsed.triggers[0]
+        .execute
+        .as_ref()
+        .and_then(|tap| tap.sub_ability.as_ref())
+        .expect("the rider");
+    let Effect::AddTargetReplacement { replacement, .. } = &*rider.effect else {
+        panic!("typed rider: {:?}", rider.effect);
+    };
+    assert!(matches!(
+        replacement.counter_match,
+        Some(CounterMatch::OfType(_))
+    ));
+}
+
+/// CR 702.110b + CR 400.7: "the exploited creature" names the creature the
+/// exploit trigger's event sacrificed — a past-tense power gate reads its last
+/// known information (Henry Wu), and a possessive toughness reads the same
+/// object (Profaner of the Dead).
+#[test]
+fn exploited_creature_references_bind_to_the_sacrificed_creature() {
+    use crate::types::ability::{
+        AbilityCondition, Comparator, FilterProp, ObjectScope, PtStat, QuantityExpr, QuantityRef,
+    };
+    let henry = parse(
+        "Whenever a creature you control exploits a non-Human creature, draw a card. If the exploited creature had power 3 or greater, create a Treasure token.",
+        "Henry Wu, InGen Geneticist",
+        &[],
+        &["Creature"],
+        &["Human", "Scientist"],
+    );
+    let draw = henry.triggers[0].execute.as_ref().expect("the draw");
+    let treasure = draw.sub_ability.as_ref().expect("the Treasure rider");
+    assert!(
+        matches!(&*treasure.effect, Effect::Token { .. }),
+        "{:?}",
+        treasure.effect
+    );
+    let Some(AbilityCondition::TargetMatchesFilter {
+        use_lki, subject, ..
+    }) = &treasure.condition
+    else {
+        panic!("power gate: {:?}", treasure.condition);
+    };
+    assert!(*use_lki);
+    assert_eq!(*subject, ObjectScope::Target);
+
+    let profaner = parse(
+        "When this creature exploits a creature, return to their owners' hands all creatures your opponents control with toughness less than the exploited creature's toughness.",
+        "Profaner of the Dead",
+        &[],
+        &["Creature"],
+        &["Naga", "Wizard"],
+    );
+    let bounce = profaner.triggers[0].execute.as_ref().expect("the bounce");
+    let Effect::BounceAll {
+        target: TargetFilter::Typed(filter),
+        ..
+    } = &*bounce.effect
+    else {
+        panic!("mass bounce: {:?}", bounce.effect);
+    };
+    let expected = QuantityExpr::Offset {
+        inner: Box::new(QuantityExpr::Ref {
+            qty: QuantityRef::Toughness {
+                scope: ObjectScope::CostPaidObject,
+            },
+        }),
+        offset: -1,
+    };
+    assert!(
+        filter.properties.iter().any(|prop| matches!(
+            prop,
+            FilterProp::PtComparison {
+                stat: PtStat::Toughness,
+                comparator: Comparator::LE,
+                value,
+                ..
+            } if *value == expected
+        )),
+        "{filter:?}"
+    );
+}
+
+/// CR 601.2b + CR 107.3i: a "for each … as you cast this spell" population is
+/// counted as the spell is cast into its X; the extra -1/-1 reads X (Lethal
+/// Exploit).
+#[test]
+fn announce_locked_for_each_pump_counts_at_cast_into_x() {
+    use crate::types::ability::{FilterProp, PtValue, QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "Target creature gets -2/-2 until end of turn. It gets an additional -1/-1 until end of turn for each modified creature you controlled as you cast this spell. (Equipment, Auras you control, and counters are modifications.)",
+        "Lethal Exploit",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let root = &parsed.abilities[0];
+    let extra = root.sub_ability.as_ref().expect("the additional -1/-1");
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    let minus_x = PtValue::Quantity(QuantityExpr::Multiply {
+        factor: -1,
+        inner: Box::new(x),
+    });
+    let Effect::Pump {
+        power, toughness, ..
+    } = &*extra.effect
+    else {
+        panic!("additional pump: {:?}", extra.effect);
+    };
+    assert_eq!(*power, minus_x);
+    assert_eq!(*toughness, minus_x);
+    let Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(filter),
+        },
+    }) = &extra.announced_x
+    else {
+        panic!("announce-time count: {:?}", extra.announced_x);
+    };
+    assert!(
+        filter.properties.contains(&FilterProp::Modified),
+        "{filter:?}"
+    );
+    assert_eq!(
+        filter.controller,
+        Some(crate::types::ability::ControllerRef::You)
+    );
+}
+
+/// CR 701.21a + CR 608.2c: the verbless "a land of their choice" conjunct is a
+/// further sacrifice by the same player (Structural Collapse, To the
+/// Slaughter's delirium mode).
+#[test]
+fn sacrifice_conjunct_is_a_further_sacrifice_by_the_same_player() {
+    use crate::types::ability::{ControllerRef, TypeFilter};
+    let collapse = parse(
+        "Target player sacrifices an artifact and a land of their choice. Structural Collapse deals 2 damage to that player.",
+        "Structural Collapse",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let first = &collapse.abilities[0];
+    let second = first.sub_ability.as_ref().expect("the land sacrifice");
+    let Effect::Sacrifice {
+        target: TargetFilter::Typed(land),
+        ..
+    } = &*second.effect
+    else {
+        panic!("land sacrifice: {:?}", second.effect);
+    };
+    assert_eq!(land.type_filters, vec![TypeFilter::Land]);
+    assert_eq!(land.controller, Some(ControllerRef::ParentTargetController));
+    let damage = second.sub_ability.as_ref().expect("the damage");
+    assert!(
+        matches!(&*damage.effect, Effect::DealDamage { .. }),
+        "{:?}",
+        damage.effect
+    );
+
+    let slaughter = parse(
+        "Target player sacrifices a creature or planeswalker of their choice.\nDelirium — If there are four or more card types among cards in your graveyard, instead that player sacrifices a creature and a planeswalker of their choice.",
+        "To the Slaughter",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let rendered = format!("{:?}", slaughter.abilities);
+    assert!(!rendered.contains("Unimplemented"), "{rendered}");
+}
+
+/// CR 122.1 + CR 608.2c: "and each other creature you control that shares a
+/// creature type with it" is a mass recipient of the same counter, "other"
+/// meaning other than the attacker.
+#[test]
+fn counter_mass_recipient_after_a_single_counter_placement() {
+    let parsed = parse(
+        "Whenever equipped creature attacks, put a +1/+1 counter on that creature and each other creature you control that shares a creature type with it.\nEquip {1}",
+        "Holy Frazzle-Cannon",
+        &[crate::types::keywords::Keyword::Equip(
+            crate::types::mana::ManaCost::generic(1),
+        )],
+        &["Artifact"],
+        &["Equipment"],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let sub = execute.sub_ability.as_ref().expect("the kin");
+    let Effect::PutCounterAll {
+        target: TargetFilter::Typed(kin),
+        ..
+    } = &*sub.effect
+    else {
+        panic!("kin: {:?}", sub.effect);
+    };
+    let rendered = format!("{kin:?}");
+    assert!(rendered.contains("SharesQuality"), "{rendered}");
+    assert!(rendered.contains("DistinctFrom"), "{rendered}");
+    assert!(!rendered.contains("Another"), "{rendered}");
+    assert!(!rendered.contains("ParentTarget"), "{rendered}");
+}
+
+/// CR 608.2c + CR 115.1: "that creature's power" in a mass filter after
+/// "Choose target creature you control" reads the announced target.
+#[test]
+fn that_creatures_power_in_a_filter_reads_the_sole_declared_target() {
+    let parsed = parse(
+        "Choose target creature you control. Destroy all creatures with power less than that creature's power.",
+        "Mandate of Abaddon",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let sub = parsed.abilities[0]
+        .sub_ability
+        .as_ref()
+        .expect("destroy all");
+    let rendered = format!("{:?}", sub.effect);
+    assert!(rendered.contains("DestroyAll"), "{rendered}");
+    assert!(rendered.contains("ReadsAnnounced"), "{rendered}");
+    assert!(!rendered.contains("CostPaidObject"), "{rendered}");
+}
+
+/// CR 401.4: "put one of those cards on top of your library and the rest on
+/// the bottom [of your library] in any order / in a random order" keeps one
+/// card on top and sends the remainder to the bottom.
+#[test]
+fn dig_keep_on_top_and_rest_on_the_bottom_in_any_order() {
+    for (name, text, order) in [
+        (
+            "Cream of the Crop",
+            "Whenever a creature you control enters, you may look at the top X cards of your library, where X is that creature's power. If you do, put one of those cards on top of your library and the rest on the bottom of your library in any order.",
+            crate::types::ability::DigRestOrder::PlayerChoice,
+        ),
+        (
+            "Nael, Avizoa Aeronaut",
+            "Flying\nDomain — Whenever Nael deals combat damage to a player, look at the top X cards of your library, where X is the number of basic land types among lands you control. Put up to one of them on top of your library and the rest on the bottom in a random order. Then if there are five basic land types among lands you control, draw a card.",
+            crate::types::ability::DigRestOrder::Random,
+        ),
+    ] {
+        let parsed = parse(text, name, &[], &["Creature"], &[]);
+        let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+        let Effect::Dig {
+            destination,
+            keep_count,
+            rest_destination,
+            rest_order,
+            ..
+        } = &*execute.effect
+        else {
+            panic!("{name}: {:?}", execute.effect);
+        };
+        assert_eq!(*destination, Some(crate::types::zones::Zone::Library), "{name}");
+        assert_eq!(*keep_count, Some(1), "{name}");
+        assert_eq!(*rest_destination, Some(crate::types::zones::Zone::Library), "{name}");
+        assert_eq!(*rest_order, order, "{name}");
+    }
+}
+
+/// CR 608.2k + CR 701.8a: an untargeted "destroy that creature" in an
+/// enters trigger names the creature that entered.
+#[test]
+fn enters_trigger_destroy_that_creature_names_the_entering_creature() {
+    let parsed = parse(
+        "When a nonblack creature enters, sacrifice this enchantment. If you do, destroy that creature.",
+        "Grave Peril",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let destroy = execute.sub_ability.as_ref().expect("destroy");
+    assert!(
+        matches!(
+            &*destroy.effect,
+            Effect::Destroy {
+                target: TargetFilter::TriggeringSource,
+                ..
+            }
+        ),
+        "{:?}",
+        destroy.effect
+    );
+}
+
+/// CR 122.1 + CR 608.2k: after "put a +1/+1 counter on it" names the
+/// trigger's object, the gate "if it has three or more +1/+1 counters on it"
+/// reads that object, while a counter on the source keeps the source reading.
+#[test]
+fn counter_threshold_gate_follows_the_counter_recipient() {
+    use crate::types::ability::{AbilityCondition, ObjectScope, QuantityExpr, QuantityRef};
+    let scope_of = |text: &str, name: &str, types: &[&str]| {
+        let parsed = parse(text, name, &[], types, &[]);
+        let execute = parsed.triggers[0]
+            .execute
+            .as_ref()
+            .expect("execute")
+            .clone();
+        let sub = execute.sub_ability.expect("gated sub-ability");
+        match sub.condition {
+            Some(AbilityCondition::QuantityCheck {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::CountersOn { scope, .. },
+                    },
+                ..
+            }) => scope,
+            other => panic!("{name}: {other:?}"),
+        }
+    };
+    assert_eq!(
+        scope_of(
+            "Enchant creature\nWhenever enchanted creature attacks, put a +1/+1 counter on it. Then if it has three or more +1/+1 counters on it, sacrifice this Aura.",
+            "Ordeal of Nylea",
+            &["Enchantment"],
+        ),
+        ObjectScope::EventSource
+    );
+    assert_eq!(
+        scope_of(
+            "Whenever a creature you control deals combat damage to a player, put a quest counter on this enchantment. Then if it has four or more quest counters on it, draw a card.",
+            "Waterbender Ascension",
+            &["Enchantment"],
+        ),
+        ObjectScope::Source
+    );
+}
+
+/// CR 608.2c + CR 108.3: "that player's graveyard" after a card taken from an
+/// opponent's graveyard is the card owner's graveyard; after a player target
+/// it stays that player's (Go Blank).
+#[test]
+fn that_players_graveyard_after_a_graveyard_card_is_its_owners() {
+    let exile_target = |text: &str, name: &str| {
+        let parsed = parse(text, name, &[], &["Sorcery"], &[]);
+        let mut node = parsed.abilities[0].sub_ability.as_deref();
+        while let Some(link) = node {
+            if let Effect::ChangeZoneAll { target, .. } = &*link.effect {
+                return target.clone();
+            }
+            node = link.sub_ability.as_deref();
+        }
+        panic!("{name}: no mass exile in {:?}", parsed.abilities[0]);
+    };
+    assert_eq!(
+        exile_target(
+            "Put target creature card from an opponent's graveyard onto the battlefield tapped under your control, then exile that player's graveyard.",
+            "Nurgle's Conscription",
+        ),
+        TargetFilter::ParentTargetOwner
+    );
+    assert_eq!(
+        exile_target(
+            "Target player discards two cards. Then exile that player's graveyard.",
+            "Go Blank",
+        ),
+        TargetFilter::ParentTarget
+    );
+}
+
+/// CR 122.1 + CR 608.2k: "then put a number of +1/+1 counters equal to that
+/// creature's power on this creature" puts the counters on the source and
+/// reads the returned creature's power.
+#[test]
+fn counters_equal_to_the_returned_creatures_power_go_on_this_creature() {
+    use crate::types::ability::{ObjectScope, QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "Vigilance\nAt the beginning of your end step, you may return another creature you control to its owner's hand, then put a number of +1/+1 counters equal to that creature's power on this creature.",
+        "First Responder",
+        &[crate::types::keywords::Keyword::Vigilance],
+        &["Creature"],
+        &["Ogre", "Citizen"],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let put = execute.sub_ability.as_ref().expect("counter placement");
+    let Effect::PutCounter { target, count, .. } = &*put.effect else {
+        panic!("{:?}", put.effect);
+    };
+    assert_eq!(*target, TargetFilter::SelfRef);
+    assert!(
+        matches!(
+            count,
+            QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::CostPaidObject | ObjectScope::Target,
+                    ..
+                }
+            }
+        ),
+        "{count:?}"
+    );
+}
+
+/// CR 201.5 + CR 611.3a: an attached static's gate that names the Equipment
+/// itself reads the Equipment's counters; a bound "it" still reads the host.
+#[test]
+fn attached_gate_naming_this_equipment_reads_its_own_counters() {
+    use crate::types::ability::StaticCondition;
+    let parsed = parse(
+        "At the beginning of combat on your turn, put a charge counter on this Equipment.\nEquipped creature gets +1/+1 for each counter on this Equipment.\nAs long as this Equipment has four or more counters on it, equipped creature has double strike.\nEquip—Pay {3} or remove a counter from this Equipment.",
+        "Gavel of the Righteous",
+        &[],
+        &["Artifact"],
+        &["Equipment"],
+    );
+    let gate = parsed
+        .statics
+        .iter()
+        .find_map(|def| def.condition.clone())
+        .expect("double strike gate");
+    assert!(
+        matches!(gate, StaticCondition::HasCounters { minimum: 4, .. }),
+        "{gate:?}"
+    );
+    let host = crate::parser::oracle_static::parse_static_line(
+        "Enchanted creature doesn't untap during its controller's untap step as long as it has a +1/+1 counter on it.",
+    )
+    .expect("host gate");
+    assert!(
+        matches!(
+            host.condition,
+            Some(StaticCondition::RecipientHasCounters { .. })
+        ),
+        "{host:?}"
+    );
+}
+
+/// CR 115.1c: "choose a creature card at random from target opponent's
+/// graveyard" announces the opponent as the ability's target; the random choice
+/// reads that player's graveyard and the next instruction moves the card.
+#[test]
+fn choose_from_target_opponents_zone_declares_the_opponent() {
+    use crate::types::ability::{ControllerRef, TypedFilter, ZoneOwner};
+    let parsed = parse(
+        "Flying, vigilance\n{T}: Choose a creature card at random from target opponent's graveyard. Put that card onto the battlefield under your control.",
+        "Tariel, Reckoner of Souls",
+        &[
+            crate::types::keywords::Keyword::Flying,
+            crate::types::keywords::Keyword::Vigilance,
+        ],
+        &["Creature"],
+        &["Angel"],
+    );
+    let ability = &parsed.abilities[0];
+    let Effect::TargetOnly { target } = &*ability.effect else {
+        panic!("{:?}", ability.effect);
+    };
+    assert_eq!(
+        *target,
+        TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent))
+    );
+    let choose = ability.sub_ability.as_ref().expect("zone choice");
+    assert!(
+        matches!(
+            &*choose.effect,
+            Effect::ChooseFromZone {
+                zone_owner: ZoneOwner::TargetedPlayer,
+                ..
+            }
+        ),
+        "{:?}",
+        choose.effect
+    );
+    let put = choose
+        .sub_ability
+        .as_ref()
+        .expect("put onto the battlefield");
+    assert!(
+        matches!(&*put.effect, Effect::ChangeZone { .. }),
+        "{:?}",
+        put.effect
+    );
+}
+
+/// CR 608.2c + CR 701.8a: "Each player chooses a creature they control. Destroy
+/// the rest." Each player picks into the shared set; the destruction hits every
+/// creature outside it. "Destroy all other <X>" names its own population.
+#[test]
+fn each_player_chooses_then_destroy_the_rest_spares_the_chosen() {
+    use crate::types::ability::{FilterProp, PerPlayerScope, ZoneOwner};
+    let parsed = parse(
+        "Each player chooses a creature they control. Destroy the rest.",
+        "Divine Reckoning",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let ability = &parsed.abilities[0];
+    assert!(
+        matches!(
+            &*ability.effect,
+            Effect::ChooseFromZone {
+                zone_owner: ZoneOwner::Each(PerPlayerScope::AllPlayers),
+                count: 1,
+                ..
+            }
+        ),
+        "{:?}",
+        ability.effect
+    );
+    assert!(ability.player_scope.is_none(), "{:?}", ability.player_scope);
+    let destroy = ability.sub_ability.as_ref().expect("destroy the rest");
+    let Effect::DestroyAll {
+        target: TargetFilter::Typed(typed),
+        ..
+    } = &*destroy.effect
+    else {
+        panic!("{:?}", destroy.effect);
+    };
+    assert_eq!(
+        typed.type_filters,
+        vec![crate::types::ability::TypeFilter::Creature]
+    );
+    assert!(typed
+        .properties
+        .iter()
+        .any(|prop| matches!(prop, FilterProp::Not { .. })));
+}
+
+/// CR 120.1 + CR 120.3e: "Each creature deals damage to itself equal to its
+/// power." Every creature is the source of its own damage and its own recipient.
+#[test]
+fn each_creature_deals_damage_to_itself_equal_to_its_power() {
+    use crate::types::ability::{EachDamageRecipient, ObjectScope, QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "Each creature deals damage to itself equal to its power.",
+        "Wave of Reckoning",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let Effect::EachSourceDealsDamage {
+        sources,
+        amount,
+        recipient,
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("{:?}", parsed.abilities[0].effect);
+    };
+    assert!(matches!(sources, TargetFilter::Typed(_)), "{sources:?}");
+    assert_eq!(*recipient, EachDamageRecipient::EachSelf);
+    assert!(
+        matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::BatchSource,
+                    ..
+                }
+            }
+        ),
+        "{amount:?}"
+    );
+    // The Akroan War's chapter III restricts the sources to tapped creatures.
+    let saga = parse(
+        "Each tapped creature deals damage to itself equal to its power.",
+        "The Akroan War",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let Effect::EachSourceDealsDamage {
+        sources: TargetFilter::Typed(tapped),
+        recipient: EachDamageRecipient::EachSelf,
+        ..
+    } = &*saga.abilities[0].effect
+    else {
+        panic!("{:?}", saga.abilities[0].effect);
+    };
+    assert!(
+        tapped
+            .properties
+            .contains(&crate::types::ability::FilterProp::Tapped),
+        "{tapped:?}"
+    );
+}

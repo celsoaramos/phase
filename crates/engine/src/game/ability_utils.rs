@@ -219,7 +219,13 @@ pub(crate) fn publish_announced_x(
     if resolved.chosen_x.is_some() {
         return;
     }
-    let Some(expr) = resolved.announced_x.clone() else {
+    // CR 107.3 + CR 601.2b: an object's X has one value. A later instruction may
+    // be the one that defines it ("It gets an additional -1/-1 … for each
+    // modified creature you controlled as you cast this spell" — Lethal
+    // Exploit), so the first definition along the chain is measured here.
+    let Some(expr) = std::iter::successors(Some(&*resolved), |node| node.sub_ability.as_deref())
+        .find_map(|node| node.announced_x.clone())
+    else {
         return;
     };
     let value = super::quantity::resolve_quantity(state, &expr, controller, source_id);
@@ -453,10 +459,15 @@ pub(crate) fn apply_instead_swap(
     // targets that are legal only for the broad override, so emptiness is not a
     // sound proxy for whether to adopt the override list. Context refs have no
     // independently declared target and must retain the parent's target list.
+    // CR 701.21a: neither does a filter that selects at resolution ("instead
+    // that player sacrifices a creature and a planeswalker" — To the
+    // Slaughter): the sub announced no target, and its "that player" reads the
+    // parent's.
     if sub
         .effect
         .target_filter()
         .is_some_and(|filter| !filter.is_context_ref())
+        && node_has_stack_target_declaration(sub)
     {
         overridden.mirror_targets_from(sub);
     }

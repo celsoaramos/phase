@@ -7190,6 +7190,8 @@ fn parse_cost_paid_participle_noun(input: &str) -> OracleResult<'_, ()> {
             tag("drawn "),
             tag("copied "),
             tag("discovered "),
+            // CR 702.110b: the creature an exploit trigger's event names.
+            tag("exploited "),
         )),
     ))
     .parse(input)?;

@@ -4,11 +4,11 @@ use crate::game::replacement::EventModifiers;
 use crate::game::targeting::{triggering_spell, triggering_spell_identity, TriggeringSpell};
 use crate::types::ability::{
     expiry_from_duration, host_gate_enforceable, quantity_ref_recipient_read,
-    replacement_install_is_refused, AbilityDefinition, CastManaObjectScope, DamageTargetFilter,
-    DamageTargetPlayerScope, Effect, EffectError, EffectKind, ObjectScope, PlayerFilter,
-    QuantityExpr, QuantityRef, RecipientRead, ReplacementCondition, ReplacementDefinition,
-    ReplacementDurationExpiry, ReplacementPlayerScope, ResolvedAbility, RestrictionExpiry,
-    SourceExclusion, TargetFilter, TargetRef,
+    replacement_install_is_refused, target_replacement_tracks_source_presence, AbilityDefinition,
+    CastManaObjectScope, DamageTargetFilter, DamageTargetPlayerScope, Effect, EffectError,
+    EffectKind, ObjectScope, PlayerFilter, QuantityExpr, QuantityRef, RecipientRead,
+    ReplacementCondition, ReplacementDefinition, ReplacementDurationExpiry, ReplacementPlayerScope,
+    ResolvedAbility, RestrictionExpiry, SourceExclusion, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -29,7 +29,16 @@ fn replacement_with_ability_expiry(
     if replacement_install_is_refused(&replacement, ability.duration.as_ref()) {
         return Err(unenforceable_lifetime(ability));
     }
-    if replacement.expiry.is_none() {
+    if target_replacement_tracks_source_presence(&replacement, ability.duration.as_ref()) {
+        // CR 611.2b + CR 702.26f: "for as long as [the source] remains on the
+        // battlefield". No expiry stamp: the captured gate stops the
+        // replacement applying the moment the source leaves or phases out, and
+        // `layers::prune_lapsed_source_on_battlefield` drops it so it never
+        // begins again (a returning source is a new object, CR 400.7).
+        replacement.condition = Some(ReplacementCondition::SourceOnBattlefield {
+            source: ability.source_id,
+        });
+    } else if replacement.expiry.is_none() {
         match expiry_from_duration(ability.duration.as_ref()) {
             ReplacementDurationExpiry::Unstated => {
                 replacement = replacement.with_resolution_shield_expiry();
@@ -314,8 +323,11 @@ fn concretize_parent_copy_target(
 /// longer one.
 ///
 /// Those two therefore classify as `Unsupported` in `expiry_from_duration` and
-/// never reach this stamp. That is a refusal, not a silent drop: the parser's
-/// post-lowering honesty net demotes such a line to `Effect::Unimplemented`
+/// never reach this stamp. The presence reading has its own gate instead
+/// (`target_replacement_tracks_source_presence`, a `SourceOnBattlefield`
+/// condition stamped in `replacement_with_ability_expiry`). The event deadline
+/// is a refusal, not a silent drop: the parser's post-lowering honesty net
+/// demotes such a line to `Effect::Unimplemented`
 /// (`parser::oracle::demote_unenforceable_replacement_lifetimes`), and the
 /// install seam raises a hard `EffectError` if one arrives anyway. Reachability
 /// is measured, not assumed: all three wordings DO lower to this replacement
@@ -809,6 +821,15 @@ pub fn resolve(
 
     let mut attached = 0usize;
 
+    // CR 611.2b: if the "for as long as [the source] remains on the battlefield"
+    // duration never starts — the source already left or is phased out
+    // (CR 702.26f) — the effect does nothing.
+    if target_replacement_tracks_source_presence(replacement, ability.duration.as_ref())
+        && !crate::game::replacement::source_on_battlefield_gate(state, ability.source_id)
+    {
+        return Ok(());
+    }
+
     // CR 614.1a: `TargetFilter::None` is the "no per-target binding" signal —
     // the carried replacement is self-contained (its own source/target filters
     // already constrain when it fires) and is pushed directly to the global
@@ -903,10 +924,16 @@ pub fn resolve(
                         crate::game::printed_cards::is_runtime_host_lifetime_replacement(
                             &replacement,
                         );
+                    // CR 611.2b + CR 702.26f: the presence gate is the same
+                    // prune-bounded class — `prune_lapsed_source_on_battlefield`
+                    // drops its base and live copies together.
                     let install_to_base = host_lifetime
                         || matches!(
                             replacement.condition,
-                            Some(ReplacementCondition::ControllerControlsSource { .. })
+                            Some(
+                                ReplacementCondition::ControllerControlsSource { .. }
+                                    | ReplacementCondition::SourceOnBattlefield { .. }
+                            )
                         );
                     if let Some(obj) = state.objects.get_mut(&obj_id) {
                         if install_to_base {
