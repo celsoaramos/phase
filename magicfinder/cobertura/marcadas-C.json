@@ -21,8 +21,8 @@
    "trechos": [
     "Equipped creature gets +2/+2, has haste, can't attack you or planeswalkers you control, and can't be sacrificed."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'não pode atacar você nem planeswalkers que você controla' na criatura equipada."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. \"can't attack you or planeswalkers you control\" no meio da lista com vírgula serial deixou de se perder: a criatura equipada não ataca o controlador do equipamento nem os planeswalkers dele, e ataca o outro oponente (CR 508.1c)."
   },
   {
    "carta": "Curse of Inertia",
@@ -84,8 +84,8 @@
    "trechos": [
     "Target creature and each other creature that shares a color with it gain protection from the chosen color until end of turn."
    ],
-   "resultado": "defeito",
-   "nota": "Só dá proteção ao alvo; falta 'cada outra criatura que compartilha uma cor com ele'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. O alvo e cada outra criatura que compartilha uma cor com ele ganham proteção da cor escolhida, com uma única escolha de cor (CR 207.2c + CR 608.2c + CR 611.2c)."
   },
   {
    "carta": "Dimir Keyrune",
@@ -120,8 +120,8 @@
    "trechos": [
     "You may cast it without paying its mana cost if it's a spell with lesser mana value."
    ],
-   "resultado": "defeito",
-   "nota": "Falta a condição de valor de mana menor que o da mágica."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. Só lança de graça a carta revelada com valor de mana menor que o da mágica que disparou o gatilho; as outras vão para a mão (CR 202.3 + CR 603.2 + CR 608.2h)."
   },
   {
    "carta": "Scholar of New Horizons",
@@ -130,8 +130,8 @@
     "If an opponent controls more lands than you, you may put that card onto the battlefield tapped.",
     "If you don't put the card onto the battlefield, put it into your hand."
    ],
-   "resultado": "defeito",
-   "nota": "Mesa de 3: a Plains vai para a mão (virada) sempre, mesmo quando o oponente tem mais terrenos."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. A Plains buscada entra virada só se um oponente controla mais terrenos e o jogador aceita; senão vai para a mão (CR 608.2c + CR 608.2d)."
   },
   {
    "carta": "Shifting Shadow",
@@ -186,8 +186,8 @@
    "trechos": [
     "Enchanted permanent is a Vehicle artifact with crew 5 and it loses all other card types."
    ],
-   "resultado": "defeito",
-   "nota": "Falta tripular 5 (Crew 5) na permanente encantada."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. A permanente encantada vira Vehicle artefato não-criatura com crew 5, e tripular com 5 de poder faz dela criatura de novo: o filtro \"permanent\" não cria dependência na camada 4 (CR 702.122a + CR 613.8 + CR 110.4c)."
   },
   {
    "carta": "Yennett, Cryptic Sovereign",
@@ -213,8 +213,8 @@
    "trechos": [
     "At the beginning of the monarch's end step, that player draws a card."
    ],
-   "resultado": "defeito",
-   "nota": "O gatilho da etapa final não exige que seja o turno do monarca."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. \"At the beginning of the monarch's end step\" só dispara na etapa final de quem é o monarca, e ele compra a carta; sem monarca nada dispara (CR 725.1 + CR 603.2b)."
   },
   {
    "carta": "Archon of Coronation",
@@ -304,8 +304,8 @@
    "trechos": [
     "At the beginning of combat on your turn, you may have this creature become a copy of another target creature until end of turn, except it's 1/4 and has \"This creature can't be blocked.\""
    ],
-   "resultado": "defeito",
-   "nota": "A cópia fica 1/4, mas falta conceder 'não pode ser bloqueada'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. A cópia 1/4 até o fim do turno mantém \"This creature can't be blocked.\" como valor copiável (CR 707.9a)."
   },
   {
    "carta": "Chandra, Fire of Kaladesh // Chandra, Roaring Flame",
@@ -414,8 +414,8 @@
    "trechos": [
     "then put two cards from your hand both on top of your library or both on the bottom of your library."
    ],
-   "resultado": "defeito",
-   "nota": "Só põe no topo; falta a escolha entre topo e fundo."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. Quem controla escolhe pôr os dois cards no topo ou os dois no fundo do grimório (CR 401.4 + CR 608.2d)."
   },
   {
    "carta": "Dream-Thief's Bandana",
@@ -470,8 +470,8 @@
     "When this Equipment enters, create a Food token, then create a 1/1 white Halfling creature token and attach this Equipment to it.",
     "Equipped creature has \"Whenever you gain life, this creature gets +X/+X until end of turn, where X is the amount of life you gained.\""
    ],
-   "resultado": "defeito",
-   "nota": "O +X/+X usa a vida ganha no turno inteiro, não o quanto foi ganho naquele evento."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54. \"the amount of life you gained\" é o ganho de cada evento, não a soma do turno: ganhar 2 e depois 3 dá +5/+5 no total (CR 603.2 + CR 119.3)."
   },
   {
    "carta": "Finale of Devastation",
@@ -544,8 +544,8 @@
    "trechos": [
     "Whenever equipped creature deals combat damage, you may put an Aura card from your hand onto the battlefield attached to it."
    ],
-   "resultado": "defeito",
-   "nota": "A Aura entra no campo sem ficar anexada à criatura equipada."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54. A Aura posta da mão entra anexada à criatura equipada que causou o dano de combate (CR 603.2 + CR 303.4f)."
   },
   {
    "carta": "Idris, Soul of the TARDIS",
@@ -563,8 +563,8 @@
    "trechos": [
     "Put that card onto the battlefield or into your hand."
    ],
-   "resultado": "defeito",
-   "nota": "Só põe no campo; falta a escolha de pôr na mão."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. \"onto the battlefield or into your hand\" vira escolha de zona para a criatura revelada (CR 608.2d)."
   },
   {
    "carta": "Immovable Rod",
@@ -581,8 +581,8 @@
    "trechos": [
     "You may have this Vehicle enter as a copy of a creature an opponent controls, except it's a Vehicle artifact with crew 3 and it loses all other card types."
    ],
-   "resultado": "defeito",
-   "nota": "A cópia vira Veículo artefato, mas perde o Crew 3: falta 'com crew 3' na exceção."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. A cópia de uma criatura de oponente vira Vehicle artefato com crew 3, sem outros tipos de card; só criaturas de oponentes são oferecidas (CR 707.9b + CR 702.122a)."
   },
   {
    "carta": "Isolated Watchtower",
@@ -727,8 +727,8 @@
    "trechos": [
     "If this spell was kicked, it has split second."
    ],
-   "resultado": "defeito",
-   "nota": "Tem split second sempre; falta a condição 'se foi pago o kicker'."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. Split second só quando a mágica foi chutada: chutada, os outros jogadores não respondem; sem chute, respondem (CR 702.33d + CR 702.61a)."
   },
   {
    "carta": "Moritte of the Frost",
@@ -745,8 +745,8 @@
    "trechos": [
     "If you didn't draw cards this way, you may put a creature card from your hand onto the battlefield."
    ],
-   "resultado": "defeito",
-   "nota": "Mesa de 3: sem comprar nada, aceita pôr a criatura e ela fica na mão."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54; a linha saiu do confirmed-misparses.toml. \"If you didn't draw cards this way\" lê a contagem da compra: sem comprar nada, a criatura da mão entra; comprando, ela fica na mão (CR 121.1 + CR 608.2c)."
   },
   {
    "carta": "Nettling Nuisance",
@@ -773,8 +773,8 @@
    "trechos": [
     "All creatures able to block this creature or enchanted creature do so."
    ],
-   "resultado": "defeito",
-   "nota": "Falta 'todas as criaturas capazes de bloqueá-la (ou a encantada) o fazem'; virou uma habilidade vazia."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54. \"All creatures able to block this creature or enchanted creature do so\" é atração permanente sobre o próprio card ou a criatura encantada (CR 702.103a + CR 509.1c)."
   },
   {
    "carta": "Picklock Prankster // Free the Fae",
@@ -891,8 +891,8 @@
     "You draw a card for each card drawn this way.",
     "Enclave — Whenever a player attacks you with one or more creatures, that player gets twice that many rad counters."
    ],
-   "resultado": "defeito",
-   "nota": "Mesa de 3: no modo Enclave, um ataque com duas criaturas dá 2 marcadores rad; o certo é o dobro (4)."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54. \"Whenever a player attacks you with one or more creatures\" só dispara com ataques ao controlador, e \"twice that many\" conta todos os atacantes (CR 508.1b + CR 603.2c)."
   },
   {
    "carta": "Summoner's Sending",
@@ -1029,8 +1029,8 @@
    "trechos": [
     "If this spell was kicked, instead exile target player's graveyard."
    ],
-   "resultado": "defeito",
-   "nota": "Com kicker exila os dois alvos e também o cemitério inteiro; os tokens Rogue só saem com kicker."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261230-mec54. Sem kicker exila até duas cartas-alvo de um cemitério; com kicker exila só o cemitério do jogador-alvo, e cria um Rogue 2/2 por card de criatura exilado (CR 115.1 + CR 601.2c)."
   },
   {
    "carta": "Well of Ideas",
