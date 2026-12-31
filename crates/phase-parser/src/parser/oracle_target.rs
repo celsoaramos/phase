@@ -8382,6 +8382,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

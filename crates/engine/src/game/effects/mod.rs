@@ -14919,6 +14919,7 @@ fn perpetual_modification_reads_filter_population(
         }
         PerpetualModification::GrantKeywords { keywords }
         | PerpetualModification::Become { keywords, .. } => has_keywords(keywords),
+        PerpetualModification::AddCoreTypes { .. } => false,
         PerpetualModification::GrantAbility { modifications } => {
             modifications.iter().any(|grant| match grant {
                 PerpetualGrantModification::AddKeyword { keyword } => {

@@ -5025,6 +5025,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         // Mana / value.

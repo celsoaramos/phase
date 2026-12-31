@@ -85160,6 +85160,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -103698,7 +103699,6 @@ fn perpetual_pt_unmodelable_subject_or_amount_is_unimplemented() {
         "Creature cards in your graveyard perpetually get +X/+X, where X is the number of lands you control.",
         "Creatures you control perpetually get +1/+1.",
         "Creatures you control and creature cards in your hand perpetually get +1/+1.",
-        "The topmost creature card in your library perpetually gets +1/+1.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
@@ -103707,6 +103707,41 @@ fn perpetual_pt_unmodelable_subject_or_amount_is_unimplemented() {
             def.effect
         );
     }
+}
+
+/// CR 401.2: "the topmost creature card in your library perpetually gets
+/// +1/+1" (Dalkovan Outrider) names ONE card — the first creature card from
+/// the top — through `FilterProp::TopmostInLibrary`, edited as an untargeted
+/// population with the fixed delta.
+#[test]
+fn perpetual_pt_topmost_library_card_is_modeled() {
+    let def = parse_effect_chain(
+        "The topmost creature card in your library perpetually gets +1/+1.",
+        AbilityKind::Spell,
+    );
+    let Effect::ApplyPerpetual {
+        target: TargetFilter::Typed(typed),
+        modification:
+            PerpetualModification::ModifyPowerToughness {
+                power, toughness, ..
+            },
+        selection: crate::types::ability::PerpetualSelection::All,
+    } = def.effect.as_ref()
+    else {
+        panic!("expected an untargeted perpetual edit: {:?}", def.effect);
+    };
+    assert_eq!(*power, QuantityExpr::Fixed { value: 1 });
+    assert_eq!(*toughness, QuantityExpr::Fixed { value: 1 });
+    assert!(typed.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::InZone {
+            zone: Zone::Library
+        }
+    )));
+    assert!(typed
+        .properties
+        .iter()
+        .any(|prop| matches!(prop, FilterProp::TopmostInLibrary { .. })));
 }
 
 /// CR 120.3 + CR 608.2f: "each A and each B" object-type lists name ONE set of
