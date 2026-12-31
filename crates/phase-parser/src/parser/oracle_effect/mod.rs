@@ -32561,19 +32561,26 @@ fn parse_put_destination_phrase(i: &str) -> OracleResult<'_, Zone> {
 
 /// CR 608.2d: "put that card onto the battlefield or into your hand" (Illuna,
 /// Apex of Wishes) — the controller chooses the zone as the instruction
-/// resolves. A single-object move whose text states two destinations joined by
-/// "or" becomes a choice between the same move to each of them.
+/// resolves. A move of one object, or of the chosen cards together, whose text
+/// states two destinations joined by "or" becomes a choice between the same
+/// move to each of them.
 #[inline(never)]
 fn split_put_destination_choice(clause: &mut ParsedEffectClause, text: &str) {
-    let Effect::ChangeZone {
-        destination,
-        target: TargetFilter::ParentTarget,
-        ..
-    } = &clause.effect
-    else {
-        return;
+    // CR 608.2d: the chosen cards of a look move together ("put the chosen
+    // cards onto the battlefield or into your hand" — Green Sun's Twilight).
+    let (printed, plural) = match &clause.effect {
+        Effect::ChangeZone {
+            destination,
+            target: TargetFilter::ParentTarget,
+            ..
+        } => (*destination, false),
+        Effect::ChangeZoneAll {
+            destination,
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        } => (*destination, true),
+        _ => return,
     };
-    let printed = *destination;
     let lower = text.to_lowercase();
     let Some((first, second)) = nom_primitives::scan_at_word_boundaries(&lower, |i| {
         let (i, first) = parse_put_destination_phrase(i)?;
@@ -32590,15 +32597,20 @@ fn split_put_destination_choice(clause: &mut ParsedEffectClause, text: &str) {
         .into_iter()
         .map(|zone| {
             let mut effect = clause.effect.clone();
-            if let Effect::ChangeZone { destination, .. } = &mut effect {
+            if let Effect::ChangeZone { destination, .. }
+            | Effect::ChangeZoneAll { destination, .. } = &mut effect
+            {
                 *destination = zone;
             }
             let mut def = AbilityDefinition::new(AbilityKind::Spell, effect);
             def.description = Some(
-                match zone {
-                    Zone::Battlefield => "Put it onto the battlefield.",
-                    Zone::Hand => "Put it into your hand.",
-                    _ => "Put it into your graveyard.",
+                match (zone, plural) {
+                    (Zone::Battlefield, false) => "Put it onto the battlefield.",
+                    (Zone::Hand, false) => "Put it into your hand.",
+                    (_, false) => "Put it into your graveyard.",
+                    (Zone::Battlefield, true) => "Put them onto the battlefield.",
+                    (Zone::Hand, true) => "Put them into your hand.",
+                    (_, true) => "Put them into your graveyard.",
                 }
                 .to_string(),
             );

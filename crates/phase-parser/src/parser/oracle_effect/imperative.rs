@@ -5773,9 +5773,22 @@ pub(super) fn parse_search_and_creation_ast(
         .parse(input)
     }) {
         let rest_lower = &lower[lower.len() - rest.len()..];
+        // CR 107.3a: a composed count before the head noun ("the top
+        // X plus one cards" — Green Sun's Twilight, Epiphany at the Drownyard)
+        // reads through the shared count grammar.
+        let composed = parse_count_expr(rest_lower)
+            .ok()
+            .flatten()
+            .filter(|(_, after)| {
+                alt((tag::<_, _, OracleError<'_>>("cards"), tag("card")))
+                    .parse(after.trim_start())
+                    .is_ok()
+            });
         // Try numeric count first ("three cards"), then "x" as a variable
         // resolved later by apply_where_x_effect_expression.
-        let count = if let Ok((_, n)) = nom_primitives::parse_number.parse(rest_lower) {
+        let count = if let Some((count, _)) = composed {
+            count
+        } else if let Ok((_, n)) = nom_primitives::parse_number.parse(rest_lower) {
             QuantityExpr::Fixed { value: n as i32 }
         } else if tag::<_, _, OracleError<'_>>("x").parse(rest_lower).is_ok() {
             QuantityExpr::Ref {

@@ -735,7 +735,7 @@ enum Conjunction {
 /// describes one card and stays on the type-phrase path. A comma or a second
 /// `" and/or "` is an enumeration that the disjunction split owns, so it
 /// declines.
-fn split_article_led_and_or_pair(filter_region: &str) -> Option<(&str, &str)> {
+pub(super) fn split_article_led_and_or_pair(filter_region: &str) -> Option<(&str, &str)> {
     fn article(input: &str) -> OracleResult<'_, &str> {
         alt((tag("an "), tag("a "))).parse(input)
     }

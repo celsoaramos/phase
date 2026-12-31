@@ -50114,3 +50114,330 @@ fn karn_liberated_restarts_the_game_keeping_the_exiled_permanents() {
         "nada fica no exílio"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Green Sun's Twilight — "Reveal the top X plus one cards of your library.
+// Choose a creature card and/or a land card from among them. Put those cards
+// into your hand and the rest on the bottom of your library in a random order.
+// If X is 5 or more, instead put the chosen cards onto the battlefield or into
+// your hand and the rest on the bottom of your library in a random order."
+// ---------------------------------------------------------------------------
+
+/// Conjura Green Sun's Twilight com X sobre um grimório cujo topo é Grizzly
+/// Bears, Forest, Lightning Bolt e depois Islands; escolhe `chosen` entre os
+/// revelados e, se perguntado, o ramo `branch` (0 = campo, 1 = mão). Devolve o
+/// estado final, os ids e o tamanho exigido da escolha.
+fn green_suns_twilight(
+    x: u32,
+    chosen: &[&str],
+    branch: Option<usize>,
+) -> (engine::types::game_state::GameState, usize, usize) {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s.add_real_card(P0, "Green Sun's Twilight", Zone::Hand, db);
+    let mut top = vec![
+        s.add_real_card(P0, "Grizzly Bears", Zone::Library, db),
+        s.add_real_card(P0, "Forest", Zone::Library, db),
+        s.add_real_card(P0, "Lightning Bolt", Zone::Library, db),
+    ];
+    for _ in 0..6 {
+        top.push(s.add_real_card(P0, "Island", Zone::Library, db));
+    }
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    runner.state_mut().players[0].library = top.clone().into();
+    let mut mana = vec![ManaType::Green];
+    mana.extend(vec![ManaType::Colorless; x as usize]);
+    give_mana(&mut runner, 0, &mana);
+    assert!(try_cast(&mut runner, spell), "conjura Green Sun's Twilight");
+    let mut required = usize::MAX;
+    let mut branched = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DigChoice {
+                cards,
+                keep_count,
+                up_to,
+                ..
+            } => {
+                assert_eq!(cards.len(), (x + 1) as usize, "revela X mais uma cartas");
+                assert!(!up_to, "a escolha não é opcional");
+                required = keep_count;
+                let pick: Vec<_> = chosen
+                    .iter()
+                    .map(|name| {
+                        *cards
+                            .iter()
+                            .find(|id| st.objects[id].name == *name)
+                            .expect("carta revelada")
+                    })
+                    .collect();
+                GameAction::SelectCards { cards: pick }
+            }
+            WaitingFor::ChooseOneOfBranch { branches, .. } => {
+                branched = true;
+                assert_eq!(branches.len(), 2, "campo ou mão");
+                GameAction::ChooseBranch {
+                    index: branch.expect("o ramo só é perguntado com X 5 ou mais"),
+                }
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(
+        branched,
+        branch.is_some(),
+        "o ramo é perguntado só com X 5+"
+    );
+    let library_len = runner.state().players[0].library.len();
+    (runner.state().clone(), required, library_len)
+}
+
+fn zones_named(state: &engine::types::game_state::GameState, name: &str) -> Vec<Zone> {
+    let mut zones: Vec<_> = state
+        .objects
+        .values()
+        .filter(|obj| obj.name == name && obj.owner == P0)
+        .map(|obj| obj.zone)
+        .collect();
+    zones.sort_by_key(|zone| format!("{zone:?}"));
+    zones
+}
+
+/// X = 2: revela três; a criatura e o terreno vão para a mão, o Bolt para o
+/// fundo do grimório.
+#[test]
+fn green_suns_twilight_puts_the_creature_and_the_land_into_the_hand() {
+    let (state, required, library_len) = green_suns_twilight(2, &["Grizzly Bears", "Forest"], None);
+    assert_eq!(required, 2, "uma criatura e um terreno");
+    assert_eq!(zones_named(&state, "Grizzly Bears"), [Zone::Hand]);
+    assert_eq!(zones_named(&state, "Forest"), [Zone::Hand]);
+    assert_eq!(zones_named(&state, "Lightning Bolt"), [Zone::Library]);
+    assert_eq!(library_len, 7, "o Bolt volta ao grimório");
+    let bolt = state
+        .objects
+        .values()
+        .find(|obj| obj.name == "Lightning Bolt")
+        .expect("Bolt")
+        .id;
+    assert_eq!(
+        state.players[0].library.last(),
+        Some(&bolt),
+        "o resto vai para o fundo"
+    );
+}
+
+/// Dois terrenos não servem: cada carta escolhida responde por uma descrição.
+#[test]
+#[should_panic(expected = "ação aceita")]
+fn green_suns_twilight_rejects_two_cards_of_one_description() {
+    green_suns_twilight(5, &["Forest", "Island"], Some(0));
+}
+
+/// X = 5: as escolhidas vão juntas para o campo...
+#[test]
+fn green_suns_twilight_with_x_five_puts_both_onto_the_battlefield() {
+    let (state, _, library_len) = green_suns_twilight(5, &["Grizzly Bears", "Forest"], Some(0));
+    assert_eq!(zones_named(&state, "Grizzly Bears"), [Zone::Battlefield]);
+    assert_eq!(zones_named(&state, "Forest"), [Zone::Battlefield]);
+    assert_eq!(library_len, 7, "Bolt e três Islands voltam ao fundo");
+}
+
+/// ... ou juntas para a mão.
+#[test]
+fn green_suns_twilight_with_x_five_may_put_both_into_the_hand() {
+    let (state, _, _) = green_suns_twilight(5, &["Grizzly Bears", "Forest"], Some(1));
+    assert_eq!(zones_named(&state, "Grizzly Bears"), [Zone::Hand]);
+    assert_eq!(zones_named(&state, "Forest"), [Zone::Hand]);
+}
+
+/// Sludge Titan: "Whenever this creature enters or attacks, mill five cards.
+/// You may put a creature card and/or a land card from among them into your
+/// hand." Conjura o Titã com Grizzly Bears, Forest, Lightning Bolt e duas
+/// Islands no topo e escolhe `chosen` entre as cartas moídas.
+fn sludge_titan_mills_and_keeps(chosen: &[&str]) -> engine::types::game_state::GameState {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let titan = s.add_real_card(P0, "Sludge Titan", Zone::Hand, db);
+    let mut top = vec![
+        s.add_real_card(P0, "Grizzly Bears", Zone::Library, db),
+        s.add_real_card(P0, "Forest", Zone::Library, db),
+        s.add_real_card(P0, "Lightning Bolt", Zone::Library, db),
+    ];
+    for _ in 0..4 {
+        top.push(s.add_real_card(P0, "Island", Zone::Library, db));
+    }
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    runner.state_mut().players[0].library = top.into();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Black,
+            ManaType::Black,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    assert!(try_cast(&mut runner, titan), "conjura Sludge Titan");
+    let mut prompted = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseFromZoneChoice {
+                cards,
+                count,
+                up_to,
+                ..
+            } => {
+                prompted = true;
+                assert_eq!(cards.len(), 5, "escolhe entre as cinco cartas moídas");
+                assert_eq!(count, 2, "uma criatura e um terreno");
+                assert!(up_to, "you may");
+                let pick: Vec<_> = chosen
+                    .iter()
+                    .map(|name| {
+                        *cards
+                            .iter()
+                            .find(|id| st.objects[id].name == *name)
+                            .expect("carta moída")
+                    })
+                    .collect();
+                GameAction::SelectCards { cards: pick }
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert!(prompted, "a escolha entre as cartas moídas é perguntada");
+    runner.state().clone()
+}
+
+#[test]
+fn sludge_titan_puts_a_milled_creature_and_land_into_the_hand() {
+    let state = sludge_titan_mills_and_keeps(&["Grizzly Bears", "Forest"]);
+    assert_eq!(zones_named(&state, "Grizzly Bears"), [Zone::Hand]);
+    assert_eq!(zones_named(&state, "Forest"), [Zone::Hand]);
+    assert_eq!(zones_named(&state, "Lightning Bolt"), [Zone::Graveyard]);
+    assert_eq!(state.players[0].library.len(), 2, "moeu cinco");
+}
+
+/// "You may": recusar deixa as cinco no cemitério.
+#[test]
+fn sludge_titan_may_keep_nothing() {
+    let state = sludge_titan_mills_and_keeps(&[]);
+    assert_eq!(zones_named(&state, "Grizzly Bears"), [Zone::Graveyard]);
+    assert_eq!(zones_named(&state, "Forest"), [Zone::Graveyard]);
+}
+
+/// Dois terrenos não servem: cada carta responde por uma descrição.
+#[test]
+#[should_panic(expected = "ação aceita")]
+fn sludge_titan_rejects_two_lands() {
+    sludge_titan_mills_and_keeps(&["Forest", "Island"]);
+}
+
+/// In the Presence of Ages: "Reveal the top four cards of your library. You may
+/// put a creature card and/or a land card from among them into your hand. Put
+/// the rest into your graveyard." Revela Grizzly Bears, Forest, Lightning Bolt
+/// e Island e fica com `chosen`.
+fn in_the_presence_of_ages_keeps(chosen: &[&str]) -> engine::types::game_state::GameState {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s.add_real_card(P0, "In the Presence of Ages", Zone::Hand, db);
+    let mut top = vec![
+        s.add_real_card(P0, "Grizzly Bears", Zone::Library, db),
+        s.add_real_card(P0, "Forest", Zone::Library, db),
+        s.add_real_card(P0, "Lightning Bolt", Zone::Library, db),
+    ];
+    for _ in 0..3 {
+        top.push(s.add_real_card(P0, "Island", Zone::Library, db));
+    }
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    runner.state_mut().players[0].library = top.into();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Green, ManaType::Colorless, ManaType::Colorless],
+    );
+    assert!(
+        try_cast(&mut runner, spell),
+        "conjura In the Presence of Ages"
+    );
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DigChoice {
+                cards,
+                keep_count,
+                up_to,
+                ..
+            } => {
+                assert_eq!(cards.len(), 4, "revela quatro");
+                assert_eq!(keep_count, 2, "uma criatura e um terreno");
+                assert!(up_to, "you may");
+                let pick: Vec<_> = chosen
+                    .iter()
+                    .map(|name| {
+                        *cards
+                            .iter()
+                            .find(|id| st.objects[id].name == *name)
+                            .expect("carta revelada")
+                    })
+                    .collect();
+                GameAction::SelectCards { cards: pick }
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    runner.state().clone()
+}
+
+#[test]
+fn in_the_presence_of_ages_keeps_a_creature_and_a_land() {
+    let state = in_the_presence_of_ages_keeps(&["Grizzly Bears", "Forest"]);
+    assert_eq!(zones_named(&state, "Grizzly Bears"), [Zone::Hand]);
+    assert_eq!(zones_named(&state, "Forest"), [Zone::Hand]);
+    assert_eq!(zones_named(&state, "Lightning Bolt"), [Zone::Graveyard]);
+}
+
+/// "and/or": só o terreno também vale; a criatura vai com o resto.
+#[test]
+fn in_the_presence_of_ages_may_keep_only_the_land() {
+    let state = in_the_presence_of_ages_keeps(&["Forest"]);
+    assert_eq!(zones_named(&state, "Forest"), [Zone::Hand]);
+    assert_eq!(zones_named(&state, "Grizzly Bears"), [Zone::Graveyard]);
+}
+
+/// Duas criaturas não servem: cada carta responde por uma descrição.
+#[test]
+#[should_panic(expected = "ação aceita")]
+fn in_the_presence_of_ages_rejects_a_land_twice() {
+    in_the_presence_of_ages_keeps(&["Forest", "Island"]);
+}

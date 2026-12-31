@@ -9493,3 +9493,200 @@ fn restart_the_game_carries_its_exempt_cards() {
         then.effect
     );
 }
+
+/// CR 608.2d: "a <A> card and/or a <B> card from among them" keeps up to one
+/// card for each description — two cards when both are there — not one card
+/// matching either (In the Presence of Ages).
+#[test]
+fn dig_keep_of_a_card_and_or_another_card_keeps_one_of_each() {
+    use crate::types::ability::ChooseFromZoneConstraint;
+
+    let def = parse(
+        "Reveal the top four cards of your library. You may put a creature card and/or a land card from among them into your hand. Put the rest into your graveyard.",
+        "In the Presence of Ages",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let Effect::Dig {
+        keep_count,
+        up_to,
+        filter,
+        constraint,
+        ..
+    } = &*def.abilities[0].effect
+    else {
+        panic!("expected a dig, got {:?}", def.abilities[0].effect);
+    };
+    assert_eq!(*keep_count, Some(2), "one card for each description");
+    assert!(*up_to, "and/or: either or both may go unchosen");
+    assert!(matches!(filter, TargetFilter::Or { filters } if filters.len() == 2));
+    assert!(
+        matches!(
+            constraint,
+            Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) if filters.len() == 2
+        ),
+        "each kept card fills a different description: {constraint:?}"
+    );
+}
+
+/// Green Sun's Twilight: "the top X plus one cards"; the chosen creature and/or
+/// land card go to the hand, or, with X 5 or more, all of them onto the
+/// battlefield or all into the hand (the controller's choice).
+#[test]
+fn green_suns_twilight_reveals_x_plus_one_and_chooses_the_kept_zone() {
+    use crate::types::ability::{AbilityCondition, ChooseFromZoneConstraint};
+    use crate::types::zones::Zone;
+
+    let def = parse(
+        "Reveal the top X plus one cards of your library. Choose a creature card and/or a land card from among them. Put those cards into your hand and the rest on the bottom of your library in a random order. If X is 5 or more, instead put the chosen cards onto the battlefield or into your hand and the rest on the bottom of your library in a random order.",
+        "Green Sun's Twilight",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let dig = &def.abilities[0];
+    let Effect::Dig {
+        count,
+        keep_count,
+        up_to,
+        constraint,
+        destination,
+        rest_destination,
+        rest_order,
+        reveal,
+        ..
+    } = &*dig.effect
+    else {
+        panic!("expected a dig, got {:?}", dig.effect);
+    };
+    let count_text = format!("{count:?}");
+    assert!(count_text.contains("Offset"), "X plus one: {count_text}");
+    assert!(*reveal);
+    assert_eq!(*keep_count, Some(2));
+    assert!(!*up_to, "choosing is mandatory");
+    assert!(matches!(
+        constraint,
+        Some(ChooseFromZoneConstraint::MatchEachFilter { .. })
+    ));
+    assert_eq!(
+        *destination, None,
+        "the chosen cards wait for the next instruction"
+    );
+    assert_eq!(*rest_destination, Some(Zone::Library));
+    assert_eq!(format!("{rest_order:?}"), "Random");
+    let to_hand = dig
+        .sub_ability
+        .as_ref()
+        .expect("put those cards into your hand");
+    assert!(
+        matches!(
+            &*to_hand.effect,
+            Effect::ChangeZoneAll {
+                destination: Zone::Hand,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        to_hand.effect
+    );
+    let instead = to_hand
+        .sub_ability
+        .as_ref()
+        .expect("the X 5 or more branch");
+    assert!(
+        matches!(
+            instead.condition,
+            Some(AbilityCondition::ConditionInstead { .. })
+        ),
+        "{:?}",
+        instead.condition
+    );
+    let Effect::ChooseOneOf { branches, .. } = &*instead.effect else {
+        panic!("expected a zone choice, got {:?}", instead.effect);
+    };
+    let zones: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::ChangeZoneAll {
+                origin,
+                destination,
+                ..
+            } => {
+                assert_eq!(
+                    *origin,
+                    Some(Zone::Library),
+                    "the chosen cards are still there"
+                );
+                *destination
+            }
+            other => panic!("expected a move, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(zones, [Zone::Battlefield, Zone::Hand]);
+    assert!(
+        instead.sub_ability.is_none(),
+        "the rest keep the look's placement: {:?}",
+        instead.sub_ability
+    );
+}
+
+/// CR 608.2d + CR 701.17a: "a creature card and/or a land card from among them"
+/// after a mill picks one milled card per description, then moves the chosen
+/// cards; the pick is optional ("You may").
+#[test]
+fn mill_then_a_card_and_or_another_card_chooses_one_of_each_milled() {
+    use crate::types::ability::{ChooseFromZoneConstraint, ZoneChoiceCandidateSource};
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Whenever this creature enters or attacks, mill five cards. You may put a creature card and/or a land card from among them into your hand.",
+        "Sludge Titan",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    assert!(
+        matches!(&*execute.effect, Effect::Mill { .. }),
+        "{:?}",
+        execute.effect
+    );
+    let choice = execute.sub_ability.as_ref().expect("the pick");
+    let Effect::ChooseFromZone {
+        count,
+        zone,
+        candidate_source,
+        up_to,
+        constraint,
+        ..
+    } = &*choice.effect
+    else {
+        panic!(
+            "expected a choice among the milled cards, got {:?}",
+            choice.effect
+        );
+    };
+    assert_eq!(*count, 2);
+    assert_eq!(*zone, Zone::Graveyard);
+    assert_eq!(*candidate_source, ZoneChoiceCandidateSource::Tracked);
+    assert!(*up_to, "you may");
+    assert!(matches!(
+        constraint,
+        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) if filters.len() == 2
+    ));
+    let put = choice.sub_ability.as_ref().expect("put the chosen cards");
+    assert!(
+        matches!(
+            &*put.effect,
+            Effect::ChangeZoneAll {
+                origin: Some(Zone::Graveyard),
+                destination: Zone::Hand,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        put.effect
+    );
+}
