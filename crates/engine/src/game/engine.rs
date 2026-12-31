@@ -16464,12 +16464,18 @@ fn apply_non_priority_pass_action(
                             "ExileFromManaZone cost cannot resume a spell cast".into(),
                         ));
                     }
-                    // CR 118.12: a chosen-object effect cost is asked only by an
-                    // unless payment.
-                    PayCostKind::EffectOnChosen { .. } => {
-                        return Err(EngineError::InvalidAction(
-                            "EffectOnChosen cost cannot resume a spell cast".into(),
-                        ));
+                    // CR 118.3 + CR 601.2h: one leg of a chosen-object
+                    // activation cost ("untap a tapped creature you control").
+                    PayCostKind::EffectOnChosen { effect, .. } => {
+                        casting_costs::handle_effect_on_chosen_for_cost(
+                            state,
+                            *player,
+                            *pending_cast.clone(),
+                            effect,
+                            choices,
+                            &chosen,
+                            &mut events,
+                        )?
                     }
                 }
             }

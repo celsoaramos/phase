@@ -2212,6 +2212,8 @@ impl AbilityCostLegPayability for AbilityCost {
                     payment,
                     role,
                     ExileCostPopulation::PayerZones,
+                ) && super::engine_payment_choices::chosen_object_leg_groups_payable(
+                    state, player, source, costs,
                 )
             }
             // CR 118.12a: Disjunctive — payable if **any** sub-cost is
@@ -2272,6 +2274,14 @@ impl AbilityCostLegPayability for AbilityCost {
             // `casting_costs::spell_alternative_cost_is_payable`). A life-gain
             // effect-cost the recipient view does not recognize has no payer, so
             // it is never offered (CR 601.2h: unpayable costs can't be paid).
+            // CR 118.3 + CR 601.2h: an effect cost on an object the payer chooses
+            // ("untap a tapped creature you control") is payable only while some
+            // object admits it.
+            AbilityCost::EffectCost { effect } if self.chosen_object_effect_filter().is_some() => {
+                super::engine_payment_choices::chosen_object_legs_payable(
+                    state, player, source, effect, 1,
+                )
+            }
             AbilityCost::EffectCost { effect } => match self.player_recipient_cost() {
                 Some(PlayerRecipientCost::GainLife {
                     recipient,

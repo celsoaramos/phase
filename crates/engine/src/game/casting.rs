@@ -25978,6 +25978,21 @@ pub(crate) fn requires_additional_cost_declaration_before_targets(
             {
                 return true;
             }
+            // CR 702.33g + CR 601.2c: a part of the spell that has its effect only
+            // if the spell was kicked declares its targets only if it was kicked
+            // ("If this spell was kicked, it deals 5 damage to target player or
+            // planeswalker" — Unstable Footing), so the kicker is announced first.
+            if matches!(
+                sub_ability.condition,
+                Some(AbilityCondition::AdditionalCostPaid {
+                    subject: crate::types::ability::ObjectScope::Source,
+                    origin: None,
+                    ..
+                })
+            ) && super::ability_utils::node_has_stack_target_declaration(sub_ability)
+            {
+                return true;
+            }
         }
         node = current.sub_ability.as_deref();
     }

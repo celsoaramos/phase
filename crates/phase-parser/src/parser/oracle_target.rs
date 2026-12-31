@@ -6410,8 +6410,26 @@ fn parse_type_phrase_folding_unbound<'a>(
     let remaining_counters = lower[pos..].trim_start();
     let counters_offset = lower[pos..].len() - remaining_counters.len();
     if let Ok((rest, _)) = alt((
-        tag::<_, _, OracleError<'_>>("that had counters put on it this way"),
-        tag::<_, _, OracleError<'_>>("that had a counter put on it this way"),
+        // "that had counters / a counter / a <kind> counter put on it this way"
+        // (Spectacular Showdown: "a double strike counter").
+        value(
+            "",
+            (
+                tag::<_, _, OracleError<'_>>("that had "),
+                alt((
+                    tag("counters"),
+                    recognize((
+                        tag("a "),
+                        opt(terminated(
+                            nom_primitives::parse_strict_counter_type,
+                            tag(" "),
+                        )),
+                        tag("counter"),
+                    )),
+                )),
+                tag(" put on it this way"),
+            ),
+        ),
         value(
             "",
             (

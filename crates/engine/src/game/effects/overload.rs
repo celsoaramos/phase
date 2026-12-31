@@ -17,6 +17,8 @@
 //!   with the resolving spell as the source per CR 120.3, which matches every
 //!   overload card in the current corpus.)
 //! - `Tap { target }` → `TapAll { target }`
+//! - `PutCounter { counter_type, count, target }` → `PutCounterAll { … }`
+//!   (Spectacular Showdown: "put a double strike counter on each creature")
 //! - `Bounce { target, destination }` → `BounceAll { target, destination }`
 //!   (the canonical mass-bounce variant; mirrors `Destroy` → `DestroyAll`
 //!   and `Pump` → `PumpAll` in shape — see CR 400.7).
@@ -232,6 +234,25 @@ fn transform_effect_in_place(effect: &mut Effect) {
             scope: EffectScope::All,
             state,
         },
+        // CR 702.96b + CR 122.1: Spectacular Showdown overload — "put a
+        // double strike counter on each creature". The mass placement still
+        // publishes the creatures it put counters on, so a following "each
+        // creature that had a … counter put on it this way" reads them.
+        Effect::PutCounter {
+            counter_type,
+            count,
+            target,
+        } if matches!(
+            target,
+            TargetFilter::Typed(_) | TargetFilter::Or { .. } | TargetFilter::And { .. }
+        ) =>
+        {
+            Effect::PutCounterAll {
+                counter_type,
+                count,
+                target,
+            }
+        }
         // CR 702.96b + CR 400.7: Cyclonic Rift overload — promote
         // single-target Bounce to the canonical mass-bounce variant. Preserves
         // `destination` so top-of-library overloads (none in current corpus

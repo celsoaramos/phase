@@ -10038,6 +10038,41 @@ pub(crate) fn handle_behold_for_cost(
     finish_pending_cost_or_cast(state, player, pending, events)
 }
 
+/// CR 118.3 + CR 601.2h: the payer chose the object one leg of a chosen-object
+/// activation cost acts on ("untap a tapped creature you control" — Halo
+/// Fountain). The leg is paid on that object, then the activation's remaining
+/// costs follow (the next repetition of the leg is asked there).
+pub(crate) fn handle_effect_on_chosen_for_cost(
+    state: &mut GameState,
+    player: PlayerId,
+    mut pending: PendingCast,
+    effect: &Effect,
+    legal_choices: &[ObjectId],
+    chosen: &[ObjectId],
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let [object] = chosen else {
+        return Err(EngineError::InvalidAction(
+            "Choose exactly one object for this cost".to_string(),
+        ));
+    };
+    if !legal_choices.contains(object) {
+        return Err(EngineError::InvalidAction(
+            "That object can't be chosen for this cost".to_string(),
+        ));
+    }
+    super::engine_payment_choices::apply_chosen_object_effect(
+        state,
+        player,
+        pending.object_id,
+        effect,
+        *object,
+        events,
+    )?;
+    pending.mark_activation_cost_committed();
+    finish_pending_cost_or_cast(state, player, pending, events)
+}
+
 /// CR 118.9a + CR 601.2b + CR 601.2h: Complete the exile-for-cost cost after
 /// player selection. Covers escape (CR 702.138a, `zone = Graveyard`) and
 /// pitch spells (Force of Will and the rest of the pitch-spell family,
@@ -11549,6 +11584,60 @@ fn surface_next_interactive_activation_cost_leg(
             counters: count,
             creatures,
             pending_cast: Box::new(pending),
+        }));
+    }
+
+    // CR 118.3 + CR 601.2h + CR 602.2b: an effect cost on an object the payer
+    // chooses ("untap a tapped creature you control" — Halo Fountain) is paid a
+    // leg at a time. A leg is offered only the objects after which every
+    // repetition of it still left in the cost can be paid.
+    if let Some(leg @ AbilityCost::EffectCost { effect }) =
+        first_activation_cost_component_matching(cost, |cost| {
+            cost.chosen_object_effect_filter().is_some()
+        })
+    {
+        let repetitions = match cost {
+            AbilityCost::Composite { costs } => costs.iter().filter(|other| *other == leg).count(),
+            _ => 1,
+        };
+        let options = super::engine_payment_choices::next_chosen_object_leg_options(
+            state,
+            player,
+            source_id,
+            effect,
+            &[],
+            u32::try_from(repetitions).unwrap_or(u32::MAX),
+        )?;
+        if options.is_empty() {
+            return Err(EngineError::ActionNotAllowed(
+                "No object can pay this cost".to_string(),
+            ));
+        }
+        let leg = leg.clone();
+        let mut pending = pending.clone();
+        pending.activation_cost = remove_first_activation_cost_matching(
+            pending
+                .activation_cost
+                .take()
+                .expect("checked activation cost is present"),
+            |cost| *cost == leg,
+        );
+        let AbilityCost::EffectCost { effect } = leg else {
+            unreachable!("matched an effect cost above");
+        };
+        return Ok(Some(WaitingFor::PayCost {
+            player,
+            kind: PayCostKind::EffectOnChosen {
+                effect,
+                chosen: Vec::new(),
+                legs: 1,
+            },
+            choices: options,
+            count: 1,
+            min_count: 1,
+            resume: CostResume::Spell {
+                spell: Box::new(pending),
+            },
         }));
     }
 
