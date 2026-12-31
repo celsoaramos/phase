@@ -2732,6 +2732,12 @@ pub(crate) enum ZoneCounterImperativeAst {
     Destroy {
         target: TargetFilter,
         all: bool,
+        /// CR 608.2c + CR 608.2d: "destroy one of those <noun> at random" —
+        /// the destroyed object is picked from `target`'s population as the
+        /// effect resolves (not a target). Lowered to a tracked-set choice
+        /// followed by the destruction of the chosen set. `None` for every
+        /// targeted or mass destroy.
+        selection: Option<crate::types::ability::ObjectSelectionCardinality>,
     },
     Exile {
         origin: Option<Zone>,

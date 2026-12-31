@@ -353,7 +353,7 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected

@@ -4212,12 +4212,12 @@ pub(super) fn parse_targeted_action_ast(
     None
 }
 
-/// CR 603.4 + CR 608.2c + CR 608.2d: "one of those <noun> of their choice" —
-/// one object of the population a trigger's intervening-if asserted
-/// (`ParseContext::intervening_population`), chosen by the acting player as the
-/// effect resolves. The noun must name the population's own card types, so a
+/// CR 603.4 + CR 608.2c + CR 608.2d: "one of those <noun> of their choice" /
+/// "one of those <noun> at random" — one object of the population a trigger's
+/// intervening-if asserted (`ParseContext::intervening_population`), chosen by
+/// the acting player (or, at random, by the game) as the effect resolves. The noun must name the population's own card types, so a
 /// "those" that points elsewhere is left to the other readers. Returns the text
-/// after "choice".
+/// after "choice" / "at random".
 pub(super) fn parse_chosen_intervening_population<'a>(
     text: &'a str,
     ctx: &ParseContext,
@@ -4225,16 +4225,34 @@ pub(super) fn parse_chosen_intervening_population<'a>(
     let TargetFilter::Typed(population) = ctx.intervening_population.as_ref()? else {
         return None;
     };
-    let (noun, after_choice) = nom_on_lower(text, &text.to_lowercase(), |input| {
+    let ((noun, selection), after_choice) = nom_on_lower(text, &text.to_lowercase(), |input| {
         let (input, _) = tag("one of those ").parse(input)?;
-        let (input, noun) = take_until(" of ").parse(input)?;
-        let (input, _) = (
-            tag(" of "),
-            alt((tag("their"), tag("your"), tag("his or her"))),
-            tag(" choice"),
-        )
-            .parse(input)?;
-        Ok((input, noun.len()))
+        alt((
+            // CR 608.2d: "of their choice" — the acting player picks.
+            map(
+                terminated(
+                    take_until(" of "),
+                    (
+                        tag(" of "),
+                        alt((tag("their"), tag("your"), tag("his or her"))),
+                        tag(" choice"),
+                    ),
+                ),
+                |noun: &str| (noun.len(), ObjectSelectionCardinality::Exactly { count: 1 }),
+            ),
+            // Fork (MagicFinder) — CR 608.2d: "at random" — nobody picks; the
+            // game selects one of the population (Haphazard Bombardment).
+            map(
+                terminated(take_until(" at random"), tag(" at random")),
+                |noun: &str| {
+                    (
+                        noun.len(),
+                        ObjectSelectionCardinality::AtRandom { count: 1 },
+                    )
+                },
+            ),
+        ))
+        .parse(input)
     })?;
     let noun_text = &text["one of those ".len()..][..noun];
     let (named, remainder) = parse_type_phrase_folding(noun_text);
@@ -4248,7 +4266,7 @@ pub(super) fn parse_chosen_intervening_population<'a>(
     .then(|| {
         (
             TargetFilter::Typed(population.clone()),
-            ObjectSelectionCardinality::Exactly { count: 1 },
+            selection,
             after_choice,
         )
     })
@@ -7575,6 +7593,69 @@ fn try_parse_choose_scoped_counted_objects(
     })
 }
 
+/// CR 608.2c + CR 608.2d: "choose [exactly] two creatures you control" (Spry
+/// and Mighty; Haphazard Bombardment's "choose four nonenchantment permanents
+/// you don't control") — the controller picks that many objects while the
+/// ability resolves. No "target" word, so the pick is not a target (CR 115.1 +
+/// CR 115.10a). It is published as the chain's tracked set for "the chosen
+/// <objects>" / "each of them" to read. With fewer eligible objects the
+/// controller picks all there are (CR 609.3). A printed "exactly" also makes
+/// the instructions after it act only on that many: the choice arms
+/// [`ParseContext::exact_choice_gate`], which the effect-chain loop turns into
+/// a condition on the next instruction.
+fn try_parse_choose_exactly_counted_objects(
+    rest: &str,
+    rest_lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ChooseImperativeAst> {
+    if ctx.clause_player_scope.is_some() {
+        return None;
+    }
+    let (after_lower, (exactly, count)) = (
+        opt(tag::<_, _, OracleError<'_>>("exactly ")),
+        terminated(nom_primitives::parse_number, tag(" ")),
+    )
+        .parse(rest_lower)
+        .ok()?;
+    // CR 115.1: "choose two target creatures" declares targets; that reading
+    // belongs to the targeting grammar below.
+    not(tag::<_, _, OracleError<'_>>("target "))
+        .parse(after_lower)
+        .ok()?;
+    if count < 2 {
+        return None;
+    }
+    let after = &rest[rest.len() - after_lower.len()..];
+    let mut tentative = ctx.clone();
+    let (filter, remainder) = parse_target_with_ctx(after.trim_end(), &mut tentative);
+    // A random pick is a different selection; this reader owns the chosen one.
+    if tentative.target_selection_mode != ctx.target_selection_mode {
+        return None;
+    }
+    let remainder = opt(tag::<_, _, OracleError<'_>>("."))
+        .parse(remainder.trim())
+        .ok()?
+        .0;
+    if !remainder.trim().is_empty()
+        || !matches!(filter, TargetFilter::Typed(_))
+        || !is_battlefield_object_class_filter(&filter)
+    {
+        return None;
+    }
+    if exactly.is_some() {
+        tentative.exact_choice_gate = Some(count);
+    }
+    *ctx = tentative;
+    Some(ChooseImperativeAst::BattlefieldObject {
+        filter,
+        min: count,
+        max: Some(count),
+        selection: CardSelectionMode::Chosen,
+        chooser: TargetFilter::Controller,
+        cardinality: Some(ObjectSelectionCardinality::Exactly { count }),
+    })
+}
+
 /// CR 115.1d + CR 608.2d: The single recognition authority for the standalone
 /// battlefield-object choice core — the quantifier axis, the object filter, and
 /// the class predicate. Shared verbatim by Gate A
@@ -8030,6 +8111,10 @@ pub(super) fn parse_choose_ast(
         // the shared core. Must precede `is_choose_as_targeting`, which would
         // otherwise take the clause as the degraded targeting fallback.
         if let Some(ast) = try_parse_choose_scoped_counted_objects(rest, rest_lower, ctx) {
+            return Some(ast);
+        }
+
+        if let Some(ast) = try_parse_choose_exactly_counted_objects(rest, rest_lower, ctx) {
             return Some(ast);
         }
 
@@ -16240,7 +16325,11 @@ pub(super) fn parse_destroy_ast(
     if let Some(target) = nom_on_lower(text, lower, |input| value((), tag("destroy ")).parse(input))
         .and_then(|(_, rest)| parse_antecedent_target_subset(rest))
     {
-        return Some(ZoneCounterImperativeAst::Destroy { target, all: true });
+        return Some(ZoneCounterImperativeAst::Destroy {
+            target,
+            all: true,
+            selection: None,
+        });
     }
     if nom_on_lower(text, lower, |input| {
         value((), alt((tag("destroy all "), tag("destroy each ")))).parse(input)
@@ -16282,11 +16371,27 @@ pub(super) fn parse_destroy_ast(
             };
         #[cfg(debug_assertions)]
         assert_no_compound_remainder(_rem, text);
-        return Some(ZoneCounterImperativeAst::Destroy { target, all: true });
+        return Some(ZoneCounterImperativeAst::Destroy {
+            target,
+            all: true,
+            selection: None,
+        });
     }
     if let Some((_, rest)) =
         nom_on_lower(text, lower, |input| value((), tag("destroy ")).parse(input))
     {
+        // CR 608.2c + CR 608.2d: "one of those permanents at random" (Haphazard
+        // Bombardment) — a member of the intervening-if population, picked as
+        // the effect resolves (`parse_chosen_intervening_population`).
+        if let Some((target, selection, _)) = parse_chosen_intervening_population(rest, ctx)
+            .filter(|(_, _, remainder)| terminal_punctuation_only(remainder))
+        {
+            return Some(ZoneCounterImperativeAst::Destroy {
+                target,
+                all: false,
+                selection: Some(selection),
+            });
+        }
         // CR 608.2k: see comment above — anaphor binding via parse_target_with_ctx.
         let (target, rem) = parse_target_with_ctx(rest, ctx);
         let phrase = &rest[..rest.len() - rem.len()];
@@ -16308,7 +16413,11 @@ pub(super) fn parse_destroy_ast(
         }
         #[cfg(debug_assertions)]
         assert_no_compound_remainder(_rem, text);
-        return Some(ZoneCounterImperativeAst::Destroy { target, all: false });
+        return Some(ZoneCounterImperativeAst::Destroy {
+            target,
+            all: false,
+            selection: None,
+        });
     }
     None
 }
@@ -20440,6 +20549,7 @@ fn attached_set_mass_effect(verb: AttachedSetVerb, population: TargetFilter) -> 
         AttachedSetVerb::Destroy => lower_zone_counter_ast(ZoneCounterImperativeAst::Destroy {
             target: population,
             all: true,
+            selection: None,
         }),
         AttachedSetVerb::Exile => lower_zone_counter_ast(ZoneCounterImperativeAst::Exile {
             origin: None,
@@ -23724,6 +23834,50 @@ fn parse_you_may_body(text: &str, spell_anaphor_binding: SpellAnaphorBinding) ->
     .effect
 }
 
+/// CR 608.2d: the legacy `min`/`max` bounds a tracked-set choice carries
+/// beside its `cardinality`.
+fn object_selection_bounds(selection: ObjectSelectionCardinality) -> (u32, Option<u32>) {
+    match selection {
+        ObjectSelectionCardinality::Exactly { count } => (count, Some(count)),
+        ObjectSelectionCardinality::UpTo { count } => (0, Some(count)),
+        ObjectSelectionCardinality::AnyNumber
+        | ObjectSelectionCardinality::AtRandom { .. }
+        | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None),
+    }
+}
+
+/// CR 608.2c + CR 608.2d: "destroy one of those permanents at random"
+/// (Haphazard Bombardment) picks the object from the population as the effect
+/// resolves, then destroys it: the pick publishes the chain's tracked set,
+/// which the destruction reads. It is not a target (CR 115.10a), so hexproof
+/// does not stop the pick.
+fn lower_chosen_population_destroy(
+    population: TargetFilter,
+    selection: ObjectSelectionCardinality,
+) -> ParsedEffectClause {
+    let (min, max) = object_selection_bounds(selection);
+    let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::Controller,
+        filter: population,
+        min,
+        max,
+        cardinality: Some(selection),
+        eligibility: None,
+        constraint: None,
+    });
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        lower_zone_counter_ast(ZoneCounterImperativeAst::Destroy {
+            target: TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+            all: false,
+            selection: None,
+        }),
+    )));
+    clause
+}
+
 fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClause {
     match ast {
         ImperativeFamilyAst::SourcePrevention { effect, subject } => {
@@ -24447,6 +24601,34 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             clause.multi_target = Some(multi_target);
             clause
         }
+        // CR 608.2c + CR 608.2d: a resolution-time pick from the intervening-if
+        // population, then its destruction (`lower_chosen_population_destroy`).
+        ImperativeFamilyAst::ZoneCounter(ZoneCounterImperativeAst::Destroy {
+            target,
+            all: false,
+            selection: Some(selection),
+        }) => lower_chosen_population_destroy(target, selection),
+        ImperativeFamilyAst::Structured(ImperativeAst::Targeted(
+            TargetedImperativeAst::ZoneCounterProxy(proxy),
+        )) if matches!(
+            &*proxy,
+            ZoneCounterImperativeAst::Destroy {
+                all: false,
+                selection: Some(_),
+                ..
+            }
+        ) =>
+        {
+            let ZoneCounterImperativeAst::Destroy {
+                target,
+                selection: Some(selection),
+                ..
+            } = *proxy
+            else {
+                unreachable!("guarded by the match arm above");
+            };
+            lower_chosen_population_destroy(target, selection)
+        }
         // CR 608.2c + CR 608.2d: "gain control of one of those lands of their
         // choice" (Turf War) chooses the object as the effect resolves, then
         // takes it: the choice publishes the chain's tracked set, which the
@@ -24460,13 +24642,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 selection: Some(selection),
             },
         )) => {
-            let (min, max) = match selection {
-                ObjectSelectionCardinality::Exactly { count } => (count, Some(count)),
-                ObjectSelectionCardinality::UpTo { count } => (0, Some(count)),
-                ObjectSelectionCardinality::AnyNumber
-                | ObjectSelectionCardinality::AtRandom { .. }
-                | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None),
-            };
+            let (min, max) = object_selection_bounds(selection);
             let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
                 chooser: TargetFilter::Controller,
                 filter: target,
@@ -25149,7 +25325,10 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         ImperativeFamilyAst::Investigate => Effect::Investigate,
         ImperativeFamilyAst::Learn => Effect::Learn,
         ImperativeFamilyAst::NoteManaSpent => Effect::NoteManaSpent,
-        ImperativeFamilyAst::NoteNumber { value } => Effect::NoteNumber { value },
+        ImperativeFamilyAst::NoteNumber { value } => Effect::NoteNumber {
+            value,
+            holder: crate::types::ability::NoteHolder::ResolvingPlayer,
+        },
         // CR 701.40a: Default subject is the controller ("you manifest..."). Subject
         // lowering for "its controller manifests..." routes through the dedicated
         // subject-predicate arm in `lower_subject_predicate_ast` below, which
@@ -25829,7 +26008,20 @@ pub(super) fn parse_zone_counter_ast<'a>(
 
 pub(super) fn lower_zone_counter_ast(ast: ZoneCounterImperativeAst) -> Effect {
     match ast {
-        ZoneCounterImperativeAst::Destroy { target, all } => {
+        // CR 608.2d: a resolution-time pick needs the choice head that
+        // `lower_imperative_family_clause` builds; a bare lowering cannot carry
+        // it, so it fails closed rather than destroying a target.
+        ZoneCounterImperativeAst::Destroy {
+            selection: Some(_), ..
+        } => Effect::unimplemented(
+            "destroy_chosen_population_without_choice",
+            "destroy one of those objects",
+        ),
+        ZoneCounterImperativeAst::Destroy {
+            target,
+            all,
+            selection: None,
+        } => {
             if all {
                 Effect::DestroyAll {
                     target,
@@ -34576,6 +34768,9 @@ mod tests {
             // Fork: Comet Storm's "then choose another target for each time this
             // spell was kicked" now folds into the first declaration as a counted
             // target set, so it leaves no remainder.
+            // Fork: Keeper of the Dead's "who has at least two fewer creature cards
+            // in their graveyard than you do as you activate this ability" is now a
+            // player predicate read at activation, so it leaves no remainder.
             (
                 "Oath of Mages",
                 "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
@@ -34591,14 +34786,6 @@ mod tests {
                 strings(&["Sorcery"]),
                 strings(&[]),
                 "controlled by the same opponent",
-            ),
-            (
-                "Keeper of the Dead",
-                "{B}, {T}: Choose target opponent who has at least two fewer creature cards in their graveyard than you do as you activate this ability. Destroy target nonblack creature that player controls.",
-                strings(&[]),
-                strings(&["Creature"]),
-                strings(&["Human", "Wizard"]),
-                "who has at least two fewer creature cards in their graveyard than you do as you activate this ability",
             ),
         ] {
             let parsed = parse_oracle_text(text, name, &keywords, &types, &subtypes);
@@ -34880,6 +35067,89 @@ mod tests {
                 parsed.parse_warnings
             );
         }
+    }
+
+    /// CR 115.10a + CR 608.2d: "choose N <objects>" without "exactly" is an
+    /// untargeted resolution choice of that many objects whose follower's
+    /// "each of them" names the chosen set; only the printed "exactly" arms the
+    /// exact-choice gate, and "choose N target …" keeps the targeting grammar.
+    #[test]
+    fn choose_counted_objects_is_an_untargeted_choice_of_that_many() {
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            "When this enchantment enters, choose four nonenchantment permanents you don't control and put an aim counter on each of them.",
+            "Haphazard Bombardment",
+            &[],
+            &["Enchantment".to_string()],
+            &[],
+        );
+        let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+        let Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            min: 4,
+            max: Some(4),
+            cardinality: Some(ObjectSelectionCardinality::Exactly { count: 4 }),
+            ..
+        } = &*execute.effect
+        else {
+            panic!("expected a four-object choice, got {:?}", execute.effect);
+        };
+        let follower = execute.sub_ability.as_deref().expect("counter follows");
+        assert!(matches!(
+            &*follower.effect,
+            Effect::PutCounter {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ));
+        assert_eq!(
+            follower.condition, None,
+            "no exact-choice gate without \"exactly\""
+        );
+
+        let lower = "two target creatures";
+        assert!(
+            try_parse_choose_exactly_counted_objects(lower, lower, &mut ParseContext::default())
+                .is_none(),
+            "a targeted choice is not this reader's"
+        );
+    }
+
+    /// CR 603.4 + CR 608.2d: "destroy one of those permanents at random" after an
+    /// intervening-if count picks from the counted population as the effect
+    /// resolves, then destroys the pick (not a target).
+    #[test]
+    fn destroy_one_of_those_at_random_picks_from_the_intervening_population() {
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            "At the beginning of your end step, if two or more permanents you don't control have an aim counter on them, destroy one of those permanents at random.",
+            "Haphazard Bombardment",
+            &[],
+            &["Enchantment".to_string()],
+            &[],
+        );
+        let trigger = &parsed.triggers[0];
+        assert!(trigger.condition.is_some(), "the intervening-if is read");
+        let execute = trigger.execute.as_deref().expect("trigger body");
+        let Effect::ChooseObjectsIntoTrackedSet {
+            filter: TargetFilter::Typed(population),
+            cardinality: Some(ObjectSelectionCardinality::AtRandom { count: 1 }),
+            ..
+        } = &*execute.effect
+        else {
+            panic!("expected a random pick, got {:?}", execute.effect);
+        };
+        assert_eq!(population.controller, Some(ControllerRef::Opponent));
+        assert!(
+            !population.properties.is_empty(),
+            "the aim-counter predicate rides along"
+        );
+        let follower = execute.sub_ability.as_deref().expect("destroy follows");
+        assert!(matches!(
+            &*follower.effect,
+            Effect::Destroy {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -35460,30 +35730,37 @@ mod tests {
         );
         assert!(
             filter_contains_filter_prop(&target, &|property| {
-                matches!(property, FilterProp::HasSingleTarget)
+                matches!(property, FilterProp::ChosenTargetCount { .. })
             }),
-            "the HasSingleTarget property must survive: {target:?}"
+            "the ChosenTargetCount property must survive: {target:?}"
         );
     }
 
-    /// The exact Wyll's Reversal clause has an unsupported trailing target
-    /// cardinality rider. It must not be claimed by the all-consuming stack
-    /// target arm; the positive `Some` guard proves the ordinary choose path
-    /// still reaches a real AST instead of failing before the boundary check.
+    /// CR 115.9a: Wyll's Reversal's trailing "with one or more targets" is a
+    /// counted target property on both stack legs, so the all-consuming stack
+    /// target arm claims the whole clause; the ordinary choose path still
+    /// reaches a real AST.
     #[test]
     fn choose_target_stack_grammar_respects_wyll_reversal_boundary() {
         let text = "Choose target spell or ability with one or more targets.";
         let lower = text.to_lowercase();
         let result = parse_choose_ast(text, &lower, &mut ParseContext::default())
             .expect("Wyll's Reversal target clause must reach a choose AST");
+        let ChooseImperativeAst::TargetOnly {
+            target: target @ TargetFilter::Or { .. },
+        } = result
+        else {
+            panic!("the Wyll's Reversal clause must be one Or target: {result:?}");
+        };
         assert!(
-            !matches!(
-                result,
-                ChooseImperativeAst::TargetOnly {
-                    target: TargetFilter::Or { .. }
+            filter_contains_filter_prop(&target, &|property| matches!(
+                property,
+                FilterProp::ChosenTargetCount {
+                    comparator: crate::types::ability::Comparator::GE,
+                    count: 1,
                 }
-            ),
-            "the unsupported Wyll's Reversal rider must not be swallowed as a complete Or target"
+            )),
+            "\"with one or more targets\" must be a counted target property: {target:?}"
         );
 
         let ordinary = "Choose target creature.";

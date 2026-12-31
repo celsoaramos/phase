@@ -1543,7 +1543,13 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     "{actor:?} put {cmp}{count} {kind} counters on this turn"
                 ));
             }
-            FilterProp::HasSingleTarget => parts.push("single target".into()),
+            FilterProp::ChosenTargetCount { comparator, count } => {
+                parts.push(match (comparator, count) {
+                    (Comparator::EQ, 1) => "single target".into(),
+                    (Comparator::GE, 1) => "one or more targets".into(),
+                    _ => format!("{comparator:?} {count} targets"),
+                })
+            }
             FilterProp::Modal => parts.push("modal spell".into()),
             FilterProp::PrepareSpell => parts.push("prepared spell".into()),
             FilterProp::FaceDown => parts.push("face-down".into()),
@@ -2275,9 +2281,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             }
         }
         QuantityRef::SelfManaValue => "self mana value".into(),
-        QuantityRef::NotedForSourceThisTurn { function } => {
-            format!("{function:?} of the numbers noted for it this turn")
-        }
+        QuantityRef::NotedForSource { selection } => match selection {
+            crate::types::ability::NotedSelection::ThisTurn { function } => {
+                format!("{function:?} of the numbers noted for it this turn")
+            }
+            crate::types::ability::NotedSelection::Latest => "the last number noted for it".into(),
+        },
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
         QuantityRef::CrewHistoryCount { relation } => match relation {
             crate::types::ability::CrewRelation::CrewedSource => {
@@ -2535,6 +2544,13 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::Devoured { filter } => {
             format!("{} it devoured", fmt_target(filter))
         }
+        QuantityRef::DestroyedThisTurn { filter, caused_by } => match caused_by {
+            Some(controller) => format!(
+                "{} destroyed this turn by a spell or ability ({controller:?}) controlled",
+                fmt_target(filter)
+            ),
+            None => format!("{} destroyed this turn", fmt_target(filter)),
+        },
         QuantityRef::SacrificedThisTurn { player, filter } => {
             format!(
                 "{} sacrificed this turn ({})",
@@ -2931,6 +2947,10 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Defending => "each defending player",
             };
             return format!("{who} other than {}", fmt_player_filter(exclude));
+        }
+        // CR 601.2c + CR 602.2b: the inner predicate, read as the ability is announced.
+        PlayerFilter::AtAnnouncement { player } => {
+            return format!("{} as the ability is announced", fmt_player_filter(player));
         }
         // CR 102.1: `AnyOf` is a recursive carrier too — two different unions
         // must not render identically, so each member is rendered.
@@ -4675,7 +4695,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             d.push(("recipient".into(), fmt_target(recipient)));
             d.push(("trigger".into(), format!("{:?}", trigger.mode)));
         }
-        Effect::NoteNumber { value } => {
+        Effect::NoteNumber { value, .. } => {
             d.push(("value".into(), format!("{value:?}")));
         }
         Effect::AddTargetReplacement { replacement, .. } => {
@@ -13520,7 +13540,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -13557,6 +13577,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -14164,7 +14185,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::SpecificObject { .. } => ("SpecificObjectManaSymbolsInManaCost", Handled),
         },
         QuantityRef::SelfManaValue => ("SelfManaValue", Handled),
-        QuantityRef::NotedForSourceThisTurn { .. } => ("NotedForSourceThisTurn", Handled),
+        QuantityRef::NotedForSource { .. } => ("NotedForSource", Handled),
         QuantityRef::TimesMutated => ("TimesMutated", Handled),
         QuantityRef::CrewHistoryCount { .. } => ("CrewHistoryCount", Handled),
         QuantityRef::Devoured { .. } => ("Devoured", Handled),
@@ -14236,6 +14257,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ("SpellsCastBeforeTriggeringSpell", Handled)
         }
         QuantityRef::EnteredThisTurn { .. } => ("EnteredThisTurn", Handled),
+        QuantityRef::DestroyedThisTurn { .. } => ("DestroyedThisTurn", Handled),
         QuantityRef::SacrificedThisTurn { .. } => ("SacrificedThisTurn", Handled),
         QuantityRef::CrimesCommittedThisTurn => ("CrimesCommittedThisTurn", Handled),
         QuantityRef::RingTemptCount => ("RingTemptCount", Handled),
@@ -14352,6 +14374,9 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
     match scope {
         PlayerFilter::All => ("All", Handled),
         PlayerFilter::AllExcept { .. } => ("AllExcept", Handled),
+        // CR 601.2c + CR 602.2b: a target-choice restriction, not a scope;
+        // no player_scope driver resolves it.
+        PlayerFilter::AtAnnouncement { .. } => ("AtAnnouncement", Unhandled),
         // CR 102.1 + CR 608.2c: the player_scope driver resolves a union member by
         // member through `speed_effects::players_for_filter`, so the union is
         // supported only when every member is.
@@ -26033,6 +26058,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     chosen_pile_effect: payload("separate_chosen"),
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(payload("separate_unchosen")),
+                    layout: Default::default(),
                 },
             ),
             AbilityDefinition::new(
@@ -27860,7 +27886,10 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         };
         let key = |name: &str| ResolverFeatureFamily::QuantityRef.key(name);
         for effect in [
-            Effect::NoteNumber { value: probe() },
+            Effect::NoteNumber {
+                value: probe(),
+                holder: crate::types::ability::NoteHolder::ResolvingPlayer,
+            },
             Effect::ApplyPerpetual {
                 target: TargetFilter::Any,
                 modification: PerpetualModification::ModifyPowerToughness {
@@ -27883,6 +27912,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             value: QuantityExpr::Ref {
                 qty: QuantityRef::NotedNumber,
             },
+            holder: crate::types::ability::NoteHolder::ResolvingPlayer,
         };
         let mut features = HashMap::new();
         extract_effect_quantity_features(&handled, &mut features);

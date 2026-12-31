@@ -574,6 +574,12 @@ pub fn matches_player_scope(
                     PlayerFilter::AnyOf { filters } => filters
                         .iter()
                         .any(|f| matches_player_scope(state, p.id, f, controller, source_id)),
+                    // CR 601.2c + CR 602.2b: read as printed wherever it is read;
+                    // the CR 608.2b recheck lifts it before matching
+                    // (`TargetFilter::without_announcement_restrictions`).
+                    PlayerFilter::AtAnnouncement { player } => {
+                        matches_player_scope(state, p.id, player, controller, source_id)
+                    }
                     // CR 102.2 / CR 102.3: "opponent" is a game-topology
                     // relation, not raw player-ID inequality. In team
                     // multiplayer a teammate is neither the controller nor an
@@ -15213,9 +15219,9 @@ fn static_mode_reads_filter_population(
         StaticMode::GraveyardCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
-        StaticMode::TopOfLibraryCastPermission { alt_cost, .. } => {
-            alt_cost.as_ref().is_some_and(has_cost)
-        }
+        StaticMode::TopOfLibraryCastPermission { extra_cost, .. } => extra_cost
+            .as_ref()
+            .is_some_and(|extra| has_cost(&extra.cost)),
         StaticMode::ExileCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
@@ -16946,6 +16952,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         PlayerFilter::AllExcept { exclude, .. } => {
             scope_keeps_scoped_whole_hand_shuffle_local(exclude)
         }
+        PlayerFilter::AtAnnouncement { player } => scope_keeps_scoped_whole_hand_shuffle_local(player),
         // The union keeps the pair local only when every member does.
         PlayerFilter::AnyOf { filters } => filters
             .iter()
@@ -20597,6 +20604,7 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         PlayerFilter::AllExcept { exclude, .. } => {
             player_filter_references_tracked_set(exclude)
         }
+        PlayerFilter::AtAnnouncement { player } => player_filter_references_tracked_set(player),
         // The union needs the set when any member does.
         PlayerFilter::AnyOf { filters } => filters.iter().any(player_filter_references_tracked_set),
     }
@@ -33556,6 +33564,27 @@ fn resolve_chain_body(
             return Ok(progress);
         }
 
+        // CR 101.4 + CR 608.2d: an obligation among chosen discards and
+        // sacrifices ("you and defending player each discard a card or
+        // sacrifice a permanent") collects every seat's option and object in
+        // APNAP order before any of them happens; the instructions printed
+        // after it run once the actions have (CR 608.2c).
+        if simultaneous_unless::obligation_terms(&scoped_template).is_some() {
+            progress = simultaneous_unless::start_obligation(
+                state,
+                &scoped_template,
+                &matching_players,
+                events,
+                depth,
+            )?;
+            if progress.is_pending() {
+                append_to_pending_continuation(state, after_scope);
+            } else if let Some(tail) = after_scope {
+                return resolve_ability_chain_step(state, &tail, events, depth + 1);
+            }
+            return Ok(progress);
+        }
+
         // CR 101.4 + CR 608.2f: collect every choice before delivering any
         // discard. An optional discard's detached tail reads the settled batch;
         // a mandatory one's reads the delivered batch when it is one
@@ -36668,6 +36697,23 @@ fn resolve_chain_body(
     // Soul accrued unbounded +1/+1 counters this way. Mirror the
     // `ExileFromTopUntil` guard above and skip the outer chain.
     if matches!(ability.effect, Effect::ExploreAll { .. }) {
+        return Ok(progress);
+    }
+
+    // CR 115.7d: a retarget over every matching stack object ("choose new
+    // targets for any number of other spells and/or abilities" — Boltbender)
+    // that opened a prompt parked its remaining objects with this node's own
+    // sub_ability at their end (`change_targets::resolve_each_subject`), so the
+    // sub runs once, after the last object. Processing it here as well would
+    // run it ahead of them and then again.
+    if matches!(
+        ability.effect,
+        Effect::ChangeTargets {
+            subjects: EffectScope::All,
+            ..
+        }
+    ) && matches!(state.waiting_for, WaitingFor::RetargetChoice { .. })
+    {
         return Ok(progress);
     }
 
@@ -40828,11 +40874,27 @@ fn resolve_condition_referent(
                 TargetRef::Player(_) => None,
             })
         }
+        // CR 608.2c + CR 608.2h: "If that creature is a Demon" — "that creature"
+        // is the object the most recent earlier instruction of this resolution
+        // introduced (Aspiring Champion's revealed card, put onto the
+        // battlefield), pinned to the incarnation that instruction named.
+        ObjectScope::Demonstrative => {
+            ability
+                .effect_context_object
+                .as_ref()
+                .map(|snapshot| ConditionReferent {
+                    id: snapshot.object_id,
+                    pin: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                        snapshot.object_id,
+                        snapshot.incarnation,
+                    )),
+                    scope: ObjectScope::Demonstrative,
+                })
+        }
         ObjectScope::Source
         | ObjectScope::Recipient
         | ObjectScope::CostPaidObject
         | ObjectScope::Anaphoric
-        | ObjectScope::Demonstrative
         | ObjectScope::AmassedArmy
         | ObjectScope::EventTarget
         | ObjectScope::OtherRevealedCard
@@ -42199,6 +42261,9 @@ fn scoped_player_matches_filter(
         PlayerFilter::AllExcept { exclude, relation } => {
             crate::game::players::matches_relation(state, candidate, controller, *relation)
                 && !scoped_player_matches_filter(state, ability, candidate, exclude)
+        }
+        PlayerFilter::AtAnnouncement { player } => {
+            scoped_player_matches_filter(state, ability, candidate, player)
         }
         PlayerFilter::AnyOf { filters } => filters
             .iter()
@@ -68975,6 +69040,7 @@ mod tests {
                     chosen_pile_effect: payload(),
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: None,
+                    layout: Default::default(),
                 },
             ),
             (
@@ -68989,6 +69055,7 @@ mod tests {
                     )),
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(payload()),
+                    layout: Default::default(),
                 },
             ),
             (
@@ -69632,6 +69699,7 @@ mod tests {
                     )),
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: None,
+                    layout: Default::default(),
                 }),
             ),
             (

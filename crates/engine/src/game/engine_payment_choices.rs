@@ -6081,6 +6081,29 @@ fn answer_simultaneous_unless_pick(
     }
 }
 
+/// CR 101.4 + CR 608.2d: the current seat's option of an open obligation poll
+/// ("discard a card or sacrifice a permanent"). Opens that option's pick;
+/// nothing happens until every seat has answered.
+pub(crate) fn answer_simultaneous_obligation_branch(
+    state: &mut GameState,
+    branch: &crate::types::ability::AbilityDefinition,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let cost =
+        effects::simultaneous_unless::obligation_branch_answer(state, branch).ok_or_else(|| {
+            EngineError::InvalidAction("CR 101.4: not an option of the open poll".to_string())
+        })?;
+    let event_start = events.len();
+    match effects::simultaneous_unless::answer_branch(state, true, &cost)
+        .map_err(|error| EngineError::InvalidAction(error.to_string()))?
+    {
+        effects::simultaneous_unless::WalkOutcome::Prompted => Ok(state.waiting_for.clone()),
+        effects::simultaneous_unless::WalkOutcome::Complete => {
+            settle_simultaneous_unless(state, events, SettlePipeline::RunFrom { event_start })
+        }
+    }
+}
+
 /// Who runs the post-action pipeline after a poll's last answer is settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettlePipeline {

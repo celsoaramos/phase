@@ -5945,6 +5945,7 @@ mod tests {
             chosen_pile_effect: Box::new(conjure_ability("piles", Zone::Hand)),
             pile_source: crate::types::ability::PileSource::Battlefield,
             unchosen_pile_effect: None,
+            layout: Default::default(),
         };
         walk_effect(&piles, &mut names);
 

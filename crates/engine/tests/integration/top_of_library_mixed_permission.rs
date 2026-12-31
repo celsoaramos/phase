@@ -73,7 +73,7 @@ fn install_top_of_library_creature_static(
         mana_spend_permission: None,
         play_mode: CardPlayMode::Cast,
         frequency,
-        alt_cost: None,
+        extra_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,

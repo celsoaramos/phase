@@ -6372,7 +6372,12 @@ fn redact_hidden_identity_side_tables(state: &mut GameState, hidden_ids: &HashSe
             redact_battlefield_entry_record(record);
         }
     }
-    for record in state.sacrificed_permanents_this_turn.iter_mut() {
+    for record in state.sacrificed_permanents_this_turn.iter_mut().chain(
+        state
+            .destroyed_permanents_this_turn
+            .iter_mut()
+            .flat_map(|rows| rows.iter_mut()),
+    ) {
         if hidden_ids.contains(&record.object_id) {
             redact_zone_change_record(record);
         } else {
@@ -7805,6 +7810,7 @@ mod tests {
                     cost: crate::types::ability::AbilityCost::Tap,
                     payer: TargetFilter::ScopedPlayer,
                 },
+                terms: Default::default(),
                 instances: 1,
                 // CR 603.10 + CR 101.4: a delivery paused mid-way holds a
                 // completed step's `ZoneChanged` and the discard pick not yet
@@ -8000,6 +8006,18 @@ mod tests {
                 if let Some(context) = record.trigger_source_context.as_ref() {
                     push(
                         "sacrificed_permanents_this_turn",
+                        &context.mana_spent_source_snapshots,
+                    );
+                }
+            }
+            for record in state
+                .destroyed_permanents_this_turn
+                .iter()
+                .flat_map(|rows| rows.iter())
+            {
+                if let Some(context) = record.trigger_source_context.as_ref() {
+                    push(
+                        "destroyed_permanents_this_turn",
                         &context.mana_spent_source_snapshots,
                     );
                 }
@@ -9645,6 +9663,7 @@ mod tests {
                                 cost: pay_life(),
                                 payer: TargetFilter::ScopedPlayer,
                             },
+                            terms: Default::default(),
                             instances: 1,
                             phase: crate::types::game_state::SimultaneousUnlessPhase::Collecting(
                                 crate::types::game_state::SimultaneousUnlessCollection {
@@ -17533,7 +17552,7 @@ mod tests {
             mana_spend_permission: None,
             play_mode: CardPlayMode::Cast,
             frequency: CastFrequency::Unlimited,
-            alt_cost: None,
+            extra_cost: None,
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,

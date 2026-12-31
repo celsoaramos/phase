@@ -8513,6 +8513,58 @@ impl ControllerRef {
 }
 
 #[cfg(test)]
+mod noted_for_source_wire_tests {
+    use super::*;
+
+    /// The pre-selection reader `NotedForSourceThisTurn { function }` still
+    /// decodes, as this turn's notes reduced by that function, and the
+    /// canonical form round-trips.
+    #[test]
+    fn legacy_this_turn_reader_decodes_as_a_this_turn_selection() {
+        let expected = QuantityRef::NotedForSource {
+            selection: NotedSelection::ThisTurn {
+                function: AggregateFunction::Max,
+            },
+        };
+        let legacy: QuantityRef =
+            serde_json::from_str(r#"{"type":"NotedForSourceThisTurn","function":"Max"}"#).unwrap();
+        assert_eq!(legacy, expected);
+        let latest = QuantityRef::NotedForSource {
+            selection: NotedSelection::Latest,
+        };
+        for reader in [expected, latest] {
+            let wire = serde_json::to_string(&reader).unwrap();
+            assert_eq!(serde_json::from_str::<QuantityRef>(&wire).unwrap(), reader);
+        }
+    }
+
+    /// A note with no holder is the resolving player's, and that default keeps
+    /// the old encoding; a source-held note names its holder.
+    #[test]
+    fn note_holder_defaults_to_the_resolving_player_on_the_wire() {
+        let value = QuantityExpr::Fixed { value: 3 };
+        let legacy: Effect =
+            serde_json::from_str(r#"{"type":"NoteNumber","value":{"type":"Fixed","value":3}}"#)
+                .unwrap();
+        assert_eq!(
+            legacy,
+            Effect::NoteNumber {
+                value: value.clone(),
+                holder: NoteHolder::ResolvingPlayer,
+            }
+        );
+        assert!(!serde_json::to_string(&legacy).unwrap().contains("holder"));
+        let source = Effect::NoteNumber {
+            value,
+            holder: NoteHolder::Source,
+        };
+        let wire = serde_json::to_string(&source).unwrap();
+        assert!(wire.contains(r#""holder":"Source""#), "{wire}");
+        assert_eq!(serde_json::from_str::<Effect>(&wire).unwrap(), source);
+    }
+}
+
+#[cfg(test)]
 mod attack_relation_reading_wire_tests {
     use super::*;
 
@@ -9371,7 +9423,20 @@ pub enum FilterProp {
     /// choice made earlier in the same resolving instruction sequence. Used by
     /// "of the chosen kind" library filters and guess-resolution conditions.
     MatchesLastChosenCardPredicate,
-    HasSingleTarget,
+    /// CR 115.9a + CR 115.9c: a spell or ability "with [a number of] targets" —
+    /// "with a single target" (`EQ 1`), "with one or more targets" (`GE 1`). The
+    /// number is what was chosen when the entry was put on the stack: each time an
+    /// object or player was chosen (CR 115.9a), or, when the same property list
+    /// carries `TargetsOnly` ("that targets only a single …"), the different
+    /// objects and players chosen (CR 115.9c). Older exports wrote the single-target
+    /// form as the unit `HasSingleTarget`, which reads back as `EQ 1`.
+    #[serde(alias = "HasSingleTarget")]
+    ChosenTargetCount {
+        #[serde(default = "default_exact_ordinal_comparator")]
+        comparator: Comparator,
+        #[serde(default = "default_one")]
+        count: u32,
+    },
     /// CR 113.7 + CR 109.2: an ability on the stack whose SOURCE (the object
     /// that generated it) matches `filter` — "activated ability from an
     /// artifact source" (Rust, Brown Ouphe), "from an artifact, creature,
@@ -9902,6 +9967,14 @@ pub enum FilterProp {
 }
 
 impl FilterProp {
+    /// CR 115.9a: "with a single target".
+    pub fn single_target() -> Self {
+        Self::ChosenTargetCount {
+            comparator: Comparator::EQ,
+            count: 1,
+        }
+    }
+
     /// Returns true if `self` and `other` are the same enum variant (ignoring inner values).
     /// Used by `distribute_properties_to_or` to avoid duplicating property kinds.
     pub fn same_kind(&self, other: &Self) -> bool {
@@ -10010,7 +10083,7 @@ impl FilterProp {
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::ChosenTargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -11350,7 +11423,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -11651,7 +11724,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -11724,6 +11797,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         // The excluded players are themselves a player filter, which can box
         // a `TargetFilter` of its own (e.g. `ControlsCount { filter }`).
         PlayerFilter::AllExcept { exclude, .. } => player_filter_contains(exclude, leaf),
+        PlayerFilter::AtAnnouncement { player } => player_filter_contains(player, leaf),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(|except| player_filter_contains(except, leaf)),
@@ -11997,7 +12071,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::ChosenTargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -12076,6 +12150,7 @@ pub fn player_filter_grammar_any(
         }
         PlayerFilter::TrackedSetPossessor { filter, .. } => filter_grammar_any(filter, visit),
         PlayerFilter::AllExcept { exclude, .. } => player_filter_grammar_any(exclude, visit),
+        PlayerFilter::AtAnnouncement { player } => player_filter_grammar_any(player, visit),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(|except| player_filter_grammar_any(except, visit)),
@@ -12165,6 +12240,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -12242,7 +12318,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -12757,7 +12833,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -12899,6 +12975,15 @@ pub fn rewrite_player_filter_props<C>(
             complete,
             false,
             None,
+        ),
+        PlayerFilter::AtAnnouncement { player } => rewrite_player_filter_props(
+            player,
+            rewrite_node,
+            rewrite,
+            post_property,
+            complete,
+            _object_information_available,
+            _slot_context,
         ),
         PlayerFilter::SourceChosenPlayers { except } => {
             if let Some(except) = except.as_deref_mut() {
@@ -13056,6 +13141,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -13211,7 +13297,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -13929,7 +14015,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
             direction: _,
             floor: _,
         }
-        | Effect::NoteNumber { value: _ }
+        | Effect::NoteNumber { value: _, holder: _ }
         | Effect::NoOp => InstructionObjectReach::NoObject,
         // Instructions that act on what their one `target` names and on
         // nothing else. Moving that object (destroy, sacrifice, return, exile)
@@ -15638,7 +15724,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -15723,6 +15809,9 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
             exclude,
             relation: _,
         } => player_filter_has_unsupported_selected_ref(exclude),
+        PlayerFilter::AtAnnouncement { player } => {
+            player_filter_has_unsupported_selected_ref(player)
+        }
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(player_filter_has_unsupported_selected_ref),
@@ -15945,6 +16034,9 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::LandsPlayedThisTurn { player, .. } => {
             player_scope_is_selected_dependent(player)
         }
+        QuantityRef::DestroyedThisTurn { filter, .. } => {
+            target_filter_has_unsupported_selected_ref(filter, true)
+        }
         QuantityRef::SacrificedThisTurn { player, filter }
         | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. }
         | QuantityRef::TokensCreatedThisTurn { player, filter } => {
@@ -16024,7 +16116,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -17205,13 +17297,25 @@ pub enum QuantityRef {
     /// 0 outside cost/trigger resolution, whereas this one is correct any time
     /// the resolver has a `source_id` (cost payment, ability resolution, etc.).
     SelfManaValue,
-    /// CR 607.2e + CR 400.7: the numbers noted for the source this turn by its
-    /// linked noting ability (`StaticMode::NoteAsPutInto`), reduced by
-    /// `function` — "the greatest number noted for it this turn" (Bell Borca,
-    /// Spectral Sergeant) is `Max`. 0 when nothing was noted for it this turn,
-    /// or when the source is not the battlefield object the numbers were noted
-    /// for.
-    NotedForSourceThisTurn { function: AggregateFunction },
+    /// CR 607.2e + CR 400.7: a number noted for the source by its linked noting
+    /// ability (`StaticMode::NoteAsPutInto`, `Effect::NoteNumber` with
+    /// `NoteHolder::Source`), picked by `selection` — "the greatest number noted
+    /// for it this turn" (Bell Borca, Spectral Sergeant) is
+    /// `ThisTurn { function: Max }`; "the last noted life total for this
+    /// enchantment" (Sigarda's Splendor) is `Latest`. 0 when nothing selected
+    /// was noted for it, or when the source is not the battlefield object the
+    /// numbers were noted for.
+    ///
+    /// Older wire data names this `NotedForSourceThisTurn` with a bare
+    /// `function`; it decodes as `ThisTurn { function }`.
+    #[serde(alias = "NotedForSourceThisTurn")]
+    NotedForSource {
+        #[serde(
+            alias = "function",
+            deserialize_with = "deserialize_noted_selection_compat"
+        )]
+        selection: NotedSelection,
+    },
     /// CR 702.140: The number of times the source permanent has mutated —
     /// "where X is the number of times this creature has mutated" (Auspicious
     /// Starrix, Archipelagore, Huntmaster Liger, Insatiable Hemophage). Read
@@ -17683,6 +17787,19 @@ pub enum QuantityRef {
     SacrificedThisTurn {
         player: PlayerScope,
         filter: TargetFilter,
+    },
+    /// CR 701.8a + CR 701.8b: Count permanents destroyed this turn, filtered
+    /// against their characteristics as they were destroyed. `caused_by`, when
+    /// present, requires the destruction to have been carried out by a spell
+    /// or ability whose controller relates to this ability's controller that
+    /// way (CR 609.1); a destruction by the state-based actions (CR 704.5g)
+    /// has no such cause and never matches it. Backs "if a noncreature
+    /// permanent under your control was destroyed this turn by a spell or
+    /// ability an opponent controlled" (Cobra Trap).
+    DestroyedThisTurn {
+        filter: TargetFilter,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caused_by: Option<ControllerRef>,
     },
     /// CR 700.13: Number of crimes the controller has committed this turn.
     CrimesCommittedThisTurn,
@@ -18291,7 +18408,7 @@ impl QuantityRef {
             | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
-            | QuantityRef::NotedForSourceThisTurn { .. }
+            | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
@@ -18357,6 +18474,7 @@ impl QuantityRef {
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
     }
@@ -18405,6 +18523,7 @@ impl QuantityRef {
             | QuantityRef::EnteredThisTurn { filter }
             | QuantityRef::Devoured { filter }
             | QuantityRef::SacrificedThisTurn { filter, .. }
+            | QuantityRef::DestroyedThisTurn { filter, .. }
             | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
             | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
             | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -18478,7 +18597,7 @@ impl QuantityRef {
             | QuantityRef::TargetControllerCounter { .. }
             | QuantityRef::Variable { .. }
             | QuantityRef::SelfManaValue
-            | QuantityRef::NotedForSourceThisTurn { .. }
+            | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -18611,7 +18730,7 @@ impl QuantityRef {
             | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
-            | QuantityRef::NotedForSourceThisTurn { .. }
+            | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
@@ -18677,6 +18796,7 @@ impl QuantityRef {
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
     }
@@ -18689,6 +18809,54 @@ impl QuantityRef {
 pub enum RoundingMode {
     Up,
     Down,
+}
+
+/// Who an `Effect::NoteNumber` notes its number for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum NoteHolder {
+    /// Digital-only Alchemy (no CR entry): the resolving player
+    /// (`Player::noted_number`), read by `QuantityRef::NotedNumber`.
+    #[default]
+    ResolvingPlayer,
+    /// CR 607.2e: the source object, read by its linked ability through
+    /// `QuantityRef::NotedForSource`.
+    Source,
+}
+
+impl NoteHolder {
+    pub fn is_resolving_player(&self) -> bool {
+        matches!(self, Self::ResolvingPlayer)
+    }
+}
+
+/// CR 607.2e: which of the numbers noted for an object its linked reader means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum NotedSelection {
+    /// The numbers noted for it this turn, reduced by `function` ("the
+    /// greatest number noted for it this turn").
+    ThisTurn { function: AggregateFunction },
+    /// The most recent note, whatever turn it was made on ("the last noted
+    /// life total for this enchantment").
+    Latest,
+}
+
+/// Decodes `QuantityRef::NotedForSource::selection`, accepting the legacy bare
+/// `function` of `NotedForSourceThisTurn` as `ThisTurn { function }`.
+fn deserialize_noted_selection_compat<'de, D>(deserializer: D) -> Result<NotedSelection, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Wire {
+        Selection(NotedSelection),
+        LegacyFunction(AggregateFunction),
+    }
+    Ok(match Wire::deserialize(deserializer)? {
+        Wire::Selection(selection) => selection,
+        Wire::LegacyFunction(function) => NotedSelection::ThisTurn { function },
+    })
 }
 
 /// Reduction applied when collapsing a set of per-object values (CR 208.1 power/
@@ -19528,6 +19696,14 @@ pub enum PlayerFilter {
         comparator: Comparator,
         value: Box<QuantityExpr>,
     },
+    /// CR 601.2c + CR 602.2b + CR 608.2b: a player predicate the printed text
+    /// fixes to the moment the spell is cast or the ability is activated
+    /// ("target opponent who has more life than you do as you activate this
+    /// ability" — Keeper of the Light). It narrows the players that can be
+    /// chosen as the target. On resolution it still describes that moment, when
+    /// the chosen player met it, so the CR 608.2b recheck does not test it again
+    /// ([`TargetFilter::without_announcement_restrictions`]).
+    AtAnnouncement { player: Box<PlayerFilter> },
     /// CR 608.2c + CR 109.4: The player chosen by the Nth `Effect::Choose`
     /// (`ChoiceType::Player` / `ChoiceType::Opponent`) earlier in this
     /// resolving ability chain (`index` is 0-based). The `PlayerFilter`-axis
@@ -19838,7 +20014,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TargetCount { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -19857,6 +20033,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::TokensCreatedThisTurn { .. } | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. } | QuantityRef::BattlefieldEntriesThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         // Populations, filters, journals, and aggregates.
         | QuantityRef::ObjectCount { .. } | QuantityRef::ObjectCountDistinct { .. }
         | QuantityRef::ObjectCountBySharedQuality { .. } | QuantityRef::CountersOnObjects { .. }
@@ -29212,6 +29389,12 @@ pub enum Effect {
         /// for Fact or Fiction (unchosen pile goes to graveyard).
         #[serde(default)]
         unchosen_pile_effect: Option<Box<AbilityDefinition>>,
+        /// CR 700.3 + CR 700.3a: How many piles each subject separates into, and
+        /// how the pile acted on is picked. Two piles chosen by `chooser` unless
+        /// the card says otherwise (Whims of the Fates: three piles, one chosen
+        /// at random).
+        #[serde(default, skip_serializing_if = "PileLayout::is_two_chosen")]
+        layout: PileLayout,
     },
     /// CR 613.4d: Switch a creature's power and toughness. Applied in layer 7d.
     SwitchPT {
@@ -30600,15 +30783,25 @@ pub enum Effect {
         /// `execute` included. Always trigger-shaped on every printed card.
         trigger: Box<TriggerDefinition>,
     },
-    /// Digital-only Alchemy (no CR entry): "note <number>" — record a number
-    /// for the resolving player ("note its power", Dragonborn Immolator;
-    /// "note that excess damage", Mephit's Enthusiasm / Molten Impact),
-    /// overwriting any previous note. Read back by
-    /// `QuantityRef::NotedNumber` ("where X is the noted number"). Stored on
-    /// `Player::noted_number`, so the note survives zone changes and turns
-    /// until a later boon trigger reads it.
+    /// "note <number>" — record a number for `holder`.
+    ///
+    /// For the resolving player (digital-only Alchemy, no CR entry: "note its
+    /// power", Dragonborn Immolator; "note that excess damage", Mephit's
+    /// Enthusiasm / Molten Impact) the note overwrites any previous one, is
+    /// stored on `Player::noted_number`, survives zone changes and turns, and is
+    /// read back by `QuantityRef::NotedNumber` ("where X is the noted number").
+    ///
+    /// CR 607.2e: for the source object (Sigarda's Splendor: "As this
+    /// enchantment enters, note your life total" / "Then note your life
+    /// total"), the note is information noted for that object, read only by
+    /// its linked ability through `QuantityRef::NotedForSource`; it is kept
+    /// on the object and a new object has none (CR 400.7).
     NoteNumber {
         value: QuantityExpr,
+        /// Who the number is noted for. `ResolvingPlayer` preserves the
+        /// legacy wire shape.
+        #[serde(default, skip_serializing_if = "NoteHolder::is_resolving_player")]
+        holder: NoteHolder,
     },
     /// CR 118.1: Pay a cost during effect resolution. Carries the unified
     /// `AbilityCost` taxonomy directly (no parallel `PaymentCost` hierarchy) so
@@ -31820,9 +32013,21 @@ pub enum Effect {
     /// may be beyond the spell's own legality ("The new target must be a
     /// player." — Rebound, Silver Wyvern, Reflecting Mirror); the chooser may
     /// pick only a legal target that also matches it (CR 115.7a).
+    /// `subjects` says which stack objects are retargeted: `Single` (the
+    /// default) is the one object `target` selects, a target or a context
+    /// reference; `All` makes `target` a non-targeting population filter and
+    /// offers the retarget for every matching spell and ability on the stack
+    /// ("you may choose new targets for any number of other spells and/or
+    /// abilities" — Boltbender), each of which may keep its targets
+    /// (CR 115.7d).
     ChangeTargets {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        subjects: EffectScope,
         scope: RetargetScope,
         #[serde(default)]
         forced_to: Option<TargetFilter>,
@@ -34395,6 +34600,7 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
         // `PlayerScope`-carrying history refs.
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
         | QuantityRef::CounterAddedThisTurn { target: filter, .. }
@@ -34735,6 +34941,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::ObjectCountBySharedQuality { filter, .. }
         | QuantityRef::CountersOnObjects { filter, .. }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::DistinctCounterKindsAmong { filter } => mode.nested(|| filter_recipient_read(filter)),
         QuantityRef::FilteredTrackedSetSize { filter, .. } => mode.nested(|| filter_recipient_read(filter)),
         // CR 109.4: a count scoped to the recipient's controller reads the
@@ -34774,6 +34981,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::OpponentAttackingEnchantedPlayer
             | PlayerFilter::All
             | PlayerFilter::AllExcept { .. }
+            | PlayerFilter::AtAnnouncement { .. }
             | PlayerFilter::HighestSpeed
             | PlayerFilter::DesignationHolder { .. }
             | PlayerFilter::DieRollRankThisWay { .. }
@@ -34831,7 +35039,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -35138,7 +35346,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -35447,7 +35655,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
@@ -36244,6 +36452,47 @@ fn default_pile_source_battlefield() -> PileSource {
     PileSource::Battlefield
 }
 
+/// CR 700.3 + CR 700.3a: The shape of a pile separation — how many piles each
+/// subject's objects are put into, and how the one pile acted on is picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PileLayout {
+    /// CR 700.3a: the number of piles (at least two). Each object goes into
+    /// exactly one of them; CR 700.3d: any of them may be empty.
+    pub count: u8,
+    /// Whether the pile acted on is chosen by a player or picked at random.
+    pub pick: PilePick,
+}
+
+impl PileLayout {
+    /// The printed default: two piles, one of them chosen.
+    pub const TWO_CHOSEN: Self = Self {
+        count: 2,
+        pick: PilePick::Chosen,
+    };
+
+    pub fn is_two_chosen(&self) -> bool {
+        *self == Self::TWO_CHOSEN
+    }
+}
+
+impl Default for PileLayout {
+    fn default() -> Self {
+        Self::TWO_CHOSEN
+    }
+}
+
+/// How the pile an instruction acts on is picked from a subject's piles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum PilePick {
+    /// A player chooses the pile (the effect's chooser).
+    #[default]
+    Chosen,
+    /// "chooses one of their piles at random" (Whims of the Fates): no player
+    /// decides; the pile is picked uniformly at random.
+    AtRandom,
+}
+
 /// CR 701.38a + CR 800.4g: Which players cast votes for an `Effect::Vote`.
 ///
 /// `AllPlayers` is the classic Council's-dilemma shape ("starting with you,
@@ -36441,6 +36690,40 @@ impl TargetFilter {
         Self::Neighbor {
             direction: direction.into(),
             anchor: NeighborAnchor::Controller,
+        }
+    }
+}
+
+impl TargetFilter {
+    /// CR 608.2b + CR 601.2c: the filter a resolving spell or ability rechecks
+    /// its targets against. A player predicate fixed to the moment of casting or
+    /// activation ([`PlayerFilter::AtAnnouncement`]) held when the target was
+    /// chosen and still describes that moment, so it becomes "any player" here
+    /// (kept as a player predicate, so the leg still names players only); the
+    /// other legs of the filter are rechecked as printed.
+    pub fn without_announcement_restrictions(&self) -> Cow<'_, TargetFilter> {
+        match self {
+            TargetFilter::PlayerMatching { player }
+                if matches!(**player, PlayerFilter::AtAnnouncement { .. }) =>
+            {
+                Cow::Owned(TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::All),
+                })
+            }
+            TargetFilter::And { filters } => {
+                let legs: Vec<Cow<'_, TargetFilter>> = filters
+                    .iter()
+                    .map(TargetFilter::without_announcement_restrictions)
+                    .collect();
+                if legs.iter().all(|leg| matches!(leg, Cow::Borrowed(_))) {
+                    Cow::Borrowed(self)
+                } else {
+                    Cow::Owned(TargetFilter::And {
+                        filters: legs.into_iter().map(Cow::into_owned).collect(),
+                    })
+                }
+            }
+            _ => Cow::Borrowed(self),
         }
     }
 }
@@ -39072,7 +39355,11 @@ impl Effect {
             // target slot and so resolution-time re-validation (CR 608.2b) checks
             // it against the StackSpell/StackAbility filter instead of the
             // battlefield-only default (which would always fizzle a stack target).
-            | Effect::ChangeTargets { target, .. }
+            | Effect::ChangeTargets {
+                target,
+                subjects: EffectScope::Single,
+                ..
+            }
             // CR 702.55a: Haunt — "exile it haunting target creature". The
             // haunted creature is a real target chosen as the haunt trigger goes
             // on the stack, so it must be surfaced for the target-slot path.
@@ -39280,6 +39567,12 @@ impl Effect {
             // CR 506.4 + CR 115.1: likewise a mass removal from combat.
             Effect::RemoveFromCombat {
                 scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 115.7d + CR 115.1: retargeting every matching stack object
+            // ("any number of other spells and/or abilities") targets none.
+            Effect::ChangeTargets {
+                subjects: EffectScope::All,
                 ..
             } => None,
 
@@ -39810,7 +40103,11 @@ impl Effect {
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
-            | Effect::ChangeTargets { target, .. }
+            | Effect::ChangeTargets {
+                target,
+                subjects: EffectScope::Single,
+                ..
+            }
             | Effect::ExileHaunting { target }
             | Effect::SetSchemeInMotion { target } => Some(target),
 
@@ -39929,6 +40226,12 @@ impl Effect {
             // CR 506.4 + CR 115.1: likewise a mass removal from combat.
             Effect::RemoveFromCombat {
                 scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 115.7d + CR 115.1: retargeting every matching stack object
+            // ("any number of other spells and/or abilities") targets none.
+            Effect::ChangeTargets {
+                subjects: EffectScope::All,
                 ..
             } => None,
 
@@ -41396,7 +41699,7 @@ macro_rules! define_effect_quantity_walk {
             }
             // Digital-only Alchemy (no CR entry): the noted `value` is a live
             // quantity — visit it so fixed-ness audits see through the note.
-            Effect::NoteNumber { value } => {
+            Effect::NoteNumber { value, .. } => {
                 f(value);
             }
             // Digital-only Alchemy (no CR entry): a perpetual P/T delta's
@@ -57105,6 +57408,7 @@ mod tests {
         };
         let effect = Effect::NoteNumber {
             value: noted.clone(),
+            holder: NoteHolder::ResolvingPlayer,
         };
         let mut visited = Vec::new();
         effect.for_each_quantity_expr(&mut |quantity| visited.push(quantity.clone()));

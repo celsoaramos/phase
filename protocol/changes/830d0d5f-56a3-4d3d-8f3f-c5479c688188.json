@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "TopOfLibraryCastPermission.alt_cost and TopOfLibraryCastLatch.alt_cost become extra_cost: CastExtraCost { cost, mode }, so a top-of-library permission can carry an additional cost (Into the Pit) as well as an alternative one (Bolas's Citadel)"
+}

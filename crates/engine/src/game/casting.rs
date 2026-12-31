@@ -1433,7 +1433,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -8669,7 +8669,7 @@ pub(crate) struct TopOfLibraryGrant<'a> {
     affected: &'a TargetFilter,
     pub(crate) source: ObjectId,
     pub(crate) frequency: CastFrequency,
-    pub(crate) alt_cost: Option<&'a crate::types::ability::AbilityCost>,
+    pub(crate) extra_cost: Option<&'a crate::types::statics::CastExtraCost>,
     pub(crate) mana_spend_permission: Option<crate::types::ability::ManaSpendPermission>,
     /// CR 611.3d: the permission's "this way" gains rider (Thundermane Dragon),
     /// part of the elected terms the latch keeps.
@@ -8682,7 +8682,7 @@ pub(crate) struct TopOfLibraryGrant<'a> {
     pub(crate) when_used: Option<&'a crate::types::ability::AbilityDefinition>,
 }
 
-impl TopOfLibraryGrant<'_> {
+impl<'a> TopOfLibraryGrant<'a> {
     fn matches_face(
         &self,
         state: &GameState,
@@ -8700,12 +8700,28 @@ impl TopOfLibraryGrant<'_> {
         }
     }
 
+    /// CR 118.9: the alternative cost this grant pays in place of the mana
+    /// cost (Bolas's Citadel).
+    pub(crate) fn alt_cost(&self) -> Option<&'a crate::types::ability::AbilityCost> {
+        self.extra_cost
+            .filter(|extra| extra.mode == crate::types::statics::CastCostMode::Alternative)
+            .map(|extra| &extra.cost)
+    }
+
+    /// CR 601.2f: the additional cost this grant adds to the spell's other
+    /// costs (Into the Pit).
+    fn additional_cost(&self) -> Option<&'a crate::types::ability::AbilityCost> {
+        self.extra_cost
+            .filter(|extra| extra.mode == crate::types::statics::CastCostMode::Additional)
+            .map(|extra| &extra.cost)
+    }
+
     fn latch(&self) -> crate::types::game_state::TopOfLibraryCastLatch {
         crate::types::game_state::TopOfLibraryCastLatch {
             spell_id: self.object_id,
             source: self.source,
             frequency: self.frequency,
-            alt_cost: self.alt_cost.cloned(),
+            extra_cost: self.extra_cost.cloned(),
             mana_spend_permission: self.mana_spend_permission,
             enters_modifications: self.enters_modifications.clone(),
             enters_with_counter: self.enters_with_counter.cloned(),
@@ -8716,7 +8732,7 @@ impl TopOfLibraryGrant<'_> {
     // CR 118.9 + CR 609.4b + CR 611.3d: two grants whose terms coincide cast
     // the same spell.
     fn same_terms(&self, other: &Self) -> bool {
-        self.alt_cost == other.alt_cost
+        self.extra_cost == other.extra_cost
             && self.mana_spend_permission == other.mana_spend_permission
             && self.enters_modifications == other.enters_modifications
             && self.enters_with_counter == other.enters_with_counter
@@ -8732,7 +8748,7 @@ impl TopOfLibraryGrant<'_> {
     /// top-of-library counterpart of
     /// `CastingPermission::is_normal_cost_authority_for_rider`.
     fn authorizes_variant(&self, variant: Option<CastingVariant>) -> bool {
-        self.alt_cost.is_none()
+        self.alt_cost().is_none()
             || !variant.is_some_and(CastingVariant::is_independent_alternative_cost_rider)
     }
 }
@@ -8776,7 +8792,7 @@ fn top_of_library_grants(
                 library,
                 play_mode,
                 frequency,
-                alt_cost,
+                extra_cost,
                 mana_spend_permission,
                 enters_modifications,
                 enters_with_counter,
@@ -8805,7 +8821,7 @@ fn top_of_library_grants(
                 affected,
                 source,
                 frequency: *frequency,
-                alt_cost: alt_cost.as_ref(),
+                extra_cost: extra_cost.as_ref(),
                 mana_spend_permission: *mana_spend_permission,
                 enters_modifications,
                 enters_with_counter: enters_with_counter.as_ref(),
@@ -9166,10 +9182,26 @@ pub(crate) fn top_of_library_alt_ability_cost_for_object(
     object_id: ObjectId,
 ) -> Option<crate::types::ability::AbilityCost> {
     if let Some(latch) = in_flight_top_of_library_cast_latch(state, object_id) {
-        return latch.alt_cost.clone();
+        return latch.alternative_cost().cloned();
     }
     top_of_library_grant_for_object(state, player, object_id, CardPlayMode::Cast)?
-        .alt_cost
+        .alt_cost()
+        .cloned()
+}
+
+/// CR 601.2f: Return the elected grant's additional cost for this spell (Into
+/// the Pit's "by sacrificing a nonland permanent in addition to paying their
+/// other costs").
+pub(crate) fn top_of_library_additional_cost_for_object(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> Option<crate::types::ability::AbilityCost> {
+    if let Some(latch) = in_flight_top_of_library_cast_latch(state, object_id) {
+        return latch.additional_cost().cloned();
+    }
+    top_of_library_grant_for_object(state, player, object_id, CardPlayMode::Cast)?
+        .additional_cost()
         .cloned()
 }
 
@@ -9201,10 +9233,10 @@ pub(super) fn library_cast_pays_printed_mana_cost(
     object_id: ObjectId,
 ) -> bool {
     if let Some(latch) = in_flight_top_of_library_cast_latch(state, object_id) {
-        return latch.alt_cost.is_none();
+        return latch.alternative_cost().is_none();
     }
     top_of_library_grant_for_object(state, player, object_id, CardPlayMode::Cast)
-        .is_some_and(|grant| grant.alt_cost.is_none())
+        .is_some_and(|grant| grant.alt_cost().is_none())
 }
 
 /// CR 604.2 + CR 305.1 + CR 701.17d: Find lands in the player's graveyard that
@@ -11052,7 +11084,7 @@ fn casting_variant_choice_option(
     let residual = residual.or_else(|| {
         library_permission
             .as_ref()
-            .and_then(|latch| latch.alt_cost.clone())
+            .and_then(|latch| latch.alternative_cost().cloned())
     });
     let object_permission = casting_permission_index.and_then(|index| {
         candidate
@@ -12304,7 +12336,7 @@ fn prepare_spell_cast_announced_inner(
     // CR 401.5 + CR 118.9 + CR 601.2a: Top-of-library cast via static permission
     // (Realmwalker, Future Sight, Bolas's Citadel, etc.). The card must be the
     // current top of the library named by the grant and match its eligibility
-    // filter. The optional `alt_cost` flows through to `prepare_spell_cast`'s
+    // filter. An alternative `extra_cost` flows through to `prepare_spell_cast`'s
     // alt-cost branch below, mirroring `ExileWithAltAbilityCost` semantics.
     // A face-down cast is never authorized by a grant that carries its own
     // alternative cost (CR 118.9a + CR 702.37c).
@@ -12484,7 +12516,7 @@ fn prepare_spell_cast_announced_inner(
     } else if obj.zone == Zone::Library
         && top_of_library_permission_src
             .as_ref()
-            .is_some_and(|grant| grant.alt_cost.is_some())
+            .is_some_and(|grant| grant.alt_cost().is_some())
     {
         // CR 401.5 + CR 118.9: Bolas's Citadel — alt-cost rider on the static
         // grant zeros the spell's mana cost; the `AbilityCost` body is paid
@@ -17869,7 +17901,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::IsColorItsControllerChose
                 | FilterProp::IsChosenCardType
                 | FilterProp::MatchesLastChosenCardPredicate
-                | FilterProp::HasSingleTarget
+                | FilterProp::ChosenTargetCount { .. }
                 | FilterProp::Modal
                 | FilterProp::PrepareSpell
                 | FilterProp::NotColor { .. }
@@ -27939,7 +27971,7 @@ fn can_cast_prepared_now_with_probe(
     if let Some(alt_cost) = prepared
         .top_of_library_cast_latch
         .as_deref()
-        .and_then(|latch| latch.alt_cost.as_ref())
+        .and_then(|latch| latch.alternative_cost())
     {
         if let Some(amount) = find_pay_life_cost(alt_cost, state, player, prepared.object_id) {
             if !super::life_costs::can_pay_life_cast_or_activation_cost(state, player, amount) {
@@ -41141,6 +41173,9 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::PlayerActionsThisTurn { player, .. } => {
             player_scope_reads_chosen_target(player, read)
         }
+        QuantityRef::DestroyedThisTurn { filter, .. } => {
+            target_filter_reads_chosen_target(filter, read)
+        }
         QuantityRef::SacrificedThisTurn { player, filter }
         | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. }
         | QuantityRef::TokensCreatedThisTurn { player, filter } => {
@@ -41222,7 +41257,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
-        | QuantityRef::NotedForSourceThisTurn { .. }
+        | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -41354,6 +41389,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chosen_target(exclude, read),
+        PlayerFilter::AtAnnouncement { player } => player_filter_reads_chosen_target(player, read),
         PlayerFilter::SourceChosenPlayers { except } => except
             .as_deref()
             .is_some_and(|except| player_filter_reads_chosen_target(except, read)),
@@ -41661,7 +41697,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -45238,7 +45274,7 @@ mod castable_zone_authority_tests {
             mana_spend_permission: None,
             play_mode: CardPlayMode::Cast,
             frequency: CastFrequency::Unlimited,
-            alt_cost: None,
+            extra_cost: None,
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,

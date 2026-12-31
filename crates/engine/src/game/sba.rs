@@ -1298,10 +1298,9 @@ fn perform_creature_deaths(
                 }
                 if destroyed {
                     // CR 704.5g / CR 704.5h: a state-based destruction has no destroying source.
-                    events.push(GameEvent::CreatureDestroyed {
-                        object_id,
-                        source_id: None,
-                    });
+                    crate::game::effects::destroy::report_destruction(
+                        state, object_id, None, events,
+                    );
                 }
                 performed_ids.push(object_id);
             }
@@ -1444,10 +1443,9 @@ fn perform_creature_deaths(
                         }
                     }
                     // CR 704.5g / CR 704.5h: a state-based destruction has no destroying source.
-                    events.push(GameEvent::CreatureDestroyed {
-                        object_id,
-                        source_id: None,
-                    });
+                    crate::game::effects::destroy::report_destruction(
+                        state, object_id, None, events,
+                    );
                     performed_ids.push(object_id);
                 }
                 *any_performed = true;

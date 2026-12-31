@@ -47,10 +47,10 @@ use crate::types::ability::{
     CastManaObjectScope, CastManaSpentMetric, ColorTallyUnit, CombatRelation,
     CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
     DamageGroupKey, DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet,
-    ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate,
-    PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
-    ThisWayCause, TrackedAnaphorSource, TurnJournalKind, TurnStartValue, TypeFilter, TypedFilter,
-    ZoneRef,
+    NotedSelection, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope,
+    PropertyAggregate, PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality,
+    SubtypeExclusion, TargetFilter, ThisWayCause, TrackedAnaphorSource, TurnJournalKind,
+    TurnStartValue, TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
@@ -1340,10 +1340,37 @@ fn parse_noted_number_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     value(QuantityRef::NotedNumber, tag("the noted number")).parse(input)
 }
 
-/// CR 607.2e: "the greatest number noted for it this turn" (Bell Borca,
-/// Spectral Sergeant) — the numbers the source's linked noting ability noted
-/// for it this turn, reduced by the superlative.
+/// CR 607.2e: a number the source's linked noting ability noted for it —
+/// "the greatest number noted for it this turn" (Bell Borca, Spectral
+/// Sergeant: this turn's notes, reduced by the superlative) or "the last noted
+/// life total for ~" (Sigarda's Splendor: the most recent note).
 fn parse_noted_for_source_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    alt((
+        parse_noted_for_source_this_turn,
+        parse_last_noted_for_source,
+    ))
+    .parse(input)
+}
+
+/// CR 607.2e: "the last noted <number noun> for ~" — the most recent number
+/// the source's linked noting ability noted for it, whenever it was noted.
+fn parse_last_noted_for_source(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = (
+        tag("the last noted "),
+        alt((tag("life total"), tag("number"))),
+        tag(" for "),
+        alt((tag("it"), tag("~"))),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        QuantityRef::NotedForSource {
+            selection: NotedSelection::Latest,
+        },
+    ))
+}
+
+fn parse_noted_for_source_this_turn(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = tag("the ").parse(input)?;
     let (rest, function) = alt((
         value(
@@ -1362,7 +1389,12 @@ fn parse_noted_for_source_ref(input: &str) -> OracleResult<'_, QuantityRef> {
         tag(" this turn"),
     )
         .parse(rest)?;
-    Ok((rest, QuantityRef::NotedForSourceThisTurn { function }))
+    Ok((
+        rest,
+        QuantityRef::NotedForSource {
+            selection: NotedSelection::ThisTurn { function },
+        },
+    ))
 }
 
 /// CR 608.2c: The amount of energy paid in the immediately preceding
@@ -2591,6 +2623,46 @@ pub(crate) fn parse_aggregate_property(input: &str) -> OracleResult<'_, ObjectPr
         parse_mana_value_phrase,
     ))
     .parse(input)
+}
+
+/// CR 608.2c: "the difference between the chosen creatures' powers" (Spry and
+/// Mighty) — the spread of one property across the objects a preceding choice
+/// published as the chain set: the greatest value minus the least, which for
+/// two objects is the larger minus the smaller. The plural property noun
+/// ("powers", "toughnesses", "mana values") names one value per object.
+pub(crate) fn parse_chosen_set_property_difference(input: &str) -> OracleResult<'_, QuantityExpr> {
+    let (rest, (_, _, _, property)) = (
+        tag("the difference between the chosen "),
+        alt((tag("creatures"), tag("permanents"))),
+        alt((tag("' "), tag("\u{2019} "))),
+        alt((
+            value(ObjectProperty::Power, tag("powers")),
+            value(ObjectProperty::Toughness, tag("toughnesses")),
+            value(ObjectProperty::ManaValue, tag("mana values")),
+        )),
+    )
+        .parse(input)?;
+    let aggregate = |function| QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(
+            PropertyAggregate::new(
+                function,
+                property,
+                CardTypeSetSource::TrackedSet {
+                    set: TrackedAnaphorSource::ChainSet,
+                    caused_by: None,
+                    filter: None,
+                },
+            )
+            .expect("tracked populations support every aggregate property"),
+        ),
+    };
+    Ok((
+        rest,
+        QuantityExpr::Difference {
+            left: Box::new(aggregate(AggregateFunction::Max)),
+            right: Box::new(aggregate(AggregateFunction::Min)),
+        },
+    ))
 }
 
 /// CR 608.2c: The nouns a chain-set anaphor can name. Plurals precede their
@@ -4538,7 +4610,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected

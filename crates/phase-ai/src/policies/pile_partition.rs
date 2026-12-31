@@ -217,6 +217,8 @@ mod tests {
                 source_id: ObjectId(1),
                 pile_source,
                 chooser_rule: engine::types::game_state::PileChooser::Fixed,
+                pile_count: 2,
+                set_aside: Default::default(),
             },
             candidates: Vec::new(),
         }

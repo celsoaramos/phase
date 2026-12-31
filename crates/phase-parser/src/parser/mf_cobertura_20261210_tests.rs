@@ -6644,8 +6644,10 @@ fn bell_borca_notes_exiled_mana_values_and_reads_the_greatest() {
     assert!(
         reads_notes.contains(&format!(
             "{:?}",
-            QuantityRef::NotedForSourceThisTurn {
-                function: AggregateFunction::Max,
+            QuantityRef::NotedForSource {
+                selection: crate::types::ability::NotedSelection::ThisTurn {
+                    function: AggregateFunction::Max,
+                },
             }
         )),
         "{reads_notes}"
@@ -9116,4 +9118,280 @@ fn x_cant_be_zero_beside_a_kicker_x_is_an_announcement_floor() {
         }]
     );
     assert!(r.additional_cost.is_some());
+}
+
+/// CR 601.2f: a top-of-library cast permission's "by <cost> in addition to
+/// paying their other costs" rider is an additional cost on the permission (Into
+/// the Pit), while the "rather than pay its mana cost" rider stays an
+/// alternative one (Bolas's Citadel).
+#[test]
+fn top_of_library_permission_carries_an_additional_or_alternative_cost() {
+    use crate::types::ability::{AbilityCost, SacrificeRequirement, TypeFilter};
+    use crate::types::statics::{CastCostMode, StaticMode};
+    let extra = |oracle: &str, name: &str| {
+        let r = parse(oracle, name, &[], &["Enchantment"], &[]);
+        r.statics
+            .iter()
+            .find_map(|s| match &s.mode {
+                StaticMode::TopOfLibraryCastPermission { extra_cost, .. } => {
+                    Some(extra_cost.clone())
+                }
+                _ => None,
+            })
+            .expect("the permission is read")
+    };
+    let pit = extra(
+        "You may look at the top card of your library any time.\nYou may cast spells from the top of your library by sacrificing a nonland permanent in addition to paying their other costs.",
+        "Into the Pit",
+    )
+    .expect("the sacrifice is a cost of the permission");
+    assert_eq!(pit.mode, CastCostMode::Additional);
+    let AbilityCost::Sacrifice(sacrifice) = &pit.cost else {
+        panic!("expected a sacrifice, got {:?}", pit.cost);
+    };
+    assert_eq!(sacrifice.requirement, SacrificeRequirement::count(1));
+    let TargetFilter::Typed(typed) = &sacrifice.target else {
+        panic!(
+            "expected a typed permanent filter, got {:?}",
+            sacrifice.target
+        );
+    };
+    assert!(typed.type_filters.contains(&TypeFilter::Permanent));
+    assert!(typed
+        .type_filters
+        .contains(&TypeFilter::Non(Box::new(TypeFilter::Land))));
+
+    let citadel = extra(
+        "You may look at the top card of your library any time.\nYou may play lands and cast spells from the top of your library. If you cast a spell this way, pay life equal to its mana value rather than pay its mana cost.\n{T}, Sacrifice ten nonland permanents: Each opponent loses 10 life.",
+        "Bolas's Citadel",
+    )
+    .expect("the life payment is a cost of the permission");
+    assert_eq!(citadel.mode, CastCostMode::Alternative);
+    assert!(matches!(citadel.cost, AbilityCost::PayLife { .. }));
+}
+
+/// CR 115.7d + CR 115.1: "choose new targets for any number of other spells
+/// and/or abilities" (Boltbender) offers the retarget for every matching stack
+/// object and targets none of them, while "choose new targets for target spell
+/// or ability" still targets the one object it changes.
+#[test]
+fn choose_new_targets_for_any_number_of_stack_objects_targets_none() {
+    use crate::types::ability::EffectScope;
+    use crate::types::game_state_kinds::RetargetScope;
+    let card = parse(
+        "When this creature is turned face up, you may choose new targets for any number of other spells and/or abilities.",
+        "Boltbender",
+        &[],
+        &["Creature"],
+        &["Goblin", "Wizard"],
+    );
+    let execute = card.triggers[0].execute.as_deref().expect("execute");
+    let Effect::ChangeTargets {
+        target,
+        subjects,
+        scope,
+        forced_to,
+        new_target,
+    } = &*execute.effect
+    else {
+        panic!("expected a retarget, got {:?}", execute.effect);
+    };
+    assert_eq!(*subjects, EffectScope::All);
+    assert_eq!(*scope, RetargetScope::All);
+    assert!(forced_to.is_none() && new_target.is_none());
+    assert_eq!(
+        *target,
+        TargetFilter::Or {
+            filters: vec![
+                TargetFilter::StackSpell,
+                TargetFilter::StackAbility {
+                    controller: None,
+                    tag: None,
+                    kind: None,
+                },
+            ],
+        }
+    );
+    assert!(
+        execute.effect.target_filter().is_none(),
+        "nothing is targeted"
+    );
+
+    let single = parse(
+        "You may choose new targets for target spell or ability.",
+        "Redirect Test",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let Effect::ChangeTargets { subjects, .. } = &*single.abilities[0].effect else {
+        panic!("expected a retarget, got {:?}", single.abilities[0].effect);
+    };
+    assert_eq!(*subjects, EffectScope::Single);
+    assert!(single.abilities[0].effect.target_filter().is_some());
+}
+
+/// CR 701.8a + CR 609.1: Cobra Trap's alternative cost is gated on a noncreature
+/// permanent its caster controlled having been destroyed this turn by a spell or
+/// ability an opponent controlled; the cause clause is optional in the grammar.
+#[test]
+fn trap_alternative_cost_reads_a_destroyed_this_turn_condition() {
+    use crate::parser::oracle_condition::parse_restriction_condition;
+    use crate::types::ability::{
+        Comparator, ControllerRef, ParsedCondition, SpellCastingOptionKind, TypeFilter,
+    };
+
+    let def = parse(
+        "If a noncreature permanent under your control was destroyed this turn by a spell or ability an opponent controlled, you may pay {G} rather than pay this spell's mana cost.\nCreate four 1/1 green Snake creature tokens.",
+        "Cobra Trap",
+        &[],
+        &["Instant"],
+        &["Trap"],
+    );
+    let option = def
+        .casting_options
+        .iter()
+        .find(|option| option.kind == SpellCastingOptionKind::AlternativeCost)
+        .expect("the trap's alternative cost is a casting option");
+    let Some(ParsedCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty: QuantityRef::DestroyedThisTurn { filter, caused_by },
+            },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    }) = &option.condition
+    else {
+        panic!(
+            "expected a destroyed-this-turn condition, got {:?}",
+            option.condition
+        );
+    };
+    assert_eq!(*caused_by, Some(ControllerRef::Opponent));
+    let TargetFilter::Typed(filter) = filter else {
+        panic!("expected a typed permanent filter, got {filter:?}");
+    };
+    assert_eq!(filter.controller, Some(ControllerRef::You));
+    assert!(filter.type_filters.contains(&TypeFilter::Permanent));
+    assert!(filter
+        .type_filters
+        .contains(&TypeFilter::Non(Box::new(TypeFilter::Creature))));
+    assert!(def
+        .abilities
+        .iter()
+        .all(|ability| !matches!(ability.effect.as_ref(), Effect::PayCost { .. })));
+
+    // Without a cause clause any destruction counts, a state-based one included.
+    let Some(ParsedCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty: QuantityRef::DestroyedThisTurn { caused_by, .. },
+            },
+        ..
+    }) = parse_restriction_condition("a creature you control was destroyed this turn")
+    else {
+        panic!("the cause clause is optional");
+    };
+    assert_eq!(caused_by, None);
+}
+
+/// CR 608.2c + CR 120.1: after "Put that card onto the battlefield, then shuffle
+/// the rest into your library", "that creature" and "it" name the revealed card:
+/// the Demon gate tests it, it deals the damage, and "its power" is its own.
+#[test]
+fn revealed_permanent_is_the_subject_of_the_gated_damage() {
+    use crate::types::ability::{AbilityCondition, DamageSource, ObjectScope, PlayerFilter};
+
+    let def = parse(
+        "Menace\nRuinous Ascension — When this creature deals combat damage to a player, sacrifice it. If you do, reveal cards from the top of your library until you reveal a creature card. Put that card onto the battlefield, then shuffle the rest into your library. If that creature is a Demon, it deals damage equal to its power to each opponent.",
+        "Aspiring Champion",
+        &[crate::types::keywords::Keyword::Menace],
+        &["Creature"],
+        &["Astartes", "Warrior"],
+    );
+    let mut node = def.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger has an execute chain");
+    let damage = loop {
+        if matches!(&*node.effect, Effect::DamageEachPlayer { .. }) {
+            break node;
+        }
+        node = node
+            .sub_ability
+            .as_deref()
+            .expect("the chain reaches the damage clause");
+    };
+    let Effect::DamageEachPlayer {
+        amount: QuantityExpr::Ref {
+            qty: QuantityRef::Power { scope, .. },
+        },
+        player_filter: PlayerFilter::Opponent,
+        damage_source,
+    } = &*damage.effect
+    else {
+        panic!("expected damage to each opponent, got {:?}", damage.effect);
+    };
+    assert_eq!(*scope, ObjectScope::Demonstrative);
+    assert_eq!(
+        *damage_source,
+        Some(DamageSource::Referent { object: None })
+    );
+    let Some(AbilityCondition::TargetMatchesFilter { subject, .. }) = &damage.condition else {
+        panic!("expected the Demon gate, got {:?}", damage.condition);
+    };
+    assert_eq!(*subject, ObjectScope::Demonstrative);
+}
+
+/// CR 115.9a + CR 608.2c: "target spell or ability with one or more targets"
+/// keeps both kinds and the target-count requirement, and the later "that spell
+/// or ability" is the chosen object.
+#[test]
+fn chosen_stack_object_with_one_or_more_targets_is_the_retarget_subject() {
+    use crate::types::ability::{Comparator, FilterProp};
+
+    let def = parse(
+        "Choose target spell or ability with one or more targets. Roll a d20 and add the greatest power among creatures you control.\n1—14 | You may choose new targets for that spell or ability.\n15+ | You may choose new targets for that spell or ability. Then copy it. You may choose new targets for the copy.",
+        "Wyll's Reversal",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let ability = &def.abilities[0];
+    let Effect::TargetOnly {
+        target: TargetFilter::Or { filters },
+    } = &*ability.effect
+    else {
+        panic!(
+            "expected a spell-or-ability target, got {:?}",
+            ability.effect
+        );
+    };
+    assert_eq!(filters.len(), 2);
+    let requirement = FilterProp::ChosenTargetCount {
+        comparator: Comparator::GE,
+        count: 1,
+    };
+    for leg in filters {
+        let TargetFilter::And { filters: parts } = leg else {
+            panic!("expected each leg to carry the target-count requirement, got {leg:?}");
+        };
+        assert!(
+            parts.iter().any(|part| matches!(
+                part,
+                TargetFilter::Typed(tf) if tf.properties.contains(&requirement)
+            )),
+            "missing requirement in {leg:?}"
+        );
+    }
+    let roll = ability.sub_ability.as_deref().expect("the d20 roll");
+    let Effect::RollDie { results, .. } = &*roll.effect else {
+        panic!("expected the d20 roll, got {:?}", roll.effect);
+    };
+    for branch in results {
+        let Effect::ChangeTargets { target, .. } = &*branch.effect.effect else {
+            panic!("expected a retarget, got {:?}", branch.effect.effect);
+        };
+        assert_eq!(*target, TargetFilter::ParentTarget);
+    }
 }

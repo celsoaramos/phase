@@ -745,6 +745,10 @@ fn parse_control_presence_conditions(input: &str) -> OracleResult<'_, StaticCond
         // heads); they are adjacent so the threshold-count family is
         // discoverable in one place.
         parse_attached_to_referent_count_ge,
+        // Fork (MagicFinder) — CR 122.1: "N or more <noun phrase> have a <kind>
+        // counter on them" — the counter-presence sibling of the two arms above.
+        // Its required " have|has <counter spec>" tail is disjoint from theirs.
+        parse_counter_bearing_count_threshold,
         parse_source_controlled_or_your_commander,
         parse_control_conditions,
     ))
@@ -7696,6 +7700,33 @@ fn parse_attached_to_referent_count_ge(input: &str) -> OracleResult<'_, StaticCo
     ))
 }
 
+/// Fork (MagicFinder) — CR 122.1 + CR 603.4: Parse "<count threshold> <noun
+/// phrase> have|has <counter spec>" → `QuantityComparison(ObjectCount(<noun> +
+/// Counters) <cmp> N)` (Haphazard Bombardment: "if two or more permanents you
+/// don't control have an aim counter on them").
+///
+/// The noun phrase is read by the same `parse_type_phrase_folding` authority the
+/// other count arms use, so its controller suffix ("you don't control", "an
+/// opponent controls") flows through. The counter spec is the one the
+/// "with … counter(s) on it/them" and "that has … counter on it" filter suffixes
+/// share (`parse_counter_spec_after_lead`), so every counter form they accept —
+/// a typed counter, an untyped "a counter", "N or more +1/+1 counters" — is
+/// accepted here, and the produced `FilterProp::Counters` is identical. The
+/// copula is required: a bare noun phrase is not a condition.
+fn parse_counter_bearing_count_threshold(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (n, comparator)) = parse_count_threshold(input)?;
+    let (rest, filter) = parse_type_phrase_nonempty(rest)?;
+    let (rest, _) = alt((tag(" have "), tag(" has "))).parse(rest)?;
+    let (prop, consumed) =
+        crate::parser::oracle_target::parse_counter_spec_after_lead(rest, Comparator::GE)
+            .ok_or_else(|| oracle_err(rest))?;
+    let filter = crate::parser::oracle_static::add_property(filter, prop);
+    Ok((
+        &rest[consumed..],
+        make_quantity_comparison(QuantityRef::ObjectCount { filter }, comparator, n),
+    ))
+}
+
 /// CR 109.5 (you = the controller of the object the ability is on) +
 /// CR 102.2 / CR 102.3 (an opponent of that player) + CR 109.4 (any player).
 /// Parse "you control a/an/another [type]", "an opponent controls a/an/another
@@ -9840,6 +9871,7 @@ fn parse_zone_history_condition(input: &str) -> OracleResult<'_, StaticCondition
         ),
         parse_you_created_token_this_turn,
         parse_you_sacrificed_this_turn,
+        parse_permanent_destroyed_this_turn,
         // Fork (MagicFinder) — CR 603.6c + CR 700.4 + CR 110.1: "no permanents
         // left the battlefield this turn" (Sarevok, Deathbringer). Everything that
         // leaves the battlefield was a permanent, so the filter is `Any`: a typed
@@ -12424,6 +12456,72 @@ fn parse_sacrificed_this_turn_tail(input: &str) -> OracleResult<'_, StaticCondit
             },
             1,
         ),
+    ))
+}
+
+/// CR 701.8a + CR 701.8b + CR 609.1: "[a | one or more] <type-phrase>
+/// [was | were] destroyed this turn [by a spell or ability <player>
+/// controlled]" — the destruction-history predicate (Cobra Trap: "a
+/// noncreature permanent under your control was destroyed this turn by a spell
+/// or ability an opponent controlled"). The type phrase carries the destroyed
+/// permanent's characteristics and controller as it was destroyed; the cause
+/// clause names who controlled the spell or ability that destroyed it, so a
+/// state-based destruction (CR 704.5g) never satisfies it.
+fn parse_permanent_destroyed_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((value((), tag("one or more ")), parse_article)).parse(input)?;
+    let (rest, type_text) = alt((
+        terminated(
+            take_until(" was destroyed this turn"),
+            tag(" was destroyed this turn"),
+        ),
+        terminated(
+            take_until(" were destroyed this turn"),
+            tag(" were destroyed this turn"),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, caused_by) = opt(preceded(
+        tag(" by a spell or ability "),
+        alt((
+            value(ControllerRef::Opponent, tag("an opponent controlled")),
+            value(ControllerRef::You, tag("you controlled")),
+        )),
+    ))
+    .parse(rest)?;
+    // CR 109.4 + CR 109.5: "under your control" / "under an opponent's control"
+    // names the destroyed permanent's controller as it was destroyed, with the
+    // same possessor axis as the dies-history predicate.
+    let (type_text, possessor) = match (
+        take_until(" under "),
+        tag(" under "),
+        alt((
+            value(ControllerRef::You, tag("your control")),
+            value(
+                ControllerRef::Opponent,
+                preceded(parse_opponent_possessive, tag("control")),
+            ),
+        )),
+        eof,
+    )
+        .parse(type_text)
+    {
+        Ok((_, (subject, _, possessor, _))) => (subject, Some(possessor)),
+        Err(_) => (type_text, None),
+    };
+    let (filter, leftover) = parse_type_phrase_folding(type_text.trim());
+    if !leftover.trim().is_empty() || filter == TargetFilter::Any {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    let filter = match possessor {
+        Some(possessor) => inject_controller(filter, possessor),
+        None => filter,
+    };
+    Ok((
+        rest,
+        make_quantity_ge(QuantityRef::DestroyedThisTurn { filter, caused_by }, 1),
     ))
 }
 
@@ -20355,6 +20453,67 @@ mod tests {
             } => assert_eq!(comparator, Comparator::GE),
             other => panic!("expected QuantityComparison GE 3, got {other:?}"),
         }
+    }
+
+    /// Fork (MagicFinder) — CR 122.1 + CR 603.4: "N or more <noun phrase> have a
+    /// <kind> counter on them" counts the noun phrase's objects that carry the
+    /// counter (Haphazard Bombardment). The controller suffix and the counter
+    /// spec both flow through; the copula is required.
+    #[test]
+    fn test_noun_phrase_have_counter_count_threshold() {
+        let (rest, c) = parse_inner_condition(
+            "two or more permanents you don't control have an aim counter on them",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        let StaticCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::ObjectCount {
+                            filter: TargetFilter::Typed(tf),
+                        },
+                },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 2 },
+        } = c
+        else {
+            panic!("expected an object count GE 2, got {c:?}");
+        };
+        assert_eq!(tf.type_filters, vec![TypeFilter::Permanent]);
+        assert_eq!(tf.controller, Some(ControllerRef::Opponent));
+        assert!(
+            tf.properties.iter().any(|p| matches!(
+                p,
+                FilterProp::Counters {
+                    counters: crate::types::counter::CounterMatch::OfType(
+                        crate::types::counter::CounterType::Generic(kind)
+                    ),
+                    comparator: Comparator::GE,
+                    ..
+                } if kind == "aim"
+            )),
+            "expected an aim-counter filter, got {tf:?}"
+        );
+
+        let (rest, c) =
+            parse_inner_condition("exactly one creature you control has a +1/+1 counter on it")
+                .unwrap();
+        assert_eq!(rest, "");
+        assert!(matches!(
+            c,
+            StaticCondition::QuantityComparison {
+                comparator: Comparator::EQ,
+                rhs: QuantityExpr::Fixed { value: 1 },
+                ..
+            }
+        ));
+
+        // A bare noun phrase is not a condition.
+        assert!(
+            parse_counter_bearing_count_threshold("two or more permanents you don't control")
+                .is_err()
+        );
     }
 
     /// CR 508.1 + CR 118.9: Lethargy Trap — "three or more creatures are attacking"

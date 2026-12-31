@@ -270,7 +270,7 @@ fn becomes_target_ability_relative_props(tail: &str) -> Option<Vec<FilterProp>> 
             prop,
             FilterProp::TargetsOnly { .. }
                 | FilterProp::Targets { .. }
-                | FilterProp::HasSingleTarget
+                | FilterProp::ChosenTargetCount { .. }
         )
     });
     (consumed == tail.len() && !props.is_empty() && targets_only).then_some(props)
@@ -14455,14 +14455,14 @@ fn try_extract_spell_targets_intervening_if(
 
 /// CR 603.4 + CR 115.9a: "if it has a single target" on a spell-cast trigger —
 /// the triggering spell has exactly one instance of the word "target"
-/// (`FilterProp::HasSingleTarget`, the property "with a single target" writes).
+/// (`FilterProp::ChosenTargetCount { .. }`, the property "with a single target" writes).
 fn parse_triggering_spell_single_target_intervening_if(
     input: &str,
 ) -> OracleResult<'_, TriggerCondition> {
     value(
         TriggerCondition::TriggeringSpellMatchesFilter {
             filter: TargetFilter::Typed(
-                TypedFilter::card().properties(vec![FilterProp::HasSingleTarget]),
+                TypedFilter::card().properties(vec![FilterProp::single_target()]),
             ),
         },
         tag("if it has a single target"),
@@ -30418,16 +30418,14 @@ pub(crate) fn parse_post_spell_modifier(modifier: &str) -> Option<TargetFilter> 
         }
     }
 
-    // CR 115.9b: "with one or more targets" (Voracious Bibliophile).
-    if all_consuming(tag::<_, _, OracleError<'_>>("with one or more targets"))
-        .parse(modifier)
-        .is_ok()
+    // CR 115.9a: "with one or more targets" (Voracious Bibliophile), "with a
+    // single target" (Spinerock Tyrant) — counted as the spell was cast.
+    if let Ok((_, requirement)) =
+        all_consuming(super::oracle_nom::target::parse_chosen_target_count).parse(modifier)
     {
-        return Some(TargetFilter::Typed(TypedFilter::default().properties(
-            vec![FilterProp::Targets {
-                filter: Box::new(TargetFilter::Any),
-            }],
-        )));
+        return Some(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![requirement]),
+        ));
     }
 
     // CR 107.3a + CR 202.1: "with {X} in its mana cost" (Brass Infiniscope) /

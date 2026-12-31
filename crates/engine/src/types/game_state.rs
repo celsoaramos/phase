@@ -3137,6 +3137,13 @@ impl DesignationHolders {
 }
 
 impl GameState {
+    /// CR 701.8a: the records of the permanents destroyed this turn, oldest first.
+    pub fn destroyed_permanents_this_turn(&self) -> &[ZoneChangeRecord] {
+        self.destroyed_permanents_this_turn
+            .as_deref()
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// CR 725.1 + CR 726.1: the current holder of every player designation.
     pub fn designation_holders(&self) -> DesignationHolders {
         DesignationHolders {
@@ -7806,6 +7813,12 @@ pub struct PendingSimultaneousUnless {
     /// The instruction's unless modifier, kept apart from the template; read
     /// only to build a seat's prompt cost.
     pub unless_pay: crate::types::ability::UnlessPayModifier,
+    /// CR 101.4: whether a seat may decline (an unless poll) or must take one of
+    /// the branches it can take (an obligation). An obligation's branches are
+    /// still read from `unless_pay.cost`, the one authority for each branch's
+    /// pool.
+    #[serde(default, skip_serializing_if = "SimultaneousChoiceTerms::is_unless")]
+    pub terms: SimultaneousChoiceTerms,
     /// CR 608.2h: the number of instances, fixed once when the poll began.
     pub instances: u32,
     /// Whether the poll is still collecting answers or is performing them.
@@ -7817,6 +7830,31 @@ pub struct PendingSimultaneousUnless {
     /// CR 608.2c: binds the carrier to the resolution that wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolving_entry: Option<ObjectId>,
+}
+
+/// CR 101.4: how a seat of a [`PendingSimultaneousUnless`] answers its instance.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum SimultaneousChoiceTerms {
+    /// CR 118.12a: the seat may pay one of the branches or decline; a decline
+    /// makes the instance's effect happen.
+    #[default]
+    Unless,
+    /// CR 101.4 + CR 608.2d: the seat must take one of the branches it can take
+    /// ("you and defending player each discard a card or sacrifice a
+    /// permanent"). `branches` are the printed options, in printed order, each
+    /// paired by index with the same branch of the carrier's `unless_pay.cost`;
+    /// they label the seat's branch choice. A seat that can take none takes no
+    /// action (CR 101.3), and every action is the effect's own (CR 701.9a).
+    Obligation {
+        branches: Vec<crate::types::ability::AbilityDefinition>,
+    },
+}
+
+impl SimultaneousChoiceTerms {
+    pub fn is_unless(&self) -> bool {
+        matches!(self, Self::Unless)
+    }
 }
 
 /// Where a choose-all-then-act unless poll is: the single authority for the
@@ -7870,6 +7908,8 @@ pub struct SimultaneousUnlessDelivery {
 struct PendingSimultaneousUnlessWire {
     ability: Box<ResolvedAbility>,
     unless_pay: crate::types::ability::UnlessPayModifier,
+    #[serde(default)]
+    terms: SimultaneousChoiceTerms,
     instances: u32,
     phase: SimultaneousUnlessPhase,
     #[serde(default)]
@@ -7937,6 +7977,7 @@ impl<'de> serde::Deserialize<'de> for PendingSimultaneousUnless {
         Ok(Self {
             ability: wire.ability,
             unless_pay: wire.unless_pay,
+            terms: wire.terms,
             instances: wire.instances,
             phase: wire.phase,
             trigger_event: wire.trigger_event,
@@ -18547,8 +18588,38 @@ pub struct PileResult {
     pub subject: PlayerId,
     /// CR 700.3a: The partitioner-selected subset.
     pub pile_a: im::Vector<ObjectId>,
-    /// CR 700.3a: `eligible \ pile_a`, derived by the partition handler.
+    /// CR 700.3a: `eligible \ pile_a`, derived by the partition handler —
+    /// or, when the effect separates into more than two piles, the second
+    /// pile the partitioner set aside.
     pub pile_b: im::Vector<ObjectId>,
+    /// CR 700.3 + CR 700.3a: the piles past the second, in the order they were
+    /// separated (the last holds every object not set aside earlier). Empty
+    /// for a two-pile separation.
+    #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
+    pub further_piles: im::Vector<im::Vector<ObjectId>>,
+}
+
+impl PileResult {
+    /// A two-pile partition.
+    pub fn two(
+        subject: PlayerId,
+        pile_a: im::Vector<ObjectId>,
+        pile_b: im::Vector<ObjectId>,
+    ) -> Self {
+        Self {
+            subject,
+            pile_a,
+            pile_b,
+            further_piles: im::Vector::new(),
+        }
+    }
+
+    /// CR 700.3a: every pile of the partition, in separation order.
+    pub fn piles(&self) -> impl Iterator<Item = &im::Vector<ObjectId>> {
+        [&self.pile_a, &self.pile_b]
+            .into_iter()
+            .chain(self.further_piles.iter())
+    }
 }
 
 /// CR 700.3: Who chooses between a subject's two piles.
@@ -18562,12 +18633,24 @@ pub enum PileChooser {
     /// subject's choice, and no pile is acted on until every pile has been
     /// chosen (Bend or Break).
     OpponentOfSubject,
+    /// "Then each player chooses one of their piles at random" (Whims of the
+    /// Fates): once every subject has separated, each subject's pile is picked
+    /// at random, with no player prompted.
+    AtRandom,
 }
 
 impl PileChooser {
     fn is_fixed(&self) -> bool {
         matches!(self, Self::Fixed)
     }
+}
+
+fn two_piles() -> u8 {
+    2
+}
+
+fn is_two_piles(count: &u8) -> bool {
+    *count == 2
 }
 
 /// CR 608.2c: the pile choices still to make when a subject is asked which
@@ -18811,8 +18894,9 @@ pub struct TopOfLibraryCastLatch {
     pub spell_id: ObjectId,
     pub source: ObjectId,
     pub frequency: crate::types::statics::CastFrequency,
+    /// CR 118.9 + CR 601.2f: the elected permission's non-mana cost rider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alt_cost: Option<AbilityCost>,
+    pub extra_cost: Option<crate::types::statics::CastExtraCost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana_spend_permission: Option<crate::types::ability::ManaSpendPermission>,
     /// CR 611.3d + CR 601.2a: the elected permission's gains rider, kept from
@@ -18830,6 +18914,26 @@ pub struct TopOfLibraryCastLatch {
     /// trigger, kept from announcement (The Fourth Doctor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
+}
+
+impl TopOfLibraryCastLatch {
+    /// CR 118.9: the alternative cost the elected permission pays in place of
+    /// the mana cost (Bolas's Citadel).
+    pub fn alternative_cost(&self) -> Option<&AbilityCost> {
+        self.extra_cost
+            .as_ref()
+            .filter(|extra| extra.mode == crate::types::statics::CastCostMode::Alternative)
+            .map(|extra| &extra.cost)
+    }
+
+    /// CR 601.2f: the additional cost the elected permission adds to the
+    /// spell's other costs (Into the Pit).
+    pub fn additional_cost(&self) -> Option<&AbilityCost> {
+        self.extra_cost
+            .as_ref()
+            .filter(|extra| extra.mode == crate::types::statics::CastCostMode::Additional)
+            .map(|extra| &extra.cost)
+    }
 }
 
 /// CR 601.2f + CR 601.2h + CR 614.1c: a graveyard permission's terms as they
@@ -19933,6 +20037,7 @@ pub(crate) fn migrate_legacy_zone_change_trigger_provenance(
             for field in [
                 "created_tokens_this_turn",
                 "sacrificed_permanents_this_turn",
+                "destroyed_permanents_this_turn",
                 "zone_changes_this_turn",
             ] {
                 let Some(records) = state.get_mut(field) else {
@@ -19991,6 +20096,7 @@ fn prune_ceased_source_legacy_trigger_payloads(
     for field in [
         "created_tokens_this_turn",
         "sacrificed_permanents_this_turn",
+        "destroyed_permanents_this_turn",
         "zone_changes_this_turn",
     ] {
         let Some(records) = state.get_mut(field) else {
@@ -29479,6 +29585,15 @@ pub enum WaitingFor {
         /// CR 700.3: who picks a pile once every subject has separated theirs.
         #[serde(default, skip_serializing_if = "PileChooser::is_fixed")]
         chooser_rule: PileChooser,
+        /// CR 700.3a: how many piles the subject separates `eligible` into.
+        /// With more than two, the subject sets aside one pile per
+        /// `SubmitPilePartition` from what is left in `eligible`; the last
+        /// pile is whatever remains.
+        #[serde(default = "two_piles", skip_serializing_if = "is_two_piles")]
+        pile_count: u8,
+        /// CR 700.3a: the piles this subject has already set aside, in order.
+        #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
+        set_aside: im::Vector<im::Vector<ObjectId>>,
     },
     /// CR 700.3 + CR 101.4c: The chooser picks one pile (A or B) per
     /// completed `PileResult`. CR 101.4c allows the chooser to make
@@ -36278,6 +36393,14 @@ declare_game_state! {
     /// turn" conditions and quantities.
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub sacrificed_permanents_this_turn: im::Vector<ZoneChangeRecord>,
+    /// CR 701.8a + CR 701.8b: Destroyed permanent snapshots this turn, each the
+    /// record of its move off the battlefield, so its characteristics and the
+    /// spell or ability that carried out the destruction (CR 609.1) can be read
+    /// back by "a [quality] permanent was destroyed this turn" conditions.
+    /// Boxed: it is empty except in a turn something was destroyed, and
+    /// `GameState` has a stack budget (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destroyed_permanents_this_turn: Option<Box<Vec<ZoneChangeRecord>>>,
     /// CR 400.7: Zone-change snapshots this turn, enabling data-driven condition queries.
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub zone_changes_this_turn: im::Vector<ZoneChangeRecord>,
@@ -47795,6 +47918,7 @@ impl GameState {
             cards_discarded_this_turn_by_player: HashMap::new(),
             players_who_sacrificed_artifact_this_turn: HashSet::new(),
             sacrificed_permanents_this_turn: im::Vector::new(),
+            destroyed_permanents_this_turn: None,
             zone_changes_this_turn: im::Vector::new(),
             battlefield_entry_observations: BattlefieldEntryObservations::default(),
             instruction_boundary_marks: Vec::new(),
@@ -52386,6 +52510,7 @@ impl GameState {
             // make two frames equal; `batched_zone_change_trigger_fired` keys on `(definition,
             // recorded turn, zone change index)` and grows the same way.
             sacrificed_permanents_this_turn: _,
+            destroyed_permanents_this_turn: _,
             zone_changes_this_turn: _,
             battlefield_entry_observations: _,
             // Ledger lengths (`GameState::instruction_boundary_marks`), one per entering
@@ -53900,6 +54025,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         cards_discarded_this_turn_by_player: _,
         players_who_sacrificed_artifact_this_turn: _,
         sacrificed_permanents_this_turn: _,
+        destroyed_permanents_this_turn: _,
         zone_changes_this_turn: _,
         battlefield_entry_observations: _,
         instruction_boundary_marks: _,
@@ -54670,6 +54796,7 @@ impl PartialEq for GameState {
             && self.players_who_sacrificed_artifact_this_turn
                 == other.players_who_sacrificed_artifact_this_turn
             && self.sacrificed_permanents_this_turn == other.sacrificed_permanents_this_turn
+            && self.destroyed_permanents_this_turn == other.destroyed_permanents_this_turn
             && self.zone_changes_this_turn == other.zone_changes_this_turn
             && self.battlefield_entry_observations == other.battlefield_entry_observations
             && self.instruction_boundary_marks == other.instruction_boundary_marks
@@ -83493,6 +83620,7 @@ mod restored_exact_attack_authority_tests {
                             cost: AbilityCost::Tap,
                             payer: crate::types::ability::TargetFilter::ScopedPlayer,
                         },
+                        terms: Default::default(),
                         instances: 1,
                         phase: SimultaneousUnlessPhase::Collecting(SimultaneousUnlessCollection {
                             current_player: P0,

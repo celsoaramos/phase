@@ -2602,6 +2602,7 @@ mod tests {
                 subject: OPPONENT,
                 pile_a: [board.angel, board.giant].into_iter().collect(),
                 pile_b: Default::default(),
+                further_piles: Default::default(),
             },
             chosen_pile_effect: Box::new(AbilityDefinition::new(AbilityKind::Spell, Effect::NoOp)),
             unchosen_pile_effect: None,

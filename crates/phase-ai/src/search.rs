@@ -2743,7 +2743,7 @@ pub fn fallback_action(
         //   sufficient — row 2b of `retarget_fallback_action.rs` is exactly that
         //   case and its submission IS accepted.) That is a reducer-level gap,
         //   not an AI one, and it shares the upstream cause already carried
-        //   below — `FilterProp::HasSingleTarget` is permissive with no
+        //   below — `FilterProp::ChosenTargetCount { .. }` is permissive with no
         //   resolution-time validation. `None` is the correct signal for it: the
         //   AI reporting "I have no legal action" is honest, whereas submitting a
         //   knowingly-rejected action would launder an engine gap into an AI
@@ -18954,6 +18954,8 @@ mod tests {
             source_id: eligible[0],
             pile_source: engine::types::ability::PileSource::Battlefield,
             chooser_rule: engine::types::game_state::PileChooser::Fixed,
+            pile_count: 2,
+            set_aside: Default::default(),
         };
 
         assert_eq!(

@@ -113,6 +113,7 @@ fn forced_retarget_of_both_mana_preserves_untouched_count_source_slot() {
     let retarget_ability = ResolvedAbility::new(
         Effect::ChangeTargets {
             target: TargetFilter::StackSpell,
+            subjects: engine::types::ability::EffectScope::Single,
             scope: RetargetScope::Single,
             forced_to: Some(TargetFilter::SpecificPlayer { id: P3 }),
             new_target: None,
@@ -237,6 +238,7 @@ fn forced_retarget_prefers_the_slot_that_actually_changes() {
     let retarget_ability = ResolvedAbility::new(
         Effect::ChangeTargets {
             target: TargetFilter::StackSpell,
+            subjects: engine::types::ability::EffectScope::Single,
             scope: RetargetScope::Single,
             // Force to P1 -- a player ALREADY held by slot 0 (the recipient).
             forced_to: Some(TargetFilter::SpecificPlayer { id: P1 }),

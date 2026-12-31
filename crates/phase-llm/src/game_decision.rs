@@ -3147,6 +3147,7 @@ mod tests {
                 subject: PlayerId(1),
                 pile_a: [angel, giant].into_iter().collect(),
                 pile_b: Default::default(),
+                further_piles: Default::default(),
             }
         );
 
