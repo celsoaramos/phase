@@ -3313,14 +3313,14 @@ fn off_zone_keyword_trigger_candidates(
 fn with_keyword_companions<'a>(
     current: &'a crate::types::definitions::Definitions<TriggerEntry>,
     companions: &'a [TriggerEntry],
+    holds_grants: bool,
 ) -> impl Iterator<Item = &'a TriggerEntry> + 'a {
     current
         .iter_all()
-        .filter(|entry| {
-            !matches!(
-                entry.occurrence,
-                TriggerDefinitionOccurrenceRef::KeywordCompanion { .. }
-            )
+        .filter(move |entry| match entry.occurrence {
+            TriggerDefinitionOccurrenceRef::KeywordCompanion { .. } => false,
+            TriggerDefinitionOccurrenceRef::Granted { .. } => !holds_grants,
+            _ => true,
         })
         .chain(companions)
 }
@@ -3345,6 +3345,8 @@ fn reconcile_off_zone_keyword_triggers(state: &mut GameState) {
     // shares one gather; the write-back below runs after the scope has ended.
     let staged = {
         let state = &*state;
+        let trigger_grants =
+            crate::game::off_zone_characteristics::OffZoneTriggerGrants::gather(state);
         crate::game::off_zone_characteristics::with_off_zone_keyword_scope(state, || {
             let mut staged = Vec::with_capacity(object_ids.len());
 
@@ -3352,22 +3354,49 @@ fn reconcile_off_zone_keyword_triggers(state: &mut GameState) {
                 let Some(obj) = state.objects.get(&object_id) else {
                     continue;
                 };
-                let candidates = off_zone_keyword_trigger_candidates(state, obj);
+                // CR 613.1f: a card in exile or in a graveyard also has the triggered
+                // abilities an effect granted to it that function there. No other
+                // pass installs those entries in these zones.
+                let holds_grants = matches!(obj.zone, Zone::Exile | Zone::Graveyard);
+                let mut candidates = off_zone_keyword_trigger_candidates(state, obj);
+                if holds_grants {
+                    candidates.extend(
+                        trigger_grants
+                            .for_object(state, object_id, obj.zone)
+                            .into_iter()
+                            .filter(|(_, definition)| {
+                                trigger_definition_functions_in_zone(definition, obj.zone)
+                            })
+                            .map(|(origin, definition)| {
+                                (
+                                    TriggerGrantProducerKey::Granted {
+                                        origin,
+                                        output_index: 0,
+                                    },
+                                    definition,
+                                )
+                            }),
+                    );
+                }
                 let mut occurrence_state = obj.trigger_occurrence_state.clone();
                 let companions = occurrence_state
-                    .reconcile_trigger_entries_matching(candidates, is_keyword_companion_producer)
+                    .reconcile_trigger_entries_matching(candidates, |producer| {
+                        is_keyword_companion_producer(producer)
+                            || (holds_grants
+                                && matches!(producer, TriggerGrantProducerKey::Granted { .. }))
+                    })
                     .expect("off-zone keyword producers must be distinct and allocator capacity checked");
                 // A write that would store what the object already holds is
                 // skipped: an equal copy stored through `get_mut` would only
                 // unshare the object from every earlier copy of the state.
                 if occurrence_state == obj.trigger_occurrence_state
-                    && with_keyword_companions(&obj.trigger_definitions, &companions)
+                    && with_keyword_companions(&obj.trigger_definitions, &companions, holds_grants)
                         .eq(obj.trigger_definitions.iter_all())
                 {
                     continue;
                 }
                 let trigger_definitions =
-                    with_keyword_companions(&obj.trigger_definitions, &companions)
+                    with_keyword_companions(&obj.trigger_definitions, &companions, holds_grants)
                         .cloned()
                         .collect::<Vec<TriggerEntry>>();
                 staged.push((object_id, occurrence_state, trigger_definitions));
@@ -19062,6 +19091,7 @@ fn latched_property_kind(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -21190,6 +21220,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::Devotion { .. }
@@ -21893,6 +21924,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat

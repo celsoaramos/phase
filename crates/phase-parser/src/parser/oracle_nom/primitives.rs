@@ -528,7 +528,7 @@ fn parse_named_counter_type(input: &str) -> OracleResult<'_, &str> {
     ))
     .or(alt((
         tag("oil"),
-        tag("divinity"),
+        alt((tag("divinity"), tag("refine"))),
         tag("shield"),
         tag("judgment"),
         tag("depletion"),

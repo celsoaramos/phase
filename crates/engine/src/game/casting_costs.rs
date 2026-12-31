@@ -17194,7 +17194,19 @@ fn spell_announced_x_floor(
     if pending.activation_ability_index.is_some() {
         return None;
     }
-    super::casting::announced_x_floor(state, player, pending.object_id)
+    let flashback_floor = (pending.casting_variant == CastingVariant::Flashback)
+        .then(|| state.objects.get(&pending.object_id))
+        .flatten()
+        .into_iter()
+        .flat_map(|object| object.casting_restrictions.iter())
+        .filter_map(|restriction| match restriction {
+            crate::types::ability::CastingRestriction::FlashbackAnnouncedXFloor { minimum } => {
+                Some(*minimum)
+            }
+            _ => None,
+        })
+        .max();
+    super::casting::announced_x_floor(state, player, pending.object_id).max(flashback_floor)
 }
 
 fn additional_cost_x_max(

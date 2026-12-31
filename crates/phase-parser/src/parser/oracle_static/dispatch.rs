@@ -2120,6 +2120,9 @@ pub(crate) fn parse_static_line_inner(
 
     // CR 705.3: Edgar's "the first time you flip one or more coins each turn,
     // those coins come up heads and you win those flips."
+    if let Some(result) = super::counter_ceiling::try_parse_counter_ceiling_static(&text, &lower) {
+        return Some(result);
+    }
     if let Some(result) = try_parse_die_adjustment_static(&text, &lower) {
         return Some(result);
     }

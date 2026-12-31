@@ -1692,6 +1692,21 @@ pub(super) fn handle_unless_payment(
                 events,
             );
         }
+        // CR 702.24a + CR 118.3: an effect-as-cost an opponent of the payer's
+        // choice carries out ("have an opponent create ...") — one choice per
+        // repetition, each followed by its instruction.
+        if let Some(payment) = chosen_opponent_payment(&cost, player, pending_effect.as_ref()) {
+            let mut pending_effect = pending_effect;
+            pending_effect.ability.sub_ability = Some(Box::new(payment));
+            let waiting_for = finish_successful_unless_payment(
+                state,
+                pending_effect,
+                &trigger_event,
+                events,
+                Some(payment_event_start),
+            )?;
+            return Ok(action_result(events, waiting_for));
+        }
         match cost {
             // CR 118.12: Pay the static mana component of the unless cost
             // through the single payment authority (cost-payment unification,
@@ -2589,6 +2604,49 @@ fn chosen_object_effect_legs(cost: &AbilityCost) -> Option<(&Effect, u32)> {
         effect,
         repetitions.saturating_mul(chosen_objects_per_leg(effect)),
     ))
+}
+
+/// CR 702.24a + CR 118.3 + CR 115.10a: the instructions that pay a repeated
+/// chosen-opponent effect cost — for each repetition the payer chooses an
+/// opponent, who then carries out the cost's effect. They run ahead of whatever
+/// `guarded` prints after its unless clause. `None` when some leg is of another
+/// shape.
+fn chosen_opponent_payment(
+    cost: &AbilityCost,
+    payer: PlayerId,
+    guarded: &ResolvedAbility,
+) -> Option<ResolvedAbility> {
+    let legs = match cost {
+        AbilityCost::Composite { costs } => costs.as_slice(),
+        leaf => std::slice::from_ref(leaf),
+    };
+    let mut rest = guarded.sub_ability.clone();
+    for (index, leg) in legs.iter().enumerate().rev() {
+        let chosen = TargetFilter::Typed(crate::types::ability::TypedFilter::default().controller(
+            crate::types::ability::ControllerRef::ChosenPlayer {
+                index: u8::try_from(index).ok()?,
+            },
+        ));
+        let effect = leg.chosen_opponent_effect_for(chosen)?;
+        let mut instruction = ResolvedAbility::new(effect, Vec::new(), guarded.source_id, payer);
+        instruction.sub_ability = rest;
+        instruction.sub_link = SubAbilityLink::SequentialSibling;
+        let mut choice = ResolvedAbility::new(
+            Effect::Choose {
+                choice_type: crate::types::ability::ChoiceType::opponent(),
+                chooser: crate::types::ability::ControllerRef::You,
+                persist: false,
+                selection: Default::default(),
+            },
+            Vec::new(),
+            guarded.source_id,
+            payer,
+        );
+        choice.sub_ability = Some(Box::new(instruction));
+        choice.sub_link = SubAbilityLink::SequentialSibling;
+        rest = Some(Box::new(choice));
+    }
+    rest.map(|first| *first)
 }
 
 /// CR 118.3 + CR 400.3: how many objects one leg of a chosen-object effect cost

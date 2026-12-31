@@ -946,6 +946,11 @@ pub(crate) fn resolve_restrictions(
                     crate::types::mana::SpecialAction::TurnFaceUp,
                 ))
             }
+            ManaSpendRestriction::TurnMorphOrManifestFaceUp => {
+                Some(ManaRestriction::OnlyForSpecialAction(
+                    crate::types::mana::SpecialAction::TurnMorphOrManifestFaceUp,
+                ))
+            }
             // CR 106.6: Disjunction — recursively lower each branch. The
             // chosen-color branch preserves its fail-closed `Impossible`; the
             // legacy chosen-creature-type branch retains its historical drop.

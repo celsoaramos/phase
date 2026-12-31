@@ -599,6 +599,7 @@ fn special_action_rank(value: SpecialAction) -> u8 {
         SpecialAction::Foretell => 6,
         SpecialAction::Suspend => 7,
         SpecialAction::IgnoreStaticEffect => 8,
+        SpecialAction::TurnMorphOrManifestFaceUp => 9,
     }
 }
 

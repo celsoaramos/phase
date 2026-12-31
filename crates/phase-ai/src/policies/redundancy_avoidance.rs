@@ -1554,6 +1554,8 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
         | StaticMode::AdjustDieRolls { .. }
+        | StaticMode::CounterCeiling { .. }
+        | StaticMode::OutlivesSourceThisTurn
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss

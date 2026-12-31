@@ -1089,6 +1089,44 @@ pub fn parse_target_with_ctx<'a>(text: &'a str, ctx: &mut ParseContext) -> (Targ
     (filter, rest)
 }
 
+/// CR 201.2 + CR 607.2a + CR 608.2c: "one of those cards with that name" in a
+/// trigger whose head compared the event's card with the source's exiled cards
+/// (Search the City): one linked card sharing the triggering card's name.
+pub(crate) fn parse_linked_exile_member_with_event_name<'a>(
+    text: &'a str,
+    ctx: &ParseContext,
+) -> Option<(TargetFilter, &'a str)> {
+    if ctx.plural_object_pronoun_ref != Some(TargetFilter::ExiledBySource) || !ctx.in_trigger {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let ((), rest) = nom_on_lower(text, &lower, |input| {
+        value(
+            (),
+            (
+                tag("one of those cards with that name"),
+                not(satisfy(char::is_alphanumeric)),
+            ),
+        )
+        .parse(input)
+    })?;
+    Some((
+        TargetFilter::And {
+            filters: vec![
+                TargetFilter::Typed(TypedFilter::card().properties(vec![
+                    FilterProp::SharesQuality {
+                        quality: SharedQuality::Name,
+                        reference: Some(Box::new(TargetFilter::TriggeringSource)),
+                        relation: SharedQualityRelation::Shares,
+                    },
+                ])),
+                TargetFilter::ExiledBySource,
+            ],
+        },
+        rest,
+    ))
+}
+
 /// CR 201.2 + CR 115.1: "target <type> not named <card name>" restricts the
 /// target slot by name ("target nonland permanent not named Detention Sphere",
 /// "target permanent not named Clever Conjurer"). It names a card, not the
@@ -8359,6 +8397,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -12582,7 +12621,13 @@ pub(crate) fn parse_same_name_suffix(input: &str) -> OracleResult<'_, FilterProp
         // CR 607.2a + CR 201.2: "the exiled card" — the card the source's
         // imprint/linked ability exiled (Strata Scythe: "for each land on the
         // battlefield with the same name as the exiled card").
-        value(FilterProp::SameNameAsExiledBySource, tag("the exiled card")),
+        value(
+            FilterProp::SameNameAsExiledBySource,
+            alt((
+                (opt(tag("one of ")), tag("the exiled cards")),
+                (success(None), tag("the exiled card")),
+            )),
+        ),
     ))
     .parse(rest)
 }

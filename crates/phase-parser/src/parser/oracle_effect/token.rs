@@ -232,9 +232,10 @@ fn parse_token_named_after_a_card(text: &str) -> Option<Effect> {
         Ok((rest, (count, start, start + name.len())))
     })?;
     let name = text.get(name_start..name_end)?;
-    // CR 111.4: a lone subtype ("a Bear token") is a kind of token whose text has
-    // yet to define its body, never a card's name.
-    let is_name = !super::super::oracle_util::is_subtype_word(&name.to_lowercase())
+    // CR 111.4: a lone word ("a Bear token", "a Heartwood token") is a subtype or
+    // a predefined token whose body is not known here; only a name of several
+    // words can be read as a card's.
+    let is_name = name.contains(' ')
         && !name.contains([',', '"', '{', '~'])
         && name.starts_with(|c: char| c.is_uppercase())
         && name.split(' ').all(|word| {

@@ -1188,6 +1188,18 @@ fn detect_activate_limit(
 
 // ── Detector D: Duration_UntilEndOfTurn ─────────────────────────────────
 
+/// "If ~ leaves the battlefield, this effect continues until end of turn" (Titania's
+/// Song): both the "if" and the end-of-turn window are the typed
+/// `StaticMode::OutlivesSourceThisTurn`.
+fn effect_outlives_its_source(cleaned: &str, parsed: &ParsedAbilities) -> bool {
+    // allow-noncombinator: swallow detector marker scan on classified text
+    cleaned.contains("leaves the battlefield, this effect continues until end of turn")
+        && parsed
+            .statics
+            .iter()
+            .any(|def| def.mode == StaticMode::OutlivesSourceThisTurn)
+}
+
 /// CR 611.2a: "until end of turn" — temporal scope. Must be represented as a
 /// duration on the parsed ability.
 fn detect_duration_until_eot(
@@ -1198,7 +1210,7 @@ fn detect_duration_until_eot(
     diagnostics: &mut Vec<OracleDiagnostic>,
 ) {
     // allow-noncombinator: swallow detector marker scan on classified text
-    if !cleaned.contains("until end of turn") {
+    if !cleaned.contains("until end of turn") || effect_outlives_its_source(cleaned, parsed) {
         return;
     }
     // CR 611.2a: the evidence must be an END-OF-TURN duration, not "some duration" — a
@@ -1866,6 +1878,8 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // mana substitution, inherently optional by the "you may" surface.
             | StaticMode::SpendManaAsAnyColor { .. }
             | StaticMode::AdjustDieRolls { .. }
+            | StaticMode::CounterCeiling { .. }
+            | StaticMode::OutlivesSourceThisTurn
             // CR 602.5a + CR 702.10c: "You may activate abilities of X as though those
             // creatures had haste" — lifts the summoning-sickness gate on {T}/{Q}
             // activated abilities; the permission is opt-in by the "you may" surface.
@@ -6457,6 +6471,9 @@ fn detect_condition_if(
     if any_ability_has_exile_parent_rider(parsed) {
         return;
     }
+    if effect_outlives_its_source(cleaned, parsed) {
+        return;
+    }
     // CR 903.4b + CR 607.2p: "If ~ is your commander, choose a color before the game begins"
     // gates the pre-game choice, which the deck load makes; the paragraph's linked color CDA
     // reads that choice and is unconditional (no choice made, no color defined).
@@ -8254,6 +8271,7 @@ fn detect_duration_this_turn(
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
                 | FilterProp::AttackedDuringControllersLastTurn
+                | FilterProp::History { .. }
                 | FilterProp::FoughtThisTurn
                 | FilterProp::EnlistedThisCombat
                 | FilterProp::HadToAttackThisCombat
@@ -11178,8 +11196,9 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // now opens its own clause and carries the duration (CR 611.2a), and Reproach's
         // "Until that player's next turn, …" is read as the targeted player's window, so
         // neither fires this detector.
-        // The `Duration_UntilEndOfTurn` fixture is Titania's Song, not the former Dragon Egg
-        // or Savage Punch fixtures: Dragon Egg's token grant now carries its duration in
+        // The `Duration_UntilEndOfTurn` fixture is Liara of the Flaming Fist, not the former
+        // Titania's Song (`StaticMode::OutlivesSourceThisTurn`), Dragon Egg or Savage Punch
+        // fixtures: Dragon Egg's token grant now carries its duration in
         // the AST (CR 602.1a + CR 611.2a), and Savage Punch's "before it fights" bonus is
         // read as its own instruction ahead of the fight, window included (CR 608.2c +
         // CR 701.14a), so neither fires this detector any longer. The set
@@ -11199,7 +11218,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             ("Dementia Sliver", "All Slivers have \"{T}: Choose a card name. Target opponent reveals a card at random from their hand. If that card has the chosen name, that player discards it. Activate only during your turn.\"", &["Creature"]),
             ("Summon: Yojimbo", "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI \u{2014} Exile target artifact, enchantment, or tapped creature an opponent controls.\nII, III \u{2014} Until your next turn, creatures can't attack you unless their controller pays {2} for each of those creatures.\nIV \u{2014} Create X Treasure tokens, where X is the number of opponents who control a creature with power 4 or greater.\nVigilance", &["Enchantment", "Creature"]),
             ("Jandor's Ring", "{2}, {T}, Discard the last card you drew this turn: Draw a card.", &["Artifact"]),
-            ("Titania's Song", "Each noncreature artifact loses all abilities and becomes an artifact creature with power and toughness each equal to its mana value. If this enchantment leaves the battlefield, this effect continues until end of turn.", &["Enchantment"]),
+            ("Liara of the Flaming Fist", "At the beginning of each combat, each creature you control gets +1/+1 until end of turn if it has the same name as another creature you control or a creature card in your graveyard.\n{1}{R}{W}: Another target nontoken creature you control gains first strike and double team until end of turn. Activate only as a sorcery and only once.", &["Creature"]),
             ("The Legend of Yangchen", "(As this Saga enters and after your draw step, add a lore counter.)\nI — Starting with you, each player chooses up to one permanent with mana value 3 or greater from among permanents your opponents control. Exile those permanents.\nII — You may have target opponent draw three cards. If you do, draw three cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.", &["Enchantment"]),
             ("Ballot Broker", "While voting, you may vote an additional time. (The votes can be for different choices or for the same choice.)", &["Creature"]),
             ("Unbound Pairing Test", "{U}: Return each creature blocking or blocked by it to its owner's hand.", &["Creature"]),

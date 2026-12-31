@@ -1569,6 +1569,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -2615,6 +2616,86 @@ pub(crate) fn parse_tiered_enters_with_additional_counters_pattern(
     parse_tiered_enters_with_additional_counters_parts(&tp).map(|(_, pattern)| pattern)
 }
 
+/// CR 303.4c + CR 702.12b + CR 101.2: "As long as <condition>, <permanents> can't be
+/// enchanted, they have <keyword>, and other players can't gain control of them. This
+/// effect doesn't remove Auras already attached to those <permanents>." (Guardian Beast)
+/// — one definition per member of the list, all over the same permanents and condition.
+fn parse_guarded_permanents(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>("as long as ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (rest, condition) = nom_condition::parse_inner_condition(rest).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(", ").parse(rest).ok()?;
+    let (affected, rest) = parse_type_phrase_folding(rest);
+    if matches!(affected, TargetFilter::Any) {
+        return None;
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" can't be enchanted, they have ")
+        .parse(rest)
+        .ok()?;
+    let (rest, keyword) = take_until::<_, _, OracleError<'_>>(", and ")
+        .parse(rest)
+        .ok()?;
+    let keyword = crate::parser::oracle_keyword::parse_keyword_line_core(keyword)
+        .filter(|(_, rest)| rest.trim().is_empty())
+        .map(|(keyword, _)| keyword)?;
+    let (_, kept) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>(", and other players can't gain control of them"),
+        opt(delimited(
+            tag(". this effect doesn't remove auras already attached to those "),
+            alt((tag("artifacts"), tag("creatures"), tag("permanents"))),
+            opt(tag(".")),
+        )),
+    ))
+    .parse(rest.trim_end())
+    .ok()?;
+    let definition = |mode: StaticMode| {
+        StaticDefinition::new(mode)
+            .affected(affected.clone())
+            .condition(condition.clone())
+            .description(text.to_string())
+    };
+    let mut enchanted = definition(StaticMode::Other("CantBeEnchanted".to_string()));
+    enchanted.protection_does_not_remove =
+        kept.map(|_| crate::types::ability::ProtectionDoesNotRemove::Auras);
+    let mut granted = definition(StaticMode::Continuous);
+    granted.modifications = vec![ContinuousModification::AddKeyword { keyword }];
+    Some(vec![
+        enchanted,
+        granted,
+        definition(StaticMode::Other("OthersCantGainControl".to_string())),
+    ])
+}
+
+/// "<continuous effect>. If ~ leaves the battlefield, this effect continues until end
+/// of turn." (Titania's Song): the effect's own definitions plus the marker that makes
+/// them outlast the source for the turn it leaves in.
+fn parse_effect_that_outlives_its_source(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    let (rider, effect) = take_until::<_, _, OracleError<'_>>(". if ")
+        .parse(lower.as_str())
+        .ok()?;
+    all_consuming((
+        tag::<_, _, OracleError<'_>>(". if "),
+        alt((tag("~"), tag("this enchantment"), tag("this artifact"))),
+        tag(" leaves the battlefield, this effect continues until end of turn"),
+        opt(tag(".")),
+    ))
+    .parse(rider.trim_end())
+    .ok()?;
+    let mut defs = parse_static_line_multi_dispatch(&text[..effect.len()]);
+    if defs.is_empty() {
+        return None;
+    }
+    defs.push(
+        StaticDefinition::new(StaticMode::OutlivesSourceThisTurn)
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string()),
+    );
+    Some(defs)
+}
+
 /// CR 207.2c: An ability word is italicized flavor text with no rules meaning
 /// (e.g. `Chroma`, `Metalcraft`, `Fateful hour`, and the set-specific `Protector`
 /// / `Proclamator Hailer`). The subject-anchored static parsers match their
@@ -2630,6 +2711,12 @@ pub(crate) fn parse_tiered_enters_with_additional_counters_pattern(
 /// further label, so `strip_ability_word_with_name` yields `None` on the retry
 /// and the recursion terminates after a single hop.
 pub(crate) fn parse_static_line_multi_inner(text: &str) -> Vec<StaticDefinition> {
+    if let Some(defs) = parse_guarded_permanents(text) {
+        return defs;
+    }
+    if let Some(defs) = parse_effect_that_outlives_its_source(text) {
+        return defs;
+    }
     if let Some(defs) = parse_conditional_grant_list(text) {
         return defs;
     }

@@ -1356,6 +1356,11 @@ pub struct ParseContext {
     /// move, …), so a plural attachment anaphor ("then attach them to another
     /// creature", Fumble) names that set. `false` on every standalone parse.
     pub prior_clause_publishes_tracked_set: bool,
+    /// CR 201.2 + CR 608.2c: the objects an earlier clause's gate named one by
+    /// one ("If you control Equipment named A, B, and C, …"), the antecedent of
+    /// a later plural attachment anaphor ("Attach those Equipment to it").
+    /// `None` when no gate of the chain named such a list.
+    pub chain_condition_named_objects: Option<TargetFilter>,
     /// CR 601.2c + CR 608.2c: the object-target FILTER declared by the nearest
     /// EARLIER clause of this same effect chain — the antecedent a later
     /// clause's demonstrative anaphor ("that token", "that artifact") can name.

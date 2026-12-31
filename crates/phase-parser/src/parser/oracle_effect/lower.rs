@@ -1472,9 +1472,21 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
         clause.source.fragment().unwrap_or_default().trim(),
         lower.trim(),
         |i| {
-            let (i, caster) = parse_cast_this_way_subject(i)?;
+            // CR 608.2c: "It costs {4} less to cast this way" (Uvilda, Dean of
+            // Perfection) — a pronoun subject binds to the grant only through its
+            // trailing "this way".
+            let (i, (caster, pronoun)) = alt((
+                map(parse_cast_this_way_subject, |caster| (caster, false)),
+                value((PlayerRelation::All, true), tag("it costs ")),
+            ))
+            .parse(i)?;
             let (i, amount) = nom_primitives::parse_mana_cost(i)?;
             let (i, mode) = parse_cast_this_way_direction(i)?;
+            let (i, _) = if pronoun {
+                tag(" this way").parse(i)?
+            } else {
+                (i, "")
+            };
             let (i, _) = opt(tag(".")).parse(i)?;
             eof(i)?;
             // CR 601.2f: `Minimum` is unreachable here — the direction axis only
@@ -1598,17 +1610,30 @@ fn find_prev_cast_from_zone_cost_modifier_mut(
     defs: &mut [AbilityDefinition],
 ) -> Option<&mut Option<CastCostModifier>> {
     fn walk(def: &mut AbilityDefinition) -> Option<&mut Option<CastCostModifier>> {
-        // CR 608.2c: only the `LingeringPermission` driver reaches
-        // `cast_from_zone::record_lingering_permissions`, the one site that
-        // stamps the rider onto the permissions the grant creates. The
-        // `DuringResolution` and `ResolutionWindow` drivers cast through
-        // `initiate_cast_during_resolution` / `open_resolution_cast_window`,
-        // neither of which has a slot for a cost modifier — absorbing the rider
-        // there would price the spell at its unmodified cost and silently
-        // report the clause as supported.
+        // CR 608.2c: the `LingeringPermission` driver reaches
+        // `cast_from_zone::record_lingering_permissions`, which stamps the rider
+        // onto the permissions the grant creates, and a paid `DuringResolution`
+        // cast of one known card carries it on its `GraveyardPaidCast` offer
+        // (Uvilda, Dean of Perfection: "you may cast it. It costs {4} less to
+        // cast this way."). The other `DuringResolution` casts and the
+        // `ResolutionWindow` driver have no slot for a cost modifier — absorbing
+        // the rider there would price the spell at its unmodified cost and
+        // silently report the clause as supported.
         let carries_rider = matches!(
             def.effect.as_ref(),
-            Effect::CastFromZone { driver, .. } if driver.is_lingering()
+            Effect::CastFromZone {
+                driver,
+                target,
+                without_paying_mana_cost,
+                alt_ability_cost,
+                duration,
+                ..
+            } if driver.is_lingering()
+                || (driver.is_during_resolution()
+                    && target.is_context_ref()
+                    && !without_paying_mana_cost
+                    && alt_ability_cost.is_none()
+                    && duration.is_none())
         );
         if carries_rider {
             if let Effect::CastFromZone {
@@ -13084,11 +13109,18 @@ pub(super) fn parse_distinct_category_target_constraint(
 
 pub(super) fn parse_controlled_by_same_player_target_constraint(text: &str) -> bool {
     let lower = text.to_lowercase();
-    let mut parser = preceded(
-        take_until::<_, _, OracleError<'_>>(CONTROLLED_BY_SAME_PLAYER),
-        tag(CONTROLLED_BY_SAME_PLAYER),
-    );
-    parser.parse(lower.as_str()).is_ok()
+    // "controlled by the same opponent" (Trial of Agony) relates the targets the
+    // same way; that they are an opponent's is the target phrase's own filter.
+    [
+        CONTROLLED_BY_SAME_PLAYER,
+        " controlled by the same opponent",
+    ]
+    .into_iter()
+    .any(|relation| {
+        preceded(take_until::<_, _, OracleError<'_>>(relation), tag(relation))
+            .parse(lower.as_str())
+            .is_ok()
+    })
 }
 
 /// The printed "from a single graveyard" target-set constraint phrase, shared by

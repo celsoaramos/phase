@@ -2826,7 +2826,16 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         demonstrative_object_ref,
         plural_object_pronoun_ref: trigger_plural_object_pronoun_ref_for_intervening_if(
             &if_condition,
-        ),
+        )
+        .or_else(|| {
+            // CR 607.2a + CR 608.2c: a head that compares the event's card with
+            // "one of the exiled cards" introduces the linked exile pile.
+            partial_def
+                .valid_card
+                .as_ref()
+                .is_some_and(filter_compares_name_with_linked_exile)
+                .then_some(TargetFilter::ExiledBySource)
+        }),
         intervening_population: trigger_intervening_population(&if_condition),
         in_trigger: true,
         // Fork (MagicFinder) — CR 603.2c + CR 608.2c: a batched card-move
@@ -19479,6 +19488,14 @@ fn trigger_intervening_population(if_condition: &Option<TriggerCondition>) -> Op
     Some(TargetFilter::Typed(typed))
 }
 
+/// CR 201.2 + CR 607.2a: whether a trigger's event card is qualified by the name
+/// of a card the source exiled.
+fn filter_compares_name_with_linked_exile(filter: &TargetFilter) -> bool {
+    matches!(filter, TargetFilter::Typed(typed) if typed
+        .properties
+        .contains(&FilterProp::SameNameAsExiledBySource))
+}
+
 fn trigger_plural_object_pronoun_ref_for_intervening_if(
     if_condition: &Option<TriggerCondition>,
 ) -> Option<TargetFilter> {
@@ -19542,11 +19559,39 @@ fn trigger_plural_object_pronoun_ref_for_intervening_if(
             _ => None,
         }
     }
+    /// CR 603.4 + CR 608.2c: "if all lands on the battlefield are Islands,
+    /// remove all flood counters from them" — a universal over a subtype is a
+    /// zero count of its complement, and the pronoun names the whole population
+    /// the universal ranged over, without the complement.
+    fn universally_quantified_objects(condition: &TriggerCondition) -> Option<TargetFilter> {
+        let TriggerCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::ObjectCount {
+                            filter: TargetFilter::Typed(complement),
+                        },
+                },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        } = condition
+        else {
+            return None;
+        };
+        let mut population = complement.clone();
+        match population.type_filters.pop()? {
+            TypeFilter::Non(inner) if matches!(*inner, TypeFilter::Subtype(_)) => {}
+            _ => return None,
+        }
+        (!population.type_filters.is_empty()).then_some(TargetFilter::Typed(population))
+    }
     let condition = if_condition.as_ref()?;
     if entails_nonempty_linked_exile_pool(condition) {
         return Some(TargetFilter::ExiledBySource);
     }
-    nonempty_counted_objects(condition).cloned()
+    nonempty_counted_objects(condition)
+        .cloned()
+        .or_else(|| universally_quantified_objects(condition))
 }
 
 /// CR 608.2k: When an intervening-if pins the trigger source off the
@@ -33586,9 +33631,17 @@ fn parse_play_card_trigger_subject(lower: &str) -> Option<PlayCardSubject> {
     // `parse_card_type_count_property` combinator is the single recognition
     // authority with the cast-subject path; an unrecognized tail fails the end
     // gate below, declining to `Unknown` rather than parsing without it.
-    let (after_with, card_filter) = opt(parse_card_type_count_property)
-        .parse(after_card.trim_start())
-        .ok()?;
+    // CR 201.2 + CR 607.2a: "with the same name as one of the exiled cards"
+    // (Search the City) qualifies the played card by the source's linked exile.
+    let (after_with, card_filter) = opt(alt((
+        parse_card_type_count_property,
+        verify(
+            super::oracle_target::parse_same_name_suffix,
+            |property: &FilterProp| matches!(property, FilterProp::SameNameAsExiledBySource),
+        ),
+    )))
+    .parse(after_card.trim_start())
+    .ok()?;
     let card_filter = card_filter
         .map(|prop| TargetFilter::Typed(TypedFilter::new(TypeFilter::Card).properties(vec![prop])));
     // CR 601.1a + CR 400.1: An optional "from <zone>" tail restricts the play

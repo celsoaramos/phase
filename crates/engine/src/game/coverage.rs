@@ -26,6 +26,7 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::Designation;
 use crate::types::ability::LabelChoiceRecord;
 use crate::types::ability::LinkedExileSelector;
+use crate::types::ability::ObjectHistoryClaim;
 use crate::types::ability::{
     filter_contains_filter_prop, AttackDefenderMatch, CombatDamageScope, TurnWindow,
 };
@@ -304,6 +305,8 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // casting.rs::player_mana_spend_permission_for_optional_spell.
             | StaticMode::SpendManaAsAnyColor { .. }
             | StaticMode::AdjustDieRolls { .. }
+            | StaticMode::CounterCeiling { .. }
+            | StaticMode::OutlivesSourceThisTurn
             // CR 121.6: CantDraw carries `who` (controller vs all_players) —
             // runtime enforcement is in game/effects/draw.rs::allowed_draw_count.
             | StaticMode::CantDraw { .. }
@@ -1512,6 +1515,16 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::AttackedDuringControllersLastTurn => {
                 parts.push("attacked during its controller's last turn".into())
             }
+            FilterProp::History { claim } => parts.push(
+                match claim {
+                    ObjectHistoryClaim::StartedTurnUntapped => "started the turn untapped",
+                    ObjectHistoryClaim::CombatSinceYourLastUpkeep { .. } => {
+                        "was in combat since your last upkeep"
+                    }
+                    ObjectHistoryClaim::MarkedBySource { .. } => "marked by this source",
+                }
+                .into(),
+            ),
             FilterProp::BlockedThisTurn => parts.push("blocked this turn".into()),
             FilterProp::FoughtThisTurn => parts.push("fought this turn".into()),
             FilterProp::EnlistedThisCombat => parts.push("enlisted a creature this combat".into()),
@@ -2292,6 +2305,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             crate::types::ability::NotedSelection::Latest => "the last number noted for it".into(),
         },
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
+        QuantityRef::TimesRegeneratedThisTurn => "times this regenerated this turn".into(),
         QuantityRef::CrewHistoryCount { relation } => match relation {
             crate::types::ability::CrewRelation::CrewedSource => {
                 "creatures that crewed it this turn".into()
@@ -13546,6 +13560,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::PropertyAggregate(..)
@@ -14191,6 +14206,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::SelfManaValue => ("SelfManaValue", Handled),
         QuantityRef::NotedForSource { .. } => ("NotedForSource", Handled),
         QuantityRef::TimesMutated => ("TimesMutated", Handled),
+        QuantityRef::TimesRegeneratedThisTurn => ("TimesRegeneratedThisTurn", Handled),
         QuantityRef::CrewHistoryCount { .. } => ("CrewHistoryCount", Handled),
         QuantityRef::Devoured { .. } => ("Devoured", Handled),
         QuantityRef::PropertyAggregate(_) => ("PropertyAggregate", Handled),

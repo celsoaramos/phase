@@ -1027,6 +1027,7 @@ fn special_action_registry_str(action: SpecialAction) -> &'static str {
         SpecialAction::Plot => "Plot",
         SpecialAction::UnlockDoor => "UnlockDoor",
         SpecialAction::TurnFaceUp => "TurnFaceUp",
+        SpecialAction::TurnMorphOrManifestFaceUp => "TurnMorphOrManifestFaceUp",
         SpecialAction::RollPlanarDie => "RollPlanarDie",
         SpecialAction::EndContinuousEffect => "EndContinuousEffect",
         SpecialAction::Foretell => "Foretell",
@@ -1042,6 +1043,7 @@ fn special_action_from_registry_str(s: &str) -> Option<SpecialAction> {
         "Plot" => Some(SpecialAction::Plot),
         "UnlockDoor" => Some(SpecialAction::UnlockDoor),
         "TurnFaceUp" => Some(SpecialAction::TurnFaceUp),
+        "TurnMorphOrManifestFaceUp" => Some(SpecialAction::TurnMorphOrManifestFaceUp),
         "RollPlanarDie" => Some(SpecialAction::RollPlanarDie),
         // CR 116.2c: this arm is NOT compiler-forced (`_ => None` below) —
         // omitting it silently breaks the registry string round-trip.
@@ -2887,6 +2889,16 @@ pub enum StaticMode {
         )]
         concession: crate::types::ability::ManaSpendPermission,
     },
+    /// CR 611.3b exception: "If ~ leaves the battlefield, this effect continues until
+    /// end of turn" (Titania's Song) — the source's continuous effects last to the end
+    /// of the turn it leaves in, still over whatever matches them.
+    OutlivesSourceThisTurn,
+    /// CR 704.5r: the affected permanent "can't have more than N <kind> counters on
+    /// it" (Rasputin Dreamweaver). The excess is removed as a state-based action.
+    CounterCeiling {
+        counter_type: super::counter::CounterType,
+        maximum: u32,
+    },
     /// CR 706.2 + CR 706.4: the source's controller may change a die roll they just made,
     /// before anything uses its result — "After you roll a die, you may pay 1 life. If you
     /// do, increase or decrease the result by 1" (Night Shift of the Living Dead), "Once
@@ -3319,6 +3331,8 @@ pub enum StaticModeKind {
     SkipStep,
     SpendManaAsAnyColor,
     AdjustDieRolls,
+    CounterCeiling,
+    OutlivesSourceThisTurn,
     PayLifeAsColoredMana,
     StepEndUnspentMana,
     UnspentManaLossCausesLifeLoss,
@@ -3545,6 +3559,8 @@ impl StaticMode {
             StaticMode::SkipStep { .. } => StaticModeKind::SkipStep,
             StaticMode::SpendManaAsAnyColor { .. } => StaticModeKind::SpendManaAsAnyColor,
             StaticMode::AdjustDieRolls { .. } => StaticModeKind::AdjustDieRolls,
+            StaticMode::CounterCeiling { .. } => StaticModeKind::CounterCeiling,
+            StaticMode::OutlivesSourceThisTurn => StaticModeKind::OutlivesSourceThisTurn,
             StaticMode::PayLifeAsColoredMana { .. } => StaticModeKind::PayLifeAsColoredMana,
             StaticMode::StepEndUnspentMana { .. } => StaticModeKind::StepEndUnspentMana,
             StaticMode::UnspentManaLossCausesLifeLoss => {
@@ -3727,6 +3743,8 @@ impl StaticMode {
             | StaticMode::SkipStep { .. }
             | StaticMode::SpendManaAsAnyColor { .. }
             | StaticMode::AdjustDieRolls { .. }
+            | StaticMode::CounterCeiling { .. }
+            | StaticMode::OutlivesSourceThisTurn
             | StaticMode::PayLifeAsColoredMana { .. }
             | StaticMode::StepEndUnspentMana { .. }
             | StaticMode::UnspentManaLossCausesLifeLoss
@@ -4175,6 +4193,8 @@ impl StaticMode {
             | StaticMode::SkipStep { .. }
             | StaticMode::SpendManaAsAnyColor { .. }
             | StaticMode::AdjustDieRolls { .. }
+            | StaticMode::CounterCeiling { .. }
+            | StaticMode::OutlivesSourceThisTurn
             | StaticMode::PayLifeAsColoredMana { .. }
             | StaticMode::StepEndUnspentMana { .. }
             | StaticMode::UnspentManaLossCausesLifeLoss
@@ -4760,6 +4780,8 @@ impl fmt::Display for StaticMode {
             StaticMode::SkipStep { step } => write!(f, "SkipStep({step:?})"),
             StaticMode::SpendManaAsAnyColor { .. } => write!(f, "SpendManaAsAnyColor"),
             StaticMode::AdjustDieRolls { .. } => write!(f, "AdjustDieRolls"),
+            StaticMode::CounterCeiling { .. } => write!(f, "CounterCeiling"),
+            StaticMode::OutlivesSourceThisTurn => write!(f, "OutlivesSourceThisTurn"),
             // CR 107.4f: K'rrik-class life-for-color payment substitution.
             StaticMode::PayLifeAsColoredMana { color } => {
                 write!(f, "PayLifeAsColoredMana({color:?})")

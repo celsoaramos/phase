@@ -13,6 +13,10 @@ use super::mana::{ManaColor, ManaPool};
 
 use crate::game::deck_loading::DeckEntry;
 
+fn is_no_upkeep(upkeeps: &[Option<u64>; 2]) -> bool {
+    upkeeps.iter().all(Option::is_none)
+}
+
 /// `skip_serializing_if` for zero-default turn-window counters: omitting them
 /// at rest keeps the StateUpdate wire shape identical to upstream (fixture +
 /// bandwidth budgets) while still transmitting live nonzero windows.
@@ -220,6 +224,11 @@ pub struct Player {
     /// conditions (I Bask in Your Silent Awe).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub opponent_spells_cast_since_own_last_turn: u32,
+    /// CR 503.1a: the game moments (timestamp counter) this player's two most
+    /// recent upkeeps began, the older first. "Since your last upkeep" in an
+    /// ability of the current upkeep reads from the older one.
+    #[serde(default, skip_serializing_if = "is_no_upkeep")]
+    pub upkeeps_began_at: [Option<u64>; 2],
     /// CR 121.1 + CR 504.1: Number of cards this player has drawn during the
     /// current step. Reset on every step transition (`turns.rs::advance_phase`)
     /// and at turn start (`start_next_turn`). Used by
@@ -359,6 +368,7 @@ impl Default for Player {
             cards_drawn_last_turn: 0,
             noncombat_damage_taken_last_turn: false,
             opponent_spells_cast_since_own_last_turn: 0,
+            upkeeps_began_at: [None; 2],
             cards_drawn_this_step: 0,
             speed: None,
             speed_trigger_used_this_turn: false,

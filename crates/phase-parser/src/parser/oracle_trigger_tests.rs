@@ -42417,6 +42417,14 @@ fn search_the_city_no_cards_exiled_gate_attaches_to_sacrifice_clause() {
         "expected Sacrifice clause, got {:?}",
         sacrifice.effect
     );
+    // CR 607.2a: with no card left in exile, "it" is the enchantment.
+    assert!(matches!(
+        &*sacrifice.effect,
+        Effect::Sacrifice {
+            target: TargetFilter::SelfRef,
+            ..
+        }
+    ));
 
     // CR 603.4-adjacent clause-level gate: EQ 0 (the polarity sibling of the
     // GE-1 bare existential), bridged to AbilityCondition::QuantityCheck.

@@ -330,6 +330,8 @@ pub enum InteractionManaSpecialAction {
     UnlockDoor,
     Plot,
     TurnFaceUp,
+    /// CR 702.37e / CR 701.40b: a morph cost, or a manifested card's mana cost.
+    TurnMorphOrManifestFaceUp,
     RollPlanarDie,
     /// CR 116.2c: pay a continuous effect's printed termination cost to end it.
     EndContinuousEffect,

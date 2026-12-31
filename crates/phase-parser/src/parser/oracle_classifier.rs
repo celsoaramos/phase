@@ -774,7 +774,10 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
     }
 
     // CR 706.2: "after you roll a die, you may …" and its kin change a roll that was made.
-    if super::oracle_static::is_die_adjustment_static(lower) {
+    if super::oracle_static::is_die_adjustment_static(lower)
+        // CR 704.5r: "~ can't have more than N <kind> counters on it".
+        || super::oracle_static::is_counter_ceiling_static(lower)
+    {
         return true;
     }
 
