@@ -4942,7 +4942,12 @@ fn collect_matching_triggers_inner(
                 // (CR 608.2c, `collect_completed_hand_discard`). `None` for
                 // non-batched triggers and for other batched triggers without
                 // a concrete `valid_card` filter.
-                let subject_match_count = if groups_simultaneous_occurrences(trig_def) {
+                let subject_match_count = if groups_simultaneous_occurrences(trig_def)
+                    || trig_def
+                        .valid_card
+                        .as_ref()
+                        .is_some_and(super::trigger_matchers::counts_spell_targets)
+                {
                     super::trigger_matchers::count_batched_trigger_subjects(
                         state,
                         trig_def,
@@ -18931,7 +18936,7 @@ fn latched_property_kind(
         FilterProp::Another => Some(LatchedRelativeProperty::Another),
         FilterProp::IsChosenCreatureType => Some(LatchedRelativeProperty::ChosenCreatureType),
         // Bound to a concrete subtype as the delayed trigger is created.
-        FilterProp::IsChosenPlaneswalkerType => return None,
+        FilterProp::IsChosenPlaneswalkerType | FilterProp::IsChosenLandType => return None,
         FilterProp::AttachedTo {
             to: AttachmentReferent::Source,
         } => Some(LatchedRelativeProperty::AttachedToDoubler),
@@ -21152,6 +21157,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // `OtherThanTriggerObject` exclusion.
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -21787,6 +21793,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // counterpart of `TargetFilter::HasChosenName`.
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor

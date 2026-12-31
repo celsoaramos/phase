@@ -1498,6 +1498,7 @@ fn parse_reveal_until_matched_set_to_zone<'a>(
             rest_order: DigRestOrder::Preserve,
             enters_under: None,
             optional_decline: None,
+            attach: None,
         },
     ))
 }
@@ -1713,6 +1714,17 @@ fn parse_reveal_until_rest_zone(lower: &str) -> Option<Zone> {
     // "in any order", "shuffles ... into their library", and the bare
     // "and the rest" with no zone phrase.
     Some(Zone::Library)
+}
+
+/// CR 701.3a: the object of "put that card onto the battlefield and attach ⟨object⟩ to
+/// it" (Shifting Shadow). `None` without that clause or when the object is unread.
+#[inline(never)]
+fn parse_attach_to_kept_card(lower: &str) -> Option<TargetFilter> {
+    let (_, (_, rest)) =
+        nom_primitives::split_once_on(lower, " onto the battlefield and attach ").ok()?;
+    let (_, (object, _)) = nom_primitives::split_once_on(rest, " to it").ok()?;
+    let (attachment, unread) = parse_target(object);
+    (unread.trim().is_empty() && !matches!(attachment, TargetFilter::Any)).then_some(attachment)
 }
 
 /// CR 401.4 + CR 608.2c: Detect both rest-pile zone and rest ordering for RevealUntil.
@@ -10390,6 +10402,7 @@ pub(super) fn apply_clause_continuation(
             rest_order: rest_ord,
             enters_under,
             optional_decline,
+            attach,
         } => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -10457,6 +10470,17 @@ pub(super) fn apply_clause_continuation(
                 }
                 *rest_order = rest_ord;
                 *effect_enters_under = enters_under;
+                // CR 701.3a + CR 608.2c: the kept card is the attachment's host.
+                if let Some(attachment) = attach {
+                    defs.push(AbilityDefinition::new(
+                        kind,
+                        Effect::Attach {
+                            attachment,
+                            target: TargetFilter::ParentTarget,
+                            selection: AttachSelection::default(),
+                        },
+                    ));
+                }
             }
         }
         ContinuationAst::NextSpellRider { modifier } => {
@@ -14487,6 +14511,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 rest_order,
                 enters_under,
                 optional_decline: None,
+                attach: None,
             })
         }
         // CR 701.20a: "put that card into your hand / onto the battlefield" after RevealUntil
@@ -14550,6 +14575,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 rest_order,
                 enters_under,
                 optional_decline,
+                attach: parse_attach_to_kept_card(&lower),
             })
         }
         // CR 701.20a: "put the rest" / "the rest on the bottom" / "put the revealed cards"

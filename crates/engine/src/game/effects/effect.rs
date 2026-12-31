@@ -2164,7 +2164,8 @@ pub(crate) fn snapshot_transient_modifications(
 
     modifications
         .iter()
-        .flat_map(|modification| latch_referent_color_protection(state, ability, modification))
+        .flat_map(|modification| latch_keyword_family(state, ability, modification))
+        .flat_map(|modification| latch_referent_color_protection(state, ability, &modification))
         .map(|modification| match &modification {
             ContinuousModification::AddDynamicPower { value }
                 if !quantity_expr_uses_recipient(value) =>
@@ -2469,6 +2470,39 @@ pub(crate) fn snapshot_transient_modifications(
             }
             _ => modification.clone(),
         })
+        .collect()
+}
+
+/// CR 608.2h + CR 611.2c: "creatures you control gain landwalk [if a creature you
+/// control has it]" (Concerted Effort) grants each keyword of the family the
+/// matching objects have as the effect is applied. Which ones is determined once,
+/// so a provider that later leaves or loses its keyword changes nothing. Every
+/// other modification passes through unchanged.
+fn latch_keyword_family(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    modification: &ContinuousModification,
+) -> Vec<ContinuousModification> {
+    let ContinuousModification::GrantKeywordsOfKind { kind, source } = modification else {
+        return vec![modification.clone()];
+    };
+    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    let mut providers: Vec<_> = state.objects.keys().copied().collect();
+    providers.sort_unstable_by_key(|id| id.0);
+    let mut keywords: Vec<crate::types::keywords::Keyword> = Vec::new();
+    for id in providers {
+        if !crate::game::filter::matches_target_filter(state, id, source, &ctx) {
+            continue;
+        }
+        for keyword in state.objects[&id].keywords.iter() {
+            if keyword.kind() == *kind && !keywords.contains(keyword) {
+                keywords.push(keyword.clone());
+            }
+        }
+    }
+    keywords
+        .into_iter()
+        .map(|keyword| ContinuousModification::AddKeyword { keyword })
         .collect()
 }
 

@@ -5050,6 +5050,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor

@@ -23,6 +23,10 @@ pub(crate) enum RuleStaticPredicate {
     MustBeBlocked {
         min_blockers: u32,
     },
+    /// CR 509.1c: "must be blocked by exactly one creature if able".
+    MustBeBlockedByExactly {
+        count: u32,
+    },
     Goaded,
     BlockOnlyCreaturesWithFlying,
     Shroud,
@@ -990,6 +994,20 @@ fn parse_grant_all_abilities_clause(
     .map(|(_, (_, kinds, source))| (kinds, source))
 }
 
+/// Splits "<ability grant by reference> and gets <P/T change>" at its "and". `None`
+/// unless the head is wholly such a grant.
+fn split_ability_grant_and_pt_change(text: &str) -> Option<(&str, &str)> {
+    let lower = text.to_lowercase();
+    let (_, (head, _)) = alt((
+        |i| nom_primitives::split_once_on(i, " and gets "),
+        |i| nom_primitives::split_once_on(i, " and get "),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    parse_grant_all_abilities_clause(head)?;
+    Some((&text[..head.len()], &text[head.len() + " and ".len()..]))
+}
+
 /// CR 602.5b + CR 602.5c: The "you may activate each of those abilities only once
 /// each turn" use-restriction rider that follows an ability-grant sentence, mapped
 /// to the typed `ActivationRestriction::OnlyOnceEachTurn`. Decomposed into its
@@ -1695,6 +1713,14 @@ pub(super) fn parse_continuous_modifications_for(
     // CR 208.1 + CR 205.3: "has the power, toughness, and creature types of
     // <object>" names every characteristic the clause changes.
     if let Some(modifications) = characteristics_of_object_modifications(&unquoted_lower) {
+        return modifications;
+    }
+
+    // "has all activated and triggered abilities of the exiled card and gets +X/+X,
+    // where X is …" (Idris, Soul of the TARDIS): an ability grant, then a P/T change.
+    if let Some((grant, change)) = split_ability_grant_and_pt_change(text) {
+        let mut modifications = parse_continuous_modifications(grant);
+        modifications.extend(parse_continuous_modifications(change));
         return modifications;
     }
 

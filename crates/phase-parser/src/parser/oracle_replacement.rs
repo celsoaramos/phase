@@ -7591,6 +7591,7 @@ fn quoted_rider_grant_is_unsupported(modification: &ContinuousModification) -> b
         ContinuousModification::CopyValues { .. }
         | ContinuousModification::CopyChosen
         | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. }
         | ContinuousModification::SetName { .. }
         | ContinuousModification::SetTextName { .. }
         | ContinuousModification::SubstituteTextWord { .. }

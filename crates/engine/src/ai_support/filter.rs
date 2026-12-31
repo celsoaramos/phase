@@ -1236,6 +1236,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::CanEnchant { .. }
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
+        | FilterProp::IsChosenLandType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
@@ -1522,6 +1523,7 @@ impl LegalityPoisonGates {
                     | StaticMode::MustBlockAttacker { .. }
                     | StaticMode::MustBeBlocked { .. }
                     | StaticMode::MustBeBlockedByAll { .. }
+                    | StaticMode::MustBeBlockedByExactly { .. }
                     | StaticMode::MaxBlockersEachCombat { .. }
                     | StaticMode::ExtraBlockers { .. }
                     | StaticMode::CanBlockShadow

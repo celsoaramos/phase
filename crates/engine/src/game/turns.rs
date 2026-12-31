@@ -4842,6 +4842,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDoesntCauseLifeLoss
         | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -4875,6 +4876,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantUntap
         | StaticMode::MustBeBlocked { .. }
         | StaticMode::MustBeBlockedByAll { .. }
+        | StaticMode::MustBeBlockedByExactly { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks

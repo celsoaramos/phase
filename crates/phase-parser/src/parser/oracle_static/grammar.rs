@@ -103,6 +103,11 @@ pub(crate) fn lower_rule_static(
             .affected(affected)
             .description(description.to_string())
         }
+        RuleStaticPredicate::MustBeBlockedByExactly { count } => {
+            StaticDefinition::new(StaticMode::MustBeBlockedByExactly { count })
+                .affected(affected)
+                .description(description.to_string())
+        }
         RuleStaticPredicate::Goaded => StaticDefinition::new(StaticMode::Goaded)
             .affected(affected)
             .description(description.to_string()),

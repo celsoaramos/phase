@@ -4684,18 +4684,25 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 def.optional_player = Some(super::subject::active_player_ref());
             } else if def.optional_for.is_none()
                 && def.optional_player.is_none()
-                && matches!(
+                && (matches!(
                     &*def.effect,
                     Effect::ChangeTargets {
                         forced_to: None,
                         ..
                     }
-                )
+                ) || (matches!(&*def.effect, Effect::TargetOnly { .. })
+                    && clause_ir
+                        .parsed
+                        .sub_ability
+                        .as_deref()
+                        .is_some_and(|sub| matches!(&*sub.effect, Effect::ChooseOneOf { .. }))))
                 && def.target_chooser.is_some()
             {
                 // CR 115.7d + CR 608.2d: "<player> may choose new targets for it"
                 // — the player who chooses the new targets (the node's
-                // `target_chooser`) is the one the may offers the choice to.
+                // `target_chooser`) is the one the may offers the choice to. "That
+                // attacking player may tap or untap target permanent" (Curse of
+                // Inertia) is the same: one player announces, decides and chooses.
                 def.optional_player = def.target_chooser.clone();
             } else if def.optional_for.is_none() && def.optional_player.is_none() {
                 def.optional_player =

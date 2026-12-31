@@ -14385,6 +14385,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::NumberRange { .. }
         | ChoiceType::Labeled { .. }
         | ChoiceType::LandType
+        | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
@@ -15293,6 +15294,8 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDoesntCauseLifeLoss
+        | StaticMode::MustBeBlockedByExactly { .. }
         | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -15451,7 +15454,8 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
-        | ContinuousModification::RemoveManaCost => false,
+        | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. } => false,
     }
 }
 

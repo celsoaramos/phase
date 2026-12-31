@@ -24147,6 +24147,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectCount
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
+        | QuantityRef::TriggeringDamageAmount
         | QuantityRef::TrackedSetSize
         | QuantityRef::FilteredTrackedSetSize { .. } => true,
         QuantityRef::PropertyAggregate(aggregate) => source_reads_chain_set(aggregate.source()),
@@ -32659,6 +32660,13 @@ fn lower_imperative_clause(
     // splitter.
     ctx.pending_damage_multi_target = None;
 
+    // CR 608.2d + CR 701.26a-b: "that attacking player may tap or untap target
+    // permanent" (Curse of Inertia) — the same shared-target choice under a subject.
+    let text_lower = text.to_lowercase();
+    if let Some(clause) = try_parse_tap_or_untap_choice(TextPair::new(text, &text_lower), ctx) {
+        return clause;
+    }
+
     if let Some(effect) = try_parse_drawn_this_turn_choice(text) {
         return parsed_clause(effect);
     }
@@ -36058,6 +36066,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::Speed { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
+            | QuantityRef::TriggeringDamageAmount
             | QuantityRef::EventContextPlayerCount { .. }
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
@@ -46055,6 +46064,26 @@ fn scoped_player_bare_object_choice(
     })
 }
 
+/// CR 608.2d: the subject of "that attacking player may tap or untap target
+/// permanent" (Curse of Inertia) also chooses between tapping and untapping.
+#[inline(never)]
+fn bind_tap_or_untap_chooser(clause: &mut ParsedEffectClause, subject: &TargetFilter) {
+    let player = match subject {
+        TargetFilter::TriggeringPlayer => PlayerFilter::TriggeringPlayer,
+        TargetFilter::ParentTargetController => PlayerFilter::ParentObjectTargetController,
+        _ => return,
+    };
+    if let Some(Effect::ChooseOneOf { chooser, .. }) = clause
+        .sub_ability
+        .as_deref_mut()
+        .map(|sub| &mut *sub.effect)
+    {
+        if *chooser == PlayerFilter::Controller {
+            *chooser = player;
+        }
+    }
+}
+
 fn target_announcer_from_subject(
     effect: &Effect,
     predicate_lower: &str,
@@ -47114,6 +47143,7 @@ fn lower_subject_predicate_ast_body(
             if let Some(chooser) =
                 target_announcer_from_subject(&clause.effect, &pred_lower, &affected)
             {
+                bind_tap_or_untap_chooser(&mut clause, &chooser);
                 ctx.target_chooser = Some(chooser);
             }
             if clause.multi_target.is_none() {
@@ -55748,6 +55778,14 @@ fn attach_same_is_true_keywords(def: &mut AbilityDefinition, keywords: &[Keyword
         return;
     };
     for keyword in keywords {
+        // CR 702.14a + CR 702.16a: a family word ("landwalk", "protection" —
+        // Concerted Effort) grants each keyword of that family a gating object has.
+        if let Some(family) = crate::parser::oracle_static::unqualified_keyword_family(keyword)
+            .and_then(|kind| crate::parser::oracle_static::keyword_family_grant(&template, kind))
+        {
+            static_abilities.push(family);
+            continue;
+        }
         let mut new_def = template.clone();
         for modification in &mut new_def.modifications {
             if let ContinuousModification::AddKeyword { keyword: kw } = modification {
@@ -57137,11 +57175,13 @@ pub(crate) fn parse_named_choice_object_with_text(
             max: None,
             distinctness: parse_number_distinctness(tail),
         })
-    } else if alt((tag::<_, _, E>("a land type"), tag("a nonbasic land type")))
-        .parse(rest)
-        .is_ok()
+    } else if let Ok((_, choice)) = alt((
+        value(ChoiceType::LandType, tag::<_, _, E>("a land type")),
+        value(ChoiceType::NonbasicLandType, tag("a nonbasic land type")),
+    ))
+    .parse(rest)
     {
-        Some(ChoiceType::LandType)
+        Some(choice)
     } else if let Ok((after_opponent, _)) = tag::<_, _, E>("an opponent").parse(rest) {
         // CR 608.2c + CR 608.2d: "choose an opponent WITH THE HIGHEST NUMBER"
         // (Itazura, Lingering Wick). The restriction is part of the instruction

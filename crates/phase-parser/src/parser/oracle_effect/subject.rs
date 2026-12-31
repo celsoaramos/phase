@@ -7888,10 +7888,21 @@ fn build_continuous_clause(
         });
     }
 
-    let modifications = parse_continuous_modifications(predicate_text);
+    let mut modifications = parse_continuous_modifications(predicate_text);
     if modifications.is_empty() {
         return None;
     }
+    // CR 113.11: "… and can't have hexproof or shroud" (Arcane Lighthouse) keeps the
+    // keywords off for the duration, as well as removing them now.
+    modifications.extend(
+        crate::parser::oracle_static::parse_cant_have_or_gain_keywords(
+            &predicate_text.to_lowercase(),
+        )
+        .into_iter()
+        .map(|keyword| ContinuousModification::AddStaticMode {
+            mode: StaticMode::CantHaveKeyword { keyword },
+        }),
+    );
 
     let affected = static_affected_for_application(&application);
 
@@ -8369,6 +8380,45 @@ fn monarch_subject_target(application: &SubjectApplication) -> Option<TargetFilt
     }
 }
 
+/// The trailing "[until end of turn] and gains <keywords>" of a "becomes a copy of
+/// <object>" clause, as a grant to the copy's recipients; the window printed before
+/// the "and" becomes the copy's `duration`. `None` when `rest` has no
+/// such tail or any part of it is unread.
+#[inline(never)]
+fn copy_clause_keyword_grant(
+    application: &SubjectApplication,
+    rest: &str,
+    duration: &mut Option<Duration>,
+) -> Option<Effect> {
+    let (grant, (copy_window, ..)) = (
+        opt(tag::<_, _, OracleError<'_>>(" until end of turn")),
+        tag(" and "),
+        peek(alt((tag("gains "), tag("gain ")))),
+    )
+        .parse(rest)
+        .ok()?;
+    let modifications = parse_continuous_modifications(grant);
+    if modifications.is_empty()
+        || !modifications
+            .iter()
+            .all(|m| matches!(m, ContinuousModification::AddKeyword { .. }))
+    {
+        return None;
+    }
+    if copy_window.is_some() {
+        *duration = Some(Duration::UntilEndOfTurn);
+    }
+    Some(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(static_affected_for_application(application))
+            .modifications(modifications)
+            .description(grant.to_string())],
+        duration: duration.clone(),
+        target: application.target.clone(),
+        end_cost: None,
+    })
+}
+
 fn build_become_clause(
     application: SubjectApplication,
     predicate: &str,
@@ -8664,7 +8714,7 @@ fn build_become_clause(
         // correctly. Falls through to (text.to_string(), None) when no
         // mid-sentence duration is present (Irma class).
         let (after_copy_owned, mid_sentence_duration) = strip_pre_except_duration(after_copy);
-        let duration = mid_sentence_duration.map(Some).unwrap_or(duration);
+        let mut duration = mid_sentence_duration.map(Some).unwrap_or(duration);
 
         // `parse_target` lower-cases internally; pass it the lowercase tail so
         // its returned remainder is also lowercase (we'll feed that to
@@ -8684,6 +8734,28 @@ fn build_become_clause(
                 .map(|(_, mods)| mods)
                 .unwrap_or_default();
         let recipient = copy_recipient_for_application(&application, &target);
+        if let Some(grant) = copy_clause_keyword_grant(&application, remainder, &mut duration) {
+            // CR 608.2c + CR 707.2: "… becomes a copy of target creature you control
+            // until end of turn and gains haste until end of turn" (March from Velis
+            // Vel) is one instruction. The grant isn't part of the copy, so it is a
+            // separate effect, and it goes first because the recipients stop matching
+            // their own description once they are copies.
+            let mut copy = AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::BecomeCopy {
+                    target,
+                    recipient,
+                    duration: duration.clone(),
+                    mana_value_limit: None,
+                    additional_modifications,
+                },
+            );
+            copy.duration = duration.clone();
+            let mut clause = super::parsed_clause(grant);
+            clause.duration = duration;
+            clause.sub_ability = Some(Box::new(copy));
+            return Some(clause);
+        }
         return Some(ParsedEffectClause {
             history: Vec::new(),
             damage_source_subject: None,

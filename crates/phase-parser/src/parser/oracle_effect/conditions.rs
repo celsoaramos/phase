@@ -4102,8 +4102,17 @@ fn parse_milled_shared_quality_head(i: &str) -> OracleResult<'_, (i32, bool, Sha
     ))
     .parse(i)?;
     let (i, nonland) = map(opt(tag(" nonland")), |m| m.is_some()).parse(i)?;
-    let (i, _) = tag(" cards that share a ").parse(i)?;
-    let (i, quality) = crate::parser::oracle_target::parse_shared_quality(i)?;
+    let (i, _) = tag(" cards that share ").parse(i)?;
+    // CR 205.2a: "share all their card types" (Demonic Covenant) compares the whole
+    // set of card types, not one type in common.
+    let (i, quality) = alt((
+        value(SharedQuality::CardTypeSet, tag("all their card types")),
+        preceded(
+            tag("a "),
+            crate::parser::oracle_target::parse_shared_quality,
+        ),
+    ))
+    .parse(i)?;
     let (i, _) = (
         alt((tag(" were "), tag(" are "))),
         alt((tag("milled"), tag("discarded"))),
@@ -7264,6 +7273,7 @@ fn quality_reads_as_the_same(quality: &SharedQuality) -> bool {
         | SharedQuality::CreatureType
         | SharedQuality::Color
         | SharedQuality::CardType
+        | SharedQuality::CardTypeSet
         | SharedQuality::PermanentType
         | SharedQuality::LandType => false,
     }
@@ -14742,6 +14752,38 @@ fn parse_die_result_condition(lower: &str) -> Option<AbilityCondition> {
         .parse(lower)
         .ok()
         .map(|(rest, _)| rest)?;
+    // "the result is greater than the damage dealt or the result is 12" (Sword of
+    // Hours): two tests of the same roll.
+    if let Ok((_, (first, second))) = nom_primitives::split_once_on(lower, " or the result is ") {
+        return Some(AbilityCondition::Or {
+            conditions: vec![
+                parse_die_result_condition(first)?,
+                parse_die_result_condition(&format!("the result is {second}"))?,
+            ],
+        });
+    }
+    // CR 603.7c: "the damage dealt" is the triggering damage, not the roll.
+    if let Ok((_, comparator)) = all_consuming(terminated(
+        alt((
+            value(
+                Comparator::GT,
+                tag::<_, _, OracleError<'_>>("greater than "),
+            ),
+            value(Comparator::LT, tag("less than ")),
+            value(Comparator::EQ, tag("equal to ")),
+        )),
+        tag("the damage dealt"),
+    ))
+    .parse(rest)
+    {
+        return Some(AbilityCondition::PreviousEffectAmount {
+            comparator,
+            rhs: QuantityExpr::Ref {
+                qty: QuantityRef::TriggeringDamageAmount,
+            },
+            channel: DamageChannel::Total,
+        });
+    }
     // CR 706.2: the threshold is a number ("6 or higher") or a quantity ("equal
     // to or less than the number of Robots you control" — Clowning Around).
     let (comparator, rhs) = parse_comparison_suffix(rest)

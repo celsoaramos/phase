@@ -986,6 +986,10 @@ pub(crate) enum ContinuationAst {
         /// into your hand" zone, or the bottom-of-library rest pile by default).
         /// `None` → mandatory kept destination (absorbs into `kept_destination`).
         optional_decline: Option<Zone>,
+        /// CR 701.3a: "put that card onto the battlefield and attach ⟨object⟩ to it"
+        /// (Shifting Shadow) — what is attached to the kept card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attach: Option<TargetFilter>,
     },
     /// CR 701.20a: "puts those cards into [zone]" after RevealUntil — the entire
     /// revealed pile (the matching card AND everything revealed before it) goes

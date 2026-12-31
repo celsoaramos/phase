@@ -1336,6 +1336,9 @@ pub(crate) fn try_split_and_must_attack_block(text: &str) -> Option<Vec<StaticDe
                     }]
                 },
             ),
+            map(super::shared::parse_must_be_blocked_by_exactly, |count| {
+                vec![StaticMode::MustBeBlockedByExactly { count }]
+            }),
             value(
                 vec![StaticMode::Goaded],
                 alt((tag::<_, _, VE>("is goaded"), tag("are goaded"))),

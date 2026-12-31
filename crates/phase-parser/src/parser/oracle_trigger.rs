@@ -7466,6 +7466,14 @@ fn hoist_unless_pay_modifier(
     let Some(unless_pos) = tp.find(" unless ") else {
         return (text.to_string(), None);
     };
+    // CR 113.3 + CR 118.12: an "unless" inside a quoted ability belongs to the ability
+    // the effect gives ("create a … token with \"{1}, Sacrifice this token: Counter
+    // target noncreature spell unless its controller pays {1}.\"" — Mage's
+    // Attendant), never to the trigger that gives it.
+    let quotes_before = text[..unless_pos].chars().filter(|c| *c == '"').count();
+    if quotes_before % 2 == 1 {
+        return (text.to_string(), None);
+    }
 
     // CR 603.7a + CR 118.12a (issue #4369): when the "unless you pay" lives in a
     // DELAYED-trigger sentence ("At the beginning of [the/your] next ..., sacrifice
@@ -22064,7 +22072,10 @@ fn try_parse_event(
         if subject_is_player(subject) {
             def.valid_source = Some(subject.clone());
         } else {
-            def.valid_card = Some(subject.clone());
+            // CR 303.4b + CR 301.5a: "an enchanted creature … attacks" names any
+            // enchanted creature, not the one this ability's source enchants
+            // (Kestia, the Cultivator, bestowed).
+            def.valid_card = Some(attack_rider_source_independent(subject.clone()));
         }
         def.attack_target_filter = attack_target_filter;
         // CR 603.2 + CR 508.1b: a `who`-headed relative clause narrows the
@@ -30318,6 +30329,18 @@ pub(crate) fn parse_post_spell_modifier(modifier: &str) -> Option<TargetFilter> 
                 TypedFilter::default().properties(vec![prop]),
             ));
         }
+    }
+
+    // CR 115.9b: "with one or more targets" (Voracious Bibliophile).
+    if all_consuming(tag::<_, _, OracleError<'_>>("with one or more targets"))
+        .parse(modifier)
+        .is_ok()
+    {
+        return Some(TargetFilter::Typed(TypedFilter::default().properties(
+            vec![FilterProp::Targets {
+                filter: Box::new(TargetFilter::Any),
+            }],
+        )));
     }
 
     // CR 107.3a + CR 202.1: "with {X} in its mana cost" (Brass Infiniscope) /

@@ -2847,7 +2847,8 @@ pub fn collect_blocker_allowed_statics(state: &GameState) -> Vec<(ObjectId, Stat
 pub fn collect_must_be_blocked_statics(state: &GameState) -> Vec<(ObjectId, StaticDefinition)> {
     // CR 509.1c: O(1) presence gate — skip the sweep when neither discriminant is present.
     if !(static_kind_present(state, StaticModeKind::MustBeBlocked)
-        || static_kind_present(state, StaticModeKind::MustBeBlockedByAll))
+        || static_kind_present(state, StaticModeKind::MustBeBlockedByAll)
+        || static_kind_present(state, StaticModeKind::MustBeBlockedByExactly))
     {
         return Vec::new();
     }
@@ -2855,7 +2856,9 @@ pub fn collect_must_be_blocked_statics(state: &GameState) -> Vec<(ObjectId, Stat
         .filter(|(_, def)| {
             matches!(
                 def.mode,
-                StaticMode::MustBeBlocked { .. } | StaticMode::MustBeBlockedByAll { .. }
+                StaticMode::MustBeBlocked { .. }
+                    | StaticMode::MustBeBlockedByAll { .. }
+                    | StaticMode::MustBeBlockedByExactly { .. }
             )
         })
         .map(|(src, def)| (src.id, def.clone()))
@@ -3194,20 +3197,34 @@ fn cant_block_sources(
 /// source id (re-resolves the controller for `FilterContext`). The bare and
 /// filtered forms are the same CR 509.1c blocking requirement parameterized on
 /// the blocker-set axis; `MustBeBlockedByAll` is a distinct requirement handled
-/// by its own loop. The fourth element is the requirement's blocker minimum
-/// ("must be blocked by two or more creatures if able" → 2).
+/// by its own loop. The fourth element is how many blockers obey the requirement
+/// ("must be blocked by two or more creatures if able" → `2..=u32::MAX`; "by exactly
+/// one creature" → `1..=1`).
 fn must_be_blocked_requirements_for_attacker<'a>(
     state: &'a GameState,
     attacker_id: ObjectId,
     precomputed: &'a [(ObjectId, StaticDefinition)],
-) -> impl Iterator<Item = (Option<&'a TargetFilter>, ObjectId, Option<PlayerId>, u32)> + 'a {
+) -> impl Iterator<
+    Item = (
+        Option<&'a TargetFilter>,
+        ObjectId,
+        Option<PlayerId>,
+        std::ops::RangeInclusive<u32>,
+    ),
+> + 'a {
     // CR 611.2c + CR 109.5: the third element is the installing-player anchor
     // snapshotted at graft time (`StaticDefinition::source_controller`). `None`
     // = resolve the controller from the carrier (permanent-static lures).
     must_be_blocked_statics_for_attacker_from_precomputed(state, attacker_id, precomputed)
         .filter_map(|(def, src_id)| match &def.mode {
-            StaticMode::MustBeBlocked { by, min_blockers } => {
-                Some((by.as_ref(), src_id, def.source_controller, *min_blockers))
+            StaticMode::MustBeBlocked { by, min_blockers } => Some((
+                by.as_ref(),
+                src_id,
+                def.source_controller,
+                *min_blockers..=u32::MAX,
+            )),
+            StaticMode::MustBeBlockedByExactly { count } => {
+                Some((None, src_id, def.source_controller, *count..=*count))
             }
             _ => None, // MustBeBlockedByAll handled by its own loop
         })
@@ -3580,9 +3597,9 @@ enum BlockDeclarationRequirement {
         by: Option<TargetFilter>,
         source: ObjectId,
         anchor: Option<PlayerId>,
-        /// CR 509.1c: the requirement is obeyed only once this many distinct
-        /// matching blockers block the attacker.
-        min_blockers: u32,
+        /// CR 509.1c: the requirement is obeyed only while the number of distinct
+        /// matching blockers of the attacker is in this range.
+        blockers: std::ops::RangeInclusive<u32>,
     },
     Every {
         blocker: ObjectId,
@@ -3620,6 +3637,15 @@ struct BlockDeclarationConstraints {
     /// and requirement, whether any later local choice can satisfy it. This
     /// avoids rescanning the Cartesian product at every search node.
     future_requirement_satisfaction: Vec<Vec<bool>>,
+    /// For every remaining blocker-choice index, the most requirements those
+    /// blockers can count toward together: each blocker takes one local choice, so
+    /// this bounds how many requirements can still become obeyed.
+    future_requirement_capacity: Vec<usize>,
+    /// The most requirements one blocker/attacker pair counts toward.
+    max_requirements_per_pair: usize,
+    /// Whether how many requirements a local choice obeys depends on the choices
+    /// made before it ("must be blocked by exactly one creature").
+    order_choices_by_prefix: bool,
 }
 
 /// Flatten and deduplicate `valid_block_targets` into the legal (blocker,
@@ -3656,19 +3682,20 @@ fn must_be_blocked_requirements(
             .filter(|info| info.defending_player == player)
         {
             let attacker = info.object_id;
-            for (by, source, anchor, min_blockers) in
+            for (by, source, anchor, blockers) in
                 must_be_blocked_requirements_for_attacker(state, attacker, &must_be_blocked)
             {
+                let minimum = *blockers.start();
                 let requirement = BlockDeclarationRequirement::Attacker {
                     attacker,
                     by: by.cloned(),
                     source,
                     anchor,
-                    min_blockers,
+                    blockers,
                 };
                 // CR 509.1c: a requirement no legal declaration can obey (too
                 // few matching blockers) places no demand on the declaration.
-                if requirement_is_satisfied(state, &requirement, pairs) {
+                if counting_blockers(state, &requirement, pairs) >= minimum {
                     requirements.push(requirement);
                 }
             }
@@ -3829,12 +3856,40 @@ impl BlockDeclarationConstraints {
             future_requirement_satisfaction[choice_index] = remaining;
         }
 
+        let mut future_requirement_capacity = vec![0; choices.len() + 1];
+        let mut max_requirements_per_pair = 1;
+        for choice_index in (0..choices.len()).rev() {
+            let mut widest = 0;
+            for choice in &choices[choice_index] {
+                let counted = requirements
+                    .iter()
+                    .filter(|requirement| {
+                        choice
+                            .iter()
+                            .any(|pair| requirement_counts_pair(state, requirement, *pair))
+                    })
+                    .count();
+                widest = widest.max(counted);
+                if choice.len() == 1 {
+                    max_requirements_per_pair = max_requirements_per_pair.max(counted);
+                }
+            }
+            future_requirement_capacity[choice_index] =
+                future_requirement_capacity[choice_index + 1] + widest;
+        }
+        let order_choices_by_prefix = requirements
+            .iter()
+            .any(|requirement| matches!(requirement, BlockDeclarationRequirement::Attacker { .. }));
+
         Self {
             player,
             max_new_blockers: distinct_blocker_allowance(state, player),
             choices,
             requirements,
             future_requirement_satisfaction,
+            future_requirement_capacity,
+            max_requirements_per_pair,
+            order_choices_by_prefix,
         }
     }
 
@@ -3857,33 +3912,37 @@ impl BlockDeclarationConstraints {
     /// Memoize the optimistic score for the exact requirement state at this
     /// blocker-choice frontier. The cached value intentionally ignores hard
     /// legality: it is only an upper bound, so a wider bound can cost work but
-    /// can never prune a legal CR 509.1c witness.
-    fn partial_score_upper_bound(
+    /// can never prune a legal CR 509.1c witness. Returns the score of
+    /// `assignments` themselves and that bound.
+    fn partial_score_bounds(
         &self,
         state: &GameState,
         choice_index: usize,
         assignments: &[(ObjectId, ObjectId)],
         upper_bound_memo: &mut HashMap<(usize, Vec<bool>), u32>,
-    ) -> u32 {
+    ) -> (u32, u32) {
         let satisfied: Vec<bool> = self
             .requirements
             .iter()
             .map(|requirement| self.requirement_is_satisfied(state, requirement, assignments))
             .collect();
+        let score = satisfied.iter().filter(|obeyed| **obeyed).count() as u32;
         let key = (choice_index, satisfied.clone());
         if let Some(&upper_bound) = upper_bound_memo.get(&key) {
-            return upper_bound;
+            return (score, upper_bound);
         }
-        let upper_bound = satisfied
+        let attainable = satisfied
             .iter()
             .enumerate()
             .filter(|(requirement_index, is_satisfied)| {
-                **is_satisfied
-                    || self.future_requirement_satisfaction[choice_index][*requirement_index]
+                !**is_satisfied
+                    && self.future_requirement_satisfaction[choice_index][*requirement_index]
             })
-            .count() as u32;
+            .count()
+            .min(self.future_requirement_capacity[choice_index]) as u32;
+        let upper_bound = score + attainable;
         upper_bound_memo.insert(key, upper_bound);
-        upper_bound
+        (score, upper_bound)
     }
 
     fn max_free_score(&self, state: &GameState) -> u32 {
@@ -3961,21 +4020,29 @@ impl BlockDeclarationConstraints {
         // CR 509.1b: Each nonempty choice uses one distinct blocker. Once the
         // cap is filled, the only remaining legal choices are empty.
         let complete = index == self.choices.len() || remaining_blockers == 0;
-        let upper_bound = if complete {
-            self.score_with_state(state, chosen)
+        let (score, upper_bound) = if complete {
+            let score = self.score_with_state(state, chosen);
+            (score, score)
         } else {
-            self.partial_score_upper_bound(state, index, chosen, upper_bound_memo)
+            self.partial_score_bounds(state, index, chosen, upper_bound_memo)
         };
         // A final declaration can only grow from this prefix. When the best
         // possible score merely ties the incumbent, a longer prefix cannot
         // improve the shortest-witness tie break; an equal-length prefix can
         // improve it only if it is lexicographically earlier. This preserves
         // the existing score → length → lex ordering exactly while cutting the
-        // wide-board equal-score Cartesian tail.
+        // wide-board equal-score Cartesian tail. Each requirement still to be
+        // obeyed takes at least one more pair, so a prefix already past the
+        // incumbent lexicographically, whose shortest completion is no shorter,
+        // cannot improve it either.
+        let missing = best.1.saturating_sub(score) as usize;
+        let shortest = chosen.len() + missing.div_ceil(self.max_requirements_per_pair);
         if upper_bound < best.1
             || (upper_bound == best.1
-                && (chosen.len() > best.0.len()
-                    || (chosen.len() == best.0.len() && *chosen >= best.0)))
+                && (shortest > best.0.len()
+                    || (chosen.len() == best.0.len() && *chosen >= best.0)
+                    || (shortest == best.0.len()
+                        && chosen.as_slice() > &best.0[..chosen.len().min(best.0.len())])))
         {
             return;
         }
@@ -3989,7 +4056,20 @@ impl BlockDeclarationConstraints {
             }
             return;
         }
-        for choice in &self.choices[index] {
+        // Try first the choices that obey the most requirements together with the
+        // prefix, so the first descent spreads blockers over attackers that each
+        // want their own ("must be blocked by exactly one creature").
+        let mut order: Vec<usize> = (0..self.choices[index].len()).collect();
+        if self.order_choices_by_prefix {
+            order.sort_by_cached_key(|&choice| {
+                let start = chosen.len();
+                chosen.extend(self.choices[index][choice].iter().copied());
+                let score = self.score_with_state(state, chosen);
+                chosen.truncate(start);
+                std::cmp::Reverse(score)
+            });
+        }
+        for choice in order.into_iter().map(|choice| &self.choices[index][choice]) {
             let start = chosen.len();
             chosen.extend(choice.iter().copied());
             self.search_free(
@@ -4088,24 +4168,26 @@ fn requirement_is_satisfied(
         | BlockDeclarationRequirement::Every { blocker, attacker } => {
             assignments.contains(&(*blocker, *attacker))
         }
-        BlockDeclarationRequirement::Attacker {
-            attacker,
-            min_blockers,
-            ..
-        } => {
-            let mut blockers: Vec<ObjectId> = assignments
-                .iter()
-                .filter(|(blocker, aid)| {
-                    *aid == *attacker
-                        && requirement_counts_pair(state, requirement, (*blocker, *aid))
-                })
-                .map(|(blocker, _)| *blocker)
-                .collect();
-            blockers.sort_unstable();
-            blockers.dedup();
-            blockers.len() >= *min_blockers as usize
+        BlockDeclarationRequirement::Attacker { blockers, .. } => {
+            blockers.contains(&counting_blockers(state, requirement, assignments))
         }
     }
+}
+
+/// CR 509.1c: how many distinct blockers of `assignments` count toward `requirement`.
+fn counting_blockers(
+    state: &GameState,
+    requirement: &BlockDeclarationRequirement,
+    assignments: &[(ObjectId, ObjectId)],
+) -> u32 {
+    let mut blockers: Vec<ObjectId> = assignments
+        .iter()
+        .filter(|pair| requirement_counts_pair(state, requirement, **pair))
+        .map(|(blocker, _)| *blocker)
+        .collect();
+    blockers.sort_unstable();
+    blockers.dedup();
+    blockers.len() as u32
 }
 
 /// CR 509.1c: whether one blocker/attacker pair counts toward obeying

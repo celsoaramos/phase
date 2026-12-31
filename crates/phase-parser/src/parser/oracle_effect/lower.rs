@@ -18723,6 +18723,7 @@ fn apply_where_x_continuous_modification(
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. }
         // No dynamic quantity to rebind: scalar designation payload only.
         | ContinuousModification::ChangeControllerToDesignation { .. } => {}
     }
@@ -18900,6 +18901,7 @@ fn rebind_target_anaphor_continuous_modification(
         | ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::RemoveManaCost
+        | ContinuousModification::CopyExceptionIf { .. }
         // No dynamic quantity to rebind: scalar designation payload only.
         | ContinuousModification::ChangeControllerToDesignation { .. } => {}
     }

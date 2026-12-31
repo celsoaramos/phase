@@ -2369,7 +2369,12 @@ fn parse_single_cast_clause(rest: &str) -> Option<Vec<ManaSpendRestriction>> {
         return Some(vec![restriction]);
     }
 
-    if spell_part.contains("of the chosen type") {
+    // "a creature spell of the chosen type or a legendary creature spell" (The
+    // Ringhart Crest) is two clauses, read by the disjunction arm.
+    if let Ok((_, (_, after))) = nom_primitives::split_once_on(spell_part, "of the chosen type") {
+        if tag::<_, _, OracleError<'_>>(" or ").parse(after).is_ok() {
+            return None;
+        }
         return Some(vec![ManaSpendRestriction::ChosenCreatureType]);
     }
 

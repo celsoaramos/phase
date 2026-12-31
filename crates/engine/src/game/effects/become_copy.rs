@@ -129,6 +129,51 @@ pub fn resolve(
     apply_copy_values_to_recipients(state, ability, &recipient, copy, events)
 }
 
+/// CR 707.9f: keeps each exception that applies only if the copy is or has certain
+/// characteristics when it does, and drops it when it doesn't, reading what the copy
+/// would be with every other exception (`values` plus the unconditional ones).
+pub(crate) fn settle_conditional_copy_exceptions(
+    values: &CopiableValues,
+    modifications: Vec<ContinuousModification>,
+) -> Vec<ContinuousModification> {
+    use crate::types::ability::CopyExceptionCondition;
+    if !modifications
+        .iter()
+        .any(|m| matches!(m, ContinuousModification::CopyExceptionIf { .. }))
+    {
+        return modifications;
+    }
+    let mut core_types = values.card_types.core_types.clone();
+    let mut keywords: Vec<_> = values.keywords.iter().map(|k| k.kind()).collect();
+    for modification in &modifications {
+        match modification {
+            ContinuousModification::SetCardTypes { core_types: set } => core_types = set.clone(),
+            ContinuousModification::AddType { core_type } => core_types.push(*core_type),
+            ContinuousModification::RemoveType { core_type } => {
+                core_types.retain(|t| t != core_type)
+            }
+            ContinuousModification::AddKeyword { keyword } => keywords.push(keyword.kind()),
+            _ => {}
+        }
+    }
+    modifications
+        .into_iter()
+        .filter_map(|modification| match modification {
+            ContinuousModification::CopyExceptionIf {
+                condition,
+                modification,
+            } => match condition {
+                CopyExceptionCondition::HasCoreType { core_type } => {
+                    core_types.contains(&core_type)
+                }
+                CopyExceptionCondition::LacksKeyword { keyword } => !keywords.contains(&keyword),
+            }
+            .then_some(*modification),
+            other => Some(other),
+        })
+        .collect()
+}
+
 /// CR 707.9b: settles a P/T copy exception that names the copying object's own
 /// power or toughness into its fixed value, read before the copy effect exists.
 fn settle_own_pt_copy_exception(
@@ -206,6 +251,9 @@ pub(crate) fn apply_precomputed_copy_values(
         additional_modifications,
         effect_kind,
     } = copy;
+
+    let additional_modifications =
+        settle_conditional_copy_exceptions(&values, additional_modifications);
 
     // CR 707.9b + CR 718.3b: "its power and toughness are equal to this
     // creature's power and toughness" (Hulking Metamorph) reads the copying
@@ -557,6 +605,8 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType
             | ContinuousModification::SetChosenName
+            // CR 707.9f: settled before classification.
+            | ContinuousModification::CopyExceptionIf { .. }
             | ContinuousModification::SubstituteTextWord { .. } => Self::Layered(modification),
             ContinuousModification::SetName { name } => {
                 Self::Fold(FoldableCopyException::SetName { name })
