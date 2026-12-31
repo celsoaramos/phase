@@ -35273,24 +35273,31 @@ mod tests {
         );
     }
 
-    /// The exact Wyll's Reversal clause has an unsupported trailing target
-    /// cardinality rider. It must not be claimed by the all-consuming stack
-    /// target arm; the positive `Some` guard proves the ordinary choose path
-    /// still reaches a real AST instead of failing before the boundary check.
+    /// CR 115.9a: Wyll's Reversal's trailing "with one or more targets" is a
+    /// counted target property on both stack legs, so the all-consuming stack
+    /// target arm claims the whole clause; the ordinary choose path still
+    /// reaches a real AST.
     #[test]
     fn choose_target_stack_grammar_respects_wyll_reversal_boundary() {
         let text = "Choose target spell or ability with one or more targets.";
         let lower = text.to_lowercase();
         let result = parse_choose_ast(text, &lower, &mut ParseContext::default())
             .expect("Wyll's Reversal target clause must reach a choose AST");
+        let ChooseImperativeAst::TargetOnly {
+            target: target @ TargetFilter::Or { .. },
+        } = result
+        else {
+            panic!("the Wyll's Reversal clause must be one Or target: {result:?}");
+        };
         assert!(
-            !matches!(
-                result,
-                ChooseImperativeAst::TargetOnly {
-                    target: TargetFilter::Or { .. }
+            filter_contains_filter_prop(&target, &|property| matches!(
+                property,
+                FilterProp::ChosenTargetCount {
+                    comparator: crate::types::ability::Comparator::GE,
+                    count: 1,
                 }
-            ),
-            "the unsupported Wyll's Reversal rider must not be swallowed as a complete Or target"
+            )),
+            "\"with one or more targets\" must be a counted target property: {target:?}"
         );
 
         let ordinary = "Choose target creature.";
