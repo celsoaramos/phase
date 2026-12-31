@@ -9117,3 +9117,53 @@ fn x_cant_be_zero_beside_a_kicker_x_is_an_announcement_floor() {
     );
     assert!(r.additional_cost.is_some());
 }
+
+/// CR 601.2f: a top-of-library cast permission's "by <cost> in addition to
+/// paying their other costs" rider is an additional cost on the permission (Into
+/// the Pit), while the "rather than pay its mana cost" rider stays an
+/// alternative one (Bolas's Citadel).
+#[test]
+fn top_of_library_permission_carries_an_additional_or_alternative_cost() {
+    use crate::types::ability::{AbilityCost, SacrificeRequirement, TypeFilter};
+    use crate::types::statics::{CastCostMode, StaticMode};
+    let extra = |oracle: &str, name: &str| {
+        let r = parse(oracle, name, &[], &["Enchantment"], &[]);
+        r.statics
+            .iter()
+            .find_map(|s| match &s.mode {
+                StaticMode::TopOfLibraryCastPermission { extra_cost, .. } => {
+                    Some(extra_cost.clone())
+                }
+                _ => None,
+            })
+            .expect("the permission is read")
+    };
+    let pit = extra(
+        "You may look at the top card of your library any time.\nYou may cast spells from the top of your library by sacrificing a nonland permanent in addition to paying their other costs.",
+        "Into the Pit",
+    )
+    .expect("the sacrifice is a cost of the permission");
+    assert_eq!(pit.mode, CastCostMode::Additional);
+    let AbilityCost::Sacrifice(sacrifice) = &pit.cost else {
+        panic!("expected a sacrifice, got {:?}", pit.cost);
+    };
+    assert_eq!(sacrifice.requirement, SacrificeRequirement::count(1));
+    let TargetFilter::Typed(typed) = &sacrifice.target else {
+        panic!(
+            "expected a typed permanent filter, got {:?}",
+            sacrifice.target
+        );
+    };
+    assert!(typed.type_filters.contains(&TypeFilter::Permanent));
+    assert!(typed
+        .type_filters
+        .contains(&TypeFilter::Non(Box::new(TypeFilter::Land))));
+
+    let citadel = extra(
+        "You may look at the top card of your library any time.\nYou may play lands and cast spells from the top of your library. If you cast a spell this way, pay life equal to its mana value rather than pay its mana cost.\n{T}, Sacrifice ten nonland permanents: Each opponent loses 10 life.",
+        "Bolas's Citadel",
+    )
+    .expect("the life payment is a cost of the permission");
+    assert_eq!(citadel.mode, CastCostMode::Alternative);
+    assert!(matches!(citadel.cost, AbilityCost::PayLife { .. }));
+}

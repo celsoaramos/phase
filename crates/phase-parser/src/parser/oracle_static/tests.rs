@@ -35407,7 +35407,7 @@ fn top_of_library_cast_permission_realmwalker() {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
             frequency,
-            ref alt_cost,
+            extra_cost: ref alt_cost,
             ..
         } => {
             assert_eq!(play_mode, CardPlayMode::Cast);
@@ -35446,7 +35446,7 @@ fn top_of_library_cast_permission_future_sight_compound() {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
             frequency,
-            ref alt_cost,
+            extra_cost: ref alt_cost,
             ..
         } => {
             assert_eq!(play_mode, CardPlayMode::Play);
@@ -35474,7 +35474,7 @@ fn top_of_library_object_form_unconditional() {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
             frequency,
-            ref alt_cost,
+            extra_cost: ref alt_cost,
             ..
         } => {
             assert_eq!(play_mode, CardPlayMode::Play);
@@ -35659,7 +35659,7 @@ fn top_of_library_object_form_alt_cost_rider() {
     match &def.mode {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
-            alt_cost,
+            extra_cost: alt_cost,
             ..
         } => {
             assert_eq!(*play_mode, CardPlayMode::Play);
@@ -35685,7 +35685,7 @@ fn top_of_library_object_form_gate_with_alt_cost_rider() {
     match &def.mode {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
-            alt_cost,
+            extra_cost: alt_cost,
             ..
         } => {
             assert_eq!(*play_mode, CardPlayMode::Play);
@@ -35743,7 +35743,7 @@ fn top_of_library_cast_permission_crystal_skull_historic_disjunctive() {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
             frequency,
-            ref alt_cost,
+            extra_cost: ref alt_cost,
             ..
         } => {
             assert_eq!(play_mode, CardPlayMode::Play);
@@ -35793,7 +35793,7 @@ fn top_of_library_cast_permission_locked_hothouse_mixed_disjunctive() {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
             frequency,
-            ref alt_cost,
+            extra_cost: ref alt_cost,
             ..
         } => {
             assert_eq!(play_mode, CardPlayMode::Play);
@@ -35870,7 +35870,7 @@ fn top_of_library_cast_permission_rejects_partial_as_long_as_condition() {
 }
 
 /// CR 118.9 + CR 119.4: Bolas's Citadel — compound permission line carrying
-/// a same-line alt-cost rider must lower with `alt_cost: Some(PayLife {
+/// a same-line alt-cost rider must lower with `extra_cost: Some(PayLife {
 /// SelfManaValue })`. Verifies the rider scanner correctly slices into the
 /// "If you cast a spell this way, ..." sentence inside the same line.
 #[test]
@@ -35885,7 +35885,11 @@ fn top_of_library_cast_permission_bolas_alt_cost() {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
             frequency: CastFrequency::Unlimited,
-            alt_cost: Some(crate::types::ability::AbilityCost::PayLife { amount }),
+            extra_cost:
+                Some(crate::types::statics::CastExtraCost {
+                    cost: crate::types::ability::AbilityCost::PayLife { amount },
+                    mode: crate::types::statics::CastCostMode::Alternative,
+                }),
             ..
         } => {
             assert_eq!(play_mode, CardPlayMode::Play);
@@ -35967,7 +35971,7 @@ fn top_of_library_cast_permission_once_per_turn_disjunctive() {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
             frequency,
-            ref alt_cost,
+            extra_cost: ref alt_cost,
             ..
         } => {
             assert_eq!(play_mode, CardPlayMode::Play);
@@ -36036,7 +36040,7 @@ fn the_fourth_doctor_full_card_parse() {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
             frequency,
-            alt_cost,
+            extra_cost: alt_cost,
             when_used,
             ..
         } => {
@@ -39329,7 +39333,7 @@ fn assemble_the_players_once_per_turn_top_of_library() {
         StaticMode::TopOfLibraryCastPermission {
             play_mode,
             frequency,
-            alt_cost,
+            extra_cost: alt_cost,
             ..
         } => {
             assert_eq!(*play_mode, CardPlayMode::Cast);
@@ -39424,7 +39428,7 @@ fn top_of_library_frequency_display_roundtrip() {
         mana_spend_permission: None,
         play_mode: CardPlayMode::Cast,
         frequency: CastFrequency::Unlimited,
-        alt_cost: None,
+        extra_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
@@ -39434,7 +39438,7 @@ fn top_of_library_frequency_display_roundtrip() {
         mana_spend_permission: None,
         play_mode: CardPlayMode::Cast,
         frequency: CastFrequency::OncePerTurn,
-        alt_cost: None,
+        extra_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
@@ -39602,7 +39606,11 @@ fn top_of_library_non_gains_riders_stay_unclaimed() {
             "{name}'s rider is not a gains rider and must not be attached, got {:?}",
             permission.mode
         );
-        let StaticMode::TopOfLibraryCastPermission { alt_cost, .. } = &permission.mode else {
+        let StaticMode::TopOfLibraryCastPermission {
+            extra_cost: alt_cost,
+            ..
+        } = &permission.mode
+        else {
             unreachable!("matched above");
         };
         assert_eq!(
@@ -39655,7 +39663,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
         mana_spend_permission: None,
         play_mode: CardPlayMode::Cast,
         frequency: CastFrequency::Unlimited,
-        alt_cost: None,
+        extra_cost: None,
         enters_modifications: crate::types::ability::PendingEntersModifications {
             modifications: vec![ContinuousModification::AddKeyword {
                 keyword: Keyword::Haste,
@@ -39679,7 +39687,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
         mana_spend_permission: None,
         play_mode: CardPlayMode::Cast,
         frequency: CastFrequency::Unlimited,
-        alt_cost: None,
+        extra_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,

@@ -18811,8 +18811,9 @@ pub struct TopOfLibraryCastLatch {
     pub spell_id: ObjectId,
     pub source: ObjectId,
     pub frequency: crate::types::statics::CastFrequency,
+    /// CR 118.9 + CR 601.2f: the elected permission's non-mana cost rider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alt_cost: Option<AbilityCost>,
+    pub extra_cost: Option<crate::types::statics::CastExtraCost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana_spend_permission: Option<crate::types::ability::ManaSpendPermission>,
     /// CR 611.3d + CR 601.2a: the elected permission's gains rider, kept from
@@ -18830,6 +18831,26 @@ pub struct TopOfLibraryCastLatch {
     /// trigger, kept from announcement (The Fourth Doctor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
+}
+
+impl TopOfLibraryCastLatch {
+    /// CR 118.9: the alternative cost the elected permission pays in place of
+    /// the mana cost (Bolas's Citadel).
+    pub fn alternative_cost(&self) -> Option<&AbilityCost> {
+        self.extra_cost
+            .as_ref()
+            .filter(|extra| extra.mode == crate::types::statics::CastCostMode::Alternative)
+            .map(|extra| &extra.cost)
+    }
+
+    /// CR 601.2f: the additional cost the elected permission adds to the
+    /// spell's other costs (Into the Pit).
+    pub fn additional_cost(&self) -> Option<&AbilityCost> {
+        self.extra_cost
+            .as_ref()
+            .filter(|extra| extra.mode == crate::types::statics::CastCostMode::Additional)
+            .map(|extra| &extra.cost)
+    }
 }
 
 /// CR 601.2f + CR 601.2h + CR 614.1c: a graveyard permission's terms as they

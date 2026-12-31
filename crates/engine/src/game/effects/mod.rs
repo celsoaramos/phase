@@ -15205,9 +15205,9 @@ fn static_mode_reads_filter_population(
         StaticMode::GraveyardCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
-        StaticMode::TopOfLibraryCastPermission { alt_cost, .. } => {
-            alt_cost.as_ref().is_some_and(has_cost)
-        }
+        StaticMode::TopOfLibraryCastPermission { extra_cost, .. } => extra_cost
+            .as_ref()
+            .is_some_and(|extra| has_cost(&extra.cost)),
         StaticMode::ExileCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),

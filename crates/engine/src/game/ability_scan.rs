@@ -9720,11 +9720,11 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             .or(scan_pending_enters(enters_modifications, mode)),
         StaticMode::TopOfLibraryCastPermission {
             library,
-            alt_cost,
+            extra_cost,
             enters_modifications,
             ..
         } => scan_controller_ref(library)
-            .or(cost_opt(alt_cost.as_ref(), mode))
+            .or(cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode))
             .or(scan_pending_enters(enters_modifications, mode)),
         StaticMode::MayLookAtTopOfLibrary { library } => scan_controller_ref(library),
         // CR 607.2e: the mode itself names only a zone and a property.

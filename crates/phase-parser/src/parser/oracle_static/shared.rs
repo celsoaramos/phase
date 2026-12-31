@@ -3837,7 +3837,7 @@ fn parse_gated_top_card_look_and_cast(tp: &TextPair<'_>) -> Option<Vec<StaticDef
         mana_spend_permission: None,
         play_mode,
         frequency: CastFrequency::Unlimited,
-        alt_cost: None,
+        extra_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,

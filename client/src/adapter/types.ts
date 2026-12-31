@@ -1514,7 +1514,8 @@ export interface TopOfLibraryCastLatch {
   spell_id: ObjectId;
   source: ObjectId;
   frequency: CastFrequency;
-  alt_cost?: SerializedAbilityCost;
+  /** CR 118.9 + CR 601.2f: the permission's alternative or additional cost rider. */
+  extra_cost?: CastExtraCost | null;
   // Mirrors the engine `ManaSpendPermission` enum (fieldless variants,
   // serialized as bare strings).
   mana_spend_permission?: "AnyTypeOrColor" | "AnyColor";

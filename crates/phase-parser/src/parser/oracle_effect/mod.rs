@@ -11162,7 +11162,7 @@ fn parse_standing_top_library_permission(input: &str) -> OracleResult<'_, Effect
                         library,
                         play_mode,
                         frequency: CastFrequency::Unlimited,
-                        alt_cost: None,
+                        extra_cost: None,
                         mana_spend_permission: None,
                         enters_modifications: Default::default(),
                         enters_with_counter: None,

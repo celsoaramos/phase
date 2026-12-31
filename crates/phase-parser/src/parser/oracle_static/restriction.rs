@@ -3705,6 +3705,22 @@ fn parse_cast_permission_additional_cost_rider(trailing: &str) -> (&str, Additio
     }
 }
 
+/// CR 118.9 + CR 601.2f: The cost rider of a top-of-library cast permission:
+/// the alternative "if you cast a spell this way, pay … rather than pay its
+/// mana cost" (Bolas's Citadel) or the additional "by <cost> in addition to
+/// paying their other costs" (Into the Pit). `None` declines the permission:
+/// an additional rider whose cost is not modeled must not become a cast that
+/// skips that cost.
+fn top_of_library_extra_cost(trailing: &str, text: &str) -> Option<Option<CastExtraCost>> {
+    if let Some(cost) = parse_top_of_library_alt_cost_rider(trailing, text) {
+        return Some(Some(CastExtraCost {
+            cost,
+            mode: CastCostMode::Alternative,
+        }));
+    }
+    parse_optional_additional_cast_cost(trailing).map(|(_, extra)| extra)
+}
+
 fn parse_optional_additional_cast_cost(trailing: &str) -> Option<(&str, Option<CastExtraCost>)> {
     match parse_cast_permission_additional_cost_rider(trailing) {
         (_, AdditionalCostRider::Unmodeled) => None,
@@ -4595,7 +4611,7 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     // a spell this way, pay life equal to its mana value rather than pay its mana
     // cost." (Valgavoth, Terror Eater). Reuses the shared
     // `try_parse_alt_cost_rider` authority (the same helper that stamps
-    // `TopOfLibraryCastPermission.alt_cost`), so the recognized cost shapes stay
+    // `TopOfLibraryCastPermission.extra_cost`), so the recognized cost shapes stay
     // in lockstep with the top-of-library Bolas's Citadel class. When present the
     // rider IS the only permitted remainder.
     let tail = after_riders.trim_start();
@@ -5550,7 +5566,10 @@ fn parse_spend_spell_scope(lower: &str) -> Option<TargetFilter> {
 /// The optional alt-cost rider (Bolas: "If you cast a spell this way, pay
 /// life equal to its mana value rather than paying its mana cost.") is
 /// recognised via the existing `oracle_effect::try_parse_alt_cost_rider`
-/// helper and stamped into `StaticMode::TopOfLibraryCastPermission.alt_cost`.
+/// helper and stamped into `StaticMode::TopOfLibraryCastPermission.extra_cost`
+/// as an alternative cost; Into the Pit's "by sacrificing a nonland permanent
+/// in addition to paying their other costs" is stamped there as an additional
+/// one (see [`top_of_library_extra_cost`]).
 ///
 /// CR 611.3d: the optional gains rider (Thundermane Dragon: "If you cast a
 /// creature spell this way, it gains haste until end of turn.") is recognised
@@ -5596,7 +5615,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
         lower,
         "you may play lands and cast spells from the top of your library",
     ) {
-        let alt_cost = parse_top_of_library_alt_cost_rider(rest, text);
+        let extra_cost = top_of_library_extra_cost(rest, text)?;
         let enters_modifications = top_of_library_gains_rider(rest);
         let enters_with_counter = top_of_library_counter_rider(rest);
         let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
@@ -5606,7 +5625,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             // CR 601.2a: inherit the once-per-turn cap stripped above (the
             // shipping Bolas's Citadel form has no prefix → Unlimited).
             frequency,
-            alt_cost,
+            extra_cost,
             enters_modifications,
             enters_with_counter,
             when_used: None,
@@ -5659,7 +5678,10 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             mana_spend_permission: None,
             play_mode,
             frequency,
-            alt_cost,
+            extra_cost: alt_cost.map(|cost| CastExtraCost {
+                cost,
+                mode: CastCostMode::Alternative,
+            }),
             // The object form's fail-closed trailing validator admits no gains
             // rider (no printed object-form card carries one).
             enters_modifications: Default::default(),
@@ -5699,7 +5721,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
 
     let (filter, _) = parse_type_phrase_folding(&cleaned);
 
-    let alt_cost = parse_top_of_library_alt_cost_rider(trailing, text);
+    let extra_cost = top_of_library_extra_cost(trailing, text)?;
     let enters_modifications = top_of_library_gains_rider(trailing);
     let enters_with_counter = top_of_library_counter_rider(trailing);
 
@@ -5708,7 +5730,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
         mana_spend_permission: None,
         play_mode,
         frequency,
-        alt_cost,
+        extra_cost,
         enters_modifications,
         enters_with_counter,
         when_used: None,
@@ -6045,7 +6067,7 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
         }
     };
 
-    let alt_cost = parse_top_of_library_alt_cost_rider(trailing, text);
+    let extra_cost = top_of_library_extra_cost(trailing, text)?;
     let enters_modifications = top_of_library_gains_rider(trailing);
     let enters_with_counter = top_of_library_counter_rider(trailing);
 
@@ -6054,7 +6076,7 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
         mana_spend_permission: None,
         play_mode: CardPlayMode::Play,
         frequency,
-        alt_cost,
+        extra_cost,
         enters_modifications,
         enters_with_counter,
         when_used: None,

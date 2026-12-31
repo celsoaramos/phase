@@ -49263,3 +49263,186 @@ fn thieving_skydiver_kicked_x_cant_be_zero_and_steals_the_equipment() {
         }
     );
 }
+
+// Into the Pit — "You may look at the top card of your library any time. / You
+// may cast spells from the top of your library by sacrificing a nonland
+// permanent in addition to paying their other costs."
+
+/// What casting the top card under Into the Pit asked and did.
+#[derive(Debug, PartialEq, Eq)]
+struct PitOutcome {
+    /// The permanents offered for the sacrifice: (Into the Pit, the fodder
+    /// creature, a land).
+    offered: (bool, bool, bool),
+    fodder: Zone,
+    pit: Zone,
+    cast_giant: Zone,
+}
+
+/// P0 controls Into the Pit, a Hill Giant to sacrifice and four Mountains, and
+/// has a Hill Giant on top of the library. P0 casts the top giant with
+/// {3}{R} in the pool and sacrifices the fodder giant.
+fn into_the_pit_casts_the_top_card() -> Option<PitOutcome> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::game_state::PayCostKind;
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let pit = s.add_real_card(P0, "Into the Pit", Zone::Battlefield, db);
+    let fodder = s.add_real_card(P0, "Hill Giant", Zone::Battlefield, db);
+    let mountain = s.add_real_card(P0, "Mountain", Zone::Battlefield, db);
+    for _ in 0..3 {
+        s.add_real_card(P0, "Mountain", Zone::Battlefield, db);
+    }
+    let top = s.add_real_card(P0, "Hill Giant", Zone::Library, db);
+    s.add_real_card(P0, "Mountain", Zone::Library, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    assert_eq!(runner.state().players[0].library.front(), Some(&top));
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Red, ManaType::Red, ManaType::Red, ManaType::Red],
+    );
+    assert!(try_cast(&mut runner, top), "the top card is castable");
+    let mut offered = None;
+    for _ in 0..10 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => break,
+            WaitingFor::PayCost {
+                kind: PayCostKind::Sacrifice,
+                choices,
+                ..
+            } => {
+                offered = Some((
+                    choices.contains(&pit),
+                    choices.contains(&fodder),
+                    choices.contains(&mountain),
+                ));
+                GameAction::SelectCards {
+                    cards: vec![fodder],
+                }
+            }
+            other => panic!("unexpected prompt while casting from the top: {other:?}"),
+        };
+        runner.act(action).expect("answer the cast prompt");
+    }
+    resolve_stack(&mut runner);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    Some(PitOutcome {
+        offered: offered.expect("the sacrifice is asked for"),
+        fodder: zone(fodder),
+        pit: zone(pit),
+        cast_giant: zone(top),
+    })
+}
+
+#[test]
+fn into_the_pit_casts_from_the_top_by_sacrificing_a_nonland_permanent() {
+    let Some(outcome) = into_the_pit_casts_the_top_card() else {
+        return;
+    };
+    assert_eq!(
+        outcome,
+        PitOutcome {
+            offered: (true, true, false),
+            fodder: Zone::Graveyard,
+            pit: Zone::Battlefield,
+            cast_giant: Zone::Battlefield,
+        }
+    );
+}
+
+#[derive(Debug, PartialEq)]
+struct FalcoOutcome {
+    /// The creatures offered for the removal: (the Grizzly Bears with a
+    /// +1/+1 counter, Falco Spara with the shield counter it enters with, a
+    /// Hill Giant with no counter).
+    offered: (bool, bool, bool),
+    bear_counters: u32,
+    cast_bear: Zone,
+}
+
+/// P0 controls Falco Spara, Pactweaver, a Grizzly Bears with a +1/+1 counter
+/// and a Hill Giant with none, and has a Grizzly Bears on top of the library. P0 casts the top
+/// bear with {1}{G} in the pool and removes the counter from the bear on the
+/// battlefield.
+fn falco_spara_casts_the_top_card() -> Option<FalcoOutcome> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::counter::CounterType;
+    use engine::types::game_state::{CounterRemoveChoice, PayCostKind};
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let falco = s.add_real_card(P0, "Falco Spara, Pactweaver", Zone::Battlefield, db);
+    let bear = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    s.with_counter(bear, CounterType::Plus1Plus1, 1);
+    let giant = s.add_real_card(P0, "Hill Giant", Zone::Battlefield, db);
+    let top = s.add_real_card(P0, "Grizzly Bears", Zone::Library, db);
+    s.add_real_card(P0, "Mountain", Zone::Library, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    assert_eq!(runner.state().players[0].library.front(), Some(&top));
+    assert_eq!(
+        runner.state().objects[&falco]
+            .counters
+            .get(&CounterType::Shield)
+            .copied(),
+        Some(1),
+        "Falco Spara enters with a shield counter"
+    );
+    give_mana(&mut runner, 0, &[ManaType::Green, ManaType::Green]);
+    assert!(try_cast(&mut runner, top), "the top card is castable");
+    let mut offered = None;
+    for _ in 0..10 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => break,
+            WaitingFor::PayCost {
+                kind: PayCostKind::RemoveCounter { .. },
+                choices,
+                ..
+            } => {
+                offered = Some((
+                    choices.contains(&bear),
+                    choices.contains(&falco),
+                    choices.contains(&giant),
+                ));
+                GameAction::SelectCards { cards: vec![bear] }
+            }
+            WaitingFor::RemoveCountersChoice { .. } => GameAction::ChooseCountersToRemove {
+                selections: vec![CounterRemoveChoice {
+                    counter_type: CounterType::Plus1Plus1,
+                    count: 1,
+                }],
+            },
+            other => panic!("unexpected prompt while casting from the top: {other:?}"),
+        };
+        runner.act(action).expect("answer the cast prompt");
+    }
+    resolve_stack(&mut runner);
+    let state = runner.state();
+    Some(FalcoOutcome {
+        offered: offered.expect("the counter removal is asked for"),
+        bear_counters: state.objects[&bear]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        cast_bear: state.objects[&top].zone,
+    })
+}
+
+#[test]
+fn falco_spara_casts_from_the_top_by_removing_a_counter() {
+    let Some(outcome) = falco_spara_casts_the_top_card() else {
+        return;
+    };
+    assert_eq!(
+        outcome,
+        FalcoOutcome {
+            offered: (true, true, false),
+            bear_counters: 0,
+            cast_bear: Zone::Battlefield,
+        }
+    );
+}

@@ -71489,7 +71489,7 @@ fn thundermane_static_route_carries_duration_rider() {
         });
     let StaticMode::TopOfLibraryCastPermission {
         play_mode,
-        alt_cost,
+        extra_cost: alt_cost,
         enters_modifications,
         ..
     } = &permission.mode
