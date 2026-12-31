@@ -9866,6 +9866,11 @@ pub enum FilterProp {
     HasActivatedAbility {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<ActivatedAbilityKind>,
+        /// CR 702.177a + CR 602.1: `Some(tag)` narrows to an activated ability
+        /// that comes from that keyword ("with an exhaust ability" — Sala, Deck
+        /// Boss), read off the ability's `ability_tag`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tag: Option<AbilityTag>,
     },
     /// CR 113.1 + CR 113.3: Matches objects that currently have no abilities:
     /// no keyword, activated, triggered, replacement, or static abilities.

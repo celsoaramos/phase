@@ -6764,7 +6764,10 @@ mod tests {
             assert!(
                 typed
                     .properties
-                    .contains(&FilterProp::HasActivatedAbility { kind: None }),
+                    .contains(&FilterProp::HasActivatedAbility {
+                        kind: None,
+                        tag: None,
+                    }),
                 "{typed:?}"
             );
             assert!(

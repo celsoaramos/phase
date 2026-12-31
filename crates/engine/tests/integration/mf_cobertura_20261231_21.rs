@@ -469,3 +469,56 @@ fn rankle_does_nothing_when_the_life_is_not_paid() {
     }
     assert_eq!(zone(r, run.rankle), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// "Each creature you control with an exhaust ability has haste."
+// ---------------------------------------------------------------------------
+
+const SALA: &str = "Each creature you control with an exhaust ability has haste.\nWhenever you activate an exhaust ability that isn't a mana ability, copy it. You may choose new targets for the copy.";
+
+const EXHAUSTER: &str = "Exhaust — {2}: Put two +1/+1 counters on this creature. (Activate each exhaust ability only once.)";
+
+fn has_haste(runner: &GameRunner, id: ObjectId) -> bool {
+    runner.state().objects[&id]
+        .keywords
+        .iter()
+        .any(|k| matches!(k, engine::types::keywords::Keyword::Haste))
+}
+
+/// Sala on the battlefield beside one creature with an exhaust ability, one
+/// with an ordinary activated ability and one opponent creature with exhaust.
+#[test]
+fn sala_gives_haste_only_to_own_creatures_with_an_exhaust_ability() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Sala, Deck Boss", 2, 3, SALA);
+    let exhauster = s
+        .add_creature_from_oracle(P0, "Exhauster", 2, 2, EXHAUSTER)
+        .id();
+    let pinger = s
+        .add_creature_from_oracle(P0, "Pinger", 1, 1, "{2}: Put a +1/+1 counter on this creature.")
+        .id();
+    let theirs = s
+        .add_creature_from_oracle(P1, "Their Exhauster", 2, 2, EXHAUSTER)
+        .id();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert!(has_haste(&runner, exhauster), "own exhaust creature has haste");
+    // Control: an ordinary activated ability is not an exhaust ability, and
+    // the opponent's creature is not one Sala's controller controls.
+    assert!(!has_haste(&runner, pinger));
+    assert!(!has_haste(&runner, theirs));
+}
+
+/// Control: without Sala the exhaust creature has no haste.
+#[test]
+fn exhaust_creature_has_no_haste_without_sala() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let exhauster = s
+        .add_creature_from_oracle(P0, "Exhauster", 2, 2, EXHAUSTER)
+        .id();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert!(!has_haste(&runner, exhauster));
+}
