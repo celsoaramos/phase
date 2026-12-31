@@ -27467,6 +27467,16 @@ pub enum PerpetualModification {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         keywords: Vec<crate::types::keywords::Keyword>,
     },
+    /// Digital-only Alchemy (no CR entry for "perpetually"; the type change
+    /// itself is CR 205.1b): "[object] perpetually becomes a/an [card types]"
+    /// — adds core card types to the card's persistent type baseline, keeping
+    /// every type and subtype it already had (Turbocharged Escape: "It
+    /// perpetually becomes an artifact creature" on a chosen Vehicle). Only
+    /// permanent card types are produced by the parser; a subtype in the
+    /// phrase fails the clause closed.
+    AddCoreTypes {
+        core_types: Vec<crate::types::card_type::CoreType>,
+    },
     /// Digital-only Alchemy (no CR entry for "perpetually"; the cost change itself
     /// is CR 601.2f): "[card] perpetually gains \"This spell costs {N} less/more to
     /// cast\"" — records a permanent self-referential cast-cost modifier, realized

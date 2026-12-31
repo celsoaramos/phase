@@ -2355,6 +2355,7 @@ fn perpetual_modification_direction(modification: &PerpetualModification) -> Eff
         }
         PerpetualModification::GrantKeywords { keywords } => perpetual_keyword_sign(keywords),
         PerpetualModification::Become { .. }
+        | PerpetualModification::AddCoreTypes { .. }
         | PerpetualModification::SetBasePowerToughness { .. } => EffectPolarity::Contextual,
         PerpetualModification::ModifyCost { mode, .. } => match mode {
             engine::types::statics::CostModifyMode::Reduce => EffectPolarity::Beneficial,

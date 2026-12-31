@@ -20934,6 +20934,12 @@ fn parse_effect_clause_fallback(
         return parsed_clause(effect);
     }
 
+    // Digital-only Alchemy: "[it/~] perpetually becomes a/an [card types]" —
+    // persistent card-type addition (Turbocharged Escape).
+    if let Some(effect) = try_parse_perpetual_add_core_types(tp, ctx) {
+        return parsed_clause(effect);
+    }
+
     // Digital-only Alchemy: "[~/this creature] perpetually becomes a [subtypes]
     // with base power and toughness N/N [and gains [keyword(s)]]" — persistent
     // type change + base P/T + keyword grant (Second Little Pig).
@@ -21181,6 +21187,80 @@ fn try_parse_intensify(tp: TextPair) -> Option<Effect> {
     tail_done(rest).then_some(Effect::Intensify {
         scope: IntensityScope::Source,
         amount,
+    })
+}
+
+/// Digital-only Alchemy (no CR entry for "perpetually"; CR 205.1b for the type
+/// change): "[subject] perpetually become(s) a/an [card type(s)]" →
+/// [`Effect::ApplyPerpetual`] with [`PerpetualModification::AddCoreTypes`]
+/// (Turbocharged Escape: "Then choose a Vehicle you control. It perpetually
+/// becomes an artifact creature.").
+///
+/// Subjects: the self list (`~`, "this creature", …, `TargetFilter::Any`) and
+/// a bare "it" ONLY when the same chain has a chosen/targeted referent
+/// (`ParentTarget`) or a just-created object (`LastCreated`). The "it" of a
+/// trigger with neither (Pep, Raucous Raider's exiled top card) is not bound
+/// to the trigger's subject here: the clause stays a gap rather than
+/// retyping the wrong object. Every word after the article must be a
+/// permanent card type, and the clause must end there.
+fn try_parse_perpetual_add_core_types(tp: TextPair, ctx: &ParseContext) -> Option<Effect> {
+    use crate::types::ability::PerpetualModification;
+
+    let lower = tp.lower;
+    let (rest, target) = if let Ok((rest, _)) =
+        tag::<_, _, OracleError<'_>>("it perpetually ").parse(lower)
+    {
+        let target = match counter::counter_anaphor_created_token_binding("it", ctx) {
+            Some(target) => target,
+            None if ctx.parent_target_available || ctx.chosen_tracked_set_pending() => {
+                TargetFilter::ParentTarget
+            }
+            None => return None,
+        };
+        (rest, target)
+    } else {
+        let after_subject = ["~ ", "this creature ", "this permanent ", "this card "]
+            .iter()
+            .find_map(|subject| {
+                tag::<_, _, OracleError<'_>>(*subject)
+                    .parse(lower)
+                    .ok()
+                    .map(|(rest, _)| rest)
+            })?;
+        let (rest, _) = tag::<_, _, OracleError<'_>>("perpetually ")
+            .parse(after_subject)
+            .ok()?;
+        (rest, TargetFilter::Any)
+    };
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("becomes an "),
+        tag::<_, _, OracleError<'_>>("becomes a "),
+        tag::<_, _, OracleError<'_>>("become an "),
+        tag::<_, _, OracleError<'_>>("become a "),
+    ))
+    .parse(rest)
+    .ok()?;
+    let words = rest.trim_end_matches('.').trim();
+    let mut core_types = Vec::new();
+    for word in words.split(' ') {
+        let core_type = match word {
+            "artifact" => CoreType::Artifact,
+            "creature" => CoreType::Creature,
+            "enchantment" => CoreType::Enchantment,
+            "land" => CoreType::Land,
+            _ => return None,
+        };
+        if !core_types.contains(&core_type) {
+            core_types.push(core_type);
+        }
+    }
+    if core_types.is_empty() {
+        return None;
+    }
+    Some(Effect::ApplyPerpetual {
+        target,
+        modification: PerpetualModification::AddCoreTypes { core_types },
+        selection: Default::default(),
     })
 }
 
@@ -21777,9 +21857,33 @@ fn try_parse_perpetual_modify_pt_dynamic(tp: TextPair) -> Option<Effect> {
         Source,
     }
 
+    // Keywords from a leading "gains <keyword(s)> and " before the P/T verb
+    // (Dina, Flesh Sower: "It perpetually gains trample and gets +X/+X, where
+    // X is ~'s power"). The leading "perpetually" scopes over the compound
+    // verb phrase, exactly as in the fixed "gets +N/+M and gains …" shape, so
+    // the keywords ride the same `ModifyPowerToughness` payload.
+    let mut keywords = Vec::new();
+
     // Subject dispatch (mirrors the fixed arm's heads).
     let (delta_text, target, subject) =
         if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("it perpetually ").parse(head_lower) {
+            let rest = match alt((
+                tag::<_, _, OracleError<'_>>("gains "),
+                tag::<_, _, OracleError<'_>>("gain "),
+            ))
+            .parse(rest)
+            {
+                Ok((after_gain, _)) => {
+                    let (granted, after_keywords) =
+                        sequence::parse_keyword_grant_list(after_gain)?;
+                    let (after_and, _) = tag::<_, _, OracleError<'_>>(" and ")
+                        .parse(after_keywords)
+                        .ok()?;
+                    keywords = granted;
+                    after_and
+                }
+                Err(_) => rest,
+            };
             let (rest, _) = alt((
                 tag::<_, _, OracleError<'_>>("gets "),
                 tag::<_, _, OracleError<'_>>("get "),
@@ -21874,9 +21978,9 @@ fn try_parse_perpetual_modify_pt_dynamic(tp: TextPair) -> Option<Effect> {
         modification: crate::types::ability::PerpetualModification::ModifyPowerToughness {
             power: bind(power_value)?,
             toughness: bind(toughness_value)?,
-            // No printed dynamic inner carries a keyword rider; the mixed
-            // shape stays fixed-form-only and fails closed here.
-            keywords: Vec::new(),
+            // Only the "it perpetually gains <keyword(s)> and gets +X/+X"
+            // head fills this; every other dynamic head leaves it empty.
+            keywords,
         },
         selection: Default::default(),
     })
