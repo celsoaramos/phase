@@ -3893,7 +3893,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
-        | Effect::SplitBlockers { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }

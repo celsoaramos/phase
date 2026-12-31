@@ -5636,7 +5636,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
-        | Effect::SplitBlockers { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Incubate { .. }
         | Effect::TimeTravel
         | Effect::Conjure { .. }

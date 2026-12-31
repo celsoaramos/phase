@@ -2,13 +2,15 @@
 //! junto com o desvirar.
 
 use engine::game::combat::AttackTarget;
+use engine::game::deck_loading::DeckEntry;
 use engine::game::game_object::BackFaceData;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
+use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType};
 use engine::types::counter::CounterType;
-use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, PlayerDeckPool, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -38,10 +40,6 @@ fn play_until(
             },
             other => panic!("unexpected prompt: {other:?}"),
         });
-        if std::env::var("TRACE").is_ok() && !matches!(action, GameAction::PassPriority) {
-            let prompt = format!("{:?}", runner.state().waiting_for);
-            println!("TR {} => {action:?}", prompt.chars().take(400).collect::<String>());
-        }
         runner.act(action).expect("legal");
     }
     panic!("never got there");
@@ -187,8 +185,14 @@ fn city_in_a_bottle_clears_the_old_names_and_shuts_the_door() {
     let mut runner = scenario.build();
     cast(&mut runner, bottle);
     settle(&mut runner, |_| None);
-    assert_eq!([ape, desert, brass].map(|id| zone(&runner, id)), [Zone::Graveyard; 3]);
-    assert_eq!([bottle, bear].map(|id| zone(&runner, id)), [Zone::Battlefield; 2]);
+    assert_eq!(
+        [ape, desert, brass].map(|id| zone(&runner, id)),
+        [Zone::Graveyard; 3]
+    );
+    assert_eq!(
+        [bottle, bear].map(|id| zone(&runner, id)),
+        [Zone::Battlefield; 2]
+    );
     let try_cast = |runner: &mut GameRunner, id: ObjectId| {
         let card_id = runner.state().objects[&id].card_id;
         runner
@@ -230,8 +234,39 @@ fn golgothian_sylex_takes_every_antiquities_name() {
     let mut runner = scenario.build();
     assert!(activate(&mut runner, sylex, 0));
     settle(&mut runner, |_| None);
-    assert_eq!([sylex, atog, mine].map(|id| zone(&runner, id)), [Zone::Graveyard; 3]);
+    assert_eq!(
+        [sylex, atog, mine].map(|id| zone(&runner, id)),
+        [Zone::Graveyard; 3]
+    );
     assert_eq!(zone(&runner, ape), Zone::Battlefield);
+}
+
+// ---------------------------------------------------------------------------
+// Apocalypse Chime
+// ---------------------------------------------------------------------------
+
+const CHIME: &str = "{2}, {T}, Sacrifice this artifact: Destroy all nontoken permanents with a name originally printed in the Homelands expansion. They can't be regenerated.";
+
+/// CR 201.2: destrói os nomes de Homelands de todos os jogadores e mais nada.
+#[test]
+fn apocalypse_chime_destroys_only_homelands_names() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let chime = scenario
+        .add_artifact_from_oracle(P0, "Apocalypse Chime", CHIME)
+        .id();
+    let baron = scenario.add_creature(P1, "Baron Sengir", 5, 5).id();
+    let sister = scenario.add_creature(P2, "Serra Paladin", 2, 2).id();
+    let atog = scenario.add_creature(P2, "Atog", 1, 2).id();
+    scenario.with_mana_pool(P0, colorless(2));
+    let mut runner = scenario.build();
+    assert!(activate(&mut runner, chime, 0));
+    settle(&mut runner, |_| None);
+    assert_eq!(
+        [chime, baron, sister].map(|id| zone(&runner, id)),
+        [Zone::Graveyard; 3]
+    );
+    assert_eq!(zone(&runner, atog), Zone::Battlefield);
 }
 
 // ---------------------------------------------------------------------------
@@ -248,7 +283,11 @@ fn artificers_hex_destroys_whoever_carries_the_equipment() {
         scenario.at_phase(Phase::PreCombatMain);
         libraries(&mut scenario, &[P0, P1]);
         let blade = scenario
-            .add_artifact_from_oracle(P0, "Quiet Blade", "Equipped creature gets +1/+1.\nEquip {0}")
+            .add_artifact_from_oracle(
+                P0,
+                "Quiet Blade",
+                "Equipped creature gets +1/+1.\nEquip {0}",
+            )
             .with_subtypes(vec!["Equipment"])
             .id();
         let bear = scenario.add_creature(P0, "Quiet Bear", 2, 2).id();
@@ -273,7 +312,10 @@ fn artificers_hex_destroys_whoever_carries_the_equipment() {
             |_| None,
         );
         assert_eq!(zone(&runner, bear) == Zone::Graveyard, equipped);
-        assert_eq!([elk, blade].map(|id| zone(&runner, id)), [Zone::Battlefield; 2]);
+        assert_eq!(
+            [elk, blade].map(|id| zone(&runner, id)),
+            [Zone::Battlefield; 2]
+        );
     }
 }
 
@@ -345,6 +387,7 @@ fn tunnel_vision_mills_down_to_the_named_card() {
             .add_spell_to_hand_from_oracle(P0, "Tunnel Vision", false, TUNNEL)
             .id();
         let mut runner = scenario.build();
+        runner.state_mut().all_card_names = std::sync::Arc::from([name.to_string()]);
         cast(&mut runner, tunnel);
         settle(&mut runner, |runner| match &runner.state().waiting_for {
             WaitingFor::TargetSelection { .. } => aim(TargetRef::Player(P1)),
@@ -391,7 +434,12 @@ fn suppression_ray_stuns_as_many_as_you_pay_for() {
             .id();
         let mut runner = scenario.build();
         runner.state_mut().players[0].energy = 3;
-        runner.state_mut().objects.get_mut(&resting).expect("it").tapped = true;
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&resting)
+            .expect("it")
+            .tapped = true;
         cast(&mut runner, ray);
         settle(&mut runner, |runner| match &runner.state().waiting_for {
             WaitingFor::TargetSelection { .. } => aim(TargetRef::Player(P2)),
@@ -410,7 +458,10 @@ fn suppression_ray_stuns_as_many_as_you_pay_for() {
         });
         let stunned = |id: ObjectId| counters(&runner, id, &CounterType::Stun);
         let expected = if paid == 2 { [1, 1, 0] } else { [0; 3] };
-        assert_eq!([0, 1, 2].map(|index: usize| stunned(board[index])), expected);
+        assert_eq!(
+            [0, 1, 2].map(|index: usize| stunned(board[index])),
+            expected
+        );
         assert!(board.iter().all(|id| runner.state().objects[id].tapped));
         assert!(!runner.state().objects[&bystander].tapped);
         assert_eq!(runner.state().players[0].energy, 3 - paid);
@@ -497,7 +548,10 @@ fn dralnu_turns_damage_into_sacrifices() {
     });
     assert_eq!(runner.state().objects[&dralnu].damage_marked, 0);
     assert_eq!(
-        relics.iter().map(|id| zone(&runner, *id)).collect::<Vec<_>>(),
+        relics
+            .iter()
+            .map(|id| zone(&runner, *id))
+            .collect::<Vec<_>>(),
         [Zone::Graveyard, Zone::Graveyard, Zone::Battlefield]
     );
 }
@@ -642,7 +696,11 @@ fn chiss_goria_casts_one_exiled_artifact_with_affinity() {
     attack(&mut runner, vec![(tyrant, AttackTarget::Player(P1))]);
     play_until(
         &mut runner,
-        |runner| runner.state().active_player == P0 && runner.state().phase == Phase::PostCombatMain && quiet(runner),
+        |runner| {
+            runner.state().active_player == P0
+                && runner.state().phase == Phase::PostCombatMain
+                && quiet(runner)
+        },
         |_| None,
     );
     assert!(golems.iter().all(|id| zone(&runner, *id) == Zone::Exile));
@@ -678,7 +736,13 @@ fn ashiok_pays_life_with_the_library() {
         for index in 0..shelf {
             scenario.add_card_to_library_top(P0, &format!("Quiet Card {index}"));
         }
-        scenario.add_planeswalker_from_oracle(P0, "Ashiok, Wicked Manipulator", 5, ASHIOK);
+        scenario.add_planeswalker_from_oracle(
+            P0,
+            "Ashiok, Wicked Manipulator",
+            "Ashiok",
+            5,
+            ASHIOK,
+        );
         let well = scenario
             .add_artifact_from_oracle(P0, "Quiet Well", "Pay 3 life: You gain 1 life.")
             .id();
@@ -687,9 +751,15 @@ fn ashiok_pays_life_with_the_library() {
         settle(&mut runner, |_| None);
         let library = runner.state().players[0].library.len();
         if shelf == 5 {
-            assert_eq!((runner.life(P0), library, runner.state().exile.len()), (21, 2, 3));
+            assert_eq!(
+                (runner.life(P0), library, runner.state().exile.len()),
+                (21, 2, 3)
+            );
         } else {
-            assert_eq!((runner.life(P0), library, runner.state().exile.len()), (18, 2, 0));
+            assert_eq!(
+                (runner.life(P0), library, runner.state().exile.len()),
+                (18, 2, 0)
+            );
         }
     }
 }
@@ -702,7 +772,7 @@ fn ashiok_feeds_the_nightmares() {
     scenario.at_phase(Phase::PreCombatMain);
     libraries(&mut scenario, &[P0, P1]);
     let ashiok = scenario
-        .add_planeswalker_from_oracle(P0, "Ashiok, Wicked Manipulator", 5, ASHIOK)
+        .add_planeswalker_from_oracle(P0, "Ashiok, Wicked Manipulator", "Ashiok", 5, ASHIOK)
         .id();
     let mut runner = scenario.build();
     let answer = |runner: &GameRunner| match &runner.state().waiting_for {
@@ -816,7 +886,9 @@ fn enduring_angel_turns_the_last_loss_into_three_life() {
         cast(&mut runner, sting);
         play_until(
             &mut runner,
-            |runner| quiet(runner) || matches!(runner.state().waiting_for, WaitingFor::GameOver { .. }),
+            |runner| {
+                quiet(runner) || matches!(runner.state().waiting_for, WaitingFor::GameOver { .. })
+            },
             |_| None,
         );
         let turned = runner.state().objects[&angel].transformed;
@@ -858,15 +930,18 @@ fn megatron_converts_only_on_excess_damage() {
         attack(&mut runner, vec![(megatron, AttackTarget::Player(P1))]);
         settle(&mut runner, |runner| match &runner.state().waiting_for {
             WaitingFor::OptionalEffectChoice { .. } => accept(),
-            WaitingFor::EffectZoneChoice { .. } => Some(GameAction::SelectCards {
-                cards: vec![relic],
-            }),
+            WaitingFor::EffectZoneChoice { .. } => {
+                Some(GameAction::SelectCards { cards: vec![relic] })
+            }
             WaitingFor::TriggerTargetSelection { .. } => aim(TargetRef::Object(foe)),
             _ => None,
         });
         assert_eq!(zone(&runner, relic), Zone::Graveyard);
         assert_eq!(runner.life(P2), if toughness == 2 { 17 } else { 20 });
-        assert_eq!(runner.state().objects[&megatron].transformed, toughness == 2);
+        assert_eq!(
+            runner.state().objects[&megatron].transformed,
+            toughness == 2
+        );
         assert_eq!(zone(&runner, foe), Zone::Graveyard);
     }
 }
@@ -925,7 +1000,12 @@ fn raging_river_lets_one_bank_block() {
     let mut asked = vec![];
     play_until(
         &mut runner,
-        |runner| matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { .. }),
+        |runner| {
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::DeclareBlockers { .. }
+            )
+        },
         |runner| match &runner.state().waiting_for {
             WaitingFor::NamedChoice {
                 player,
@@ -955,5 +1035,79 @@ fn raging_river_lets_one_bank_block() {
             .get(&id)
             .is_some_and(|attackers| attackers.contains(&ox))
     };
-    assert_eq!([near, far, bird, other].map(may_block), [false, true, true, false]);
+    assert_eq!(
+        [near, far, bird, other].map(may_block),
+        [false, true, true, false]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Extrapolate the Impossible
+// ---------------------------------------------------------------------------
+
+const EXTRAPOLATE: &str = "You may reveal exactly two cards you own with different names from outside the game. An opponent chooses one of them. You put that card into your hand.";
+
+/// CR 400.11b: dois nomes diferentes, o oponente que você indicar escolhe, e só essa entra no
+/// jogo. Com um nome só lá fora, nada acontece.
+#[test]
+fn extrapolate_lets_an_opponent_pick_between_two_cards() {
+    for names in [
+        vec!["Quiet Moon", "Quiet Sun", "Quiet Star"],
+        vec!["Quiet Moon"],
+    ] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        let extrapolate = scenario
+            .add_spell_to_hand_from_oracle(P0, "Extrapolate the Impossible", false, EXTRAPOLATE)
+            .id();
+        let mut runner = scenario.build();
+        let entry = |name: &&str| DeckEntry {
+            card: CardFace {
+                name: name.to_string(),
+                ..Default::default()
+            },
+            count: 2,
+        };
+        runner.state_mut().deck_pools = vec![PlayerDeckPool {
+            player: P0,
+            current_sideboard: std::sync::Arc::new(names.iter().map(entry).collect()),
+            ..Default::default()
+        }];
+        let mut asked = vec![];
+        cast(&mut runner, extrapolate);
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => accept(),
+            WaitingFor::NamedChoice {
+                player, options, ..
+            } => {
+                let choice = match asked.len() {
+                    0 => "Quiet Moon".to_string(),
+                    1 => {
+                        assert!(!options.contains(&"Quiet Moon".to_string()));
+                        "Quiet Sun".to_string()
+                    }
+                    2 => "2".to_string(),
+                    _ => {
+                        assert_eq!(options, &["Quiet Moon", "Quiet Sun"]);
+                        "Quiet Sun".to_string()
+                    }
+                };
+                asked.push(*player);
+                Some(GameAction::ChooseOption { choice })
+            }
+            _ => None,
+        });
+        let state = runner.state();
+        let hand: Vec<&str> = state.players[0]
+            .hand
+            .iter()
+            .map(|id| state.objects[id].name.as_str())
+            .collect();
+        if names.len() == 3 {
+            assert_eq!(asked, vec![P0, P0, P0, P2]);
+            assert_eq!(hand, ["Quiet Sun"]);
+        } else {
+            assert!(asked.is_empty() && hand.is_empty());
+        }
+    }
 }

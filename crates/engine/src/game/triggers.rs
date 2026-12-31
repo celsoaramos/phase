@@ -15575,6 +15575,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::ExileTopCardContest { .. }
                 | Effect::BidLife { .. }
                 | Effect::SplitBlockers { .. }
+                | Effect::OfferFromOutside { .. }
                 | Effect::Behold { .. }
                 | Effect::EndTheTurn
                 | Effect::EndCombatPhase

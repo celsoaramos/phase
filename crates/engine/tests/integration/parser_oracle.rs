@@ -808,7 +808,9 @@ fn render_net_effect_carrier_census() {
     // definition, reached the way `ExileTopCardContest`'s is.
     // 253: + `Effect::SplitBlockers` (CR 700.3; Raging River). Its only field is where the
     // choices stand, object and player ids, which reach no `description`.
-    const EFFECT_VARIANT_PIN: usize = 253;
+    // 254: + `Effect::OfferFromOutside` (CR 400.11b; Extrapolate the Impossible). Likewise only
+    // where the choices stand: card names and a player id.
+    const EFFECT_VARIANT_PIN: usize = 254;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),

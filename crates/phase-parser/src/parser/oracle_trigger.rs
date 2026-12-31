@@ -4245,7 +4245,6 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // beside it below is still rechecked as the ability resolves.
     rebind_state_trigger_event_anaphors(&mut def);
     bind_state_trigger_population(&mut def);
-    bind_enchanted_equipment_host(&mut def);
     bind_zone_change_batch_head_anaphor(&mut def);
     let head_condition = def.condition.take().map(|head| {
         if def.mode == TriggerMode::StateCondition {
@@ -4266,6 +4265,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // gains …" (Maze's Mantle) — "that creature" is the attached creature the
     // intervening-if named, not the Aura whose ETB triggered.
     rebind_attached_condition_subject(&mut def);
+    bind_enchanted_equipment_host(&mut def);
 
     // CR 603.4 + CR 608.2c + CR 122.1: a source-counter intervening-if
     // establishes the source as the antecedent for its immediate counter
@@ -25637,12 +25637,15 @@ fn bind_enchanted_equipment_host(def: &mut TriggerDefinition) {
     else {
         return;
     };
-    let host = equipment.properties.iter().find_map(|property| match property {
-        FilterProp::AttachedTo {
-            to: crate::types::ability::AttachmentReferent::Host { filter },
-        } => Some(filter.as_ref()),
-        _ => None,
-    });
+    let host = equipment
+        .properties
+        .iter()
+        .find_map(|property| match property {
+            FilterProp::AttachedTo {
+                to: crate::types::ability::AttachmentReferent::Host { filter },
+            } => Some(filter.as_ref()),
+            _ => None,
+        });
     let (Some(TargetFilter::Typed(host)), true) = (
         host,
         equipment.properties.contains(&FilterProp::EnchantedBy),
@@ -25695,11 +25698,9 @@ fn bind_state_trigger_population(def: &mut TriggerDefinition) {
         .unimplemented_description()
         .is_some_and(|text| {
             let text = text.to_lowercase();
-            let parsed: OracleResult<'_, _> = all_consuming((
-                tag("their controllers sacrifice them"),
-                opt(tag(".")),
-            ))
-            .parse(text.trim());
+            let parsed: OracleResult<'_, _> =
+                all_consuming((tag("their controllers sacrifice them"), opt(tag("."))))
+                    .parse(text.trim());
             parsed.is_ok()
         });
     if !names_them || execute.sub_ability.is_some() {

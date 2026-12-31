@@ -3136,7 +3136,9 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         // Field-less self-gathering effect: no target/quantity axes to scan.
         Effect::RedistributeLifeTotals => Axes::NONE,
         Effect::ReverseTurnOrder => Axes::NONE,
-        Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } => Axes::NONE,
+        Effect::ExchangeZones { .. }
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. } => Axes::NONE,
         // CR 608.2d: a choice between branches reads what its chooser and each branch read.
         Effect::ChooseOneOf {
             chooser,
@@ -7967,7 +7969,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::EndCombatPhase
@@ -10516,7 +10518,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
-        | Effect::SplitBlockers { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::ModifyAnnouncedX { .. }
@@ -10976,7 +10978,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
-        | Effect::SplitBlockers { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::ModifyAnnouncedX { .. }

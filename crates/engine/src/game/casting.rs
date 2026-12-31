@@ -18756,7 +18756,25 @@ fn collect_affinity_reduction_units(
     if !state.objects.contains_key(&spell_id) {
         return units;
     }
-    for kw in effective_spell_keywords_for(state, caster, spell_id, fused) {
+    // CR 611.2c: affinity an effect gave this very card where it's cast from (Chiss-Goria,
+    // Forge Tyrant) isn't among the keywords of a card outside the battlefield.
+    let granted = state
+        .transient_continuous_effects
+        .iter()
+        .filter(|effect| {
+            effect.condition.is_none()
+                && matches!(effect.affected, TargetFilter::SpecificObject { id } if id == spell_id)
+        })
+        .flat_map(|effect| &effect.modifications)
+        .filter_map(|modification| match modification {
+            crate::types::ability::ContinuousModification::AddKeyword {
+                keyword: keyword @ Keyword::Affinity(_),
+            } => Some(keyword.clone()),
+            _ => None,
+        });
+    let own = effective_spell_keywords_for(state, caster, spell_id, fused);
+    let granted: Vec<Keyword> = granted.filter(|keyword| !own.contains(keyword)).collect();
+    for kw in own.into_iter().chain(granted) {
         if let Keyword::Affinity(ref type_filter) = kw {
             let filter = TargetFilter::Typed(type_filter.clone());
             let ctx = super::filter::FilterContext::from_source(state, spell_id);

@@ -3766,7 +3766,7 @@ fn legacy_effect(x: &Effect) -> bool {
         // Payload-less keyword action (reverse turn order, CR 103.1) — no
         // tag-bearing field and reads no per-object state.
         Effect::ReverseTurnOrder => false,
-        Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } => false,
+        Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. } => false,
         Effect::SwapChosenLabels {
             first: _,
             second: _,
@@ -7459,7 +7459,7 @@ fn rw_effect(
         | Effect::EpicCopy { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
-        | Effect::SplitBlockers { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::UnattachAll { .. }

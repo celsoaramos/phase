@@ -939,7 +939,7 @@ pub struct ObjectHistory {
     /// CR 702.47c: the names of the cards spliced onto it as it was last cast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spliced_names: Vec<String>,
-    /// CR 508.1b: the last turn in which it was declared attacking a battle.
+    /// CR 508.1b: whether it was declared attacking a battle this turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attacked_battle_this_turn: bool,
 }

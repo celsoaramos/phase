@@ -14283,7 +14283,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
-        | Effect::SplitBlockers { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
@@ -20401,7 +20401,7 @@ impl Effect {
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::EndCombatPhase
@@ -20724,7 +20724,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
-        | Effect::SplitBlockers { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
@@ -26711,6 +26711,9 @@ pub enum RevealUntilDisposition {
     /// artifact card or X cards are revealed, whichever comes first" (Thought
     /// Dissector). X is the one chosen for the ability (CR 107.3a).
     KeepEachOfFirstX,
+    /// CR 401.4: [`Self::KeepEach`] with a card kept in the library staying on top of it
+    /// (Tunnel Vision).
+    KeepEachOnTop,
 }
 
 impl RevealUntilDisposition {
@@ -29540,6 +29543,14 @@ pub enum Effect {
     /// does not resolve when nobody wins.
     ExileTopCardContest {
         winner_effect: Box<AbilityDefinition>,
+    },
+    /// CR 400.11b + CR 608.2d: "You may reveal exactly two cards you own with different names
+    /// from outside the game. An opponent chooses one of them. You put that card into your
+    /// hand." (Extrapolate the Impossible). `standing` is where the choices stand while one
+    /// is awaited; a printed ability has none.
+    OfferFromOutside {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        standing: Option<Box<StandingOffer>>,
     },
     /// CR 700.3 + CR 509.1b: "Each defending player divides all creatures without flying they
     /// control into a "left" pile and a "right" pile. Then, for each attacking creature you
@@ -36759,6 +36770,16 @@ pub enum BidPrize {
     YouAlone,
 }
 
+/// Two cards from outside the game being picked and offered ([`Effect::OfferFromOutside`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingOffer {
+    /// The names picked so far.
+    pub names: Vec<String>,
+    /// The opponent who chooses between them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opponent: Option<PlayerId>,
+}
+
 /// Creatures being divided into two piles, then attackers being given a side
 /// ([`Effect::SplitBlockers`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39138,7 +39159,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -39406,7 +39427,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -40286,7 +40307,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             // CR 701.20a: RevealFromHand implicitly targets the controller's own hand;
             // it has no discrete `target` field for the generic targeting layer.
             | Effect::RevealFromHand { .. }
@@ -40858,7 +40879,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::RevealFromHand { .. }
             | Effect::EpicCopy { .. }
             | Effect::CreateDamageReplacement { .. }
@@ -40961,7 +40982,7 @@ impl Effect {
             // CR 701.13a: each contender exiles the top card of their library.
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             // Exiles one explicit object AND the top `count` cards of a library.
             | Effect::ExileFaceDownPile { .. }
             // CR 701.50a: connive "draws a card, then discards".
@@ -41661,7 +41682,7 @@ impl Effect {
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::RevealFromHand { .. }
             // CR 603.7a + CR 603.3: boundary carriers. Their payload resolves
             // later as a separate ability, so it never writes this resolution's
@@ -42513,7 +42534,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::Myriad
@@ -42934,7 +42955,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. }
+            | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -43174,7 +43195,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -43461,7 +43482,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
-            | Effect::SplitBlockers { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -43690,6 +43711,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::ExileTopCardContest { .. } => "ExileTopCardContest",
         Effect::BidLife { .. } => "BidLife",
         Effect::SplitBlockers { .. } => "SplitBlockers",
+        Effect::OfferFromOutside { .. } => "OfferFromOutside",
         Effect::Behold { .. } => "Behold",
         Effect::Vote { .. } => "Vote",
         Effect::SeparateIntoPiles { .. } => "SeparateIntoPiles",
@@ -43969,6 +43991,7 @@ pub enum EffectKind {
     ExileTopCardContest,
     BidLife,
     SplitBlockers,
+    OfferFromOutside,
     /// CR 608.2d + CR 608.2e: an opponent / the defending player guesses a
     /// committed value or proposition during resolution.
     OpponentGuess,
@@ -44254,6 +44277,7 @@ impl From<&Effect> for EffectKind {
             Effect::ExileTopCardContest { .. } => EffectKind::ExileTopCardContest,
             Effect::BidLife { .. } => EffectKind::BidLife,
             Effect::SplitBlockers { .. } => EffectKind::SplitBlockers,
+            Effect::OfferFromOutside { .. } => EffectKind::OfferFromOutside,
             Effect::Behold { .. } => EffectKind::Behold,
             Effect::Vote { .. } => EffectKind::Vote,
             Effect::SeparateIntoPiles { .. } => EffectKind::SeparateIntoPiles,

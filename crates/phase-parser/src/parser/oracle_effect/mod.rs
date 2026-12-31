@@ -63374,7 +63374,9 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. }
+        | Effect::ExchangeZones { .. }
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }

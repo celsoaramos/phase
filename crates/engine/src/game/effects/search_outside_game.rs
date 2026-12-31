@@ -345,7 +345,7 @@ pub(crate) fn put_outside_game_face_into(
     Some(obj_id)
 }
 
-fn available_sideboard_count(
+pub(super) fn available_sideboard_count(
     state: &GameState,
     player: PlayerId,
     sideboard_index: usize,

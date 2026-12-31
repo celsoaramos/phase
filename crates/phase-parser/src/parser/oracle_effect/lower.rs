@@ -4798,6 +4798,7 @@ impl ReflexiveGateParent {
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
             | Effect::SplitBlockers { .. }
+            | Effect::OfferFromOutside { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }

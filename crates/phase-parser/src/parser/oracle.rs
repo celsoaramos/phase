@@ -13831,7 +13831,9 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. }
+        | Effect::ExchangeZones { .. }
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -15054,7 +15056,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. }
+        | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions

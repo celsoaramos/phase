@@ -94,7 +94,6 @@ pub mod become_copy;
 pub mod become_monarch;
 pub mod behold;
 pub mod bid_life;
-pub mod split_blockers;
 pub mod blight;
 pub mod bolster;
 pub mod bounce;
@@ -158,6 +157,7 @@ pub mod exile_resolving_spell;
 pub mod horde_play_card;
 pub mod physical_contest;
 pub mod put_chosen_counter;
+pub mod split_blockers;
 // Tests for `epic` live in a sibling file (declared here, not in `epic.rs`, so
 // `epic.rs` stays implementation-only).
 #[cfg(test)]
@@ -218,6 +218,7 @@ pub mod monstrosity;
 pub mod myriad;
 pub mod note_mana_spent;
 pub mod note_number;
+pub mod offer_from_outside;
 pub mod open_booster_pack;
 pub mod opponent_guess;
 pub mod overload;
@@ -8419,7 +8420,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
-        | Effect::SplitBlockers { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
@@ -9079,6 +9080,7 @@ impl MovedObjectsSource {
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
             | Effect::SplitBlockers { .. }
+            | Effect::OfferFromOutside { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::EndCombatPhase
@@ -9579,6 +9581,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
         | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
@@ -10102,6 +10105,7 @@ fn node_with_entry_modifications(
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
         | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::Exploit { .. }
         | Effect::Explore
         | Effect::ExploreAll { .. }
@@ -12798,7 +12802,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
-        | Effect::SplitBlockers { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -14231,7 +14235,7 @@ fn effect_fields_read_filter_population(
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
-        | Effect::SplitBlockers { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
         | Effect::EpicCopy { .. }
@@ -18893,6 +18897,7 @@ fn resolve_legacy_effect(
         }
         Effect::BidLife { .. } => bid_life::resolve(state, ability, events),
         Effect::SplitBlockers { .. } => split_blockers::resolve(state, ability, events),
+        Effect::OfferFromOutside { .. } => offer_from_outside::resolve(state, ability, events),
         Effect::ExileTopCardContest { .. } => {
             exile_top_card_contest::resolve(state, ability, events)
         }
@@ -27409,6 +27414,33 @@ fn amount_channel(effect: &Effect) -> Option<AmountChannel> {
     Some(AmountChannel { events, zero })
 }
 
+/// CR 120.4a: whether `ability`'s damage beyond lethal goes to the creature's controller.
+fn sends_excess_to_controller(ability: &ResolvedAbility) -> bool {
+    matches!(
+        ability.effect,
+        Effect::DealDamage {
+            excess: Some(crate::types::ability::ExcessRecipient::TargetController { .. }),
+            ..
+        }
+    )
+}
+
+/// CR 120.4a: excess sent to the creature's controller is no longer excess on the creature;
+/// the share that player was dealt is what was excess (Megatron, Destructive Force).
+fn redirected_excess<'a>(
+    ability: &ResolvedAbility,
+    dealt: impl Iterator<Item = (&'a TargetRef, u32)>,
+) -> i32 {
+    use crate::game::arithmetic::{sum_saturating_i32, u32_to_i32_saturating};
+    sum_saturating_i32(
+        dealt
+            .filter(|(target, _)| {
+                matches!(target, TargetRef::Player(_)) && !ability.targets.contains(target)
+            })
+            .map(|(_, amount)| u32_to_i32_saturating(amount)),
+    )
+}
+
 fn owned_damage_amounts(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -27431,6 +27463,12 @@ fn owned_damage_amounts(
     {
         return (None, None);
     }
+    let excess = if sends_excess_to_controller(ability) {
+        let dealt = records.iter().map(|record| (&record.target, record.amount));
+        Some(redirected_excess(ability, dealt)).filter(|excess| *excess > 0)
+    } else {
+        excess
+    };
     (
         (amount > 0 || channel.zero == ZeroSemantics::MeasuredResult).then_some(amount),
         excess,
@@ -27658,6 +27696,13 @@ fn previous_effect_excess_amount_from_events(
 ) -> Option<i32> {
     use crate::game::arithmetic::{sum_saturating_i32, u32_to_i32_saturating};
     let excess: i32 = match &ability.effect {
+        Effect::DealDamage { .. } if sends_excess_to_controller(ability) => redirected_excess(
+            ability,
+            events.iter().filter_map(|event| match event {
+                GameEvent::DamageDealt { target, amount, .. } => Some((target, *amount)),
+                _ => None,
+            }),
+        ),
         Effect::DealDamage { .. } | Effect::DamageAll { .. } | Effect::DamageEachPlayer { .. } => {
             let excess = events.iter().filter_map(|event| match event {
                 GameEvent::DamageDealt { excess, .. } => Some(u32_to_i32_saturating(*excess)),

@@ -10074,7 +10074,10 @@ pub(crate) fn handle_behold_for_cost(
             .get(player.0 as usize)
             .is_some_and(|p| p.hand.contains(&chosen_id));
         let from_battlefield = obj.zone == Zone::Battlefield && obj.controller == player;
-        if !from_hand && !from_battlefield {
+        // CR 702.185b: a warped card its player owns in exile, where the cost names one
+        // (Close Encounter); `legal_choices` holds only those the cost's filter matched.
+        let from_exile = obj.zone == Zone::Exile && obj.owner == player;
+        if !from_hand && !from_battlefield && !from_exile {
             return Err(EngineError::InvalidAction(
                 "Selected object is no longer eligible to behold".into(),
             ));

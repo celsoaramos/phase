@@ -85045,9 +85045,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         FilterProp::TargetsOnly { filter } => filter_has_chosen_color(filter),
         FilterProp::Targets { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => {
-            filter_has_chosen_color(filter)
-        }
+        | FilterProp::AttachmentMatches { filter } => filter_has_chosen_color(filter),
         // CR 701.3a: the filter-matched host axis boxes a whole `TargetFilter`,
         // so a stamped prop can sit inside it.
         FilterProp::AttachedTo {
@@ -85596,7 +85594,9 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::AbandonScheme
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. }
+        | Effect::ExchangeZones { .. }
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions

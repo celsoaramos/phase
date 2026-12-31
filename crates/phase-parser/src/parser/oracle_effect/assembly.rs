@@ -3015,6 +3015,7 @@ fn optional_decline_exile_origin(
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
         | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase

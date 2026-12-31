@@ -182,6 +182,7 @@ fn resolve_reveal(
             .unwrap_or(0)
         }
         RevealUntilDisposition::KeepEach
+        | RevealUntilDisposition::KeepEachOnTop
         | RevealUntilDisposition::ChooseAnyNumber
         | RevealUntilDisposition::RevealOnly => usize::MAX,
     };
@@ -466,7 +467,10 @@ fn resolve_reveal(
                 // pipeline arm so a future Library-destination `Moved` replacement
                 // can still fire.
                 Zone::Library => ZoneMoveRequest::effect(hit, Zone::Library, ability.source_id)
-                    .at_library_position(LibraryPosition::Bottom),
+                    .at_library_position(match matched_disposition {
+                        RevealUntilDisposition::KeepEachOnTop => LibraryPosition::Top,
+                        _ => LibraryPosition::Bottom,
+                    }),
                 // CR 614.6: a kept card sent to another zone routes through the
                 // pipeline so a matching `Moved` redirect can fire.
                 Zone::Hand | Zone::Graveyard | Zone::Stack | Zone::Exile | Zone::Command => {

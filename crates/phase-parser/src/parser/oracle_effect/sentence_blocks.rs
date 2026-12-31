@@ -50,11 +50,19 @@ use super::parse_effect_chain;
 use crate::parser::oracle_nom::error::{oracle_err, OracleResult};
 use crate::parser::oracle_nom::primitives as nom_primitives;
 use crate::parser::oracle_target::parse_type_phrase_folding;
-use crate::types::ability::{AbilityCondition, AbilityDefinition, AbilityKind, AdditionalCostOrigin, BidPrize, BidRivals, CastFromZoneDriver, Chooser, Comparator, ContinuousModification, ControllerRef, DigRestOrder, Effect, EffectOutcomeSignal, FilterProp, LibraryPosition, LibraryShuffleMode, MultiTargetSpec, ObjectHistoryClaim, ObjectScope, PlayerFilter, PlayerScope, QuantityExpr, QuantityRef, RepeatContinuation, RevealUntilDisposition, SacrificeSelection, SharedQuality, SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter, TypedFilter, ZoneChoiceCandidateSource, ZoneOwner};
+use crate::types::ability::{
+    AbilityCondition, AbilityDefinition, AbilityKind, AdditionalCostOrigin, BidPrize, BidRivals,
+    CastFromZoneDriver, Chooser, Comparator, ContinuousModification, ControllerRef, DigRestOrder,
+    Effect, EffectOutcomeSignal, FilterProp, LibraryShuffleMode, MultiTargetSpec,
+    ObjectHistoryClaim, ObjectScope, PlayerFilter, PlayerScope, QuantityExpr, QuantityRef,
+    RepeatContinuation, RevealUntilDisposition, SacrificeSelection, SharedQuality, SubAbilityLink,
+    TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
+    ZoneChoiceCandidateSource, ZoneOwner,
+};
+use crate::types::identifiers::TrackedSetId;
 use crate::types::keywords::Keyword;
 use crate::types::mana::ManaCost;
 use crate::types::statics::StaticMode;
-use crate::types::identifiers::TrackedSetId;
 use crate::types::zones::{EtbTapState, Zone};
 
 /// The whole block, one clause per element, already joined with ". ".
@@ -66,6 +74,17 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| one_more_color(&lower, kind))
         .or_else(|| matching_discards(&lower, kind))
         .or_else(|| storm_of_copies(&lower, kind))
+        .or_else(|| sacrificed_by_its_controller(&lower, kind))
+        .or_else(|| marked_among_the_tapped(text, &lower, kind))
+        .or_else(|| sought_by_name(&lower, kind))
+        .or_else(|| spoils_shared_out(&lower, kind))
+        .or_else(|| back_to_hand_as_you_untap(text, &lower, kind))
+        .or_else(|| graveyard_card_gains_encore(&lower, kind))
+        .or_else(|| excess_spills_over(text, &lower, kind))
+        .or_else(|| cast_from_among_with_keyword(text, &lower, kind))
+        .or_else(|| one_exiled_one_kept(&lower, kind))
+        .or_else(|| blockers_split_in_two(&lower, kind))
+        .or_else(|| two_cards_offered(&lower, kind))
     {
         return Some(block);
     }
@@ -91,6 +110,12 @@ fn step(kind: AbilityKind, effect: Effect, next: Option<AbilityDefinition>) -> A
     def.sub_ability = next.map(Box::new);
     def.sub_link = SubAbilityLink::SequentialSibling;
     def
+}
+
+/// What stands between two clauses of one sentence: the splitter that hands them here joins
+/// every pair with ". ".
+fn clause_joint(input: &str) -> OracleResult<'_, &str> {
+    alt((tag(" and "), tag(". "), tag(", "))).parse(input)
 }
 
 fn move_to(destination: Zone, target: TargetFilter, origin: Option<Zone>) -> Effect {
@@ -987,7 +1012,9 @@ fn sacrificed_by_its_controller(lower: &str, kind: AbilityKind) -> Option<Abilit
     if !unread.trim().is_empty() {
         return None;
     }
-    each_controller_sacrifices(&filter, kind)
+    // The instruction before a block carries no player of its own.
+    let sacrifice = each_controller_sacrifices(&filter, kind)?;
+    Some(step(kind, Effect::NoOp, Some(sacrifice)))
 }
 
 /// CR 701.21a: only its controller can sacrifice a permanent, so each player sacrifices all
@@ -1003,9 +1030,10 @@ pub(crate) fn each_controller_sacrifices(
     let mut block = parse_effect_chain("each player sacrifices all permanents they control", kind);
     let Effect::Sacrifice {
         target,
-        count: SacrificeSelection::Count(QuantityExpr::Ref {
-            qty: QuantityRef::ObjectCount { filter },
-        }),
+        count:
+            SacrificeSelection::Count(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { filter },
+            }),
         ..
     } = &mut *block.effect
     else {
@@ -1106,7 +1134,9 @@ fn sought_by_name(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     let parsed: OracleResult<'_, _> = all_consuming((
         tag("choose a card name"),
         alt((tag(". "), tag(". then "), tag(", then "))),
-        tag("target player reveals cards from the top of their library until a card with that name is revealed. if it is, that player puts the rest of the revealed cards into their graveyard and puts the card with the chosen name on top of their library. otherwise, the player shuffles"),
+        tag("target player reveals cards from the top of their library until a card with that name is revealed. if it is, that player puts the rest of the revealed cards into their graveyard"),
+        clause_joint,
+        tag("puts the card with the chosen name on top of their library. otherwise, the player shuffles"),
     ))
     .parse(lower);
     parsed.ok()?;
@@ -1147,7 +1177,7 @@ fn sought_by_name(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
             player: TargetFilter::ParentTarget,
             filter: TargetFilter::HasChosenName,
             count: QuantityExpr::Fixed { value: 1 },
-            matched_disposition: RevealUntilDisposition::default(),
+            matched_disposition: RevealUntilDisposition::KeepEachOnTop,
             kept_destination: Zone::Library,
             rest_destination: Zone::Graveyard,
             rest_order: DigRestOrder::Preserve,
@@ -1157,16 +1187,7 @@ fn sought_by_name(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
             enters_under: None,
             kept_destination_if: None,
         },
-        Some(step(
-            kind,
-            Effect::PutAtLibraryPosition {
-                target: TargetFilter::ParentTarget,
-                count: QuantityExpr::Fixed { value: 1 },
-                position: LibraryPosition::Top,
-                arranger: None,
-            },
-            None,
-        )),
+        None,
     );
     hit.condition = Some(AbilityCondition::QuantityCheck {
         lhs: QuantityExpr::Ref {
@@ -1199,8 +1220,14 @@ fn sought_by_name(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
 /// empty, or only Auras with nothing to enchant are left in it (CR 303.4g).
 fn spoils_shared_out(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     let parsed: OracleResult<'_, &str> = all_consuming(terminated(
-        recognize((tag("exile all "), take_until(". starting with you, "))),
-        tag(". starting with you, each player chooses one of the exiled cards and puts it onto the battlefield tapped under their control. repeat this process until all cards exiled this way have been chosen"),
+        recognize((tag("exile all "), take_until(". starting with you"))),
+        (
+            tag(". starting with you"),
+            clause_joint,
+            tag("each player chooses one of the exiled cards"),
+            clause_joint,
+            tag("puts it onto the battlefield tapped under their control. repeat this process until all cards exiled this way have been chosen"),
+        ),
     ))
     .parse(lower);
     let (_, exile) = parsed.ok()?;
@@ -1253,11 +1280,13 @@ fn back_to_hand_as_you_untap(
     lower: &str,
     kind: AbilityKind,
 ) -> Option<AbilityDefinition> {
-    const THEN: &str = ". during your next untap step, as you untap your permanents, return ";
+    const THEN: &str = ". during your next untap step, as you untap your permanents";
     let parsed: OracleResult<'_, &str> = all_consuming(terminated(
         take_until(THEN),
         (
             tag(THEN),
+            clause_joint,
+            tag("return "),
             alt((
                 tag("~"),
                 tag("it"),
@@ -1407,8 +1436,10 @@ fn cast_from_among_with_keyword(
         return None;
     }
     *target = None;
-    grant.affected = Some(TargetFilter::TrackedSet {
+    grant.affected = Some(TargetFilter::TrackedSetFiltered {
         id: TrackedSetId(0),
+        filter: Box::new(TargetFilter::Typed(TypedFilter::card())),
+        caused_by: Some(ThisWayCause::Exiled),
     });
     gains.sub_link = SubAbilityLink::SequentialSibling;
     let mut last = &mut block;
@@ -1431,7 +1462,11 @@ fn one_exiled_one_kept(lower: &str, kind: AbilityKind) -> Option<AbilityDefiniti
             tag("look at the top two cards of "),
             alt((tag("your library"), tag("their library"))),
         )),
-        tag(". exile one of them and put the other into your hand"),
+        (
+            tag(". exile one of them"),
+            clause_joint,
+            tag("put the other into your hand"),
+        ),
     ))
     .parse(lower);
     let (_, look) = parsed.ok()?;
@@ -1462,12 +1497,38 @@ fn one_exiled_one_kept(lower: &str, kind: AbilityKind) -> Option<AbilityDefiniti
 /// creatures in a pile with the chosen label." (Raging River)
 fn blockers_split_in_two(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     // The labels are quoted, and the sentence's period stands inside the last quotation.
-    let unquoted: String = lower.chars().filter(|c| !matches!(c, '"' | '“' | '”')).collect();
+    let unquoted: String = lower
+        .chars()
+        .filter(|c| !matches!(c, '"' | '“' | '”'))
+        .collect();
     let parsed: OracleResult<'_, _> = all_consuming((
-        tag("each defending player divides all creatures without flying they control into a left pile and a right pile. then, for each attacking creature you control, choose left or right. "),
+        tag("each defending player divides all creatures without flying they control into a left pile and a right pile"),
+        alt((tag(". then, "), clause_joint)),
+        tag("for each attacking creature you control, choose left or right. "),
         tag("that creature can't be blocked this combat except by creatures with flying and creatures in a pile with the chosen label"),
     ))
     .parse(unquoted.trim());
     parsed.ok()?;
     Some(step(kind, Effect::SplitBlockers { standing: None }, None))
+}
+
+// ---------------------------------------------------------------------------
+// Two cards from outside the game, one of them for you
+// ---------------------------------------------------------------------------
+
+/// "You may reveal exactly two cards you own with different names from outside the game. An
+/// opponent chooses one of them. You put that card into your hand." (Extrapolate the
+/// Impossible)
+fn two_cards_offered(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag(
+            "you may reveal exactly two cards you own with different names from outside the game. ",
+        ),
+        tag("an opponent chooses one of them. you put that card into your hand"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut block = step(kind, Effect::OfferFromOutside { standing: None }, None);
+    block.optional = true;
+    Some(block)
 }

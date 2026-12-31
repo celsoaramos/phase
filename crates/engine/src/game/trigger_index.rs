@@ -899,7 +899,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::SeparateIntoPiles
         | EffectKind::ExileTopCardContest
         | EffectKind::BidLife
-        | EffectKind::SplitBlockers
+        | EffectKind::SplitBlockers | EffectKind::OfferFromOutside
         | EffectKind::SwitchPT
         | EffectKind::CopySpell
         | EffectKind::EpicCopy
