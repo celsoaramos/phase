@@ -3432,10 +3432,13 @@ fn handle_decide_kicker_cost(
     };
 
     if !pay {
+        // CR 601.2b: the answer stands for the whole cast, also when the cost is looked at
+        // again after targets are chosen.
+        if !pending.declined_kickers.contains(&variant) {
+            pending.declined_kickers.push(variant);
+        }
         if repeatability.is_repeatable() {
             pending.additional_cost_flow = None;
-        } else if !pending.declined_kickers.contains(&variant) {
-            pending.declined_kickers.push(variant);
         }
         return finish_pending_cost_or_cast(state, player, pending, events);
     }
@@ -3486,6 +3489,9 @@ fn next_kicker_option(
     };
 
     if repeatability.is_repeatable() {
+        if pending.declined_kickers.contains(&KickerVariant::First) {
+            return None;
+        }
         let cost = costs.first()?.clone();
         return Some((
             KickerVariant::First,
@@ -18793,6 +18799,8 @@ pub(super) struct CostLockInput {
     pub deferred_tapped_permanents: Vec<crate::types::game_state::DeferredSpellTap>,
     pub unpaid_replicate_energy: u32,
     pub restore_face_down_in_origin_zone: Option<bool>,
+    /// CR 601.2b: kickers turned down before targets were chosen stay turned down.
+    pub declined_kickers: Vec<KickerVariant>,
 }
 
 impl CostLockInput {
@@ -18810,6 +18818,7 @@ impl CostLockInput {
             deferred_tapped_permanents: pending.deferred_tapped_permanents.clone(),
             unpaid_replicate_energy: pending.unpaid_replicate_energy,
             restore_face_down_in_origin_zone: pending.restore_face_down_in_origin_zone,
+            declined_kickers: pending.declined_kickers.clone(),
         }
     }
 
@@ -18834,6 +18843,7 @@ impl CostLockInput {
             .clone_from(&self.deferred_tapped_permanents);
         pending.unpaid_replicate_energy = self.unpaid_replicate_energy;
         pending.restore_face_down_in_origin_zone = self.restore_face_down_in_origin_zone;
+        pending.declined_kickers.clone_from(&self.declined_kickers);
     }
 }
 
