@@ -18662,21 +18662,26 @@ fn trigger_source_matches_doubler_filter(
 pub(crate) fn active_trigger_doublers(
     state: &GameState,
 ) -> Vec<crate::types::events::LatchedTriggerDoubler> {
+    // CR 603.2d: each DoubleTriggers static is its own doubling effect, so an
+    // object carrying two (its printed one plus one a resolved effect granted
+    // it, e.g. Lwaxana Troi, Charming Guest) contributes two doublers.
     state
         .battlefield
         .iter()
-        .filter_map(|&obj_id| {
-            let obj = state.objects.get(&obj_id)?;
-            let doubler = super::functioning_abilities::active_static_definitions(state, obj)
-                .find(|sd| matches!(sd.mode, StaticMode::DoubleTriggers { .. }))?;
-            let StaticMode::DoubleTriggers { cause } = &doubler.mode else {
-                unreachable!("filter above guarantees DoubleTriggers");
-            };
-            Some(crate::types::events::LatchedTriggerDoubler {
-                source: trigger_source_context_for_latch(state, obj),
-                cause: cause.clone(),
-                affected: doubler.affected.clone(),
-            })
+        .filter_map(|obj_id| state.objects.get(obj_id))
+        .flat_map(|obj| {
+            super::functioning_abilities::active_static_definitions(state, obj)
+                .filter_map(|doubler| match &doubler.mode {
+                    StaticMode::DoubleTriggers { cause } => {
+                        Some(crate::types::events::LatchedTriggerDoubler {
+                            source: trigger_source_context_for_latch(state, obj),
+                            cause: cause.clone(),
+                            affected: doubler.affected.clone(),
+                        })
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
         })
         .collect()
 }

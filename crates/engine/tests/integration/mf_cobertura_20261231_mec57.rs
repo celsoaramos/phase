@@ -486,3 +486,93 @@ fn winter_exiling_nothing_returns_nothing() {
         assert_eq!(state.objects[&card].zone, Zone::Graveyard);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Lwaxana Troi, Charming Guest
+// ---------------------------------------------------------------------------
+
+const LWAXANA_TROI: &str = "You may choose not to untap Lwaxana Troi during your untap step.\n{2}, {T}: Choose another target creature you control. For as long as Lwaxana Troi remains tapped, if a triggered ability of that creature triggers, that ability triggers an additional time.";
+const END_STEP_LIFE: &str = "At the beginning of your end step, you gain 1 life.";
+
+struct LwaxanaBoard {
+    runner: GameRunner,
+    lwaxana: ObjectId,
+    chosen: ObjectId,
+}
+
+/// Three players, P0's postcombat main. P0 controls Lwaxana, two lands and two
+/// copies of a creature whose end-step trigger gains 1 life; Lwaxana is
+/// activated targeting the first copy.
+fn lwaxana_board() -> LwaxanaBoard {
+    let mut sc = GameScenario::new_n_player(3, 59);
+    sc.at_phase(Phase::PostCombatMain);
+    let lwaxana = sc
+        .add_creature_from_oracle(P0, "Lwaxana Troi, Charming Guest", 1, 3, LWAXANA_TROI)
+        .id();
+    let chosen = sc
+        .add_creature_from_oracle(P0, "Chosen Acolyte", 1, 1, END_STEP_LIFE)
+        .id();
+    sc.add_creature_from_oracle(P0, "Other Acolyte", 1, 1, END_STEP_LIFE);
+    sc.add_basic_land(P0, engine::types::mana::ManaColor::White);
+    sc.add_basic_land(P0, engine::types::mana::ManaColor::White);
+    let mut runner = sc.build();
+    activate_and_settle(&mut runner, P0, lwaxana, Some(chosen));
+    LwaxanaBoard {
+        runner,
+        lwaxana,
+        chosen,
+    }
+}
+
+/// Settle P0's end step: pass priority until the stack is empty again.
+fn settle_end_step(runner: &mut GameRunner) {
+    runner.advance_to_end_step();
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => return,
+        }
+    }
+}
+
+/// CR 603.2d: while Lwaxana stays tapped, the chosen creature's end-step
+/// trigger triggers an additional time; the other copy triggers once.
+#[test]
+fn lwaxana_doubles_only_the_chosen_creatures_triggers() {
+    let LwaxanaBoard {
+        mut runner,
+        lwaxana,
+        chosen,
+    } = lwaxana_board();
+    assert!(runner.state().objects[&lwaxana].tapped);
+    assert_eq!(runner.state().objects[&chosen].zone, Zone::Battlefield);
+    let life = runner.state().players[0].life;
+    settle_end_step(&mut runner);
+    assert_eq!(
+        runner.state().players[0].life,
+        life + 3,
+        "chosen creature's trigger twice plus the other creature's once"
+    );
+}
+
+/// Control (CR 611.2b): once Lwaxana untaps, the doubling ends and each
+/// creature's trigger triggers once.
+#[test]
+fn lwaxana_doubling_ends_when_she_untaps() {
+    let LwaxanaBoard {
+        mut runner,
+        lwaxana,
+        ..
+    } = lwaxana_board();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&lwaxana)
+        .expect("Lwaxana")
+        .tapped = false;
+    let life = runner.state().players[0].life;
+    settle_end_step(&mut runner);
+    assert_eq!(runner.state().players[0].life, life + 2);
+}

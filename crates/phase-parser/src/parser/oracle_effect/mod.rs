@@ -16600,6 +16600,12 @@ fn parse_effect_clause_with_damage_context_inner(
     if let Some(clause) = distinct_card_types_clause_boxed(text) {
         return *clause;
     }
+    // CR 603.2d: a trigger-doubling statement opens with "if a triggered
+    // ability of …"; read it whole before the leading-conditional split peels
+    // that head as a gate. Boxed for the same stack reason.
+    if let Some(clause) = object_trigger_doubling_clause_boxed(text) {
+        return *clause;
+    }
     if let Some((stripped, ceiling)) = lower::strip_per_member_target_frame(text) {
         let mut clause = parse_effect_clause_with_damage_context(&stripped, ctx, damage_context);
         if clause.multi_target.is_some() {
@@ -33772,6 +33778,58 @@ fn try_parse_temporary_legend_rule_exemption(text: &str) -> Option<ParsedEffectC
         static_abilities: vec![grant],
         duration: None,
         target: None,
+        end_cost: None,
+    }))
+}
+
+/// CR 603.2d: "if a triggered ability of that creature triggers, that ability
+/// triggers an additional time" — a trigger-doubling statement about one
+/// object named by the clause's anaphor (Lwaxana Troi, Charming Guest). Read
+/// whole: the leading "if" is part of the doubler's wording, not a resolution
+/// gate, so the conditional splitter must leave the statement intact.
+pub(super) fn object_trigger_doubling_statement(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("if a triggered ability of "),
+            alt((tag("that creature"), tag("that permanent"), tag("it"))),
+            tag(" triggers, "),
+            alt((tag("that ability"), tag("it"))),
+            tag(" triggers an additional time"),
+            opt(tag(".")),
+            eof,
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 603.2d + CR 611.2a: the trigger-doubling statement as a resolution-made
+/// continuous effect: the named object gains a `DoubleTriggers` static scoped
+/// to itself, so only its own triggered abilities trigger an additional time.
+/// The lifetime ("for as long as ~ remains tapped") is stripped by the caller
+/// and carried on the clause.
+#[inline(never)]
+fn object_trigger_doubling_clause_boxed(text: &str) -> Option<Box<ParsedEffectClause>> {
+    try_parse_object_trigger_doubling(text).map(Box::new)
+}
+
+fn try_parse_object_trigger_doubling(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    object_trigger_doubling_statement(lower.trim()).ok()?;
+    let doubler = StaticDefinition::new(crate::types::statics::StaticMode::DoubleTriggers {
+        cause: crate::types::statics::TriggerCause::Any,
+    })
+    .affected(TargetFilter::SelfRef)
+    .description(text.trim().to_string())
+    .resolution_installed();
+    Some(parsed_clause(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::ParentTarget)
+            .modifications(vec![ContinuousModification::GrantStaticAbility {
+                definition: Box::new(doubler),
+            }])],
+        duration: None,
+        target: Some(TargetFilter::ParentTarget),
         end_cost: None,
     }))
 }

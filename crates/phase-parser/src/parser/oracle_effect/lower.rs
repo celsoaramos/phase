@@ -24348,6 +24348,25 @@ mod where_x_tests {
     }
 
     #[test]
+    fn object_trigger_doubling_statement_reads_the_whole_doubler_sentence() {
+        use crate::parser::oracle_effect::object_trigger_doubling_statement;
+
+        assert!(object_trigger_doubling_statement(
+            "if a triggered ability of that creature triggers, that ability triggers an additional time"
+        )
+        .is_ok());
+        assert!(object_trigger_doubling_statement(
+            "if a triggered ability of it triggers, it triggers an additional time."
+        )
+        .is_ok());
+        // NEGATIVE: an ordinary gate followed by an instruction is not a doubler.
+        assert!(object_trigger_doubling_statement(
+            "if a triggered ability of that creature triggers, draw a card"
+        )
+        .is_err());
+    }
+
+    #[test]
     fn parse_minimum_distinct_category_constraint_reads_the_chosen_set_minimum() {
         use crate::types::ability::IterationCategory;
         use crate::types::game_state_kinds::TargetSelectionConstraint;
