@@ -5320,7 +5320,7 @@ fn try_parse_whenever_this_turn(tp: TextPair) -> Option<ParsedEffectClause> {
 /// body, over after the first time.
 fn try_parse_when_that_creature_this_turn(tp: TextPair) -> Option<ParsedEffectClause> {
     let ((), rest) = nom_on_lower(tp.original, tp.lower, |input| {
-        value((), tag("when that creature ")).parse(input)
+        value((), (tag("when that creature "), peek(tag("deals ")))).parse(input)
     })?;
     let repeated = format!("Whenever that creature {rest}");
     let lower = repeated.to_lowercase();

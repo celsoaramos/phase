@@ -35530,7 +35530,7 @@ mod protection_quality_tests {
             "snow-covered plainswalk",
             // text left over / timing words
             "creatures your",
-            "permanents that were cast this turn",
+            "permanents that were cast last turn",
         ] {
             assert_eq!(
                 routed(text),
