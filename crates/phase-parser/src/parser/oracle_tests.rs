@@ -41246,7 +41246,7 @@ fn third_person_rest_shuffle_puts_away_all_but_the_kept_cards() {
     assert_eq!(put_away.player_scope, Some(PlayerFilter::All));
     assert_eq!(
         put_away.target_choice_timing,
-        TargetChoiceTiming::Resolution
+        crate::types::ability::TargetChoiceTiming::Resolution
     );
     assert!(matches!(
         put_away.sub_ability.as_deref().map(|next| &*next.effect),
