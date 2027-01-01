@@ -14000,7 +14000,8 @@ fn trigger_blocks_or_becomes_blocked_bare_no_combat_filter() {
 /// CR 509.1h + CR 509.3d: compound mode WITH a blocker/attacker qualifier
 /// (Mammoth Harness) — the "or becomes blocked by a creature" remainder must no
 /// longer be silently dropped, and "the other creature" must reach the subject
-/// parser as a `ParentTarget` grant.
+/// parser as a grant to the event's target: an Aura's `ParentTarget` binds to
+/// its host (`mf_relatos_20270101_14` plays both sides of the block).
 #[test]
 fn trigger_blocks_or_becomes_blocked_filtered_mammoth_harness() {
     let def = parse_trigger_line(
@@ -14020,7 +14021,7 @@ fn trigger_blocks_or_becomes_blocked_filtered_mammoth_harness() {
         .as_deref()
         .expect("Mammoth Harness body must lower to an execute ability");
     // "the other creature gains first strike" — the granted keyword targets the
-    // per-firing opposite creature (ParentTarget), never the enchanted host.
+    // per-firing opposite creature (EventTarget), never the enchanted host.
     // Reverting the subject.rs "the other <type>" arm degrades this to
     // Effect::Unimplemented (the fallback for an unrecognized subject phrase).
     assert!(
@@ -14031,8 +14032,8 @@ fn trigger_blocks_or_becomes_blocked_filtered_mammoth_harness() {
         Effect::GenericEffect { target, .. } => {
             assert_eq!(
                 *target,
-                Some(TargetFilter::ParentTarget),
-                "the keyword grant must apply to the OTHER creature (ParentTarget), not the host"
+                Some(TargetFilter::EventTarget),
+                "the keyword grant must apply to the OTHER creature of the pair, not the host"
             );
         }
         other => panic!("expected a targeted GenericEffect grant, got {other:?}"),
