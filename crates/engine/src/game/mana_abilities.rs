@@ -4838,18 +4838,19 @@ fn finish_mana_ability_cost_payment(
     if let Some(enclosing_chain) = enclosing_reveal_chain {
         state.chain_tracked_set_id = enclosing_chain;
     }
-    if !resolves_automatically {
-        complete_mana_ability_activation(
-            state,
-            pending.source_id,
-            pending.ability_index,
-            pending.announced_usage_key.clone(),
-            pending.player,
-            &ability_def,
-            pending.announced_source_incarnation,
-            events,
-        );
-    }
+    // CR 601.2g + CR 605.3a: a mana ability the payment activates for the
+    // player (auto-tap) is activated all the same, so it is counted and
+    // journaled like one the player activates.
+    complete_mana_ability_activation(
+        state,
+        pending.source_id,
+        pending.ability_index,
+        pending.announced_usage_key.clone(),
+        pending.player,
+        &ability_def,
+        pending.announced_source_incarnation,
+        events,
+    );
     // CR 605.4a: A triggered mana ability resolves immediately after the mana
     // ability that triggered it, before the enclosing payment path collects
     // ordinary triggers or resumes its payment prompt.
