@@ -46,9 +46,9 @@ use crate::types::mana::{
 use crate::types::player::PlayerId;
 use crate::types::resolved_commands::ManaPaymentRecipient;
 use crate::types::statics::{
-    ActivationExemption, AdditionalCostTaxAction, CastFreeOrigin, CastFrequency,
-    CastingProhibitionCondition, CostModifyMode, CostReductionReach, ExileCardPool, ExileCastCost,
-    ExileCastGrantee, ExileCastTiming, GraveyardPermissionPool, PermissionCastLimit,
+    ActivatedAbilityClass, ActivationExemption, AdditionalCostTaxAction, CastFreeOrigin,
+    CastFrequency, CastingProhibitionCondition, CostModifyMode, CostReductionReach, ExileCardPool,
+    ExileCastCost, ExileCastGrantee, ExileCastTiming, GraveyardPermissionPool, PermissionCastLimit,
     ProhibitionScope, StaticMode, StaticModeKind,
 };
 use crate::types::zones::{CastProvenance, ExileCostSourceZone, Zone};
@@ -17553,6 +17553,107 @@ pub(super) fn collect_imposed_additional_cast_costs(
     }
 
     costs
+}
+
+/// CR 118.8 + CR 602.2b + CR 605.1a: every additional cost a functioning static
+/// applies to `player` activating `ability_def` of `source_id` ("Mana abilities
+/// of this land cost an additional 1 life to activate." — Thran Portal). Each
+/// applying static contributes its own cost, so two such statics add two
+/// payments.
+pub(crate) fn collect_imposed_additional_activation_costs(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_def: &AbilityDefinition,
+) -> Vec<AbilityCost> {
+    // CR 604.1: O(1) presence gate — no ImposeAdditionalCost static, no tax.
+    if !static_kind_present(state, StaticModeKind::ImposeAdditionalCost) {
+        return Vec::new();
+    }
+    let mut costs = Vec::new();
+    for (static_source, def) in super::functioning_abilities::game_functioning_statics(state) {
+        let StaticMode::ImposeAdditionalCost {
+            cost,
+            action: AdditionalCostTaxAction::Activate { abilities },
+            ..
+        } = &def.mode
+        else {
+            continue;
+        };
+        let class_applies = match abilities {
+            // CR 605.1a: only an activated mana ability pays a mana-ability tax.
+            ActivatedAbilityClass::Mana => super::mana_abilities::is_mana_ability(ability_def),
+        };
+        if !class_applies {
+            continue;
+        }
+        if def.active_zones.is_empty() {
+            if static_source.zone != Zone::Battlefield {
+                continue;
+            }
+        } else if !def.active_zones.contains(&static_source.zone) {
+            continue;
+        }
+        let affects_source = match def.affected.as_ref() {
+            // CR 201.5: "this land" names the object the static is on, and only it.
+            None | Some(TargetFilter::SelfRef) => static_source.id == source_id,
+            Some(filter) => super::filter::matches_target_filter(
+                state,
+                source_id,
+                filter,
+                &super::filter::FilterContext::from_source(state, static_source.id),
+            ),
+        };
+        if !affects_source {
+            continue;
+        }
+        if def.condition.as_ref().is_some_and(|condition| {
+            !super::layers::evaluate_condition(state, condition, player, static_source.id)
+        }) {
+            continue;
+        }
+        costs.push(cost.clone());
+    }
+    costs
+}
+
+/// CR 601.2f + CR 602.2b: `cost` with the imposed additional costs joined to
+/// it, for a total cost paid as one activation.
+pub(crate) fn with_imposed_additional_costs(
+    cost: Option<AbilityCost>,
+    additional: Vec<AbilityCost>,
+) -> Option<AbilityCost> {
+    if additional.is_empty() {
+        return cost;
+    }
+    let mut costs: Vec<AbilityCost> = match cost {
+        None => Vec::new(),
+        Some(AbilityCost::Composite { costs }) => costs,
+        Some(cost) => vec![cost],
+    };
+    costs.extend(additional);
+    Some(match costs.len() {
+        1 => costs.pop().expect("one cost"),
+        _ => AbilityCost::Composite { costs },
+    })
+}
+
+/// CR 118.8 + CR 602.2b: `ability_def` as `player` activates it from
+/// `source_id`, its cost including every imposed additional activation cost.
+pub(crate) fn with_imposed_activation_costs<'a>(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_def: &'a AbilityDefinition,
+) -> std::borrow::Cow<'a, AbilityDefinition> {
+    let additional =
+        collect_imposed_additional_activation_costs(state, player, source_id, ability_def);
+    if additional.is_empty() {
+        return std::borrow::Cow::Borrowed(ability_def);
+    }
+    let mut taxed = ability_def.clone();
+    taxed.cost = with_imposed_additional_costs(taxed.cost.take(), additional);
+    std::borrow::Cow::Owned(taxed)
 }
 
 /// Test-only isolation wrapper: production callers thread a
@@ -41194,6 +41295,7 @@ fn parsed_condition_reads_targets(condition: &ParsedCondition, read: TargetRead)
         | ParsedCondition::SourceHasNoCounter { .. }
         | ParsedCondition::SourceEnteredThisTurn
         | ParsedCondition::SourceAttackedThisTurn
+        | ParsedCondition::PermanentLostCounterThisTurn { .. }
         | ParsedCondition::SourceIsCreature
         | ParsedCondition::SourceAttachedTo { .. }
         | ParsedCondition::SourceUntappedAttachedTo { .. }
@@ -41296,7 +41398,9 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::CardsDrawnLastTurn { player }
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
+        | QuantityRef::LifePaidThisWay { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -44476,7 +44580,9 @@ fn cant_be_activated_static_hits(
         return false;
     };
     // CR 109.5: The "who" axis — is the caster within the scope?
-    if !casting_prohibition_scope_matches(who, caster, bf_obj, state) {
+    if !casting_prohibition_scope_matches(who, caster, bf_obj, state)
+        || super::ignore_static_effect::player_ignores_static_effect(state, caster, bf_id, def)
+    {
         return false;
     }
     // CR 606.1 + CR 606.2: The ability-KIND axis. A loyalty-only prohibition
@@ -45096,7 +45202,14 @@ fn is_blocked_by_cant_be_cast_with(
         };
 
         // CR 101.2: Check if the caster is in the affected scope.
-        if !casting_prohibition_scope_matches(who, caster, source_obj, state) {
+        if !casting_prohibition_scope_matches(who, caster, source_obj, state)
+            || super::ignore_static_effect::player_ignores_static_effect(
+                state,
+                caster,
+                source_obj.id,
+                def,
+            )
+        {
             continue;
         }
 

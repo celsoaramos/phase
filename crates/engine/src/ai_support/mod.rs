@@ -7212,6 +7212,7 @@ mod tests {
                 Effect::Token {
                     enters_blocking: None,
                     name: "Spirit".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Creature".to_string(), "Spirit".to_string()],

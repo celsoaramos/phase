@@ -857,10 +857,12 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -5255,10 +5257,12 @@ impl ResolvedAbility {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::CreateCardCopyByName { .. }

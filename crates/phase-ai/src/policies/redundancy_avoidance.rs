@@ -465,6 +465,7 @@ fn redundancy_delta(
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Populate { .. }
         | Effect::Clash
@@ -472,6 +473,7 @@ fn redundancy_delta(
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -1500,6 +1502,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnCastLimit { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::SuppressTriggers { .. }
         | StaticMode::CantBeBlockedExceptBy { .. }
         | StaticMode::CantBeBlockedBy { .. }
@@ -1535,6 +1538,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
         | StaticMode::NoteAsPutInto { .. }
+        | StaticMode::AsYouCascadePutOntoBattlefield { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap

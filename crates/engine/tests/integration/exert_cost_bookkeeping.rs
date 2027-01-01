@@ -1671,6 +1671,7 @@ fn historical_parked_copy_permission_restores_before_resolution_extraction() {
             .copy
             .expect("the second batch copies Combat Celebrant"),
         count: sibling.count,
+        enter_with_counters: Vec::new(),
     });
 
     let original = runner

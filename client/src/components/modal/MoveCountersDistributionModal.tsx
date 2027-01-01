@@ -95,7 +95,7 @@ export function MoveCountersDistributionModal({
   // CR 608.2d + CR 609.3: one member of an exact "remove N counters from
   // among" removal must supply what the members after it can't; the engine
   // computes that floor.
-  const min = waitingFor.type === "RemoveCountersChoice" ? (waitingFor.data.min_total ?? 0) : 0;
+  const min = waitingFor.data.min_total ?? 0;
   const invalid = useMemo(
     () =>
       total > max ||

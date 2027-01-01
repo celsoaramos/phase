@@ -10731,12 +10731,14 @@ mod tests {
                 amount: 1,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             },
             GameEvent::LifeChanged {
                 player_id: PlayerId(1),
                 amount: 1,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             },
         ]
         .into_iter()
@@ -11615,6 +11617,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Insect".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string()],
@@ -11882,6 +11885,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {
@@ -12152,6 +12156,7 @@ mod tests {
                 amount,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             }
         }
 
@@ -12741,6 +12746,7 @@ mod tests {
                     },
                 )),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             }
         }
 
@@ -13837,6 +13843,7 @@ mod tests {
                     power: Some(1),
                     toughness: Some(1),
                     loyalty: None,
+                    mana_cost: None,
                     core_types: vec![CoreType::Creature],
                     subtypes: vec!["Insect".to_string()],
                     supertypes: vec![],
@@ -13939,6 +13946,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {
@@ -14208,6 +14216,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {

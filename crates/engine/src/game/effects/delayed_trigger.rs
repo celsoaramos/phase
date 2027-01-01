@@ -2788,6 +2788,14 @@ fn bind_tracked_set_to_effect(effect: &mut Effect, real_id: TrackedSetId) {
         Effect::Bounce { target, .. } => {
             target.rebind_tracked_set_sentinel(real_id);
         }
+        // CR 614.12: "if a land enters this way, it enters tapped" (Silver Surfer, Cosmic
+        // Voyager) is a rider only the singular move carries, and that move returns every
+        // target the creating instruction snapshotted onto the payload.
+        Effect::ChangeZone {
+            target: TargetFilter::ParentTarget,
+            enters_modified_if: Some(_),
+            ..
+        } => {}
         // Upgrade ChangeZone → ChangeZoneAll: ChangeZone uses ability.targets (empty for
         // delayed triggers), so it would move nothing. ChangeZoneAll scans by filter.
         Effect::ChangeZone {

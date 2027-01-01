@@ -857,7 +857,8 @@ where
                 visit_nested_ability_def_scoped(outcome_template, scope, visit)?;
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect }
+| Effect::BidLife { winner_effect, .. } => {
             visit_nested_ability_def_scoped(winner_effect, scope, visit)?;
         }
         Effect::SeparateIntoPiles {
@@ -1063,6 +1064,7 @@ where
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Populate { .. }
         | Effect::Clash
@@ -1496,6 +1498,9 @@ fn effect(e: &$($mut_)? Effect, v: &mut impl FnMut(Symbol<'_>)) {
             filter(target, v);
         }
         Effect::GainLife { amount, .. } => quantity(amount, v),
+        Effect::RestartGame {
+            exempt: Some(exempt),
+        } => filter(exempt, v),
         Effect::ReduceNextSpellCost { amount, spell_filter, .. } => {
             quantity(amount, v);
             if let Some(spell_filter) = spell_filter {

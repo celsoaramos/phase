@@ -3883,6 +3883,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: name.to_string(),
+                mana_cost: None,
                 power: crate::types::ability::PtValue::Fixed(0),
                 toughness: crate::types::ability::PtValue::Fixed(0),
                 types,

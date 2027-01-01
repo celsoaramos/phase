@@ -1128,6 +1128,7 @@ fn reveal_library_token(
         power: obj.power,
         toughness: obj.toughness,
         loyalty: obj.loyalty,
+        mana_cost: None,
         core_types: obj.card_types.core_types.clone(),
         subtypes: obj.card_types.subtypes.clone(),
         supertypes: obj.card_types.supertypes.clone(),

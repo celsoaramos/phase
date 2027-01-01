@@ -29778,12 +29778,14 @@ mod tests {
             amount: 0,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
         state.current_trigger_events = vec![GameEvent::LifeChanged {
             player_id: PlayerId(0),
             amount: 0,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         }];
         state.current_trigger_match_count = Some(2);
         state.die_result_this_resolution = Some(4);
@@ -33664,6 +33666,7 @@ mod tests {
         let token_effect = Effect::Token {
             enters_blocking: None,
             name: "Insect".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Insect".to_string()],

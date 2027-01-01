@@ -35,10 +35,10 @@ use crate::types::ability::PermanentPayment;
 use crate::types::ability::{
     is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentKind, AttachmentReferent,
     AttackedYouScope, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
-    CommanderOwnership, Comparator, ControllerRef, CountScope, CyclingHistoryWindow, DamageChannel,
-    DamageGroupKey, DamageKindFilter, FilterProp, NumberQuality, ObjectProperty, ObjectScope,
-    Parity, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat, PtValueScope,
-    QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, SourceExclusion,
+    CommanderOwnership, Comparator, ControllerRef, CountScope, CrewRelation, CyclingHistoryWindow,
+    DamageChannel, DamageGroupKey, DamageKindFilter, FilterProp, NumberQuality, ObjectProperty,
+    ObjectScope, Parity, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat,
+    PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, SourceExclusion,
     StaticCondition, TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter,
     ZoneRef,
 };
@@ -980,6 +980,8 @@ fn parse_event_history_conditions(input: &str) -> OracleResult<'_, StaticConditi
         parse_source_attacked_last_turn,
         // CR 702.82b: "<self> devoured a <quality>" (Hellkite Hatchling).
         parse_source_devoured,
+        // CR 702.122c: "a <quality> crewed it this turn" (Adrestia).
+        parse_quality_crewed_source_this_turn,
         parse_source_history_claim,
         parse_source_regenerated_this_turn,
         parse_source_didnt_this_turn,
@@ -1070,8 +1072,35 @@ fn parse_damage_dealt_this_turn_conditions(input: &str) -> OracleResult<'_, Stat
         parse_source_dealt_n_or_more_damage_this_turn,
         parse_source_dealt_damage_this_turn,
         parse_source_was_dealt_damage_this_turn,
+        parse_you_havent_been_dealt_combat_damage_since_your_last_turn,
     ))
     .parse(input)
+}
+
+/// CR 120.2a + CR 603.4: "you haven't been dealt combat damage since your last
+/// turn [ended]" (Marchesa, Resolute Monarch) — an intervening-if read off the
+/// controller's per-player window (`CombatDamageTakenSinceLastTurn`), which
+/// combat damage to that player bumps and the end of their turn resets.
+fn parse_you_havent_been_dealt_combat_damage_since_your_last_turn(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = (
+        tag("you "),
+        parse_havent,
+        tag(" been dealt combat damage since your last turn"),
+        opt(tag(" ended")),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::CombatDamageTakenSinceLastTurn {
+                player: PlayerScope::Controller,
+            },
+            Comparator::EQ,
+            0,
+        ),
+    ))
 }
 
 /// CR 120.1 + CR 603.4: "~ has dealt N or more [combat|noncombat] damage this
@@ -13345,6 +13374,38 @@ fn parse_source_devoured(input: &str) -> OracleResult<'_, StaticCondition> {
     ))
 }
 
+/// CR 702.122b + CR 702.122c + CR 603.4: "a <quality> crewed it this turn" —
+/// at least one object with that quality, as it was when it was tapped to pay
+/// the source Vehicle's crew cost, crewed the source this turn ("if an Assassin
+/// crewed it this turn", Adrestia). The count reads the crew ledger's
+/// payment-time snapshots, so a crewer that has since left the battlefield or
+/// lost the quality still counts.
+fn parse_quality_crewed_source_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, filter) = delimited(
+        alt((tag("an "), tag("a "))),
+        parse_type_phrase_nonempty,
+        (
+            tag(" crewed "),
+            alt((tag("it"), tag("~"), tag("this vehicle"))),
+            tag(" this turn"),
+        ),
+    )
+    .parse(input)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CrewHistoryCount {
+                    relation: CrewRelation::CrewedSource,
+                    filter: Some(filter),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
+}
+
 fn parse_source_attacked_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = parse_explicit_self_source_subject(input)?;
     let (rest, filter) = terminated(
@@ -13409,8 +13470,13 @@ pub(crate) fn parse_combat_since_last_upkeep(input: &str) -> OracleResult<'_, Ob
 /// CR 502.3: "<self> started the turn untapped" (Rasputin Dreamweaver), and the
 /// source's own combat deeds since the last upkeep.
 fn parse_source_history_claim(input: &str) -> OracleResult<'_, StaticCondition> {
-    let (rest, _) = parse_explicit_self_source_subject(input)?;
+    let (rest, _) = alt((parse_explicit_self_source_subject, tag("it "))).parse(input)?;
     let (rest, claim) = alt((
+        // CR 508.1b: "it attacked a battle this turn" (War Historian).
+        value(
+            ObjectHistoryClaim::AttackedBattleThisTurn,
+            tag("attacked a battle this turn"),
+        ),
         value(
             ObjectHistoryClaim::StartedTurnUntapped,
             tag("started the turn untapped"),

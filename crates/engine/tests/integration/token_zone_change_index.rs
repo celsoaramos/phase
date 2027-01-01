@@ -110,6 +110,7 @@ fn mint_token_batch(state: &mut GameState, source: ObjectId, count: i32) -> Vec<
         Effect::Token {
             enters_blocking: None,
             name: "Saproling".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],
@@ -1964,6 +1965,7 @@ fn copy_token_effect(additional_modifications: Vec<ContinuousModification>) -> E
         extra_keywords: Vec::new(),
         additional_modifications,
         attach_to: None,
+        enter_with_counters: Vec::new(),
     }
 }
 
@@ -2524,6 +2526,7 @@ fn spec_token_effect(types: Vec<String>, attach_to: Option<TargetFilter>, name: 
     Effect::Token {
         enters_blocking: None,
         name: name.to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(0),
         toughness: PtValue::Fixed(0),
         types,

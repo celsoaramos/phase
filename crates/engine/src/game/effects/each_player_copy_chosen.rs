@@ -297,6 +297,7 @@ pub(crate) fn drive_from_copy(
             extra_keywords: vec![],
             additional_modifications: params.copy_modifications.clone(),
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
         vec![],
         params.source_id,

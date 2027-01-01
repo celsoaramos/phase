@@ -213,6 +213,7 @@ fn build_preset(
         toughness: parse_pt(token.toughness.as_deref()),
         loyalty: PrintedLoyalty::from_raw(token.loyalty.as_deref())
             .map(PrintedLoyalty::off_stack_value),
+        mana_cost: None,
         core_types: token
             .types
             .iter()

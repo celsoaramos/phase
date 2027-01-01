@@ -74,7 +74,8 @@ impl InstructionPath {
                     _ => return None,
                 },
                 InstructionStep::ContestWinner => match def.effect.as_ref() {
-                    Effect::ExileTopCardContest { winner_effect } => winner_effect,
+                    Effect::ExileTopCardContest { winner_effect }
+                    | Effect::BidLife { winner_effect, .. } => winner_effect,
                     _ => return None,
                 },
                 InstructionStep::Mode(index) => def.mode_abilities.get(*index)?,
@@ -290,7 +291,9 @@ fn walk(
             child(InstructionStep::ChoiceBranch(index), branch);
         }
     }
-    if let Effect::ExileTopCardContest { winner_effect } = def.effect.as_ref() {
+    if let Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } =
+        def.effect.as_ref()
+    {
         child(InstructionStep::ContestWinner, winner_effect);
     }
     match def.effect.as_ref() {
@@ -569,7 +572,8 @@ mod tests {
                     other => panic!("replacement, got {other:?}"),
                 },
                 InstructionStep::ContestWinner => match def.effect.as_mut() {
-                    Effect::ExileTopCardContest { winner_effect } => winner_effect,
+                    Effect::ExileTopCardContest { winner_effect }
+                    | Effect::BidLife { winner_effect, .. } => winner_effect,
                     other => panic!("contest winner, got {other:?}"),
                 },
                 InstructionStep::Mode(index) => def.mode_abilities.get_mut(*index).expect("mode"),

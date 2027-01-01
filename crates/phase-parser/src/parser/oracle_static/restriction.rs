@@ -1562,6 +1562,7 @@ fn parse_leading_if_per_player_condition(text: &str) -> Option<ParsedCondition> 
         | other @ ParsedCondition::SourceHasNoCounter { .. }
         | other @ ParsedCondition::SourceEnteredThisTurn
         | other @ ParsedCondition::SourceAttackedThisTurn
+        | other @ ParsedCondition::PermanentLostCounterThisTurn { .. }
         | other @ ParsedCondition::SourceIsCreature
         | other @ ParsedCondition::SourceAttachedTo { .. }
         | other @ ParsedCondition::SourceUntappedAttachedTo { .. }
@@ -2580,6 +2581,31 @@ pub(crate) fn parse_cant_cast_mana_value(
     Some(
         StaticDefinition::new(StaticMode::CantBeCast { who })
             .affected(filter)
+            .description(text.to_string()),
+    )
+}
+
+/// CR 101.2 + CR 701.49: "Each opponent can't venture into the dungeon more than once
+/// each turn." (Keen-Eared Sentry).
+pub(crate) fn parse_per_turn_venture_limit(tp: &str, text: &str) -> Option<StaticDefinition> {
+    let (who, predicate) = strip_casting_prohibition_subject(tp)?;
+    let after = nom_tag_lower(
+        predicate,
+        predicate,
+        "can't venture into the dungeon more than ",
+    )?;
+    let max = nom::combinator::all_consuming(nom::sequence::terminated(
+        alt((
+            value(1, tag::<_, _, OracleError<'_>>("once")),
+            value(2, tag("twice")),
+        )),
+        (tag(" each turn"), opt(tag("."))),
+    ))
+    .parse(after.trim())
+    .ok()
+    .map(|(_, max)| max)?;
+    Some(
+        StaticDefinition::new(StaticMode::PerTurnVentureLimit { who, max })
             .description(text.to_string()),
     )
 }

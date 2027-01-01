@@ -12,6 +12,7 @@ use crate::game::arithmetic::{
 use crate::game::filter::{
     matches_target_filter, matches_target_filter_on_attack_declaration_record,
     matches_target_filter_on_counter_added_record, matches_target_filter_on_damage_record_source,
+    matches_target_filter_on_lki_snapshot_for_incarnation,
     matches_target_filter_on_zone_change_record, player_matches_target_filter_in_state,
     shared_quality_characteristic_reads, spell_record_matches_filter,
     target_filter_characteristic_reads_at, type_filter_matches, CharacteristicKinds, FilterContext,
@@ -2900,6 +2901,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -2908,6 +2910,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -3345,6 +3348,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ZoneChangeCountThisTurn { .. }
@@ -3352,6 +3356,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -3718,6 +3723,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         // CR 400.7 + CR 700.4: zone-change records store last-known information.
@@ -3727,6 +3733,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         // CR 508.1: declaration-time attacker snapshots.
         | QuantityRef::AttackedThisTurn { .. }
@@ -4056,6 +4063,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ZoneChangeCountThisTurn { .. }
@@ -4063,6 +4071,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -7028,7 +7037,15 @@ fn resolve_ref(
         // other end of the source's pairs includes a crewer that has since left
         // the battlefield. The source is the triggered ability's exact source,
         // else the resolving ability's own, else the live object.
-        QuantityRef::CrewHistoryCount { relation } => {
+        //
+        // With a `filter`, a pair counts only when its other end matched the
+        // filter as it was when the crew cost was paid (CR 702.122b): the
+        // payment-time snapshots, not the object as it is now, so a crewer that
+        // stopped being an Assassin or left the battlefield still counts.
+        QuantityRef::CrewHistoryCount {
+            relation,
+            ref filter,
+        } => {
             let source = ctx
                 .trigger_source
                 .as_ref()
@@ -7045,6 +7062,31 @@ fn resolve_ref(
                         .map(ObjectIncarnationRef::from_object)
                 });
             source.map_or(0, |source| {
+                // The other end of a pair, as an incarnation and as it was at
+                // payment time.
+                let other_end_matches =
+                    |pair: &crate::game::crew_payment::CrewHistoryPair, filter: &TargetFilter| {
+                        state
+                            .crew_payment_snapshots_this_turn
+                            .iter()
+                            .filter(|snapshot| snapshot.pair == *pair)
+                            .any(|snapshot| {
+                                let (other, lki) = match relation {
+                                    CrewRelation::CrewedSource => (pair.crewer, &snapshot.crewer),
+                                    CrewRelation::CrewedBySource => {
+                                        (pair.vehicle, &snapshot.vehicle)
+                                    }
+                                };
+                                matches_target_filter_on_lki_snapshot_for_incarnation(
+                                    state,
+                                    other.object_id,
+                                    lki,
+                                    filter,
+                                    &filter_ctx,
+                                    other.incarnation,
+                                )
+                            })
+                    };
                 let count = state
                     .crew_history_this_turn
                     .iter()
@@ -7052,6 +7094,7 @@ fn resolve_ref(
                         CrewRelation::CrewedSource => pair.vehicle == source,
                         CrewRelation::CrewedBySource => pair.crewer == source,
                     })
+                    .filter(|pair| filter.as_ref().is_none_or(|f| other_end_matches(pair, f)))
                     .count();
                 i32::try_from(count).unwrap_or(i32::MAX)
             })
@@ -8305,6 +8348,18 @@ fn resolve_ref(
             ability,
             |p| u32_to_i32_saturating(p.life_gained_this_turn),
         ),
+        // CR 119.4 + CR 608.2c: the life each player paid at this resolution's
+        // "pay any amount of life" instructions, over every pass of a repeated
+        // process (Plague of Vermin's "for each 1 life they paid this way").
+        QuantityRef::LifePaidThisWay { player } => resolve_per_player_history_scalar(
+            state,
+            player,
+            controller,
+            ctx,
+            targets,
+            ability,
+            |p| u32_to_i32_saturating(state.life_paid_this_way(p.id)),
+        ),
         // CR 121.1 + CR 800.4i + CR 102.3: draw history keeps departed opponents,
         // but a teammate's draws are not an opponent's.
         QuantityRef::CardsDrawnThisTurn { player } => resolve_per_player_history_scalar(
@@ -8351,6 +8406,19 @@ fn resolve_ref(
                 targets,
                 ability,
                 |p| u32_to_i32_saturating(p.opponent_spells_cast_since_own_last_turn),
+            )
+        }
+        // CR 120.2a + CR 603.4: combat damage dealt to the scoped player since
+        // their previous turn ended, read from their per-player window.
+        QuantityRef::CombatDamageTakenSinceLastTurn { player } => {
+            resolve_per_player_history_scalar(
+                state,
+                player,
+                controller,
+                ctx,
+                targets,
+                ability,
+                |p| u32_to_i32_saturating(p.combat_damage_taken_since_own_last_turn),
             )
         }
         // CR 403.3 + CR 608.2h + CR 608.2i: Battlefield entries this turn for the

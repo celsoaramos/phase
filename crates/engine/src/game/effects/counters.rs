@@ -5,10 +5,10 @@ use crate::game::game_object::GameObject;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
-    AbilityCost, AbilityTag, CounterMoveSelection, CounterTransferMode, DelayedTriggerCondition,
-    DelayedTriggerKind, Duration, Effect, EffectError, EffectKind, EffectScope,
-    EventCounterReproductionCount, QuantityExpr, ResolvedAbility, TargetChoiceTiming, TargetFilter,
-    TargetRef,
+    AbilityCost, AbilityTag, CounterKindScope, CounterLoss, CounterMoveSelection,
+    CounterTransferMode, DelayedTriggerCondition, DelayedTriggerKind, Duration, Effect,
+    EffectError, EffectKind, EffectScope, EventCounterReproductionCount, QuantityExpr,
+    ResolvedAbility, TargetChoiceTiming, TargetFilter, TargetRef,
 };
 #[cfg(test)]
 use crate::types::counter::parse_counter_type;
@@ -1704,6 +1704,33 @@ pub fn apply_resolved_counter_edit(
     Ok(())
 }
 
+/// CR 122.1 + CR 122.2: the controller of a permanent remembers for the turn each kind
+/// of counter it parts with.
+pub(crate) fn record_permanent_lost_counter(
+    state: &mut GameState,
+    object_id: ObjectId,
+    kinds: &[CounterType],
+    loss: CounterLoss,
+) {
+    let Some(controller) = state
+        .objects
+        .get(&object_id)
+        .filter(|object| object.zone == Zone::Battlefield)
+        .map(|object| object.controller)
+    else {
+        return;
+    };
+    if let Some(player) = state
+        .players
+        .iter_mut()
+        .find(|player| player.id == controller)
+    {
+        for kind in kinds {
+            player.record_lost_counter(kind, loss);
+        }
+    }
+}
+
 /// CR 122.1: Apply an already-accepted counter removal, clamping to the number
 /// actually present and keeping derived counter-backed characteristics in sync.
 pub(crate) fn apply_counter_removal(
@@ -1747,6 +1774,12 @@ pub(crate) fn apply_counter_removal(
     // CR 608.2c: stamp the open instruction so removals of different
     // instructions of one resolution stay separate events.
     let instruction_lead = crate::game::zones::open_instruction_lead(state, events.len());
+    record_permanent_lost_counter(
+        state,
+        object_id,
+        std::slice::from_ref(&counter_type),
+        CounterLoss::Removed,
+    );
     events.push(GameEvent::CounterRemoved {
         object_id,
         counter_type,
@@ -3271,19 +3304,24 @@ pub fn resolve_move(
     let source_ids = resolve_counter_transfer_sources(state, ability, source_filter, mode);
     if mode == CounterTransferMode::Move {
         match selection {
-            CounterMoveSelection::StackTargetAnyNumber => {
+            CounterMoveSelection::StackTargetAnyNumber
+            | CounterMoveSelection::StackTargetOneOrMore => {
                 let dest_ids = resolve_counter_transfer_destinations(
                     state,
                     ability,
                     source_filter,
                     target_filter,
                 );
+                // CR 608.2d: "one or more" makes moving nothing illegal whenever
+                // the source has a counter to move.
+                let floor = u32::from(selection == CounterMoveSelection::StackTargetOneOrMore);
                 return resolve_stack_target_move_distribution(
                     state,
                     ability,
                     source_ids,
                     dest_ids,
                     counter_type_filter,
+                    floor,
                     events,
                 );
             }
@@ -3300,7 +3338,7 @@ pub fn resolve_move(
             CounterMoveSelection::ResolutionGatherAnyNumber => {
                 return resolve_move_gather(state, ability, source_filter, target_filter, events);
             }
-            CounterMoveSelection::StackTarget => {}
+            CounterMoveSelection::StackTarget | CounterMoveSelection::OneOfEachKind { .. } => {}
         }
     }
 
@@ -3343,6 +3381,8 @@ pub fn resolve_move(
             }
             let mut remaining = transfer_limit;
             for dest_id in &dest_ids {
+                let source_counters =
+                    counters_selected_for(state, &source_counters, *dest_id, selection);
                 for (ct, available) in &source_counters {
                     let count = remaining.map_or(*available, |limit| limit.min(*available));
                     if count == 0 {
@@ -3402,6 +3442,8 @@ pub fn resolve_move(
             if mode == CounterTransferMode::Move && source_id == dest_id {
                 continue;
             }
+            let source_counters =
+                counters_selected_for(state, &source_counters, dest_id, selection);
             for (ct, available) in &source_counters {
                 let count = remaining.map_or(*available, |limit| limit.min(*available));
                 if count == 0 {
@@ -3492,6 +3534,7 @@ fn resolve_move_distribution(
         destinations,
         pending_effect: Box::new(ability.clone()),
         gather: None,
+        min_total: 0,
     };
     Ok(())
 }
@@ -3502,6 +3545,7 @@ fn resolve_stack_target_move_distribution(
     source_ids: Vec<ObjectId>,
     dest_ids: Vec<ObjectId>,
     counter_type_filter: Option<&CounterType>,
+    floor: u32,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
     let Some(source_id) = source_ids.first().copied() else {
@@ -3534,6 +3578,8 @@ fn resolve_stack_target_move_distribution(
         return Ok(());
     }
 
+    // CR 608.2d: the floor never asks for more than the source holds.
+    let min_total = floor.min(counter_total(&available));
     state.waiting_for = WaitingFor::MoveCountersDistribution {
         player: ability.controller,
         source_id,
@@ -3542,8 +3588,42 @@ fn resolve_stack_target_move_distribution(
         destinations,
         pending_effect: Box::new(ability.clone()),
         gather: None,
+        min_total,
     };
     Ok(())
+}
+
+/// CR 122.1 + CR 122.5: the counters of `source_counters` that `selection`
+/// moves onto `dest_id`. `OneOfEachKind` keeps one counter of each kind in its
+/// scope, reading the destination's kinds as the effect resolves; every other
+/// selection keeps them all.
+fn counters_selected_for(
+    state: &GameState,
+    source_counters: &[(CounterType, u32)],
+    dest_id: ObjectId,
+    selection: CounterMoveSelection,
+) -> Vec<(CounterType, u32)> {
+    let CounterMoveSelection::OneOfEachKind { kinds } = selection else {
+        return source_counters.to_vec();
+    };
+    let held_by_destination = |ct: &CounterType| {
+        state
+            .objects
+            .get(&dest_id)
+            .and_then(|obj| obj.counters.get(ct))
+            .is_some_and(|count| *count > 0)
+    };
+    source_counters
+        .iter()
+        .filter(|(ct, available)| {
+            *available > 0
+                && match kinds {
+                    CounterKindScope::Every => true,
+                    CounterKindScope::AbsentFromDestination => !held_by_destination(ct),
+                }
+        })
+        .map(|(ct, _)| (ct.clone(), 1))
+        .collect()
 }
 
 fn resolution_counter_move_destinations(
@@ -3571,6 +3651,7 @@ pub(crate) fn validate_and_queue_counter_move_distribution(
     source_id: ObjectId,
     available: &[(CounterType, u32)],
     destinations: &[ObjectId],
+    min_total: u32,
     pending_effect: &ResolvedAbility,
 ) -> Result<(), EffectError> {
     let moves = validated_counter_moves(
@@ -3580,6 +3661,16 @@ pub(crate) fn validate_and_queue_counter_move_distribution(
         destinations,
         pending_effect,
     )?;
+    // CR 608.2d: "move one or more counters" — the answer moves at least the
+    // prompt's floor.
+    let total = moves.iter().fold(0u32, |total, entry| {
+        total.saturating_add(entry.remove_count)
+    });
+    if total < min_total {
+        return Err(EffectError::InvalidParam(
+            "counter move selection moves fewer counters than required".to_string(),
+        ));
+    }
     state.push_counter_moves(PendingCounterMoveQueue {
         remaining: moves,
         effect_kind: EffectKind::from(&pending_effect.effect),
@@ -3694,6 +3785,7 @@ pub(crate) fn offer_counter_gather(
                 chosen,
             }),
             pending_effect,
+            min_total: 0,
         };
         return CounterChoiceStep::Prompted;
     }
@@ -9314,6 +9406,7 @@ mod tests {
             source_id,
             &[(CounterType::Plus1Plus1, 1), (CounterType::Loyalty, 1)],
             &[dest_id],
+            0,
             &ability,
         )
         .unwrap();

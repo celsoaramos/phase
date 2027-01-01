@@ -11,6 +11,7 @@ use super::{
 use crate::parser::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
 use crate::types::ability::{CardPlayMode, Designation};
 use crate::types::statics::{ExtraVoteObligation, ProhibitionScope};
+use crate::types::zones::EtbTapState;
 use nom::combinator::peek;
 
 /// CR 604.1 + CR 607.2e: routing gate for "Note the [property] of each
@@ -68,6 +69,45 @@ fn parse_note_as_put_into(lower: &str, text: &str) -> Option<StaticDefinition> {
         StaticDefinition::new(StaticMode::NoteAsPutInto { zone, property })
             .affected(TargetFilter::Typed(typed))
             .description(text.to_string()),
+    )
+}
+
+/// CR 702.85b: routing gate for "As you cascade, …" — an action the
+/// permanent's controller may take during each cascade. Routes only;
+/// `parse_as_you_cascade` decides whether the whole line parses.
+pub(crate) fn is_as_you_cascade_static(lower: &str) -> bool {
+    tag::<_, _, OracleError<'_>>("as you cascade, ")
+        .parse(lower)
+        .is_ok()
+}
+
+/// CR 702.85b: "As you cascade, you may put a <type> card from among the
+/// exiled cards onto the battlefield [tapped]." (Averna, the Chaos Bloom).
+fn parse_as_you_cascade(lower: &str, text: &str) -> Option<StaticDefinition> {
+    const FROM_AMONG: &str = " from among the exiled cards onto the battlefield";
+    let lower = lower.trim_end_matches('.');
+    let (rest, (_, _, type_phrase, _, enter_tapped)) = (
+        tag::<_, _, OracleError<'_>>("as you cascade, "),
+        tag("you may put "),
+        take_until(FROM_AMONG),
+        tag(FROM_AMONG),
+        alt((
+            value(EtbTapState::Tapped, tag(" tapped")),
+            value(EtbTapState::Unspecified, eof),
+        )),
+    )
+        .parse(lower)
+        .ok()?;
+    let (filter, type_rest) = parse_type_phrase_folding(type_phrase);
+    if !rest.is_empty() || !type_rest.is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    Some(
+        StaticDefinition::new(StaticMode::AsYouCascadePutOntoBattlefield {
+            filter,
+            enter_tapped,
+        })
+        .description(text.to_string()),
     )
 }
 
@@ -1499,6 +1539,14 @@ pub(crate) fn parse_static_line_inner(
         return None;
     }
     let lower = text.to_lowercase();
+    // CR 603.1: "[When/Whenever/At] [trigger condition], [effect]" is a triggered
+    // ability, not a static ability, so the static-line authority declines it as
+    // it declines the activated shape above. A token's quoted trigger then reaches
+    // `classify_quoted_inner` (Giant Badger: "Whenever this token blocks, it gets
+    // +2/+2 until end of turn.") instead of losing its trigger condition.
+    if crate::parser::oracle_classifier::has_trigger_prefix(&lower) {
+        return None;
+    }
     let tp = TextPair::new(&text, &lower);
 
     // CR 508.1c + CR 509.1b: "~ can't attack unless <companions> also attack"
@@ -1616,7 +1664,8 @@ pub(crate) fn parse_static_line_inner(
     // Use word-boundary scans only on phrases that start a token; numeric life amounts
     // sit immediately before "life" without a leading space ("3 life to cast").
     if nom_primitives::scan_contains(tp.lower, "cost an additional")
-        && nom_primitives::scan_contains(tp.lower, "life to cast")
+        && (nom_primitives::scan_contains(tp.lower, "life to cast")
+            || nom_primitives::scan_contains(tp.lower, "life to activate"))
     {
         if let Some(def) = try_parse_impose_additional_cost(&text, &lower) {
             return Some(def);
@@ -1676,6 +1725,28 @@ pub(crate) fn parse_static_line_inner(
     // it takes precedence over the later branches below.
     if let Some(def) = parse_loyalty_activation_limit_static(&tp, &text) {
         return Some(def);
+    }
+
+    // CR 101.1 + CR 509.1a: "The attacking player chooses how each creature blocks each
+    // combat." (Invasion Plans).
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>(
+            "the attacking player chooses how each creature blocks each combat",
+        ),
+        opt(tag(".")),
+    ))
+    .parse(tp.lower)
+    .is_ok()
+    {
+        return Some(
+            StaticDefinition::new(StaticMode::ChoosesCombatDeclaration {
+                declaration: crate::types::statics::CombatDeclaration::Blockers,
+            })
+            .affected(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ActivePlayer),
+            ))
+            .description(text.to_string()),
+        );
     }
 
     // CR 606.4 + CR 606.5: "<subject>' loyalty abilities you activate cost an
@@ -4188,6 +4259,9 @@ pub(crate) fn parse_static_line_inner(
     // --- CR 101.2: Per-turn draw limit ("can't draw more than N card(s) each turn") ---
     // e.g., Spirit of the Labyrinth: "Each player can't draw more than one card each turn."
     // e.g., Narset, Parter of Veils: "Each opponent can't draw more than one card each turn."
+    if let Some(def) = parse_per_turn_venture_limit(tp.lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_per_turn_draw_limit(tp.lower, &text) {
         return Some(def);
     }
@@ -4225,6 +4299,12 @@ pub(crate) fn parse_static_line_inner(
     // CR 604.1 + CR 607.2e: "Note the [property] of each [card] as it's put
     // into [zone]." (Bell Borca, Spectral Sergeant).
     if let Some(def) = parse_note_as_put_into(tp.lower, &text) {
+        return Some(def);
+    }
+
+    // CR 702.85b: "As you cascade, you may put a land card from among the
+    // exiled cards onto the battlefield tapped." (Averna, the Chaos Bloom).
+    if let Some(def) = parse_as_you_cascade(tp.lower, &text) {
         return Some(def);
     }
 

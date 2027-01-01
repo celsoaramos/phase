@@ -2025,6 +2025,12 @@
       "subtitle_other": "Połóż {{count}} ujawnione karty na spodzie swojej biblioteki w dowolnej kolejności",
       "hint": "Przeciągnij, aby zmienić kolejność · pozycja 1 trafi na wierzch tego stosu"
     },
+    "revealUntilGraveyard": {
+      "title": "Ułóż karty na cmentarz",
+      "subtitle_one": "Połóż {{count}} ujawnioną kartę na swoim cmentarzu",
+      "subtitle_other": "Połóż {{count}} ujawnione karty na swoim cmentarzu w wybranej kolejności",
+      "hint": "Przeciągnij, aby zmienić kolejność · pozycja 1 trafi na wierzch cmentarza"
+    },
     "libraryArrangement": {
       "title": "Ułóż karty z biblioteki",
       "subtitle": "Przenoś karty między stosami i ułóż każdy stos od pierwszej do ostatniej karty.",

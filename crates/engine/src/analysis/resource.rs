@@ -3918,6 +3918,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnCastLimit { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::SuppressTriggers { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedExceptBy { .. }
@@ -3956,6 +3957,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
         | StaticMode::NoteAsPutInto { .. }
+        | StaticMode::AsYouCascadePutOntoBattlefield { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -5708,6 +5710,7 @@ history_members! {
         CrewActivatedThisTurn => crew_activated_this_turn: false,
         CrewResolvedThisTurn => crew_resolved_this_turn: false,
         CrewHistoryThisTurn => crew_history_this_turn: false,
+        CrewPaymentSnapshotsThisTurn => crew_payment_snapshots_this_turn: false,
         ExileCastPermissionsUsed => exile_cast_permissions_used: false,
         ExilePlayPermissionsUsed => exile_play_permissions_used: false,
         GraveyardCastPermissionsUsed => graveyard_cast_permissions_used: false,
@@ -8129,6 +8132,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnCastLimit { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::SuppressTriggers { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedExceptBy { .. }
@@ -8167,6 +8171,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
         | StaticMode::NoteAsPutInto { .. }
+        | StaticMode::AsYouCascadePutOntoBattlefield { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -9337,7 +9342,10 @@ fn project_out_player_consumables(p: &mut Player) {
         turn_start,
         noncombat_damage_taken_last_turn,
         opponent_spells_cast_since_own_last_turn,
+        combat_damage_taken_since_own_last_turn,
         upkeeps_began_at,
+        counters_lost_this_turn,
+        ventures_this_turn,
         // Strict-equality fields (NOT projected) — bound `_`, NO `..`:
         id: _,
         library: _,
@@ -9411,9 +9419,16 @@ fn project_out_player_consumables(p: &mut Player) {
     // compare as the same state. The live counter is still read by
     // intervening-if checks on the real (post-collapse) state.
     *opponent_spells_cast_since_own_last_turn = 0;
+    // CR 120.2a: the combat-damage since-window likewise grows inside a loop
+    // without changing the board configuration.
+    *combat_damage_taken_since_own_last_turn = 0;
     // CR 503.1a: timestamp-counter stamps grow with the game and say nothing about
     // the board; two cycles differ in them without being different positions.
     *upkeeps_began_at = [None; 2];
+    // CR 122.1: which kinds left this turn only grows inside a loop.
+    counters_lost_this_turn.clear();
+    // CR 701.49: a per-turn tally, like the ones above.
+    *ventures_this_turn = 0;
 }
 
 /// CR 120 / CR 122.1 / CR 613.4c: project the monotone per-object resources out of one
@@ -9997,7 +10012,10 @@ fn projected_player_axes(p: &Player) -> Vec<i64> {
         turn_start: _,
         noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
+        combat_damage_taken_since_own_last_turn: _,
         upkeeps_began_at: _,
+        counters_lost_this_turn: _,
+        ventures_this_turn: _,
         descended_this_turn: _,
         speed: _,
         speed_trigger_used_this_turn: _,
@@ -10068,7 +10086,10 @@ fn projected_player_maps(
         turn_start: _,
         noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
+        combat_damage_taken_since_own_last_turn: _,
         upkeeps_began_at: _,
+        counters_lost_this_turn: _,
+        ventures_this_turn: _,
         descended_this_turn: _,
         speed: _,
         speed_trigger_used_this_turn: _,
@@ -15261,6 +15282,7 @@ mod tests {
                         },
                     )),
                     damage_source: Default::default(),
+                    effect_source: Default::default(),
                 });
             }
             state.stack.push_back(entry);
@@ -27365,6 +27387,7 @@ mod tests {
                     extra_keywords: vec![],
                     additional_modifications: vec![],
                     attach_to: None,
+                    enter_with_counters: Vec::new(),
                 },
                 vec![],
                 member,

@@ -381,6 +381,23 @@ pub(crate) fn apply_zone_exit_cleanup(
     if from == Zone::Battlefield && to != Zone::Battlefield {
         outlast_departing_source(state, object_id);
     }
+    // CR 122.2: its counters cease to exist as it leaves.
+    if from == Zone::Battlefield && to == Zone::Graveyard {
+        let kinds: Vec<_> = state
+            .objects
+            .get(&object_id)
+            .into_iter()
+            .flat_map(|object| object.counters.iter())
+            .filter(|(_, count)| **count > 0)
+            .map(|(kind, _)| kind.clone())
+            .collect();
+        super::effects::counters::record_permanent_lost_counter(
+            state,
+            object_id,
+            &kinds,
+            crate::types::ability::CounterLoss::PutIntoGraveyard,
+        );
+    }
     // CR 400.7: An object that changes zones becomes a new object with no
     // memory of its previous existence. The information authority receives the
     // pre-move occurrence so the future Zone command can apply this same clear
@@ -2764,9 +2781,11 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Populate
         | EffectKind::Clash
         | EffectKind::ExileTopCardContest
+        | EffectKind::BidLife
         | EffectKind::OpponentGuess
         | EffectKind::Behold
         | EffectKind::EndTheTurn
+        | EffectKind::RestartGame
         | EffectKind::EndCombatPhase
         | EffectKind::Vote
         | EffectKind::SeparateIntoPiles

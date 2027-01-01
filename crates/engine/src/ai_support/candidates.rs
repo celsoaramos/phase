@@ -246,12 +246,18 @@ fn counter_move_distribution_candidates(
     player: PlayerId,
     available: &[(crate::types::counter::CounterType, u32)],
     destinations: &[ObjectId],
+    min_total: u32,
 ) -> Vec<CandidateAction> {
-    let mut actions = vec![candidate(
-        GameAction::ChooseCounterMoveDistribution { selections: vec![] },
-        TacticalClass::Selection,
-        Some(player),
-    )];
+    // CR 608.2d: moving nothing is an answer only when the prompt has no floor;
+    // every other candidate below moves at least one counter.
+    let mut actions = Vec::new();
+    if min_total == 0 {
+        actions.push(candidate(
+            GameAction::ChooseCounterMoveDistribution { selections: vec![] },
+            TacticalClass::Selection,
+            Some(player),
+        ));
+    }
     let Some((counter_type, count)) = available.iter().find(|(_, count)| *count > 0) else {
         return actions;
     };
@@ -523,8 +529,9 @@ pub fn candidate_actions_exact(state: &GameState) -> Vec<CandidateAction> {
             player,
             available,
             destinations,
+            min_total,
             ..
-        } => counter_move_distribution_candidates(*player, available, destinations),
+        } => counter_move_distribution_candidates(*player, available, destinations, *min_total),
         WaitingFor::RemoveCountersChoice {
             player,
             available,
@@ -12051,6 +12058,7 @@ mod tests {
             player: PlayerId(0),
             source_id: ObjectId(100),
             cards: vec![a, b],
+            destination: Zone::Library,
             clear_markers: Vec::new(),
             emit_reveal_until_resolved: None,
             reveal_until_hit_snapshot: None,

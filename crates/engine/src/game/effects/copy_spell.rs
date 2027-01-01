@@ -2769,6 +2769,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(10),
@@ -3110,6 +3111,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Monk".to_string(),
+                mana_cost: None,
                 power: crate::types::ability::PtValue::Fixed(1),
                 toughness: crate::types::ability::PtValue::Fixed(1),
                 types: vec![],

@@ -2925,9 +2925,20 @@ fn resolve_zone_owner(
         // hands") and Tariff ("the creature they control") — both of which
         // currently misparse to `zone: Exile` and so observe nothing here.
         ZoneOwner::Controller => Ok(ability.original_controller.unwrap_or(ability.controller)),
+        // CR 608.2c: a later instruction of the chain may hold only the cards an earlier
+        // one moved; the player is still the one the spell targeted.
         ZoneOwner::TargetedPlayer => ability
             .targets
             .iter()
+            .chain(&ability.context.chain_root_targets)
+            .chain(
+                state
+                    .resolving_stack_entry
+                    .iter()
+                    .filter(|entry| entry.source_id == ability.source_id)
+                    .filter_map(|entry| entry.ability())
+                    .flat_map(|root| &root.targets),
+            )
             .find_map(|target| match target {
                 TargetRef::Player(player) => Some(*player),
                 _ => None,

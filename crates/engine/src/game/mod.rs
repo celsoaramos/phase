@@ -191,6 +191,7 @@ pub mod quantity;
 pub mod replacement;
 pub mod replay;
 pub(crate) mod resolution_prompt;
+pub(crate) mod restart;
 pub mod restrictions;
 pub(crate) mod retarget_completion;
 pub mod room;

@@ -1266,7 +1266,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
                 stamp_retained_printed_slot(outcome_template, slot, kind);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             stamp_retained_printed_slot(winner_effect, slot, kind);
         }
         Effect::SeparateIntoPiles {
@@ -1362,6 +1362,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::Clash => {}
         Effect::Behold { .. } => {}
         Effect::EndTheTurn => {}
+        Effect::RestartGame { .. } => {}
         Effect::EndCombatPhase => {}
         Effect::SwitchPT { .. } => {}
         Effect::EpicCopy { .. } => {}

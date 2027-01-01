@@ -858,6 +858,7 @@ pub fn room_effects(
             simple(
                 Effect::Token {
                     name: "The Atropal".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(4),
                     toughness: PtValue::Fixed(4),
                     types: vec![
@@ -1284,6 +1285,7 @@ fn creature_token(
     }
     Effect::Token {
         name: name.to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(power),
         toughness: PtValue::Fixed(toughness),
         types,
@@ -1593,6 +1595,7 @@ fn search_basic_land(source_id: ObjectId, controller: PlayerId) -> ResolvedAbili
 fn treasure_token() -> Effect {
     Effect::Token {
         name: "Treasure".to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(0),
         toughness: PtValue::Fixed(0),
         types: vec!["Artifact".to_string(), "Treasure".to_string()],

@@ -362,6 +362,7 @@ fn cross_controller_copy_scenario(p0_creature: Option<&str>) -> (GameRunner, Obj
             extra_keywords: Vec::new(),
             additional_modifications: Vec::new(),
             attach_to: None,
+            enter_with_counters: Vec::new(),
         })
         .id();
 
@@ -610,6 +611,7 @@ fn effect_specified_host_raises_no_prompt() {
         .with_ability(Effect::Token {
             enters_blocking: None,
             name: "Wicked Role".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec![
@@ -681,6 +683,7 @@ fn aura_creature_copy_is_created_then_swept() {
                 core_type: CoreType::Creature,
             }],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         })
         .id();
     let aura = scenario
@@ -824,6 +827,7 @@ fn two_copies_each_choose_their_own_host() {
             extra_keywords: Vec::new(),
             additional_modifications: Vec::new(),
             attach_to: None,
+            enter_with_counters: Vec::new(),
         })
         .id();
     let host_a = scenario.add_creature(P0, "Host A", 2, 2).id();
@@ -1035,6 +1039,7 @@ fn fylgja_copy_scenario_with(
             extra_keywords: Vec::new(),
             additional_modifications,
             attach_to: None,
+            enter_with_counters: Vec::new(),
         })
         .id();
     let host_ids: Vec<ObjectId> = (0..hosts)
@@ -1335,6 +1340,7 @@ fn recolored_fylgja_scenario(
             extra_keywords: Vec::new(),
             additional_modifications: vec![recolored_blue()],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         })
         .id();
     let host_ids: Vec<ObjectId> = host_protections
@@ -1476,6 +1482,7 @@ fn chosen_player_host_resume_survives_the_color_exception() {
             extra_keywords: Vec::new(),
             additional_modifications: vec![recolored_blue()],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         })
         .id();
     // Fylgja's verbatim CR 614.1c "enters with four healing counters"

@@ -940,6 +940,7 @@ fn player_action_label(action: PlayerActionKind) -> &'static str {
         PlayerActionKind::RollDie => "rolls a die",
         PlayerActionKind::FlippedCoin { .. } => "flips a coin",
         PlayerActionKind::TappedLandForMana => "taps a land for mana",
+        PlayerActionKind::PaidLife => "pays life",
     }
 }
 
@@ -3418,6 +3419,7 @@ mod tests {
                 amount: 3,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             },
             &state,
         );
@@ -3435,6 +3437,7 @@ mod tests {
                 amount: -3,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             },
             &state,
         );
@@ -3454,6 +3457,7 @@ mod tests {
                     amount: -5,
                     new_total: crate::types::events::LifeTotalReading::default(),
                     damage_source: Default::default(),
+                    effect_source: Default::default(),
                 },
                 GameEvent::ReplacementApplied {
                     source_id: ObjectId(9),
@@ -3544,6 +3548,7 @@ mod tests {
                 amount: -5,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             }],
             &state,
             &state,
@@ -3566,6 +3571,7 @@ mod tests {
                     amount: -5,
                     new_total: crate::types::events::LifeTotalReading::default(),
                     damage_source: Default::default(),
+                    effect_source: Default::default(),
                 },
                 GameEvent::EffectResolved {
                     kind: crate::types::ability::EffectKind::LoseLife,
@@ -3577,6 +3583,7 @@ mod tests {
                     amount: -5,
                     new_total: crate::types::events::LifeTotalReading::default(),
                     damage_source: Default::default(),
+                    effect_source: Default::default(),
                 },
                 GameEvent::DamageDealt {
                     source_id: ObjectId(7),
@@ -3774,12 +3781,14 @@ mod tests {
                     amount: 3,
                     new_total: crate::types::events::LifeTotalReading::default(),
                     damage_source: Default::default(),
+                    effect_source: Default::default(),
                 },
                 GameEvent::LifeChanged {
                     player_id: PlayerId(1),
                     amount: -3,
                     new_total: crate::types::events::LifeTotalReading::default(),
                     damage_source: Default::default(),
+                    effect_source: Default::default(),
                 },
                 GameEvent::TappedForMana {
                     source_id: ObjectId(1),
@@ -3819,6 +3828,7 @@ mod tests {
                     amount: 1,
                     new_total: crate::types::events::LifeTotalReading::default(),
                     damage_source: Default::default(),
+                    effect_source: Default::default(),
                 },
                 LogImportance::Essential,
                 LogTone::Positive,
@@ -4724,6 +4734,7 @@ mod counter_count_log_tests {
                     amount: -amount,
                     new_total: crate::types::events::LifeTotalReading::default(),
                     damage_source: Default::default(),
+                    effect_source: Default::default(),
                 },
                 GameEvent::DamageDealt {
                     source_id: source,

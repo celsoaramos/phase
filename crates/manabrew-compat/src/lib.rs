@@ -9357,8 +9357,10 @@ mod tests {
         let capabilities = unsupported_protocol_capabilities();
         // 98: + `local.trample-damage-split-unsupported` (an unblocked trample
         // split has no assignee for the attacked planeswalker or its controller).
+        // 99: + `local.ignore-static-effect-unsupported` (Leonin Arbiter's "pay to
+        // ignore this effect until end of turn" has no protocol action).
         // 100: + `local.player-mana-ability-unsupported` (a mana ability the
-        // player holds, Channel) and the entry counted at 99.
+        // player holds, Channel).
         assert_eq!(capabilities.len(), 100);
 
         let codes: HashSet<_> = capabilities

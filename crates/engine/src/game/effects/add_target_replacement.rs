@@ -500,6 +500,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
         | QuantityRef::AbilitiesActivatedThisTurn { .. }
@@ -582,6 +583,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::NotedNumber
         | QuantityRef::DescendedThisTurn
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::DungeonsCompleted
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::AbilityUseCountThisTurn { .. }
@@ -2174,6 +2176,7 @@ mod tests {
                 power: None,
                 toughness: None,
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![crate::types::card_type::CoreType::Artifact],
                 subtypes: vec!["Treasure".to_string()],
                 supertypes: Vec::new(),
@@ -2274,6 +2277,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![crate::types::card_type::CoreType::Creature],
                 subtypes: vec!["Goblin".to_string()],
                 supertypes: Vec::new(),
@@ -2369,6 +2373,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![crate::types::card_type::CoreType::Creature],
                 subtypes: vec!["Saproling".to_string()],
                 supertypes: Vec::new(),

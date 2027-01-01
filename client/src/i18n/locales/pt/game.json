@@ -2025,6 +2025,12 @@
       "subtitle_other": "Coloque {{count}} cards revelados no fundo do seu grimório em qualquer ordem",
       "hint": "Arraste para reordenar · a posição 1 fica no topo desta pilha"
     },
+    "revealUntilGraveyard": {
+      "title": "Ordene os cards para o seu cemitério",
+      "subtitle_one": "Coloque {{count}} card revelado no seu cemitério",
+      "subtitle_other": "Coloque {{count}} cards revelados no seu cemitério na ordem que escolher",
+      "hint": "Arraste para reordenar · a posição 1 fica no topo do seu cemitério"
+    },
     "libraryArrangement": {
       "title": "Organizar cards do grimório",
       "subtitle": "Mova cards entre as pilhas e ordene cada pilha do primeiro ao último.",

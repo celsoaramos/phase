@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::ability::is_false;
+use super::ability::{is_false, CounterLoss};
 use super::card_printing::SharedPrinting;
+use super::counter::CounterType;
 use super::display_only::DisplayOnly;
 use super::event_kinds::BendingType;
 use super::identifiers::ObjectId;
@@ -233,11 +234,25 @@ pub struct Player {
     /// conditions (I Bask in Your Silent Awe).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub opponent_spells_cast_since_own_last_turn: u32,
+    /// CR 120.2a + CR 603.4: Combat damage dealt to this player since this
+    /// player's last turn ended. Bumped in `deal_damage` whenever combat damage
+    /// is dealt to the player, reset with the spells window in
+    /// `turns.rs::start_next_turn`. Used by "if you haven't been dealt combat
+    /// damage since your last turn" (Marchesa, Resolute Monarch).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub combat_damage_taken_since_own_last_turn: u32,
     /// CR 503.1a: the game moments (timestamp counter) this player's two most
     /// recent upkeeps began, the older first. "Since your last upkeep" in an
     /// ability of the current upkeep reads from the older one.
     #[serde(default, skip_serializing_if = "is_no_upkeep")]
     pub upkeeps_began_at: [Option<u64>; 2],
+    /// CR 122.1 + CR 122.2: the kinds of counters permanents this player controlled
+    /// parted with this turn, and how. Cleared as each turn begins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters_lost_this_turn: Vec<(CounterType, CounterLoss)>,
+    /// CR 701.49: how many times this player ventured into the dungeon this turn.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub ventures_this_turn: u32,
     /// CR 121.1 + CR 504.1: Number of cards this player has drawn during the
     /// current step. Reset on every step transition (`turns.rs::advance_phase`)
     /// and at turn start (`start_next_turn`). Used by
@@ -378,7 +393,10 @@ impl Default for Player {
             cards_drawn_last_turn: 0,
             noncombat_damage_taken_last_turn: false,
             opponent_spells_cast_since_own_last_turn: 0,
+            combat_damage_taken_since_own_last_turn: 0,
             upkeeps_began_at: [None; 2],
+            counters_lost_this_turn: Vec::new(),
+            ventures_this_turn: 0,
             cards_drawn_this_step: 0,
             speed: None,
             speed_trigger_used_this_turn: false,
@@ -507,6 +525,19 @@ impl Player {
     /// attack/SBA per the player-phasing exclusion choke points).
     pub fn is_phased_out(&self) -> bool {
         self.status.is_phased_out()
+    }
+}
+
+impl Player {
+    /// CR 122.1 + CR 122.2: remember a kind of counter once for each way it went.
+    pub(crate) fn record_lost_counter(&mut self, kind: &CounterType, loss: CounterLoss) {
+        if !self
+            .counters_lost_this_turn
+            .iter()
+            .any(|(known, how)| known == kind && *how == loss)
+        {
+            self.counters_lost_this_turn.push((kind.clone(), loss));
+        }
     }
 }
 

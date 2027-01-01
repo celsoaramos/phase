@@ -299,7 +299,10 @@ pub(crate) fn check_swallowed_clauses(
 /// - CR 301.5b + CR 614.12a: "if you do, it enters attached to that creature" (Grifter's
 ///   Blade) — the host picked among those that could carry it as it enters;
 /// - CR 606.3: "twice this turn rather than only once" (Urza Assembles the Titans) — the
-///   raised cap on loyalty activations.
+///   raised cap on loyalty activations;
+/// - CR 707.12: "for each copy, the player may cast the copy …" (Eye of the Storm) — the
+///   copies cast one by one;
+/// - CR 608.2d: the rules of a bidding, which are all its ability says (Illicit Auction).
 fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let picks_host = || {
         evidence.any_effect(|effect| {
@@ -323,13 +326,24 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
             )
         })
     };
-    let restated: [(&str, &dyn Fn() -> bool); 2] = [
+    let bids = || evidence.any_effect(|effect| matches!(effect, Effect::BidLife { .. }));
+    let casts_copies =
+        || evidence.any_effect(|effect| matches!(effect, Effect::CastCopyOfCard { .. }));
+    let restated: [(&str, &dyn Fn() -> bool); 3] = [
         (
             "if you do, it enters attached to that creature",
             &picks_host,
         ),
         ("twice this turn rather than only once", &raised_cap),
+        (
+            "for each copy, the player may cast the copy without paying its mana cost",
+            &casts_copies,
+        ),
     ];
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" bid life") && bids() {
+        return String::new();
+    }
     let mut cleaned = cleaned;
     for (clause, carried) in restated {
         // allow-noncombinator: swallow detector marker scan on classified text
@@ -8322,6 +8336,7 @@ fn detect_duration_this_turn(
             x,
             ParsedCondition::SourceEnteredThisTurn
                 | ParsedCondition::SourceAttackedThisTurn
+                | ParsedCondition::PermanentLostCounterThisTurn { .. }
                 | ParsedCondition::OpponentSearchedLibraryThisTurn
                 | ParsedCondition::YouAttackedThisTurn
                 | ParsedCondition::YouAttackedSourceControllerThisTurn
@@ -8517,6 +8532,7 @@ fn detect_duration_this_turn(
             m,
             StaticMode::PerTurnCastLimit { .. }
                 | StaticMode::PerTurnDrawLimit { .. }
+                | StaticMode::PerTurnVentureLimit { .. }
                 | StaticMode::ExileCastPermission { .. }
         )
     }) {
@@ -13102,6 +13118,9 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         let plain = parse_named("Draw a card.", "Divination", &["Sorcery"]);
         let bare = UnitEvidence::of(&plain);
         assert!(!super::restated_if_is_only_if_marker(clause, &bare, &plain));
+        // Text-scoped: beside a restated "if", a bare "if" of its own still reports.
+        let gated = parse_named("You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them. If the moon is made of cheese, you gain 2 life.", "Juxtapose", &["Sorcery"]);
+        assert!(has_swallowed_detector(&gated, "Condition_If"));
     }
 
     /// CR 509.1c: "must be blocked if able" riders are represented by

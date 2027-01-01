@@ -176,6 +176,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             | StaticMode::CantCastDuring { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             // CR 701.20e + CR 401.5: Owner-parameterized look in the shared
@@ -185,6 +186,9 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // `affected`. Runtime enforcement is
             // restrictions.rs::note_object_put_into_zone.
             | StaticMode::NoteAsPutInto { .. }
+            // CR 702.85b: runtime enforcement is
+            // effects/cascade.rs::offer_as_you_cascade_actions.
+            | StaticMode::AsYouCascadePutOntoBattlefield { .. }
             // CR 702.170a grant + CR 702.170f permission: the two nullary
             // plot-from-library markers (Fblthp's L3 "has plot" grant and L4
             // "you may plot nonland cards" permission). The nonland scope is the
@@ -1525,6 +1529,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                         "was in combat since your last upkeep"
                     }
                     ObjectHistoryClaim::MarkedBySource { .. } => "marked by this source",
+                    ObjectHistoryClaim::AttackedBattleThisTurn => "attacked a battle this turn",
+                    ObjectHistoryClaim::MoreColorsThanCostPaidObject { .. } => {
+                        "more colors than the sacrificed object"
+                    }
                     ObjectHistoryClaim::SharesNameWithCardSplicedOntoTarget => {
                         "same name as a card spliced onto that spell"
                     }
@@ -2319,14 +2327,19 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         },
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
         QuantityRef::TimesRegeneratedThisTurn => "times this regenerated this turn".into(),
-        QuantityRef::CrewHistoryCount { relation } => match relation {
-            crate::types::ability::CrewRelation::CrewedSource => {
-                "creatures that crewed it this turn".into()
+        QuantityRef::CrewHistoryCount { relation, filter } => {
+            let other = filter.as_ref().map(fmt_target);
+            match relation {
+                crate::types::ability::CrewRelation::CrewedSource => format!(
+                    "{} that crewed it this turn",
+                    other.unwrap_or_else(|| "creatures".into())
+                ),
+                crate::types::ability::CrewRelation::CrewedBySource => format!(
+                    "{} it crewed this turn",
+                    other.unwrap_or_else(|| "Vehicles".into())
+                ),
             }
-            crate::types::ability::CrewRelation::CrewedBySource => {
-                "Vehicles it crewed this turn".into()
-            }
-        },
+        }
         QuantityRef::PropertyAggregate(aggregate) => {
             let func = match aggregate.function() {
                 AggregateFunction::Max => "max",
@@ -2616,6 +2629,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 fmt_player_scope(player)
             )
         }
+        QuantityRef::CombatDamageTakenSinceLastTurn { player } => {
+            format!(
+                "combat damage taken since last turn ({})",
+                fmt_player_scope(player)
+            )
+        }
         QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. } => format!(
             "battlefield entries this turn ({}, {})",
             fmt_target(filter),
@@ -2688,6 +2707,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::NotedNumber => "noted number".into(),
         QuantityRef::PlayerChosenNumber { player } => {
             format!("secretly chosen number ({})", fmt_player_scope(player))
+        }
+        QuantityRef::LifePaidThisWay { player } => {
+            format!("life paid this way ({})", fmt_player_scope(player))
         }
         QuantityRef::AttackedThisTurn { .. } => "attacked this turn".into(),
         QuantityRef::DescendedThisTurn => "descended this turn".into(),
@@ -5603,6 +5625,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::SolveCase
         | Effect::Cleanup { .. }
@@ -5650,6 +5673,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::Incubate { .. }
         | Effect::TimeTravel
         | Effect::Conjure { .. }
@@ -6295,6 +6319,9 @@ fn fmt_trigger_condition(
         TC::SourceIsFaceDown => "source is face-down".into(),
         TC::SourceInZone { zone } => format!("source is in {}", fmt_zone(zone)),
         TC::CounterAddedThisTurn => "added a counter this turn".into(),
+        TC::SacrificedWhileCastingEmergeSpell => {
+            "sacrificed while casting a spell with emerge".into()
+        }
         TC::LostLifeLastTurn => "lost life last turn".into(),
         TC::OpponentDealtNoncombatDamageLastTurn => {
             "opponent dealt noncombat damage last turn".into()
@@ -13450,6 +13477,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::SourceIsFaceDown
         | TriggerCondition::SourceInZone { .. }
         | TriggerCondition::CounterAddedThisTurn
+        | TriggerCondition::SacrificedWhileCastingEmergeSpell
         | TriggerCondition::LostLifeLastTurn
         | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
         | TriggerCondition::ControllerLostLifeLastTurn
@@ -13639,6 +13667,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -13647,6 +13676,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -14324,6 +14354,9 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::OpponentSpellsCastSinceLastTurn { .. } => {
             ("OpponentSpellsCastSinceLastTurn", Handled)
         }
+        QuantityRef::CombatDamageTakenSinceLastTurn { .. } => {
+            ("CombatDamageTakenSinceLastTurn", Handled)
+        }
         // CR 608.2i: `Handled` only when the entry-record matcher can actually evaluate the
         // filter of this look-back read. `battlefield_entry_matches_filter` fails closed on
         // props the entry snapshot never captured (game/restrictions.rs), so such a card would
@@ -14368,6 +14401,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         // CR 101.4 + CR 608.2d: resolved live in `quantity::resolve_quantity`
         // over `Player::chosen_attributes` (per-candidate and aggregate scopes).
         QuantityRef::PlayerChosenNumber { .. } => ("PlayerChosenNumber", Handled),
+        QuantityRef::LifePaidThisWay { .. } => ("LifePaidThisWay", Handled),
         QuantityRef::AttackedThisTurn { .. } => ("AttackedThisTurn", Handled),
         // CR 700.11: 1 iff a permanent card was put into the player's graveyard this turn
         // (`zones::record_descend_on_graveyard_arrival`). A 0/1 'descended this turn' read;
@@ -14736,6 +14770,10 @@ fn ability_places_counter(def: &AbilityDefinition, counter_type: &CounterType) -
             counter_type: None, ..
         } => true,
         Effect::Token {
+            enter_with_counters,
+            ..
+        }
+        | Effect::CopyTokenOf {
             enter_with_counters,
             ..
         }
@@ -16095,6 +16133,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     effective_lower.contains("rather than pay")
                         && effective_lower.contains("from the command zone")
                 }
+                crate::types::statics::AdditionalCostTaxAction::Activate { .. } => {
+                    effective_lower.contains("cost an additional")
+                        && effective_lower.contains("to activate")
+                }
             },
             StaticMode::GrantSpellAdditionalCost { .. } => {
                 effective_lower.contains("as an additional cost to cast")
@@ -16189,6 +16231,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             StaticMode::CantDraw { .. } => effective_lower.contains("can't draw"),
             StaticMode::DrawFromBottom { .. } => effective_lower.contains("from the bottom of"),
             StaticMode::PerTurnDrawLimit { .. } => effective_lower.contains("can't draw more than"),
+            StaticMode::PerTurnVentureLimit { .. } => {
+                effective_lower.contains("can't venture into the dungeon more than")
+            }
             StaticMode::DoubleTriggers { .. } => {
                 effective_lower.contains("triggers an additional time")
                     || effective_lower.contains("trigger an additional time")
@@ -20907,6 +20952,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![],
                 subtypes: vec![],
                 supertypes: vec![],
@@ -20968,6 +21014,7 @@ mod tests {
         let token = |attack_destination| Effect::Token {
             enters_blocking: None,
             name: "Glimmer".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],
@@ -21013,6 +21060,7 @@ mod tests {
         let token = |name: &str| Effect::Token {
             enters_blocking: None,
             name: name.to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), name.to_string()],
@@ -21080,6 +21128,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         let unnamed = effect_details(&copy_token(TokenAttackDestination::ControllerChooses));
@@ -22824,6 +22873,7 @@ mod tests {
                 power,
                 toughness,
                 loyalty: None,
+                mana_cost: None,
                 core_types,
                 subtypes: Vec::new(),
                 supertypes: Vec::new(),
@@ -23802,6 +23852,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             Effect::Token {
                 enters_blocking: None,
                 name: "Coverage Token".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string()],
@@ -29622,6 +29673,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 Effect::Token {
                     enters_blocking: None,
                     name: "Rat".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Creature".to_string(), "Rat".to_string()],
@@ -29667,6 +29719,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 Effect::Token {
                     enters_blocking: None,
                     name: "Fractal".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(0),
                     toughness: PtValue::Fixed(0),
                     types: vec!["Creature".to_string(), "Fractal".to_string()],

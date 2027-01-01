@@ -2405,6 +2405,7 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state.crew_resolved_this_turn.clear();
     // CR 702.122c: "crewed ... this turn" — the per-turn crew-payment relation.
     state.crew_history_this_turn.clear();
+    state.crew_payment_snapshots_this_turn.clear();
     // CR 701.14a: "fought this turn" is per-turn history.
     state.creatures_fought_this_turn.clear();
     reset_loyalty_activation_counts(state);
@@ -2634,6 +2635,8 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     for player in &mut state.players {
         if window_reset.contains(&player.id) {
             player.opponent_spells_cast_since_own_last_turn = 0;
+            // CR 120.2a + CR 603.4: the combat-damage window restarts too.
+            player.combat_damage_taken_since_own_last_turn = 0;
         }
         player.has_drawn_this_turn = false;
         player.lands_played_this_turn = 0;
@@ -2644,6 +2647,8 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
         player.life_loss_occurrences_this_turn = 0;
         player.energy_paid_or_lost_this_turn = 0;
         player.descended_this_turn = false;
+        player.counters_lost_this_turn.clear();
+        player.ventures_this_turn = 0;
         // CR 603.4: Snapshot draws before reset for "if you drew a card last
         // turn" conditions, mirroring the life-lost snapshot above.
         player.cards_drawn_last_turn = player.cards_drawn_this_turn;
@@ -4943,6 +4948,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnCastLimit { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::SuppressTriggers { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedExceptBy { .. }
@@ -4981,6 +4987,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
         | StaticMode::NoteAsPutInto { .. }
+        | StaticMode::AsYouCascadePutOntoBattlefield { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap

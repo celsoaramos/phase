@@ -1051,7 +1051,7 @@ fn trusted_match_forfeit_retires_an_optional_spell_for_every_seat_and_cause() {
                 draws: 1,
             };
             runner.state_mut().game_number = 4;
-            runner.state_mut().sideboard_submitted = vec![P0, P1];
+            *runner.state_mut().sideboard_submitted = vec![P0, P1];
             runner.state_mut().next_game_chooser = Some(P1);
             let revision_before = runner.state().state_revision;
             let winner = if forfeiting_player == P0 { P1 } else { P0 };
@@ -3345,7 +3345,7 @@ fn trusted_match_forfeit_retires_a_choose_all_then_act_poll() {
         draws: 1,
     };
     runner.state_mut().game_number = 4;
-    runner.state_mut().sideboard_submitted = vec![P0, P1];
+    *runner.state_mut().sideboard_submitted = vec![P0, P1];
     runner.state_mut().next_game_chooser = Some(P1);
 
     apply_trusted_match_forfeit(runner.state_mut(), P1, MatchForfeitCause::HostKick)
@@ -3450,7 +3450,7 @@ fn trusted_match_forfeit_during_a_paused_delivery_retires_it() {
         draws: 1,
     };
     runner.state_mut().game_number = 4;
-    runner.state_mut().sideboard_submitted = vec![P0, P1];
+    *runner.state_mut().sideboard_submitted = vec![P0, P1];
     runner.state_mut().next_game_chooser = Some(P1);
 
     apply_trusted_match_forfeit(runner.state_mut(), P1, MatchForfeitCause::HostKick)

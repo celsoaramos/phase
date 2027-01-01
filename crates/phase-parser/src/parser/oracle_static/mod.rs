@@ -65,14 +65,14 @@ mod prelude {
     pub(super) use crate::types::mana::{ManaColor, ManaCost, ManaType, SpecialAction};
     pub(super) use crate::types::phase::Phase;
     pub(super) use crate::types::statics::{
-        ActivationExemption, AdditionalCostTaxAction, AttackDefenderScope, BlockExceptionKind,
-        CastCostMode, CastExtraCost, CastFreeOrigin, CastFrequency, CastingProhibitionCondition,
-        CausingObject, CombatAloneAction, CombatAloneRequirement, ControlledCreatureEvent,
-        CostModifyMode, CostPaymentProhibition, CostReductionReach, CrewAction,
-        CrewContributionKind, ExileCardPool, ExileCastCost, ExileCastGrantee, ExileCastTiming,
-        GraveyardPermissionPool, HandSizeModification, PermissionCastLimit, PlayerCauseAction,
-        ProhibitionScope, RequiredDefender, SearchProhibitionSubject, StaticMode,
-        SuppressedTriggerEvent, TriggerCause, ZoneChangeQualifier,
+        ActivatedAbilityClass, ActivationExemption, AdditionalCostTaxAction, AttackDefenderScope,
+        BlockExceptionKind, CastCostMode, CastExtraCost, CastFreeOrigin, CastFrequency,
+        CastingProhibitionCondition, CausingObject, CombatAloneAction, CombatAloneRequirement,
+        ControlledCreatureEvent, CostModifyMode, CostPaymentProhibition, CostReductionReach,
+        CrewAction, CrewContributionKind, ExileCardPool, ExileCastCost, ExileCastGrantee,
+        ExileCastTiming, GraveyardPermissionPool, HandSizeModification, PermissionCastLimit,
+        PlayerCauseAction, ProhibitionScope, RequiredDefender, SearchProhibitionSubject,
+        StaticMode, SuppressedTriggerEvent, TriggerCause, ZoneChangeQualifier,
     };
     pub(super) use crate::types::zones::Zone;
 }
@@ -177,6 +177,7 @@ pub(crate) use cost_mod::{
 };
 pub(crate) use counter_ceiling::is_counter_ceiling_static;
 pub(crate) use die_adjustment::is_die_adjustment_static;
+pub(crate) use dispatch::is_as_you_cascade_static;
 pub(crate) use dispatch::is_note_as_put_into_static;
 pub(crate) use evasion::{
     classify_block_exception, is_conditional_attack_requirement_static_candidate,

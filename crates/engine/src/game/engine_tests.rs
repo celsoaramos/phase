@@ -1417,6 +1417,7 @@ fn dragonstorm_globe_counters_created_dragon_token() {
             Effect::Token {
                 enters_blocking: None,
                 name: "Dragon".to_string(),
+                mana_cost: None,
                 power: crate::types::ability::PtValue::Fixed(4),
                 toughness: crate::types::ability::PtValue::Fixed(4),
                 types: vec!["Creature".to_string(), "Dragon".to_string()],

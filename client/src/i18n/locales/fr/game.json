@@ -2025,6 +2025,12 @@
       "subtitle_other": "Mettez {{count}} cartes révélées au-dessous de votre bibliothèque, dans l'ordre de votre choix",
       "hint": "Faites glisser pour réorganiser · la position 1 se retrouve au-dessus de ce tas"
     },
+    "revealUntilGraveyard": {
+      "title": "Ordonnez les cartes pour votre cimetière",
+      "subtitle_one": "Mettez {{count}} carte révélée dans votre cimetière",
+      "subtitle_other": "Mettez {{count}} cartes révélées dans votre cimetière, dans l'ordre de votre choix",
+      "hint": "Faites glisser pour réorganiser · la position 1 se retrouve au-dessus de votre cimetière"
+    },
     "libraryArrangement": {
       "title": "Ordonner les cartes de la bibliothèque",
       "subtitle": "Déplacez des cartes entre les piles et ordonnez chaque pile de la première à la dernière.",

@@ -162,6 +162,8 @@ pub(crate) struct TokenDescription {
     /// CR 509.1h + CR 506.3e: the attacker named by an inline "that's
     /// blocking that creature" clause. `None` = no blocking rider.
     pub(crate) enters_blocking: Option<TargetFilter>,
+    /// CR 111.3 + CR 202.1: a mana cost the token's description defines.
+    pub(crate) mana_cost: Option<crate::types::mana::ManaCost>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -3893,10 +3895,12 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }

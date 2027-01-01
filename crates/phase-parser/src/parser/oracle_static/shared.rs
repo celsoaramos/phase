@@ -4159,34 +4159,145 @@ fn parse_graveyard_cast_with_scaling_cost(tp: &TextPair<'_>) -> Option<Vec<Stati
     Some(vec![permission, raise])
 }
 
-/// CR 116.2d + CR 118.1: split "<static>. Any player may pay <mana> for that
-/// player to ignore this effect until end of turn." into the static's own text
-/// and the ignore permission it carries.
+/// CR 116.2d + CR 118.1: split "<static>. <who> may <pay> for that player to ignore this
+/// effect until end of turn." into the static's own text and the ignore permission it
+/// carries: any player paying mana (Leonin Arbiter), the enchanted creature's controller
+/// exiling cards or sacrificing a permanent (Lost in Thought, Volrath's Curse), or the
+/// player the static binds (Damping Engine).
 fn split_static_ignore_permission(
     text: &str,
 ) -> Option<(&str, crate::types::ability::StaticIgnorePermission)> {
+    use crate::types::ability::{StaticIgnoreObjects, StaticIgnorePermission};
+    use crate::types::statics::ProhibitionScope;
+    type E<'a> = OracleError<'a>;
     let lower = text.to_lowercase();
-    let (permission_lower, static_lower) =
-        take_until::<_, _, OracleError<'_>>(". any player may pay ")
+    let (static_len, payer, rest) = [
+        (". any player may ", ProhibitionScope::AllPlayers),
+        (". that player may ", ProhibitionScope::AllPlayers),
+        (
+            ". its controller may ",
+            ProhibitionScope::EnchantedCreatureController,
+        ),
+        (
+            ". that creature's controller may ",
+            ProhibitionScope::EnchantedCreatureController,
+        ),
+    ]
+    .into_iter()
+    .find_map(|(who, payer)| {
+        let (rest, before) = nom::sequence::terminated(take_until::<_, _, E<'_>>(who), tag(who))
             .parse(lower.as_str())
             .ok()?;
-    let (cost_text, _) = tag::<_, _, OracleError<'_>>(". any player may pay ")
-        .parse(permission_lower)
+        Some((before.len(), payer, rest))
+    })?;
+    let original = &text[text.len() - rest.len()..];
+    let (rest, (cost, objects)) = if let Ok((paid, _)) = tag::<_, _, E<'_>>("pay ").parse(original)
+    {
+        let (rest, cost) = nom_primitives::parse_mana_cost(paid).ok()?;
+        (rest, (cost, None))
+    } else {
+        let (rest, objects) = alt((
+            map(
+                nom::sequence::delimited(
+                    tag::<_, _, E<'_>>("exile "),
+                    nom_primitives::parse_number,
+                    tag(" cards from their graveyard"),
+                ),
+                |count| StaticIgnoreObjects::ExileFromGraveyard { count },
+            ),
+            nom::combinator::value(
+                StaticIgnoreObjects::SacrificePermanents { count: 1 },
+                tag("sacrifice a permanent of their choice"),
+            ),
+        ))
+        .parse(original)
         .ok()?;
-    let cost_original = &text[text.len() - cost_text.len()..];
-    let (rest, cost) = nom_primitives::parse_mana_cost(cost_original).ok()?;
+        (rest, (ManaCost::NoCost, Some(objects)))
+    };
     let rest_lower = rest.to_lowercase();
     all_consuming((
-        tag::<_, _, OracleError<'_>>(" for that player to ignore this effect until end of turn"),
+        tag::<_, _, E<'_>>(" for that player to ignore this effect until end of turn"),
         opt(nom::character::complete::char('.')),
         nom::character::complete::multispace0,
     ))
     .parse(rest_lower.as_str())
     .ok()?;
     Some((
-        &text[..static_lower.len() + 1],
-        crate::types::ability::StaticIgnorePermission { cost },
+        &text[..static_len + 1],
+        StaticIgnorePermission {
+            cost,
+            objects,
+            payer,
+        },
     ))
+}
+
+/// CR 109.5: in "a player who controls more <permanents> than each other player" the count
+/// compared with every player's is the described player's, whoever controls the source.
+fn counts_the_bound_player(condition: &mut ParsedCondition) -> Option<()> {
+    let ParsedCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::PlayerCount {
+                        filter: PlayerFilter::ControlsCount { count, .. },
+                    },
+            },
+        ..
+    } = condition
+    else {
+        return None;
+    };
+    let QuantityExpr::Ref {
+        qty:
+            QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(controlled),
+            },
+    } = count.as_mut()
+    else {
+        return None;
+    };
+    controlled.controller = Some(ControllerRef::ScopedPlayer);
+    Some(())
+}
+
+/// CR 101.2 + CR 305.1: "A player who controls more permanents than each other player can't
+/// play lands or cast artifact, creature, or enchantment spells." (Damping Engine) — two
+/// prohibitions on whichever player the relative clause describes.
+fn parse_leading_player_cant_play_or_cast(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    let (_, (who, spells)) = all_consuming((
+        nom::sequence::delimited(
+            tag::<_, _, OracleError<'_>>("a player who controls "),
+            take_until(" can't play lands or cast "),
+            tag(" can't play lands or cast "),
+        ),
+        nom::sequence::terminated(
+            take_until(" spells"),
+            (tag(" spells"), opt(nom::character::complete::char('.'))),
+        ),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let mut bound = crate::parser::oracle_condition::parse_restriction_condition(&format!(
+        "you control {who}"
+    ))?;
+    counts_the_bound_player(&mut bound)?;
+    let cards = format!("{spells} card");
+    let (filter, unread) = parse_type_phrase_folding(&cards);
+    if !unread.trim().is_empty() || matches!(filter, TargetFilter::Any | TargetFilter::None) {
+        return None;
+    }
+    let who = crate::types::statics::ProhibitionScope::AllPlayers;
+    let mut land = StaticDefinition::new(StaticMode::Other("CantPlayLand".to_string()))
+        .affected(TargetFilter::Player)
+        .description(text.to_string());
+    land.per_player_condition = Some(bound.clone());
+    let mut cast = StaticDefinition::new(StaticMode::CantBeCast { who })
+        .affected(filter)
+        .description(text.to_string());
+    cast.per_player_condition = Some(bound);
+    Some(vec![land, cast])
 }
 
 /// CR 406.3 + CR 406.6 + CR 305.1: "Each player may look at cards they exiled
@@ -4452,19 +4563,17 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         return defs;
     }
 
-    // CR 116.2d: "<static>. Any player may pay {N} for that player to ignore
-    // this effect until end of turn." (Leonin Arbiter) — the opt-out is a
-    // special action carried on the static as its ignore permission. Every
-    // other "ignore this effect" form (a non-mana cost, or a payer other than
-    // "any player": Volrath's Curse, Lost in Thought, Damping Engine) still
-    // fails closed instead of exporting the lock while dropping the opt-out.
+    // CR 116.2d: "<static>. <who> may <pay> for that player to ignore this effect until
+    // end of turn." — the opt-out is a special action carried on each static of the line
+    // as its ignore permission; one payment ignores them all. Any other "ignore this
+    // effect" form fails closed instead of exporting the lock while dropping the opt-out.
     if let Some((static_text, permission)) = split_static_ignore_permission(&stripped) {
-        let mut defs = parse_static_line_multi_inner(static_text);
-        if let [def] = defs.as_mut_slice() {
-            def.ignore_permission = Some(permission);
-            return defs;
+        let mut defs = parse_leading_player_cant_play_or_cast(static_text)
+            .unwrap_or_else(|| parse_static_line_multi_inner(static_text));
+        for def in &mut defs {
+            def.ignore_permission = Some(permission.clone());
         }
-        return Vec::new();
+        return defs;
     }
     if nom_primitives::scan_contains(&lower, "ignore this effect until end of turn") {
         return Vec::new();

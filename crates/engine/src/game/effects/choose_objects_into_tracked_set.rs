@@ -117,6 +117,28 @@ pub fn resolve(
         return Ok(());
     }
 
+    // CR 608.2c + CR 608.2d: "for each <object> in excess of …, choose a <object>"
+    // (Equipoise) — a count known only as the instruction resolves. None to choose is
+    // no choice.
+    let cardinality = match (cardinality, &ability.multi_target) {
+        (None, Some(spec)) if spec.max.as_ref() == Some(&spec.min) => {
+            let count =
+                crate::game::quantity::resolve_quantity_with_targets(state, &spec.min, ability);
+            let count = u32::try_from(count).unwrap_or(0);
+            if count == 0 {
+                super::publish_fresh_tracked_set(state, Vec::new());
+                events.push(GameEvent::EffectResolved {
+                    kind: EffectKind::from(&ability.effect),
+                    source_id: ability.source_id,
+                    subject: None,
+                });
+                return Ok(());
+            }
+            Some(ObjectSelectionCardinality::Exactly { count })
+        }
+        _ => cardinality,
+    };
+
     // CR 609.3: If a resolving effect asks for more objects than are
     // available, the player chooses all that are available. Publish an
     // achievable runtime range at this trust seam so every consumer (engine,

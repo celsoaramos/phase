@@ -1474,8 +1474,10 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -5859,9 +5861,22 @@ pub(super) fn parse_search_and_creation_ast(
         .parse(input)
     }) {
         let rest_lower = &lower[lower.len() - rest.len()..];
+        // CR 107.3a: a composed count before the head noun ("the top
+        // X plus one cards" — Green Sun's Twilight, Epiphany at the Drownyard)
+        // reads through the shared count grammar.
+        let composed = parse_count_expr(rest_lower)
+            .ok()
+            .flatten()
+            .filter(|(_, after)| {
+                alt((tag::<_, _, OracleError<'_>>("cards"), tag("card")))
+                    .parse(after.trim_start())
+                    .is_ok()
+            });
         // Try numeric count first ("three cards"), then "x" as a variable
         // resolved later by apply_where_x_effect_expression.
-        let count = if let Ok((_, n)) = nom_primitives::parse_number.parse(rest_lower) {
+        let count = if let Some((count, _)) = composed {
+            count
+        } else if let Ok((_, n)) = nom_primitives::parse_number.parse(rest_lower) {
             QuantityExpr::Fixed { value: n as i32 }
         } else if tag::<_, _, OracleError<'_>>("x").parse(rest_lower).is_ok() {
             QuantityExpr::Ref {
@@ -5983,27 +5998,29 @@ pub(super) fn parse_search_and_creation_ast(
     }
     // CR 701.20e: "look at that many cards from the top of your library" — variable-count dig
     // where "that many" references the result of a previous effect (e.g., damage dealt).
-    if let Some((reveal, _)) = nom_on_lower(text, lower, |input| {
-        alt((
-            value(
-                false,
-                tag("look at that many cards from the top of your library"),
-            ),
-            value(
-                true,
-                tag("reveal that many cards from the top of your library"),
-            ),
-        ))
+    // CR 401.1 + CR 608.2c: the library is read through the same owner table as the
+    // fixed-count form, so a player-scoped "reveals that many cards from the top of their
+    // library" (Warp World) reveals from each scoped player's own library.
+    if let Some((reveal, owner)) = nom_on_lower(text, lower, |input| {
+        terminated(
+            alt((value(false, tag("look at")), value(true, tag("reveal")))),
+            tag(" that many cards from the top of "),
+        )
         .parse(input)
     }) {
-        let count = QuantityExpr::Ref {
-            qty: QuantityRef::EventContextAmount,
-        };
-        return Some(SearchCreationImperativeAst::Dig {
-            count,
-            reveal,
-            player: TargetFilter::Controller,
-        });
+        let owner_lower = &lower[lower.len() - owner.len()..];
+        if let Some(player) =
+            parse_dig_library_owner(owner_lower, ctx, DigOwnerPhrase::AtOwnerBoundary)
+        {
+            let count = QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            };
+            return Some(SearchCreationImperativeAst::Dig {
+                count,
+                reveal,
+                player,
+            });
+        }
     }
     if let Some((_, _)) = nom_on_lower(text, lower, |input| value((), tag("create ")).parse(input))
     {
@@ -6047,6 +6064,7 @@ pub(super) fn parse_search_and_creation_ast(
                 enters_attacking,
                 attack_destination,
                 enters_blocking,
+                mana_cost,
                 ..
             }) => Some(SearchCreationImperativeAst::Token {
                 token: Box::new(TokenDescription {
@@ -6064,6 +6082,7 @@ pub(super) fn parse_search_and_creation_ast(
                     enters_attacking,
                     attack_destination,
                     enters_blocking: enters_blocking.clone(),
+                    mana_cost: mana_cost.clone(),
                 }),
             }),
             Some(named @ Effect::CreateTokenCopyFromPool { .. }) => Some(
@@ -6333,9 +6352,11 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             extra_keywords,
             additional_modifications,
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
         SearchCreationImperativeAst::Token { token } => Effect::Token {
             name: token.name,
+            mana_cost: token.mana_cost,
             power: token.power.unwrap_or(PtValue::Fixed(0)),
             toughness: token.toughness.unwrap_or(PtValue::Fixed(0)),
             types: token.types,
@@ -15417,10 +15438,12 @@ pub(super) fn parse_shuffle_ast(
             multi_target: None,
         });
     }
+    // "libraries" is the plural destination ("into their owners' libraries").
     if tag::<_, _, OracleError<'_>>("shuffle")
         .parse(lower)
         .is_err()
-        || !nom_primitives::scan_contains(lower, "library")
+        || !(nom_primitives::scan_contains(lower, "library")
+            || nom_primitives::scan_contains(lower, "libraries"))
     {
         return None;
     }
@@ -15530,7 +15553,7 @@ pub(super) fn parse_shuffle_ast(
         .parse(input)?;
         Ok((input, (target_phrase.to_string(), owner_library)))
     }) {
-        let (target, _) = parse_target(&target_phrase);
+        let (target, target_rest) = parse_target(&target_phrase);
         if !matches!(target, TargetFilter::Any) {
             // CR 701.24c + CR 400.6: a leading "each"/"all" quantifier names a
             // mass population, not one target object. Route it through the
@@ -15542,14 +15565,28 @@ pub(super) fn parse_shuffle_ast(
             )
             .parse(lower)
             .is_ok();
-            // CR 701.24c + CR 400.6: a quantified typed phrase may leave an
-            // unbound remainder ("each card not put onto the battlefield this
-            // way" — Guess Who it Is!) or span owners whose population is not
-            // yet bound (Teferi, Temporal Pilgrim -12). Do not widen it to a
-            // battlefield-wide ChangeZoneAll; park the clause as unsupported.
             if all {
-                return Some(ShuffleImperativeAst::Unimplemented {
-                    text: text.to_string(),
+                // CR 400.3 + CR 701.24c: a fully read typed population whose
+                // controller is bound ("each nonland permanent they control" —
+                // Teferi, Temporal Pilgrim -12) moves as one mass move; each
+                // card goes to its own owner's library and every owner of a
+                // moved card shuffles. A phrase that leaves a remainder ("each
+                // card not put onto the battlefield this way" — Guess Who it
+                // Is!) or names no controller stays unsupported rather than
+                // widening to every such object on the battlefield.
+                let bound_population = target_rest.trim().is_empty()
+                    && matches!(&target, TargetFilter::Typed(filter) if filter.controller.is_some());
+                return Some(if bound_population {
+                    ShuffleImperativeAst::TargetedChangeZoneToLibrary {
+                        target,
+                        origin: None,
+                        all: true,
+                        multi_target: None,
+                    }
+                } else {
+                    ShuffleImperativeAst::Unimplemented {
+                        text: text.to_string(),
+                    }
                 });
             }
             return Some(ShuffleImperativeAst::ChangeZoneToLibrary {
@@ -20836,6 +20873,11 @@ pub(super) fn parse_imperative_family_ast(
         return Some(ImperativeFamilyAst::GainKeyword(Effect::EndTheTurn));
     }
 
+    // CR 727.1 + CR 727.5: "restart the game" (Karn Liberated).
+    if let Some(effect) = parse_restart_game(lower.trim()) {
+        return Some(ImperativeFamilyAst::GainKeyword(effect));
+    }
+
     // CR 724.2: "end the combat phase" (Mandate of Peace). Whole-phrase
     // imperative with no target; anchored nom production mirroring the
     // "end the turn" parse so unrelated clauses cannot accidentally match it.
@@ -24127,6 +24169,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 AbilityKind::Spell,
                 Effect::Token {
                     name: "Human Soldier".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec![
@@ -27117,6 +27160,29 @@ fn try_parse_bolster(lower: &str) -> Option<Effect> {
     Some(Effect::Bolster { count })
 }
 
+/// CR 727.1 + CR 727.5: "restart the game", optionally followed by
+/// ", leaving in exile <cards>" — the cards the effect exempts from the
+/// restart procedure (Karn Liberated: "all non-Aura permanent cards exiled
+/// with ~"). The exempt phrase must be read whole.
+fn parse_restart_game(lower: &str) -> Option<Effect> {
+    let (rest, ()) = value((), tag::<_, _, OracleError<'_>>("restart the game"))
+        .parse(lower)
+        .ok()?;
+    let rest = rest.strip_suffix('.').unwrap_or(rest);
+    if rest.is_empty() {
+        return Some(Effect::RestartGame { exempt: None });
+    }
+    let (cards, ()) = value((), tag::<_, _, OracleError<'_>>(", leaving in exile "))
+        .parse(rest)
+        .ok()?;
+    let (exempt, remainder) = parse_target(cards);
+    if !remainder.trim().is_empty() || matches!(exempt, TargetFilter::Any) {
+        return None;
+    }
+    Some(Effect::RestartGame {
+        exempt: Some(exempt),
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;

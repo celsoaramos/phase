@@ -1145,6 +1145,34 @@ pub(super) fn exiled_batch_random_bottom_cleanup() -> Effect {
     }
 }
 
+/// CR 608.2c + CR 401.4: every card of the chain's reveal that is still in a
+/// library goes on the bottom of it (Warp World: "then puts all cards revealed
+/// this way that weren't put onto the battlefield on the bottom of their
+/// library"). The library origin is what "weren't put onto the battlefield"
+/// leaves: the cards the earlier instructions moved are no longer there. Unless
+/// the text says "in a random order" (CR 400.5), each owner arranges the cards
+/// put into their library (CR 401.4).
+pub(super) fn revealed_cards_left_in_library_to_bottom(random_order: bool) -> Effect {
+    Effect::ChangeZoneAll {
+        actor: LibraryInstructionActor::Controller,
+        origin: Some(Zone::Library),
+        destination: Zone::Library,
+        target: TargetFilter::TrackedSet {
+            id: TrackedSetId(0),
+        },
+        enters_under: None,
+        enter_tapped: EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position: Some(LibraryPosition::Bottom),
+        library_shuffle: Default::default(),
+        random_order,
+        host_restriction: None,
+    }
+}
+
 /// CR 608.2c + CR 401.4: After a linked-exile `CastFromZone` admitted by
 /// [`is_linked_exile_cast_bottom_cleanup`], choose the form of the trailing
 /// "put the rest / put the exiled cards … on the bottom" clause by the cast's
@@ -4445,6 +4473,15 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     let Some(mut rider) = def.sub_ability.take() else {
         return;
     };
+    let folds = rider
+        .condition
+        .as_ref()
+        .is_some_and(|condition| entry_rider_folds_into(&def.effect, condition));
+    if folds && gate_tapped_entry(&mut def.effect, &rider) {
+        def.sub_ability = rider.sub_ability.take();
+        fold_enters_this_way_counter_rider(def);
+        return;
+    }
 
     // CR 122.6: counters given as an object enters the battlefield use the
     // same entry-counter representation as counters put on a battlefield object.
@@ -4503,6 +4540,41 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 614.12: "If a land enters this way, it enters tapped." (Silver Surfer, Cosmic
+/// Voyager) — how some of the moved objects enter, so it gates the move's own
+/// tapped entry. Returns whether `rider` is that sentence and the move took it.
+fn gate_tapped_entry(mover: &mut Effect, rider: &AbilityDefinition) -> bool {
+    let (
+        Effect::ChangeZone {
+            enter_tapped,
+            enters_attacking: false,
+            enters_modified_if: gate @ None,
+            ..
+        },
+        Effect::Unimplemented {
+            description: Some(text),
+            ..
+        },
+        Some(AbilityCondition::ZoneChangedThisWay { filter, .. }),
+    ) = (mover, &*rider.effect, &rider.condition)
+    else {
+        return false;
+    };
+    let text = text.trim().to_lowercase();
+    let is_rider = all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>("it enters tapped"),
+        opt(tag(".")),
+    ))
+    .parse(text.as_str())
+    .is_ok();
+    if !is_rider || !enter_tapped.is_unspecified() {
+        return false;
+    }
+    *enter_tapped = crate::types::zones::EtbTapState::Tapped;
+    *gate = Some(filter.clone());
+    true
+}
+
 /// Folds an entry-counter rider that directly follows a delayed "return … to
 /// the battlefield" into that delayed move. Returns whether it folded.
 fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
@@ -4525,6 +4597,11 @@ fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
     };
     if !entry_rider_folds_into(&delayed.effect, condition) {
         return false;
+    }
+    if gate_tapped_entry(&mut delayed.effect, sub) {
+        let mut sub = def.sub_ability.take().expect("checked above");
+        def.sub_ability = sub.sub_ability.take();
+        return true;
     }
     let Effect::PutCounter {
         counter_type,
@@ -4858,9 +4935,11 @@ impl ReflexiveGateParent {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
@@ -5807,6 +5886,7 @@ pub(crate) fn rewrite_those_tokens_from_antecedent(cur: &mut Effect, antecedent:
             tapped,
             extra_keywords,
             additional_modifications,
+            enter_with_counters,
             ..
         } => Some(Effect::CopyTokenOf {
             target: target.clone(),
@@ -5819,6 +5899,7 @@ pub(crate) fn rewrite_those_tokens_from_antecedent(cur: &mut Effect, antecedent:
             extra_keywords: extra_keywords.clone(),
             additional_modifications: additional_modifications.clone(),
             attach_to: None,
+            enter_with_counters: enter_with_counters.clone(),
         }),
         Effect::Token {
             name,
@@ -5836,9 +5917,11 @@ pub(crate) fn rewrite_those_tokens_from_antecedent(cur: &mut Effect, antecedent:
             supertypes,
             static_abilities,
             enter_with_counters,
+            mana_cost,
             ..
         } => Some(Effect::Token {
             name: name.clone(),
+            mana_cost: mana_cost.clone(),
             power: power.clone(),
             toughness: toughness.clone(),
             types: types.clone(),
@@ -21201,6 +21284,7 @@ mod tests {
             AbilityKind::Spell,
             Effect::Token {
                 name: "Soldier".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string(), "Soldier".to_string()],
@@ -22755,6 +22839,7 @@ mod tests {
             AbilityKind::Spell,
             Effect::Token {
                 name: "Warrior".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string(), "Warrior".to_string()],
@@ -25022,6 +25107,7 @@ mod where_x_tests {
     fn apply_where_x_effect_expression_rewrites_token_count_and_pt() {
         let mut effect = Effect::Token {
             name: "Ooze".to_string(),
+            mana_cost: None,
             power: PtValue::Variable("X".to_string()),
             toughness: PtValue::Variable("X".to_string()),
             types: vec!["Creature".to_string(), "Ooze".to_string()],
@@ -25551,6 +25637,7 @@ mod token_anaphor_rewrite_tests {
         };
         let antecedent = Effect::Token {
             name: "Goblin".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Goblin".to_string()],
@@ -25608,6 +25695,7 @@ mod token_anaphor_rewrite_tests {
             extra_keywords: Vec::new(),
             additional_modifications: Vec::new(),
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         let mut cur = Effect::unimplemented("create", "create two of those tokens");
         rewrite_those_tokens_from_antecedent(&mut cur, &antecedent);

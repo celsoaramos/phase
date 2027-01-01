@@ -2025,6 +2025,12 @@
       "subtitle_other": "Metti {{count}} carte rivelate in fondo al tuo grimorio in qualsiasi ordine",
       "hint": "Trascina per riordinare · la posizione 1 va in cima a questa pila"
     },
+    "revealUntilGraveyard": {
+      "title": "Ordina le carte per il tuo cimitero",
+      "subtitle_one": "Metti {{count}} carta rivelata nel tuo cimitero",
+      "subtitle_other": "Metti {{count}} carte rivelate nel tuo cimitero nell'ordine che preferisci",
+      "hint": "Trascina per riordinare · la posizione 1 va in cima al tuo cimitero"
+    },
     "libraryArrangement": {
       "title": "Ordina le carte del grimorio",
       "subtitle": "Sposta le carte tra le pile e ordina ogni pila dalla prima all'ultima.",

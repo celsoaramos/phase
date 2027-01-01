@@ -2046,6 +2046,7 @@ mod tests {
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
 
         let draw = ResolvedAbility::new(
@@ -2566,6 +2567,7 @@ mod tests {
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
 
         // CR 608.2c: Build the IfYouDo SequentialSibling Draw rider — exact
@@ -2738,6 +2740,7 @@ mod tests {
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
 
         let mut draw = ResolvedAbility::new(
@@ -3142,6 +3145,7 @@ mod tests {
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         state.current_trigger_event = Some(event_b.clone());
         let context_b = ResolvingTriggerContext::capture(&state)
@@ -3226,6 +3230,7 @@ mod tests {
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
 
         let mut draw = ResolvedAbility::new(
@@ -3359,6 +3364,7 @@ mod tests {
             amount: 2,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
 
         let mut draw = ResolvedAbility::new(
@@ -4539,6 +4545,7 @@ mod tests {
                 amount: 1,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             })),
             3,
             "the trigger event's amount must not cap a per-unit payment"

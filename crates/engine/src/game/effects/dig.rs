@@ -363,6 +363,15 @@ pub fn resolve(
     } else {
         raw_keep_count
     };
+    // CR 608.2d: a keep of one card per description fills no more descriptions
+    // than the selectable cards admit at once, and a mandatory one fills that
+    // many (the reading `ChooseFromZone` gives the same constraint).
+    let keep_count = match &constraint {
+        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) => keep_count.min(
+            super::search_library::max_each_filter_assignment(state, &selectable_cards, filters),
+        ),
+        _ => keep_count,
+    };
     // CR 701.20e + CR 608.2h: the count viewers without private access see —
     // the printed count clamped by the public pile size (`raw_keep_count`
     // is already pile-clamped above); the pile size for the unbounded
@@ -507,10 +516,16 @@ fn second_keep_prompt(
 
 /// CR 401.5: the top `count` cards of `owner`'s library, top first. If the
 /// library has fewer cards than required, as many as there are.
+///
+/// CR 108.2 + CR 111.1 + CR 111.7: a token shuffled into a library during the
+/// resolution is not a card and waits there for the state-based action that
+/// ends it, so it is passed over (Warp World's ruling: tokens count toward the
+/// cards revealed but are ignored while revealing them).
 fn top_of_library(state: &GameState, owner: PlayerId, count: usize) -> Vec<ObjectId> {
     state
         .library_of(owner)
         .iter()
+        .filter(|id| !state.objects.get(id).is_some_and(|object| object.is_token))
         .take(count)
         .copied()
         .collect()

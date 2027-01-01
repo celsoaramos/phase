@@ -804,7 +804,12 @@ fn render_net_effect_carrier_census() {
     // `TargetFilter`, which reaches no `description`, so no RENDER_DESCEND arm.
     // 251: + `Effect::ExchangeZones` (CR 701.12f; Morality Shift). Two `Zone`s, which reach no
     // `description`, so no RENDER_DESCEND arm.
-    const EFFECT_VARIANT_PIN: usize = 251;
+    // 252: + `Effect::BidLife` (CR 608.2d; Mages' Contest). Its `winner_effect` is a nested
+    // definition, reached the way `ExileTopCardContest`'s is.
+    // 253: + `Effect::RestartGame` (CR 727.1; Karn Liberated). Its only field is an
+    // optional `TargetFilter` (the exempt cards), which reaches no `description`, so no
+    // RENDER_DESCEND arm.
+    const EFFECT_VARIANT_PIN: usize = 253;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),
@@ -816,6 +821,7 @@ fn render_net_effect_carrier_census() {
         "AddPendingEntersModifications",
         "AddTargetReplacement",
         "BecomeCopy",
+        "BidLife",
         "ChooseOneOf",
         "CopySpell",
         "CopyTokenOf",

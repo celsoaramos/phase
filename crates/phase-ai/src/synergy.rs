@@ -330,6 +330,7 @@ mod tests {
                     Effect::Token {
                         enters_blocking: None,
                         name: "Goblin".to_string(),
+                        mana_cost: None,
                         count: QuantityExpr::Fixed { value: 2 },
                         power: PtValue::Fixed(1),
                         toughness: PtValue::Fixed(1),

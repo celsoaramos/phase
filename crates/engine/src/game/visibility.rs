@@ -5974,6 +5974,7 @@ fn redact_waiting_for_payment(
             | CostResume::SpellCost { .. }
             | CostResume::Resolution
             | CostResume::AttackDeclaration { .. }
+            | CostResume::IgnoreStaticEffect { .. }
             | CostResume::TurnFaceUp { .. } => {}
             CostResume::TeamTapPayment { ability, .. } => {
                 redact_ability_payment(ability, hidden_ids);
@@ -9319,6 +9320,7 @@ mod tests {
                     destinations: Vec::new(),
                     pending_effect: effect(),
                     gather: None,
+                    min_total: 0,
                 }),
             ),
             (
