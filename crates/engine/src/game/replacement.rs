@@ -28382,7 +28382,9 @@ mod tests {
         let (searched, searched_states) = search_tapped_green(state, forest, 1);
         assert_eq!(searched, black_or_colorless);
         assert!(
-            searched_states <= (10 + 1) * 5,
+            // Contamination and Ritual of Subdual also set the amount, so the search tells apart
+            // how many of the Reflections applied since.
+            searched_states <= (10 + 1) * (10 + 1) * 5,
             "explored {searched_states} states for 12! orders"
         );
     }
