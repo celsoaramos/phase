@@ -23744,12 +23744,11 @@ fn deferred_reflexive_card_type_guard_reaches_specialized_parser() {
     assert!(matches!(*rider.effect, Effect::Draw { .. }));
 }
 
-/// Dominion Saboteur's verified Oracle text carries a clone rider whose
-/// counter-copying instruction is not represented yet. The recognized rider
-/// must therefore reject the partial CR 614.1c replacement and remain an
-/// explicit parser gap instead of silently dropping printed rules text.
+/// CR 614.1c: Dominion Saboteur's clone rider copies the counters as it enters. A rider that
+/// counts anything else has no reading, and stays an explicit gap instead of a clone that
+/// silently drops printed rules text.
 #[test]
-fn dominion_saboteur_unsupported_clone_rider_fails_closed() {
+fn dominion_saboteur_copies_the_counters_and_other_riders_fail_closed() {
     let parsed = parse(
         "You may have this creature enter as a copy of any artifact or creature on the battlefield, except it isn't legendary. If you do, it enters with additional counters on it equal to the same number and kinds of counters the copied permanent has on it.",
         "Dominion Saboteur",
@@ -23757,26 +23756,23 @@ fn dominion_saboteur_unsupported_clone_rider_fails_closed() {
         &["Creature"],
         &["Shapeshifter"],
     );
+    assert_eq!(parsed.replacements.len(), 1, "{:?}", parsed.replacements);
     assert!(
-        parsed.replacements.is_empty(),
-        "the unsupported counter-copying rider must reject the partial clone replacement"
+        !format!("{parsed:?}").contains("Unimplemented"), // allow-noncombinator: Debug-string assertion
+        "{parsed:?}"
+    );
+
+    // A rider about anything but the copied permanent's counters is still a gap.
+    let other = parse(
+        "You may have this creature enter as a copy of any artifact or creature on the battlefield, except it isn't legendary. If you do, it enters with additional counters on it equal to the number of counters on your opponents.",
+        "Other Saboteur",
+        &[],
+        &["Creature"],
+        &["Shapeshifter"],
     );
     assert!(
-        parsed
-            .abilities
-            .iter()
-            .any(|ability| matches!(
-                &*ability.effect,
-                Effect::Unimplemented { name, description }
-                    if name == "static_structure"
-                        && description.as_deref().is_some_and(|fragment| {
-                            fragment.contains(
-                                "additional counters on it equal to the same number and kinds of counters"
-                            )
-                        })
-            )),
-        "the rejected Dominion Saboteur text must retain the unsupported counter-copying rider as the explicit gap, got {:?}",
-        parsed.abilities
+        format!("{other:?}").contains("Unimplemented"), // allow-noncombinator: Debug-string assertion
+        "{other:?}"
     );
 }
 
@@ -42890,7 +42886,11 @@ fn die_roll_trigger_bodies_bind_a_bare_it_to_the_source() {
     const PRIORITY_BOARDING: &str = "Whenever you roll a die, you may reveal the top card of your library. Do this only once each turn. Whenever you reveal a card with mana value less than the result this way, you may exile it. If you do, you may play it this turn.";
     let exiles = die_roll_trigger_effects(PRIORITY_BOARDING, "Priority Boarding", "ChangeZone");
     assert_eq!(exiles.len(), 1, "{exiles:?}");
-    assert_eq!(exiles[0]["target"], triggering);
+    // CR 608.2c: "it" is the card the same resolution revealed.
+    assert_eq!(
+        exiles[0]["target"],
+        serde_json::json!({ "type": "ParentTarget" })
+    );
     let parsed = parse_oracle_text(
         "Whenever you cast a spell, put a +1/+1 counter on it.",
         "Spell Witness",
@@ -44114,13 +44114,10 @@ fn created_token_effects(parsed: &ParsedAbilities) -> Vec<&Effect> {
     tokens
 }
 
-/// SHAPE — Volo, Itinerant Scholar stays unsupported (its `{2}, {T}` ability
-/// and the note mechanic are unimplemented), so this is parser-level. CR 111.4:
-/// the ETB's preamble head names the token "Volo's Journal". Restoring the
-/// printed possessive also removes the stray `"` chunk the `~'s` apostrophe
-/// used to split off, so the quoted note trigger now reaches the token as a
-/// granted trigger, and that trigger's note effect must stay honestly
-/// unimplemented.
+/// CR 111.4 + CR 607.2d: the ETB's preamble head names the token "Volo's Journal". Restoring
+/// the printed possessive also removes the stray `"` chunk the `~'s` apostrophe used to split
+/// off, so the quoted note trigger reaches the token as a granted trigger, whose body is a kept
+/// choice; the `{2}, {T}` ability counts the notes of the Journal it targets.
 #[test]
 fn volo_itinerant_scholar_names_volos_journal() {
     let parsed = parse_oracle_text(
@@ -44170,7 +44167,7 @@ fn volo_itinerant_scholar_names_volos_journal() {
         link = definition.sub_ability.as_deref();
     }
 
-    // The note trigger is granted to the token, and its body stays red.
+    // The note trigger is granted to the token.
     let granted: Vec<&TriggerDefinition> = static_abilities
         .iter()
         .flat_map(|static_def| static_def.modifications.iter())
@@ -44190,9 +44187,28 @@ fn volo_itinerant_scholar_names_volos_journal() {
         .as_deref()
         .expect("the granted note trigger has a body");
     assert!(
-        has_unimplemented(note),
-        "the note mechanic has no engine model and must stay unimplemented: {note:#?}"
+        matches!(
+            *note.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::UnnotedCreatureType {
+                    among: crate::types::ability::CreatureTypeSource::TriggeringObject
+                },
+                persist: true,
+                ..
+            }
+        ),
+        "{note:#?}"
     );
+    let draw = &parsed.abilities[0];
+    let Effect::TargetOnly {
+        target: TargetFilter::Typed(journal),
+    } = draw.effect.as_ref()
+    else {
+        panic!("the Journal is targeted: {draw:#?}");
+    };
+    assert!(journal.properties.contains(&FilterProp::Named {
+        name: "Volo's Journal".to_string()
+    }));
 }
 
 /// SHAPE — Planechase planeswalk runtime is out of scope and the card's chaos

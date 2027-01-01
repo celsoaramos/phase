@@ -6079,11 +6079,16 @@ mod tests {
                     zone: crate::types::zones::Zone::Stack,
                 }]
         )));
-        assert!(
-            keywords.contains(&Keyword::Protection(ProtectionTarget::CardType(
-                "permanents that were cast this turn".to_string()
-            )))
-        );
+        // CR 601.2i: the qualifier is a filter of its own, whoever cast the permanent.
+        assert!(keywords.iter().any(|kw| matches!(
+            kw,
+            Keyword::Protection(ProtectionTarget::Filter(crate::types::ability::TargetFilter::Typed(t)))
+                if t.type_filters == vec![crate::types::ability::TypeFilter::Permanent]
+                    && matches!(
+                        t.properties[..],
+                        [crate::types::ability::FilterProp::AnyOf { .. }]
+                    )
+        )));
     }
 
     #[test]
