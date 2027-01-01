@@ -1216,10 +1216,10 @@
   },
   {
    "carta": "Juxtapose",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 54,
-   "motivo": "trocar o controle da criatura de maior valor de mana de cada um, depois de artefatos, com escolha em empate: o motor não tem essa troca por maior valor (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: troca as criaturas e depois os artefatos de maior custo; teste juxtapose_swaps_the_greatest_creatures_then_artifacts",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "God-Eternal Kefnet",
@@ -1278,10 +1278,10 @@
   },
   {
    "carta": "Bamboozling Beeble",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 63,
-   "motivo": "\"instead they roll that many dice plus one and you choose one of those rolls to ignore\": quem escolhe o dado ignorado é o controlador da habilidade, não quem rola, e o ignorar é livre (não o menor); WaitingFor::DieKeepChoice tem um só jogador que rola e ignora, e a regra de ignorar só conhece Lowest/AllButHighest",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: escolhe qual dado o outro jogador ignora; teste bamboozling_beeble_picks_the_roll_another_player_ignores",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Mirror of Fate",
@@ -1397,10 +1397,10 @@
   },
   {
    "carta": "Vedalken Squirrel-Whacker",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 81,
-   "motivo": "P/T base definidos por dois d6 ao entrar e a substituição de rolagem não são representáveis. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: troca o resultado pelo poder base; teste squirrel_whacker_swaps_a_result_with_its_base_power",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Ixidron",
@@ -1676,10 +1676,10 @@
   },
   {
    "carta": "Monitor Monitor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 125,
-   "motivo": "\"Once each turn, you may pay {1} to reroll one or more dice you rolled\" é um modificador de rolagem por rerrolagem com custo (CR 706.2a/706.2b); o motor não tem janela depois da rolagem para rerrolar dados",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: paga {1} e rola de novo; teste monitor_monitor_rerolls_for_one_mana",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Verrak, Warped Sengir",
@@ -2265,10 +2265,10 @@
   },
   {
    "carta": "Night Shift of the Living Dead",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 213,
-   "motivo": "depois de rolar um dado, pagar 1 de vida para somar ou subtrair 1: o motor não tem reposição do resultado do dado (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: muda um resultado por turno, também nas Atrações; testes night_shift_changes_one_result_each_turn e night_shift_changes_the_roll_to_visit_attractions",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Mark of Eviction",
@@ -2321,10 +2321,10 @@
   },
   {
    "carta": "Council of the Absolute",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 221,
-   "motivo": "a escolha de nome com característica (\"a noncreature, nonland card name\") não é lida, e mesmo a forma \"a nonland card name\" descarta a característica: ChoiceType::CardName não a carrega, e a única checagem da resposta é a lista all_card_names (nome existe). Falta o estado conhecer os tipos de cada nome para recusar um nome de criatura ou terreno",
-   "branch": "card/mf-cobertura-20261224-jog16"
+   "motivo": "lido e jogado: nomeia só nome que não é de criatura nem de terreno; os oponentes não conjuram mágicas com esse nome e as suas custam {2} a menos",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Grifter's Blade",
@@ -3109,10 +3109,10 @@
   },
   {
    "carta": "Scrambleverse",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 337,
-   "motivo": "\"For each nonland permanent, choose a player at random. Then each player gains control of each permanent for which they were chosen\": o laço \"para cada permanente\" sobre o campo (não uma população publicada) não guarda a atribuição objeto→jogador de uma escolha aleatória entre as iterações; só a escolha interativa sobre população publicada registra a atribuição",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: cada permanente que não é terreno vai para um jogador ao acaso e desvira; teste scrambleverse_deals_every_nonland_permanent_at_random",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Varchild's War-Riders",
@@ -3575,10 +3575,10 @@
   },
   {
    "carta": "Cultural Exchange",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 419,
-   "motivo": "\"Choose any number of creatures target player controls. Choose the same number of creatures another target player controls. Those players exchange control of those creatures\": a troca de controle existente é de um objeto por outro; trocar dois grupos do mesmo tamanho não existe",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "motivo": "lido e jogado: troca a mesma quantidade de criaturas de cada jogador; teste cultural_exchange_swaps_as_many_from_each_player",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Three-Headed Goblin",
@@ -4396,9 +4396,10 @@
   },
   {
    "carta": "Feroz, Ulgrotha's Warden",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 92,
-   "motivo": "A ficha Feroz's Ban é definida pelo lembrete com custo {6}; a ficha do motor não guarda custo de mana (valor de mana ficaria 0)"
+   "motivo": "lido e jogado: cria um Feroz's Ban que encarece mágicas de criatura; teste feroz_creates_a_ban_that_taxes_creature_spells",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Pit Automaton",
@@ -4625,9 +4626,10 @@
   },
   {
    "carta": "Worzel, the Protector",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 259,
-   "motivo": "As fichas Scryb Sprites são definidas pelo lembrete com custo {G}; a ficha do motor não guarda custo de mana (valor de mana ficaria 0)"
+   "motivo": "lido e jogado: cria dez Scryb Sprites, com o custo de mana da carta; teste worzel_creates_ten_scryb_sprites_with_their_mana_cost",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Mordenkainen",
@@ -5363,9 +5365,10 @@
   },
   {
    "carta": "Abstruse Appropriation",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 40,
-   "motivo": "\"you may spend colorless mana as though it were mana of any color to cast that spell\": a permissão de conjuração só guarda concessão para toda mana (qualquer cor/tipo); \"só a mana incolor\" existe no pagamento de habilidade emprestada, mas não chega à permissão de conjuração"
+   "motivo": "lido e jogado: exila e deixa conjurar, com mana incolor valendo qualquer cor; teste abstruse_appropriation_lets_only_colorless_mana_pay_any_color",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Oscorp Industries",
@@ -6546,9 +6549,10 @@
   },
   {
    "carta": "Stardew Valley",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 8,
-   "motivo": "'outro jogador à sua escolha PODE ganhar o controle': falta a escolha de jogador com aceite opcional dele (lacuna confirmada no parser atual)"
+   "motivo": "lido e jogado: o jogador escolhido recebe o permanente; teste stardew_valley_offers_the_permanent_to_the_player_you_choose",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Pinkie Pie",
@@ -7560,9 +7564,10 @@
   },
   {
    "carta": "Volshe Tideturner",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 334,
-   "motivo": "o pagamento da mana não enxerga o kicker escolhido: ele fica só no PendingCast local de pay_and_push_with_lock (não está em state.pending_cast nem no objeto), então build_spell_meta não sabe que a mágica foi kickada; gravar no objeto deixaria resto se o cast for cancelado. Precisa levar o contexto do cast até a SpellMeta do pagamento."
+   "motivo": "lido e jogado: a mana paga instantâneas, feitiços e mágicas com kicker, e só elas; teste volshe_tideturner_pays_for_instants_and_kicked_spells",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Unblinking Observer",
@@ -7857,10 +7862,10 @@
   },
   {
    "carta": "Brilliant Ultimatum",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 183,
-   "motivo": "\"You may play any number of lands and cast any number of spells from that pile without paying their mana costs\": jogar terrenos e lançar mágicas de uma pilha durante a resolução não existe — a jogada durante a resolução (CastFromZone DuringResolution) aceita uma carta só, a janela de lançamento gratuito (ResolutionWindow) não deixa jogar terreno, e o efeito da pilha escolhida é aplicado carta a carta",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: oponente separa as pilhas, você joga uma de graça; teste brilliant_ultimatum_plays_one_pile_for_free",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Windshaper Planetar",
@@ -8525,9 +8530,9 @@
   },
   {
    "carta": "Wand of Wonder",
-   "estado": "bloqueada",
-   "motivo": "X fixado pela tabela do d20 (\"X is one/two/three\"), limite dinâmico \"up to X\" na conjuração e a pilha exilada \"the rest\" embaralhada de volta (CR 701.24c) ainda sem representação",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: exila e conjura tantas quantas o d20 diz; teste wand_of_wonder_casts_as_many_as_the_roll_says",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Perch Protection",
@@ -10026,9 +10031,9 @@
   },
   {
    "carta": "Loxodon Peacekeeper",
-   "estado": "bloqueada",
-   "motivo": "\"the player with the lowest life total gains control of this creature. If two or more players are tied for lowest life total, you choose one of them\": o sujeito \"the player with the lowest life total\" não é lido (só \"with the most ...\") e o desempate escolhido pelo controlador entre os empatados não tem passo; o GiveControl com destinatário ambíguo falha fechado",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: vai para quem tem menos vida, com escolha no empate (3 jogadores); teste loxodon_peacekeeper_goes_to_the_lowest_life_total",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Thrasher Brute",
@@ -10616,9 +10621,9 @@
   },
   {
    "carta": "Xenosquirrels",
-   "estado": "bloqueada",
-   "motivo": "\"After you roll a die, you may remove a +1/+1 counter from this creature. If you do, increase or decrease the result by 1\": alterar o resultado de um dado depois da rolagem não existe",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado pela faixa D na dan6, junto desta publicação",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "White Glove Gourmand",
@@ -10792,9 +10797,9 @@
   },
   {
    "carta": "Fight or Flight",
-   "estado": "bloqueada",
-   "motivo": "\"separate all creatures that player controls into two piles. Only creatures in the pile of their choice can attack this turn\": separar as criaturas de outro jogador em pilhas e proibir de atacar as da pilha não escolhida não existe (a separação em pilhas no meio da cadeia usa só as cartas exiladas pelo efeito)",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: você separa as criaturas do jogador em duas pilhas, ele escolhe uma, e só as criaturas dessa pilha podem atacar neste turno, inclusive contra criatura que entra depois; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Smoldering Stagecoach",
@@ -10907,9 +10912,9 @@
   },
   {
    "carta": "Death or Glory",
-   "estado": "bloqueada",
-   "motivo": "\"Separate all creature cards in your graveyard into two piles. Exile the pile of an opponent's choice and return the other to the battlefield\": a separação em pilhas não tem fonte \"cemitério\" (só campo, topo revelado e exiladas por este efeito), e a pilha escolhida por oponente para exílio com a outra voltando ao campo não é lida",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: separa as cartas de criatura do seu cemitério em duas pilhas; a pilha escolhida por um oponente é exilada e a outra volta ao campo",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Selective Adaptation",
@@ -11156,9 +11161,9 @@
   },
   {
    "carta": "Bronze Cudgels",
-   "estado": "bloqueada",
-   "motivo": "\"where X is the number of times this ability has resolved this turn\": o motor não conta resoluções de uma habilidade no turno",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: X é o número de vezes que a habilidade resolveu neste turno, contando a própria resolução: três ativações dão +1, +2 e +3",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Decorated Champion",
@@ -11524,9 +11529,9 @@
   },
   {
    "carta": "Withering Wisps",
-   "estado": "bloqueada",
-   "motivo": "\"Activate no more times each turn than the number of snow Swamps you control\": o limite de ativações por turno (ActivationRestriction::MaxTimesEachTurn) só guarda um número fixo; um limite que é uma contagem do campo exige mudar o formato serializado da restrição, e só esta carta usa a forma",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o limite de ativações por turno é o número de Pântanos da neve que você controla, contado na ativação (CR 602.5b); só Pântanos da neve contam",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Capricious Efreet",
@@ -12029,9 +12034,9 @@
   },
   {
    "carta": "Lost Legacy",
-   "estado": "bloqueada",
-   "motivo": "\"Choose a nonartifact, nonland card name\": a escolha de nome não tem domínio restrito por tipo; e a compra por carta exilada da mão exige contar só as cartas exiladas daquela zona",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: nomeia só nome que não é de artefato nem de terreno, exila as cópias e o jogador compra uma carta para cada cópia exilada da mão",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Takklemaggot",
@@ -12329,9 +12334,9 @@
   },
   {
    "carta": "Stand or Fall",
-   "estado": "bloqueada",
-   "motivo": "\"separate all creatures that player controls into two piles and that player chooses one. Only creatures in the chosen piles can block\": separação em pilhas e restrição de bloqueio por pilha não existem",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: para cada jogador defensor, você separa as criaturas dele em duas pilhas e ele escolhe uma; só as criaturas das pilhas escolhidas podem bloquear neste turno; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Demonic Hordes",
@@ -12429,9 +12434,9 @@
   },
   {
    "carta": "Heretic's Punishment",
-   "estado": "bloqueada",
-   "motivo": "\"Choose any target\" numa habilidade ativada não abre alvo (TargetOnly com filtro Any fica sem slot; \"Choose target creature\" abre), e \"the greatest mana value among the milled cards\" não é lido; ler \"that permanent or player\" como o alvo escolhido quebra a Erratic Explosion, que depende da forma atual",
-   "branch": "card/mf-cobertura-20261225-jog19"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"choose any target\" declara o alvo antes de moer três cartas, e o dano igual ao maior valor de mana entre as cartas moídas vai para esse permanente ou jogador",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Kudzu",
@@ -12543,9 +12548,9 @@
   },
   {
    "carta": "Whipkeeper",
-   "estado": "bloqueada",
-   "motivo": "\"it\" em \"equal to the damage already dealt to it this turn\" precisa ligar ao alvo, mas o parser liga \"it/its\" à fonte; precisa de contexto da oração",
-   "branch": "card/mf-cobertura-20261225-jog19"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o dano é igual ao dano que a criatura alvo já recebeu neste turno, lido só dos registros desse alvo",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Circling Vultures",
@@ -12678,9 +12683,9 @@
   },
   {
    "carta": "Menacing Ogre",
-   "estado": "bloqueada",
-   "motivo": "\"If you are one of those players, put two +1/+1 counters on this creature\": a condição que remete aos jogadores da frase anterior não é lida; os marcadores entram sempre (testado: entram até quando o oponente escolhe o número maior)",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada jogador escolhe um número em segredo; cada jogador com o maior número perde vida igual ao número que escolheu, e o Ogre ganha dois marcadores +1/+1 só se você estiver entre eles; testes com 3 jogadores",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Roiling Horror",
@@ -12921,9 +12926,9 @@
   },
   {
    "carta": "Dispossess",
-   "estado": "bloqueada",
-   "motivo": "\"Choose an artifact card name\": a escolha de nome não tem domínio restrito a artefatos",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: nomeia só nome de artefato e exila todas as cópias do jogador alvo de cemitério, mão e grimório, e ele embaralha",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Rock Hydra",
@@ -15558,8 +15563,9 @@
   },
   {
    "carta": "Zoyowa Lava-Tongue",
-   "estado": "bloqueada",
-   "motivo": "o trecho \"Zoyowa deals 3 damage to each opponent who didn't\" não é reconhecido pelo parser (damage_player_relative_clause); o dano não sai para quem não descartou nem sacrificou."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada oponente pode descartar uma carta ou sacrificar um permanente (todos escolhem, depois tudo acontece, CR 101.4); Zoyowa causa 3 de dano a cada oponente que não fez; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Orim's Thunder",
