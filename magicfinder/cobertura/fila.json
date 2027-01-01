@@ -1501,10 +1501,9 @@
   },
   {
    "carta": "Herigast, Erupting Nullkite",
-   "estado": "bloqueada",
-   "grupo": 99,
-   "motivo": "Conceder emerge a cada mágica de criatura conjurada não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada mágica de criatura sua ganha emergir com custo igual ao próprio custo de mana; sacrificar uma criatura de valor 3 desconta 3; sem Herigast, não há emergir; mesa de 3 jogadores; teste herigast_gives_creature_spells_emerge_at_their_mana_cost",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Overwhelming Splendor",
@@ -2991,10 +2990,9 @@
   },
   {
    "carta": "Alaundo the Seer",
-   "estado": "bloqueada",
-   "grupo": 319,
-   "motivo": "A condição 'if it's exiled' e o 'cast it' do gatilho concedido agora são lidos, e a remoção de marcadores das outras cartas no exílio funciona (testado); mas o motor não instala gatilhos concedidos a uma carta que está no exílio, então a conjuração grátis nunca dispara.",
-   "branch": "card/mf-cobertura-20261220-cel11"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: quando sai o último marcador de tempo do card exilado, você pode conjurá-lo sem pagar o custo; mesa de 3 jogadores; teste alaundo_casts_the_exiled_card_when_its_last_time_counter_is_removed",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Jason Bright, Glowing Prophet",
@@ -6951,9 +6949,9 @@
   },
   {
    "carta": "Chandra, Fire of Kaladesh",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O −7 causa 3 de dano ao controlador na hora; falta o emblema para cada jogador que recebeu dano.",
-   "grupo": 179
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o emblema que cada oponente recebe do −7 causa 3 de dano a esse jogador no começo da manutenção dele; o controlador de Chandra não leva nada; mesa de 3 jogadores; teste chandra_roaring_flame_emblem_burns_its_owner_at_their_upkeep",
+   "branch": "card/mf-cobertura-20261231-mec56"
   },
   {
    "carta": "Cut Short",
@@ -9027,9 +9025,9 @@
   },
   {
    "carta": "Mimeoplasm, Revered One",
-   "estado": "bloqueada",
-   "motivo": "A entrada já joga (exila até X e põe 3 marcadores por card), mas \"{2}: becomes a copy of target creature card exiled with it\" não acha a fonte da cópia: o motor nunca declara \"target card exiled with ~\" como alvo (todo filtro ExiledBySource é tratado como contexto), e BecomeCopy sem alvo declarado não faz nada.",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "lido e jogado: {2} a torna cópia de um card exilado com ela até o fim do turno, mantendo a própria habilidade; mesa de 3 jogadores; teste mimeoplasm_becomes_a_copy_of_a_card_it_exiled_and_keeps_the_ability",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Needle Drop",
@@ -10116,9 +10114,9 @@
   },
   {
    "carta": "Kaldring, the Rimestaff",
-   "estado": "bloqueada",
-   "motivo": "\"If you do, it enters tapped\": a permissão de jogar do cemitério criada por CastFromZone não carrega estado de entrada (só a estática do Edgar e o land_enter_tapped do PlayFromExile têm); falta o campo na permissão do efeito e a substituição na entrada tanto de mágica de permanente quanto de terreno jogado.",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a permanente snow jogada ou conjurada do cemitério pela permissão entra virada (terreno e criatura); sem ativar, o cemitério segue fechado; mesa de 3 jogadores; teste kaldring_land_played_from_graveyard_enters_tapped",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Forcefield",
@@ -10251,8 +10249,9 @@
   },
   {
    "carta": "Lwaxana Troi, Charming Guest",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: that ability triggers an additional time"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: as habilidades desencadeadas da criatura escolhida disparam uma vez a mais enquanto Lwaxana estiver virada; as de outras criaturas não; ao desvirar, acaba; mesa de 3 jogadores; teste lwaxana_doubles_only_the_chosen_creatures_triggers",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Friendly Rivalry",
@@ -10941,8 +10940,9 @@
   },
   {
    "carta": "Korvold, Gleeful Glutton",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: This spell costs {1} less to cast for each card type among permanents you've sacrificed this turn."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: custa {1} a menos por tipo de card entre as permanentes que você sacrificou neste turno; tipos repetidos e sacrifícios de oponentes não contam; mesa de 3 jogadores; teste korvold_costs_one_less_per_card_type_you_sacrificed_this_turn",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Ascent of the Worthy",
@@ -13964,7 +13964,7 @@
   {
    "carta": "Raiding Party",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: destroy all Plains that weren't chosen this way by any player"
+   "motivo": "\"that player chooses up to two Plains\" vira alvo escolhido pelo ativador na ativação (TargetOnly), não escolha de cada jogador na resolução; a destruição das Plains não escolhidas já é lida"
   },
   {
    "carta": "Legions of Lim-Dûl",
@@ -13974,9 +13974,9 @@
   },
   {
    "carta": "Stabilizer",
-   "estado": "bloqueada",
-   "motivo": "\"Players can't cycle cards\" pede um eixo de proibição por palavra-chave na proibição de ativação (CR 602.5 + CR 702.29a); a habilidade de reciclar já é marcada, mas a proibição só filtra pela permanente e pelo tipo de habilidade, e acrescentar o eixo mexe em cerca de 30 construções para uma única carta.",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "lido e jogado: ninguém pode ciclar, nem com Stabilizer sob controle de oponente; outras habilidades ativadas seguem; mesa de 3 jogadores; teste stabilizer_stops_cycling_but_not_other_activations",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Defiling Tears",
@@ -14967,8 +14967,9 @@
   },
   {
    "carta": "Cosima, God of the Voyage",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Volta sem os X marcadores +1/+1, e a compra conta os marcadores de viagem do objeto novo (zero)."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: quando você recusa o marcador de viagem de um terreno que entra, Cosima volta com X marcadores +1/+1 e você compra X cards (X = marcadores de viagem); recusando no primeiro terreno, volta sem marcadores e sem comprar; mesa de 3 jogadores; teste cosima_returns_with_x_counters_and_draws_x_cards",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Dan Lewis",
@@ -15200,8 +15201,9 @@
   },
   {
    "carta": "Valgavoth, Harrower of Souls",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho já só vale no turno do próprio oponente e uma vez por oponente; o que falta é o \"first time\" pela história do turno: se Valgavoth entra no turno de um oponente que já perdeu vida, a próxima perda ainda dispara (ruling da carta); o motor só conta os disparos."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: dispara só na primeira perda de vida de cada oponente no turno dele (marcador +1/+1 e compra); entrar depois dessa perda não dispara; mesa de 3 jogadores; teste valgavoth_triggers_on_the_opponents_first_loss_of_their_turn_only",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Venture Forth",
@@ -15229,8 +15231,9 @@
   },
   {
    "carta": "Winter, Cynical Opportunist",
-   "estado": "bloqueada",
-   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Exila um card só; falta exilar 'qualquer número de cards com quatro ou mais tipos entre eles' antes de escolher a permanente."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: no fim do turno você exila do cemitério cards com quatro ou mais tipos entre eles e devolve uma permanente do cemitério com finalidade; sem exilar, nada volta; mesa de 3 jogadores; teste winter_exiles_four_card_types_and_returns_a_permanent_with_finality",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Armed with Proof",
