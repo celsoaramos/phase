@@ -4008,6 +4008,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 Some(SpellStackToGraveyardReplacement::Library {
                     position: LibraryPosition::RandomWithinTop { .. },
                 }) => d.push(("redirect".into(), "library random within top X".into())),
+                Some(SpellStackToGraveyardReplacement::LibraryTopOrBottom) => {
+                    d.push(("redirect".into(), "library top or bottom".into()))
+                }
                 Some(SpellStackToGraveyardReplacement::Hand) => {
                     d.push(("redirect".into(), "hand".into()))
                 }

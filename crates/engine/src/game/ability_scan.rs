@@ -3324,9 +3324,9 @@ fn scan_spell_graveyard_replacement(
         SpellStackToGraveyardReplacement::Library { position } => {
             scan_library_position(position, mode)
         }
-        SpellStackToGraveyardReplacement::Exile | SpellStackToGraveyardReplacement::Hand => {
-            Axes::NONE
-        }
+        SpellStackToGraveyardReplacement::Exile
+        | SpellStackToGraveyardReplacement::LibraryTopOrBottom
+        | SpellStackToGraveyardReplacement::Hand => Axes::NONE,
     }
 }
 

@@ -6880,6 +6880,7 @@ mod tests {
             player: PlayerId(0),
             object_id,
             top_position: Default::default(),
+            delivery: Default::default(),
         };
         bind_interaction_authority(&mut state, InteractionSessionId("generic-path".to_string()))
             .expect("valid interaction authority binding");
@@ -6931,6 +6932,7 @@ mod tests {
             player: PlayerId(0),
             object_id,
             top_position: engine::types::ability::LibraryPosition::NthFromTop { n: 2 },
+            delivery: Default::default(),
         };
         bind_interaction_authority(&mut state, InteractionSessionId("nth-top".to_string()))
             .expect("valid interaction authority binding");
@@ -7390,6 +7392,7 @@ mod tests {
             player: PlayerId(0),
             object_id,
             top_position: Default::default(),
+            delivery: Default::default(),
         };
 
         let prepared = prepare_snapshot_with_prompt_id(&state, PlayerId(0), "game-a", 42).unwrap();
@@ -9354,13 +9357,15 @@ mod tests {
         let capabilities = unsupported_protocol_capabilities();
         // 98: + `local.trample-damage-split-unsupported` (an unblocked trample
         // split has no assignee for the attacked planeswalker or its controller).
-        assert_eq!(capabilities.len(), 98);
+        // 100: + `local.player-mana-ability-unsupported` (a mana ability the
+        // player holds, Channel) and the entry counted at 99.
+        assert_eq!(capabilities.len(), 100);
 
         let codes: HashSet<_> = capabilities
             .iter()
             .map(|capability| capability.code)
             .collect();
-        assert_eq!(codes.len(), 98, "capability codes must be unique");
+        assert_eq!(codes.len(), 100, "capability codes must be unique");
 
         for capability in capabilities {
             assert!(

@@ -1980,6 +1980,7 @@ fn deem_inferior_mutated_owner_orders_components_second_from_top() {
                 player: P1,
                 object_id,
                 top_position: engine::types::ability::LibraryPosition::NthFromTop { n: 2 },
+                ..
             } if object_id == host
         ));
         runner

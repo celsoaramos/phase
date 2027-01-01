@@ -27050,6 +27050,29 @@ pub struct LibraryTopSet {
     pub cards: Vec<ObjectId>,
 }
 
+/// CR 608.2d: what a settled [`WaitingFor::TopOrBottomChoice`] does with the
+/// end its chooser picked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum TopOrBottomDelivery {
+    /// CR 401.7: put the object into its owner's library at the chosen end.
+    #[default]
+    Move,
+    /// CR 701.6a + CR 614.1a: counter the spell, putting it into its owner's
+    /// library at the chosen end instead of into the graveyard (Hinder). The
+    /// counter instruction is held here and resolved once the end is known.
+    Counter {
+        ability: Box<crate::types::ability::ResolvedAbility>,
+    },
+}
+
+impl TopOrBottomDelivery {
+    /// Serde skip-helper: the plain move is the default and is omitted.
+    pub fn is_move(&self) -> bool {
+        matches!(self, TopOrBottomDelivery::Move)
+    }
+}
+
 // clippy::large_enum_variant: Intentional. `WaitingFor` is stored inline in
 // `GameState`; the stack budget that matters is the `GameState` ceiling in
 // `types/game_state_size.rs`, and this enum's inline size is already inside
@@ -29407,6 +29430,9 @@ pub enum WaitingFor {
         /// from the top or on the bottom". `top: false` is always the bottom.
         #[serde(default, skip_serializing_if = "LibraryPosition::is_top")]
         top_position: LibraryPosition,
+        /// CR 608.2d: what the settled choice does with the chosen end.
+        #[serde(default, skip_serializing_if = "TopOrBottomDelivery::is_move")]
+        delivery: TopOrBottomDelivery,
     },
     /// CR 701.36a: Choose a creature token you control to create a copy of.
     PopulateChoice {

@@ -4300,6 +4300,10 @@ pub enum SpellStackToGraveyardReplacement {
     /// "put it on top/bottom of its owner's library" (Memory Lapse,
     /// Spell Crumple; Kylox's Voltstrider → bottom).
     Library { position: LibraryPosition },
+    /// CR 401.7 + CR 608.2d: "put it on your choice of the top or bottom of
+    /// its owner's library" (Hinder). The controller of the redirecting
+    /// instruction chooses the end when the redirect applies.
+    LibraryTopOrBottom,
     /// "return it to its owner's hand" / "put it into its owner's hand"
     /// (Remand).
     Hand,
@@ -41087,7 +41091,10 @@ impl Effect {
                 ..
             } => matches!(
                 countered_spell_zone,
-                Some(SpellStackToGraveyardReplacement::Library { .. })
+                Some(
+                    SpellStackToGraveyardReplacement::Library { .. }
+                        | SpellStackToGraveyardReplacement::LibraryTopOrBottom
+                )
             ),
 
             // Three legs, all required. `origin: None` means "derive the origin
@@ -42294,6 +42301,7 @@ macro_rules! define_effect_quantity_walk {
                 }
                 Some(
                     SpellStackToGraveyardReplacement::Exile
+                    | SpellStackToGraveyardReplacement::LibraryTopOrBottom
                     | SpellStackToGraveyardReplacement::Hand,
                 )
                 | None => {}

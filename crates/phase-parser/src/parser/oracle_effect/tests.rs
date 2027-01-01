@@ -10644,11 +10644,11 @@ fn remand_counter_spell_zone_redirect_hand_and_draw_chains() {
     );
 }
 
-/// NEGATIVE: Hinder — "put that card on your choice of the top or bottom ..."
-/// is NOT supported (no fixed destination); the recognizer must return None
-/// so the card is honestly gapped, not silently misparsed.
+/// CR 401.7 + CR 608.2d: Hinder — "put that card on your choice of the top or
+/// bottom ..." lowers to the chosen-end library redirect, with no trailing
+/// graveyard move left behind.
 #[test]
-fn hinder_counter_spell_zone_redirect_unsupported_is_none() {
+fn hinder_counter_spell_zone_redirect_is_the_chosen_library_end() {
     let ability = parse_effect_chain(
             "Counter target spell. If that spell is countered this way, put that card on your choice of the top or bottom of its owner's library instead of into that player's graveyard.",
             AbilityKind::Spell,
@@ -10660,10 +10660,16 @@ fn hinder_counter_spell_zone_redirect_unsupported_is_none() {
     else {
         panic!("expected Counter effect, got {:?}", ability.effect);
     };
+    assert_eq!(
+        countered_spell_zone,
+        &Some(SpellStackToGraveyardReplacement::LibraryTopOrBottom),
+        "Hinder's 'your choice of top or bottom' is the chosen-end redirect"
+    );
     assert!(
-            countered_spell_zone.is_none(),
-            "Hinder's 'your choice of top or bottom' must not match the recognizer, got {countered_spell_zone:?}"
-        );
+        ability.sub_ability.is_none(),
+        "the redirect clause leaves no sub-ability, got {:?}",
+        ability.sub_ability
+    );
 }
 
 /// NEGATIVE: a plain "Counter target spell." has no redirect — the field

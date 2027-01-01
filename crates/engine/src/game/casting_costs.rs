@@ -21201,6 +21201,16 @@ fn spell_graveyard_replacement_def(
             },
             "put it on its owner's library instead.",
         ),
+        // CR 401.7 + CR 608.2d: the redirect's controller ("your choice")
+        // picks the end of the owner's library.
+        SpellStackToGraveyardReplacement::LibraryTopOrBottom => (
+            Effect::PutOnTopOrBottom {
+                target: TargetFilter::SelfRef,
+                chooser: TargetFilter::Controller,
+                top_position: crate::types::ability::LibraryPosition::Top,
+            },
+            "put it on the top or bottom of its owner's library instead.",
+        ),
     };
     let mut replacement = ReplacementDefinition::new(ReplacementEvent::Moved)
         .valid_card(TargetFilter::SelfRef)
