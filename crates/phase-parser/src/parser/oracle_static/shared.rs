@@ -4234,6 +4234,35 @@ fn split_static_ignore_permission(
     ))
 }
 
+/// CR 109.5: in "a player who controls more <permanents> than each other player" the count
+/// compared with every player's is the described player's, whoever controls the source.
+fn counts_the_bound_player(condition: &mut ParsedCondition) -> Option<()> {
+    let ParsedCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::PlayerCount {
+                        filter: PlayerFilter::ControlsCount { count, .. },
+                    },
+            },
+        ..
+    } = condition
+    else {
+        return None;
+    };
+    let QuantityExpr::Ref {
+        qty:
+            QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(controlled),
+            },
+    } = count.as_mut()
+    else {
+        return None;
+    };
+    controlled.controller = Some(ControllerRef::ScopedPlayer);
+    Some(())
+}
+
 /// CR 101.2 + CR 305.1: "A player who controls more permanents than each other player can't
 /// play lands or cast artifact, creature, or enchantment spells." (Damping Engine) — two
 /// prohibitions on whichever player the relative clause describes.
@@ -4252,9 +4281,10 @@ fn parse_leading_player_cant_play_or_cast(text: &str) -> Option<Vec<StaticDefini
     ))
     .parse(lower.trim())
     .ok()?;
-    let bound = crate::parser::oracle_condition::parse_restriction_condition(&format!(
+    let mut bound = crate::parser::oracle_condition::parse_restriction_condition(&format!(
         "you control {who}"
     ))?;
+    counts_the_bound_player(&mut bound)?;
     let cards = format!("{spells} card");
     let (filter, unread) = parse_type_phrase_folding(&cards);
     if !unread.trim().is_empty() || matches!(filter, TargetFilter::Any | TargetFilter::None) {

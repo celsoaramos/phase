@@ -15151,7 +15151,9 @@ mod tests {
             &mut state,
             751,
             0,
-            vec![ActivationRestriction::MaxTimesEachTurn { count: 2 }],
+            vec![ActivationRestriction::MaxTimesEachTurn {
+                count: crate::types::ability::QuantityExpr::Fixed { value: 2 },
+            }],
         );
         let per_game = battlefield_creature_with_restrictions(
             &mut state,

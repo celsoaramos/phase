@@ -1344,6 +1344,13 @@ pub struct ParseContext {
     /// `chain_prior_targeted_player(builder.clauses())`; `false` on every
     /// standalone parse and on the first chunk of every chain.
     pub chain_prior_targeted_player: bool,
+    /// CR 608.2d + CR 109.5: the player scope of the clause right before this
+    /// one when it offers each player of that scope an optional instruction
+    /// ("each opponent may discard a card or sacrifice a permanent"). A later
+    /// "each opponent who didn't" names the players of that offer who declined
+    /// it. Seeded per chunk via `chain_prior_offer_scope(builder.clauses())`;
+    /// `None` on every standalone parse.
+    pub chain_prior_offer_scope: Option<PlayerFilter>,
     /// CR 115.1 + CR 608.2c: the targeted player an earlier same-chain mass
     /// clause names through its filter's controller ("all creatures target
     /// opponent controls" → `TargetOpponent`). A later coordinated "that

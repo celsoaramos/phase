@@ -3276,6 +3276,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -17686,6 +17687,37 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
             continue 'parse_constraints;
         }
 
+        // CR 602.5b: "Activate no more times each turn than <quantity>" (Withering
+        // Wisps: "… than the number of snow Swamps you control") — a per-turn
+        // activation limit read from the game as the ability is activated.
+        if let Some((offset, (), rest)) =
+            scan_last_at_word_boundaries_with_offset(lower.as_str(), |i| {
+                value(
+                    (),
+                    (
+                        tag("activate "),
+                        opt(tag("this ability ")),
+                        tag("no more times each turn than "),
+                    ),
+                )
+                .parse(i)
+            })
+        {
+            let quantity = rest.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+            if let Some(count) = crate::parser::oracle_quantity::parse_cda_quantity(quantity) {
+                constraints
+                    .restrictions
+                    .push(ActivationRestriction::MaxTimesEachTurn { count });
+                remaining = remaining[..offset]
+                    .trim_end_matches(|c: char| c == '.' || c == ',' || c.is_whitespace())
+                    .to_string();
+                if remaining.trim().is_empty() {
+                    break;
+                }
+                continue;
+            }
+        }
+
         if let Some((prefix_len, suffix_len)) = strip_activated_constraint_suffix(
             &lower,
             &[
@@ -17699,7 +17731,9 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
                 .to_string();
             constraints
                 .restrictions
-                .push(ActivationRestriction::MaxTimesEachTurn { count: 2 });
+                .push(ActivationRestriction::MaxTimesEachTurn {
+                    count: QuantityExpr::Fixed { value: 2 },
+                });
             if lower[..prefix_len].trim().is_empty() {
                 break;
             }
@@ -17719,7 +17753,9 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
                 .to_string();
             constraints
                 .restrictions
-                .push(ActivationRestriction::MaxTimesEachTurn { count: 3 });
+                .push(ActivationRestriction::MaxTimesEachTurn {
+                    count: QuantityExpr::Fixed { value: 3 },
+                });
             if lower[..prefix_len].trim().is_empty() {
                 break;
             }
@@ -18534,6 +18570,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: None,
                 layout: Default::default(),
+                partitioner: crate::types::ability::PilePartitioner::Subject,
             },
         );
         assert!(
@@ -18551,6 +18588,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: Some(Box::new(failure())),
                 layout: Default::default(),
+                partitioner: crate::types::ability::PilePartitioner::Subject,
             },
         );
         assert!(
@@ -18629,6 +18667,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: Some(Box::new(clean())),
                 layout: Default::default(),
+                partitioner: crate::types::ability::PilePartitioner::Subject,
             },
         );
         assert!(!has_unimplemented(&separate), "SeparateIntoPiles");
@@ -18703,6 +18742,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: Some(payload("unchosen")),
                 layout: Default::default(),
+                partitioner: crate::types::ability::PilePartitioner::Subject,
             },
             Effect::RevealFromHand {
                 filter: TargetFilter::Any,

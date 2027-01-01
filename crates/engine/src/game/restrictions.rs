@@ -1906,12 +1906,16 @@ fn activation_restriction_applies(
                     gates,
                 )
         }
-        // CR 602.5b: Per-turn activation count limit (e.g. "Activate only twice each turn").
+        // CR 602.5b: Per-turn activation count limit ("Activate no more than twice
+        // each turn"), or a limit read from the game as the ability is activated
+        // ("no more times each turn than the number of snow Swamps you control").
         ActivationRestriction::MaxTimesEachTurn { count } => {
-            key.as_ref()
+            let limit = crate::game::quantity::resolve_quantity(state, count, player, source_id);
+            let activated = key
+                .as_ref()
                 .and_then(|key| state.activated_abilities_this_turn.get(key).copied())
-                .unwrap_or(0)
-                < u32::from(*count)
+                .unwrap_or(0);
+            u32::try_from(limit).is_ok_and(|limit| activated < limit)
         }
         // CR 201.5a + CR 602.5c: the condition reads the granter stamped on the ability being activated.
         ActivationRestriction::RequiresCondition { condition } => {
@@ -2372,21 +2376,20 @@ fn evaluate_condition_for_granter(
             comparator,
             rhs,
         } => {
-            // CR 109.5: "you" is the player the condition is asked about — the caster a
-            // static binds (Damping Engine) need not control its source.
-            let read = |expr| {
-                crate::game::quantity::resolve_quantity_with_ctx(
-                    state,
-                    expr,
-                    player,
-                    crate::game::quantity::QuantityContext {
-                        scoped_player: Some(player),
-                        granting_object,
-                        ..crate::game::quantity::QuantityContext::new(source_id)
-                    },
-                )
-            };
-            let (lhs_val, rhs_val) = (read(lhs), read(rhs));
+            let lhs_val = crate::game::quantity::resolve_quantity_scoped(
+                state,
+                lhs,
+                source_id,
+                player,
+                granting_object,
+            );
+            let rhs_val = crate::game::quantity::resolve_quantity_scoped(
+                state,
+                rhs,
+                source_id,
+                player,
+                granting_object,
+            );
             comparator.evaluate(lhs_val, rhs_val)
         }
         ParsedCondition::CreaturesYouControlTotalPowerAtLeast { minimum } => {
