@@ -7720,7 +7720,8 @@ pub(crate) fn hypothetical_produced_mana_types(
         repl_def.condition.is_some()
             || matches!(
                 repl_def.mana_modification,
-                Some(crate::types::ability::ManaModification::CollapseTo { .. })
+                Some(crate::types::ability::ManaModification::CollapseTo { at_least, .. })
+                    if at_least > 1
             )
     }) {
         return produced_mana_types_applying_all(state, &event, mana_type, count);
@@ -7769,7 +7770,13 @@ fn produced_mana_types_applying_all(
             Some(ManaModification::Multiply { factor }) => {
                 amount = amount.saturating_mul(factor);
             }
-            // Read by the order search alone: it changes the amount too.
+            // "Instead of any other type and amount" (Contamination) applies to any production
+            // there is, whenever it is applied, so it is a rewrite of every type.
+            Some(ManaModification::CollapseTo {
+                mana_type: rewritten,
+                at_least: 0 | 1,
+            }) => every_type_rewrites = every_type_rewrites.with(rewritten),
+            // Read by the order search alone: whether it applies depends on the amount.
             Some(ManaModification::CollapseTo { .. })
             // A parse-only or unfrozen definition passes production through.
             | Some(ManaModification::ReplaceWithChosenColor { .. })

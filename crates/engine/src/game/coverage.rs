@@ -33058,15 +33058,15 @@ mod typed_protection_fence_tests {
         );
         // Reach guard: a quality that stays raw text is still flagged.
         let features = features_of(&parsed_face(
-            "Fenced Cast-This-Turn Grant",
-            "{W}, {T}: Target permanent you control gains protection from permanents that were cast this turn until end of turn.",
+            "Fenced Dealt-Damage Grant",
+            "{W}, {T}: Target permanent you control gains protection from permanents that dealt damage this turn until end of turn.",
             &[],
             &["Creature"],
             &["Human", "Cleric"],
         ));
         assert!(
             features.contains_key(TAG),
-            "a cast-this-turn quality is not read by the matcher and must stay flagged"
+            "a dealt-damage quality is not read by the matcher and must stay flagged"
         );
     }
 
