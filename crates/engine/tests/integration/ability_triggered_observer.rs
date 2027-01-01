@@ -1047,6 +1047,7 @@ fn v21e_paused_mana_ability_resume_hides_the_face_down_cause() {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         })),
     };
     // Reach guard: the authoritative prompt names the manifested card.
@@ -1156,6 +1157,7 @@ fn v21f_pay_cost_discard_resume_hides_the_face_down_cause() {
                 cost_paid_object: None,
                 cost_removed_counters: None,
                 batch_siblings: Vec::new(),
+                announced_cost: None,
             }),
         },
     };

@@ -646,6 +646,10 @@ pub(super) fn prepare_mana_ability_excluding(
         .objects
         .get(&source_id)
         .map(|source| source.incarnation);
+    // CR 601.2f via CR 602.2b: the total cost is determined at announcement,
+    // before any mana ability pays it.
+    let announced_cost =
+        super::casting::modified_mana_ability_cost(state, ability_def, player, source_id);
     let rules_execution_node = Some(state.begin_activated_mana_journal_node(source_id));
     let pending = PendingManaAbility {
         player,
@@ -688,6 +692,7 @@ pub(super) fn prepare_mana_ability_excluding(
         cost_paid_object: None,
         cost_removed_counters: None,
         batch_siblings: Vec::new(),
+        announced_cost: announced_cost.clone(),
     };
     // CR 605.3b + CR 616.1: This direct path is used by auto-tap and retains
     // its historical default-output semantics even when a cost move pauses.
@@ -703,7 +708,7 @@ pub(super) fn prepare_mana_ability_excluding(
     Ok(PreparedManaAbility {
         pending,
         cursor: mana_ability_cost_cursor(
-            &ability_def.cost,
+            &announced_cost.or_else(|| ability_def.cost.clone()),
             excluded_sources,
             sub_cost_demand,
             ManaAbilityCostResolutionMode::AutoResolved,
@@ -1651,6 +1656,10 @@ fn begin_mana_ability_activation(
     let announced_source_incarnation = Some(source.incarnation);
     let granted_activation_payment =
         super::casting::snapshot_granted_activation_payment(state, source_id, ability_def);
+    // CR 601.2f via CR 602.2b: the total cost is determined at announcement,
+    // before any mana ability pays it.
+    let announced_cost =
+        super::casting::modified_mana_ability_cost(state, ability_def, player, source_id);
     let rules_execution_node = Some(state.begin_activated_mana_journal_node(source_id));
     advance_mana_ability_activation(
         state,
@@ -1687,30 +1696,41 @@ fn begin_mana_ability_activation(
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost,
         },
         events,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn complete_mana_ability_activation(
     state: &mut GameState,
     source_id: ObjectId,
     ability_index: Option<usize>,
     announced_key: Option<crate::types::game_state::AbilityUsageKey>,
     player: PlayerId,
+    ability_def: &AbilityDefinition,
+    announced_source_incarnation: Option<u64>,
     events: &mut Vec<GameEvent>,
 ) {
     let Some(ability_index) = ability_index else {
         return;
     };
-    // CR 602.2 + CR 605.3a: counted like every activation, but not journaled:
-    // the turn journal holds non-mana activations only (see
-    // `GameState::abilities_activated_this_turn_by_player`). The key is the
-    // announcement's own — never re-derived here, so a self-sacrifice cost
-    // cannot unresolve the slot; a missing key skips exactly like today's
-    // missing-entry semantics.
+    // CR 602.2 + CR 605.3a: counted and journaled like every activation (see
+    // `GameState::abilities_activated_this_turn_by_player`), so "the first
+    // activated ability of an artifact you activate each turn" sees a mana
+    // ability. The key is the announcement's own — never re-derived here, so a
+    // self-sacrifice cost cannot unresolve the slot; a missing key skips
+    // exactly like today's missing-entry semantics.
     if let Some(key) = announced_key {
-        super::restrictions::record_ability_activation(state, key, None);
+        let record = completed_mana_activation_record(
+            state,
+            player,
+            source_id,
+            announced_source_incarnation,
+            ability_def,
+        );
+        super::restrictions::record_ability_activation(state, key, record);
     }
     super::casting_targets::emit_keyword_ability_event_if_tagged(
         state,
@@ -1719,6 +1739,39 @@ fn complete_mana_ability_activation(
         player,
         events,
     );
+}
+
+/// CR 602.2 + CR 605.3b + CR 400.7: the journal row of a mana ability that
+/// just completed, with its source as it was announced: the live object while
+/// it is still the announced incarnation, else that incarnation's exit
+/// last-known information (a Treasure sacrificed to pay its own cost). The
+/// source was in the ability's activation zone when it was announced (CR
+/// 113.6). A mana ability has no target (CR 605.1a).
+fn completed_mana_activation_record(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    announced_source_incarnation: Option<u64>,
+    ability_def: &AbilityDefinition,
+) -> Option<crate::types::game_state::AbilityActivationRecord> {
+    let live = state.objects.get(&source_id).filter(|source| {
+        announced_source_incarnation.is_none_or(|incarnation| source.incarnation == incarnation)
+    });
+    let source_lki = match (live, announced_source_incarnation) {
+        (Some(source), _) => source.snapshot_public_characteristics(),
+        (None, Some(incarnation)) => {
+            super::filter::exit_lki_for_incarnation(state, source_id, incarnation)?.clone()
+        }
+        (None, None) => return None,
+    };
+    Some(super::casting::activation_record_from_facts(
+        player,
+        source_id,
+        source_lki,
+        ability_def.activation_zone.unwrap_or(Zone::Battlefield),
+        Some(ability_def),
+        Vec::new(),
+    ))
 }
 
 /// Extract the prompt shape for a mana ability that requires a player choice.
@@ -2113,6 +2166,8 @@ fn finish_mana_production_choice(
             pending.ability_index,
             pending.announced_usage_key.clone(),
             pending.player,
+            &ability_def,
+            pending.announced_source_incarnation,
             events,
         );
     });
@@ -2188,6 +2243,8 @@ pub(crate) fn handle_reveal_choice_for_mana_ability(
             pending.ability_index,
             pending.announced_usage_key.clone(),
             pending.player,
+            &ability_def,
+            pending.announced_source_incarnation,
             events,
         );
     });
@@ -2731,7 +2788,10 @@ pub(crate) fn mana_ability_ready_without_simulation_gated(
     // payable during planning. All other components (sacrifice, pay life, discard,
     // tap) are still checked through the same existing cost-payability authority,
     // preventing them from drifting from the full-legality path.
-    if let Some(cost) = &ability_def.cost {
+    // CR 601.2f via CR 602.2b: judged at the cost it would be announced at.
+    let modified =
+        super::casting::modified_mana_ability_cost(state, ability_def, player, source_id);
+    if let Some(cost) = modified.as_ref().or(ability_def.cost.as_ref()) {
         match payability_mode {
             ManaPayabilityMode::Current => {
                 let purpose = gates.purpose;
@@ -3571,19 +3631,27 @@ fn mana_ability_definition(
     state: &GameState,
     pending: &PendingManaAbility,
 ) -> Result<AbilityDefinition, EngineError> {
-    if let Some(snapshot) = pending.ability_snapshot.as_ref() {
-        return Ok(snapshot.clone());
+    let mut definition = match pending.ability_snapshot.as_ref() {
+        Some(snapshot) => snapshot.clone(),
+        None => state
+            .objects
+            .get(&pending.source_id)
+            .and_then(|obj| {
+                pending
+                    .ability_index
+                    .and_then(|index| obj.abilities.get(index))
+            })
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::InvalidAction("Mana ability no longer exists".to_string())
+            })?,
+    };
+    // CR 601.2f via CR 602.2b: the total cost locked in at announcement is the
+    // one paid, whatever the modifiers say once other mana abilities resolve.
+    if let Some(cost) = pending.announced_cost.as_ref() {
+        definition.cost = Some(cost.clone());
     }
-    state
-        .objects
-        .get(&pending.source_id)
-        .and_then(|obj| {
-            pending
-                .ability_index
-                .and_then(|index| obj.abilities.get(index))
-        })
-        .cloned()
-        .ok_or_else(|| EngineError::InvalidAction("Mana ability no longer exists".to_string()))
+    Ok(definition)
 }
 
 /// CR 603.2 + CR 603.3b: Build the child-facing snapshot of a live synchronous
@@ -4777,6 +4845,8 @@ fn finish_mana_ability_cost_payment(
             pending.ability_index,
             pending.announced_usage_key.clone(),
             pending.player,
+            &ability_def,
+            pending.announced_source_incarnation,
             events,
         );
     }
@@ -14323,6 +14393,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let prompt = ManaChoicePrompt::SingleColor {
             options: vec![ManaType::Red, ManaType::Green],
@@ -14432,6 +14503,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         }
     }
 
@@ -14650,6 +14722,7 @@ mod tests {
                 cost_paid_object: None,
                 cost_removed_counters: None,
                 batch_siblings: Vec::new(),
+                announced_cost: None,
             };
             let prompt = ManaChoicePrompt::SingleColor {
                 options: vec![ManaType::Green, ManaType::White],
@@ -14890,6 +14963,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let prompt = ManaChoicePrompt::Combination {
             options: vec![
@@ -15003,6 +15077,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let prompt = ManaChoicePrompt::Combination {
             options: vec![
@@ -16148,6 +16223,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let options = vec![vec![ManaType::Blue], vec![ManaType::Black]];
         let mut events = Vec::new();
@@ -17080,6 +17156,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
 
         let mut events = Vec::new();
@@ -17534,6 +17611,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let prompt = ManaChoicePrompt::SingleColor {
             options: vec![ManaType::Green, ManaType::White],
@@ -18108,6 +18186,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
 
         let result = handle_exile_for_mana_ability(
@@ -18189,6 +18268,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
 
         let result = handle_sacrifice_for_mana_ability(
@@ -18327,6 +18407,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let mut events = Vec::new();
         let _ = handle_exile_for_mana_ability(
@@ -18400,6 +18481,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let mut events = Vec::new();
         let _ = handle_exile_for_mana_ability(
@@ -18567,6 +18649,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let mut events = Vec::new();
         let _ = handle_exile_for_mana_ability(

@@ -2100,7 +2100,7 @@ pub struct CyclingOccurrence {
     pub journal_index: usize,
 }
 
-/// CR 602.2 + CR 601.2c: one NON-MANA activated ability that was activated this
+/// CR 602.2 + CR 601.2c: one activated ability that was activated this
 /// turn, with the facts a "the first activated ability you activate each turn
 /// that …" modifier (Professor Hojo) needs, captured when the ability was
 /// activated, before any of its cost was paid. The activation analog of
@@ -2108,10 +2108,11 @@ pub struct CyclingOccurrence {
 /// a target that afterwards changes controller or leaves still qualified or
 /// didn't exactly as it did when the ability was activated.
 ///
-/// Mana abilities (CR 605) are not journaled, manual or automatic: every
-/// supported reader is target-gated, and a mana ability has no target (CR
-/// 605.1a). An untargeted "first activated ability" reader that counts mana
-/// abilities (Tezzeret, Betrayer of Flesh) needs mana-ability history first.
+/// Activated mana abilities (CR 605.1a) are journaled too, manual or
+/// automatic, flagged by `is_mana_ability`: they are activated abilities (CR
+/// 605.3a), so an untargeted "the first activated ability of an artifact you
+/// activate each turn" reader (Tezzeret, Betrayer of Flesh) counts them. A
+/// target-gated reader never matches one, since a mana ability has no target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AbilityActivationRecord {
     pub activator: PlayerId,
@@ -2133,6 +2134,11 @@ pub struct AbilityActivationRecord {
     pub ability_tag: Option<crate::types::ability::AbilityTag>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_loyalty_ability: bool,
+    /// CR 605.1a + CR 605.3a: an activated mana ability. It never used the
+    /// stack (CR 605.3b), so it is journaled when it completes, with its source
+    /// as it was announced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_mana_ability: bool,
     /// CR 602.1a + CR 602.2b: the activation cost of the announcement-bound
     /// definition, captured with the record's other facts before payment. The
     /// placement publishes it on the activation's event; the record is its
@@ -17146,6 +17152,13 @@ pub struct PendingManaAbility {
     /// never overwritten; carried through every payment pause and resume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub announced_usage_key: Option<AbilityUsageKey>,
+    /// CR 601.2f via CR 602.2b: the total cost locked in when this mana ability
+    /// was announced, when a cost modifier changed its printed cost (the turn's
+    /// first artifact ability under Tezzeret, Betrayer of Flesh). A mana ability
+    /// activated later to pay it (CR 601.2g) can't reprice it. `None`: the
+    /// announced definition's own cost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announced_cost: Option<crate::types::ability::AbilityCost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_override: Option<ProductionOverride>,
     /// CR 106.3 + CR 608.2d: selected triggered producers belong to this
@@ -36200,15 +36213,15 @@ declare_game_state! {
     #[serde(default)]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub alt_cost_grant_permissions_used: HashSet<ObjectId>,
-    /// CR 602.2 + CR 601.2i: Per-player history of the NON-MANA activated
+    /// CR 602.2 + CR 601.2i: Per-player history of the activated
     /// abilities activated this turn, in activation order: the activation
     /// analog of `spells_cast_this_turn_by_player`. Each record is captured
     /// before the activation's cost is paid and appended only when it is placed
     /// on the stack, so a "the first activated ability you activate each turn
     /// …" modifier (CR 611.3a: applied to whatever its text indicates,
     /// including activations made before the modifier's source existed) reads
-    /// the whole turn. Mana abilities are not journaled (see
-    /// [`AbilityActivationRecord`]). Engine authority, cleared from every
+    /// the whole turn. An activated mana ability is appended when it completes
+    /// (see [`AbilityActivationRecord`]). Engine authority, cleared from every
     /// viewer projection.
     ///
     /// Boxed to preserve the `GameState` stack budget (see
@@ -56986,6 +56999,7 @@ mod tests {
             source_zone: Zone::Battlefield,
             ability_tag: None,
             is_loyalty_ability: false,
+            is_mana_ability: false,
             activation_cost: BoundActivationCost::Cost(Box::new(
                 crate::types::ability::AbilityCost::Mana {
                     cost: ManaCost::Cost {
@@ -64396,6 +64410,7 @@ mod tests {
                         cost_paid_object: None,
                         cost_removed_counters: None,
                         batch_siblings: Vec::new(),
+                        announced_cost: None,
                     }),
                 },
             };
@@ -64516,6 +64531,7 @@ mod tests {
                     cost_paid_object: None,
                     cost_removed_counters: None,
                     batch_siblings: Vec::new(),
+                    announced_cost: None,
                 })),
             };
             state
@@ -72120,6 +72136,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 cost_paid_object: None,
                 cost_removed_counters: None,
                 batch_siblings: Vec::new(),
+                announced_cost: None,
             };
             let mut state = GameState::new_two_player(7);
             state.pending_deferred_life_cost_resume = Some(DeferredLifeCostResume::ManaRoot {
@@ -77224,6 +77241,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     cost_paid_object: None,
                     cost_removed_counters: None,
                     batch_siblings: Vec::new(),
+                    announced_cost: None,
                 }),
             },
         };
@@ -77490,6 +77508,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let empty = serde_json::to_value(&pending).unwrap();
         assert!(empty.get("selected_taps_for_mana").is_none());
@@ -77584,6 +77603,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let mut state = GameState::new_two_player(42);
         state.waiting_for = WaitingFor::Priority {
@@ -83299,6 +83319,7 @@ mod restored_exact_attack_authority_tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let effect_pay_cost = ManaAbilityResume::EffectPayCost {
             payer: P0,
@@ -84805,6 +84826,7 @@ mod announcement_in_flight_recipient_tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         }
     }
 

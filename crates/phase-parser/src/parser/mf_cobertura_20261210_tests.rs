@@ -10363,3 +10363,54 @@ fn mistbind_clique_championed_trigger_watches_the_champion_exile() {
         other => panic!("expected a typed Faerie: {other:?}"),
     }
 }
+
+/// CR 601.2f via CR 602.2b + CR 611.3a: Tezzeret, Betrayer of Flesh — the
+/// turn's first activated ability of an artifact, mana abilities included,
+/// costs {2} less: a once-per-turn discount scoped to artifacts, with no
+/// target gate and no turn condition.
+#[test]
+fn tezzeret_betrayer_of_flesh_discounts_the_first_artifact_ability() {
+    use crate::types::statics::{CastFrequency, StaticMode};
+    let parsed = parse(
+        "The first activated ability of an artifact you activate each turn costs {2} less to activate.\n+1: Draw two cards. Then discard two cards unless you discard an artifact card.\n\u{2212}2: Target artifact becomes an artifact creature. If it isn't a Vehicle, it has base power and toughness 4/4.\n\u{2212}6: You get an emblem with \"Whenever an artifact you control becomes tapped, draw a card.\"",
+        "Tezzeret, Betrayer of Flesh",
+        &[],
+        &["Planeswalker"],
+        &["Tezzeret"],
+    );
+    let discount = parsed
+        .statics
+        .iter()
+        .find(|def| matches!(def.mode, StaticMode::ReduceAbilityCost { .. }))
+        .unwrap_or_else(|| panic!("{:#?}", parsed.statics));
+    let StaticMode::ReduceAbilityCost {
+        amount,
+        frequency,
+        targets,
+        keyword,
+        ..
+    } = &discount.mode
+    else {
+        unreachable!()
+    };
+    assert_eq!(*amount, 2);
+    assert_eq!(keyword, "activated");
+    assert_eq!(*frequency, Some(CastFrequency::OncePerTurn));
+    assert!(targets.is_none(), "{:?}", discount.mode);
+    assert!(discount.condition.is_none(), "{discount:?}");
+    match discount.affected.as_ref() {
+        Some(TargetFilter::Typed(typed)) => {
+            assert!(format!("{typed:?}").contains("Artifact"), "{typed:?}");
+        }
+        other => panic!("expected an artifact scope: {other:?}"),
+    }
+    assert_eq!(parsed.abilities.len(), 3, "{:#?}", parsed.abilities);
+    assert!(
+        parsed
+            .abilities
+            .iter()
+            .all(|a| !matches!(*a.effect, Effect::Unimplemented { .. })),
+        "{:#?}",
+        parsed.abilities
+    );
+}

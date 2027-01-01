@@ -40192,20 +40192,42 @@ pub(crate) fn capture_activation_record_from(
             }
         })
         .collect();
-    Some(AbilityActivationRecord {
+    Some(activation_record_from_facts(
+        player,
+        source_id,
+        source_lki,
+        source_zone,
+        def,
+        targets,
+    ))
+}
+
+/// CR 602.2: the journal row of one activation, from its source's facts as
+/// announced and the announcement-bound definition.
+pub(crate) fn activation_record_from_facts(
+    player: PlayerId,
+    source_id: ObjectId,
+    source_lki: LKISnapshot,
+    source_zone: Zone,
+    def: Option<&AbilityDefinition>,
+    targets: Vec<ActivationTargetFact>,
+) -> AbilityActivationRecord {
+    // CR 606.1 + CR 605.1a: classified once, from the announcement-bound
+    // definition.
+    let kind = def.map(ActivatedAbilityKind::of_definition);
+    AbilityActivationRecord {
         activator: player,
         source: source_id,
         source_lki,
         source_zone,
         ability_tag: def.and_then(|def| def.ability_tag),
-        // CR 606.1: classified once, from the announcement-bound definition.
-        is_loyalty_ability: def.map(ActivatedAbilityKind::of_definition)
-            == Some(ActivatedAbilityKind::Loyalty),
+        is_loyalty_ability: kind == Some(ActivatedAbilityKind::Loyalty),
+        is_mana_ability: kind == Some(ActivatedAbilityKind::Mana),
         // CR 602.1a: from the announcement-bound definition, like the CR 606.1
         // kind above.
         activation_cost: BoundActivationCost::of_definition(def),
         targets,
-    })
+    }
 }
 
 /// CR 602.2 + CR 601.2c: at target settlement, replace a captured record's
@@ -40793,6 +40815,42 @@ fn apply_cost_reduction(
         );
         ability_def.cost = Some(finish_activation_fold(state, player, ability_def, folded));
     }
+}
+
+/// CR 601.2f via CR 602.2b + CR 605.3a: the total cost of a mana ability
+/// announced now, with every cost modifier that applies to it ("the first
+/// activated ability of an artifact you activate each turn costs {2} less", a
+/// reduction of creatures' activated abilities). A mana ability is activated
+/// like any other ability, so the same modifiers price it, under the same
+/// caster-optimal default order as [`apply_cost_reduction`]. It has no target
+/// (CR 605.1a), so no modifier waits for one. `None` when no modifier changes
+/// the printed cost.
+pub(crate) fn modified_mana_ability_cost(
+    state: &GameState,
+    ability_def: &AbilityDefinition,
+    player: PlayerId,
+    source_id: ObjectId,
+) -> Option<AbilityCost> {
+    let modifiers = collect_activation_cost_modifiers(
+        state,
+        ability_def,
+        player,
+        source_id,
+        TargetGating::Independent,
+    );
+    if modifiers.raise_total == 0 && modifiers.reductions.is_empty() {
+        return None;
+    }
+    let base = ability_def.cost.as_ref()?;
+    let folded = fold_activation_cost(
+        base,
+        modifiers.raise_total,
+        &modifiers.reductions,
+        None,
+        None,
+    );
+    let folded = finish_activation_fold(state, player, ability_def, folded);
+    (&folded != base).then_some(folded)
 }
 
 /// CR 116.2k + CR 702.170: Plot is taken as a special action via a synthesized
@@ -43588,8 +43646,9 @@ fn first_qualifying_activation_this_turn<'s>(
                 active_keyword: record
                     .ability_tag
                     .map(crate::types::ability::AbilityTag::keyword_str),
-                // The journal holds non-mana activations only.
-                is_mana: false,
+                // CR 605.1a: a journaled mana ability is a mana ability to an
+                // `ActivationExemption::ManaAbilities` modifier.
+                is_mana: record.is_mana_ability,
                 is_loyalty: record.is_loyalty_ability,
             };
             reduce_ability_cost_non_target_gates_admit(

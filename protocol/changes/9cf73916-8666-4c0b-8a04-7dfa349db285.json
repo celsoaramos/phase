@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Mana abilities are journaled with is_mana_ability and PendingManaAbility carries the announced_cost locked at announcement"
+}

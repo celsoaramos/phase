@@ -640,58 +640,56 @@ fn card_face(name: &str, oracle: &str, types: &[&str]) -> engine::types::card::C
     }
 }
 
-/// CR 605.1a: a once-per-turn activation discount WITHOUT a target restriction
-/// stays a strict parse failure, so its card is reported unsupported rather than
-/// silently mispriced.
+/// CR 605.1a + CR 605.3a: a once-per-turn activation discount WITHOUT a target
+/// restriction parses, because a mana ability it can apply to is journaled and
+/// priced like any other activation.
 ///
 /// Tezzeret's discount applies to "the first activated ability of an artifact you
 /// activate each turn", and its ruling says that "does not exclude mana abilities".
-/// The mana-ability path applies no `ReduceAbilityCost`, so if this line were
-/// supported, a mana ability that was the turn's first activation would go
-/// undiscounted. Declining it keeps the card honestly red until that path
-/// prices activations.
+/// The line is a once-per-turn `ReduceAbilityCost` scoped to artifacts, with no
+/// target gate, and the card has no coverage gap.
 ///
 /// The paired control is Professor Hojo: the SAME grammar branch, with a target
-/// restriction. A target-restricted ability can never be a mana ability (CR
-/// 605.1a: a mana ability "doesn't require a target"), so Hojo stays supported.
-/// Without that control this test could pass because the branch broke outright,
-/// not because the target clause is what it requires.
+/// restriction, which must keep its target gate.
 #[test]
-fn once_per_turn_discount_without_a_target_restriction_stays_unsupported() {
+fn once_per_turn_discount_without_a_target_restriction_parses() {
     let tezzeret = card_face(
         "Tezzeret, Betrayer of Flesh",
         TEZZERET_FULL,
         &["Planeswalker"],
     );
-    // Strict failure: no discount static is emitted...
+    let discount = tezzeret
+        .static_abilities
+        .iter()
+        .find(|def| matches!(def.mode, StaticMode::ReduceAbilityCost { .. }))
+        .expect("Tezzeret's discount parses to a ReduceAbilityCost static");
+    let StaticMode::ReduceAbilityCost {
+        amount,
+        activator,
+        frequency,
+        targets,
+        ..
+    } = &discount.mode
+    else {
+        unreachable!()
+    };
+    assert_eq!(*amount, 2);
+    assert_eq!(*activator, Some(PlayerFilter::Controller));
+    assert_eq!(*frequency, Some(CastFrequency::OncePerTurn));
+    assert!(targets.is_none(), "Tezzeret's discount has no target gate");
     assert!(
-        !tezzeret
-            .static_abilities
-            .iter()
-            .any(|def| matches!(def.mode, StaticMode::ReduceAbilityCost { .. })),
-        "Tezzeret's discount must not parse to a ReduceAbilityCost static: {:?}",
-        tezzeret.static_abilities
+        discount.affected.is_some(),
+        "the discount is scoped to abilities of artifacts"
     );
-    // ...and the line surfaces as a recorded gap rather than vanishing.
-    assert!(
-        tezzeret.abilities.iter().any(|def| matches!(
-            &*def.effect,
-            Effect::Unimplemented { description: Some(d), .. }
-                if d.contains("The first activated ability of an artifact")
-        )),
-        "Tezzeret's discount line must stay an Unimplemented gap"
+    assert_eq!(
+        engine::game::coverage::card_face_gaps(&tezzeret),
+        Vec::<String>::new(),
+        "Tezzeret is fully supported"
     );
-    // Coverage red: the card is reported unsupported.
-    let gaps = engine::game::coverage::card_face_gaps(&tezzeret);
-    assert!(
-        !gaps.is_empty(),
-        "Tezzeret must be reported unsupported (a coverage gap), got no gaps"
-    );
-    // Reach guard: the rest of the card still parses, so the gap above is the
-    // discount line and not a collapsed card.
-    assert!(
-        tezzeret.abilities.len() >= 3,
-        "Tezzeret's three loyalty abilities must still parse: {:?}",
+    assert_eq!(
+        tezzeret.abilities.len(),
+        3,
+        "Tezzeret's three loyalty abilities parse: {:?}",
         tezzeret.abilities
     );
 

@@ -4391,20 +4391,17 @@ pub(crate) fn parse_static_line_inner(
         }
     }
 
-    // --- "The first activated ability [of <subject>] you activate ... that targets <X> costs {N} less to activate" ---
+    // --- "The first activated ability [of <subject>] you activate ... [that targets <X>] costs {N} less to activate" ---
     // CR 118.7 + CR 602.2b: once-per-turn activation-cost discount. The
     // frequency applies to the turn's first QUALIFYING activation (including
     // any target gate), read from the turn's activation journal (CR 611.3a:
     // activations made before this source existed count too).
     //
-    // CR 605.1a: admitted ONLY when the line carries a target restriction. A
-    // mana ability "doesn't require a target", so a target-restricted ability can
-    // never be a mana ability. Without a target restriction a mana ability can be
+    // CR 605.1a + CR 605.3a: without a target restriction a mana ability can be
     // the turn's first activation (Tezzeret, Betrayer of Flesh's own ruling: the
-    // discount "does not exclude mana abilities"), and the mana-ability path
-    // applies no `ReduceAbilityCost`, so the discount would go unapplied to it: a
-    // misprice. Such lines (Tezzeret) decline here and stay a strict parse
-    // failure until the mana-ability path prices activations.
+    // discount "does not exclude mana abilities"). The journal records mana
+    // abilities and the mana-ability path prices its activations through the
+    // same `ReduceAbilityCost` authority, so both readings are admitted.
     if let Some(((affected, timing, targets, amount), _)) =
         nom_on_lower(tp.original, tp.lower, |i| {
             let (i, _) = tag("the first activated ability ").parse(i)?;
@@ -4443,7 +4440,6 @@ pub(crate) fn parse_static_line_inner(
             let (i, _) = tag("} less to activate").parse(i)?;
             Ok((i, (affected, timing, targets, amount)))
         })
-        .filter(|((_, _, targets, _), _)| targets.is_some())
     {
         let mut def = StaticDefinition::new(StaticMode::ReduceAbilityCost {
             mode: CostModifyMode::Reduce,
