@@ -718,7 +718,7 @@ fn register_transient_effect(
     if modifications.is_empty() && !static_def.modifications.is_empty() {
         return;
     }
-    let modifications = latch_chosen_text_words(state, modifications);
+    let modifications = latch_chosen_text_words(state, modifications, ability.source_id);
     bind_transient_effect(
         state,
         ability,
@@ -2225,6 +2225,7 @@ fn forwarded_result_object_targets(
 fn latch_chosen_text_words(
     state: &mut GameState,
     modifications: Vec<ContinuousModification>,
+    source_id: ObjectId,
 ) -> Vec<ContinuousModification> {
     use crate::types::ability::{ChoiceValue, TextSubstitution, TextSubstitutionSpec};
 
@@ -2233,7 +2234,8 @@ fn latch_chosen_text_words(
             m,
             ContinuousModification::SubstituteTextWord {
                 substitution: TextSubstitutionSpec::Chosen { .. }
-                    | TextSubstitutionSpec::ChosenReplaced { .. },
+                    | TextSubstitutionSpec::ChosenReplaced { .. }
+                    | TextSubstitutionSpec::ChosenCreatureTypes,
             }
         )
     });
@@ -2275,6 +2277,27 @@ fn latch_chosen_text_words(
                 ContinuousModification::SubstituteTextWord {
                     substitution: latched.map_or(
                         TextSubstitutionSpec::ChosenReplaced { domain, with },
+                        TextSubstitutionSpec::Fixed,
+                    ),
+                }
+            }
+            // CR 612.2: the source keeps the type to be replaced, the answer replaces it.
+            ContinuousModification::SubstituteTextWord {
+                substitution: TextSubstitutionSpec::ChosenCreatureTypes,
+            } => {
+                let replaced = state
+                    .objects
+                    .get(&source_id)
+                    .and_then(|source| source.chosen_creature_type());
+                let latched = match (&replaced, &answer) {
+                    (Some(replaced), Some(ChoiceValue::CreatureType(with))) => {
+                        TextSubstitution::creature_type(replaced, with)
+                    }
+                    _ => None,
+                };
+                ContinuousModification::SubstituteTextWord {
+                    substitution: latched.map_or(
+                        TextSubstitutionSpec::ChosenCreatureTypes,
                         TextSubstitutionSpec::Fixed,
                     ),
                 }
@@ -7362,7 +7385,7 @@ mod tests {
         };
         state.last_named_choice = Some(ChoiceValue::Label("Swamp -> Plains".into()));
 
-        let latched = latch_chosen_text_words(&mut state, chosen());
+        let latched = latch_chosen_text_words(&mut state, chosen(), ObjectId(0));
         let expected =
             TextSubstitution::from_label("Swamp -> Plains", &[TextWordDomain::BasicLandType])
                 .expect("valid pair");
@@ -7375,7 +7398,7 @@ mod tests {
         assert!(state.last_named_choice.is_none(), "the answer is taken");
 
         assert_eq!(
-            latch_chosen_text_words(&mut state, chosen()),
+            latch_chosen_text_words(&mut state, chosen(), ObjectId(0)),
             chosen(),
             "with no fresh answer the effect stays inert"
         );

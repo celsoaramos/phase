@@ -358,6 +358,7 @@ pub fn handle_activate_loyalty_with_payment_mode(
             resolved.target_selection_mode,
             crate::types::ability::TargetSelectionMode::Random
         ) {
+            events.push(GameEvent::ActedAtRandom { player_id: player });
             Some(random_select_targets_for_ability(
                 state,
                 &target_slots,

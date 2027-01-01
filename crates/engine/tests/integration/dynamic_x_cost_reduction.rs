@@ -10,7 +10,7 @@
 //! Before the parser arm landed, `try_parse_cost_reduction` returned `None` on the
 //! `{X}` amount (an honest gap — `parse_mana_symbols` yields `shards: [X]`, which
 //! the old generic-only guard rejected). The arm maps the dynamic amount to
-//! `CostReduction { amount_per: 1, count: Ref(<qty>) }`; no engine/resolver change
+//! `CostReduction { amount_per: 1, symbols: Vec::new(), count: Ref(<qty>) }`; no engine/resolver change
 //! is needed because runtime `apply_cost_reduction` already computes
 //! `reduce_by = amount_per * count` and resolves `count` from game state.
 //!

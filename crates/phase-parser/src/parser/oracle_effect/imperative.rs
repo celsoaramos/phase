@@ -5932,10 +5932,25 @@ pub(super) fn parse_search_and_creation_ast(
                     face_down: true,
                 });
             }
+            // CR 401.1 + CR 701.20e: "look at the top card of each player's library" and
+            // nothing more (Case the Joint) — one player looks at every library.
+            let every_library: OracleResult<'_, &str> = preceded(
+                take_until("each player's library"),
+                preceded(tag("each player's library"), nom::combinator::rest),
+            )
+            .parse(rest_lower);
+            let looks_at_every_library = !reveal
+                && player == TargetFilter::ScopedPlayer
+                && ctx.relative_player_scope != Some(ControllerRef::ScopedPlayer)
+                && every_library.is_ok_and(|(_, tail)| terminal_punctuation_only(tail));
             return Some(SearchCreationImperativeAst::Dig {
                 count,
                 reveal,
-                player,
+                player: if looks_at_every_library {
+                    TargetFilter::AllPlayers
+                } else {
+                    player
+                },
             });
         }
     }
@@ -6712,6 +6727,21 @@ pub(super) fn parse_hand_reveal_ast(
         }
         // CR 107.1c + CR 701.20a: an any-number reveal without a readable card
         // filter is an honest gap, not a reveal that can never select a card.
+        let whole_hand: OracleResult<'_, _> = all_consuming((
+            tag("any number of cards "),
+            alt((tag("in"), tag("from"))),
+            tag(" your hand"),
+            opt(tag(".")),
+        ))
+        .parse(after_reveal_lower.trim());
+        if cardinality == ObjectSelectionCardinality::AnyNumber && whole_hand.is_ok() {
+            // "Reveal any number of cards in your hand" (Phosphorescent Feast): every card.
+            return Some(HandRevealImperativeAst::RevealAll {
+                target: TargetFilter::Controller,
+                card_filter: TargetFilter::Typed(TypedFilter::card()),
+                cardinality,
+            });
+        }
         if cardinality == ObjectSelectionCardinality::AnyNumber
             && matches!(card_filter, TargetFilter::None)
         {
@@ -18220,7 +18250,11 @@ pub(super) fn parse_exile_ast(
     // sibling graveyard leg cannot leak Zone::Graveyard onto the battlefield
     // creature leg — while a non-"and" qualifier ("instead of putting it into
     // its owner's graveyard") still defines this leg's origin.
-    let origin = super::infer_origin_zone(&super::compound_exile_origin_scan(rest_text, rem));
+    // CR 601.2c: "from the battlefield or creature card from a graveyard" (Savior of
+    // Ollenbock) has no one origin: each alternative names its own zone.
+    let origin = (target.population_zones().len() < 2)
+        .then(|| super::infer_origin_zone(&super::compound_exile_origin_scan(rest_text, rem)))
+        .flatten();
     let (origin, target) = super::compose_exile_graveyard_origin_and_target(
         origin,
         target,

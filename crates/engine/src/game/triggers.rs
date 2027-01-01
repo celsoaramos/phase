@@ -13303,6 +13303,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }
@@ -13359,6 +13360,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         | GameEvent::EnduringStoryGained { .. }
         | GameEvent::DieRollIgnored { .. }
         | GameEvent::StartingPlayerContest { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::RingTemptsYou { .. }
         | GameEvent::RoomEntered { .. }
@@ -16484,6 +16486,14 @@ fn prepare_trigger_targets(state: &GameState, trigger: &PendingTrigger) -> Prepa
                 return PreparedTriggerTargets::NeedsFallbackPush;
             }
             let mut events = Vec::new();
+            if matches!(
+                prepared_trigger.ability.target_selection_mode,
+                crate::types::ability::TargetSelectionMode::Random
+            ) {
+                events.push(GameEvent::ActedAtRandom {
+                    player_id: prepared_trigger.controller,
+                });
+            }
             super::casting::emit_targeting_events(
                 &prepared_state,
                 &super::ability_utils::declared_targets_in_chain(&prepared_trigger.ability),

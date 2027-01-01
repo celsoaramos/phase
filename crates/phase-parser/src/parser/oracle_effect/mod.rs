@@ -5974,6 +5974,42 @@ fn try_parse_whenever_this_turn_from<'a>(
 /// mana cost"). When both shapes contribute a filter, the result is an `And` composition.
 ///
 /// Returns `None` when the payload contains unrecognized text or has no "spell" boundary.
+/// CR 607.2d: a next-cast payload that names an earlier choice — "a creature spell of that
+/// type" (Long List of the Ents), "a spell with the chosen name" (Medomai's Prophecy).
+fn chosen_quality_of_next_spell(modifier: &str) -> Option<TargetFilter> {
+    let chosen: OracleResult<'_, TargetFilter> = all_consuming(alt((
+        value(
+            TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::IsChosenCreatureType]),
+            ),
+            alt((tag("of that type"), tag("of the chosen type"))),
+        ),
+        value(TargetFilter::HasChosenName, tag("with the chosen name")),
+    )))
+    .parse(modifier);
+    chosen.ok().map(|(_, filter)| filter)
+}
+
+/// "When you cast a spell with the chosen name for the first time this turn, <effect>"
+/// (Medomai's Prophecy) is the one-shot next-cast delayed trigger with its count spelled
+/// out. Reads it in the "when you next cast" order.
+fn first_cast_this_turn_as_next_cast(tp: &TextPair) -> Option<String> {
+    let parsed: OracleResult<'_, (&str, &str)> = (
+        preceded(
+            tag("when you cast "),
+            take_until(" for the first time this turn, "),
+        ),
+        preceded(
+            tag(" for the first time this turn, "),
+            nom::combinator::rest,
+        ),
+    )
+        .parse(tp.lower);
+    let (_, (spell, effect)) = parsed.ok()?;
+    let effect = &tp.original[tp.original.len() - effect.len()..];
+    Some(format!("When you next cast {spell} this turn, {effect}"))
+}
+
 fn extract_when_next_spell_filter(payload: &str) -> Option<TargetFilter> {
     let payload = payload.trim();
     // Bare "spell" — any spell. (Kept for completeness; this shape is not
@@ -6011,6 +6047,8 @@ fn extract_when_next_spell_filter(payload: &str) -> Option<TargetFilter> {
 
     let post_filter = if post.is_empty() {
         None
+    } else if let Some(filter) = chosen_quality_of_next_spell(post) {
+        Some(filter)
     } else {
         // Unknown post-spell modifier → reject the whole pattern rather than
         // silently dropping it. The caller falls through to other parsers.
@@ -6474,6 +6512,11 @@ fn try_parse_enters_this_way_counter_rider_clause(
 /// - "When you next cast a spell with {X} in its mana cost this turn, you draw a card and gain half X life, rounded down." (Brass Infiniscope)
 fn try_parse_when_next_event(tp: TextPair) -> Option<ParsedEffectClause> {
     use crate::types::triggers::TriggerMode;
+
+    if let Some(next_cast) = first_cast_this_turn_as_next_cast(&tp) {
+        let lower = next_cast.to_lowercase();
+        return try_parse_when_next_event(TextPair::new(&next_cast, &lower));
+    }
 
     // CR 603.7: the SAME one-shot next-cast delayed trigger is printed with two word
     // orders, and they are grammar variants of one clause, not two clauses:
@@ -25862,7 +25905,15 @@ fn try_parse_next_matches_until(input: &str) -> Option<UntilCondition> {
     // Extract the filter from "nonland card", "creature card", etc. The
     // downstream `parse_target` call does the actual filter parsing with
     // combinators; this is just punctuation/suffix cleanup on the chunk.
-    let filter_text = rest.trim_end_matches('.').trim_end_matches(" card"); // allow-noncombinator: structural punctuation cleanup on isolated filter chunk
+    let phrase = rest.trim_end_matches('.');
+    let bare = phrase.trim_end_matches(" card"); // allow-noncombinator: structural punctuation cleanup on isolated filter chunk
+                                                 // "a card that shares a card type with the cycled card": the last "card" belongs to the
+                                                 // reference, not to the exiled card's own noun.
+    let own_noun_earlier = nom_primitives::scan_at_word_boundaries(bare, |i| {
+        tag::<_, _, OracleError<'_>>("card that ").parse(i)
+    })
+    .is_some();
+    let filter_text = if own_noun_earlier { phrase } else { bare };
 
     let filter = if filter_text == "nonland" {
         TargetFilter::Typed(
@@ -70847,6 +70898,7 @@ fn clause_from_pile_def(def: AbilityDefinition) -> ParsedEffectClause {
     ParsedEffectClause {
         sub_ability: def.sub_ability,
         condition: def.condition,
+        duration: def.duration,
         optional: def.optional,
         ..parsed_clause(*def.effect)
     }

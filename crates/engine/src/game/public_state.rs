@@ -395,7 +395,8 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::ObjectIntensified { object_id, .. }
             | GameEvent::CounterRemoved { object_id, .. }
             | GameEvent::ControllerChanged { object_id, .. }
-            | GameEvent::Evolved { object_id } => {
+            | GameEvent::Evolved { object_id }
+            | GameEvent::Trained { object_id } => {
                 // +1/+1 counters set `layers_dirty` (counters.rs) → Gate 1 caught
                 // them; this arm fires only for counters that did not touch
                 // layers. A depletion/charge counter on a mana land (Gemstone
@@ -593,6 +594,7 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             // CR 706.6: an ignored roll carries no public-state delta either —
             // it is rendered from the structured event log, not derived state.
             | GameEvent::DieRollIgnored { .. }
+            | GameEvent::ActedAtRandom { .. }
             | GameEvent::CoinFlipped { .. }
             | GameEvent::UnTellPerformed { .. }
             | GameEvent::PhraseSaid { .. }
@@ -776,6 +778,7 @@ mod tests {
                     attacks: Vec::new(),
                     bands: Vec::new(),
                 },
+                life: 0,
             }),
             None,
         );

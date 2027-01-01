@@ -50595,6 +50595,7 @@ impl GameState {
                 | GameEvent::SagaChapterAbilityResolved { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Trained { .. }
                 | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
                 | GameEvent::PhraseSaid { .. }
@@ -50654,6 +50655,7 @@ impl GameState {
                 | GameEvent::DieRolled { .. }
                 | GameEvent::DieRollIgnored { .. }
                 | GameEvent::StartingPlayerContest { .. }
+                | GameEvent::ActedAtRandom { .. }
                 | GameEvent::CoinFlipped { .. }
                 | GameEvent::RingTemptsYou { .. }
                 | GameEvent::RoomEntered { .. }
@@ -50994,6 +50996,7 @@ impl GameState {
                 | GameEvent::SagaChapterAbilityResolved { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Trained { .. }
                 | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
                 | GameEvent::PhraseSaid { .. }
@@ -51055,6 +51058,7 @@ impl GameState {
                 | GameEvent::DieRolled { .. }
                 | GameEvent::DieRollIgnored { .. }
                 | GameEvent::StartingPlayerContest { .. }
+                | GameEvent::ActedAtRandom { .. }
                 | GameEvent::CoinFlipped { .. }
                 | GameEvent::RingTemptsYou { .. }
                 | GameEvent::RoomEntered { .. }
@@ -51187,6 +51191,7 @@ impl GameState {
                 | GameEvent::CounterAdded { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Trained { .. }
                 | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
                 | GameEvent::PhraseSaid { .. }
@@ -51246,6 +51251,7 @@ impl GameState {
                 | GameEvent::DieRolled { .. }
                 | GameEvent::DieRollIgnored { .. }
                 | GameEvent::StartingPlayerContest { .. }
+                | GameEvent::ActedAtRandom { .. }
                 | GameEvent::CoinFlipped { .. }
                 | GameEvent::RingTemptsYou { .. }
                 | GameEvent::RoomEntered { .. }

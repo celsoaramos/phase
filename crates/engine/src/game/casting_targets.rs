@@ -111,6 +111,37 @@ fn announce_x_from_mode_count(
     Ok(Some(x))
 }
 
+/// CR 601.2b + CR 700.2: the mode prompt of a spell being cast, unless the spell has its mode drawn
+/// by the game ("Choose one at random —", Seek Bolas's Counsel), when the draw happens here and the
+/// announcement goes on. No legal mode leaves the prompt, whose choice is then refused.
+pub(crate) fn mode_prompt_or_draw(
+    state: &mut GameState,
+    prompt: WaitingFor,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let WaitingFor::ModeChoice {
+        player,
+        modal,
+        unavailable_modes,
+        ..
+    } = &prompt
+    else {
+        return Ok(prompt);
+    };
+    if !matches!(modal.selection, TargetSelectionMode::Random) {
+        return Ok(prompt);
+    }
+    let chooser = *player;
+    let drawn = super::ability_utils::random_select_modal_indices(state, modal, unavailable_modes)
+        .filter(|indices| !indices.is_empty());
+    let Some(indices) = drawn else {
+        return Ok(prompt);
+    };
+    events.push(GameEvent::ActedAtRandom { player_id: chooser });
+    state.waiting_for = prompt;
+    handle_select_modes(state, chooser, indices, events)
+}
+
 /// Handle mode selection for a modal spell.
 ///
 /// Combines chosen mode abilities into a single ResolvedAbility chain (sub_abilities),
@@ -296,6 +327,9 @@ pub(crate) fn handle_select_modes(
                 &target_slots,
                 &pending.target_constraints,
             )?;
+            events.push(GameEvent::ActedAtRandom {
+                player_id: resolved.controller,
+            });
             let mut resolved = resolved;
             assign_selected_slots_in_chain(state, &mut resolved, &targets)?;
             // CR 601.2c + CR 603.2: Stage announcement triggers for spells before cost payment.

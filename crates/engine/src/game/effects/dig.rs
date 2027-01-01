@@ -113,6 +113,17 @@ pub fn resolve(
     // fully-resolved counts (mirrors the ChangeZone resolver).
     let keep_counters = resolve_entry_counters(state, ability, &keep_counter_exprs);
 
+    // CR 701.20e + CR 101.4: "look at the top card of each player's library" — one look over
+    // every library, in turn order. Nothing is kept, so no library is rearranged.
+    if *library_owner_filter == TargetFilter::AllPlayers {
+        let cards = crate::game::players::apnap_order(state)
+            .into_iter()
+            .flat_map(|owner| top_of_library(state, owner, dig_num))
+            .collect();
+        peek_privately(state, ability, cards, events);
+        return Ok(());
+    }
+
     let Some(library_owner) =
         super::resolve_player_for_context_ref(state, ability, library_owner_filter)
     else {
@@ -223,19 +234,7 @@ pub fn resolve(
                 card_names,
             });
         } else {
-            // CR 701.20e: "look at" privately reveals the cards to the looking
-            // player. The looker is the ability controller (e.g. Delver of Secrets'
-            // "look at the top card of your library"). Record the looker-scoped peek
-            // window so `filter_state_for_viewer` keeps these cards visible to the
-            // looker — and only the looker — through any subsequent "you may reveal
-            // that card" optional decision, instead of leaving the looking player to
-            // choose blind.
-            state.remember_card_identities(
-                crate::game::turn_control::decision_audience_for_player(state, ability.controller),
-                &cards,
-            );
-            state.private_look_ids = cards.clone();
-            state.private_look_player = Some(ability.controller);
+            look_privately(state, ability.controller, &cards);
         }
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::from(&ability.effect),
@@ -420,6 +419,38 @@ pub fn resolve(
     });
 
     Ok(())
+}
+
+/// CR 701.20e: "look at" privately reveals the cards to the looking
+/// player. The looker is the ability controller (e.g. Delver of Secrets'
+/// "look at the top card of your library"). Record the looker-scoped peek
+/// window so `filter_state_for_viewer` keeps these cards visible to the
+/// looker — and only the looker — through any subsequent "you may reveal
+/// that card" optional decision, instead of leaving the looking player to
+/// choose blind.
+fn look_privately(state: &mut GameState, looker: PlayerId, cards: &[ObjectId]) {
+    state.remember_card_identities(
+        crate::game::turn_control::decision_audience_for_player(state, looker),
+        cards,
+    );
+    state.private_look_ids = cards.to_vec();
+    state.private_look_player = Some(looker);
+}
+
+/// CR 701.20e: the pure private peek over cards already gathered.
+fn peek_privately(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    cards: Vec<ObjectId>,
+    events: &mut Vec<GameEvent>,
+) {
+    super::publish_reveal_result(state, cards.clone());
+    look_privately(state, ability.controller, &cards);
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::from(&ability.effect),
+        source_id: ability.source_id,
+        subject: None,
+    });
 }
 
 /// How many cards a Dig looks at and how many it keeps on this step.

@@ -4289,6 +4289,7 @@ pub(crate) fn extract_source_from_event(
         GameEvent::VehicleCrewed { vehicle_id, .. } => Some(*vehicle_id),
         GameEvent::Saddled { mount_id, .. } => Some(*mount_id),
         GameEvent::Evolved { object_id } => Some(*object_id),
+        GameEvent::Trained { object_id } => Some(*object_id),
         // Un-card Gotcha: "that card" is the card being returned.
         GameEvent::GotchaSaid { returns, .. } => Some(returns.reference.object_id),
         // Un-card touch: "it" is the object that was touched.
@@ -4486,6 +4487,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }
@@ -4545,6 +4547,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::DieRolled { .. }
         | GameEvent::DieRollIgnored { .. }
         | GameEvent::StartingPlayerContest { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::RingTemptsYou { .. }
         | GameEvent::RoomEntered { .. }

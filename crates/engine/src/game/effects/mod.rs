@@ -7006,6 +7006,9 @@ fn try_materialize_reflexive_trigger_inner(
             &reflexive.target_constraints,
         )
         .map_err(|e| EffectError::InvalidParam(e.to_string()))?;
+        events.push(GameEvent::ActedAtRandom {
+            player_id: reflexive.controller,
+        });
         let mut reflexive_clone = reflexive.clone();
         // CR 603.12 + CR 608.2c: the reflexive ability is its own resolution; the
         // creating chain's "this way" actions are not its own.
@@ -13800,7 +13803,8 @@ fn effect_fields_read_filter_population(
         Effect::AddRestriction { restriction } => match restriction {
             GameRestriction::CantEnterBattlefieldFrom { filter, .. } => has_filter(filter),
             GameRestriction::DamagePreventionDisabled { .. }
-            | GameRestriction::ProhibitActivity { .. } => false,
+            | GameRestriction::ProhibitActivity { .. }
+            | GameRestriction::VotesChosenBy { .. } => false,
         },
         // A permission granted now: its card filter, its duration, the
         // alternative cost paid when the card is cast later, and the
@@ -15228,6 +15232,7 @@ fn replacement_condition_reads_filter_population(
             static_condition_reads_filter_population(condition, leaf)
         }
         ReplacementCondition::DealtDamageThisTurnBySource { source } => has_filter(source),
+        ReplacementCondition::DrawnByCycling { card } => has_filter(card),
         ReplacementCondition::IfControlsMatching { filter, .. } => has_filter(filter),
         // Filter-free: nothing to read.
         ReplacementCondition::UnlessControlsSubtype { .. }
@@ -15402,6 +15407,9 @@ fn static_mode_reads_filter_population(
         | StaticMode::SpaceSculptor
         | StaticMode::AttackAsThoughHaste
         | StaticMode::ExilesInsteadOfCountering
+        | StaticMode::AssignsNegativePowerAsPositive
+        | StaticMode::AssignsDamageOfAttackersAtYou
+        | StaticMode::RevealEachDraw
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
@@ -27991,6 +27999,7 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
             | GameEvent::SagaChapterAbilityResolved { .. }
             | GameEvent::ObjectIntensified { .. }
             | GameEvent::Evolved { .. }
+            | GameEvent::Trained { .. }
             | GameEvent::UnTellPerformed { .. }
             | GameEvent::PhraseSaid { .. }
             | GameEvent::GotchaSaid { .. }
@@ -28047,6 +28056,7 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
             | GameEvent::DieRolled { .. }
             | GameEvent::DieRollIgnored { .. }
             | GameEvent::StartingPlayerContest { .. }
+            | GameEvent::ActedAtRandom { .. }
             | GameEvent::CoinFlipped { .. }
             | GameEvent::RingTemptsYou { .. }
             | GameEvent::RoomEntered { .. }
@@ -71541,6 +71551,7 @@ mod tests {
                     ability.cost_reduction = Some(CostReduction {
                         mode: Default::default(),
                         amount_per: 1,
+                        symbols: Vec::new(),
                         count: count_of(filter),
                         condition: None,
                     });
@@ -71554,6 +71565,7 @@ mod tests {
                     ability.cost_reduction = Some(CostReduction {
                         mode: Default::default(),
                         amount_per: 1,
+                        symbols: Vec::new(),
                         count: QuantityExpr::Fixed { value: 1 },
                         condition: Some(ParsedCondition::YouCastSpellThisTurn {
                             filter: Some(filter),

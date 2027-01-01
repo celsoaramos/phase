@@ -559,6 +559,11 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "power is equal to",
     "power and toughness are each equal to",
     "must be blocked",
+    // CR 510.1a + CR 510.1c: Loot, the Anomaly and Defensive Formation.
+    "assigns combat damage as though",
+    "you assign the combat damage of",
+    // CR 701.20a: Booby Trap.
+    "the chosen player reveals each card",
     "can't gain life",
     "can't pay life",
     "can't win the game",

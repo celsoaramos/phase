@@ -1,5 +1,5 @@
 use crate::game::stack;
-use crate::game::targeting::{self, TriggeringSpell};
+use crate::game::targeting::{self, TriggeringActivation, TriggeringSpell};
 use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility};
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -25,7 +25,12 @@ pub fn resolve(
     // the stack (CR 400.7) — never the topmost or any other live spell.
     let subject = match targeting::triggering_spell(state) {
         Some(TriggeringSpell::OnStack(entry)) => Some(entry.id),
-        Some(TriggeringSpell::Departed(_) | TriggeringSpell::Gone) | None => None,
+        Some(TriggeringSpell::Departed(_) | TriggeringSpell::Gone) => None,
+        // CR 107.3k: an activation trigger names the activated ability's own X.
+        None => match targeting::triggering_activation(state) {
+            Some(TriggeringActivation::OnStack(entry)) => Some(entry.id),
+            Some(TriggeringActivation::Departed(_) | TriggeringActivation::Gone) | None => None,
+        },
     };
     if let Some(id) = subject {
         stack::rewrite_stack_object_x(state, id, |x| modification.apply(x));

@@ -5551,7 +5551,11 @@ pub(crate) fn priority_actions_with_probe(
                             }
                             // CR 702.122a: a Vehicle can't crew itself, so exclude
                             // `obj_id` (a crewed Vehicle is an artifact creature).
-                            let has_eligible = crew_eligible.iter().any(|&cid| cid != obj_id);
+                            let has_eligible = crew_eligible.iter().any(|&cid| cid != obj_id)
+                                || crate::game::engine::alternative_crew_payment(
+                                    state, player, obj_id,
+                                )
+                                .is_some();
                             if has_eligible {
                                 actions.push(candidate(
                                     GameAction::CrewVehicle {
@@ -7044,12 +7048,19 @@ fn crew_vehicle_candidates(
     crew_power: u32,
     eligible_creatures: &[crate::types::identifiers::ObjectId],
 ) -> Vec<CandidateAction> {
+    // CR 118.9: a permanent that pays the alternative cost covers it alone.
+    let alternative = crate::game::engine::alternative_crew_payment(state, player, vehicle_id)
+        .map(|alternative| alternative.payers)
+        .unwrap_or_default();
     minimal_power_subset_candidates(
         state,
         player,
         eligible_creatures,
         |total| total >= crew_power as i32,
         |state, id| {
+            if alternative.contains(&id) {
+                return crew_power as i32;
+            }
             crate::game::static_abilities::object_crew_power_contribution(
                 state,
                 id,

@@ -2442,12 +2442,16 @@ fn emit_evolved_event_for_counter_addition(
     object_id: ObjectId,
     counter_type: &CounterType,
 ) {
-    if ability.context.ability_tag != Some(AbilityTag::Evolve)
-        || *counter_type != CounterType::Plus1Plus1
-    {
+    if *counter_type != CounterType::Plus1Plus1 {
         return;
     }
-    let evolved = events[event_start..].iter().any(|event| {
+    let result = match ability.context.ability_tag {
+        Some(AbilityTag::Evolve) => GameEvent::Evolved { object_id },
+        // CR 702.149c: the same reading for training.
+        Some(AbilityTag::Training) => GameEvent::Trained { object_id },
+        _ => return,
+    };
+    let counters_put = events[event_start..].iter().any(|event| {
         matches!(
             event,
             GameEvent::CounterAdded {
@@ -2458,8 +2462,8 @@ fn emit_evolved_event_for_counter_addition(
             } if *added_to == object_id && *count > 0
         )
     });
-    if evolved {
-        events.push(GameEvent::Evolved { object_id });
+    if counters_put {
+        events.push(result);
     }
 }
 

@@ -1183,7 +1183,10 @@ fn outcome_keyed(state: &GameState) -> bool {
         crate::game::functioning_abilities::active_trigger_definitions(state, obj).any(|active| {
             matches!(
                 active.definition.mode,
-                TriggerMode::RolledDie | TriggerMode::RolledDieOnce | TriggerMode::FlippedCoin
+                TriggerMode::RolledDie
+                    | TriggerMode::RolledDieOnce
+                    | TriggerMode::ActsAtRandom
+                    | TriggerMode::FlippedCoin
             ) && crate::game::triggers::trigger_definition_functions_in_zone(
                 active.definition,
                 obj.zone,

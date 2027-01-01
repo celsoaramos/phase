@@ -3393,6 +3393,10 @@ fn parse_crew_contribution_predicate_nom(
             vec![CrewAction::Crew, CrewAction::Station],
             tag("crews vehicles and stations permanents"),
         ),
+        value(
+            vec![CrewAction::Station, CrewAction::Crew],
+            tag("stations spacecraft and crews vehicles"),
+        ),
         value(vec![CrewAction::Crew], tag("crews vehicles")),
         // CR 702.184a: bare "stations permanents" — station-only contribution
         // modifier (Tapestry Warden: "… stations permanents using its toughness
@@ -3409,6 +3413,17 @@ fn parse_crew_contribution_predicate_nom(
                 tag(" greater"),
             ),
             |(_, n, _)| CrewContributionKind::PowerDelta { delta: n as i32 },
+        ),
+        map(
+            preceded(
+                (
+                    tag::<_, _, OracleError<'_>>("as though "),
+                    alt((tag("its"), tag("his"), tag("her"), tag("their"))),
+                    tag(" power were "),
+                ),
+                alt((value(2, tag("doubled")), value(3, tag("tripled")))),
+            ),
+            |factor| CrewContributionKind::PowerMultiple { factor },
         ),
         value(
             CrewContributionKind::ToughnessInsteadOfPower,

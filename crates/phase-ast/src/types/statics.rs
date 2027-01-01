@@ -1083,6 +1083,8 @@ pub enum CrewContributionKind {
     PowerDelta { delta: i32 },
     /// "using its toughness rather than its power" — contribute `toughness`.
     ToughnessInsteadOfPower,
+    /// "as though its power were doubled/tripled" — contribute `power × factor`.
+    PowerMultiple { factor: i32 },
 }
 
 /// The keyword action being performed. `StaticMode::CrewContribution` stores the
@@ -1804,6 +1806,15 @@ pub enum StaticMode {
     /// "If a spell or ability you control would counter a spell, instead exile that spell and you
     /// may play that card without paying its mana cost." (Guile) — CR 614.1a + CR 701.6a.
     ExilesInsteadOfCountering,
+    /// CR 510.1a + CR 107.1b: "If ~'s power is negative, he assigns combat damage as though
+    /// his power were positive." (Loot, the Anomaly)
+    AssignsNegativePowerAsPositive,
+    /// CR 510.1c: "Rather than the attacking player, you assign the combat damage of each
+    /// creature attacking you. You can divide that creature's combat damage as you choose
+    /// among any of the creatures blocking it." (Defensive Formation)
+    AssignsDamageOfAttackersAtYou,
+    /// CR 701.20a + CR 121.1: "The chosen player reveals each card they draw." (Booby Trap)
+    RevealEachDraw,
     /// CR 702.142b: Modifies the per-turn activation limit for abilities matching
     /// a keyword tag. E.g., "Creatures you control can boast twice during each of
     /// your turns rather than once" → overrides `OnlyOnceEachTurn` to `MaxTimesEachTurn(2)`
@@ -3287,6 +3298,9 @@ pub enum StaticModeKind {
     SpaceSculptor,
     AttackAsThoughHaste,
     ExilesInsteadOfCountering,
+    AssignsNegativePowerAsPositive,
+    AssignsDamageOfAttackersAtYou,
+    RevealEachDraw,
     ModifyActivationLimit,
     ActivateAsInstant,
     CantPayCost,
@@ -3514,6 +3528,13 @@ impl StaticMode {
             StaticMode::SpaceSculptor => StaticModeKind::SpaceSculptor,
             StaticMode::AttackAsThoughHaste => StaticModeKind::AttackAsThoughHaste,
             StaticMode::ExilesInsteadOfCountering => StaticModeKind::ExilesInsteadOfCountering,
+            StaticMode::AssignsNegativePowerAsPositive => {
+                StaticModeKind::AssignsNegativePowerAsPositive
+            }
+            StaticMode::AssignsDamageOfAttackersAtYou => {
+                StaticModeKind::AssignsDamageOfAttackersAtYou
+            }
+            StaticMode::RevealEachDraw => StaticModeKind::RevealEachDraw,
             StaticMode::ModifyActivationLimit { .. } => StaticModeKind::ModifyActivationLimit,
             StaticMode::ActivateAsInstant { .. } => StaticModeKind::ActivateAsInstant,
             StaticMode::CantPayCost { .. } => StaticModeKind::CantPayCost,
@@ -3736,6 +3757,9 @@ impl StaticMode {
             | StaticMode::SpaceSculptor
             | StaticMode::AttackAsThoughHaste
             | StaticMode::ExilesInsteadOfCountering
+            | StaticMode::AssignsNegativePowerAsPositive
+            | StaticMode::AssignsDamageOfAttackersAtYou
+            | StaticMode::RevealEachDraw
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
             | StaticMode::CantPayCost { .. }
@@ -4138,7 +4162,7 @@ impl Hash for StaticMode {
             // resolver, never used as a HashMap key.
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SpecialActionAnyTurn { .. }
-            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::AssignsNegativePowerAsPositive | StaticMode::AssignsDamageOfAttackersAtYou | StaticMode::RevealEachDraw
             | StaticMode::SuppressTriggers { .. } => {}
             StaticMode::ChoosesCombatDeclaration { declaration } => declaration.hash(state),
             StaticMode::StateBasedActionDoesntApply { action } => action.hash(state),
@@ -4199,6 +4223,9 @@ impl StaticMode {
             | StaticMode::SpaceSculptor
             | StaticMode::AttackAsThoughHaste
             | StaticMode::ExilesInsteadOfCountering
+            | StaticMode::AssignsNegativePowerAsPositive
+            | StaticMode::AssignsDamageOfAttackersAtYou
+            | StaticMode::RevealEachDraw
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
             | StaticMode::CantPayCost { .. }
@@ -4458,6 +4485,11 @@ impl fmt::Display for StaticMode {
             StaticMode::SpaceSculptor => write!(f, "SpaceSculptor"),
             StaticMode::AttackAsThoughHaste => write!(f, "AttackAsThoughHaste"),
             StaticMode::ExilesInsteadOfCountering => write!(f, "ExilesInsteadOfCountering"),
+            StaticMode::AssignsNegativePowerAsPositive => {
+                write!(f, "AssignsNegativePowerAsPositive")
+            }
+            StaticMode::AssignsDamageOfAttackersAtYou => write!(f, "AssignsDamageOfAttackersAtYou"),
+            StaticMode::RevealEachDraw => write!(f, "RevealEachDraw"),
             StaticMode::ModifyActivationLimit { keyword, new_limit } => {
                 write!(f, "ModifyActivationLimit({keyword},{new_limit})")
             }
@@ -5096,6 +5128,9 @@ impl FromStr for StaticMode {
             "SpaceSculptor" => StaticMode::SpaceSculptor,
             "AttackAsThoughHaste" => StaticMode::AttackAsThoughHaste,
             "ExilesInsteadOfCountering" => StaticMode::ExilesInsteadOfCountering,
+            "AssignsNegativePowerAsPositive" => StaticMode::AssignsNegativePowerAsPositive,
+            "AssignsDamageOfAttackersAtYou" => StaticMode::AssignsDamageOfAttackersAtYou,
+            "RevealEachDraw" => StaticMode::RevealEachDraw,
             s if s.starts_with("SpecialActionAnyTurn(") => s
                 .strip_prefix("SpecialActionAnyTurn(")
                 .and_then(|inner| inner.strip_suffix(')'))

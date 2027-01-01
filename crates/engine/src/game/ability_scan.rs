@@ -772,6 +772,7 @@ fn scan_game_restriction(r: &GameRestriction, mode: ScanMode) -> Axes<'_> {
             expiry: _,
             filter,
         } => scan_target_filter(filter, ctx, mode),
+        GameRestriction::VotesChosenBy { .. } => Axes::NONE,
     }
 }
 
@@ -7713,6 +7714,7 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         }
         ReplacementCondition::ExceptFirstDrawInDrawStep => Axes::NONE,
         ReplacementCondition::FirstDrawEachTurn => Axes::NONE,
+        ReplacementCondition::DrawnByCycling { card: _ } => Axes::CONSERVATIVE,
         ReplacementCondition::IfControlsMatching { filter, minimum: _ } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(
@@ -8465,6 +8467,7 @@ fn ability_definition_axes(def: &AbilityDefinition, mode: ScanMode) -> Axes<'_> 
         condition,
         mode: _,
         amount_per: _,
+        symbols: _,
     }) = cost_reduction
     {
         acc = acc.or(scan_quantity_expr(count, mode));
@@ -9899,6 +9902,9 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::SpaceSculptor
         | StaticMode::AttackAsThoughHaste
         | StaticMode::ExilesInsteadOfCountering
+        | StaticMode::AssignsNegativePowerAsPositive
+        | StaticMode::AssignsDamageOfAttackersAtYou
+        | StaticMode::RevealEachDraw
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife

@@ -1640,6 +1640,9 @@ pub enum OriginalSpellAct {
 pub enum CreatureTypeSource {
     /// Every creature type.
     All,
+    /// Every creature type but Wall: "The new creature type can't be Wall" (Artificial
+    /// Evolution).
+    NonWall,
     /// "one of its creature types": those of the object that fired the trigger.
     TriggeringObject,
 }
@@ -2687,6 +2690,10 @@ pub enum TextSubstitutionSpec {
         domain: TextWordDomain,
         with: String,
     },
+    /// CR 612.2 + CR 608.2d: the controller names both creature types as the effect resolves,
+    /// one after the other: the source keeps the replaced one and the last answer replaces it
+    /// (Artificial Evolution).
+    ChosenCreatureTypes,
 }
 
 impl TextSubstitution {
@@ -4221,6 +4228,8 @@ pub enum XModification {
     /// `Times { factor: 2 }` (`XModification::DOUBLE`), matching
     /// `QuantityModification::Times` / `ManaModification::Multiply`.
     Times { factor: u32 },
+    /// "have the value of X become 5" (Glava, Five-Advents Mage).
+    SetTo { value: u32 },
 }
 
 impl XModification {
@@ -4230,6 +4239,7 @@ impl XModification {
     pub fn apply(&self, current: u32) -> u32 {
         match self {
             Self::Times { factor } => current.saturating_mul(*factor),
+            Self::SetTo { value } => *value,
         }
     }
 }
@@ -5824,6 +5834,15 @@ pub enum GameRestriction {
         source: ObjectId,
         expiry: RestrictionExpiry,
         filter: TargetFilter,
+    },
+    /// CR 701.38: "You choose how each player votes this turn" (Illusion of Choice). The
+    /// players still vote in order; `chooser`, filled in as the effect resolves, makes each
+    /// of their votes for them.
+    VotesChosenBy {
+        source: ObjectId,
+        expiry: RestrictionExpiry,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chooser: Option<PlayerId>,
     },
 }
 
@@ -40306,6 +40325,11 @@ impl Effect {
             Effect::ArrangeLibraryTop { holder, .. } => {
                 (!matches!(holder, TargetFilter::PlayerMatching { .. })).then_some(holder)
             }
+            // CR 701.20e: a look at every library (Case the Joint) chooses no player.
+            Effect::Dig {
+                player: TargetFilter::AllPlayers,
+                ..
+            } => None,
             Effect::Dig { player, .. }
             | Effect::ExileTop { player, .. }
             | Effect::ExileFaceDownPile { player, .. }
@@ -41032,6 +41056,11 @@ impl Effect {
             Effect::ArrangeLibraryTop { holder, .. } => {
                 (!matches!(holder, TargetFilter::PlayerMatching { .. })).then_some(holder)
             }
+            // CR 701.20e: a look at every library (Case the Joint) chooses no player.
+            Effect::Dig {
+                player: TargetFilter::AllPlayers,
+                ..
+            } => None,
             Effect::Dig { player, .. }
             | Effect::ExileTop { player, .. }
             | Effect::ExileFaceDownPile { player, .. }
@@ -45279,6 +45308,8 @@ pub enum AbilityTag {
     Boast,
     /// CR 702.100a: This ability originated from an Evolve keyword definition.
     Evolve,
+    /// CR 702.149a: This ability originated from a Training keyword definition.
+    Training,
     /// CR 702.177a: This ability originated from an Exhaust keyword definition.
     Exhaust,
     /// CR 702.107a: This ability originated from an Outlast keyword definition.
@@ -45327,6 +45358,7 @@ impl AbilityTag {
         match self {
             AbilityTag::Boast => "boast",
             AbilityTag::Evolve => "evolve",
+            AbilityTag::Training => "training",
             AbilityTag::Exhaust => "exhaust",
             AbilityTag::Outlast => "outlast",
             AbilityTag::Cycling => "cycling",
@@ -45347,6 +45379,7 @@ impl AbilityTag {
         match s {
             "boast" => Some(AbilityTag::Boast),
             "evolve" => Some(AbilityTag::Evolve),
+            "training" => Some(AbilityTag::Training),
             "exhaust" => Some(AbilityTag::Exhaust),
             "outlast" => Some(AbilityTag::Outlast),
             "cycling" => Some(AbilityTag::Cycling),
@@ -45580,6 +45613,11 @@ pub struct CostReduction {
     pub mode: crate::types::statics::CostModifyMode,
     /// Generic mana adjusted per counted object (the {N} value).
     pub amount_per: u32,
+    /// CR 118.7c: the colored and colorless symbols a flat reduction names besides its
+    /// generic part — the {U} of "costs {1}{U} less to activate". Each one cancels a
+    /// matching symbol of the cost, or one generic mana when there is none (CR 118.7b).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<crate::types::mana::ManaCostShard>,
     /// How many objects to count (e.g., legendary creatures you control).
     /// For the conditional flat form this is `Fixed(1)`.
     pub count: QuantityExpr,
@@ -50820,6 +50858,10 @@ pub enum ReplacementCondition {
     /// Halaster) — the drawing player has drawn nothing yet this turn. CR 614.5 keeps the
     /// draw inside the replacing instructions from being replaced again.
     FirstDrawEachTurn,
+    /// CR 702.29a + CR 614.1a: "if a cycling ability of another nonland card would cause you
+    /// to draw a card" (Unpredictable Cyclone) — the draw is made by a resolving cycling
+    /// ability whose card matches `card`.
+    DrawnByCycling { card: TargetFilter },
     /// CR 614.1d: "if you control [N or more] [filter]" — replacement applies only
     /// while the controller has at least `minimum` permanents matching `filter` on
     /// the battlefield. `minimum = 1` covers the singular "if you control a [type]"
@@ -50952,6 +50994,7 @@ impl ReplacementCondition {
             | Self::FirstTokenCreationEachTurn { .. }
             | Self::ExceptFirstDrawInDrawStep
             | Self::FirstDrawEachTurn
+            | Self::DrawnByCycling { .. }
             | Self::IfControlsMatching { .. }
             | Self::ClassLevelGE { .. }
             | Self::DuringUntapStep { .. }

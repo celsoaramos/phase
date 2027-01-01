@@ -1115,6 +1115,17 @@ fn apply_granted_keyword_etb_replacement(
     event
 }
 
+/// CR 702.29a: the card whose cycling ability is resolving, if one is.
+pub(crate) fn resolving_cycled_card(state: &GameState) -> Option<ObjectId> {
+    match &state.resolving_stack_entry.as_ref()?.kind {
+        crate::types::game_state::StackEntryKind::ActivatedAbility { source_id, ability } => {
+            (ability.context.ability_tag == Some(crate::types::ability::AbilityTag::Cycling))
+                .then_some(*source_id)
+        }
+        _ => None,
+    }
+}
+
 /// CR 702.52a + CR 614.6: Apply a granted-Dredge virtual Draw replacement.
 /// This candidate has no object-carried `ReplacementDefinition` (see
 /// [`granted_dredge_value`]), so unlike printed dredge it cannot run through
@@ -8291,6 +8302,21 @@ fn turn_face_up_applier(
         // so the root execute is resolved exactly once — iterating the chain here
         // too would run each sub-ability a second time.
         let ability = build_resolved_from_def(execute.as_ref(), object_id, controller);
+        // CR 708.11: a choice made "as it enters or is turned face up" (Aquamorph Entity) is
+        // made anew, so the answer given the last time it was face up is gone.
+        if matches!(
+            &ability.effect,
+            Effect::Choose {
+                choice_type: crate::types::ability::ChoiceType::Labeled { .. },
+                ..
+            }
+        ) {
+            if let Some(object) = state.objects.get_mut(&object_id) {
+                object.chosen_attributes.retain(|attribute| {
+                    !matches!(attribute, crate::types::ability::ChosenAttribute::Label(_))
+                });
+            }
+        }
         let _ = crate::game::effects::resolve_ability_chain(state, &ability, events, 1);
     }
 
@@ -9322,7 +9348,8 @@ fn has_damage_prevention_restriction(
                 Some(RestrictionScope::DamageToTarget(id)) => recipient == Some(*id),
             },
             GameRestriction::ProhibitActivity { .. }
-            | GameRestriction::CantEnterBattlefieldFrom { .. } => false,
+            | GameRestriction::CantEnterBattlefieldFrom { .. }
+            | GameRestriction::VotesChosenBy { .. } => false,
         })
 }
 
@@ -10655,6 +10682,17 @@ fn evaluate_replacement_condition(
             }
             _ => false,
         },
+        ReplacementCondition::DrawnByCycling { card } => {
+            matches!(event, ProposedEvent::Draw { .. })
+                && resolving_cycled_card(state).is_some_and(|cycled| {
+                    matches_target_filter(
+                        state,
+                        cycled,
+                        card,
+                        &FilterContext::from_source(state, source_id),
+                    )
+                })
+        }
         ReplacementCondition::FirstDrawEachTurn => match event {
             ProposedEvent::Draw { player_id, .. } => state
                 .players
@@ -28382,7 +28420,9 @@ mod tests {
         let (searched, searched_states) = search_tapped_green(state, forest, 1);
         assert_eq!(searched, black_or_colorless);
         assert!(
-            searched_states <= (10 + 1) * 5,
+            // Contamination and Ritual of Subdual also set the amount, so the search tells apart
+            // how many of the Reflections applied since.
+            searched_states <= (10 + 1) * (10 + 1) * 5,
             "explored {searched_states} states for 12! orders"
         );
     }

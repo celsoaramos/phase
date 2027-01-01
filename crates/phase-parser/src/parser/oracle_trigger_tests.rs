@@ -36650,7 +36650,7 @@ fn as_enters_or_face_up_stays_replacement_not_trigger() {
         &[],
     );
     assert!(parsed.triggers.is_empty());
-    assert_eq!(parsed.replacements.len(), 1);
+    assert_eq!(parsed.replacements.len(), 2);
 
     let parsed = parse_oracle_text(
         "As this creature enters or is turned face up, put X +1/+1 counters on it, where X is the number of other creatures you control.",
@@ -47747,10 +47747,9 @@ fn bill_potts_halves_share_one_once_each_turn_counter() {
 }
 
 /// Glava: the spell half gains its "{X} in its mana cost" qualifier (it fired on
-/// every permanent spell before); "Do this only once each turn" (CR 603.2h)
-/// keeps the activation half strict.
+/// every permanent spell before), and both halves change the X of what triggered them.
 #[test]
-fn glava_spell_half_keeps_its_x_qualifier_and_activation_half_is_strict() {
+fn glava_reads_x_on_both_halves() {
     let triggers = cast_or_activate_triggers(GLAVA, "Glava, Five-Advents Mage", "Creature");
     assert_eq!(triggers.len(), 2, "{triggers:#?}");
     assert_eq!(triggers[0].mode, TriggerMode::SpellCast);
@@ -47770,11 +47769,22 @@ fn glava_spell_half_keeps_its_x_qualifier_and_activation_half_is_strict() {
         })
     );
     assert!(triggers[0].optional);
-    assert!(
-        matches!(triggers[1].mode, TriggerMode::Unknown(_)),
-        "{:?}",
-        triggers[1].mode
+    assert_eq!(triggers[1].mode, TriggerMode::AbilityActivated);
+    assert_eq!(
+        triggers[1].condition,
+        Some(TriggerCondition::ActivatedAbilityIsNonMana)
     );
+    for trigger in &triggers {
+        assert!(
+            matches!(
+                &*trigger.execute.as_deref().expect("body").effect,
+                Effect::ModifyAnnouncedX {
+                    modification: crate::types::ability::XModification::SetTo { value: 5 }
+                }
+            ),
+            "{trigger:#?}"
+        );
+    }
 }
 
 /// Neerdiv: the "or activate an ability of a card in your graveyard" leg is a trigger of
@@ -48082,18 +48092,12 @@ fn two_streams_facility_event_level_limit_is_not_shared() {
     );
 }
 
-/// The cast-or-activate split is unchanged: Glava's activation half stays a strict
-/// failure and its spell half carries no leader offset.
+/// CR 603.2h: "Do this only once each turn" is one limit over both halves of Glava's ability.
 #[test]
-fn cast_or_activate_split_keeps_its_strict_activation_half_unmarked() {
+fn cast_or_activate_split_shares_the_indicated_action_limit() {
     let triggers = cast_or_activate_triggers(GLAVA, "Glava, Five-Advents Mage", "Creature");
     assert_eq!(triggers.len(), 2, "{triggers:#?}");
-    assert!(
-        matches!(triggers[1].mode, TriggerMode::Unknown(_)),
-        "{:?}",
-        triggers[1].mode
-    );
-    assert_eq!(leader_offsets(&triggers), vec![None, None]);
+    assert_eq!(leader_offsets(&triggers), vec![None, Some(1)]);
 }
 
 // CR 603.4 + CR 722.3a: Woodwork Prodigy (FRA) front face, verbatim Oracle —

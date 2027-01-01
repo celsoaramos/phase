@@ -359,6 +359,7 @@ fn step_is_information_safe(
                     | GameEvent::HiddenSearchViewed { .. }
                     | GameEvent::Clash { .. }
                     | GameEvent::DieRolled { .. }
+                    | GameEvent::ActedAtRandom { .. }
                     | GameEvent::CoinFlipped { .. }
                     | GameEvent::PlanarDieRolled { .. }
             )

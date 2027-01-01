@@ -2098,6 +2098,7 @@ fn target_mana_value_rider_paid(target_mana_value: u32) -> usize {
         Some(CostReduction {
             mode: CostModifyMode::Reduce,
             amount_per: 2,
+            symbols: Vec::new(),
             count: QuantityExpr::Fixed { value: 1 },
             condition: Some(ParsedCondition::QuantityComparison {
                 lhs: QuantityExpr::Ref {
@@ -2174,6 +2175,7 @@ fn a_self_rider_condition_the_engine_cannot_price_with_targets_is_refused() {
         Some(CostReduction {
             mode: CostModifyMode::Reduce,
             amount_per: 2,
+            symbols: Vec::new(),
             count: QuantityExpr::Fixed { value: 1 },
             condition: Some(ParsedCondition::ControlsCreatureWithKeyword {
                 controller: engine::types::ability::ControllerRef::TargetPlayer,
@@ -2335,6 +2337,7 @@ fn a_rider_reads_the_target_of_a_later_chosen_mode() {
         Some(CostReduction {
             mode: CostModifyMode::Reduce,
             amount_per: 2,
+            symbols: Vec::new(),
             count: QuantityExpr::Fixed { value: 1 },
             condition: Some(ParsedCondition::QuantityComparison {
                 lhs: QuantityExpr::Ref {
@@ -2408,6 +2411,7 @@ fn a_rider_count_reads_the_target_of_a_later_chosen_mode() {
         Some(CostReduction {
             mode: CostModifyMode::Reduce,
             amount_per: 1,
+            symbols: Vec::new(),
             count: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectManaValue {
                     scope: ObjectScope::Target,
@@ -3271,6 +3275,7 @@ fn target_mana_value_raise_paid(target_mana_value: u32) -> (bool, usize) {
         Some(CostReduction {
             mode: CostModifyMode::Raise,
             amount_per: 1,
+            symbols: Vec::new(),
             count: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectManaValue {
                     scope: ObjectScope::Target,
@@ -3347,6 +3352,7 @@ fn controller_matches_rider_board(
         Some(CostReduction {
             mode: CostModifyMode::Reduce,
             amount_per: 1,
+            symbols: Vec::new(),
             count: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectCount {
                     filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![

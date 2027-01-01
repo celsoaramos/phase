@@ -4578,12 +4578,13 @@ pub(crate) fn finish_pending_cost_or_cast(
             &pending.ability.context,
         );
         pending.target_constraints = target_constraints_from_modal(&capped);
-        return Ok(WaitingFor::ModeChoice {
+        let prompt = WaitingFor::ModeChoice {
             player,
             modal: capped,
             pending_cast: Box::new(pending),
             unavailable_modes,
-        });
+        };
+        return super::casting_targets::mode_prompt_or_draw(state, prompt, events);
     }
 
     // CR 601.2b: If a Required additional cost was deferred while an optional cost
@@ -5097,6 +5098,9 @@ pub(super) fn continue_deferred_target_selection(
     ) {
         let targets =
             random_select_targets_for_ability(state, &target_slots, &pending.target_constraints)?;
+        events.push(GameEvent::ActedAtRandom {
+            player_id: pending.ability.controller,
+        });
         let mut ability = pending.ability.clone();
         assign_selected_slots_in_chain(state, &mut ability, &targets)?;
         pending.ability = ability;
@@ -12242,6 +12246,7 @@ pub(super) fn push_activated_ability_to_stack(
                 crate::types::ability::TargetSelectionMode::Random
             ) {
                 let targets = random_select_targets_for_ability(state, &target_slots, &[])?;
+                events.push(GameEvent::ActedAtRandom { player_id: player });
                 assign_selected_slots_in_chain(state, &mut resolved, &targets)?;
                 let mut pending = pending(resolved);
                 pending.crime_candidate = super::casting::targets_commit_crime(
@@ -13151,12 +13156,13 @@ pub(super) fn begin_modal_additional_cost_declaration(
         pending.linked_exile = linked_exile;
         pending.payment_mode = payment_mode;
         pending.target_constraints = target_constraints_from_modal(&capped);
-        return Ok(WaitingFor::ModeChoice {
+        let prompt = WaitingFor::ModeChoice {
             player,
             modal: capped,
             pending_cast: Box::new(pending),
             unavailable_modes,
-        });
+        };
+        return super::casting_targets::mode_prompt_or_draw(state, prompt, events);
     };
 
     let mut pending = PendingCast::new(object_id, card_id, ability, cost);

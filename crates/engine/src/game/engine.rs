@@ -23863,6 +23863,73 @@ pub(crate) fn record_crew_payment(
     state.crew_payment_snapshots_this_turn.extend(snapshots);
 }
 
+/// What an alternative crew cost removes, and the permanents that can pay it.
+pub(crate) struct AlternativeCrewPayment {
+    counter_type: crate::types::counter::CounterType,
+    count: u32,
+    pub(crate) payers: Vec<ObjectId>,
+}
+
+/// CR 118.9 + CR 702.122a: "You may remove a loyalty counter from a planeswalker you control
+/// rather than pay Heart of Kiran's crew cost." — the permanents `player` can take that counter
+/// from to crew `vehicle_id`, if some static ability offers the trade. A static with no subject
+/// is printed about its own crew cost.
+pub(crate) fn alternative_crew_payment(
+    state: &GameState,
+    player: PlayerId,
+    vehicle_id: ObjectId,
+) -> Option<AlternativeCrewPayment> {
+    use crate::types::ability::{AbilityCost, CounterCostSelection};
+    use crate::types::counter::CounterMatch;
+    super::functioning_abilities::battlefield_active_statics(state).find_map(
+        |(source, definition)| {
+            let crate::types::statics::StaticMode::AlternativeKeywordCost {
+                keyword: crate::types::keywords::KeywordKind::Crew,
+                cost:
+                    AbilityCost::RemoveCounter {
+                        count,
+                        counter_type: CounterMatch::OfType(counter_type),
+                        target: Some(from),
+                        selection: CounterCostSelection::SingleObject,
+                    },
+                ..
+            } = &definition.mode
+            else {
+                return None;
+            };
+            let context =
+                super::filter::FilterContext::from_source_with_controller(source.id, player);
+            let crews_this = match &definition.affected {
+                None => source.id == vehicle_id,
+                Some(filter) => {
+                    super::filter::matches_target_filter(state, vehicle_id, filter, &context)
+                }
+            };
+            if source.controller != player || !crews_this {
+                return None;
+            }
+            let payers: Vec<ObjectId> = state
+                .battlefield
+                .iter()
+                .copied()
+                .filter(|id| {
+                    super::filter::matches_target_filter(state, *id, from, &context)
+                        && state
+                            .objects
+                            .get(id)
+                            .and_then(|object| object.counters.get(counter_type))
+                            .is_some_and(|held| held >= count)
+                })
+                .collect();
+            (!payers.is_empty()).then(|| AlternativeCrewPayment {
+                counter_type: counter_type.clone(),
+                count: *count,
+                payers,
+            })
+        },
+    )
+}
+
 fn handle_crew_activation(
     state: &mut GameState,
     player: PlayerId,
@@ -23939,7 +24006,7 @@ fn handle_crew_activation(
     }
 
     // CR 702.122d: Exclude creatures with "can't crew Vehicles".
-    let eligible_creatures: Vec<ObjectId> = state
+    let mut eligible_creatures: Vec<ObjectId> = state
         .battlefield
         .iter()
         .copied()
@@ -23956,7 +24023,7 @@ fn handle_crew_activation(
     // per-creature contributions travel with the choice so the UI gates the
     // selection on the same adjusted values the engine validates against, rather
     // than re-deriving from raw power.
-    let contributions: Vec<i32> = eligible_creatures
+    let mut contributions: Vec<i32> = eligible_creatures
         .iter()
         .map(|&id| {
             super::static_abilities::object_crew_power_contribution(
@@ -23966,6 +24033,19 @@ fn handle_crew_activation(
             )
         })
         .collect();
+    // CR 118.9: each permanent that can pay the alternative cost is offered beside the
+    // creatures and covers the whole cost by itself.
+    if let Some(alternative) = alternative_crew_payment(state, player, vehicle_id) {
+        for payer in alternative.payers {
+            match eligible_creatures.iter().position(|id| *id == payer) {
+                Some(index) => contributions[index] = contributions[index].max(crew_power as i32),
+                None => {
+                    eligible_creatures.push(payer);
+                    contributions.push(crew_power as i32);
+                }
+            }
+        }
+    }
     let total_power: i32 = contributions.iter().sum();
 
     if total_power < crew_power as i32 {
@@ -24056,6 +24136,41 @@ fn handle_crew_announcement(
         if !eligible_creatures.contains(&cid) {
             return Err(EngineError::InvalidAction(
                 "Creature not in eligible list".to_string(),
+            ));
+        }
+    }
+
+    // CR 118.9 + CR 702.122a: one permanent alone that can pay the alternative cost, unless it
+    // is a creature whose own power already covers the crew cost.
+    if let [payer] = creature_ids {
+        let covers = is_tappable_creature_for_cost(state, *payer, player)
+            && !super::static_abilities::object_has_cant_crew(state, *payer)
+            && super::static_abilities::object_crew_power_contribution(
+                state,
+                *payer,
+                crate::types::statics::CrewAction::Crew,
+            ) >= crew_power as i32;
+        let alternative = alternative_crew_payment(state, player, vehicle_id)
+            .filter(|alternative| !covers && alternative.payers.contains(payer));
+        if let Some(alternative) = alternative {
+            super::effects::counters::remove_counter_with_replacement(
+                state,
+                *payer,
+                alternative.counter_type,
+                alternative.count,
+                events,
+            );
+            record_crew_activation(state, vehicle_id);
+            // No creature was tapped, so nothing crewed this Vehicle (CR 702.122b).
+            return Ok(push_keyword_action(
+                state,
+                player,
+                vehicle_id,
+                KeywordAction::Crew {
+                    vehicle_id,
+                    paid_creature_ids: Vec::new(),
+                },
+                events,
             ));
         }
     }

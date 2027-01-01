@@ -6745,6 +6745,7 @@ pub(crate) fn is_entry_event_of(event: &GameEvent, source_id: ObjectId) -> bool 
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }
@@ -6801,6 +6802,7 @@ pub(crate) fn is_entry_event_of(event: &GameEvent, source_id: ObjectId) -> bool 
         | GameEvent::DieRolled { .. }
         | GameEvent::DieRollIgnored { .. }
         | GameEvent::StartingPlayerContest { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::RingTemptsYou { .. }
         | GameEvent::RoomEntered { .. }
@@ -6922,6 +6924,7 @@ fn parked_event_holds(parked: &GameEvent, event: &GameEvent) -> bool {
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }
@@ -6979,6 +6982,7 @@ fn parked_event_holds(parked: &GameEvent, event: &GameEvent) -> bool {
         | GameEvent::DieRolled { .. }
         | GameEvent::DieRollIgnored { .. }
         | GameEvent::StartingPlayerContest { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::RingTemptsYou { .. }
         | GameEvent::RoomEntered { .. }
@@ -7376,6 +7380,7 @@ fn parked_entry_is_of_incarnation(event: &GameEvent, entrant: ObjectIncarnationR
             | GameEvent::SagaChapterAbilityResolved { .. }
             | GameEvent::ObjectIntensified { .. }
             | GameEvent::Evolved { .. }
+            | GameEvent::Trained { .. }
             | GameEvent::UnTellPerformed { .. }
             | GameEvent::PhraseSaid { .. }
             | GameEvent::GotchaSaid { .. }
@@ -7433,6 +7438,7 @@ fn parked_entry_is_of_incarnation(event: &GameEvent, entrant: ObjectIncarnationR
             | GameEvent::DieRolled { .. }
             | GameEvent::DieRollIgnored { .. }
             | GameEvent::StartingPlayerContest { .. }
+            | GameEvent::ActedAtRandom { .. }
             | GameEvent::CoinFlipped { .. }
             | GameEvent::RingTemptsYou { .. }
             | GameEvent::RoomEntered { .. }
@@ -7868,6 +7874,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
             | GameEvent::SagaChapterAbilityResolved { .. }
             | GameEvent::ObjectIntensified { .. }
             | GameEvent::Evolved { .. }
+            | GameEvent::Trained { .. }
             | GameEvent::UnTellPerformed { .. }
             | GameEvent::PhraseSaid { .. }
             | GameEvent::GotchaSaid { .. }
@@ -7925,6 +7932,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
             | GameEvent::DieRolled { .. }
             | GameEvent::DieRollIgnored { .. }
             | GameEvent::StartingPlayerContest { .. }
+            | GameEvent::ActedAtRandom { .. }
             | GameEvent::CoinFlipped { .. }
             | GameEvent::RingTemptsYou { .. }
             | GameEvent::RoomEntered { .. }
@@ -8042,6 +8050,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }
@@ -8097,6 +8106,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
         | GameEvent::DieRolled { .. }
         | GameEvent::DieRollIgnored { .. }
         | GameEvent::StartingPlayerContest { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::RingTemptsYou { .. }
         | GameEvent::RoomEntered { .. }
@@ -8569,6 +8579,21 @@ pub(super) fn apply_post_replacement_effect(
             if resolved.references_cost_paid_object() {
                 resolved.set_cost_paid_object_recursive(snapshot);
             }
+        }
+    }
+    // CR 608.2k: "a card type with the cycled card" (Unpredictable Cyclone) — the card whose
+    // cycling ability made the replaced draw.
+    if resolved.cost_paid_object.is_none() {
+        let cycled = super::replacement::resolving_cycled_card(state)
+            .and_then(|id| state.objects.get(&id))
+            .map(|card| {
+                crate::types::ability::CostPaidObjectSnapshot::capture(
+                    card,
+                    card.snapshot_for_mana_spent(),
+                )
+            });
+        if let Some(snapshot) = cycled {
+            resolved.set_cost_paid_object_recursive(snapshot);
         }
     }
     // CR 107.3m: an enters replacement printed on the entering permanent that

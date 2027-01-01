@@ -53056,6 +53056,7 @@ fn conditional_cost_reduction_applies_only_when_condition_met() {
         def.cost_reduction = Some(CostReduction {
             mode: CostModifyMode::Reduce,
             amount_per: 3,
+            symbols: Vec::new(),
             count: QuantityExpr::Fixed { value: 1 },
             condition: Some(condition.clone()),
         });
