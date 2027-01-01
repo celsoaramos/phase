@@ -1287,6 +1287,7 @@ fn ref_less_resolution_mana_cost_records_nothing() {
                 expiry: None,
                 target: None,
             }),
+            constraint: None,
         },
         pending_effect: Box::new(pending_effect).into(),
         trigger_event: None,

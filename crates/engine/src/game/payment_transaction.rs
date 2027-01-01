@@ -3064,6 +3064,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     target: TargetFilter::Controller,
                 }),
+                constraint: None,
             }
         }
 

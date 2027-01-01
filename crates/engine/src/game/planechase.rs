@@ -55,19 +55,7 @@ impl PriorityPlanarDieAnnouncement {
     }
 }
 
-/// CR 901.9d / CR 706.7: The face the planar die landed on. The planar die is
-/// symbolic (CR 901.3a: one Planeswalker face, one chaos face, four blank
-/// faces) rather than numeric, so the engine models the outcome as the symbol,
-/// not a 1-6 number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PlanarDieFace {
-    /// CR 901.3a: the Planeswalker symbol — the roller may planeswalk.
-    Planeswalk,
-    /// CR 901.3a / CR 901.9b: the chaos symbol — chaos ensues.
-    Chaos,
-    /// CR 901.3a: one of the four blank faces — nothing happens.
-    Blank,
-}
+pub use crate::types::ability::PlanarDieFace;
 
 /// CR 311.2 / CR 312.2: The active plane/phenomenon is the command-zone object
 /// whose core type is Plane or Phenomenon. Returns its `ObjectId`, or `None`
@@ -158,12 +146,92 @@ pub fn roll_planar_die(
     player_id: PlayerId,
     events: &mut Vec<GameEvent>,
 ) -> PlanarDieFace {
-    // CR 901.3a: 4 blank / 1 Planeswalker / 1 chaos.
-    let face = match state.rng.draw(RandomDraw::Outcome).random_range(1..=6) {
+    let face = draw_planar_face(state);
+    land_planar_die(state, player_id, face, events);
+    face
+}
+
+/// CR 901.3a: 4 blank / 1 Planeswalker / 1 chaos.
+fn draw_planar_face(state: &mut GameState) -> PlanarDieFace {
+    match state.rng.draw(RandomDraw::Outcome).random_range(1..=6) {
         1 => PlanarDieFace::Planeswalk,
         2 => PlanarDieFace::Chaos,
         _ => PlanarDieFace::Blank,
-    };
+    }
+}
+
+/// CR 311 + CR 901.4: whether this game has planar cards at all.
+fn has_planes(state: &GameState) -> bool {
+    active_plane(state).is_some() || !state.planar_deck.is_empty()
+}
+
+/// CR 614.1a + CR 706.6: "If you would roll one or more planar dice, instead roll that many
+/// planar dice plus one and ignore one." (Ichor Elixir) — one die for the instruction and one more
+/// for each such ability, of which the roller keeps one. Dice that fell alike, and any dice in a
+/// game without planes, leave nothing to choose. `None` while the roller chooses.
+pub(crate) fn roll_planar_dice(
+    state: &mut GameState,
+    player_id: PlayerId,
+    source_id: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> Option<PlanarDieFace> {
+    let extra = crate::game::functioning_abilities::battlefield_active_statics(state)
+        .filter(|(source, definition)| {
+            definition.mode == crate::types::statics::StaticMode::ExtraPlanarDie
+                && source.controller == player_id
+        })
+        .count();
+    let first = draw_planar_face(state);
+    let mut faces = vec![first];
+    for _ in 0..extra {
+        let face = draw_planar_face(state);
+        if !faces.contains(&face) {
+            faces.push(face);
+        }
+    }
+    if faces.len() == 1 || !has_planes(state) {
+        land_planar_die(state, player_id, first, events);
+        return Some(first);
+    }
+    let branches = faces
+        .into_iter()
+        .map(|face| {
+            crate::types::ability::AbilityDefinition::new(
+                crate::types::ability::AbilityKind::Spell,
+                crate::types::ability::Effect::RollPlanarDie { landed: Some(face) },
+            )
+            .description(
+                match face {
+                    PlanarDieFace::Planeswalk => "Keep the planeswalker symbol",
+                    PlanarDieFace::Chaos => "Keep the chaos symbol",
+                    PlanarDieFace::Blank => "Keep the blank face",
+                }
+                .to_string(),
+            )
+        })
+        .collect();
+    let choice = crate::types::ability::ResolvedAbility::new(
+        crate::types::ability::Effect::ChooseOneOf {
+            chooser: crate::types::ability::PlayerFilter::Controller,
+            branches,
+            kind: Default::default(),
+        },
+        vec![],
+        source_id,
+        player_id,
+    );
+    // The choice always has its one chooser, so it can only stop to ask.
+    let _ = crate::game::effects::choose_one_of::resolve(state, &choice, events);
+    None
+}
+
+/// CR 901.9a-c: what the planar die does with the face it landed on.
+pub(crate) fn land_planar_die(
+    state: &mut GameState,
+    player_id: PlayerId,
+    face: PlanarDieFace,
+    events: &mut Vec<GameEvent>,
+) {
     events.push(GameEvent::PlanarDieRolled { player_id, face });
     // CR 901.9d / CR 706.7: rolling the planar die also fires generic "whenever a
     // player rolls one or more dice" triggers (`TriggerMode::RolledDie`, keyed on
@@ -191,13 +259,16 @@ pub fn roll_planar_die(
         // resolves at the next priority — NOT inline. We dispatch it as a
         // synthetic trigger so it reaches the stack like any other triggered
         // ability (mirrors dungeon room triggers).
-        PlanarDieFace::Planeswalk => queue_planeswalk_trigger(state, player_id, events),
+        // CR 701.31a: a game without planes has nowhere to go.
+        PlanarDieFace::Planeswalk if has_planes(state) => {
+            queue_planeswalk_trigger(state, player_id, events)
+        }
+        PlanarDieFace::Planeswalk => {}
         // CR 901.9b: the chaos symbol makes chaos ensue.
         PlanarDieFace::Chaos => chaos_ensues(state, events),
         // CR 901.9c: a blank face does nothing.
         PlanarDieFace::Blank => {}
     }
-    face
 }
 
 /// CR 901.8 / CR 901.9c: queue the synthetic "planeswalking ability" so it is
@@ -271,6 +342,10 @@ fn queue_planeswalk_trigger(
 /// finish moving the departing card out. This mirrors the deferred-trigger
 /// contract used elsewhere (`engine_priority`/`engine_resolution_choices`).
 pub fn planeswalk(state: &mut GameState, player_id: PlayerId, events: &mut Vec<GameEvent>) {
+    // CR 701.31a: only during a Planechase game.
+    if !has_planes(state) {
+        return;
+    }
     let from = active_plane(state);
 
     // CR 701.31b: turn the departing card face down, but leave it in the command
@@ -495,9 +570,12 @@ fn resume_planar_die_payment(
         Some(resume),
         events,
     )? {
-        crate::game::casting::SpecialActionManaPayment::Paid => Ok(PaidPlanarDieAction::Rolled(
-            finish_paid_planar_die_roll(state, player, events),
-        )),
+        crate::game::casting::SpecialActionManaPayment::Paid => {
+            Ok(match finish_paid_planar_die_roll(state, player, events) {
+                Some(face) => PaidPlanarDieAction::Rolled(face),
+                None => PaidPlanarDieAction::Paused,
+            })
+        }
         crate::game::casting::SpecialActionManaPayment::Paused => Ok(PaidPlanarDieAction::Paused),
     }
 }
@@ -505,16 +583,17 @@ fn resume_planar_die_payment(
 /// CR 116.2i + CR 901.9: Commit the paid roll once: increment the per-turn
 /// action count, then roll. Emits the roll events into the caller's buffer so
 /// the ordinary post-action pipeline collects "whenever you roll" triggers.
+/// `None` while the roller chooses the die to keep (Ichor Elixir).
 pub(crate) fn finish_paid_planar_die_roll(
     state: &mut GameState,
     player: PlayerId,
     events: &mut Vec<GameEvent>,
-) -> PlanarDieFace {
+) -> Option<PlanarDieFace> {
     *state
         .planar_die_actions_this_turn
         .entry(player)
         .or_insert(0) += 1;
-    roll_planar_die(state, player, events)
+    roll_planar_dice(state, player, planar_ability_sentinel_id(player), events)
 }
 
 /// CR 311.7 / CR 901.9b: Chaos ensues — the active plane's chaos-triggered

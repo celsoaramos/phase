@@ -2013,6 +2013,7 @@ fn legacy_target_constraint(c: &TargetSelectionConstraint) -> bool {
         | TargetSelectionConstraint::ObjectControllers { relation: _ }
         | TargetSelectionConstraint::SameZoneOwner { .. }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::MinimumDistinctCategories { .. }
         | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => false,
     }
@@ -2261,6 +2262,7 @@ fn legacy_static_condition(x: &StaticCondition) -> bool {
         | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
         | StaticCondition::IsPresent { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::HasCounters { .. }
         | StaticCondition::SourceIsTapped
         | StaticCondition::OpponentPoisonAtLeast { .. }
@@ -2440,7 +2442,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         // CR 608.2c: the resolution's placed-sticker record, not a frozen tag.
         | QuantityRef::NameStickerLetterCount {
@@ -2460,6 +2462,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         // CR 701.65b/701.66b/701.67c: controller-scoped per-turn bend accumulator
@@ -2758,7 +2761,8 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => legacy_target_filter(filter),
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => legacy_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => legacy_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -2824,6 +2828,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -2913,7 +2918,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -3111,7 +3116,8 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => member_bound_target_filter(filter),
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => member_bound_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => member_bound_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -3206,6 +3212,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -3295,7 +3302,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -3499,6 +3506,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
         | Effect::Ungoad { target, .. }
+        | Effect::EnterWithNotedCounters { target, .. }
         | Effect::PhaseOut { target }
         | Effect::PhaseIn { target }
         // Both scopes' `target` (announced or population filter) can carry a tag;
@@ -3512,7 +3520,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::Heist { target, .. }
         | Effect::Goad { target }
         | Effect::GoadAll { target }
-        | Effect::Detain { target, .. }
+        | Effect::Detain { target, .. } | Effect::AdaptIgnoringCounters { target }
         | Effect::SetRoomDoorLock { target, .. }
         | Effect::RemoveFromCombat { target, .. }
         | Effect::BecomeBlocked { target }
@@ -3771,7 +3779,7 @@ fn legacy_effect(x: &Effect) -> bool {
         // Payload-less keyword action (reverse turn order, CR 103.1) — no
         // tag-bearing field and reads no per-object state.
         Effect::ReverseTurnOrder => false,
-        Effect::ExchangeZones { .. } => false,
+        Effect::ExchangeZones { .. } | Effect::AuraSwap | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. } => false,
         Effect::SwapChosenLabels {
             first: _,
             second: _,
@@ -4183,7 +4191,7 @@ fn legacy_effect(x: &Effect) -> bool {
             legacy_controller_ref(starting_with)
                 || per_choice_effect.iter().any(|d| legacy_definition(d))
         }
-        Effect::ExileTopCardContest { winner_effect }
+        Effect::ExileTopCardContest { winner_effect, .. }
 | Effect::BidLife { winner_effect, .. } => legacy_definition(winner_effect),
         Effect::SeparateIntoPiles {
             object_filter,
@@ -4249,6 +4257,11 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Specialize
         | Effect::SolveCase
@@ -4326,6 +4339,8 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::LandType
         | crate::types::ability::ChoiceType::NonbasicLandType
         | crate::types::ability::ChoiceType::PlaneswalkerType
+        | crate::types::ability::ChoiceType::RevealedNonlandCardName
+        | crate::types::ability::ChoiceType::UnnotedCreatureType { .. }
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
@@ -4644,6 +4659,13 @@ fn characteristic_source_read(source: &CardTypeSetSource) -> RwProfile {
         // records; it does not describe reading the record afterwards.
         CardTypeSetSource::TurnJournal { journal, .. } => match journal {
             TurnJournalKind::SpellsCast => reads_player_of(StateKind::JournalCast),
+            // CR 701.21a: a sacrifice moves the permanent to its owner's
+            // graveyard; mirrors `QuantityRef::SacrificedThisTurn`'s read.
+            TurnJournalKind::PermanentsSacrificed => {
+                let mut p = board_membership_read(&TargetFilter::Any);
+                p.reads_membership_zones = ZoneSpan::one(Zone::Graveyard);
+                p
+            }
         },
         // CR 608.2c + CR 115.1: the resolving ability's announcement-bound
         // targets (CR 601.2c), read by identity with an LKI fallback. Reports
@@ -4771,6 +4793,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::SharesQuality { .. }
         | FilterProp::Targets { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::Not { .. }
         | FilterProp::AnyOf { .. }
@@ -4786,6 +4809,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::CastFromZone { zone: _ }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -4795,6 +4819,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -5415,6 +5440,7 @@ fn rw_target_constraint(c: &TargetSelectionConstraint) -> RwProfile {
         TargetSelectionConstraint::ObjectControllers { relation: _ } => RwProfile::empty(),
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::MinimumDistinctCategories { .. }
         | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => RwProfile::empty(),
         TargetSelectionConstraint::Total {
@@ -5737,7 +5763,7 @@ fn rw_effect(
         Effect::ChaosEnsues => (ext_write(StateKind::Other), None),
         // CR 103.1: reverse turn order writes global turn-direction state.
         Effect::ReverseTurnOrder => (ext_write(StateKind::Other), None),
-        Effect::ExchangeZones { .. } => (ext_write(StateKind::HandLibrary), None),
+        Effect::ExchangeZones { .. } | Effect::AuraSwap => (ext_write(StateKind::HandLibrary), None),
 
         // ---- Hand / library ----
         Effect::Draw { count, target: _ } => {
@@ -5890,6 +5916,11 @@ fn rw_effect(
             let (mut p, sc) = obj(StateKind::ObjectCounters, target);
             p.merge(rw_quantity_expr(count));
             (p, sc)
+        }
+        // CR 122.6 + CR 607.2e: the noted counters are given to `target` as it
+        // next enters, so the instruction writes that object's counters.
+        Effect::EnterWithNotedCounters { target, noted: _ } => {
+            obj(StateKind::ObjectCounters, target)
         }
         Effect::PutCounterAll {
             count,
@@ -7475,6 +7506,7 @@ fn rw_effect(
         | Effect::EpicCopy { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::UnattachAll { .. }
@@ -7490,7 +7522,7 @@ fn rw_effect(
         | Effect::MiracleCast { .. }
         | Effect::PutOnTopOrBottom { .. }
         | Effect::GiftDelivery { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::GrantExtraLoyaltyActivations { .. }
         | Effect::ExchangeLifeWithStat { .. }
@@ -7507,6 +7539,11 @@ fn rw_effect(
         | Effect::Renown { .. }
         | Effect::Adapt { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::ChooseAndSacrificeRest { .. }
         | Effect::RememberCard { .. }
         | Effect::NoteManaSpent
@@ -7631,6 +7668,8 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::LandType
         | crate::types::ability::ChoiceType::NonbasicLandType
         | crate::types::ability::ChoiceType::PlaneswalkerType
+        | crate::types::ability::ChoiceType::RevealedNonlandCardName
+        | crate::types::ability::ChoiceType::UnnotedCreatureType { .. }
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
@@ -7854,7 +7893,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // carries its own stored value ⇒ refuse batch-T1 (fail-closed).
         QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ChosenNumber
         // CR 101.4 + CR 608.2d: the player-axis chosen-number read. Its producer
         // is a persisting `Effect::Choose`, whose own arm below already declares
@@ -7865,6 +7904,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
@@ -8501,6 +8541,7 @@ fn rw_static_condition(x: &StaticCondition) -> RwProfile {
             None => reads_zone_membership(),
         },
         StaticCondition::DefendingPlayerControls { filter } => board_membership_read(filter),
+        StaticCondition::DefendingPlayerActedLastTurn => RwProfile::empty(),
         StaticCondition::QuantityComparison {
             lhs,
             rhs,

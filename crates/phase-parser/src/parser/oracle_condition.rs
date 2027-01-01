@@ -541,6 +541,7 @@ fn static_condition_to_restriction_condition(
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsBlocking
         | StaticCondition::IsMonarch { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::IsDefendingPlayer { .. }
         | StaticCondition::HasBoon { .. }
         | StaticCondition::IsInitiative
@@ -847,25 +848,6 @@ fn parse_hand_condition(text: &str) -> Option<ParsedCondition> {
 // Event condition combinators
 // ---------------------------------------------------------------------------
 
-/// CR 601.3 / CR 602.5: Event-history restriction leaves the shared conversion cannot
-/// produce.
-///
-/// P02-U3b removed the two OPPONENT-scoped leaves this function used to own — "an
-/// opponent had N <type> enter the battlefield under their control this turn" and "an
-/// opponent searched their library this turn". Both are now spelled by
-/// `parse_inner_condition`, scoped with `PlayerScope::Opponent { aggregate: Max }`, and
-/// converted through `QuantityComparison`. (That port also FIXED them: the filter-carried
-/// `controller: Opponent` they used to build made the runtime SUM entries across all
-/// opponents, so in multiplayer two different opponents with one creature each satisfied
-/// "an opponent had TWO OR MORE creatures enter". `Opponent { Max }` counts per opponent.)
-///
-/// What remains has no shared counterpart:
-/// - `BeenAttackedThisStep` — `StaticCondition`'s attack history is per-TURN; there is no
-///   per-STEP vocabulary to spell at all.
-/// - the "[type] entered under your control this turn" surface that ELIDES "the
-///   battlefield" (Gargoyle Flock). The shared entered-grammar spells "entered the
-///   battlefield under your control this turn" literally, so the elided form never
-///   reaches it.
 /// CR 122.1 + CR 122.2: "an oil counter was removed from a permanent you controlled this
 /// turn", "a permanent with an oil counter on it was put into a graveyard this turn", or
 /// either ("… or …") (Churning Reservoir). The shared grammar has no per-turn record of
@@ -926,6 +908,25 @@ fn parse_permanent_lost_counter(input: &str) -> OracleResult<'_, ParsedCondition
     ))
 }
 
+/// CR 601.3 / CR 602.5: Event-history restriction leaves the shared conversion cannot
+/// produce.
+///
+/// P02-U3b removed the two OPPONENT-scoped leaves this function used to own — "an
+/// opponent had N <type> enter the battlefield under their control this turn" and "an
+/// opponent searched their library this turn". Both are now spelled by
+/// `parse_inner_condition`, scoped with `PlayerScope::Opponent { aggregate: Max }`, and
+/// converted through `QuantityComparison`. (That port also FIXED them: the filter-carried
+/// `controller: Opponent` they used to build made the runtime SUM entries across all
+/// opponents, so in multiplayer two different opponents with one creature each satisfied
+/// "an opponent had TWO OR MORE creatures enter". `Opponent { Max }` counts per opponent.)
+///
+/// What remains has no shared counterpart:
+/// - `BeenAttackedThisStep` — `StaticCondition`'s attack history is per-TURN; there is no
+///   per-STEP vocabulary to spell at all.
+/// - the "[type] entered under your control this turn" surface that ELIDES "the
+///   battlefield" (Gargoyle Flock). The shared entered-grammar spells "entered the
+///   battlefield under your control this turn" literally, so the elided form never
+///   reaches it.
 fn parse_event_condition(text: &str) -> Option<ParsedCondition> {
     if let Ok((_, condition)) = all_consuming(terminated(
         parse_permanent_lost_counter,

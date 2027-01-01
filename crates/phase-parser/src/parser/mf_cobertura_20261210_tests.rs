@@ -8671,7 +8671,7 @@ fn untap_n_tapped_creatures_cost_is_one_untap_leg_per_creature() {
         costs
             .iter()
             .filter(|cost| {
-                let AbilityCost::EffectCost { effect } = cost else {
+                let AbilityCost::EffectCost { effect, .. } = cost else {
                     return false;
                 };
                 matches!(
@@ -10362,4 +10362,142 @@ fn mistbind_clique_championed_trigger_watches_the_champion_exile() {
         }
         other => panic!("expected a typed Faerie: {other:?}"),
     }
+}
+
+/// CR 601.2f via CR 602.2b + CR 611.3a: Tezzeret, Betrayer of Flesh — the
+/// turn's first activated ability of an artifact, mana abilities included,
+/// costs {2} less: a once-per-turn discount scoped to artifacts, with no
+/// target gate and no turn condition.
+#[test]
+fn tezzeret_betrayer_of_flesh_discounts_the_first_artifact_ability() {
+    use crate::types::statics::{CastFrequency, StaticMode};
+    let parsed = parse(
+        "The first activated ability of an artifact you activate each turn costs {2} less to activate.\n+1: Draw two cards. Then discard two cards unless you discard an artifact card.\n\u{2212}2: Target artifact becomes an artifact creature. If it isn't a Vehicle, it has base power and toughness 4/4.\n\u{2212}6: You get an emblem with \"Whenever an artifact you control becomes tapped, draw a card.\"",
+        "Tezzeret, Betrayer of Flesh",
+        &[],
+        &["Planeswalker"],
+        &["Tezzeret"],
+    );
+    let discount = parsed
+        .statics
+        .iter()
+        .find(|def| matches!(def.mode, StaticMode::ReduceAbilityCost { .. }))
+        .unwrap_or_else(|| panic!("{:#?}", parsed.statics));
+    let StaticMode::ReduceAbilityCost {
+        amount,
+        frequency,
+        targets,
+        keyword,
+        ..
+    } = &discount.mode
+    else {
+        unreachable!()
+    };
+    assert_eq!(*amount, 2);
+    assert_eq!(keyword, "activated");
+    assert_eq!(*frequency, Some(CastFrequency::OncePerTurn));
+    assert!(targets.is_none(), "{:?}", discount.mode);
+    assert!(discount.condition.is_none(), "{discount:?}");
+    match discount.affected.as_ref() {
+        Some(TargetFilter::Typed(typed)) => {
+            assert!(format!("{typed:?}").contains("Artifact"), "{typed:?}");
+        }
+        other => panic!("expected an artifact scope: {other:?}"),
+    }
+    assert_eq!(parsed.abilities.len(), 3, "{:#?}", parsed.abilities);
+    assert!(
+        parsed
+            .abilities
+            .iter()
+            .all(|a| !matches!(*a.effect, Effect::Unimplemented { .. })),
+        "{:#?}",
+        parsed.abilities
+    );
+}
+
+/// CR 607.2e + CR 122.6: the note is game-inert and its linked reader, "with the
+/// noted number and kind of counters on it", puts `EnterWithNotedCounters` in
+/// front of the delayed return, which keeps its "tapped" rider and the Aura
+/// return beneath it.
+#[test]
+fn tawnos_coffin_returns_the_exiled_creature_with_the_noted_counters() {
+    let parsed = parse(
+        "You may choose not to untap this artifact during your untap step.\n{3}, {T}: Exile target creature and all Auras attached to it. Note the number and kind of counters that were on that creature. When this artifact leaves the battlefield or becomes untapped, return that exiled card to the battlefield under its owner's control tapped with the noted number and kind of counters on it. If you do, return the other exiled cards to the battlefield under their owner's control attached to that permanent.",
+        "Tawnos's Coffin",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).expect("serializes");
+    assert!(!json.contains("Unimplemented"), "{json}");
+    let mut node = parsed.abilities.first();
+    let mut delayed = None;
+    while let Some(def) = node {
+        if let Effect::CreateDelayedTrigger { effect, .. } = def.effect.as_ref() {
+            delayed = Some(effect.as_ref());
+        }
+        node = def.sub_ability.as_deref();
+    }
+    let payload = delayed.unwrap_or_else(|| panic!("{json}"));
+    assert!(
+        matches!(
+            payload.effect.as_ref(),
+            Effect::EnterWithNotedCounters {
+                target: TargetFilter::ParentTarget,
+                noted: None,
+            }
+        ),
+        "{payload:#?}"
+    );
+    let moved = payload
+        .sub_ability
+        .as_deref()
+        .unwrap_or_else(|| panic!("{payload:#?}"));
+    let Effect::ChangeZone {
+        destination,
+        target,
+        enter_tapped,
+        ..
+    } = moved.effect.as_ref()
+    else {
+        panic!("{moved:#?}")
+    };
+    assert_eq!(*destination, crate::types::zones::Zone::Battlefield);
+    assert_eq!(*target, TargetFilter::ParentTarget);
+    assert!(enter_tapped.is_tapped(), "{moved:#?}");
+    // CR 608.2c + CR 400.7j: "the other exiled cards" reads like Flickerform's
+    // "the other cards exiled this way": the Exiled-caused members still there.
+    let others = moved
+        .sub_ability
+        .as_deref()
+        .unwrap_or_else(|| panic!("the Aura return follows: {moved:#?}"));
+    assert!(
+        matches!(
+            others.effect.as_ref(),
+            Effect::ChangeZone {
+                origin: Some(crate::types::zones::Zone::Exile),
+                target: TargetFilter::TrackedSetFiltered {
+                    caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+                    ..
+                },
+                ..
+            }
+        ),
+        "{others:#?}"
+    );
+}
+
+/// Control: a return without the rider keeps its plain shape.
+#[test]
+fn a_return_without_the_noted_counters_rider_is_not_wrapped() {
+    let parsed = parse(
+        "Return target creature card from your graveyard to the battlefield tapped.",
+        "Test Returner",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).expect("serializes");
+    assert!(json.contains("ChangeZone"), "{json}");
+    assert!(!json.contains("EnterWithNotedCounters"), "{json}");
 }

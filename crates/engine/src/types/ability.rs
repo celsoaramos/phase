@@ -47,6 +47,9 @@ pub enum ChosenAttribute {
     Color(ManaColor),
     CreatureType(String),
     BasicLandType(BasicLandType),
+    /// CR 205.3j + CR 607.2d: the planeswalker type chosen as the permanent entered
+    /// (Deification). Read by `FilterProp::IsChosenPlaneswalkerType`.
+    PlaneswalkerType(String),
     CardType(CoreType),
     OddOrEven(Parity),
     CardName(String),
@@ -191,6 +194,7 @@ impl ChosenAttribute {
             Self::TwoColors(colors) => Some(colors),
             Self::CreatureType(_)
             | Self::BasicLandType(_)
+            | Self::PlaneswalkerType(_)
             | Self::CardType(_)
             | Self::OddOrEven(_)
             | Self::CardName(_)
@@ -216,6 +220,7 @@ impl ChosenAttribute {
             Self::CreatureType(chosen) => Some(chosen.as_str()),
             Self::Color(_)
             | Self::BasicLandType(_)
+            | Self::PlaneswalkerType(_)
             | Self::CardType(_)
             | Self::OddOrEven(_)
             | Self::CardName(_)
@@ -242,6 +247,7 @@ impl ChosenAttribute {
             Self::Color(_) => ChoiceType::color(),
             Self::CreatureType(_) => ChoiceType::creature_type(),
             Self::BasicLandType(_) => ChoiceType::BasicLandType,
+            Self::PlaneswalkerType(_) => ChoiceType::PlaneswalkerType,
             Self::CardType(_) => ChoiceType::card_type(),
             Self::OddOrEven(_) => ChoiceType::OddOrEven,
             Self::CardName(_) => ChoiceType::card_name(),
@@ -340,7 +346,7 @@ impl ChosenAttribute {
             ChoiceValue::Counter(counter_type) => Some(Self::Counter(counter_type)),
             ChoiceValue::CardPredicate(_) => None,
             ChoiceValue::LandType(_) => None,
-            ChoiceValue::PlaneswalkerType(_) => None,
+            ChoiceValue::PlaneswalkerType(value) => Some(Self::PlaneswalkerType(value)),
         }
     }
 }
@@ -550,6 +556,7 @@ mod resolution_cast_face_policy_serde_tests {
                 TypedFilter::default().with_type(TypeFilter::Creature),
             )),
             duration: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         };
 
         // FreeCastWindow — an empty rider is skipped on the wire and the
@@ -602,6 +609,7 @@ mod resolution_cast_face_policy_serde_tests {
             modifications: rider.modifications.clone(),
             cast_filter: None,
             duration: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         };
         let encoded_unqualified = serde_json::to_value(&unqualified).unwrap();
         assert!(
@@ -861,6 +869,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -918,6 +927,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -965,7 +975,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -1007,7 +1017,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -1036,6 +1046,11 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -2821,6 +2836,10 @@ pub struct SpellContext {
     /// Absent on ordinary non-coin chains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coin_branch_slot_base: Option<Vec<crate::types::game_state::ChainStep>>,
+    /// CR 608.2g: the cards of the searched library this search already offered to cast
+    /// (Panglacial Wurm), so the search that goes on after the offer doesn't repeat it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_casts_offered: Vec<crate::types::identifiers::ObjectId>,
     /// CR 601.2 + CR 608.2c: Presence filters the controller matched as the
     /// spell was cast. Used by effects that say "if you controlled a [filter]
     /// as you cast this spell"; the resolver checks this snapshot instead of
@@ -5262,6 +5281,8 @@ impl ResolvedAbility {
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
+            | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::CreateCardCopyByName { .. }
@@ -5319,6 +5340,7 @@ impl ResolvedAbility {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -5363,6 +5385,7 @@ impl ResolvedAbility {
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
             | Effect::ExchangeZones { .. }
+            | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -5405,6 +5428,7 @@ impl ResolvedAbility {
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
             | Effect::Detain { .. }
+            | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -5433,6 +5457,11 @@ impl ResolvedAbility {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }

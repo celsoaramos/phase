@@ -209,11 +209,8 @@ fn call_the_coppercoats_has_no_gap() {
     );
 }
 
+/// CR 701.46a: the "next time … adapts" line is read.
 #[test]
-fn blocked_cards_keep_their_gaps() {
-    // Fork: v0.145 reads Dire Fleet Daredevil and Lord of the Nazgûl
-    // (protection from Ring-bearers), so they left this list; Call the
-    // Coppercoats left it once "those opponents control" read the declared
-    // target opponents.
-    assert!(!gaps("Biomancer's Familiar", &[], &["Creature"], FAMILIAR).is_empty());
+fn biomancers_familiar_has_no_gap() {
+    assert!(gaps("Biomancer's Familiar", &[], &["Creature"], FAMILIAR).is_empty());
 }

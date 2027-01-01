@@ -704,7 +704,7 @@ where
     F: $($bound)+,
 {
     match cost {
-        AbilityCost::EffectCost { effect } => visit_effect_scoped(effect, scope, visit)?,
+        AbilityCost::EffectCost { effect, .. } => visit_effect_scoped(effect, scope, visit)?,
         AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
             for sub in costs {
                 visit_cost_scoped(sub, scope, visit)?;
@@ -738,6 +738,7 @@ where
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         // CR 118.9: a borrowed keyword cost carries no nested effect/cost carrier.
         | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -857,7 +858,7 @@ where
                 visit_nested_ability_def_scoped(outcome_template, scope, visit)?;
             }
         }
-        Effect::ExileTopCardContest { winner_effect }
+        Effect::ExileTopCardContest { winner_effect, .. }
 | Effect::BidLife { winner_effect, .. } => {
             visit_nested_ability_def_scoped(winner_effect, scope, visit)?;
         }
@@ -1144,6 +1145,7 @@ where
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -1182,7 +1184,7 @@ where
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }
@@ -1220,7 +1222,7 @@ where
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -1246,6 +1248,11 @@ where
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -1552,7 +1559,7 @@ fn ability_cost(cost: &$($mut_)? AbilityCost, v: &mut impl FnMut(Symbol<'_>)) {
         AbilityCost::Blight {
             count: BlightCount::AnnouncedX { maximum },
         } => quantity(maximum, v),
-        AbilityCost::EffectCost { effect: e } => effect(e, v),
+        AbilityCost::EffectCost { effect: e, .. } => effect(e, v),
         AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
             for c in costs {
                 ability_cost(c, v);
@@ -1662,6 +1669,7 @@ pub(crate) fn static_condition(condition: &$($mut_)? StaticCondition, v: &mut im
         | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceCaseSolved
         | StaticCondition::IsDefendingPlayer { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::HasBoon { .. }
         | StaticCondition::IsInitiative
         | StaticCondition::NoMonarch
@@ -2375,6 +2383,7 @@ mod tests {
     fn mana_cost(color: ManaColor) -> AbilityCost {
         AbilityCost::EffectCost {
             effect: Box::new(mana(color)),
+            constraint: None,
         }
     }
 

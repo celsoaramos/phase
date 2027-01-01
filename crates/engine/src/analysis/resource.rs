@@ -3868,6 +3868,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::MaxBlockersEachCombat { .. }
         | StaticMode::CantBeTargeted { .. }
         | StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCast { .. }
         | StaticMode::CantBeActivated { .. }
         | StaticMode::CantSearchLibrary { .. }
@@ -3879,6 +3880,13 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated
+        | StaticMode::KeepsLastLoyaltyFromDamage
+        | StaticMode::ExtraPlanarDie
+        | StaticMode::SpaceSculptor
+        | StaticMode::AttackAsThoughHaste
+        | StaticMode::ExilesInsteadOfCountering
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }
@@ -3965,6 +3973,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::EmblemStatic
         | StaticMode::BlockRestriction { .. }
         | StaticMode::NoMaximumHandSize
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::MaximumHandSize { .. }
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
@@ -8079,6 +8088,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::MaxBlockersEachCombat { .. }
         | StaticMode::CantBeTargeted { .. }
         | StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCast { .. }
         | StaticMode::CantBeActivated { .. }
         | StaticMode::CantSearchLibrary { .. }
@@ -8090,6 +8100,8 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }
@@ -8179,6 +8191,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::EmblemStatic
         | StaticMode::BlockRestriction { .. }
         | StaticMode::NoMaximumHandSize
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::MaximumHandSize { .. }
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
@@ -9334,6 +9347,7 @@ fn project_out_player_consumables(p: &mut Player) {
         player_counters,
         life_gained_this_turn,
         life_lost_this_turn,
+        life_loss_occurrences_this_turn,
         energy_paid_or_lost_this_turn,
         cards_drawn_this_turn,
         cards_drawn_this_step,
@@ -9341,6 +9355,8 @@ fn project_out_player_consumables(p: &mut Player) {
         turn_start,
         noncombat_damage_taken_last_turn,
         opponent_spells_cast_since_own_last_turn,
+        // A fact about a finished turn that attack restrictions read: kept.
+        acted_during_last_turn: _,
         combat_damage_taken_since_own_last_turn,
         upkeeps_began_at,
         counters_lost_this_turn,
@@ -9393,6 +9409,7 @@ fn project_out_player_consumables(p: &mut Player) {
     // loop but do not change the board configuration.
     *life_gained_this_turn = 0;
     *life_lost_this_turn = 0;
+    *life_loss_occurrences_this_turn = 0;
     *energy_paid_or_lost_this_turn = 0;
     *cards_drawn_this_turn = 0;
     *cards_drawn_this_step = 0;
@@ -9984,6 +10001,7 @@ fn projected_player_axes(p: &Player) -> Vec<i64> {
         energy,
         life_gained_this_turn,
         life_lost_this_turn,
+        life_loss_occurrences_this_turn,
         energy_paid_or_lost_this_turn,
         cards_drawn_this_turn,
         cards_drawn_this_step,
@@ -10009,6 +10027,7 @@ fn projected_player_axes(p: &Player) -> Vec<i64> {
         turn_start: _,
         noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
+        acted_during_last_turn: _,
         combat_damage_taken_since_own_last_turn: _,
         upkeeps_began_at: _,
         counters_lost_this_turn: _,
@@ -10038,6 +10057,7 @@ fn projected_player_axes(p: &Player) -> Vec<i64> {
         *energy_paid_or_lost_this_turn as i64,
         *cards_drawn_this_turn as i64,
         *cards_drawn_this_step as i64,
+        *life_loss_occurrences_this_turn as i64,
     ]
 }
 
@@ -10060,6 +10080,7 @@ fn projected_player_maps(
         energy: _,
         life_gained_this_turn: _,
         life_lost_this_turn: _,
+        life_loss_occurrences_this_turn: _,
         energy_paid_or_lost_this_turn: _,
         cards_drawn_this_turn: _,
         cards_drawn_this_step: _,
@@ -10081,6 +10102,7 @@ fn projected_player_maps(
         turn_start: _,
         noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
+        acted_during_last_turn: _,
         combat_damage_taken_since_own_last_turn: _,
         upkeeps_began_at: _,
         counters_lost_this_turn: _,
@@ -19899,7 +19921,7 @@ mod tests {
     /// Mirror of `_gamestate_partition_is_total`'s convention.
     #[test]
     fn _projected_player_axes_is_total() {
-        assert_eq!(projected_player_axes(&Player::default()).len(), 7);
+        assert_eq!(projected_player_axes(&Player::default()).len(), 8);
     }
 
     /// carry a (`_projected_player_maps_is_total`, compiler-total guard): `Player::default()`

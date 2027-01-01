@@ -2352,12 +2352,16 @@ fn parse_target_with_referent<'a>(
     // of the chain's set: the card the earlier instruction returned has left
     // exile, so the members still there are exactly "the other" ones. Matched
     // before the bare "the other" prefix below, which would bind the whole set.
-    if let Ok((rest_lower, _)) = (
+    // "the other exiled cards" (Tawnos's Coffin) is the same referent with the
+    // participle before the noun.
+    if let Ok((rest_lower, _)) = preceded(
         tag::<_, _, OracleError<'_>>("the other "),
-        alt((tag("cards"), tag("card"))),
-        tag(" exiled this way"),
+        alt((
+            terminated(alt((tag("cards"), tag("card"))), tag(" exiled this way")),
+            preceded(tag("exiled "), alt((tag("cards"), tag("card")))),
+        )),
     )
-        .parse(lower.as_str())
+    .parse(lower.as_str())
     {
         return (
             exiled_caused_tracked_set_matching(TargetFilter::Typed(TypedFilter::card())),
@@ -6173,6 +6177,10 @@ fn parse_type_phrase_folding_unbound<'a>(
                 Some(
                     ChoiceType::LandType | ChoiceType::NonbasicLandType | ChoiceType::BasicLandType,
                 ) if matches!(card_type, Some(TypeFilter::Land)) => FilterProp::IsChosenLandType,
+                // CR 205.3j: a planeswalker's "chosen type" is a planeswalker type.
+                _ if matches!(card_type, Some(TypeFilter::Planeswalker)) => {
+                    FilterProp::IsChosenPlaneswalkerType
+                }
                 _ => FilterProp::IsChosenCardType,
             }
         } else {
@@ -6651,6 +6659,16 @@ fn parse_type_phrase_folding_unbound<'a>(
     {
         has_chosen_name = true;
         pos += chosen_offset + (remaining_chosen.len() - rest.len());
+    }
+
+    // CR 201.2: "with a name originally printed in the Homelands expansion".
+    let remaining_printed = lower[pos..].trim_start();
+    let printed_offset = lower[pos..].len() - remaining_printed.len();
+    if let Ok((rest, named)) =
+        super::oracle_expansion_names::parse_name_from_expansion(remaining_printed)
+    {
+        properties.push(named);
+        pos += printed_offset + (remaining_printed.len() - rest.len());
     }
 
     // CR 608.2d: "of their choice" / "of his or her choice" — informational qualifier
@@ -7561,7 +7579,7 @@ pub(crate) fn scope_target_spell_phrase(filter: TargetFilter, phrase: &str) -> T
     scope_spell_targets_to_stack(filter, target_phrase_uses_spell_suffix(phrase))
 }
 
-fn target_phrase_mentions_spell_word(phrase: &str) -> bool {
+pub(crate) fn target_phrase_mentions_spell_word(phrase: &str) -> bool {
     // CR 109.2 + CR 109.2b: the word "spell" makes a head descriptor mean a spell
     // on the stack, but "this spell" / "that spell" is an anaphoric self-reference
     // to the source object inside a relative clause — NOT the target's head
@@ -8165,6 +8183,7 @@ pub(crate) fn is_adjective_prefix_prop(prop: &FilterProp) -> bool {
             | FilterProp::Tapped
             | FilterProp::Untapped
             // CR 702.171b: "saddled [type]" adjective prefix.
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled
             | FilterProp::ProtectorMatches { .. }
             // CR 509.1h: combat-status prefixes "attacking/blocking/unblocked".
@@ -8303,7 +8322,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -8313,6 +8332,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -8411,6 +8431,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -15029,6 +15050,17 @@ pub(crate) fn parse_that_clause_suffix<'a>(
             FilterProp::AttackedThisTurn { defender: None },
         ),
         ("blocked this turn", FilterProp::BlockedThisTurn),
+        // CR 508.1a: "that attacked during their controller's last turn" (Halls
+        // of Mist) — declared as an attacker during the most recent turn of the
+        // player who controls it now; "its" is the singular agreement form.
+        (
+            "attacked during their controller's last turn",
+            FilterProp::AttackedDuringControllersLastTurn,
+        ),
+        (
+            "attacked during its controller's last turn",
+            FilterProp::AttackedDuringControllersLastTurn,
+        ),
         // CR 701.14a: "that fought this turn" (Boxing Ring).
         ("fought this turn", FilterProp::FoughtThisTurn),
         // CR 602.2: "that was activated this turn" — one of the permanent's
@@ -35541,7 +35573,7 @@ mod protection_quality_tests {
             "snow-covered plainswalk",
             // text left over / timing words
             "creatures your",
-            "permanents that were cast this turn",
+            "permanents that were cast last turn",
         ] {
             assert_eq!(
                 routed(text),

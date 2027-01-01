@@ -421,6 +421,9 @@ pub(super) enum CharacteristicView<'a> {
     Lki(&'a crate::types::game_state::LKISnapshot),
     AttackDeclaration(Box<crate::types::game_state::AttackDeclarationRecord>),
     SpellRecord(&'a crate::types::game_state::SpellCastRecord),
+    /// CR 701.21a: a sacrifice-journal record, read as the permanent was
+    /// sacrificed.
+    ZoneChange(&'a crate::types::game_state::ZoneChangeRecord),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -430,6 +433,9 @@ enum CharacteristicMember {
     AttackDeclaration {
         event_index: usize,
         record_index: usize,
+    },
+    Sacrificed {
+        journal_index: usize,
     },
 }
 
@@ -441,6 +447,7 @@ impl<'a> CharacteristicView<'a> {
             CharacteristicView::Lki(lki) => &lki.card_types,
             CharacteristicView::AttackDeclaration(record) => &record.lki.card_types,
             CharacteristicView::SpellRecord(record) => &record.core_types,
+            CharacteristicView::ZoneChange(record) => &record.core_types,
         }
     }
 
@@ -451,6 +458,7 @@ impl<'a> CharacteristicView<'a> {
             CharacteristicView::Lki(lki) => &lki.subtypes,
             CharacteristicView::AttackDeclaration(record) => &record.lki.subtypes,
             CharacteristicView::SpellRecord(record) => &record.subtypes,
+            CharacteristicView::ZoneChange(record) => &record.subtypes,
         }
     }
 
@@ -461,6 +469,7 @@ impl<'a> CharacteristicView<'a> {
             CharacteristicView::Lki(lki) => &lki.colors,
             CharacteristicView::AttackDeclaration(record) => &record.lki.colors,
             CharacteristicView::SpellRecord(record) => &record.colors,
+            CharacteristicView::ZoneChange(record) => &record.colors,
         }
     }
 
@@ -501,6 +510,12 @@ impl<'a> CharacteristicView<'a> {
                 Some(u32_to_i32_saturating(record.mana_value))
             }
             (CharacteristicView::SpellRecord(_), ObjectProperty::ManaSymbolCount(_)) => None,
+            (CharacteristicView::ZoneChange(record), ObjectProperty::Power) => record.power,
+            (CharacteristicView::ZoneChange(record), ObjectProperty::Toughness) => record.toughness,
+            (CharacteristicView::ZoneChange(record), ObjectProperty::ManaValue) => {
+                Some(u32_to_i32_saturating(record.mana_value))
+            }
+            (CharacteristicView::ZoneChange(_), ObjectProperty::ManaSymbolCount(_)) => None,
         }
     }
 }
@@ -933,6 +948,31 @@ fn visit_characteristic_leaf<'s>(
                                 excludes_current,
                             );
                         }
+                    }
+                }
+            }
+            // CR 701.21a: the per-turn sacrifice journal for the scoped
+            // players, read from each record's sacrifice-time snapshot — the
+            // permanent is in the graveyard now and may have left it.
+            TurnJournalKind::PermanentsSacrificed => {
+                let players: Vec<PlayerId> = scoped_players(state, scope, ctx, controller)
+                    .map(|player| player.id)
+                    .collect();
+                for (journal_index, record) in
+                    state.sacrificed_permanents_this_turn.iter().enumerate()
+                {
+                    let in_scope = players.contains(&record.controller);
+                    let matches = filter.as_ref().is_none_or(|filter| {
+                        matches_target_filter_on_zone_change_record(
+                            state, record, filter, filter_ctx,
+                        )
+                    });
+                    if in_scope && matches {
+                        visit(
+                            CharacteristicMember::Sacrificed { journal_index },
+                            CharacteristicView::ZoneChange(record),
+                            false,
+                        );
                     }
                 }
             }
@@ -1710,6 +1750,7 @@ fn target_constraint_is_cast_stable_for_pre_cast(constraint: &TargetSelectionCon
         | TargetSelectionConstraint::ObjectControllers { relation: _ }
         | TargetSelectionConstraint::SameZoneOwner { .. }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::MinimumDistinctCategories { .. }
         | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => true,
     }
@@ -1805,6 +1846,7 @@ pub fn casting_permission_is_cast_stable_for_pre_cast(permission: &CastingPermis
                 modifications,
                 cast_filter,
                 duration,
+                enter_tapped: _,
             } = enters_with_modifications;
             constraint
                 .as_ref()
@@ -1857,6 +1899,7 @@ fn cast_permission_constraint_is_cast_stable_for_pre_cast(
         CastPermissionConstraint::ManaValue { value, .. } => {
             quantity_is_cast_stable_for_pre_cast(value)
         }
+        CastPermissionConstraint::DuringYourTurn => true,
     }
 }
 
@@ -2671,7 +2714,7 @@ pub(crate) fn quantity_expr_missing_resolution_only_referent(
     ) -> bool {
         let ctx = QuantityContext {
             trigger_source: ability.trigger_source.clone(),
-            scoped_player: ability.scoped_player,
+            scoped_player: ability_that_player(ability),
             ..QuantityContext::new(ability.source_id)
         };
         !resolution_only_scope_referent_present(state, scope, ctx, &ability.targets, ability)
@@ -2830,6 +2873,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -2869,6 +2913,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
@@ -3088,6 +3133,7 @@ pub(crate) fn static_condition_uses_unspent_mana(condition: &StaticCondition) ->
         | StaticCondition::RecipientHasCounters { .. }
         | StaticCondition::ClassLevelGE { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
@@ -3279,7 +3325,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -3316,6 +3362,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
@@ -3493,7 +3540,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 608.2c: tracked-set members are addressed by identity and matched live.
-        QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => {
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 201.2 + CR 603.4: dedupe key is a characteristic read of its own.
@@ -3694,6 +3741,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         // CR 508.1: declaration-time attacker snapshots.
@@ -3996,7 +4044,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -4033,6 +4081,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
@@ -4963,6 +5012,17 @@ pub(crate) fn resolve_quantity_with_targets_and_trigger_context(
     }
 }
 
+/// CR 608.2c + CR 608.2d: the player "that player" names in `ability`'s
+/// quantities. A per-player pass binds its own player; otherwise it is the
+/// player the resolution chose last ("choose an opponent. If that player has
+/// more cards in hand than you, …": Sandstone Oracle, Slithermuse). `None`
+/// leaves the scope to its controller fallback.
+fn ability_that_player(ability: &ResolvedAbility) -> Option<PlayerId> {
+    ability
+        .scoped_player
+        .or_else(|| ability.chosen_players.last().copied())
+}
+
 /// The quantity context `resolve_quantity_with_targets` resolves `ability`'s
 /// quantities in.
 fn ability_quantity_context(ability: &ResolvedAbility) -> QuantityContext<'_> {
@@ -4974,7 +5034,7 @@ fn ability_quantity_context(ability: &ResolvedAbility) -> QuantityContext<'_> {
         stack_trigger_context: None,
         recipient: None,
         threshold_candidate: None,
-        scoped_player: ability.scoped_player,
+        scoped_player: ability_that_player(ability),
         damage_source: None,
         event_amount: None,
         spell: None,
@@ -5038,7 +5098,7 @@ pub(crate) fn resolve_quantity_with_targets_and_recipient(
             QuantityContext {
                 trigger_source: ability.trigger_source.clone(),
                 recipient: Some(recipient_id),
-                scoped_player: ability.scoped_player,
+                scoped_player: ability_that_player(ability),
                 ..QuantityContext::new(ability.source_id)
             },
             &ability.targets,
@@ -5073,7 +5133,7 @@ pub(crate) fn resolve_quantity_with_targets_and_damage_source(
             controller,
             QuantityContext {
                 trigger_source: ability.trigger_source.clone(),
-                scoped_player: ability.scoped_player,
+                scoped_player: ability_that_player(ability),
                 damage_source: Some(damage_source),
                 ..QuantityContext::new(ability.source_id)
             },
@@ -5441,6 +5501,8 @@ pub(crate) fn reduce_property_values(
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => values.max().unwrap_or(0),
         AggregateFunction::Min => values.min().unwrap_or(0),
         AggregateFunction::Sum => values.sum(),
+        // CR 120.1: how many values there are, not what they are.
+        AggregateFunction::Count => usize_to_i32_saturating(values.count()),
     }
 }
 
@@ -6671,6 +6733,8 @@ fn resolve_ref(
                     .map(HashSet::len)
                     .min()
                     .map_or(0, usize_to_i32_saturating),
+                // The number of distinct buckets (qualities present).
+                AggregateFunction::Count => usize_to_i32_saturating(buckets.len()),
                 AggregateFunction::Sum => {
                     let unique_objects: HashSet<ObjectId> = buckets
                         .values()
@@ -7609,7 +7673,9 @@ fn resolve_ref(
                 return v;
             }
             match channel {
-                DamageChannel::Total => {
+                // The absorbed share is a fact of a damage record, not of a scalar; this
+                // whole-effect read has only the total.
+                DamageChannel::Total | DamageChannel::Absorbed => {
                     let total = state.last_effect_amount.unwrap_or(0);
                     let per_player = state.last_effect_counts_by_player.values().copied();
                     match aggregate {
@@ -7649,6 +7715,7 @@ fn resolve_ref(
                             per_player.max().unwrap_or(total)
                         }
                         AggregateFunction::Min => per_player.min().unwrap_or(total),
+                        AggregateFunction::Count => usize_to_i32_saturating(per_player.count()),
                     }
                 }
                 // CR 120.10: only the damage dealt BEYOND lethal — "the amount of
@@ -7776,6 +7843,30 @@ fn resolve_ref(
                 *destination,
                 &filter_ctx,
             )
+        }
+        // CR 608.2c: the finished passes' populations and the current pass's.
+        QuantityRef::RepeatedProcessSetSize { filter } => {
+            let mut members: Vec<ObjectId> = Vec::new();
+            let passes = state
+                .repeated_process
+                .iter()
+                .flat_map(|process| process.passes.iter().copied())
+                .chain(state.chain_tracked_set_id);
+            for set in passes {
+                for &id in state.tracked_object_sets.get(&set).into_iter().flatten() {
+                    if !members.contains(&id)
+                        && crate::game::filter::matches_target_filter(
+                            state,
+                            id,
+                            filter,
+                            &filter_ctx,
+                        )
+                    {
+                        members.push(id);
+                    }
+                }
+            }
+            usize_to_i32_saturating(members.len())
         }
         // CR 400.7 + CR 608.2c: Read the per-resolution counter populated by
         // ChangeZoneAll when it exiles cards from a hand. Used by "draws a card
@@ -8507,6 +8598,7 @@ fn resolve_ref(
                 }
                 AggregateFunction::Min => vals.min().unwrap_or(0),
                 AggregateFunction::Sum => vals.sum(),
+                AggregateFunction::Count => usize_to_i32_saturating(vals.count()),
             }
         }
         // CR 120.1 + CR 120.9 + CR 603.4: Damage dealt this turn matching the
@@ -8558,6 +8650,18 @@ fn resolve_ref(
             .and_then(|a| a.context.boon_captured_noted_number)
             .or_else(|| player.as_ref().and_then(|p| p.noted_number))
             .unwrap_or(0),
+        QuantityRef::NotedCreatureTypes => ability
+            .into_iter()
+            .flat_map(|ability| &ability.targets)
+            .find_map(|target| match target {
+                TargetRef::Object(id) => state.objects.get(id),
+                TargetRef::Player(_) => None,
+            })
+            .map_or(0, |object| {
+                usize_to_i32_saturating(
+                    crate::game::effects::choose::noted_creature_types(object).count(),
+                )
+            }),
         // CR 101.4 + CR 608.2d: the number a PLAYER secretly chose this
         // resolution, read off `Player::chosen_attributes`. `AllPlayers { Max }`
         // / `{ Min }` fold to "the highest/lowest number" over the players who
@@ -9448,6 +9552,9 @@ fn aggregate_per_group<'a, K: Eq + std::hash::Hash>(
         }
         AggregateFunction::Min => totals.values().copied().min(),
         AggregateFunction::Sum => Some(totals.values().copied().sum()),
+        // CR 120.1: the number of distinct groups — with `group_by: SourceId`,
+        // how many different sources dealt the matching damage (Inferno Trap).
+        AggregateFunction::Count => Some(u32::try_from(totals.len()).unwrap_or(u32::MAX)),
     };
     aggregated.map(u32_to_i32_saturating).unwrap_or(0)
 }
@@ -9504,7 +9611,7 @@ fn resolve_damage_dealt_this_turn(
         // CR 120.10: the Excess channel gates on the per-record excess amount
         // captured at damage time, so a "was dealt excess damage" query never
         // double-counts separate non-overkill hits to the same target.
-        (matches!(channel, DamageChannel::Total) || record.excess > 0)
+        (!matches!(channel, DamageChannel::Excess) || record.excess > 0)
             && damage_record_matches_kind(record, damage_kind)
             && source_matches(record)
             && damage_record_target_matches(
@@ -9525,6 +9632,7 @@ fn resolve_damage_dealt_this_turn(
     let counted = |record: &DamageRecord| match channel {
         DamageChannel::Total => record.amount,
         DamageChannel::Excess => record.excess,
+        DamageChannel::Absorbed => record.absorbed.unwrap_or(record.amount),
     };
     match group_by {
         // No grouping: every matching record is a single bucket, so `aggregate`
@@ -9631,10 +9739,7 @@ fn damage_record_target_matches(
             // (a tracked-set continuation) keeps the generic filter reading.
             if let (TargetFilter::ParentTarget, Some(ability)) = (filter, ability) {
                 if ability.target_incarnations.is_empty() {
-                    return ability
-                        .targets
-                        .iter()
-                        .any(|target| *target == TargetRef::Object(object_id))
+                    return ability.targets.contains(&TargetRef::Object(object_id))
                         && state.objects.get(&object_id).is_some_and(|object| {
                             record
                                 .target_incarnation
@@ -12351,6 +12456,8 @@ where
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => values.max().unwrap_or(0),
         AggregateFunction::Min => values.min().unwrap_or(0),
         AggregateFunction::Sum => values.sum(),
+        // CR 120.1: how many values there are, not what they are.
+        AggregateFunction::Count => usize_to_i32_saturating(values.count()),
     }
 }
 
@@ -12479,6 +12586,7 @@ where
     match aggregate {
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => values.max().unwrap_or(0),
         AggregateFunction::Min => values.min().unwrap_or(0),
+        AggregateFunction::Count => usize_to_i32_saturating(values.count()),
         // CR 107.1: Individually representable tallies can overflow when summed.
         AggregateFunction::Sum => sum_saturating_i32(values),
     }

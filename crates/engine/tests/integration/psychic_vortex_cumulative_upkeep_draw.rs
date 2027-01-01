@@ -125,6 +125,7 @@ fn draw_cost(draws: i32) -> AbilityCost {
             count: QuantityExpr::Fixed { value: draws },
             target: TargetFilter::Controller,
         }),
+        constraint: None,
     }
 }
 
@@ -315,6 +316,7 @@ fn draw_counter_mana_cost() -> AbilityCost {
                     count: QuantityExpr::Fixed { value: 1 },
                     target: TargetFilter::SelfRef,
                 }),
+                constraint: None,
             },
             AbilityCost::EffectCost {
                 effect: Box::new(Effect::Mana {
@@ -327,6 +329,7 @@ fn draw_counter_mana_cost() -> AbilityCost {
                     expiry: None,
                     target: None,
                 }),
+                constraint: None,
             },
         ],
     }
@@ -1570,7 +1573,7 @@ fn a_large_age_count_declines_without_expanding_every_leg() {
     assert!(
         matches!(
             cost,
-            AbilityCost::EffectCost { effect } if matches!(effect.as_ref(), Effect::Draw { .. })
+            AbilityCost::EffectCost { effect, .. } if matches!(effect.as_ref(), Effect::Draw { .. })
         ),
         "the prompt keeps the printed instruction instead of {AGE} boxed legs"
     );
@@ -2582,6 +2585,7 @@ fn a_payment_at_a_work_slice_boundary_survives_a_checked_restore() {
             count: QuantityExpr::Fixed { value: 1 },
             target: TargetFilter::SelfRef,
         }),
+        constraint: None,
     };
     let mut forged = runner.state().clone();
     let WaitingFor::UnlessPayment { cost, .. } = &mut forged.waiting_for else {
@@ -3475,6 +3479,7 @@ fn checked_restore_refuses_a_parked_payment_whose_payer_is_not_in_the_game() {
                     count: QuantityExpr::Fixed { value: 1 },
                     target: TargetFilter::SelfRef,
                 }),
+                constraint: None,
             };
         },
         "not a supported draw instruction",

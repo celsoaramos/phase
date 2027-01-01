@@ -901,6 +901,11 @@ const CHISS_GORIA_TRIGGER: &str = "Whenever Chiss-Goria attacks, exile the top f
      your library. You may cast an artifact spell from among them this turn. If you do, it has \
      affinity for artifacts.";
 
+/// The same grant with a rider only the spell itself could gain once cast.
+const LATE_RIDER_TRIGGER: &str = "Whenever this creature attacks, exile the top five cards of \
+     your library. You may cast an artifact spell from among them this turn. If you do, it has \
+     flying.";
+
 /// A creature face from Oracle text, for the public coverage authority.
 fn creature_face(name: &str, oracle: &str) -> engine::types::card::CardFace {
     let parsed = parse_oracle_text(oracle, name, &[], &["Creature".to_string()], &[]);
@@ -918,11 +923,12 @@ fn creature_face(name: &str, oracle: &str) -> engine::types::card::CardFace {
 /// CR 608.2c + CR 611.2f: a lingering cast grant with an "If you do, it …" rider is reported
 /// as UNSUPPORTED, not silently counted as supported with an inert rider.
 ///
-/// Chiss-Goria's grant is exercised at a later priority window, but its rider
-/// ("If you do, it has affinity for artifacts") runs during the same resolution
-/// as the grant, when no spell has been cast yet. Measured before this guard: the
-/// grant installed correctly and the chosen artifact never gained affinity — no
-/// keyword, no transient effect. The card still counted as supported. That is the
+/// The grant is exercised at a later priority window, but a rider such as "If you
+/// do, it has flying" runs during the same resolution as the grant, when no spell
+/// has been cast yet. Measured before this guard: the grant installed correctly
+/// and the chosen artifact never gained the ability — no keyword, no transient
+/// effect. (Chiss-Goria's affinity is different: it changes what the spell costs,
+/// so the cards have it before the cast, CR 601.2f.) The card still counted as supported. That is the
 /// defect: a coverage claim larger than the card's behaviour.
 ///
 /// ASSERTED THROUGH THE PUBLIC COVERAGE AUTHORITY (`card_face_gaps`), not by
@@ -937,20 +943,27 @@ fn creature_face(name: &str, oracle: &str) -> engine::types::card::CardFace {
 #[test]
 fn a_lingering_grant_with_an_if_you_do_rider_is_reported_unsupported() {
     let chiss = creature_face("Chiss-Goria, Forge Tyrant", CHISS_GORIA_TRIGGER);
-    let gaps = engine::game::coverage::card_face_gaps(&chiss);
+    assert!(
+        !engine::game::coverage::card_face_gaps(&chiss)
+            .iter()
+            .any(|gap| gap.contains("cast_rider_on_lingering_grant")),
+        "affinity is carried by the exiled cards themselves"
+    );
+    let rider = creature_face("Late Rider", LATE_RIDER_TRIGGER);
+    let gaps = engine::game::coverage::card_face_gaps(&rider);
     assert!(
         gaps.iter()
             .any(|gap| gap.contains("cast_rider_on_lingering_grant")),
-        "Chiss-Goria's inert affinity rider must surface as an explicit coverage gap, \
+        "an inert rider must surface as an explicit coverage gap, \
          got {gaps:?}"
     );
     assert!(
-        engine::game::coverage::card_face_has_unimplemented_parts(&chiss),
+        engine::game::coverage::card_face_has_unimplemented_parts(&rider),
         "the public verdict must read UNSUPPORTED"
     );
-    let chiss_parse = parse_oracle_text(CHISS_GORIA_TRIGGER, "Chiss-Goria", &[], &[], &[]);
+    let rider_parse = parse_oracle_text(LATE_RIDER_TRIGGER, "Late Rider", &[], &[], &[]);
     assert!(
-        !has_single_use_grant(&chiss_parse),
+        !has_single_use_grant(&rider_parse),
         "no grant may be installed whose rider would silently do nothing"
     );
 

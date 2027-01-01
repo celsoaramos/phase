@@ -2311,6 +2311,11 @@ fn derive_views_with_authority(
             .iter()
             .filter(|keyword| keyword.is_battlefield_display_relevant())
             .cloned()
+            // CR 702.158b: a sector designation is public and decides who can block whom.
+            .chain(
+                obj.sector
+                    .map(|sector| Keyword::Unknown(sector.name().to_string())),
+            )
             .collect();
         if !badges.is_empty() {
             views.battlefield_keyword_badges.insert(obj_id, badges);
@@ -3212,7 +3217,7 @@ fn visible_exile_object_ids(state: &GameState) -> BTreeMap<PlayerId, Vec<ObjectI
 /// resolve it, and its repetition.
 fn unless_draw_cost(state: &GameState) -> Option<UnlessDrawCostView> {
     let WaitingFor::UnlessPayment {
-        cost: AbilityCost::EffectCost { effect },
+        cost: AbilityCost::EffectCost { effect, .. },
         pending_effect,
         repeat,
         ..
@@ -11957,6 +11962,7 @@ mod tests {
                 count,
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         };
         let prompt = |cost: AbilityCost, repeat: Option<u32>| WaitingFor::UnlessPayment {
             player: PlayerId(0),

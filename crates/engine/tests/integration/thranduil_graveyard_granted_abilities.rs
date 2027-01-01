@@ -334,7 +334,9 @@ fn pending_key_does_not_suppress_shifted_survivor_after_provider_exile() {
             state: TapStateChange::Untap,
         },
     );
-    evidence_ability.cost = Some(AbilityCost::CollectEvidence { amount: 2 });
+    evidence_ability.cost = Some(AbilityCost::CollectEvidence {
+        amount: engine::types::ability::EvidenceAmount::Fixed(2),
+    });
     evidence_ability.activation_restrictions = vec![ActivationRestriction::OnlyOnceEachTurn];
     evidence_ability.description = Some(
         "Return a Forest you control to its owner's hand: Untap target creature. Activate only once each turn."

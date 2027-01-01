@@ -4818,6 +4818,7 @@ fn chosen_set_selection_constraint(
             }
         }
         Some(ChooseFromZoneConstraint::DistinctCardTypes { .. })
+        | Some(ChooseFromZoneConstraint::DistinctCardTypesOfSpellsCast { .. })
         | Some(ChooseFromZoneConstraint::MatchEachFilter { .. })
         | Some(ChooseFromZoneConstraint::TotalManaValue { .. })
         | Some(ChooseFromZoneConstraint::SharesQualities { .. })
@@ -6303,7 +6304,9 @@ fn aggregate_function_code(function: AggregateFunction) -> InteractionAggregateF
             InteractionAggregateFunction::Max
         }
         AggregateFunction::Min => InteractionAggregateFunction::Min,
-        AggregateFunction::Sum => InteractionAggregateFunction::Sum,
+        // A member count is a set-size reduction like `Sum`; no mana-restriction
+        // DTO carries it today.
+        AggregateFunction::Sum | AggregateFunction::Count => InteractionAggregateFunction::Sum,
     }
 }
 

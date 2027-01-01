@@ -1340,6 +1340,7 @@ impl<'a> ZoneConditionNode<'a> {
             | StaticCondition::RecipientHasCounters { .. }
             | StaticCondition::ClassLevelGE { .. }
             | StaticCondition::DefendingPlayerControls { .. }
+            | StaticCondition::DefendingPlayerActedLastTurn
             | StaticCondition::SourceAttackingAlone
             | StaticCondition::SourceIsAttacking
             | StaticCondition::SourceIsBlocking
@@ -1482,6 +1483,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -1491,6 +1493,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -1584,6 +1587,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -2991,6 +2995,9 @@ fn parse_source_exiled_object_nom(input: &str) -> OracleResult<'_, ()> {
         alt((
             tag::<_, _, OracleError<'_>>("a card exiled with ~"),
             tag("a card exiled with it"),
+            // CR 702.167c: the cards its craft exiled (Wretched Bonemass).
+            tag("an exiled card used to craft ~"),
+            tag("an exiled card used to craft it"),
         )),
     )
     .parse(input)
@@ -4300,6 +4307,32 @@ fn parse_leading_player_cant_play_or_cast(text: &str) -> Option<Vec<StaticDefini
     Some(vec![land, cast])
 }
 
+/// CR 101.2 + CR 201.2 + CR 305.1: "Players can't cast spells or play lands with a name
+/// originally printed in the Arabian Nights expansion." (City in a Bottle) — the name is
+/// asked of the spell and of the land alike.
+fn parse_players_cant_cast_or_play_named(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    let (_, named) = all_consuming(nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>("players can't cast spells or play lands "),
+        crate::parser::oracle_expansion_names::parse_name_from_expansion,
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let who = crate::types::statics::ProhibitionScope::AllPlayers;
+    let cast = StaticDefinition::new(StaticMode::CantBeCast { who })
+        .affected(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![named.clone()]),
+        ))
+        .description(text.to_string());
+    let play = StaticDefinition::new(StaticMode::Other("CantPlayLand".to_string()))
+        .affected(TargetFilter::Typed(
+            TypedFilter::new(TypeFilter::Land).properties(vec![named]),
+        ))
+        .description(text.to_string());
+    Some(vec![cast, play])
+}
+
 /// CR 406.3 + CR 406.6 + CR 305.1: "Each player may look at cards they exiled
 /// with ~, and they may play lands and cast spells from among those cards."
 /// (Shared Fate) is two statics in one sentence: a look permission over the face-down
@@ -4339,7 +4372,25 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     if let Some(restated) = bind_condition_top_card_anaphor(&stripped) {
         return parse_static_line_multi_dispatch(&restated);
     }
+    if let Some(defs) = super::cost_mod::parse_foretelling_permission(&stripped) {
+        return defs;
+    }
     let lower = stripped.to_lowercase();
+    if let Some(defs) = super::cost_mod::parse_granted_entry_counter(&stripped, &lower) {
+        return defs;
+    }
+    if let Some(def) = super::cost_mod::parse_keeps_last_loyalty(&stripped, &lower)
+        .or_else(|| super::cost_mod::parse_chosen_planeswalkers_have(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_discard_for_any_spell(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_cast_while_searching(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_extra_planar_die(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_space_sculptor(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_play_from_outside_or_graveyard(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_exiles_instead_of_countering(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_attack_as_though_haste(&stripped, &lower))
+    {
+        return vec![def];
+    }
     let tp = TextPair::new(&stripped, &lower);
 
     // CR 401.5 + CR 601.2a: "You may look at the top card of your library any time,
@@ -4557,6 +4608,27 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     // drops the "and can be cast as though it had flash" grant (Radagast).
     if let Some(defs) = parse_nth_spell_cost_and_flash(&stripped) {
         return defs;
+    }
+
+    if let Some(defs) = parse_players_cant_cast_or_play_named(&stripped) {
+        return defs;
+    }
+
+    // CR 118.11 + CR 614.1a: "If you would pay life while your library has at least that
+    // many cards in it, exile that many cards from the top of your library instead."
+    // (Ashiok, Wicked Manipulator).
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>("if you would pay life while your library has at least that many cards in it, exile that many cards from the top of your library instead"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+    {
+        return vec![StaticDefinition::new(StaticMode::Other(
+            crate::types::statics::LIFE_PAYMENTS_EXILE_LIBRARY.to_string(),
+        ))
+        .affected(TargetFilter::Controller)
+        .description(stripped.to_string())];
     }
 
     if let Some(defs) = parse_multi_sentence_statics(&stripped) {
@@ -4887,6 +4959,7 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
                 exemption: parse_cant_be_activated_exemption_in_text(&lower),
                 // CR 606.2: not kind-narrowed — blocks any activated ability.
                 kind: None,
+                keyword: None,
             })
             .affected(affected)
             .description(stripped.to_string()),
@@ -6284,6 +6357,8 @@ pub(crate) struct CombatTaxParse {
     pub(super) mode: StaticMode,
     pub(super) affected: TargetFilter,
     pub(super) base_cost: ManaCost,
+    /// CR 119.4: "pays 2 life" in the place of a mana cost (Sivitri, Dragon Master).
+    pub(super) life: Option<u32>,
     pub(super) scaling: crate::types::ability::UnlessPayScaling,
     /// CR 506.3 + CR 508.1d: Which declared attacks this tax applies to. `None`
     /// for the block side and for tax-attack lines with no explicit defender
@@ -9086,6 +9161,13 @@ pub(crate) fn parse_cant_attack_rule_static_predicate_nom(
     let (rest, defended) = parse_cant_attack_defended_scope_nom(rest)?;
     let defended = if let Some(owner_restriction) = owner_restriction {
         Some(owner_restriction)
+    } else if peek(tag::<_, _, OracleError<'_>>(" unless that player "))
+        .parse(rest)
+        .is_ok()
+    {
+        // CR 508.1c: "a player unless that player …" (Arboria) is asked of whoever is
+        // attacked, by the condition.
+        None
     } else if a_player.is_some() {
         Some(AttackTargetFilter::Player)
     } else {

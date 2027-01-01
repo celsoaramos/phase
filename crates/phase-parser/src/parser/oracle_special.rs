@@ -559,7 +559,7 @@ fn parse_cumulative_upkeep_cost(text: &str) -> Option<AbilityCost> {
 /// scaled payment, or one paid by another player — is kept as written.
 fn unwrap_controller_pay_cost(cost: AbilityCost) -> AbilityCost {
     match cost {
-        AbilityCost::EffectCost { effect } => match *effect {
+        AbilityCost::EffectCost { effect, constraint } => match *effect {
             Effect::PayCost {
                 cost,
                 scale: None,
@@ -567,6 +567,7 @@ fn unwrap_controller_pay_cost(cost: AbilityCost) -> AbilityCost {
             } => cost,
             effect => AbilityCost::EffectCost {
                 effect: Box::new(effect),
+                constraint,
             },
         },
         cost => cost,
@@ -732,7 +733,7 @@ mod cumulative_upkeep_cost_tests {
             panic!("flip-a-coin cumulative upkeep");
         };
         assert!(
-            matches!(&cost, AbilityCost::EffectCost { effect } if matches!(**effect, crate::types::ability::Effect::FlipCoins { .. })),
+            matches!(&cost, AbilityCost::EffectCost { effect, .. } if matches!(**effect, crate::types::ability::Effect::FlipCoins { .. })),
             "{cost:?}"
         );
         assert!(cost.supports_cumulative_upkeep_payment());
@@ -764,7 +765,7 @@ mod cumulative_upkeep_cost_tests {
             panic!("sacrifice cumulative upkeep");
         };
         assert!(
-            !matches!(&sac, AbilityCost::EffectCost { effect } if matches!(**effect, Effect::PayCost { .. })),
+            !matches!(&sac, AbilityCost::EffectCost { effect, .. } if matches!(**effect, Effect::PayCost { .. })),
             "{sac:?}"
         );
     }

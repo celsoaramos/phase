@@ -951,7 +951,7 @@ pub(crate) fn emit_ability_activated(
 /// announced activation. CR 702.29d: The discard cost's `Discarded` event
 /// supplies the single occurrence for "cycle or discard" triggers.
 pub(crate) fn emit_keyword_ability_event_if_tagged(
-    state: &GameState,
+    state: &mut GameState,
     source_id: ObjectId,
     ability_index: usize,
     player: PlayerId,
@@ -981,6 +981,13 @@ pub(crate) fn emit_keyword_ability_event_if_tagged(
             source_id,
             is_mana_ability,
         });
+        if ability_tag == AbilityTag::Exhaust {
+            super::effects::record_player_action_this_turn(
+                state,
+                player,
+                crate::types::events::PlayerActionKind::ActivateExhaust,
+            );
+        }
     }
 }
 

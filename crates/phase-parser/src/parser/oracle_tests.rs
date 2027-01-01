@@ -5791,8 +5791,11 @@ fn etrata_granted_turn_face_up_ability_parses() {
 /// guard is constant, so the rider must be an explicit strict-failure gap
 /// (`cant_rider_without_zone_change_antecedent`) instead of a wrong guard.
 ///
-/// Rows (a)–(c) are the class (Temp of the Damned, Cocoon, and a building-block
-/// line whose antecedent is a compound clause). Rows (d)–(f) are boundary
+/// Row (c) is the class (a building-block line whose antecedent is a compound
+/// clause). Rows (a), (b) and (g) are the single-counter removal the rewrite
+/// claims: "remove a [kind] counter from [one object]" succeeds iff one
+/// `CounterRemoved` event occurs, so its rider reads `Not { OptionalEffectPerformed }`
+/// (Temp of the Damned, Cocoon). Rows (d)–(f) are boundary
 /// guards that pass at base: a zone-changing antecedent (Eldrazi Monument), a
 /// `PayCost` antecedent outside the set that keeps the rewrite's performed
 /// signal (Greenbelt Rampager), and a compound antecedent with a zone-changing
@@ -5827,7 +5830,11 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
             .unwrap_or_else(|| panic!("an upkeep trigger with an execute chain: {parsed:#?}"))
     }
 
-    // (a) Temp of the Damned: the rider after `RemoveCounter` is the marker.
+    let performed_cant = AbilityCondition::Not {
+        condition: Box::new(AbilityCondition::effect_performed()),
+    };
+    // (a) Temp of the Damned: the rider after a single-counter `RemoveCounter`
+    // reads the performed signal.
     let temp = parse_oracle_text(
         TEMP_OF_THE_DAMNED,
         "Temp of the Damned",
@@ -5850,11 +5857,13 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     );
     let rider = head.sub_ability.as_deref().expect("Temp's rider");
     assert!(
-        is_marker(rider),
-        "Temp's \"If you can't, sacrifice it\" rider must be the marker: {rider:#?}"
+        matches!(&*rider.effect, Effect::Sacrifice { .. })
+            && rider.condition.as_ref() == Some(&performed_cant),
+        "Temp's \"If you can't, sacrifice it\" rider must read the performed signal: {rider:#?}"
     );
 
-    // (b) Cocoon: the one-chunk compound rider is replaced whole.
+    // (b) Cocoon: every instruction of the compound rider reads the performed
+    // signal.
     let cocoon = parse_oracle_text(
         COCOON,
         "Cocoon",
@@ -5877,9 +5886,11 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     );
     let rider = head.sub_ability.as_deref().expect("Cocoon's rider");
     assert!(
-        is_marker(rider),
-        "Cocoon's rider must be the marker: {rider:#?}"
+        matches!(&*rider.effect, Effect::Sacrifice { .. })
+            && rider.condition.as_ref() == Some(&performed_cant),
+        "Cocoon's rider must read the performed signal: {rider:#?}"
     );
+    assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
     assert!(
         chain(head)
             .iter()
@@ -6027,9 +6038,12 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
         "both instructions parse: {head:#?}"
     );
     assert!(
-        chain(head).iter().any(|def| is_marker(def)),
-        "the rider after a ledger-invisible instruction must be the marker: {head:#?}"
+        chain(head)
+            .iter()
+            .any(|def| def.condition.as_ref() == Some(&performed_cant)),
+        "the rider after the single-counter removal reads the performed signal: {head:#?}"
     );
+    assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
     assert!(
         chain(head)
             .iter()
@@ -6059,8 +6073,9 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     );
     assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
 
-    // (i) Building block: a `then` continuation is one instruction with its
-    // head, so the zone-changing head is retained and keeps the generic guard.
+    // (i) Building block: a `then` continuation ends on the single-counter
+    // removal, so the rider reads whether that removal happened (CR 608.2c)
+    // rather than the generic guard.
     let continuation_mover = parse_oracle_text(
         "At the beginning of your upkeep, exile target creature, then remove a +1/+1 counter from this creature. If you can't, you lose 4 life.",
         "Test Creature",
@@ -6076,8 +6091,8 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     assert!(
         chain(head)
             .iter()
-            .any(|def| def.condition.as_ref() == Some(&generic_cant)),
-        "the rider was lowered generically and reached the predicate: {head:#?}"
+            .any(|def| def.condition.as_ref() == Some(&performed_cant)),
+        "the rider after the counter removal reads its performance: {head:#?}"
     );
     assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
 }
@@ -12372,7 +12387,9 @@ fn conspiracy_unraveler_collect_evidence_alternative_cost_static() {
     assert!(matches!(
         r.statics[0].mode,
         StaticMode::CastWithAlternativeCost {
-            cost: AbilityCost::CollectEvidence { amount: 10 },
+            cost: AbilityCost::CollectEvidence {
+                amount: crate::types::ability::EvidenceAmount::Fixed(10)
+            },
             ..
         }
     ));
@@ -12724,7 +12741,7 @@ fn land_grant_reveal_hand_alternative_cost_option() {
     );
     assert!(matches!(
         r.casting_options[0].cost,
-        Some(AbilityCost::EffectCost { ref effect })
+        Some(AbilityCost::EffectCost { ref effect, .. })
             if matches!(**effect, Effect::RevealHand { .. })
     ));
     assert!(matches!(
@@ -13054,6 +13071,7 @@ fn spell_casting_option_parses_invigorate_swapped_order_alternative_cost() {
                         .controller(crate::types::ability::ControllerRef::Opponent)
                 ),
             }),
+            constraint: None,
         })
     );
 
@@ -14527,7 +14545,7 @@ fn ability_word_prefixed_activated_ability_preserves_restrictions() {
     assert_eq!(ability.kind, AbilityKind::Activated);
     assert!(matches!(
         ability.cost.as_ref(),
-        Some(AbilityCost::EffectCost { effect })
+        Some(AbilityCost::EffectCost { effect, .. })
             if matches!(effect.as_ref(), Effect::PutAtLibraryPosition { .. })
     ));
     assert!(matches!(
@@ -23742,12 +23760,11 @@ fn deferred_reflexive_card_type_guard_reaches_specialized_parser() {
     assert!(matches!(*rider.effect, Effect::Draw { .. }));
 }
 
-/// Dominion Saboteur's verified Oracle text carries a clone rider whose
-/// counter-copying instruction is not represented yet. The recognized rider
-/// must therefore reject the partial CR 614.1c replacement and remain an
-/// explicit parser gap instead of silently dropping printed rules text.
+/// CR 614.1c: Dominion Saboteur's clone rider copies the counters as it enters. A rider that
+/// counts anything else has no reading, and stays an explicit gap instead of a clone that
+/// silently drops printed rules text.
 #[test]
-fn dominion_saboteur_unsupported_clone_rider_fails_closed() {
+fn dominion_saboteur_copies_the_counters_and_other_riders_fail_closed() {
     let parsed = parse(
         "You may have this creature enter as a copy of any artifact or creature on the battlefield, except it isn't legendary. If you do, it enters with additional counters on it equal to the same number and kinds of counters the copied permanent has on it.",
         "Dominion Saboteur",
@@ -23755,26 +23772,23 @@ fn dominion_saboteur_unsupported_clone_rider_fails_closed() {
         &["Creature"],
         &["Shapeshifter"],
     );
+    assert_eq!(parsed.replacements.len(), 1, "{:?}", parsed.replacements);
     assert!(
-        parsed.replacements.is_empty(),
-        "the unsupported counter-copying rider must reject the partial clone replacement"
+        !format!("{parsed:?}").contains("Unimplemented"), // allow-noncombinator: Debug-string assertion
+        "{parsed:?}"
+    );
+
+    // A rider about anything but the copied permanent's counters is still a gap.
+    let other = parse(
+        "You may have this creature enter as a copy of any artifact or creature on the battlefield, except it isn't legendary. If you do, it enters with additional counters on it equal to the number of counters on your opponents.",
+        "Other Saboteur",
+        &[],
+        &["Creature"],
+        &["Shapeshifter"],
     );
     assert!(
-        parsed
-            .abilities
-            .iter()
-            .any(|ability| matches!(
-                &*ability.effect,
-                Effect::Unimplemented { name, description }
-                    if name == "static_structure"
-                        && description.as_deref().is_some_and(|fragment| {
-                            fragment.contains(
-                                "additional counters on it equal to the same number and kinds of counters"
-                            )
-                        })
-            )),
-        "the rejected Dominion Saboteur text must retain the unsupported counter-copying rider as the explicit gap, got {:?}",
-        parsed.abilities
+        format!("{other:?}").contains("Unimplemented"), // allow-noncombinator: Debug-string assertion
+        "{other:?}"
     );
 }
 
@@ -29813,7 +29827,9 @@ fn analyze_the_pollen_parses_collect_evidence_search_override() {
     assert_eq!(
         result.additional_cost,
         Some(AdditionalCost::Optional {
-            cost: AbilityCost::CollectEvidence { amount: 8 },
+            cost: AbilityCost::CollectEvidence {
+                amount: crate::types::ability::EvidenceAmount::Fixed(8)
+            },
             printed_additional_cost_ordinal: None,
             repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
         })
@@ -37710,6 +37726,7 @@ fn demote_net_reaches_every_ability_carrier() {
                 lose_effect: None,
                 flipper: TargetFilter::Controller,
             }),
+            constraint: None,
         }
     }
     fn refused_unless_pay() -> crate::types::ability::UnlessPayModifier {
@@ -39203,6 +39220,7 @@ fn render_net_reaches_every_nested_description_carrier() {
                 modifications: vec![granted("add_pending_enters")],
                 cast_filter: None,
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
         }));
     tags.push("add_pending_enters");
@@ -39408,6 +39426,7 @@ fn render_net_reaches_every_nested_description_carrier() {
                     modifications: vec![granted("grant_casting_permission")],
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
                 mana_spend_permission: None,
                 cast_cost_modifier: None,
@@ -39474,6 +39493,7 @@ fn render_net_reaches_every_nested_description_carrier() {
 
     parsed.abilities.push(carrier(Effect::ExileTopCardContest {
         winner_effect: Box::new(ability("contest_winner")),
+        contest: Default::default(),
     }));
     tags.push("contest_winner");
 
@@ -39648,6 +39668,7 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                     modifications: vec![marked()],
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
             },
         ),
@@ -39682,6 +39703,7 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                         modifications: vec![marked()],
                         cast_filter: None,
                         duration: None,
+                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     },
                     mana_spend_permission: None,
                     cast_cost_modifier: None,
@@ -42889,7 +42911,11 @@ fn die_roll_trigger_bodies_bind_a_bare_it_to_the_source() {
     const PRIORITY_BOARDING: &str = "Whenever you roll a die, you may reveal the top card of your library. Do this only once each turn. Whenever you reveal a card with mana value less than the result this way, you may exile it. If you do, you may play it this turn.";
     let exiles = die_roll_trigger_effects(PRIORITY_BOARDING, "Priority Boarding", "ChangeZone");
     assert_eq!(exiles.len(), 1, "{exiles:?}");
-    assert_eq!(exiles[0]["target"], triggering);
+    // CR 608.2c: "it" is the card the same resolution revealed.
+    assert_eq!(
+        exiles[0]["target"],
+        serde_json::json!({ "type": "ParentTarget" })
+    );
     let parsed = parse_oracle_text(
         "Whenever you cast a spell, put a +1/+1 counter on it.",
         "Spell Witness",
@@ -44113,13 +44139,10 @@ fn created_token_effects(parsed: &ParsedAbilities) -> Vec<&Effect> {
     tokens
 }
 
-/// SHAPE — Volo, Itinerant Scholar stays unsupported (its `{2}, {T}` ability
-/// and the note mechanic are unimplemented), so this is parser-level. CR 111.4:
-/// the ETB's preamble head names the token "Volo's Journal". Restoring the
-/// printed possessive also removes the stray `"` chunk the `~'s` apostrophe
-/// used to split off, so the quoted note trigger now reaches the token as a
-/// granted trigger, and that trigger's note effect must stay honestly
-/// unimplemented.
+/// CR 111.4 + CR 607.2d: the ETB's preamble head names the token "Volo's Journal". Restoring
+/// the printed possessive also removes the stray `"` chunk the `~'s` apostrophe used to split
+/// off, so the quoted note trigger reaches the token as a granted trigger, whose body is a kept
+/// choice; the `{2}, {T}` ability counts the notes of the Journal it targets.
 #[test]
 fn volo_itinerant_scholar_names_volos_journal() {
     let parsed = parse_oracle_text(
@@ -44169,7 +44192,7 @@ fn volo_itinerant_scholar_names_volos_journal() {
         link = definition.sub_ability.as_deref();
     }
 
-    // The note trigger is granted to the token, and its body stays red.
+    // The note trigger is granted to the token.
     let granted: Vec<&TriggerDefinition> = static_abilities
         .iter()
         .flat_map(|static_def| static_def.modifications.iter())
@@ -44189,9 +44212,28 @@ fn volo_itinerant_scholar_names_volos_journal() {
         .as_deref()
         .expect("the granted note trigger has a body");
     assert!(
-        has_unimplemented(note),
-        "the note mechanic has no engine model and must stay unimplemented: {note:#?}"
+        matches!(
+            *note.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::UnnotedCreatureType {
+                    among: crate::types::ability::CreatureTypeSource::TriggeringObject
+                },
+                persist: true,
+                ..
+            }
+        ),
+        "{note:#?}"
     );
+    let draw = &parsed.abilities[0];
+    let Effect::TargetOnly {
+        target: TargetFilter::Typed(journal),
+    } = draw.effect.as_ref()
+    else {
+        panic!("the Journal is targeted: {draw:#?}");
+    };
+    assert!(journal.properties.contains(&FilterProp::Named {
+        name: "Volo's Journal".to_string()
+    }));
 }
 
 /// SHAPE — Planechase planeswalk runtime is out of scope and the card's chaos
@@ -46548,9 +46590,17 @@ fn player_scoped_combat_caps_preserve_printed_controls() {
         "[+1]: Until your next turn, creatures can't attack you or planeswalkers you control unless their controller pays 2 life for each of those creatures.\n[−3]: Search your library for a Dragon card, reveal it, put it into your hand, then shuffle.\n[−7]: Destroy all non-Dragon creatures.\nSivitri, Dragon Master can be your commander.",
         "Sivitri, Dragon Master", &[], &["Planeswalker"], &["Sivitri"]
     );
-    assert!(sivitri.abilities.iter().any(|ability| matches!(
-        ability.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "unparsed_quantity"
-    )), "{:?}", sivitri.abilities);
+    // CR 508.1h: the life tax is read, one payment of 2 life for each attacker.
+    let read = format!("{:?}", sivitri.abilities);
+    assert!(!read.contains("Unimplemented"), "{read}");
+    assert!(
+        sivitri.abilities.iter().any(|ability| matches!(
+            ability.effect.as_ref(),
+            Effect::GenericEffect { static_abilities, .. }
+                if format!("{static_abilities:?}").contains("UnlessPermanentsPaid")
+        )),
+        "{read}"
+    );
 }
 
 /// CR 602.1 + CR 607.2d + CR 608.2c: Stalking Leonin. The cost is only the
@@ -47865,4 +47915,53 @@ fn each_opponent_dealt_combat_damage_this_game_by_a_named_creature() {
         "{source:?}"
     );
     assert!(matches!(&*execute.effect, Effect::LoseLife { .. }));
+}
+
+/// CR 508.1a: Halls of Mist — "Creatures that attacked during their
+/// controller's last turn can't attack." The relative clause is the
+/// last-turn attack history of each creature's own controller
+/// (`AttackedDuringControllersLastTurn`), the same prop the source-subject
+/// condition reads (Giant Turtle); "its controller's" is the singular form.
+#[test]
+fn halls_of_mist_subject_reads_attacked_during_controllers_last_turn() {
+    const HALLS_OF_MIST: &str = "Cumulative upkeep {1} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nCreatures that attacked during their controller's last turn can't attack.";
+    let r = parse_oracle_text(
+        HALLS_OF_MIST,
+        "Halls of Mist",
+        &["Cumulative upkeep".to_string()],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    let expected = Some(TargetFilter::Typed(
+        TypedFilter::creature().properties(vec![FilterProp::AttackedDuringControllersLastTurn]),
+    ));
+    assert!(
+        r.statics
+            .iter()
+            .any(|s| s.mode == StaticMode::CantAttack && s.affected == expected),
+        "expected CantAttack over last-turn attackers, got {:?}",
+        r.statics
+    );
+    assert!(
+        r.abilities
+            .iter()
+            .all(|a| !matches!(&*a.effect, Effect::Unimplemented { .. })),
+        "{:?}",
+        r.abilities
+    );
+    let singular = parse_oracle_text(
+        "Each creature that attacked during its controller's last turn can't attack.",
+        "Test Enchantment",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(
+        singular
+            .statics
+            .iter()
+            .any(|s| s.mode == StaticMode::CantAttack && s.affected == expected),
+        "{:?}",
+        singular.statics
+    );
 }

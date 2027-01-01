@@ -337,6 +337,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::HasAnyAttachmentOf { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -351,7 +352,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -360,6 +361,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::AttackingAlone
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -1029,7 +1031,8 @@ fn filter_prop_characteristic_reads_at(
         // CR 113.7: likewise the ability's source.
         FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => {
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => {
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 603.4: the shared quality names exactly which characteristic is
@@ -1056,7 +1059,7 @@ fn filter_prop_characteristic_reads_at(
         // object it is on), and layer 2 rewrites that (CR 613.1b). An immutable
         // right operand does not make the relation immutable.
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Owned { .. }
         | FilterProp::ExiledBy { .. }
         // CR 110.2: the entry controller is fixed history, but its `ControllerRef`
@@ -1119,6 +1122,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -1367,6 +1371,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::HasAnyAttachmentOf { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -1381,7 +1386,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -1390,6 +1395,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::AttackingAlone
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -2033,6 +2039,12 @@ fn history_claim_holds(
         ObjectHistoryClaim::MoreColorsThanCostPaidObject { more } => ability
             .and_then(|ability| ability.cost_paid_object.as_ref())
             .is_some_and(|paid| object.color.len() == paid.lki.colors.len() + *more as usize),
+        ObjectHistoryClaim::Warped => object.casting_permissions.iter().any(|permission| {
+            matches!(
+                permission,
+                crate::types::ability::CastingPermission::WarpExile { .. }
+            )
+        }),
         ObjectHistoryClaim::AttackedBattleThisTurn => object
             .history
             .as_ref()
@@ -3553,7 +3565,8 @@ fn filter_prop_contains_input(
             }
             FilterProp::Targets { filter }
             | FilterProp::TargetsOnly { filter }
-            | FilterProp::AbilitySourceMatches { filter } => filter_contains_input(
+            | FilterProp::AbilitySourceMatches { filter }
+            | FilterProp::AttachmentMatches { filter } => filter_contains_input(
                 filter,
                 predicate,
                 raw_reference,
@@ -3623,6 +3636,7 @@ fn filter_prop_contains_input(
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
             | FilterProp::NthSpellCastThisTurn { .. }
+            | FilterProp::InTopOfLibrary { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -3632,6 +3646,7 @@ fn filter_prop_contains_input(
             | FilterProp::BlockingAlone
             | FilterProp::Tapped
             | FilterProp::Untapped
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled
             | FilterProp::SaddledSource
             | FilterProp::CrewedThisTurn { .. }
@@ -4028,7 +4043,8 @@ fn quantity_ref_contains_input(
             ..
         }
         | QuantityRef::TargetObjectManaValue { filter }
-        | QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        | QuantityRef::FilteredTrackedSetSize { filter, .. }
+        | QuantityRef::RepeatedProcessSetSize { filter } => {
             scalar_filter(filter, object_information_available, slot_context)
                 || filter_contains_input(
                     filter,
@@ -4205,6 +4221,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
@@ -4537,6 +4554,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -4633,6 +4651,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -4647,7 +4666,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -5165,6 +5184,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -5174,6 +5194,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -5269,6 +5290,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -8040,6 +8062,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::CastFromZone { zone: _ }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -8049,6 +8072,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -8139,6 +8163,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -10608,12 +10633,22 @@ fn any_chosen_creature_type_matches(
         .any(|value| subtype_matches_with_changeling(value, subtypes, keywords, all_creature_types))
 }
 
-/// CR 205.3j + CR 608.2c: whether the planeswalker type chosen during this
-/// resolution is among `subtypes`. Changeling grants no planeswalker type.
-fn is_last_chosen_planeswalker_type(
+/// CR 205.3j + CR 607.2d + CR 608.2c: whether the chosen planeswalker type is among `subtypes`:
+/// the one the source keeps ("as this enchantment enters, choose a planeswalker type" —
+/// Deification), else the one chosen during this resolution. Changeling grants no planeswalker
+/// type.
+fn is_chosen_planeswalker_type(
+    kept: &[ChosenAttribute],
     choice: &Option<crate::types::ability::ChoiceValue>,
     subtypes: &[String],
 ) -> bool {
+    let kept = kept.iter().rev().find_map(|attribute| match attribute {
+        ChosenAttribute::PlaneswalkerType(value) => Some(value),
+        _ => None,
+    });
+    if let Some(chosen) = kept {
+        return subtypes.contains(chosen);
+    }
     match choice {
         Some(crate::types::ability::ChoiceValue::PlaneswalkerType(chosen)) => {
             subtypes.iter().any(|subtype| subtype == chosen)
@@ -11241,6 +11276,8 @@ pub(super) fn spell_object_matches_filter_with_view(
         return false;
     };
     let mut record = spell_cast_record_from_object_for(spell_obj, fused);
+    // CR 601.2a: "cast from your hand" reads where the cast began, not the stack it is on.
+    record.from_zone = origin_zone;
     if let Some(x) = announced_x {
         record.mana_value = spell_obj.spell_mana_value_with_announced_x(fused, x);
     }
@@ -11507,6 +11544,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
             | FilterProp::NthSpellCastThisTurn { .. }
+            | FilterProp::InTopOfLibrary { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -11516,6 +11554,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::BlockingAlone
             | FilterProp::Tapped
             | FilterProp::Untapped
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled
             | FilterProp::SaddledSource
             | FilterProp::CrewedThisTurn { .. }
@@ -11605,6 +11644,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::Transformed
             | FilterProp::TargetsOnly { .. }
             | FilterProp::AbilitySourceMatches { .. }
+            | FilterProp::AttachmentMatches { .. }
             | FilterProp::Targets { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost
@@ -11814,7 +11854,15 @@ fn spell_object_matches_property(
             is_last_chosen_land_type(&context.state.last_named_choice, &record.subtypes)
         }),
         FilterProp::IsChosenPlaneswalkerType => context.is_some_and(|context| {
-            is_last_chosen_planeswalker_type(&context.state.last_named_choice, &record.subtypes)
+            is_chosen_planeswalker_type(
+                context
+                    .state
+                    .objects
+                    .get(&context.source_id)
+                    .map_or(&[], |source| source.chosen_attributes.as_slice()),
+                &context.state.last_named_choice,
+                &record.subtypes,
+            )
         }),
         FilterProp::IsChosenCreatureType => context.is_some_and(|context| {
             context
@@ -12189,6 +12237,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         }
         FilterProp::CastThisTurn { .. } => false,
         FilterProp::NthSpellCastThisTurn { n } => record.turn_ordinal == *n,
+        FilterProp::InTopOfLibrary { .. } => false,
         FilterProp::WasPlayed => true,
         // CR 601.2a + CR 400.11: see the live-spell arm; outside the game is no zone.
         FilterProp::InZone { zone: required } => {
@@ -12227,6 +12276,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::AttackingAlone
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -12314,6 +12364,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         // CR 201.2: Source-/target-relative name predicates require
         // resolution context the spell-history scan doesn't currently plumb
@@ -13984,6 +14035,29 @@ fn filter_count_scope_actor_matches(
     }
 }
 
+/// CR 601.2i + CR 400.7d: who cast `object` this turn — the spell itself, or the permanent it
+/// became, which keeps the zone it was cast from while the spell's record stays in this turn's
+/// journal.
+pub(crate) fn caster_this_turn(state: &GameState, object: &GameObject) -> Option<PlayerId> {
+    if let Some(occurrence) = object.cast_occurrence {
+        return crate::game::ledger::cast_occurrence_is_current(state, occurrence, object.id)
+            .then_some(occurrence.caster);
+    }
+    (object.zone == Zone::Battlefield && object.cast_from_zone.is_some())
+        .then(|| {
+            state
+                .spells_cast_this_turn_by_player
+                .iter()
+                .find(|(_, records)| {
+                    records
+                        .iter()
+                        .any(|record| record.spell_object_id == Some(object.id))
+                })
+                .map(|(player, _)| *player)
+        })
+        .flatten()
+}
+
 /// CR 109.5: does `owner` stand in the relation `controller` names to the filter's
 /// source? The single authority for `FilterProp::Owned` on live objects and zone-change records.
 pub(crate) fn owned_axis_admits(
@@ -14194,16 +14268,27 @@ fn matches_filter_prop(
         // CR 601.2i + CR 707.10: cast provenance, not current control or origin
         // zone, identifies a cast; copies have no occurrence. The current-turn
         // journal lookup also rejects coordinates left over from earlier turns.
-        FilterProp::CastThisTurn { caster } => obj.cast_occurrence.is_some_and(|occurrence| {
-            owned_axis_admits(state, source, caster, occurrence.caster)
-                && crate::game::ledger::cast_occurrence_is_current(state, occurrence, object_id)
-        }),
+        FilterProp::CastThisTurn { caster } => caster_this_turn(state, obj)
+            .is_some_and(|player| owned_axis_admits(state, source, caster, player)),
         // CR 601.2i + CR 707.10: the position was fixed when the spell became cast, so a
         // later cast does not move it; an uncast copy has no occurrence.
         FilterProp::NthSpellCastThisTurn { n } => obj.cast_occurrence.is_some_and(|occurrence| {
             crate::game::ledger::spell_cast_record_at(state, occurrence, object_id)
                 .is_some_and(|record| record.turn_ordinal == *n)
         }),
+        FilterProp::InTopOfLibrary { count } => {
+            let most = crate::game::quantity::resolve_quantity(
+                state,
+                count,
+                source.controller.unwrap_or(obj.owner),
+                source.id,
+            );
+            state
+                .library_of(obj.owner)
+                .iter()
+                .take(usize::try_from(most).unwrap_or(0))
+                .any(|id| *id == object_id)
+        }
         // CR 508.1b: Attacking creatures may be scoped by defending player
         // relation ("attacking", "attacking you", "attacking your opponents").
         FilterProp::Attacking { defender, scope } => state.combat.as_ref().is_some_and(|combat| {
@@ -14294,6 +14379,14 @@ fn matches_filter_prop(
         FilterProp::BlockingAlone => combat::blocking_alone(state, object_id),
         FilterProp::Tapped => obj.tapped,
         // CR 702.171b: Matches permanents with the saddled designation.
+        // CR 702.158e: no designation is in no sector, its own included.
+        FilterProp::InSector { sector } => obj.sector.is_some_and(|held| match sector {
+            Some(sector) => held == *sector,
+            None => state
+                .objects
+                .get(&source.id)
+                .is_some_and(|source| source.sector == Some(held)),
+        }),
         FilterProp::IsSaddled => obj.is_saddled,
         // CR 702.171c: Matches a creature that saddled the filter source this turn
         // (tapped to pay the source's saddle cost — recorded in `saddled_by`,
@@ -15006,9 +15099,11 @@ fn matches_filter_prop(
         FilterProp::IsChosenLandType => {
             is_last_chosen_land_type(&state.last_named_choice, &obj.card_types.subtypes)
         }
-        FilterProp::IsChosenPlaneswalkerType => {
-            is_last_chosen_planeswalker_type(&state.last_named_choice, &obj.card_types.subtypes)
-        }
+        FilterProp::IsChosenPlaneswalkerType => is_chosen_planeswalker_type(
+            &source.chosen_attributes,
+            &state.last_named_choice,
+            &obj.card_types.subtypes,
+        ),
         FilterProp::IsChosenCreatureType => source
             .chosen_creature_type
             .as_ref()
@@ -15418,6 +15513,15 @@ fn matches_filter_prop(
         // itself; that case is answered by `matches_stack_entry_filter`. An
         // object (a card, a permanent, a spell) never matches.
         FilterProp::AbilitySourceMatches { .. } => false,
+        // CR 301.5 + CR 303.4: something attached to it matches (Artificer's Hex).
+        FilterProp::AttachmentMatches { filter } => {
+            let context = match source.ability {
+                Some(ability) => FilterContext::from_ability(ability),
+                None => FilterContext::from_source(state, source.id),
+            };
+            phased_in_attachments(state, obj)
+                .any(|attachment| matches_target_filter(state, attachment.id, filter, &context))
+        }
         // CR 105.2: shares a color with the most common color among all
         // permanents, ties included (Barrin's Unmaking, Tsabo's Assassin).
         FilterProp::SharesColorWithMostCommonColor => {
@@ -15815,7 +15919,7 @@ fn zone_change_record_matches_property(
         FilterProp::RepresentedByCard => false,
         // CR 305.1 + CR 601.2a: zone-change snapshots carry cast/play provenance
         // when the object was cast or played — not mere zone moves (reanimate).
-        FilterProp::CastThisTurn { .. } | FilterProp::NthSpellCastThisTurn { .. } => false,
+        FilterProp::CastThisTurn { .. } | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. } => false,
         FilterProp::WasPlayed => {
             record.played_from_zone.is_some() || record.cast_from_zone.is_some()
         }
@@ -15886,7 +15990,11 @@ fn zone_change_record_matches_property(
             is_last_chosen_land_type(&state.last_named_choice, &record.subtypes)
         }
         FilterProp::IsChosenPlaneswalkerType => {
-            is_last_chosen_planeswalker_type(&state.last_named_choice, &record.subtypes)
+            is_chosen_planeswalker_type(
+                &source.chosen_attributes,
+                &state.last_named_choice,
+                &record.subtypes,
+            )
         }
         FilterProp::IsChosenCreatureType => source.chosen_creature_type.as_ref().is_some_and(|chosen| {
             subtype_matches_with_changeling(
@@ -16418,7 +16526,8 @@ fn zone_change_record_matches_property(
         // declaration-time subject match folded into the trigger's `valid_card`
         // (evaluated once when attackers are declared), not a resolution
         // recheck. A departed source therefore fails closed here.
-        FilterProp::IsSaddled
+        FilterProp::InSector { .. }
+        | FilterProp::IsSaddled
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
@@ -16463,6 +16572,7 @@ fn zone_change_record_matches_property(
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         // CR 107.3 + CR 202.1: X-in-cost is a spell-cast-time predicate; it has no
         // meaning for a zone-change record (the object has already left the stack
@@ -33355,6 +33465,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::BlockingAlone
             | FilterProp::Tapped
             | FilterProp::Untapped
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled
             | FilterProp::SaddledSource
             | FilterProp::CrewedThisTurn { .. }
@@ -33458,6 +33569,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::Transformed
             | FilterProp::TargetsOnly { .. }
             | FilterProp::AbilitySourceMatches { .. }
+            | FilterProp::AttachmentMatches { .. }
             | FilterProp::Targets { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost
@@ -33472,7 +33584,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
-            | FilterProp::NthSpellCastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
             | FilterProp::Named { .. }
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget

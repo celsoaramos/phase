@@ -20942,6 +20942,7 @@ mod tests {
                     cost_paid_object: None,
                     cost_removed_counters: None,
                     batch_siblings: Vec::new(),
+                    announced_cost: None,
                 }),
             },
         };

@@ -1301,12 +1301,9 @@ fn parent_target_move_after_an_empty_exile_top_moves_nothing() {
 /// graveyard" has no "them" and moves nothing. The +1 cost is still paid
 /// (CR 606.4).
 ///
-/// The +1 parses to `Dig { keep_count: Some(0) }` followed by a mandatory
-/// `ChangeZone { ParentTarget → Graveyard }`. An empty `Dig` stamps
-/// `ParentTargetMissingReason::Dig` onto that move, and `change_zone::resolve`
-/// turns it into a no-op. Without that guard the unresolved `ParentTarget`
-/// falls back to the ability's source, and Jace puts himself into his owner's
-/// graveyard.
+/// The +1 parses to one `Dig { keep_count: Some(1), destination: Graveyard }`,
+/// whose pick is among the cards it looked at, so an empty look has nothing to
+/// pick and never reaches for the ability's source.
 #[test]
 fn jace_plus_one_on_an_empty_library_moves_nothing() {
     let mut scenario = GameScenario::new();
@@ -1325,25 +1322,19 @@ fn jace_plus_one_on_an_empty_library_moves_nothing() {
         runner.state().players[P0.0 as usize].library.is_empty(),
         "precondition: the +1 has nothing to look at"
     );
-    // Reach-guard: the +1 is the `Dig` → `ParentTarget` move shape under test.
+    // Reach-guard: the +1 is the `Dig` whose pick goes to the graveyard.
     let plus_one = &runner.state().objects[&jace].abilities[0];
     assert!(
         matches!(
             *plus_one.effect,
             Effect::Dig {
-                keep_count: Some(0),
+                keep_count: Some(1),
+                destination: Some(Zone::Graveyard),
                 ..
             }
-        ) && plus_one.sub_ability.as_ref().is_some_and(|sub| matches!(
-            *sub.effect,
-            Effect::ChangeZone {
-                destination: Zone::Graveyard,
-                target: TargetFilter::ParentTarget,
-                ..
-            }
-        ) && !sub.optional),
-        "reach-guard: the +1 must parse to Dig then a mandatory ParentTarget \
-         move to the graveyard, got {plus_one:?}"
+        ) && plus_one.sub_ability.is_none(),
+        "reach-guard: the +1 must parse to a Dig that puts one card into the \
+         graveyard, got {plus_one:?}"
     );
 
     let outcome = runner.activate(jace, 0).resolve();
@@ -1352,11 +1343,11 @@ fn jace_plus_one_on_an_empty_library_moves_nothing() {
         outcome.events().iter().any(|event| matches!(
             event,
             GameEvent::EffectResolved {
-                kind: EffectKind::ChangeZone,
+                kind: EffectKind::Dig,
                 ..
             }
         )),
-        "reach-guard: the chained move must have resolved"
+        "reach-guard: the look must have resolved"
     );
     assert_eq!(
         outcome.zone_of(jace),

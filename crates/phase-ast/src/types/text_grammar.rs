@@ -1065,6 +1065,7 @@ pub fn parse_combat_status_prefix(text: &str) -> Option<(FilterProp, usize)> {
                 | FilterProp::Untapped
                 // CR 702.171b: "saddled" designation as a type-phrase prefix
                 // ("saddled Mount", "saddled creature").
+                | FilterProp::InSector { .. }
                 | FilterProp::IsSaddled
                 | FilterProp::ProtectorMatches { .. }
                 | FilterProp::FaceDown

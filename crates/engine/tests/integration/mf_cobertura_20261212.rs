@@ -279,7 +279,7 @@ fn emrakul_world_anew_madness_needs_all_six_colorless() {
 }
 
 /// The madness line is a keyword with the six-colorless cost, not an
-/// `Unimplemented` spell ability; the protection quality stays a known gap.
+/// `Unimplemented` spell ability, and the protection quality is read.
 #[test]
 fn emrakul_world_anew_madness_line_is_read() {
     use engine::types::mana::{ManaCost, ManaCostShard};
@@ -305,6 +305,6 @@ fn emrakul_world_anew_madness_line_is_read() {
     );
     assert_eq!(
         engine::game::coverage::card_face_gaps(&face),
-        vec!["ResolverFeature:structural:inert_protection_quality_grant".to_string()]
+        Vec::<String>::new()
     );
 }

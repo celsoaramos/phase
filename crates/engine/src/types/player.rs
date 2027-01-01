@@ -178,6 +178,15 @@ pub struct Player {
     pub life_gained_this_turn: u32,
     #[serde(default)]
     pub life_lost_this_turn: u32,
+    /// CR 119.3 + CR 603.2: how many separate life-loss occurrences this player
+    /// has had this turn. Bumped once per player per event batch (simultaneous
+    /// losses, such as combat damage from several creatures, are one occurrence)
+    /// in `observe_life_losses`, before trigger matching, and reset at turn start.
+    /// A value of 1 means the triggering loss is the player's first this turn,
+    /// whether or not the trigger's source saw the earlier ones ("loses life for
+    /// the first time during each of their turns").
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub life_loss_occurrences_this_turn: u32,
     /// CR 107.14 + CR 122.1: Energy counters this player has paid or otherwise
     /// lost this turn. Bumped on every energy decrement in
     /// `GameState::apply_resolved_player_edit` and reset at turn start. Read by
@@ -225,6 +234,10 @@ pub struct Player {
     /// conditions (I Bask in Your Silent Awe).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub opponent_spells_cast_since_own_last_turn: u32,
+    /// CR 500.1 + CR 508.1c: whether this player cast a spell or put a nontoken permanent onto
+    /// the battlefield during the last turn they took (Arboria). Latched as that turn ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acted_during_last_turn: bool,
     /// CR 120.2a + CR 603.4: Combat damage dealt to this player since this
     /// player's last turn ended. Bumped in `deal_damage` whenever combat damage
     /// is dealt to the player, reset with the spells window in
@@ -374,6 +387,7 @@ impl Default for Player {
             energy: 0,
             life_gained_this_turn: 0,
             life_lost_this_turn: 0,
+            life_loss_occurrences_this_turn: 0,
             energy_paid_or_lost_this_turn: 0,
             turn_start: TurnStartRecord::default(),
             life_lost_last_turn: 0,
@@ -383,6 +397,7 @@ impl Default for Player {
             cards_drawn_last_turn: 0,
             noncombat_damage_taken_last_turn: false,
             opponent_spells_cast_since_own_last_turn: 0,
+            acted_during_last_turn: false,
             combat_damage_taken_since_own_last_turn: 0,
             upkeeps_began_at: [None; 2],
             counters_lost_this_turn: Vec::new(),

@@ -1143,6 +1143,16 @@ pub(crate) enum ImperativeAst {
     Utility(UtilityImperativeAst),
 }
 
+/// CR 607.2e + CR 122.6: where the counters a returned object is given as it
+/// enters come from, when they are noted information rather than a printed
+/// count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) enum EntryCounterNote {
+    /// "with the noted number and kind of counters on it": the counters noted
+    /// for the returned object itself.
+    NotedForReturnedObject,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) enum ImperativeFamilyAst {
     Structured(ImperativeAst),
@@ -1283,6 +1293,13 @@ pub(crate) enum ImperativeFamilyAst {
     /// Ice Cauldron's "note the type AND AMOUNT..." sibling is intentionally
     /// left unmatched (see `parse_imperative_family_ast`).
     NoteManaSpent,
+    /// CR 607.2e + CR 122.2: "note the number and kind of counters that were
+    /// on <that creature>" (Tawnos's Coffin). Noting changes nothing by itself:
+    /// the information is the object's counters as it last existed on the
+    /// battlefield, which its linked reader ("with the noted number and kind of
+    /// counters on it", [`EntryCounterNote`]) takes from the object's last known
+    /// information. Lowers to no game action.
+    NoteCounters,
     /// Digital-only Alchemy (no CR entry): "note <quantity>" — record a
     /// number for the resolving player ("note its power", Dragonborn
     /// Immolator; "note that excess damage", Mephit's Enthusiasm / Molten
@@ -1528,6 +1545,7 @@ impl ImperativeFamilyAst {
             | Self::Behold(..)
             | Self::Learn
             | Self::NoteManaSpent
+            | Self::NoteCounters
             | Self::NoteNumber { .. }
             | Self::Manifest { .. }
             | Self::ManifestDread
@@ -1898,6 +1916,11 @@ pub(crate) enum TargetedImperativeAst {
         /// a Forest land."). Lowered to a default vanilla-2/2 `face_down_profile`,
         /// refined by a trailing "It's a <type>" `FaceDownProfileSpec`.
         face_down: bool,
+        /// CR 607.2e + CR 122.6: "with the noted number and kind of counters on
+        /// it" (Tawnos's Coffin) — the returned object enters with the counters
+        /// noted for it. Lowering puts `Effect::EnterWithNotedCounters` before
+        /// the move.
+        counter_note: Option<EntryCounterNote>,
         /// CR 701.3a + CR 303.4f/i: Optional "attached to <host>" rider on the
         /// return (Gift of Immortality, Next of Kin, Lynde). When set, lowering
         /// nests `Effect::Attach { SelfRef → host }` under the ChangeZone with
@@ -3901,6 +3924,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -3954,6 +3978,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -3992,7 +4017,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -4033,7 +4058,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -4062,6 +4087,11 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }

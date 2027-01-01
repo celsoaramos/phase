@@ -3811,6 +3811,11 @@ pub fn normalize_card_name_refs_reporting(
     // Restore card name in "named ~" and "chosen name ~" clauses —
     // tilde normalization should not apply inside "named [CardName]" patterns.
     let effective_name_str = effective_name;
+    // CR 201.5c: a possessive opens another object's proper name, printed with the
+    // legend's short name ("named Volo's Journal" on Volo, Itinerant Scholar).
+    if let Some((short_name, _)) = effective_name_str.split_once(", ") {
+        result = result.replace("named ~'s ", &format!("named {short_name}'s "));
+    }
     result = result.replace("named ~", &format!("named {effective_name_str}"));
 
     result = unmask_keyword_action_walker_names(result, &walker_originals);

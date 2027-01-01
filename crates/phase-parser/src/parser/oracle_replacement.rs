@@ -149,6 +149,10 @@ fn parse_replacement_line_inner(
     let normalized = replace_self_refs(&text, card_name);
     let norm_lower = normalized.to_lowercase();
 
+    if let Some(def) = parse_first_draw_each_turn_replacement(&lower, &text) {
+        return Some(def);
+    }
+
     // CR 113.6b: "As long as ~ is in your graveyard, <replacement>" (Dearly
     // Departed) states the zone the replacement functions from. The body is a
     // replacement on OTHER objects; the gate becomes `active_zones`, never a
@@ -276,6 +280,9 @@ fn parse_replacement_line_inner(
     //     engine parks the entry on a pre-entry prompt and latches the paid
     //     amount. Dispatched beside its as-enters-choose sibling, ahead of
     //     shock lands. ---
+    if let Some(def) = parse_as_enters_revealed_name(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_pay(&norm_lower, &text) {
         return Some(def);
     }
@@ -2664,9 +2671,8 @@ fn parse_krark_coin_flip_replacement(text: &str, lower: &str) -> Option<Replacem
 /// Deliberately does NOT match the planar-dice variant ("instead roll that many
 /// planar dice plus one", Ichor Elixir): CR 706.7 excludes the planar die from
 /// every effect that refers to a numerical die result, and the planar path in
-/// `game/planechase.rs` emits `DieRolled { result: None }` without going through
-/// `Effect::RollDie`. Leaving it unmatched keeps it an honest gap rather than a
-/// silently wrong parse.
+/// `game/planechase.rs` does not go through `Effect::RollDie`. It is read as
+/// `StaticMode::ExtraPlanarDie` instead.
 fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<ReplacementDefinition> {
     let ((plus_n, rule), rest) = nom_on_lower(text, lower, |i| {
         // CR 207.2c: an optional ability word carries no rules meaning
@@ -3894,6 +3900,57 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
             .execute(execute)
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1c + CR 201.4: "As ~ enters, each opponent reveals their hand. You choose the name of
+/// a nonland card revealed this way." (Alhammarret, High Arbiter)
+pub(crate) fn is_as_enters_revealed_name(norm_lower: &str) -> bool {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((tag("~"), tag("this creature"), tag("this permanent"))),
+        tag(" enters, each opponent reveals their hand. you choose the name of a nonland card revealed this way"),
+        opt(tag(".")),
+    ))
+    .parse(norm_lower.trim())
+    .is_ok()
+}
+
+fn parse_as_enters_revealed_name(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    if !is_as_enters_revealed_name(norm_lower) {
+        return None;
+    }
+    let mut reveal = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::RevealHand {
+            target: TargetFilter::ScopedPlayer,
+            card_filter: TargetFilter::None,
+            count: None,
+            selection: Default::default(),
+            choice_optional: false,
+            reveal: true,
+            cardinality: crate::types::ability::ObjectSelectionCardinality::single(),
+        },
+    )
+    .sub_ability(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Choose {
+            chooser: ControllerRef::You,
+            choice_type: ChoiceType::RevealedNonlandCardName,
+            persist: true,
+            selection: crate::types::ability::TargetSelectionMode::Chosen,
+        },
+    ));
+    reveal.player_scope = Some(PlayerFilter::Opponent);
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(reveal)
+            .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),
     )
@@ -5509,6 +5566,30 @@ fn parse_post_replacement_rider(
     {
         return Ok(None);
     }
+    // CR 122.1 + CR 707.2: a copy takes no counters, so the entrant is given its own, as many
+    // of each kind as the copied permanent has (Dominion Saboteur).
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>("if you do, it enters with additional counters on it equal to the same number and kinds of counters the copied permanent has on it"),
+        opt(tag(".")),
+    ))
+    .parse(lower.as_str())
+    .is_ok()
+    {
+        return Ok(Some(Lowered {
+            value: AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::MoveCounters {
+                    source: TargetFilter::ParentTarget,
+                    counter_type: None,
+                    count: None,
+                    mode: crate::types::ability::CounterTransferMode::Put,
+                    selection: crate::types::ability::CounterMoveSelection::StackTarget,
+                    target: TargetFilter::SelfRef,
+                },
+            ),
+            history: Vec::new(),
+        }));
+    }
     let lowered =
         super::oracle_effect::parse_effect_chain_with_provenance(trimmed, AbilityKind::Spell);
     let mut def = lowered.value;
@@ -5730,7 +5811,8 @@ fn parse_enters_tapped_if_controls(
         return None;
     }
 
-    let condition = parse_if_controls_count_condition(norm_lower)?;
+    let condition = parse_if_controls_count_condition(norm_lower)
+        .or_else(|| parse_leading_state_condition(norm_lower))?;
 
     Some(
         ReplacementDefinition::new(ReplacementEvent::Moved)
@@ -5842,6 +5924,25 @@ fn parse_if_controls_count_condition(norm_lower: &str) -> Option<ReplacementCond
     let filter = inject_controller(filter, ControllerRef::You);
 
     Some(ReplacementCondition::IfControlsMatching { minimum, filter })
+}
+
+/// CR 614.1c: "If you were the starting player, this land enters tapped." (Desert Cenote,
+/// Potential Horizon, Rising Chicane) — any condition the shared grammar reads whole.
+fn parse_leading_state_condition(norm_lower: &str) -> Option<ReplacementCondition> {
+    let (_, condition) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>("if "),
+        super::oracle_nom::condition::parse_inner_condition,
+        (
+            tag(", ~ "),
+            alt((tag("enters tapped"), tag("enters the battlefield tapped"))),
+            opt(char('.')),
+        ),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    Some(ReplacementCondition::OnlyIfStatic {
+        condition: Box::new(condition),
+    })
 }
 
 /// Extract check land condition: "unless you control a [LandType] or a [LandType]"
@@ -10121,6 +10222,7 @@ fn replacement_condition_from_static(
         | StaticCondition::DayNightIs { .. }
         | StaticCondition::RecipientHasCounters { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
@@ -17496,6 +17598,7 @@ fn parse_static_copy_source(input: &str) -> OracleResult<'_, FirstTimeCopySource
         value(TargetFilter::AttachedTo, tag("enchanted permanent")),
         value(TargetFilter::AttachedTo, tag("enchanted creature")),
         value(TargetFilter::AttachedTo, tag("enchanted artifact")),
+        value(TargetFilter::AttachedTo, tag("equipped creature")),
     ))
     .parse(input)?;
     Ok((input, FirstTimeCopySource::Static(host)))
@@ -17563,25 +17666,35 @@ fn parse_first_time_token_copy_of_host_replacement(
     lower: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
-    let ((active_player_req, source), remainder) = nom_on_lower(original_text, lower, |input| {
-        // Axis A — the window, nested under the one shared prefix.
-        let (input, _) = tag("the first time you would create one or more tokens ").parse(input)?;
-        // CR 102.1: the active player is the player whose turn it is, so
-        // "during each of your turns" scopes the window to the controller's own
-        // turns while a bare "each turn" leaves it unscoped.
-        let (input, active_player_req) = alt((
-            value(Some(ControllerRef::You), tag("during each of your turns")),
-            value(None, tag("each turn")),
-        ))
-        .parse(input)?;
-        let (input, _) = tag(", you may instead ").parse(input)?;
+    let ((attached, active_player_req, source), remainder) =
+        nom_on_lower(original_text, lower, |input| {
+            // CR 301.5f: "As long as ~ is attached to a creature, …" (Mirrormind Crown) — an
+            // Equipment on nothing leaves the tokens as they would be.
+            let (input, attached) = opt((
+                tag("as long as "),
+                alt((tag("~"), tag("this equipment"), tag("this aura"))),
+                tag(" is attached to a creature, "),
+            ))
+            .parse(input)?;
+            // Axis A — the window, nested under the one shared prefix.
+            let (input, _) =
+                tag("the first time you would create one or more tokens ").parse(input)?;
+            // CR 102.1: the active player is the player whose turn it is, so
+            // "during each of your turns" scopes the window to the controller's own
+            // turns while a bare "each turn" leaves it unscoped.
+            let (input, active_player_req) = alt((
+                value(Some(ControllerRef::You), tag("during each of your turns")),
+                value(None, tag("each turn")),
+            ))
+            .parse(input)?;
+            let (input, _) = tag(", you may instead ").parse(input)?;
 
-        // Axis B — the copy source.
-        let (input, source) =
-            alt((parse_chosen_copy_source, parse_static_copy_source)).parse(input)?;
-        let (input, _) = opt(char('.')).parse(input)?;
-        Ok((input, (active_player_req, source)))
-    })?;
+            // Axis B — the copy source.
+            let (input, source) =
+                alt((parse_chosen_copy_source, parse_static_copy_source)).parse(input)?;
+            let (input, _) = opt(char('.')).parse(input)?;
+            Ok((input, (attached.is_some(), active_player_req, source)))
+        })?;
 
     if !remainder.trim().is_empty() {
         return None;
@@ -17614,12 +17727,49 @@ fn parse_first_time_token_copy_of_host_replacement(
         }
     };
 
+    let first = ReplacementCondition::FirstTokenCreationEachTurn { active_player_req };
+    let condition = if attached {
+        ReplacementCondition::And {
+            conditions: vec![
+                ReplacementCondition::OnlyIfStatic {
+                    condition: Box::new(StaticCondition::SourceAttachedToCreature),
+                },
+                first,
+            ],
+        }
+    } else {
+        first
+    };
     Some(
         ReplacementDefinition::new(ReplacementEvent::CreateToken)
             .token_owner_scope(ControllerRef::You)
-            .condition(ReplacementCondition::FirstTokenCreationEachTurn { active_player_req })
+            .condition(condition)
             .execute(execute)
             .mode(ReplacementMode::Optional { decline: None })
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1a + CR 121.6b: "The first time you would draw a card each turn, instead
+/// <instructions>" (Scion of Halaster) — the draw is replaced whole, "Then draw a card"
+/// among the instructions included.
+fn parse_first_draw_each_turn_replacement(
+    lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let ((), instead) = nom_on_lower(original_text, lower, |input| {
+        value(
+            (),
+            tag("the first time you would draw a card each turn, instead "),
+        )
+        .parse(input)
+    })?;
+    let execute = crate::parser::oracle_effect::parse_effect_chain(instead, AbilityKind::Spell);
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Draw)
+            .draw_scope(DrawReplacementScope::IndividualDraw)
+            .condition(ReplacementCondition::FirstDrawEachTurn)
+            .execute(execute)
             .description(original_text.to_string()),
     )
 }
@@ -18344,8 +18494,16 @@ fn parse_counter_replacement(lower: &str, original_text: &str) -> Option<Replace
         // wordings ("counters would be put on ...", Constrictor) stay
         // cause-blind. The gate arm reads the placement's `CounterCause` at
         // runtime.
-        if matches!(anchor, CounterScopeAnchor::EffectWorded) {
-            def = def.condition(ReplacementCondition::EffectCausedPlacement);
+        match anchor {
+            CounterScopeAnchor::EffectWorded => {
+                def = def.condition(ReplacementCondition::EffectCausedPlacement);
+            }
+            CounterScopeAnchor::ModularTrigger => {
+                def = def.condition(ReplacementCondition::PlacedByTaggedAbility {
+                    tag: crate::types::ability::AbilityTag::Modular,
+                });
+            }
+            CounterScopeAnchor::Bare => {}
         }
     }
     // CR 614.1a: Vorinclex/Halving Season count doublers-and-halvers scope by the
@@ -18386,6 +18544,8 @@ fn parse_counter_replacement(lower: &str, original_text: &str) -> Option<Replace
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CounterScopeAnchor {
     EffectWorded,
+    /// CR 702.43a: "a modular triggered ability would put ..." (Zabaz, the Glimmerwasp).
+    ModularTrigger,
     Bare,
 }
 
@@ -18426,6 +18586,13 @@ fn parse_counter_replacement_scope_anchor(input: &str) -> OracleResult<'_, Count
         value(
             CounterScopeAnchor::EffectWorded,
             tag("an effect would put a counter on "),
+        ),
+        value(
+            CounterScopeAnchor::ModularTrigger,
+            preceded(
+                tag("a modular triggered ability "),
+                parse_actor_typed_counter_put_head,
+            ),
         ),
         // CR 614.1a + CR 122.6: the actor-worded form naming a counter kind,
         // "you would put one or more +1/+1 counters on <permanent>" (Prairie
@@ -21555,6 +21722,9 @@ fn parse_event_substitution_replacement(
     if let Some(def) = parse_you_would_lose_the_game_instead(norm_lower, original_text) {
         return Some(def);
     }
+    if let Some(def) = parse_life_would_fall_instead(norm_lower, original_text) {
+        return Some(def);
+    }
 
     // CR 611.2a: "The next time you would lose the game this turn, instead …"
     // states its own window, so it is created by the resolving spell
@@ -21602,6 +21772,63 @@ fn parse_you_would_lose_the_game_instead(
         Ok((i, ()))
     })?;
     game_loss_instead_definition(rest, original_text)
+}
+
+/// CR 119.3 + CR 614.1a: "If your life total would be reduced to 0 or less, instead transform
+/// this creature and your life total becomes 3. Then if this creature didn't transform this
+/// way, you lose the game." (Enduring Angel)
+///
+/// Damage is still dealt; it is the loss of life it would cause that is replaced (CR 120.3a).
+/// The face the permanent transforms from is the one with this ability, so the permanent is
+/// transformed afterwards exactly when it transformed this way (CR 701.27g).
+fn parse_life_would_fall_instead(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (at_most, becomes)) = all_consuming((
+        delimited(
+            tag::<_, _, OracleError<'_>>("if your life total would be reduced to "),
+            nom_primitives::parse_number,
+            tag(" or less, instead transform ~ and your life total becomes "),
+        ),
+        terminated(
+            nom_primitives::parse_number,
+            (
+                tag(". then if ~ didn't transform this way, you lose the game"),
+                opt(tag(".")),
+            ),
+        ),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    let mut execute = super::oracle_effect::parse_effect_chain(
+        &format!("transform ~. your life total becomes {becomes}"),
+        AbilityKind::Spell,
+    );
+    let mut loss =
+        super::oracle_effect::parse_effect_chain("you lose the game", AbilityKind::Spell);
+    if !matches!(*execute.effect, Effect::Transform { .. })
+        || !matches!(*loss.effect, Effect::LoseTheGame { .. })
+    {
+        return None;
+    }
+    loss.condition = Some(AbilityCondition::Not {
+        condition: Box::new(AbilityCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::permanent().properties(vec![FilterProp::Transformed]),
+            ),
+        }),
+    });
+    loss.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+    execute.sub_ability.as_deref_mut()?.sub_ability = Some(Box::new(loss));
+    let mut def = ReplacementDefinition::new(ReplacementEvent::LoseLife)
+        .execute(execute)
+        .condition(ReplacementCondition::LifeWouldFallTo {
+            at_most: i32::try_from(at_most).ok()?,
+        })
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    Some(def)
 }
 
 /// CR 104.3 + CR 614.1a + CR 614.6: the "you would lose the game … instead
@@ -21868,6 +22095,9 @@ fn parse_mana_replacement(norm_lower: &str, original_text: &str) -> Option<Repla
 /// clause must be consumed whole.
 pub(crate) fn parse_tapped_land_mana_rewrite(norm_lower: &str) -> Option<ReplacementDefinition> {
     use crate::types::ability::ReplacedMana;
+    if let Some(collapsed) = parse_collapsed_land_mana(norm_lower) {
+        return Some(collapsed);
+    }
     let (rest, (_, tapper, _)) = (
         opt(tag::<_, _, OracleError<'_>>("if ")),
         alt((
@@ -21917,6 +22147,35 @@ pub(crate) fn parse_tapped_land_mana_rewrite(norm_lower: &str) -> Option<Replace
             })
             .mana_replacement_scope(ManaReplacementScope::TappedForMana)
             .valid_card(TargetFilter::Typed(typed)),
+    )
+}
+
+/// CR 106.12b + CR 614.1a: "If a land is tapped for [two or more ]mana, it produces <mana>
+/// instead of any other type and amount." (Damping Sphere, Contamination) — one mana replaces
+/// the whole production.
+fn parse_collapsed_land_mana(norm_lower: &str) -> Option<ReplacementDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        preceded(
+            tag("if a land is tapped for "),
+            alt((value(2, tag("two or more mana")), value(1, tag("mana")))),
+        ),
+        preceded(
+            tag(", it produces "),
+            alt((parse_braced_mana_type, parse_colorless_mana)),
+        ),
+        tag(" instead of any other type and amount"),
+        opt(char('.')),
+    ))
+    .parse(norm_lower.trim());
+    let (_, (at_least, mana_type, ..)) = parsed.ok()?;
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::ProduceMana)
+            .mana_modification(ManaModification::CollapseTo {
+                mana_type,
+                at_least,
+            })
+            .mana_replacement_scope(ManaReplacementScope::TappedForMana)
+            .valid_card(TargetFilter::Typed(TypedFilter::land())),
     )
 }
 

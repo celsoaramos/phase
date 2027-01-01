@@ -93,6 +93,9 @@ pub(super) fn finish_resolving_stack_entry(
 ) {
     let entry = state.resolving_stack_entry.take();
     let firing = state.resolving_trigger_firing.take();
+    if let Some(entry) = &entry {
+        crate::game::effects::command_player::finish(state, entry.id);
+    }
     // CR 608.2n: an owed final part belongs to this carrier and ends with it.
     state.resolving_spell_final_part = None;
     // CR 608.2n: the resolution's object pin ends with its carrier.
@@ -2364,6 +2367,14 @@ fn resolved_spell_destination(
         // unreachable for permanent spells. Does NOT redirect on counter
         // (CR 701.6a) or fizzle (CR 608.2b) — buyback applies only "as it
         // resolves."
+        Zone::Hand
+    } else if state
+        .objects
+        .get(&entry_id)
+        .is_some_and(|spell| spell.returns_to_hand_as_it_resolves)
+    {
+        // CR 614.1a + CR 608.2n: an effect that waited for this cast puts the card into its
+        // owner's hand instead, as it resolves (Soulfire Grand Master).
         Zone::Hand
     } else {
         // CR 608.2n: Non-permanent spells are put into owner's graveyard.

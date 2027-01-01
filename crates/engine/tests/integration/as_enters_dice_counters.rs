@@ -2948,10 +2948,8 @@ fn a_refused_drain_keeps_the_released_entry_beside_the_dies_context() {
 /// R2 (coverage half). The as-enters roll line leaves no `enters_with_clause`
 /// gap on any class face; the game-side gap authority (`card_face_gaps`)
 /// agrees with the parse. Temp of the Damned's upkeep "If you can't,
-/// sacrifice it" rider is a separate strict-failure gap
-/// (`cant_rider_without_zone_change_antecedent`, CR 608.2c): its generic guard
-/// reads the zone-change ledger, which a counter removal never writes, so it
-/// stays a gap until the guard is repaired. Jumbo Imp's end-step line ("remove
+/// sacrifice it" rider reads whether its single-counter removal was performed
+/// (CR 608.2c), so it carries no gap either. Jumbo Imp's end-step line ("remove
 /// a number of +1/+1 counters … equal to the result") now reads the roll as
 /// its count, so the card carries no gap.
 #[test]
@@ -2970,7 +2968,7 @@ fn as_enters_roll_faces_carry_no_enters_with_gap() {
             "Temp of the Damned",
             TEMP_OF_THE_DAMNED,
             vec![],
-            vec!["Effect:cant_rider_without_zone_change_antecedent"],
+            Vec::<&str>::new(),
         ),
     ] {
         let keyword_names: Vec<String> = keyword_names.iter().map(|k| k.to_string()).collect();

@@ -83,6 +83,7 @@ fn draw_effect(cards: i32) -> Effect {
 fn draw_cost(cards: i32) -> AbilityCost {
     AbilityCost::EffectCost {
         effect: Box::new(draw_effect(cards)),
+        constraint: None,
     }
 }
 
@@ -1096,6 +1097,7 @@ fn accepting_a_skipped_draw_cost_activation_reaches_the_stack() {
             )
             .cost(AbilityCost::EffectCost {
                 effect: Box::new(draw_effect(1)),
+                constraint: None,
             }),
         )
         .id();
@@ -1410,6 +1412,7 @@ fn a_draw_cost_activation_resumes_after_abundance_bottom_order() {
             )
             .cost(AbilityCost::EffectCost {
                 effect: Box::new(draw_effect(1)),
+                constraint: None,
             }),
         )
         .id();
@@ -1623,6 +1626,7 @@ fn a_composite_draw_cost_activation_resumes_its_retained_suffix() {
                 costs: vec![
                     AbilityCost::EffectCost {
                         effect: Box::new(draw_effect(1)),
+                        constraint: None,
                     },
                     AbilityCost::PayLife {
                         amount: QuantityExpr::Fixed { value: 1 },
@@ -1729,6 +1733,7 @@ fn a_composite_draw_cost_activation_resumes_after_the_source_leaves() {
                 costs: vec![
                     AbilityCost::EffectCost {
                         effect: Box::new(draw_effect(1)),
+                        constraint: None,
                     },
                     AbilityCost::PayLife {
                         amount: QuantityExpr::Fixed { value: 1 },
@@ -1836,6 +1841,7 @@ fn a_nonactive_composite_draw_cost_activation_resumes_its_retained_suffix() {
                 costs: vec![
                     AbilityCost::EffectCost {
                         effect: Box::new(draw_effect(1)),
+                        constraint: None,
                     },
                     AbilityCost::PayLife {
                         amount: QuantityExpr::Fixed { value: 1 },

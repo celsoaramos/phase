@@ -11215,7 +11215,7 @@ fn karplusan_upkeep(pay: bool, thumb: bool, coins: &[bool], keeps: &[usize]) -> 
             assert!(
                 costs.iter().all(|leg| matches!(
                     leg,
-                    AbilityCost::EffectCost { effect } if matches!(**effect, Effect::FlipCoins { .. })
+                    AbilityCost::EffectCost { effect, .. } if matches!(**effect, Effect::FlipCoins { .. })
                 )),
                 "each leg flips a coin: {costs:?}"
             );

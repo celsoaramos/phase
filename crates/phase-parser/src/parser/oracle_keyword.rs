@@ -4,8 +4,8 @@ use crate::parser::oracle_nom::error::{OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_till, take_until, take_while1};
 use nom::character::complete::{alpha1, alphanumeric1, space0, space1};
-use nom::combinator::{all_consuming, eof, not, opt, peek, recognize, value};
-use nom::sequence::{preceded, terminated};
+use nom::combinator::{all_consuming, eof, map, not, opt, peek, recognize, value};
+use nom::sequence::{delimited, preceded, terminated};
 use nom::Parser;
 
 use super::oracle_cost::{
@@ -1008,6 +1008,7 @@ fn parse_ward_cost_single(lower: &str) -> Option<WardCost> {
             | AbilityCost::Behold { .. }
             | AbilityCost::OneOf { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::EffectCost { .. }
             | AbilityCost::PerCounter { .. }
@@ -1808,6 +1809,27 @@ fn parse_targeting_restriction_body(
             opponents_only,
         },
     ))
+}
+
+/// CR 101.2: "can't be countered by <quality> spells" — the same qualities, read as what may
+/// not counter.
+pub(crate) fn parse_countering_restriction(
+    input: &str,
+) -> OracleResult<'_, crate::types::statics::TargetingRestriction> {
+    map(
+        delimited(
+            tag("can't be countered by "),
+            parse_restriction_quality,
+            tag(" spells"),
+        ),
+        |quality| crate::types::statics::TargetingRestriction {
+            spells: true,
+            abilities: false,
+            quality,
+            opponents_only: false,
+        },
+    )
+    .parse(input)
 }
 
 /// The color-qualified restriction in a "can't be the target of …" predicate,
@@ -3592,7 +3614,7 @@ fn is_numeric_count_keyword(name: &str) -> bool {
 
 fn normalize_escalate_cost(cost: AbilityCost) -> AbilityCost {
     match cost {
-        AbilityCost::EffectCost { effect } => match *effect {
+        AbilityCost::EffectCost { effect, .. } => match *effect {
             // CR 701.26a: a single-target tap effect-cost becomes a typed
             // tap-creatures cost. Untap / mass scopes keep the effect-cost form.
             Effect::SetTapState {
@@ -3605,6 +3627,7 @@ fn normalize_escalate_cost(cost: AbilityCost) -> AbilityCost {
             },
             effect => AbilityCost::EffectCost {
                 effect: Box::new(effect),
+                constraint: None,
             },
         },
         other => other,
@@ -6057,11 +6080,16 @@ mod tests {
                     zone: crate::types::zones::Zone::Stack,
                 }]
         )));
-        assert!(
-            keywords.contains(&Keyword::Protection(ProtectionTarget::CardType(
-                "permanents that were cast this turn".to_string()
-            )))
-        );
+        // CR 601.2i: the qualifier is a filter of its own, whoever cast the permanent.
+        assert!(keywords.iter().any(|kw| matches!(
+            kw,
+            Keyword::Protection(ProtectionTarget::Filter(crate::types::ability::TargetFilter::Typed(t)))
+                if t.type_filters == vec![crate::types::ability::TypeFilter::Permanent]
+                    && matches!(
+                        t.properties[..],
+                        [crate::types::ability::FilterProp::AnyOf { .. }]
+                    )
+        )));
     }
 
     #[test]

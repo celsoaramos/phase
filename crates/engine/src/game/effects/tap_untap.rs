@@ -272,6 +272,7 @@ pub(crate) fn process_one_tap(
     if crate::game::restrictions::object_cant_tap(state, object_id) {
         return Ok(TapUntapOutcome::Complete);
     }
+    super::turn_face_up::unmask(state, object_id, events);
     let proposed = ProposedEvent::Tap {
         object_id,
         applied: HashSet::new(),

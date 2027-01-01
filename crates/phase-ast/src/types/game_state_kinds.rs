@@ -72,6 +72,10 @@ pub enum NextSpellModifier {
     /// for the next qualifying spell; the modifier is used up by that cast
     /// whether or not the alternative is chosen.
     AlternativeCost { cost: super::ability::AbilityCost },
+    /// CR 614.1a + CR 608.2n: "The next time you cast an instant or sorcery spell from your hand
+    /// this turn, put that card into your hand instead of into your graveyard as it resolves"
+    /// (Soulfire Grand Master). Nothing but the resolution's own last step is replaced.
+    ReturnsToHandAsItResolves,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +126,17 @@ pub enum TargetSelectionConstraint {
     /// ability itself; added as its targets are announced, and only when a legal
     /// set of targets can meet it.
     IncludesOneOf { objects: Vec<ObjectId> },
+    /// CR 608.2d + CR 205.2a / CR 105.1: the chosen cards have at least
+    /// `minimum` distinct members of `category` among them — "exile any number
+    /// of cards from your graveyard with four or more card types among them"
+    /// (Winter, Cynical Opportunist). A relation of the whole chosen set, read
+    /// once the choice is complete: a smaller set can still grow into a legal
+    /// one, so no prefix of a choice is refused for it. Choosing no card at all
+    /// performs nothing and is not held to the minimum.
+    MinimumDistinctCategories {
+        category: IterationCategory,
+        minimum: u32,
+    },
 }
 
 #[derive(Deserialize)]
@@ -160,6 +175,10 @@ enum TargetSelectionConstraintWire {
     IncludesOneOf {
         objects: Vec<ObjectId>,
     },
+    MinimumDistinctCategories {
+        category: IterationCategory,
+        minimum: u32,
+    },
 }
 
 impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
@@ -192,6 +211,9 @@ impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
             },
             TargetSelectionConstraintWire::IncludesOneOf { objects } => {
                 Self::IncludesOneOf { objects }
+            }
+            TargetSelectionConstraintWire::MinimumDistinctCategories { category, minimum } => {
+                Self::MinimumDistinctCategories { category, minimum }
             }
             TargetSelectionConstraintWire::SharesQualities {
                 qualities,

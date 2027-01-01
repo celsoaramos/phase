@@ -16554,6 +16554,7 @@ mod tests {
                     modifications: rider,
                     cast_filter,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
                 member_pool: candidates,
                 per_owner: None,
