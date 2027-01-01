@@ -2865,6 +2865,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -3307,6 +3308,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -3681,6 +3683,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         // CR 508.1: declaration-time attacker snapshots.
         | QuantityRef::AttackedThisTurn { .. }
@@ -4016,6 +4019,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -8230,6 +8234,18 @@ fn resolve_ref(
             targets,
             ability,
             |p| u32_to_i32_saturating(p.life_gained_this_turn),
+        ),
+        // CR 119.4 + CR 608.2c: the life each player paid at this resolution's
+        // "pay any amount of life" instructions, over every pass of a repeated
+        // process (Plague of Vermin's "for each 1 life they paid this way").
+        QuantityRef::LifePaidThisWay { player } => resolve_per_player_history_scalar(
+            state,
+            player,
+            controller,
+            ctx,
+            targets,
+            ability,
+            |p| u32_to_i32_saturating(state.life_paid_this_way(p.id)),
         ),
         // CR 121.1 + CR 800.4i + CR 102.3: draw history keeps departed opponents,
         // but a teammate's draws are not an opponent's.

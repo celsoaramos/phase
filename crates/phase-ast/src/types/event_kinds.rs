@@ -123,6 +123,39 @@ pub enum PlayerActionKind {
     /// land for mana this turn", Desolation). Recorded once per such
     /// activation, from the single `TappedForMana` event it emits.
     TappedLandForMana,
+    /// CR 119.4: A player paid an amount of life greater than 0 at a
+    /// resolution's "pay any amount of life" instruction. Paying 0 life is no
+    /// payment here (CR 119.4b lets a player always pay 0), so "repeat this
+    /// process until no one pays life" (Plague of Vermin) reads the players who
+    /// paid more than 0 on the pass that just ended.
+    PaidLife,
+}
+
+impl PlayerActionKind {
+    /// CR 608.2c: whether a repeated process's pass performs this action anew —
+    /// a pass's predicate reads only that pass's coin flips (Mana Clash) and life
+    /// payments (Plague of Vermin), never an earlier pass's.
+    pub fn is_per_pass(self) -> bool {
+        match self {
+            Self::FlippedCoin { .. } | Self::PaidLife => true,
+            Self::AcceptedOptionalEffect
+            | Self::SearchedLibrary
+            | Self::Scry
+            | Self::Surveil
+            | Self::CollectEvidence
+            | Self::ShuffledLibrary
+            | Self::Proliferate
+            | Self::Investigate
+            | Self::Forage
+            | Self::Draw
+            | Self::Discard
+            | Self::FaceDilemma
+            | Self::TurnFaceUp
+            | Self::Foretell
+            | Self::RollDie
+            | Self::TappedLandForMana => false,
+        }
+    }
 }
 
 /// CR 701.30d: Result of a clash — whether the controller won, lost, or tied.

@@ -663,3 +663,166 @@ fn add_blue_spell(runner: &mut GameRunner) -> ObjectId {
     };
     id
 }
+
+// ── Plague of Vermin ────────────────────────────────────────────────────────
+
+const PLAGUE_OF_VERMIN: &str = "Starting with you, each player may pay any amount of life. Repeat this process until no one pays life. Each player creates a 1/1 black Rat creature token for each 1 life they paid this way.";
+
+/// Casts Plague of Vermin from P0 on a three-player table and answers every
+/// life prompt from `rounds`: `rounds[r][p]` is what player `p` pays on round
+/// `r` (0 declines). Returns the players in the order they were asked.
+fn resolve_plague(rounds: &[[u32; 3]]) -> (GameRunner, Vec<PlayerId>) {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Plague of Vermin", false, PLAGUE_OF_VERMIN)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut asked = Vec::new();
+    let mut answered = [0usize; 3];
+    for _ in 0..80 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+                return (runner, asked);
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                let planned = rounds
+                    .get(answered[player.0 as usize])
+                    .map_or(0, |round| round[player.0 as usize]);
+                asked.push(player);
+                if planned == 0 {
+                    answered[player.0 as usize] += 1;
+                }
+                GameAction::DecideOptionalEffect {
+                    accept: planned > 0,
+                }
+            }
+            WaitingFor::PayAmountChoice { player, max, .. } => {
+                let round = answered[player.0 as usize];
+                let planned = rounds.get(round).map_or(0, |r| r[player.0 as usize]);
+                assert!(planned <= max, "{player:?} can pay up to their life");
+                answered[player.0 as usize] += 1;
+                GameAction::SubmitPayAmount { amount: planned }
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    panic!("Plague of Vermin did not finish resolving");
+}
+
+fn rats(runner: &GameRunner, controller: PlayerId) -> usize {
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .map(|id| &state.objects[id])
+        .filter(|object| object.controller == controller && object.name == "Rat")
+        .inspect(|rat| {
+            assert!(rat.is_token);
+            assert_eq!((rat.power, rat.toughness), (Some(1), Some(1)));
+            assert_eq!(rat.color, vec![ManaColor::Black]);
+        })
+        .count()
+}
+
+/// CR 119.4 + CR 608.2c + CR 101.4: starting with the caster, each player may
+/// pay any amount of life; the round repeats until a whole round passes with
+/// no one paying. A player who declined may pay on a later round (P1), and
+/// each player gets one Rat for each 1 life they paid over every round: P0
+/// paid 2 then 1, P1 paid 1 on the second round only, P2 paid 3 once.
+#[test]
+fn plague_of_vermin_repeats_until_no_one_pays_and_each_player_gets_a_rat_per_life_paid() {
+    let (runner, asked) = resolve_plague(&[[2, 0, 3], [1, 1, 0], [0, 0, 0]]);
+
+    assert_eq!(
+        asked,
+        [P0, P1, P2, P0, P1, P2, P0, P1, P2],
+        "three rounds, each starting with the caster; the third pays nothing"
+    );
+    assert_eq!([P0, P1, P2].map(|p| life(&runner, p)), [17, 19, 17]);
+    assert_eq!([P0, P1, P2].map(|p| rats(&runner, p)), [3, 1, 3]);
+}
+
+/// CR 608.2c + CR 119.4b: when no one pays on the first round the process
+/// ends at once: no life changes and no Rats.
+#[test]
+fn plague_of_vermin_ends_after_a_round_with_no_payment() {
+    let (runner, asked) = resolve_plague(&[[0, 0, 0]]);
+
+    assert_eq!(asked, [P0, P1, P2]);
+    assert_eq!([P0, P1, P2].map(|p| life(&runner, p)), [20, 20, 20]);
+    assert_eq!([P0, P1, P2].map(|p| rats(&runner, p)), [0, 0, 0]);
+}
+
+/// CR 608.2c: a round in which only one player pays is a round in which
+/// someone paid, so the process goes on; the tokens wait for its end and
+/// count only what each player paid.
+#[test]
+fn plague_of_vermin_one_payer_keeps_the_process_going() {
+    let (runner, asked) = resolve_plague(&[[0, 0, 4], [0, 0, 0]]);
+
+    assert_eq!(asked, [P0, P1, P2, P0, P1, P2]);
+    assert_eq!([P0, P1, P2].map(|p| life(&runner, p)), [20, 20, 16]);
+    assert_eq!([P0, P1, P2].map(|p| rats(&runner, p)), [0, 0, 4]);
+}
+
+#[test]
+fn plague_of_vermin_parses_the_loop_and_the_per_player_count() {
+    use engine::types::ability::PlayerScope;
+    use engine::types::ability::{QuantityExpr, QuantityRef, RepeatContinuation};
+    let parsed = parse_oracle_text(
+        PLAGUE_OF_VERMIN,
+        "Plague of Vermin",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    let root = parsed.abilities.first().expect("spell ability");
+    assert!(
+        matches!(
+            root.repeat_until,
+            Some(RepeatContinuation::WhileCondition { .. })
+        ),
+        "{root:?}"
+    );
+    let mut nodes = Vec::new();
+    let mut current = Some(root);
+    while let Some(node) = current {
+        nodes.push(node);
+        current = node.sub_ability.as_deref();
+    }
+    assert!(
+        nodes
+            .iter()
+            .all(|node| !matches!(node.effect.as_ref(), Effect::Unimplemented { .. })),
+        "{nodes:?}"
+    );
+    assert!(
+        matches!(
+            nodes.last().map(|node| node.effect.as_ref()),
+            Some(Effect::Token {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::LifePaidThisWay {
+                        player: PlayerScope::ScopedPlayer
+                    }
+                },
+                ..
+            })
+        ),
+        "{:?}",
+        nodes.last()
+    );
+}

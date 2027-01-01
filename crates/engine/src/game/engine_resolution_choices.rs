@@ -6049,7 +6049,20 @@ pub(super) fn handle_resolution_choice(
                     // (replacement pipeline + CantLoseLife) — NOT inline life
                     // subtraction.
                     let resume_at_resolution_depth = state.resolution_stack.len();
-                    match crate::game::life_costs::pay_life_as_cost(state, player, amount, events) {
+                    let paid =
+                        crate::game::life_costs::pay_life_as_cost(state, player, amount, events);
+                    // CR 119.4 + CR 118.11: every paid outcome paid the life, even
+                    // while a replacement of the loss is still resolving, so this
+                    // is the amount the player "paid this way".
+                    if matches!(
+                        paid,
+                        crate::game::life_costs::PayLifeCostResult::Paid { .. }
+                            | crate::game::life_costs::PayLifeCostResult::PaidWithDeferredSubstitution { .. }
+                            | crate::game::life_costs::PayLifeCostResult::DeferredReplacementChoice { .. }
+                    ) {
+                        state.record_life_paid_this_way(player, amount);
+                    }
+                    match paid {
                         crate::game::life_costs::PayLifeCostResult::Paid { .. } => {}
                         crate::game::life_costs::PayLifeCostResult::PaidWithDeferredSubstitution {
                             ..

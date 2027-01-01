@@ -21142,6 +21142,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // an unrelated resolution's numbers or none, so the two legs cannot agree.
         // The `player` payload is irrelevant to that verdict: the ledger itself is
         // resolution-scoped whichever player the scope selects.
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         // CR 701.38: the vote tally is published by the resolution that ran the
         // vote block.

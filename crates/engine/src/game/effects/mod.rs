@@ -31530,12 +31530,15 @@ fn resolve_ability_chain_with_root_result(
                     // doesn't reach the flip can't satisfy the gate on a prior
                     // iteration's stale result.
                     state.resolution_coin_flip = None;
-                    // CR 705.2 + CR 608.2c: the same boundary for "each player
-                    // whose coin comes up tails" — a player's flip of a prior
-                    // round is not a flip of this one (Mana Clash).
-                    state.player_actions_this_way.retain(|(_, action)| {
-                        !matches!(action, PlayerActionKind::FlippedCoin { .. })
-                    });
+                    // CR 705.2 + CR 119.4 + CR 608.2c: the same boundary for
+                    // "each player whose coin comes up tails" and "until no one
+                    // pays life" — a player's flip or payment of a prior round is
+                    // not one of this round (Mana Clash, Plague of Vermin). The
+                    // amounts paid stay in `life_paid_this_way`: "they paid this
+                    // way" sums every round.
+                    state
+                        .player_actions_this_way
+                        .retain(|(_, action)| !action.is_per_pass());
                     // CR 608.2c: intra-loop boundary — a `RepeatDirectiveReached`
                     // predicate reads only THIS pass's directive. Every pass
                     // (first entry, driver re-entry, paused-pass drain) passes
@@ -32261,6 +32264,9 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     state.repeated_process = None;
     state.settled_discards_this_way = None;
     state.die_rolls_this_way = None;
+    // CR 119.4 + CR 608.2c: "life they paid this way" reads only the payments
+    // of this resolution.
+    state.life_paid_this_way = None;
     // CR 120.1 + CR 608.2c: "dealt damage this way" reads only the damage this
     // resolution deals.
     state.damage_this_way_from = state.damage_dealt_this_turn.len();

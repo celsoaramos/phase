@@ -2662,6 +2662,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::PlayerChosenNumber { player } => {
             format!("secretly chosen number ({})", fmt_player_scope(player))
         }
+        QuantityRef::LifePaidThisWay { player } => {
+            format!("life paid this way ({})", fmt_player_scope(player))
+        }
         QuantityRef::AttackedThisTurn { .. } => "attacked this turn".into(),
         QuantityRef::DescendedThisTurn => "descended this turn".into(),
         QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
@@ -13607,6 +13610,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -14327,6 +14331,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         // CR 101.4 + CR 608.2d: resolved live in `quantity::resolve_quantity`
         // over `Player::chosen_attributes` (per-candidate and aggregate scopes).
         QuantityRef::PlayerChosenNumber { .. } => ("PlayerChosenNumber", Handled),
+        QuantityRef::LifePaidThisWay { .. } => ("LifePaidThisWay", Handled),
         QuantityRef::AttackedThisTurn { .. } => ("AttackedThisTurn", Handled),
         // CR 700.11: 1 iff a permanent card was put into the player's graveyard this turn
         // (`zones::record_descend_on_graveyard_arrival`). A 0/1 'descended this turn' read;

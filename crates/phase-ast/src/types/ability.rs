@@ -12412,6 +12412,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::DescendedThisTurn
@@ -13394,6 +13395,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::DescendedThisTurn
@@ -16089,6 +16091,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
+        | QuantityRef::LifePaidThisWay { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::PlayerActionsThisTurn { player, .. }
         | QuantityRef::LandsPlayedThisTurn { player, .. } => {
@@ -17894,6 +17897,13 @@ pub enum QuantityRef {
     /// `p.life_gained_this_turn` directly; `Opponent { Sum }` totals across
     /// opponents (Needlebite Trap "if an opponent gained life this turn").
     LifeGainedThisTurn { player: PlayerScope },
+    /// CR 119.4 + CR 608.2c: Amount of life `player` paid at this resolution's
+    /// "pay any amount of life" instructions, summed over every pass of a
+    /// repeated process — "for each 1 life they paid this way" (Plague of
+    /// Vermin). `ScopedPlayer` reads the fan-out seat ("they"), `Controller`
+    /// reads "you". Resolution-scoped: a payment made in another resolution
+    /// is not "this way".
+    LifePaidThisWay { player: PlayerScope },
     /// CR 121.1: Number of cards drawn this turn, scoped by `player`.
     /// Mirrors `LifeGainedThisTurn` / `LifeLost` so conditions like
     /// "you've drawn two or more cards this turn" and "an opponent has drawn
@@ -18439,6 +18449,7 @@ impl QuantityRef {
             | QuantityRef::StartingDeckSize { player }
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
             | QuantityRef::LandsPlayedThisTurn { player, .. }
+            | QuantityRef::LifePaidThisWay { player }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
             | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -18706,6 +18717,7 @@ impl QuantityRef {
             | QuantityRef::LandsPlayedThisTurn { .. }
             | QuantityRef::TurnsTaken
             | QuantityRef::ChosenNumber
+            | QuantityRef::LifePaidThisWay { .. }
             | QuantityRef::PlayerChosenNumber { .. }
             | QuantityRef::NotedNumber
             | QuantityRef::DescendedThisTurn
@@ -18763,6 +18775,7 @@ impl QuantityRef {
             | QuantityRef::StartingDeckSize { player }
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
             | QuantityRef::LandsPlayedThisTurn { player, .. }
+            | QuantityRef::LifePaidThisWay { player }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
             | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -20099,6 +20112,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
         | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -35017,6 +35031,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
+        | QuantityRef::LifePaidThisWay { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }

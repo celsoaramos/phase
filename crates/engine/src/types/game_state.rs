@@ -37231,6 +37231,15 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub die_rolls_this_way: Option<Box<Vec<PlayerDieResult>>>,
 
+    /// CR 119.4 + CR 608.2c: the life each player paid at the current top-level
+    /// resolution's "pay any amount of life" instructions, summed per player
+    /// over every pass of a repeated process — what "for each 1 life they paid
+    /// this way" reads (Plague of Vermin). Reset where the top-level chain
+    /// starts, like `die_rolls_this_way`. Boxed and optional (8 B inline):
+    /// populated only between a payment and the end of its resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub life_paid_this_way: Option<Box<Vec<(PlayerId, u32)>>>,
+
     /// CR 120.1 + CR 608.2c: where the current top-level resolution's damage
     /// begins in `damage_dealt_this_turn` — the records from this index on were
     /// dealt "this way" ("players dealt damage this way", Aurelia's Fury). Set
@@ -47367,6 +47376,32 @@ impl GameState {
             .skip(self.damage_this_way_from)
     }
 
+    /// CR 119.4 + CR 608.2c: the life `player` paid at this top-level
+    /// resolution's "pay any amount of life" instructions (0 when none).
+    pub fn life_paid_this_way(&self, player: PlayerId) -> u32 {
+        self.life_paid_this_way
+            .as_deref()
+            .into_iter()
+            .flatten()
+            .filter(|(payer, _)| *payer == player)
+            .map(|(_, amount)| *amount)
+            .sum()
+    }
+
+    /// CR 119.4 + CR 119.4b: record a resolution-time payment of `amount` life
+    /// by `player` — the amount "they paid this way" and, when more than 0, the
+    /// player's `PaidLife` action of this pass. Paying 0 life is no payment.
+    pub(crate) fn record_life_paid_this_way(&mut self, player: PlayerId, amount: u32) {
+        if amount == 0 {
+            return;
+        }
+        self.life_paid_this_way
+            .get_or_insert_with(Box::default)
+            .push((player, amount));
+        self.player_actions_this_way
+            .insert((player, PlayerActionKind::PaidLife));
+    }
+
     /// CR 706.4: record one surviving die result and its roller.
     pub(crate) fn record_die_roll_this_way(&mut self, player: PlayerId, result: i32) {
         self.die_rolls_this_way
@@ -48095,6 +48130,7 @@ impl GameState {
             player_actions_this_way: HashSet::new(),
             settled_discards_this_way: None,
             die_rolls_this_way: None,
+            life_paid_this_way: None,
             damage_this_way_from: 0,
             tracked_sets_this_way_from: 0,
             last_effect_amount: None,
@@ -52469,6 +52505,7 @@ impl GameState {
             player_actions_this_way: _,
             settled_discards_this_way: _,
             die_rolls_this_way: _,
+            life_paid_this_way: _,
             damage_this_way_from: _,
             tracked_sets_this_way_from: _,
             last_effect_amount: _,
@@ -54182,6 +54219,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         player_actions_this_way: _,
         settled_discards_this_way: _,
         die_rolls_this_way: _,
+        life_paid_this_way: _,
         // EXCLUDED from `impl PartialEq for GameState`: a resolution-scoped index into
         // the damage history, read only while a resolution runs.
         damage_this_way_from: _,
@@ -54964,6 +55002,7 @@ impl PartialEq for GameState {
             && self.player_actions_this_way == other.player_actions_this_way
             && self.settled_discards_this_way == other.settled_discards_this_way
             && self.die_rolls_this_way == other.die_rolls_this_way
+            && self.life_paid_this_way == other.life_paid_this_way
             && self.last_effect_count == other.last_effect_count
             && self.last_effect_counts_by_player == other.last_effect_counts_by_player
             && self.current_trigger_match_count == other.current_trigger_match_count

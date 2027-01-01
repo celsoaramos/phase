@@ -6034,6 +6034,25 @@ fn parse_for_each_one_life_changed(input: &str) -> OracleResult<'_, QuantityRef>
     .parse(rest)
 }
 
+/// CR 119.4 + CR 608.2c: "1 life <they|you> paid this way" — the per-1
+/// multiplier of "for each 1 life they paid this way" (Plague of Vermin). It
+/// reads the life the player paid at this resolution's "pay any amount of
+/// life" instructions, over every pass of a repeated process: "they" is each
+/// player of the fan-out that follows "each player", "you" the controller.
+fn parse_for_each_one_life_paid_this_way(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = alt((tag("1 life "), tag("one life "))).parse(input)?;
+    let (rest, player) = alt((
+        value(PlayerScope::ScopedPlayer, tag("they ")),
+        value(PlayerScope::Controller, tag("you ")),
+    ))
+    .parse(rest)?;
+    value(
+        QuantityRef::LifePaidThisWay { player },
+        tag("paid this way"),
+    )
+    .parse(rest)
+}
+
 /// CR 120.1 + CR 603.2c: "1 damage dealt to <them|that player>" — the
 /// per-point distributive rider of a damage trigger (Anowon, the Ruin Thief:
 /// "that player mills a card for each 1 damage dealt to them"). The amount is
@@ -8957,6 +8976,7 @@ fn parse_for_each_clause_ref_arms<'a>(
             alt((
                 parse_for_each_one_life_changed_this_turn,
                 parse_for_each_one_life_changed,
+                parse_for_each_one_life_paid_this_way,
                 parse_for_each_one_damage_dealt,
                 parse_for_each_one_damage_dealt_to_you_this_turn,
             )),

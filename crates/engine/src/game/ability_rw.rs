@@ -2452,6 +2452,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::EnergyPaidOrLostThisTurn
         | QuantityRef::ControllerEnergy
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::AttackedThisTurn { .. }
@@ -7832,6 +7833,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // `reads_member_bound`; classifying the reader the same way keeps the
         // CR 603.3b same-event ordering gate fail-closed for the producer/consumer
         // pair, exactly as for the object-axis `ChosenNumber` sibling.
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::CostXPaid

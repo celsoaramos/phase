@@ -24842,6 +24842,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -36886,6 +36887,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::DamageDealtThisTurn { .. }
             | QuantityRef::NotedNumber
             | QuantityRef::ChosenNumber
+            | QuantityRef::LifePaidThisWay { .. }
             | QuantityRef::PlayerChosenNumber { .. }
             | QuantityRef::AttackedThisTurn { .. }
             | QuantityRef::DescendedThisTurn
@@ -64947,6 +64949,36 @@ fn try_parse_repeat_until_stop_conditions(
             max_iterations: None,
         });
     }
+    // CR 119.4 + CR 608.2c: "Repeat this process until no one pays life"
+    // (Plague of Vermin) — the round of "each player may pay any amount of
+    // life" is followed again while any player paid more than 0 life this
+    // round (CR 119.4b: paying 0 is no payment).
+    if (
+        tag::<_, _, OracleError<'_>>("repeat this process until "),
+        alt((tag("no one pays life"), tag("no player pays life"))),
+        eof,
+    )
+        .parse(trimmed)
+        .is_ok()
+    {
+        use crate::types::ability::PlayerRelation;
+        use crate::types::event_kinds::PlayerActionKind;
+        return Some(crate::types::ability::RepeatContinuation::WhileCondition {
+            condition: Box::new(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCount {
+                        filter: PlayerFilter::PerformedActionThisWay {
+                            relation: PlayerRelation::All,
+                            action: PlayerActionKind::PaidLife,
+                        },
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            }),
+            max_iterations: None,
+        });
+    }
     // CR 705.2 + CR 608.2c: "Repeat this process until both players' coins
     // come up heads on the same flip" (Mana Clash) — the round is followed again
     // while any player's coin of this round came up tails.
@@ -72445,6 +72477,30 @@ fn parse_effect_chain_ir_body(
         // CR 608.2c: "Repeat this process until … whichever comes
         // first" — auto-repeat loop with game-state stop predicates (Tainted Pact).
         if let Some(continuation) = try_parse_repeat_until_stop_conditions(&lower_check) {
+            // CR 608.2c: instructions printed after the directive are not part
+            // of the process: they run once, after its last pass (Plague of
+            // Vermin's tokens). The structural directive node marks where the
+            // process ends, as for the "[if <condition>,] repeat this process"
+            // form below.
+            if matches!(
+                continuation,
+                crate::types::ability::RepeatContinuation::WhileCondition { .. }
+            ) && chunk_idx + 1 < chunks.len()
+            {
+                builder
+                    .clause(
+                        normalized_text,
+                        parsed_clause(Effect::RuntimeHandled {
+                            handler: crate::types::ability::RuntimeHandler::RepeatProcess,
+                        }),
+                        chunk.boundary_after,
+                        ClauseDisposition::Emit {
+                            followup: None,
+                            intrinsic: None,
+                        },
+                    )
+                    .push();
+            }
             pending_repeat_until = Some(continuation);
             builder.note_repeated_process_boundary();
             continue;
