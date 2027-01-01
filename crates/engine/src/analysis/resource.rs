@@ -9329,6 +9329,7 @@ fn project_out_player_consumables(p: &mut Player) {
         turn_start,
         noncombat_damage_taken_last_turn,
         opponent_spells_cast_since_own_last_turn,
+        combat_damage_taken_since_own_last_turn,
         // Strict-equality fields (NOT projected) — bound `_`, NO `..`:
         id: _,
         library: _,
@@ -9401,6 +9402,9 @@ fn project_out_player_consumables(p: &mut Player) {
     // compare as the same state. The live counter is still read by
     // intervening-if checks on the real (post-collapse) state.
     *opponent_spells_cast_since_own_last_turn = 0;
+    // CR 120.2a: the combat-damage since-window likewise grows inside a loop
+    // without changing the board configuration.
+    *combat_damage_taken_since_own_last_turn = 0;
 }
 
 /// CR 120 / CR 122.1 / CR 613.4c: project the monotone per-object resources out of one
@@ -9983,6 +9987,7 @@ fn projected_player_axes(p: &Player) -> Vec<i64> {
         turn_start: _,
         noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
+        combat_damage_taken_since_own_last_turn: _,
         descended_this_turn: _,
         speed: _,
         speed_trigger_used_this_turn: _,
@@ -10051,6 +10056,7 @@ fn projected_player_maps(
         turn_start: _,
         noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
+        combat_damage_taken_since_own_last_turn: _,
         descended_this_turn: _,
         speed: _,
         speed_trigger_used_this_turn: _,

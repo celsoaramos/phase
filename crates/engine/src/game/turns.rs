@@ -2631,6 +2631,8 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     for player in &mut state.players {
         if window_reset.contains(&player.id) {
             player.opponent_spells_cast_since_own_last_turn = 0;
+            // CR 120.2a + CR 603.4: the combat-damage window restarts too.
+            player.combat_damage_taken_since_own_last_turn = 0;
         }
         player.has_drawn_this_turn = false;
         player.lands_played_this_turn = 0;

@@ -2488,6 +2488,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
@@ -7964,6 +7965,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player: _ }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { player: _ }
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
         | QuantityRef::AbilitiesActivatedThisTurn { .. }

@@ -2857,6 +2857,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -3299,6 +3300,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ZoneChangeCountThisTurn { .. }
@@ -3670,6 +3672,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         // CR 400.7 + CR 700.4: zone-change records store last-known information.
@@ -4006,6 +4009,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ZoneChangeCountThisTurn { .. }
@@ -8307,6 +8311,19 @@ fn resolve_ref(
                 targets,
                 ability,
                 |p| u32_to_i32_saturating(p.opponent_spells_cast_since_own_last_turn),
+            )
+        }
+        // CR 120.2a + CR 603.4: combat damage dealt to the scoped player since
+        // their previous turn ended, read from their per-player window.
+        QuantityRef::CombatDamageTakenSinceLastTurn { player } => {
+            resolve_per_player_history_scalar(
+                state,
+                player,
+                controller,
+                ctx,
+                targets,
+                ability,
+                |p| u32_to_i32_saturating(p.combat_damage_taken_since_own_last_turn),
             )
         }
         // CR 403.3 + CR 608.2h + CR 608.2i: Battlefield entries this turn for the

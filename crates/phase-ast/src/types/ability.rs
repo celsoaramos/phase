@@ -12376,6 +12376,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
@@ -13355,6 +13356,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
@@ -16048,6 +16050,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CardsDrawnLastTurn { player }
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
@@ -17893,6 +17896,14 @@ pub enum QuantityRef {
     /// meaningful (each player tracks their own window); other scopes resolve
     /// through the generic aggregate path without special semantics.
     OpponentSpellsCastSinceLastTurn { player: PlayerScope },
+    /// CR 120.2a + CR 603.4: Combat damage dealt to `player` since `player`'s
+    /// last turn ended. Reads `Player::combat_damage_taken_since_own_last_turn`,
+    /// bumped whenever combat damage is dealt to that player and reset when
+    /// that player's turn ends. Backs "if you haven't been dealt combat damage
+    /// since your last turn" intervening-if conditions (Marchesa, Resolute
+    /// Monarch). As for `OpponentSpellsCastSinceLastTurn`, each player tracks
+    /// their own window.
+    CombatDamageTakenSinceLastTurn { player: PlayerScope },
     /// CR 403.3 + CR 608.2h + CR 608.2i: Count of battlefield entries this turn by
     /// the scoped player matching `filter`, using `battlefield_entries_this_turn`
     /// snapshots. CR 608.2i is the look-back exception that makes a departed
@@ -18399,6 +18410,7 @@ impl QuantityRef {
             | QuantityRef::CardsDrawnLastTurn { player }
             | QuantityRef::TurnStartSnapshot { player, .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+            | QuantityRef::CombatDamageTakenSinceLastTurn { player }
             | QuantityRef::StartingLifeTotal { player }
             | QuantityRef::StartingDeckSize { player }
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
@@ -18678,6 +18690,7 @@ impl QuantityRef {
             | QuantityRef::CardsDrawnLastTurn { .. }
             | QuantityRef::TurnStartSnapshot { .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+            | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
             | QuantityRef::CardsDiscardedThisTurn { .. }
             | QuantityRef::PlayerActionsThisTurn { .. }
             | QuantityRef::DungeonsCompleted
@@ -18721,6 +18734,7 @@ impl QuantityRef {
             | QuantityRef::CardsDrawnLastTurn { player }
             | QuantityRef::TurnStartSnapshot { player, .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+            | QuantityRef::CombatDamageTakenSinceLastTurn { player }
             | QuantityRef::StartingLifeTotal { player }
             | QuantityRef::StartingDeckSize { player }
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
@@ -20060,6 +20074,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
         | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -34964,6 +34979,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::CardsDrawnLastTurn { player }
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }

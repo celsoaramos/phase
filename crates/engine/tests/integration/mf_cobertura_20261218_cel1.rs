@@ -51282,3 +51282,204 @@ fn bloodbond_march_returns_only_cards_named_like_the_spell() {
     assert!(!st.battlefield.contains(&wolf), "o Lobo de P0 ficou");
     assert!(!st.battlefield.contains(&their_wolf), "o Lobo de P2 ficou");
 }
+
+// ---------------------------------------------------------------------------
+// Marchesa, Resolute Monarch — "Menace, deathtouch / Whenever Marchesa
+// attacks, remove all counters from up to one target permanent. / At the
+// beginning of your upkeep, if you haven't been dealt combat damage since
+// your last turn, you draw a card and you lose 1 life."
+// ---------------------------------------------------------------------------
+
+const MARCHESA_RESOLUTE_MONARCH: &str = "Menace, deathtouch\nWhenever Marchesa attacks, remove all counters from up to one target permanent.\nAt the beginning of your upkeep, if you haven't been dealt combat damage since your last turn, you draw a card and you lose 1 life.";
+
+/// Começa no fim do turno de P0; no turno de P1 o Urso ataca P0 se
+/// `bear_attacks` (sem bloqueio). Devolve (mão de P0, vida de P0) depois da
+/// manutenção seguinte de P0, com a pilha vazia.
+fn marchesa_upkeep(bear_attacks: bool) -> (usize, i32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    s.add_creature_from_oracle(
+        P0,
+        "Marchesa, Resolute Monarch",
+        3,
+        6,
+        MARCHESA_RESOLUTE_MONARCH,
+    )
+    .with_keyword(Keyword::Menace)
+    .with_keyword(Keyword::Deathtouch);
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    let start_turn = runner.state().turn_number;
+    let mut hand_at_p0_draw = None;
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.active_player == P0 && st.turn_number > start_turn {
+            if st.phase == Phase::Draw || st.phase == Phase::PreCombatMain {
+                if st.stack.is_empty() {
+                    hand_at_p0_draw = Some((hand_size(&runner, P0), life(&runner, P0)));
+                    break;
+                }
+            }
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } if st.active_player == P1 && bear_attacks => {
+                runner
+                    .declare_attackers(&[(bear, AttackTarget::Player(P0))])
+                    .expect("ataca");
+                continue;
+            }
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("sem ataque");
+                continue;
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+                continue;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação legal"),
+        };
+        runner.act(action).expect("age");
+    }
+    hand_at_p0_draw.expect("chegou ao turno seguinte de P0")
+}
+
+/// CR 603.4: sem dano de combate desde o último turno, na manutenção P0
+/// compra um card e perde 1 de vida (e ainda compra o da etapa de compra,
+/// que vem depois).
+#[test]
+fn marchesa_draws_and_pays_when_no_combat_damage_was_dealt() {
+    let (hand_quiet, life_quiet) = marchesa_upkeep(false);
+    let (hand_hit, life_hit) = marchesa_upkeep(true);
+    assert_eq!(life_quiet, 19, "perdeu 1 de vida pelo gatilho");
+    assert_eq!(life_hit, 18, "só o dano do Urso, sem o gatilho");
+    assert_eq!(hand_quiet, hand_hit + 1, "comprou um card a mais");
+}
+
+// ---------------------------------------------------------------------------
+// Mistbind Clique — "Flash / Flying / Champion a Faerie (...) / When a Faerie
+// is championed with this creature, tap all lands target player controls."
+// ---------------------------------------------------------------------------
+
+const MISTBIND_CLIQUE: &str = "Flash\nFlying\nChampion a Faerie (When this enters, sacrifice it unless you exile another Faerie you control. When this leaves the battlefield, that card returns to the battlefield.)\nWhen a Faerie is championed with this creature, tap all lands target player controls.";
+
+/// CR 702.72c + CR 607.2a: P0 conjura a Clique e exila a outra Faerie com o
+/// campeão; o gatilho mira P1 e vira só os terrenos de P1 (três jogadores).
+#[test]
+fn mistbind_clique_taps_the_target_players_lands_when_a_faerie_is_championed() {
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let clique = {
+        let mut b = s.add_creature_to_hand(P0, "Mistbind Clique", 4, 4);
+        b.from_oracle_text_with_keywords(&["Flash", "Flying", "Champion"], MISTBIND_CLIQUE)
+            .with_subtypes(vec!["Faerie", "Wizard"])
+            .with_mana_cost(free());
+        b.id()
+    };
+    let faerie = s
+        .add_creature(P0, "Outra Faerie", 1, 1)
+        .with_subtypes(vec!["Faerie"])
+        .id();
+    let my_land = s.add_land(P0, "Terreno de P0").id();
+    let their_lands = [
+        s.add_land(P1, "Terreno A").id(),
+        s.add_land(P1, "Terreno B").id(),
+    ];
+    let third_land = s.add_land(P2, "Terreno de P2").id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, clique), "conjura");
+    let mut aimed = false;
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseOneOfBranch { .. } => GameAction::ChooseBranch { index: 0 },
+            WaitingFor::TriggerTargetSelection { .. } => {
+                aimed = true;
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(
+        st.objects[&faerie].zone,
+        Zone::Exile,
+        "a Faerie foi exilada pelo campeão"
+    );
+    assert_eq!(
+        st.objects[&clique].zone,
+        Zone::Battlefield,
+        "a Clique ficou"
+    );
+    assert!(aimed, "o gatilho pediu o jogador-alvo");
+    for land in their_lands {
+        assert!(st.objects[&land].tapped, "terreno de P1 virado");
+    }
+    assert!(!st.objects[&my_land].tapped, "o de P0 não");
+    assert!(!st.objects[&third_land].tapped, "o de P2 não");
+}
+
+/// CR 702.72c + CR 607.2a: uma Faerie exilada por outra mágica não é campeã
+/// da Clique; o gatilho não dispara e nenhum terreno vira.
+#[test]
+fn mistbind_clique_ignores_a_faerie_exiled_by_another_spell() {
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature(P0, "Mistbind Clique", 4, 4)
+        .from_oracle_text_with_keywords(&["Flash", "Flying", "Champion"], MISTBIND_CLIQUE)
+        .with_subtypes(vec!["Faerie", "Wizard"]);
+    let faerie = s
+        .add_creature(P0, "Outra Faerie", 1, 1)
+        .with_subtypes(vec!["Faerie"])
+        .id();
+    let their_land = s.add_land(P1, "Terreno A").id();
+    let third_land = s.add_land(P2, "Terreno de P2").id();
+    let exile = s
+        .add_spell_to_hand_from_oracle(P0, "Exílio", true, "Exile target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    cast_with_target(&mut runner, exile, TargetRef::Object(faerie)).expect("conjura");
+    let mut aimed = false;
+    for _ in 0..20 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } => {
+                aimed = true;
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(
+        st.objects[&faerie].zone,
+        Zone::Exile,
+        "a Faerie foi exilada pelo Exílio"
+    );
+    assert!(!aimed, "o gatilho da Clique não disparou");
+    assert!(!st.objects[&their_land].tapped && !st.objects[&third_land].tapped);
+}

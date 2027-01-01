@@ -4218,7 +4218,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::OpponentSpellsCastSinceLastTurn { player } => {
+        QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { player } => {
             let mut acc = Axes {
                 event: false,
                 sibling: SiblingReads::None,

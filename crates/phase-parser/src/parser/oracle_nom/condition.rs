@@ -1066,8 +1066,35 @@ fn parse_damage_dealt_this_turn_conditions(input: &str) -> OracleResult<'_, Stat
         parse_source_dealt_n_or_more_damage_this_turn,
         parse_source_dealt_damage_this_turn,
         parse_source_was_dealt_damage_this_turn,
+        parse_you_havent_been_dealt_combat_damage_since_your_last_turn,
     ))
     .parse(input)
+}
+
+/// CR 120.2a + CR 603.4: "you haven't been dealt combat damage since your last
+/// turn [ended]" (Marchesa, Resolute Monarch) — an intervening-if read off the
+/// controller's per-player window (`CombatDamageTakenSinceLastTurn`), which
+/// combat damage to that player bumps and the end of their turn resets.
+fn parse_you_havent_been_dealt_combat_damage_since_your_last_turn(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = (
+        tag("you "),
+        parse_havent,
+        tag(" been dealt combat damage since your last turn"),
+        opt(tag(" ended")),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::CombatDamageTakenSinceLastTurn {
+                player: PlayerScope::Controller,
+            },
+            Comparator::EQ,
+            0,
+        ),
+    ))
 }
 
 /// CR 120.1 + CR 603.4: "~ has dealt N or more [combat|noncombat] damage this

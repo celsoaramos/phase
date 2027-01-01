@@ -22601,6 +22601,11 @@ fn try_parse_event(
         }
     }
 
+    // CR 702.72c: "[subject] is championed with ~" (Mistbind Clique).
+    if let Some(result) = try_parse_championed_with_source(subject, rest) {
+        return Some(result);
+    }
+
     // CR 701.13a + CR 603.6c: "is exiled" / "are exiled" — exile trigger, with an
     // optional " from <zone>" source-zone tail. The tail used to be a bare
     // prefix test that silently dropped it, so "is exiled from the battlefield"
@@ -32340,6 +32345,38 @@ fn try_parse_put_into_exile_from(
     if filter_references_self(subject) {
         def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
     }
+    Some((TriggerMode::ChangesZone, def))
+}
+
+/// CR 702.72c: "[subject] is championed with ~" — a permanent is championed
+/// by another when the latter exiles it as the direct result of a champion
+/// ability (CR 702.72a). The trigger watches the subject move from the
+/// battlefield to exile into this source's linked exile pile (CR 607.2a), the
+/// pile the champion's leaves-the-battlefield half returns from. The pile is
+/// the source's, so a card exiled by anything else does not match; a source
+/// whose only exiling ability is its champion ability (Mistbind Clique) reads
+/// exactly "championed".
+fn try_parse_championed_with_source(
+    subject: &TargetFilter,
+    rest: &str,
+) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (tail, _) = alt((
+        tag::<_, _, OracleError<'_>>("is championed with ~"),
+        tag("are championed with ~"),
+    ))
+    .parse(rest)
+    .ok()?;
+    if !tail.trim().is_empty() {
+        return None;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::ChangesZone;
+    def.origin = Some(Zone::Battlefield);
+    def.destination = Some(Zone::Exile);
+    def.valid_card = Some(conjoin_filter_property(
+        subject.clone(),
+        FilterProp::ExiledWithSource,
+    ));
     Some((TriggerMode::ChangesZone, def))
 }
 

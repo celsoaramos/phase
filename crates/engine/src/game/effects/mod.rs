@@ -1039,6 +1039,11 @@ pub(crate) fn candidate_player_scalar(p: &Player, attr: &QuantityRef) -> Option<
         QuantityRef::OpponentSpellsCastSinceLastTurn { .. } => Some(u32_to_i32_saturating(
             p.opponent_spells_cast_since_own_last_turn,
         )),
+        // CR 120.2a + CR 603.4: combat damage dealt to the candidate since
+        // their last turn ended, read from the per-player window.
+        QuantityRef::CombatDamageTakenSinceLastTurn { .. } => Some(u32_to_i32_saturating(
+            p.combat_damage_taken_since_own_last_turn,
+        )),
         // CR 101.4 + CR 608.2d: the number this candidate secretly chose during
         // the current resolution. `None` for a player who chose nothing, which
         // fails the candidate predicate CLOSED — "each player who didn't choose

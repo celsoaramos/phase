@@ -10282,3 +10282,84 @@ fn bloodbond_march_returns_only_cards_named_like_that_spell() {
         "{typed:?}"
     );
 }
+
+/// CR 120.2a + CR 603.4: Marchesa's upkeep trigger keeps its intervening-if
+/// on the controller's combat-damage window.
+#[test]
+fn marchesa_upkeep_condition_reads_the_combat_damage_window() {
+    use crate::types::ability::{
+        Comparator, PlayerScope, QuantityExpr, QuantityRef, TriggerCondition,
+    };
+    let parsed = parse(
+        "At the beginning of your upkeep, if you haven't been dealt combat damage since your \
+         last turn, you draw a card and you lose 1 life.",
+        "Marchesa, Resolute Monarch",
+        &[],
+        &["Creature"],
+        &["Human", "Noble"],
+    );
+    let trigger = &parsed.triggers[0];
+    let expected = QuantityExpr::Ref {
+        qty: QuantityRef::CombatDamageTakenSinceLastTurn {
+            player: PlayerScope::Controller,
+        },
+    };
+    match trigger.condition.as_ref() {
+        Some(TriggerCondition::QuantityComparison {
+            lhs,
+            comparator,
+            rhs,
+        }) => {
+            assert_eq!(lhs, &expected);
+            assert_eq!(*comparator, Comparator::EQ);
+            assert_eq!(rhs, &QuantityExpr::Fixed { value: 0 });
+        }
+        other => panic!("expected the combat-damage window: {other:?}"),
+    }
+    let execute = trigger.execute.as_deref().expect("execute");
+    assert!(
+        !matches!(&*execute.effect, Effect::Unimplemented { .. }),
+        "{:?}",
+        execute.effect
+    );
+}
+
+/// CR 702.72c + CR 607.2a: "When a Faerie is championed with this creature"
+/// watches a Faerie leave the battlefield into the source's exile pile.
+#[test]
+fn mistbind_clique_championed_trigger_watches_the_champion_exile() {
+    use crate::types::ability::{FilterProp, TargetFilter};
+    use crate::types::keywords::Keyword;
+    use crate::types::triggers::TriggerMode;
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Flash\nFlying\nChampion a Faerie (When this enters, sacrifice it unless you exile \
+         another Faerie you control. When this leaves the battlefield, that card returns to \
+         the battlefield.)\nWhen a Faerie is championed with this creature, tap all lands \
+         target player controls.",
+        "Mistbind Clique",
+        &[
+            Keyword::Flash,
+            Keyword::Flying,
+            Keyword::Champion("Faerie".to_string()),
+        ],
+        &["Creature"],
+        &["Faerie", "Wizard"],
+    );
+    let trigger = parsed
+        .triggers
+        .iter()
+        .find(|t| t.destination == Some(Zone::Exile))
+        .unwrap_or_else(|| panic!("{:?}", parsed.triggers));
+    assert_eq!(trigger.mode, TriggerMode::ChangesZone);
+    assert_eq!(trigger.origin, Some(Zone::Battlefield));
+    match trigger.valid_card.as_ref() {
+        Some(TargetFilter::Typed(typed)) => {
+            assert!(
+                typed.properties.contains(&FilterProp::ExiledWithSource),
+                "{typed:?}"
+            );
+        }
+        other => panic!("expected a typed Faerie: {other:?}"),
+    }
+}

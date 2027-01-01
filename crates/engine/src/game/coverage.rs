@@ -2585,6 +2585,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 fmt_player_scope(player)
             )
         }
+        QuantityRef::CombatDamageTakenSinceLastTurn { player } => {
+            format!(
+                "combat damage taken since last turn ({})",
+                fmt_player_scope(player)
+            )
+        }
         QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. } => format!(
             "battlefield entries this turn ({}, {})",
             fmt_target(filter),
@@ -13593,6 +13599,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -14275,6 +14282,9 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::TurnStartSnapshot { .. } => ("TurnStartSnapshot", Handled),
         QuantityRef::OpponentSpellsCastSinceLastTurn { .. } => {
             ("OpponentSpellsCastSinceLastTurn", Handled)
+        }
+        QuantityRef::CombatDamageTakenSinceLastTurn { .. } => {
+            ("CombatDamageTakenSinceLastTurn", Handled)
         }
         // CR 608.2i: `Handled` only when the entry-record matcher can actually evaluate the
         // filter of this look-back read. `battlefield_entry_matches_filter` fails closed on
