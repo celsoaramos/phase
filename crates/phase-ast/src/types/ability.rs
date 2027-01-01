@@ -11736,12 +11736,6 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::PtComparison { value, .. } => {
             quantity_expr_contains_scope(value, ObjectScope::Target)
         }
-        // CR 601.2c: "target creature that target Wall blocked" (Glyph of Delusion) is legal
-        // only beside the Wall chosen before it.
-        FilterProp::CombatRelation {
-            subject: CombatRelationSubject::ParentTarget,
-            ..
-        } => true,
         FilterProp::SharesQuality { reference, .. } => {
             matches!(reference.as_deref(), Some(TargetFilter::ParentTarget))
         }
@@ -53310,8 +53304,6 @@ pub enum CostModifierCasterScope {
     You,
     /// "Spells your opponents cast" — applies only when the caster does not.
     Opponent,
-    /// "Spells enchanted player casts" — applies to the player the source is attached to.
-    EnchantedPlayer,
     /// Unscoped — applies to every caster.
     Any,
 }
@@ -53322,7 +53314,6 @@ pub fn cost_modifier_caster_scope(affected: Option<&TargetFilter>) -> CostModifi
         Some(TargetFilter::Typed(typed)) => match typed.controller {
             Some(ControllerRef::You) => CostModifierCasterScope::You,
             Some(ControllerRef::Opponent) => CostModifierCasterScope::Opponent,
-            Some(ControllerRef::EnchantedPlayer) => CostModifierCasterScope::EnchantedPlayer,
             _ => CostModifierCasterScope::Any,
         },
         _ => CostModifierCasterScope::Any,
@@ -53446,17 +53437,10 @@ impl StaticDefinition {
 
 impl CostModifierCasterScope {
     /// CR 601.2f: does this scope admit `caster`, given who controls the source?
-    /// `enchanted` is the player the source is attached to (CR 303.4m), if any.
-    pub fn admits(
-        self,
-        caster: PlayerId,
-        source_controller: PlayerId,
-        enchanted: Option<PlayerId>,
-    ) -> bool {
+    pub fn admits(self, caster: PlayerId, source_controller: PlayerId) -> bool {
         match self {
             CostModifierCasterScope::You => caster == source_controller,
             CostModifierCasterScope::Opponent => caster != source_controller,
-            CostModifierCasterScope::EnchantedPlayer => enchanted == Some(caster),
             CostModifierCasterScope::Any => true,
         }
     }
@@ -53465,10 +53449,7 @@ impl CostModifierCasterScope {
     /// `PlayerId`-free question deck analysis asks — "would this discount the
     /// spells of the player who controls it?"
     pub fn admits_own_controller(self) -> bool {
-        !matches!(
-            self,
-            CostModifierCasterScope::Opponent | CostModifierCasterScope::EnchantedPlayer
-        )
+        !matches!(self, CostModifierCasterScope::Opponent)
     }
 }
 

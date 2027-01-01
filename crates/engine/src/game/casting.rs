@@ -17174,14 +17174,7 @@ fn battlefield_cost_modifier_applies_on_view(
     } else if !definition.active_zones.contains(&source.zone) {
         return false;
     }
-    let enchanted = source
-        .attached_to
-        .as_ref()
-        .and_then(|host| host.as_player());
-    if !modifier
-        .caster_scope
-        .admits(caster, source.controller, enchanted)
-    {
+    if !modifier.caster_scope.admits(caster, source.controller) {
         return false;
     }
     if definition.condition.as_ref().is_some_and(|condition| {
@@ -17483,7 +17476,7 @@ fn collect_battlefield_cost_modifiers(
                     TargetFilter::SpecificPlayer { id } => id,
                     _ => tce.controller,
                 };
-                if !modifier.caster_scope.admits(caster, grantee, None) {
+                if !modifier.caster_scope.admits(caster, grantee) {
                     continue;
                 }
                 let BoardWideCostModifier {

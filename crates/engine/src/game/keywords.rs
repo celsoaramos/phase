@@ -56,17 +56,6 @@ impl PriorityNinjutsuAnnouncement {
     }
 }
 
-/// CR 702.14a: a landwalk `qualifier` with the chosen land type put in its place, or `None`
-/// when it names no chosen type or none was chosen.
-pub(crate) fn landwalk_of_chosen_type(qualifier: &str, chosen: Option<String>) -> Option<String> {
-    use crate::types::keywords::CHOSEN_LAND_TYPE;
-    let chosen = chosen?;
-    qualifier
-        .split(' ')
-        .any(|characteristic| characteristic == CHOSEN_LAND_TYPE)
-        .then(|| qualifier.replace(CHOSEN_LAND_TYPE, &chosen))
-}
-
 /// Check if a game object has a specific keyword, using discriminant-based matching
 /// for simple keywords (ignoring associated data for parameterized variants).
 ///

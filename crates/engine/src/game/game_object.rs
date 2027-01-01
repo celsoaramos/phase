@@ -5238,23 +5238,6 @@ impl GameObject {
         })
     }
 
-    /// The land type chosen for this object, basic or not (CR 205.3i).
-    pub fn chosen_land_type(&self) -> Option<String> {
-        self.chosen_attributes
-            .iter()
-            .find_map(|chosen| match chosen {
-                ChosenAttribute::BasicLandType(land_type) => {
-                    Some(land_type.as_subtype_str().to_string())
-                }
-                ChosenAttribute::Label(label)
-                    if crate::game::effects::choose::LAND_TYPES.contains(&label.as_str()) =>
-                {
-                    Some(label.clone())
-                }
-                _ => None,
-            })
-    }
-
     /// Look up a stored creature type choice.
     ///
     /// CR 613.7: Reads the LAST `ChosenAttribute::CreatureType`, so that a

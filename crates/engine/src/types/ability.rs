@@ -345,12 +345,7 @@ impl ChosenAttribute {
             // `Effect::PutChosenCounter` can read it.
             ChoiceValue::Counter(counter_type) => Some(Self::Counter(counter_type)),
             ChoiceValue::CardPredicate(_) => None,
-            // CR 205.3i: a basic land type is the same choice whichever list offered it.
-            ChoiceValue::LandType(land_type) => Some(
-                land_type
-                    .parse::<BasicLandType>()
-                    .map_or_else(|_| Self::Label(land_type), Self::BasicLandType),
-            ),
+            ChoiceValue::LandType(_) => None,
             ChoiceValue::PlaneswalkerType(value) => Some(Self::PlaneswalkerType(value)),
         }
     }

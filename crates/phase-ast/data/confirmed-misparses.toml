@@ -357,6 +357,7 @@ face = [
   { key = "cuombajj witches", class = "wrong_player", clauses = ["and 1 damage to any target of an opponent's choice."] },
   { key = "curse of bloodletting", class = "wrong_player", clauses = ["If a source would deal damage to enchanted player, it deals double that damage to that player instead."] },
   { key = "curse of echoes", class = "wrong_player", clauses = ["and may choose new targets for the copy they control."] },
+  { key = "curse of silence", class = "dropped_qualifier", clauses = ["Spells with the chosen name enchanted player casts cost {2} more to cast.", "Whenever enchanted player casts a spell with the chosen name, you may sacrifice this Aura. If you do, draw a card."] },
   { key = "curse of wizardry", class = "dropped_qualifier", clauses = ["Whenever a player casts a spell of the chosen color, that player loses 1 life."] },
   { key = "cursed rack", class = "wrong_player", clauses = ["The chosen player's maximum hand size is four."] },
   { key = "cursed ronin", class = "wrong_duration", clauses = ["Bushido 1"] },

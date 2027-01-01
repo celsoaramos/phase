@@ -5594,9 +5594,6 @@ fn try_parse_whenever_this_turn_from<'a>(
     tp: TextPair<'a>,
     unwindowed: UnwindowedWhenever,
 ) -> Option<(ParsedEffectClause, Option<&'a str>)> {
-    if let Some(each) = rewrite_forced_discards_returned(tp.original) {
-        return forced_discards_returned_clause(&each).map(|clause| (clause, None));
-    }
     let source_text = tp.original;
     // A leading "this turn, " window: the condition then ends at the clause's
     // own effect boundary, and the expiry is the default end of turn. Read
@@ -71245,39 +71242,6 @@ fn parse_extremum_life_player_gains_control(lower: &str) -> Option<PlayerFilter>
 /// instruction acts on (Krovikan Vampire), so that it is no condition of the trigger.
 pub(crate) fn block_reads_its_own_if(effect_text: &str) -> bool {
     sentence_blocks::reads_its_own_if(effect_text)
-}
-
-/// CR 603.2c: "whenever a spell or ability an opponent controls causes you to discard cards this
-/// turn, return those cards from your graveyard to your hand" (Pure Intentions) — said of each
-/// card, as its own event reports it.
-fn rewrite_forced_discards_returned(text: &str) -> Option<String> {
-    let lower = text.trim().to_lowercase();
-    let lowered: OracleResult<'_, _> = all_consuming((
-        tag("whenever a spell or ability an opponent controls causes you to discard cards this turn, return those cards from your graveyard to your hand"),
-        opt(tag(".")),
-    ))
-    .parse(lower.as_str());
-    lowered.is_ok().then(|| {
-        "Whenever a spell or ability an opponent controls causes you to discard a card this turn, return that card from your graveyard to your hand".to_string()
-    })
-}
-
-/// The rewritten text read as the delayed trigger it is: what returns is the card of the
-/// event, not a target.
-fn forced_discards_returned_clause(text: &str) -> Option<ParsedEffectClause> {
-    let lower = text.to_lowercase();
-    let (mut clause, _) = try_parse_whenever_this_turn_from(
-        TextPair::new(text, &lower),
-        UnwindowedWhenever::Delayed,
-    )?;
-    let Effect::CreateDelayedTrigger { effect, .. } = &mut clause.effect else {
-        return None;
-    };
-    let Effect::ChangeZone { target, .. } = effect.effect.as_mut() else {
-        return None;
-    };
-    *target = TargetFilter::TriggeringSource;
-    Some(clause)
 }
 
 /// What a block read as a whole ability says about how its first instruction is carried out,

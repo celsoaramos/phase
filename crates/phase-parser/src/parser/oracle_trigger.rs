@@ -12267,16 +12267,6 @@ fn extract_if_condition_with_card_name(
         );
     }
 
-    // CR 603.4 + CR 701.21a: "if it wasn't sacrificed" (Urza's Miter).
-    if let Some(pos) = tp.find("if it wasn't sacrificed") {
-        return IfExtraction::hoisted(
-            strip_condition_clause(text, pos, "if it wasn't sacrificed".len()),
-            TriggerCondition::Not {
-                condition: Box::new(TriggerCondition::EventObjectSacrificed),
-            },
-        );
-    }
-
     // CR 603.4 + CR 701.9a + CR 702.35a: "if it has <alt-cost keyword>" — intervening-if
     // on discard triggers whose subject is the discarded card (Anje Falkenrath: "if it has
     // madness"). MUST precede the zone-change-object "if it " arms below, which would
@@ -33355,12 +33345,11 @@ fn try_parse_discard_trigger(
     lower: &str,
     make_base: &dyn Fn() -> TriggerDefinition,
 ) -> Option<(TriggerMode, TriggerDefinition)> {
-    // Strip "whenever " / "when " prefix to get the event clause; a delayed trigger hands
-    // over the event alone.
-    let (event, _) = opt(alt((
+    // Strip "whenever " / "when " prefix to get the event clause
+    let (event, ()) = alt((
         value((), tag::<_, _, OracleError<'_>>("whenever ")),
         value((), tag("when ")),
-    )))
+    ))
     .parse(lower)
     .ok()?;
 

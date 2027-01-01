@@ -157,7 +157,6 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| converts_with_a_strong_attack(text, &lower, kind))
         .or_else(|| countered_for_its_name(&lower, kind))
         .or_else(|| discarded_if_anyone_pays(&lower, kind))
-        .or_else(|| sacrifice_or_damage_ends_it(text, &lower, kind))
         .or_else(|| grows_by_the_exiled_creature(&lower, kind))
         .or_else(|| their_next_untap_step(text, &lower, kind))
         .or_else(|| blocks_rearranged(&lower, kind))
@@ -171,8 +170,6 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| drawn_with_the_helper(&lower, kind))
         .or_else(|| toughness_from_its_opponent(&lower, kind))
         .or_else(|| both_libraries_send_a_fighter(&lower, kind))
-        .or_else(|| counters_for_the_blocked_creature(text, &lower, kind))
-        .or_else(|| countered_for_the_paid_name(&lower, kind))
         .or_else(|| thrown_with_its_creatures(&lower, kind))
         .or_else(|| auras_swept_by_owner(&lower, kind))
         .or_else(|| one_manifested_of_two(&lower, kind))
@@ -183,7 +180,6 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| boost_past_the_tapped_creature(text, &lower, kind))
         .or_else(|| aura_passed_to_another_land(&lower, kind))
         .or_else(|| sized_by_its_opponent_in_combat(&lower, kind))
-        .or_else(|| kept_by_a_discard_that_destroys(text, &lower, kind))
     {
         return Some(block);
     }
@@ -4783,96 +4779,6 @@ fn discarded_if_anyone_pays(lower: &str, kind: AbilityKind) -> Option<AbilityDef
 }
 
 // ---------------------------------------------------------------------------
-// Any player may end it, one way or the other
-// ---------------------------------------------------------------------------
-
-/// "Any player may sacrifice two lands of their choice or have ~ deal 5 damage to that player.
-/// If a player does either, destroy ~." (Worms of the Earth) — CR 101.4: asked in turn order;
-/// the player who accepts chooses which, and the sacrifice is open only to one who can make it
-/// whole (CR 118.3).
-fn sacrifice_or_damage_ends_it(
-    text: &str,
-    lower: &str,
-    kind: AbilityKind,
-) -> Option<AbilityDefinition> {
-    let (end, (count, damage)) = (
-        delimited(
-            tag::<_, _, OracleError<'_>>("any player may sacrifice "),
-            nom_primitives::parse_number,
-            (
-                tag(" lands of their choice or have "),
-                alt((tag("~"), tag("this enchantment"))),
-                tag(" deal "),
-            ),
-        ),
-        terminated(
-            nom_primitives::parse_number,
-            (
-                tag(" damage to that player"),
-                clause_joint,
-                tag("if a player does either, "),
-            ),
-        ),
-    )
-        .parse(lower)
-        .ok()?;
-    let mut finish = parse_effect_chain(&text[lower.len() - end.len()..], kind);
-    if !matches!(*finish.effect, Effect::Destroy { .. }) {
-        return None;
-    }
-    finish.condition = Some(AbilityCondition::EffectOutcome {
-        signal: EffectOutcomeSignal::OptionalEffectPerformed,
-    });
-    finish.sub_link = SubAbilityLink::SequentialSibling;
-    let mut sacrifice = parse_effect_chain(&format!("sacrifice {count} lands"), kind);
-    // CR 701.21a: the player who takes the offer sacrifices lands they control.
-    let Effect::Sacrifice {
-        target: TargetFilter::Typed(lands),
-        ..
-    } = sacrifice.effect.as_mut()
-    else {
-        return None;
-    };
-    lands.controller = Some(ControllerRef::ScopedPlayer);
-    sacrifice.condition = Some(AbilityCondition::QuantityCheck {
-        lhs: QuantityExpr::Ref {
-            qty: QuantityRef::ObjectCount {
-                filter: TargetFilter::Typed(
-                    TypedFilter::new(TypeFilter::Land).controller(ControllerRef::ScopedPlayer),
-                ),
-            },
-        },
-        comparator: Comparator::GE,
-        rhs: QuantityExpr::Fixed {
-            value: i32::try_from(count).ok()?,
-        },
-    });
-    let strike = AbilityDefinition::new(
-        kind,
-        Effect::DealDamage {
-            amount: QuantityExpr::Fixed {
-                value: i32::try_from(damage).ok()?,
-            },
-            target: TargetFilter::ScopedPlayer,
-            damage_source: None,
-            excess: None,
-        },
-    );
-    let mut offer = step(
-        kind,
-        Effect::ChooseOneOf {
-            chooser: PlayerFilter::ScopedPlayer,
-            branches: vec![sacrifice, strike],
-            kind: Default::default(),
-        },
-        Some(finish),
-    );
-    offer.optional = true;
-    offer.optional_for = Some(OpponentMayScope::AnyPlayer);
-    Some(offer)
-}
-
-// ---------------------------------------------------------------------------
 // A creature that grows by the card it exiled
 // ---------------------------------------------------------------------------
 
@@ -5118,51 +5024,6 @@ fn back_under_the_targets_control(lower: &str, kind: AbilityKind) -> Option<Abil
         None,
     )));
     Some(choose)
-}
-
-// ---------------------------------------------------------------------------
-// A discard that keeps the source and strikes something
-// ---------------------------------------------------------------------------
-
-/// "Sacrifice this creature unless you discard a card. When you discard a card this way,
-/// destroy target nonland permanent an opponent controls with mana value less than or equal
-/// to the mana value of the discarded card." (Argentum Masticore) — CR 118.12a: "[A] unless
-/// [B]" is "you may [B]. If you don't, [A]"; CR 603.12: the destruction is its own ability.
-fn kept_by_a_discard_that_destroys(
-    text: &str,
-    lower: &str,
-    kind: AbilityKind,
-) -> Option<AbilityDefinition> {
-    let (_, head) = recognize((
-        tag::<_, _, OracleError<'_>>("sacrifice "),
-        alt((tag("~"), tag("this creature"))),
-        tag(" unless you discard a card"),
-        clause_joint,
-        tag("when you discard a card this way, "),
-    ))
-    .parse(lower)
-    .ok()?;
-    let mut offer = parse_effect_chain("you may discard a card. if you don't, sacrifice ~", kind);
-    let mut destroy = parse_effect_chain(
-        &format!(
-            "discard a card. when you discard a card this way, {}",
-            &text[head.len()..]
-        ),
-        kind,
-    )
-    .sub_ability?;
-    // The reflexive ability hangs from the discard itself, before the other outcome.
-    let sacrifice = offer.sub_ability.take()?;
-    if sacrifice.sub_ability.is_some()
-        || destroy.sub_ability.is_some()
-        || !matches!(*destroy.effect, Effect::Destroy { .. })
-    {
-        return None;
-    }
-    destroy.sub_link = SubAbilityLink::SequentialSibling;
-    destroy.sub_ability = Some(sacrifice);
-    offer.sub_ability = Some(destroy);
-    Some(offer)
 }
 
 // ---------------------------------------------------------------------------
@@ -6008,24 +5869,6 @@ fn toughness_from_its_opponent(lower: &str, kind: AbilityKind) -> Option<Ability
 // The card a cost put somewhere
 // ---------------------------------------------------------------------------
 
-/// "Counter target spell if it has the same name as that card." (Jester's Scepter) — CR
-/// 608.2k: that card is the one the ability's cost put into the graveyard.
-fn countered_for_the_paid_name(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
-    let (_, counter) = all_consuming(terminated(
-        recognize(tag::<_, _, OracleError<'_>>("counter target spell")),
-        tag(" if it has the same name as that card"),
-    ))
-    .parse(lower)
-    .ok()?;
-    let mut counter = parse_effect_chain(counter, kind);
-    counter.condition = Some(AbilityCondition::ObjectsShareQuality {
-        subject: TargetFilter::ParentTarget,
-        reference: TargetFilter::CostPaidObject,
-        quality: SharedQuality::Name,
-    });
-    Some(counter)
-}
-
 /// "~ deals X damage to any target, where X is the total power of the creatures sacrificed this
 /// way, then exile ~ and those creature cards." (Sword of the Ages) — CR 608.2h: the power each
 /// creature had as it was sacrificed to pay for the ability.
@@ -6151,68 +5994,4 @@ fn both_libraries_send_a_fighter(lower: &str, kind: AbilityKind) -> Option<Abili
     );
     opponent.declares_chosen_group = Some(group);
     Some(opponent)
-}
-
-// ---------------------------------------------------------------------------
-// Counters as strong as what a Wall held back
-// ---------------------------------------------------------------------------
-
-/// "Put X glyph counters on target creature that target Wall blocked this turn, where X is the
-/// power of that blocked creature. The creature gains …" (Glyph of Delusion) — CR 601.2c: the
-/// Wall is announced first, so that the creature can be one it blocked.
-fn counters_for_the_blocked_creature(
-    text: &str,
-    lower: &str,
-    kind: AbilityKind,
-) -> Option<AbilityDefinition> {
-    let parsed: OracleResult<'_, _> = (
-        tag("put x glyph counters on target creature that target wall blocked this turn"),
-        clause_joint,
-        tag("where x is the power of that blocked creature"),
-        clause_joint,
-        tag("the creature gains "),
-    )
-        .parse(lower);
-    let (granted, _) = parsed.ok()?;
-    let granted = &text[text.len() - granted.len()..];
-    let mut grant = parse_effect_chain(&format!("that creature gains {granted}"), kind);
-    let Effect::GenericEffect { duration, .. } = grant.effect.as_mut() else {
-        return None;
-    };
-    if grant.sub_ability.is_some() {
-        return None;
-    }
-    // CR 611.2a: no duration is stated.
-    *duration = Some(Duration::Permanent);
-    grant.duration = Some(Duration::Permanent);
-    grant.sub_link = SubAbilityLink::SequentialSibling;
-    let (wall, rest) = parse_target("target wall");
-    if !rest.trim().is_empty() {
-        return None;
-    }
-    let blocked =
-        TargetFilter::Typed(
-            TypedFilter::creature().properties(vec![FilterProp::CombatRelation {
-                relation: CombatRelation::BlockPairing {
-                    direction: BlockPairDirection::SubjectIsBlocker,
-                    scope: Some(crate::types::ability::CombatHistoryScope::ThisTurn),
-                },
-                subject: CombatRelationSubject::ParentTarget,
-            }]),
-        );
-    let counters = Effect::PutCounter {
-        counter_type: crate::types::counter::CounterType::Generic("glyph".to_string()),
-        count: QuantityExpr::Ref {
-            qty: QuantityRef::Power {
-                scope: ObjectScope::Recipient,
-                target_slot: Default::default(),
-            },
-        },
-        target: blocked,
-    };
-    Some(step(
-        kind,
-        Effect::TargetOnly { target: wall },
-        Some(step(kind, counters, Some(grant))),
-    ))
 }

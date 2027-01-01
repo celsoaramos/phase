@@ -10703,15 +10703,6 @@ pub(crate) fn optional_decline_branch<'a>(
     while is_step_of_optional_instruction(sub) {
         sub = sub.sub_ability.as_deref()?;
     }
-    // CR 603.12 + CR 118.12a: the declined action creates no "when you do" ability, and the
-    // printed alternative to the action ("sacrifice ~ unless you discard a card") may stand
-    // behind it.
-    while sub_ability_is_reflexive(sub) && !should_resolve_subability_on_optional_decline(sub) {
-        match sub.sub_ability.as_deref() {
-            Some(next) if should_resolve_subability_on_optional_decline(next) => sub = next,
-            _ => break,
-        }
-    }
     let selected = should_resolve_subability_on_optional_decline(sub)
         || (sub.sub_link == SubAbilityLink::SequentialSibling
             && !sub_ability_is_reflexive(sub)

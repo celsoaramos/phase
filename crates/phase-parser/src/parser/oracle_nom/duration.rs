@@ -183,10 +183,7 @@ pub(crate) fn leading_next_turn_window_possessor(input: &str) -> Option<NextTurn
 /// Alternatives after the shared "until " prefix.
 fn parse_until_body(input: &str) -> OracleResult<'_, Duration> {
     alt((
-        value(
-            Duration::UntilEndOfTurn,
-            alt((tag("end of turn"), tag("the end of that turn"))),
-        ),
+        value(Duration::UntilEndOfTurn, tag("end of turn")),
         value(
             Duration::UntilEndOfCombatOnNextTurn,
             tag("end of combat on your next turn"),

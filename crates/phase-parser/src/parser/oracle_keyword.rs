@@ -3201,15 +3201,6 @@ pub fn parse_granted_keyword_fragment(text: &str) -> Option<Keyword> {
     {
         return parse_router_keyword_fragment(text);
     }
-    // CR 702.14a: "snow landwalk of the chosen type" (Barbarian Guides) asks for both.
-    let snow_chosen: OracleResult<'_, _> =
-        all_consuming(tag("snow landwalk of the chosen type")).parse(text.trim());
-    if snow_chosen.is_ok() {
-        return Some(Keyword::Landwalk(format!(
-            "Snow {}",
-            crate::types::keywords::CHOSEN_LAND_TYPE
-        )));
-    }
     parse_keyword_line_core(text).map(|(keyword, _discarded_remainder)| keyword)
 }
 

@@ -1191,7 +1191,7 @@ const ODD_OR_EVEN: &[&str] = &["Odd", "Even"];
 const BASIC_LAND_TYPES: &[&str] = &["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
 /// CR 205.3i: All land subtypes. Derived from `is_land_subtype()` in `types/card_type.rs`.
-pub(crate) const LAND_TYPES: &[&str] = &[
+const LAND_TYPES: &[&str] = &[
     "Cave",
     "Desert",
     "Forest",

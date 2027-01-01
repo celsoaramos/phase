@@ -10178,16 +10178,6 @@ pub(crate) fn handle_effect_on_chosen_for_cost(
             "That object can't be chosen for this cost".to_string(),
         ));
     }
-    // CR 608.2k: "that card" is the object as the cost found it.
-    if pending.ability.cost_paid_object.is_none() {
-        if let Some(paid) = state
-            .objects
-            .get(object)
-            .map(|paid| CostPaidObjectSnapshot::capture(paid, paid.snapshot_for_mana_spent()))
-        {
-            bind_paid_cost_object(&mut pending, paid);
-        }
-    }
     super::engine_payment_choices::apply_chosen_object_effect(
         state,
         player,

@@ -379,12 +379,7 @@ pub(super) fn destroyed_targets(state: &GameState, ability: &ResolvedAbility) ->
         Effect::Destroy { target, .. } => Some(target),
         _ => None,
     };
-    // CR 608.2c: a player carried down the chain is not what "destroy ~" names.
-    let names_an_object = ability
-        .targets
-        .iter()
-        .any(|target| matches!(target, TargetRef::Object(_)));
-    if matches!(target_filter, Some(TargetFilter::SelfRef)) && !names_an_object {
+    if matches!(target_filter, Some(TargetFilter::SelfRef)) && ability.targets.is_empty() {
         return ability
             .self_ref_binding(state)
             .map(TargetRef::Object)
