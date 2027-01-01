@@ -1468,7 +1468,7 @@ fn excess_spills_over(text: &str, lower: &str, kind: AbilityKind) -> Option<Abil
 /// this turn. If you do, it has affinity for artifacts." (Chiss-Goria, Forge Tyrant)
 ///
 /// CR 601.2f: affinity changes what the spell costs, so the cards have it before the cast,
-/// while the permission lasts.
+/// while the permission lasts. The same holds only for the other keywords that pay for a spell.
 fn cast_from_among_with_keyword(
     text: &str,
     lower: &str,
@@ -1502,7 +1502,9 @@ fn cast_from_among_with_keyword(
     };
     if !matches!(
         grant.modifications.as_slice(),
-        [ContinuousModification::AddKeyword { .. }]
+        [ContinuousModification::AddKeyword {
+            keyword: Keyword::Affinity(_) | Keyword::Convoke | Keyword::Improvise | Keyword::Delve
+        }]
     ) {
         return None;
     }
