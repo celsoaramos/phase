@@ -15069,6 +15069,12 @@ fn node_slot_filters(ability: &ResolvedAbility) -> NodeSlotFilters {
         }
     }
 
+    // An announced copy recipient is slot 0, before what it becomes a copy of (Saheeli, Sublime
+    // Artificer).
+    if stack_timing {
+        lead.extend(become_copy_recipient_slot_filter(&ability.effect).cloned());
+    }
+
     // Arm 2 — paired-subject. Returns here, exactly as the cast path does.
     let paired: Vec<TargetFilter> = paired_subject_slot_filters(&ability.effect)
         .cloned()

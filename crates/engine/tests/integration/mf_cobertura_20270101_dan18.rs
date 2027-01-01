@@ -2,9 +2,10 @@
 
 use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::format::FormatConfig;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -94,6 +95,16 @@ fn attack(runner: &mut GameRunner, attacks: Vec<(ObjectId, AttackTarget)>) {
         .expect("declares");
 }
 
+fn activate(runner: &mut GameRunner, source: ObjectId, index: usize) -> bool {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_ok()
+}
+
 fn give(runner: &mut GameRunner, player: PlayerId, mana: Vec<ManaUnit>) {
     for unit in mana {
         runner.state_mut().players[usize::from(player.0)]
@@ -145,5 +156,62 @@ fn ninjutsu_returns_a_commander_to_either_zone() {
         play_until(&mut runner, at(P0, Phase::EndCombat), |_| None);
         assert_eq!(runner.life(P1), 17);
         assert_eq!(runner.life(P2), 20);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cópia de uma habilidade com dois alvos de papéis diferentes
+// ---------------------------------------------------------------------------
+
+const SAHEELI: &str = "Whenever you cast a noncreature spell, create a 1/1 colorless Servo artifact creature token.\n[−2]: Target artifact you control becomes a copy of another target artifact or creature you control until end of turn, except it's an artifact in addition to its other types.";
+
+/// CR 707.10c: a cópia da habilidade da Saheeli pode trocar cada alvo, cada um pelo que o próprio
+/// papel aceita.
+#[test]
+fn a_copied_saheeli_ability_can_change_both_targets() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    libraries(&mut scenario, &[P0, P1, P2]);
+    let saheeli = scenario
+        .add_planeswalker_from_oracle(P0, "Saheeli, Sublime Artificer", "Saheeli", 5, SAHEELI)
+        .id();
+    let [lamp, bell] = ["Quiet Lamp", "Quiet Bell"]
+        .map(|name| scenario.add_artifact_from_oracle(P0, name, "").id());
+    let bear = scenario.add_creature(P0, "Quiet Bear", 2, 2).id();
+    let engine = scenario
+        .add_artifact_from_oracle(
+            P0,
+            "Quiet Engine",
+            "{0}, {T}: Copy target activated or triggered ability you control. You may choose new targets for the copy.",
+        )
+        .id();
+    let mut runner = scenario.build();
+    assert!(activate(&mut runner, saheeli, 0));
+    for target in [lamp, bear] {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(target)),
+            })
+            .expect("a legal target");
+    }
+    assert!(activate(&mut runner, engine, 0));
+    settle(&mut runner, |runner| match &runner.state().waiting_for {
+        WaitingFor::CopyRetarget {
+            target_slots,
+            current_slot,
+            ..
+        } => {
+            let bear_offered = target_slots[0]
+                .legal_alternatives
+                .contains(&TargetRef::Object(bear));
+            assert!(!bear_offered, "the bear is no artifact");
+            Some(GameAction::ChooseTarget {
+                target: (*current_slot == 0).then_some(TargetRef::Object(bell)),
+            })
+        }
+        _ => None,
+    });
+    for id in [lamp, bell] {
+        assert_eq!(runner.state().objects[&id].name, "Quiet Bear");
     }
 }
