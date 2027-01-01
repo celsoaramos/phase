@@ -6219,7 +6219,7 @@ fn mill_for_mana_cost(
 /// choice on its counter placement pauses without a `Cast` root.
 fn is_self_contained_mana_subcost(cost: &AbilityCost) -> bool {
     match cost {
-        AbilityCost::EffectCost { effect } => !matches!(effect.as_ref(), Effect::Draw { .. }),
+        AbilityCost::EffectCost { effect, .. } => !matches!(effect.as_ref(), Effect::Draw { .. }),
         AbilityCost::Untap
         | AbilityCost::Exert
         | AbilityCost::PayEnergy { .. }
@@ -8844,6 +8844,7 @@ mod tests {
         assert!(is_mana_ability(&mana_ability_with_cost(
             AbilityCost::EffectCost {
                 effect: Box::new(wrapped),
+                constraint: None,
             }
         )));
 
@@ -8899,6 +8900,7 @@ mod tests {
         assert!(!is_mana_ability(&mana_ability_with_cost(
             AbilityCost::EffectCost {
                 effect: Box::new(draw_one()),
+                constraint: None,
             }
         )));
     }
@@ -10998,6 +11000,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::SelfRef,
             }),
+            constraint: None,
         });
 
         let mut events = Vec::new();
@@ -11028,6 +11031,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         };
         assert!(
             !is_self_contained_mana_subcost(&draw_cost),
@@ -11055,6 +11059,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     target: TargetFilter::SelfRef,
                 }),
+                constraint: None,
             },
             // Braid of Fire class: fixed mana produced as a cost.
             AbilityCost::EffectCost {
@@ -11068,6 +11073,7 @@ mod tests {
                     expiry: None,
                     target: None,
                 }),
+                constraint: None,
             },
             // Pentad Prism class: a fixed self-RemoveCounter.
             AbilityCost::RemoveCounter {
@@ -11125,6 +11131,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         });
         assert!(
             !is_mana_ability(&def),
@@ -12523,6 +12530,7 @@ mod tests {
                 expiry: None,
                 target: None,
             }),
+            constraint: None,
         });
         assert!(!mana_sources::cost_conclusively_payable_by_cheap_gate(
             &effect_cost

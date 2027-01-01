@@ -7,7 +7,7 @@ use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{PayCostKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
@@ -322,4 +322,190 @@ fn halls_of_mist_lets_other_creatures_attack() {
         .declare_attackers(&[(rookie, AttackTarget::Player(P0))])
         .expect("Rookie did not attack during P1's last turn");
     assert!(runner.state().objects[&rookie].tapped, "Rookie attacked");
+}
+
+// ---------------------------------------------------------------------------
+// Jötun Grunt
+// ---------------------------------------------------------------------------
+
+// Verbatim Oracle text (Scryfall).
+const JOTUN_GRUNT: &str = "Cumulative upkeep\u{2014}Put two cards from a single graveyard on the bottom of their owner's library. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)";
+
+/// Jötun Grunt under P0 with `age` age counters already on it, run to the
+/// cumulative upkeep prompt (the trigger adds one more). `graveyards` fills the
+/// three graveyards first and returns what it made.
+fn jotun_grunt_at_upkeep(
+    age: u32,
+    graveyards: impl FnOnce(&mut GameScenario) -> Vec<ObjectId>,
+) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    let mut sc = GameScenario::new_n_player(3, 58);
+    sc.at_phase(Phase::Untap);
+    sc.with_library_top(P0, &["Own A", "Own B"]);
+    sc.with_library_top(P1, &["Left A", "Left B"]);
+    sc.with_library_top(P2, &["Right A", "Right B"]);
+    let cards = graveyards(&mut sc);
+    let grunt = sc
+        .add_creature_from_oracle(P0, "J\u{f6}tun Grunt", 4, 4, JOTUN_GRUNT)
+        .id();
+    if age > 0 {
+        sc.with_counter(grunt, CounterType::Age, age);
+    }
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    runner.resolve_top();
+    (runner, grunt, cards)
+}
+
+/// P0's chosen-object cost prompt: the offered cards and how many are chosen.
+fn grunt_prompt(runner: &GameRunner, legs: u32) -> (Vec<ObjectId>, usize) {
+    match &runner.state().waiting_for {
+        WaitingFor::PayCost {
+            player,
+            kind: PayCostKind::EffectOnChosen {
+                chosen, legs: owed, ..
+            },
+            choices,
+            ..
+        } if *player == P0 && *owed == legs => (choices.clone(), chosen.len()),
+        other => panic!("expected P0's graveyard-card cost prompt, got {other:?}"),
+    }
+}
+
+fn sorted(mut ids: Vec<ObjectId>) -> Vec<ObjectId> {
+    ids.sort();
+    ids
+}
+
+/// CR 702.24a + CR 118.3 + CR 400.3: one age counter asks for two cards from a
+/// single graveyard. P0's own graveyard holds one card, so it can't give the
+/// pair; P1's holds two. Only P1's cards are offered, the second choice stays
+/// in P1's graveyard, and both go to the bottom of P1's library.
+#[test]
+fn jotun_grunt_takes_both_cards_from_one_graveyard() {
+    let (mut runner, grunt, cards) = jotun_grunt_at_upkeep(0, |sc| {
+        vec![
+            sc.add_creature_to_graveyard(P0, "Lone Bear", 2, 2).id(),
+            sc.add_creature_to_graveyard(P1, "Left Elf", 1, 1).id(),
+            sc.add_creature_to_graveyard(P1, "Left Orc", 2, 1).id(),
+            sc.add_creature_to_graveyard(P2, "Right Goblin", 1, 1).id(),
+        ]
+    });
+    let (lone, left_elf, left_orc, right) = (cards[0], cards[1], cards[2], cards[3]);
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::UnlessPayment { player, .. } if player == P0
+        ),
+        "reach: P0 is asked to pay; got {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("P1's graveyard holds a pair");
+    let (options, chosen) = grunt_prompt(&runner, 2);
+    assert_eq!(chosen, 0);
+    assert_eq!(
+        sorted(options),
+        sorted(vec![left_elf, left_orc]),
+        "only a graveyard with two cards can give the pair"
+    );
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![left_elf],
+        })
+        .expect("choose the first card");
+    let (options, chosen) = grunt_prompt(&runner, 2);
+    assert_eq!(chosen, 1);
+    assert_eq!(options, vec![left_orc], "the second card shares the owner");
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![left_orc],
+        })
+        .expect("choose the second card");
+    runner.advance_until_stack_empty();
+
+    let state = runner.state();
+    assert_eq!(state.objects[&grunt].zone, Zone::Battlefield);
+    let bottom: Vec<ObjectId> = state.players[1]
+        .library
+        .iter()
+        .rev()
+        .take(2)
+        .copied()
+        .collect();
+    assert_eq!(sorted(bottom), sorted(vec![left_elf, left_orc]));
+    assert_eq!(state.objects[&lone].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&right].zone, Zone::Graveyard);
+}
+
+/// CR 702.24a: each age counter is its own instruction, so two counters may
+/// take their pairs from different graveyards — one pair from P1, one from P2.
+#[test]
+fn jotun_grunt_pairs_may_come_from_different_graveyards() {
+    let (mut runner, grunt, cards) = jotun_grunt_at_upkeep(1, |sc| {
+        vec![
+            sc.add_creature_to_graveyard(P1, "Left Elf", 1, 1).id(),
+            sc.add_creature_to_graveyard(P1, "Left Orc", 2, 1).id(),
+            sc.add_creature_to_graveyard(P2, "Right Goblin", 1, 1).id(),
+            sc.add_creature_to_graveyard(P2, "Right Troll", 3, 3).id(),
+        ]
+    });
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("two graveyards hold a pair each");
+    for (index, card) in [cards[0], cards[1], cards[2], cards[3]]
+        .into_iter()
+        .enumerate()
+    {
+        let (options, chosen) = grunt_prompt(&runner, 4);
+        assert_eq!(chosen, index);
+        assert!(
+            options.contains(&card),
+            "{card:?} is offered at choice {index}"
+        );
+        if index == 1 {
+            assert_eq!(
+                options,
+                vec![card],
+                "the first pair stays in P1's graveyard"
+            );
+        }
+        runner
+            .act(GameAction::SelectCards { cards: vec![card] })
+            .expect("choose the card");
+    }
+    runner.advance_until_stack_empty();
+
+    let state = runner.state();
+    assert_eq!(state.objects[&grunt].zone, Zone::Battlefield);
+    for card in &cards {
+        assert_eq!(state.objects[card].zone, Zone::Library);
+    }
+}
+
+/// Control: three graveyards with one card each hold no pair from a single
+/// graveyard, so the cost can't be paid and Jötun Grunt is sacrificed; the
+/// cards stay where they are.
+#[test]
+fn jotun_grunt_without_a_pair_in_one_graveyard_is_sacrificed() {
+    let (mut runner, grunt, cards) = jotun_grunt_at_upkeep(0, |sc| {
+        vec![
+            sc.add_creature_to_graveyard(P0, "Lone Bear", 2, 2).id(),
+            sc.add_creature_to_graveyard(P1, "Left Elf", 1, 1).id(),
+            sc.add_creature_to_graveyard(P2, "Right Goblin", 1, 1).id(),
+        ]
+    });
+    runner.advance_until_stack_empty();
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::UnlessPayment { .. } | WaitingFor::PayCost { .. }
+        ),
+        "no payment is offered; got {:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(runner.state().objects[&grunt].zone, Zone::Graveyard);
+    for card in &cards {
+        assert_eq!(runner.state().objects[card].zone, Zone::Graveyard);
+    }
 }

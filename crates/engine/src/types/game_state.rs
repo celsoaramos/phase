@@ -19125,6 +19125,11 @@ pub enum PayCostKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         chosen: Vec<ObjectId>,
         legs: u32,
+        /// CR 118.3 + CR 400.3: the cost's relation among the objects one
+        /// instruction names ("two cards from a single graveyard" —
+        /// `SameOwner`), carried so every later choice keeps to it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<Box<crate::types::ability::ChooseFromZoneConstraint>>,
     },
 }
 
@@ -25428,7 +25433,7 @@ impl GameState {
                 && !(cost.supports_effect_cost_payment()
                     && matches!(
                         cost,
-                        AbilityCost::EffectCost { effect }
+                        AbilityCost::EffectCost { effect, .. }
                             if matches!(effect.as_ref(), super::ability::Effect::Draw { .. })
                     ))
             {
@@ -26216,6 +26221,7 @@ fn pay_cost_choice_zones(kind: &PayCostKind) -> &[Zone] {
         PayCostKind::EffectOnChosen { effect, .. } => {
             let cost = crate::types::ability::AbilityCost::EffectCost {
                 effect: effect.clone(),
+                constraint: None,
             };
             match cost.chosen_object_effect_zone() {
                 Some(Zone::Library) => &[Zone::Library],

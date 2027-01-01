@@ -12741,7 +12741,7 @@ fn land_grant_reveal_hand_alternative_cost_option() {
     );
     assert!(matches!(
         r.casting_options[0].cost,
-        Some(AbilityCost::EffectCost { ref effect })
+        Some(AbilityCost::EffectCost { ref effect, .. })
             if matches!(**effect, Effect::RevealHand { .. })
     ));
     assert!(matches!(
@@ -13071,6 +13071,7 @@ fn spell_casting_option_parses_invigorate_swapped_order_alternative_cost() {
                         .controller(crate::types::ability::ControllerRef::Opponent)
                 ),
             }),
+            constraint: None,
         })
     );
 
@@ -14544,7 +14545,7 @@ fn ability_word_prefixed_activated_ability_preserves_restrictions() {
     assert_eq!(ability.kind, AbilityKind::Activated);
     assert!(matches!(
         ability.cost.as_ref(),
-        Some(AbilityCost::EffectCost { effect })
+        Some(AbilityCost::EffectCost { effect, .. })
             if matches!(effect.as_ref(), Effect::PutAtLibraryPosition { .. })
     ));
     assert!(matches!(
@@ -37727,6 +37728,7 @@ fn demote_net_reaches_every_ability_carrier() {
                 lose_effect: None,
                 flipper: TargetFilter::Controller,
             }),
+            constraint: None,
         }
     }
     fn refused_unless_pay() -> crate::types::ability::UnlessPayModifier {

@@ -10796,7 +10796,7 @@ fn effect_counter_unless_parses_non_mana_costs() {
     assert!(matches!(*exile.effect, Effect::Counter { .. }));
     let unless_pay = exile.unless_pay.expect("graveyard exile unless must parse");
     assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
-    let AbilityCost::EffectCost { effect } = &unless_pay.cost else {
+    let AbilityCost::EffectCost { effect, .. } = &unless_pay.cost else {
         panic!("expected an effect cost, got {:?}", unless_pay.cost);
     };
     let Effect::ChangeZoneAll {
@@ -12917,7 +12917,7 @@ fn blazing_salvo_unless_have_deal_damage() {
         .expect("Blazing Salvo must attach unless_pay");
     assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
     match &unless_pay.cost {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 5 },
                 ..
@@ -12993,7 +12993,7 @@ fn lava_blister_its_controller_unless_have_deal_damage() {
         .expect("Lava Blister must attach unless_pay");
     assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
     match &unless_pay.cost {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 6 },
                 target: TargetFilter::Player,
@@ -13023,7 +13023,7 @@ fn decoy_gambit_unless_have_you_draw_a_card() {
         .expect("Decoy Gambit bounce line must attach unless_pay");
     assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
     match &unless_pay.cost {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::Draw {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::OriginalController,
@@ -13051,7 +13051,7 @@ fn molten_influence_unless_have_deal_damage() {
         .expect("Molten Influence must attach unless_pay");
     assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
     match &unless_pay.cost {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 4 },
                 target: TargetFilter::Player,
@@ -13080,7 +13080,7 @@ fn skullscorch_unless_that_player_have_deal_damage() {
         .expect("Skullscorch must attach unless_pay");
     assert_eq!(unless_pay.payer, TargetFilter::Player);
     match &unless_pay.cost {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 4 },
                 target: TargetFilter::Player,
@@ -119835,7 +119835,7 @@ fn unless_damage_that_much_binds_to_primary_damage_amount() {
         .expect("the unless alternative")
         .cost
     {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::DealDamage { amount, .. } => amount,
             other => panic!("expected unless DealDamage, got {other:?}"),
         },

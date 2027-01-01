@@ -21655,7 +21655,7 @@ fn trigger_unless_they_put_a_counter_on_their_creature_is_a_chosen_object_cost()
         assert!(
             matches!(
                 &unless_pay.cost,
-                AbilityCost::EffectCost { effect }
+                AbilityCost::EffectCost { effect, .. }
                     if matches!(effect.as_ref(), Effect::PutCounter { .. })
             ),
             "{line}: {:?}",
@@ -22135,7 +22135,7 @@ fn trigger_unless_you_put_a_card_from_your_graveyard_on_the_bottom() {
         "Anurid Scavenger",
     );
     let unless_pay = def.unless_pay.as_ref().expect("should have unless_pay");
-    let AbilityCost::EffectCost { effect } = &unless_pay.cost else {
+    let AbilityCost::EffectCost { effect, .. } = &unless_pay.cost else {
         panic!("expected an effect cost, got {:?}", unless_pay.cost);
     };
     let Effect::PutAtLibraryPosition {

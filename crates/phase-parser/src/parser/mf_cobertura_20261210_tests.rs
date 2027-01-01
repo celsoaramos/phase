@@ -8671,7 +8671,7 @@ fn untap_n_tapped_creatures_cost_is_one_untap_leg_per_creature() {
         costs
             .iter()
             .filter(|cost| {
-                let AbilityCost::EffectCost { effect } = cost else {
+                let AbilityCost::EffectCost { effect, .. } = cost else {
                     return false;
                 };
                 matches!(

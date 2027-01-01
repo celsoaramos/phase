@@ -1128,7 +1128,7 @@ export type PayCostKind =
   // CR 118.3 + CR 702.24a: choose the object an effect-as-cost acts on, one
   // choice per repetition. `chosen` holds the earlier choices and `legs` how
   // many the whole payment takes; `effect` is opaque pass-through.
-  | { type: "EffectOnChosen"; effect: unknown; chosen?: ObjectId[]; legs: number };
+  | { type: "EffectOnChosen"; effect: unknown; chosen?: ObjectId[]; legs: number; constraint?: unknown };
 
 // CR 701.59a: resumption context after a `CollectEvidenceChoice`. The frontend
 // reads only the tag; the inner payload is opaque pass-through.

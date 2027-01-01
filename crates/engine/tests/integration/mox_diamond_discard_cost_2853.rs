@@ -359,6 +359,7 @@ fn draw_cost(cards: i32) -> AbilityCost {
             count: QuantityExpr::Fixed { value: cards },
             target: TargetFilter::Controller,
         }),
+        constraint: None,
     }
 }
 

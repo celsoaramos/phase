@@ -7804,7 +7804,7 @@ fn build_cost_item(cost: &AbilityCost, items: &mut Vec<ParsedItem>) {
                 gap: None,
             });
         }
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             if let Effect::Unimplemented { name, description } = effect.as_ref() {
                 items.push(ParsedItem {
                     pawprint_block: None,
@@ -7945,7 +7945,7 @@ fn additional_cost_has_unpaid_tap_effect(additional_cost: &AdditionalCost) -> bo
     let unpaid = |cost: &AbilityCost| {
         let mut found = false;
         cost.for_each_cost_node(&mut |node| {
-            if let AbilityCost::EffectCost { effect } = node {
+            if let AbilityCost::EffectCost { effect, .. } = node {
                 if let Effect::SetTapState { target, .. } = effect.as_ref() {
                     if !matches!(target, TargetFilter::GrantingObject { .. })
                         && !target.contains_source_attachment_host()
@@ -11926,7 +11926,7 @@ fn collect_ability_cost_missing_parts(cost: &AbilityCost, missing: &mut Vec<Stri
                 missing.push(label);
             }
         }
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             if let Effect::Unimplemented { name, .. } = effect.as_ref() {
                 let label = format!("Cost:{name}");
                 if !missing.contains(&label) {
@@ -32263,6 +32263,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     name: "static_structure".to_string(),
                     description: None,
                 }),
+                constraint: None,
             }),
         ));
     }
@@ -32297,6 +32298,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 name: "unparsed_verb_arguments".to_string(),
                 description: None,
             }),
+            constraint: None,
         };
         let modeled = || AbilityCost::OneOf {
             costs: vec![

@@ -404,6 +404,7 @@ fn structurally_refused_effect_cost_is_not_read_out() {
                     scope: EffectScope::Single,
                     state: TapStateChange::Untap,
                 }),
+                constraint: None,
             },
         )
     };
@@ -463,6 +464,7 @@ fn structurally_refused_effect_cost_is_not_read_out() {
                                 counter_type: CounterType::Minus1Minus1,
                                 count: QuantityExpr::Fixed { value: 1 },
                             }),
+                            constraint: None,
                         },
                         AbilityCost::Mana {
                             cost: ManaCost::generic(7),
@@ -974,6 +976,7 @@ fn mixed_disjunctive_cost_is_read_out_but_an_all_structural_one_is_not() {
             scope: EffectScope::Single,
             state: TapStateChange::Untap,
         }),
+        constraint: None,
     };
 
     let mut scenario = GameScenario::new();

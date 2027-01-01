@@ -10052,7 +10052,7 @@ fn pending_cast_is_draw_cost_activation(
 pub(crate) fn cost_includes_draw_instruction(cost: &crate::types::ability::AbilityCost) -> bool {
     use crate::types::ability::AbilityCost;
     match cost {
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             matches!(effect.as_ref(), crate::types::ability::Effect::Draw { .. })
         }
         AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
@@ -16639,12 +16639,14 @@ fn apply_non_priority_pass_action(
                     effect,
                     chosen: earlier,
                     legs,
+                    constraint,
                 } => engine_payment_choices::continue_unless_effect_on_chosen(
                     state,
                     *player,
                     effect,
                     earlier,
                     *legs,
+                    constraint.as_deref(),
                     choices,
                     &chosen,
                     unless,

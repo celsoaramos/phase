@@ -2320,7 +2320,7 @@ Trample";
     fn parse_additional_cost_and_inside_one_cost_keeps_its_parse() {
         let raw = "As an additional cost to cast this spell, choose a number between 0 and 5.";
         let lower = raw.to_lowercase();
-        let Some(AdditionalCost::Required(AbilityCost::EffectCost { effect })) =
+        let Some(AdditionalCost::Required(AbilityCost::EffectCost { effect, .. })) =
             parse_additional_cost_line(&lower, raw)
         else {
             panic!("Liquid Fire must stay a Required EffectCost");
@@ -3261,6 +3261,7 @@ Trample";
                             .controller(ControllerRef::Opponent)
                     ),
                 }),
+                constraint: None,
             })
         );
     }

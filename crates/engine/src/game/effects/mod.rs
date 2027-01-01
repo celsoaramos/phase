@@ -14374,7 +14374,7 @@ fn ability_cost_reads_filter_population(
             }
             AbilityCost::PerCounter { target, base, .. } => has_filter(target) || recurse(base),
             // An effect paid as the cost is performed now.
-            AbilityCost::EffectCost { effect } => effect_reads_filter_population(effect, leaf),
+            AbilityCost::EffectCost { effect, .. } => effect_reads_filter_population(effect, leaf),
             AbilityCost::Mana { .. }
             | AbilityCost::ManaDynamic { .. }
             | AbilityCost::Tap
@@ -39804,7 +39804,7 @@ pub(crate) fn resolved_unless_cost(
             if n > 0
                 && matches!(
                     base.as_ref(),
-                    AbilityCost::EffectCost { effect } if matches!(effect.as_ref(), Effect::Draw { .. })
+                    AbilityCost::EffectCost { effect, .. } if matches!(effect.as_ref(), Effect::Draw { .. })
                 )
             {
                 (base.as_ref().clone(), Some(n))
@@ -42622,7 +42622,7 @@ fn resolve_unless_payers(
 /// is, so no per-leg allocation is needed; non-fixed quantities fall back to the
 /// concrete expansion.
 pub(crate) fn repeated_draw_check_cost(base: &AbilityCost, count: u32) -> AbilityCost {
-    if let AbilityCost::EffectCost { effect } = base {
+    if let AbilityCost::EffectCost { effect, .. } = base {
         if let Effect::Draw { count: qty, target } = effect.as_ref() {
             // CR 614.17b + CR 702.24a: carry the whole unsigned repetition into
             // the admission check. `count as i32` wrapped to a negative value
@@ -42643,6 +42643,7 @@ pub(crate) fn repeated_draw_check_cost(base: &AbilityCost, count: u32) -> Abilit
                     count: total,
                     target: target.clone(),
                 }),
+                constraint: None,
             };
         }
     }
@@ -42739,7 +42740,7 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
         // counter placement once for every age counter. Scaling its quantity
         // keeps it a single deterministic effect-cost payment, so the shared
         // counter replacement pipeline sees the complete payment at once.
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::PutCounter {
                 counter_type,
                 count,
@@ -42750,6 +42751,7 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
                     count: count.scaled_by(n),
                     target: TargetFilter::SelfRef,
                 }),
+                constraint: None,
             },
             // CR 702.24a: "pay [cost] for each age counter" is N separate payments of the printed draw instruction, so
             // repetition is the Composite's arity. CR 121.2a: each leg keeps its printed size, so an instruction-level
@@ -42778,6 +42780,7 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
                 *colors = colors.repeat(n as usize);
                 AbilityCost::EffectCost {
                     effect: Box::new(scaled_effect),
+                    constraint: None,
                 }
             }
             _ => AbilityCost::Composite {
@@ -55968,6 +55971,7 @@ mod tests {
                             count: QuantityExpr::Fixed { value: 1 },
                             target: TargetFilter::Controller,
                         }),
+                        constraint: None,
                     }),
                 },
                 payer,
@@ -58205,6 +58209,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value },
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         };
         let base = draw(1);
         assert_eq!(
@@ -87178,6 +87183,7 @@ mod replacement_action_continuation_tests {
             Effect::PayCost {
                 cost: AbilityCost::EffectCost {
                     effect: Box::new(draw(1).effect),
+                    constraint: None,
                 },
                 scale: None,
                 payer: TargetFilter::Controller,
@@ -89196,10 +89202,11 @@ mod repeat_admission_tests {
                 count,
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         };
         let fixed = repeated_draw_check_cost(&draw(QuantityExpr::Fixed { value: 1 }), 1 << 31);
         match fixed {
-            AbilityCost::EffectCost { effect } => match effect.as_ref() {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
                 Effect::Draw {
                     count: QuantityExpr::Fixed { value },
                     ..
@@ -89216,7 +89223,7 @@ mod repeat_admission_tests {
             1 << 31,
         );
         match non_fixed {
-            AbilityCost::EffectCost { effect } => match effect.as_ref() {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
                 Effect::Draw {
                     count: QuantityExpr::Multiply { factor, .. },
                     ..

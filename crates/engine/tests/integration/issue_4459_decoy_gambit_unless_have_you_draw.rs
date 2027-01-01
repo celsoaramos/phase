@@ -442,6 +442,7 @@ fn decoy_gambit_fixture_carries_the_real_unless_cost() {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::OriginalController,
             }),
+            constraint: None,
         }
     );
 }

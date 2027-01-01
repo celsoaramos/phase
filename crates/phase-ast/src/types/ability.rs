@@ -24544,6 +24544,15 @@ pub enum AbilityCost {
     /// the effect on the source before the ability's own effect fires.
     EffectCost {
         effect: Box<Effect>,
+        /// CR 118.3 + CR 400.3: a relation the objects the payer chooses for one
+        /// instruction must have to one another — "put two cards from a single
+        /// graveyard on the bottom of their owner's library" (Jötun Grunt) is
+        /// `ChooseFromZoneConstraint::SameOwner`: each card in a graveyard is in
+        /// its owner's graveyard, so the two cards share an owner. `None` when the
+        /// effect's own description constrains each object. Boxed: rarely
+        /// present, and `AbilityCost` is held inline in every cost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<Box<ChooseFromZoneConstraint>>,
     },
     /// CR 702.24a: A cost that multiplies a base cost by the number of
     /// counters of `counter` type on `target`. The runtime resolves the
@@ -24848,7 +24857,7 @@ macro_rules! define_ability_cost_quantity_walk {
             AbilityCost::PerCounter { base, .. } => base.$name(f),
             // CR 118.3: the cost's effect body resolves on the source before
             // the ability's own effect — its quantity slots are live.
-            AbilityCost::EffectCost { effect } => effect.$name(f),
+            AbilityCost::EffectCost { effect, .. } => effect.$name(f),
             // --- Quantity-free costs: static mana pips, fixed `u32`/`i32`
             // --- counts and aggregate thresholds, or purely structural
             // --- payments with no `QuantityExpr` field.
@@ -24950,7 +24959,7 @@ impl AbilityCost {
         self.for_each_cost_node(&mut |node| {
             found |= match node {
                 AbilityCost::Unimplemented { .. } => true,
-                AbilityCost::EffectCost { effect } => {
+                AbilityCost::EffectCost { effect, .. } => {
                     matches!(effect.as_ref(), Effect::Unimplemented { .. })
                 }
                 _ => false,
@@ -25073,7 +25082,7 @@ impl AbilityCost {
 
             // CR 602.1a: "The activation cost is everything before the colon (:)"
             // — an effect written there is performed as a cost. Delegate one node.
-            AbilityCost::EffectCost { effect } => effect.moves_card_to_or_from_library(),
+            AbilityCost::EffectCost { effect, .. } => effect.moves_card_to_or_from_library(),
 
             // ---------- FALSE: no library endpoint ----------
             // Mana, energy, speed, life, and loyalty payments move no card at all.
@@ -25431,7 +25440,7 @@ impl AbilityCost {
     /// refusing it. Only the spell payer
     /// (`casting_costs::pay_additional_cost_with_source`) performs it.
     pub fn supports_effect_cost_payment(&self) -> bool {
-        let AbilityCost::EffectCost { effect } = self else {
+        let AbilityCost::EffectCost { effect, .. } = self else {
             return false;
         };
         match effect.as_ref() {
@@ -25478,9 +25487,26 @@ impl AbilityCost {
     /// parent target) names its object without a choice and is paid by
     /// [`Self::supports_effect_cost_payment`] instead.
     pub fn chosen_object_effect_filter(&self) -> Option<&TargetFilter> {
-        let AbilityCost::EffectCost { effect } = self else {
+        let AbilityCost::EffectCost { effect, constraint } = self else {
             return None;
         };
+        // CR 118.3 + CR 400.3: the only relation the chosen-object payment
+        // enforces is one owner for the several cards one library placement
+        // names ("two cards from a single graveyard"); any other relation has no
+        // payer here, so the cost is not offered as a chosen-object payment.
+        if let Some(constraint) = constraint {
+            let same_owner_placement = matches!(**constraint, ChooseFromZoneConstraint::SameOwner)
+                && matches!(
+                    effect.as_ref(),
+                    Effect::PutAtLibraryPosition {
+                        count: QuantityExpr::Fixed { value },
+                        ..
+                    } if *value >= 2
+                );
+            if !same_owner_placement {
+                return None;
+            }
+        }
         match effect.as_ref() {
             Effect::PutCounter {
                 count: QuantityExpr::Fixed { .. },
@@ -25546,7 +25572,7 @@ impl AbilityCost {
     /// a literal fails closed, because the zone pipeline would place an
     /// unevaluated depth at the bottom.
     pub fn is_self_library_position_cost(&self) -> bool {
-        let AbilityCost::EffectCost { effect } = self else {
+        let AbilityCost::EffectCost { effect, .. } = self else {
             return false;
         };
         let Effect::PutAtLibraryPosition {
@@ -25566,7 +25592,7 @@ impl AbilityCost {
     /// (payability, the spell payer) match the returned view exhaustively, so a
     /// new recipient shape is a compile error at each of them.
     pub fn player_recipient_cost(&self) -> Option<PlayerRecipientCost<'_>> {
-        let AbilityCost::EffectCost { effect } = self else {
+        let AbilityCost::EffectCost { effect, .. } = self else {
             return None;
         };
         let Effect::GainLife {
@@ -25609,7 +25635,7 @@ impl AbilityCost {
     /// The instruction of a chosen-opponent effect cost, addressed to `recipient`
     /// in the place of "an opponent". `None` for every other cost.
     pub fn chosen_opponent_effect_for(&self, recipient: TargetFilter) -> Option<Effect> {
-        let AbilityCost::EffectCost { effect } = self else {
+        let AbilityCost::EffectCost { effect, .. } = self else {
             return None;
         };
         let mut addressed = effect.as_ref().clone();
@@ -25707,7 +25733,7 @@ impl AbilityCost {
             }
             AbilityCost::Waterbend { .. } => vec![CostCategory::KeywordCost],
             AbilityCost::NinjutsuFamily { .. } => vec![CostCategory::KeywordCost],
-            AbilityCost::EffectCost { effect } => match effect.as_ref() {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
                 Effect::PutCounter { .. } | Effect::PutCounterAll { .. } => {
                     vec![CostCategory::PutsCounters]
                 }
@@ -25862,7 +25888,7 @@ impl AbilityCost {
             AbilityCost::PerCounter { base, .. } => base.sacrifices_only_source(),
             // An effect paid as a cost sacrifices whatever its own filter
             // names; only a non-sacrifice effect is known to need nothing.
-            AbilityCost::EffectCost { effect } => !matches!(**effect, Effect::Sacrifice { .. }),
+            AbilityCost::EffectCost { effect, .. } => !matches!(**effect, Effect::Sacrifice { .. }),
             // Every other variant pays something other than a sacrifice.
             AbilityCost::Mana { .. }
             | AbilityCost::ManaDynamic { .. }
@@ -46025,6 +46051,7 @@ const LEGACY_ORIGIN_DROPPED_ACTIVATION_COSTS: &[LegacyOriginDroppedCost] = &[
                         position: LibraryPosition::Bottom,
                         arranger: None,
                     }),
+                    constraint: None,
                 },
             ],
         },
@@ -57567,6 +57594,7 @@ mod tests {
                                     count: fixed(42),
                                     target: TargetFilter::Controller,
                                 }),
+                                constraint: None,
                             }),
                         }],
                     },
@@ -57687,7 +57715,7 @@ mod tests {
                         unreachable!()
                     };
                     assert!(
-                        matches!(&**base, AbilityCost::EffectCost { effect } if matches!(&**effect, Effect::Draw { count, .. } if *count == fixed(142)))
+                        matches!(&**base, AbilityCost::EffectCost { effect, .. } if matches!(&**effect, Effect::Draw { count, .. } if *count == fixed(142)))
                     );
                     assert_eq!(scale, &Some(fixed(143)));
                 }
@@ -58657,6 +58685,7 @@ mod tests {
         // spell's original controller).
         let draw_cost = |count: QuantityExpr, target: TargetFilter| AbilityCost::EffectCost {
             effect: Box::new(Effect::Draw { count, target }),
+            constraint: None,
         };
         assert!(
             draw_cost(QuantityExpr::Fixed { value: 1 }, TargetFilter::Controller)
@@ -58696,6 +58725,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target,
             }),
+            constraint: None,
         };
         let draw_one = draw(TargetFilter::Controller);
         let composite = |costs: Vec<AbilityCost>| AbilityCost::Composite { costs };
@@ -59151,6 +59181,7 @@ mod tests {
                     position,
                     arranger: None,
                 }),
+                constraint: None,
             }
         }
         let bottom = leaf(TargetFilter::SelfRef, 1, LibraryPosition::Bottom);
@@ -59297,6 +59328,7 @@ mod tests {
                     position: position.clone(),
                     arranger: None,
                 }),
+                constraint: None,
             };
             assert_eq!(
                 self_leaf.is_self_library_position_cost(),
@@ -62245,6 +62277,7 @@ mod tests {
                 name: "static_structure".to_string(),
                 description: None,
             }),
+            constraint: None,
         }
         .contains_unimplemented());
         assert!(!AbilityCost::EffectCost {
@@ -62252,6 +62285,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::Any,
             }),
+            constraint: None,
         }
         .contains_unimplemented());
     }

@@ -12988,6 +12988,7 @@ fn parse_unless_player_have_deal_damage_cost(after_unless: &str) -> Option<Abili
             damage_source: None,
             excess: None,
         }),
+        constraint: None,
     })
 }
 
@@ -41096,7 +41097,7 @@ fn bind_unless_pay_damage_event_context_amount(
     let Some(unless_pay) = unless_pay else {
         return;
     };
-    let AbilityCost::EffectCost { effect } = &mut unless_pay.cost else {
+    let AbilityCost::EffectCost { effect, .. } = &mut unless_pay.cost else {
         return;
     };
     let Effect::DealDamage {
@@ -81329,6 +81330,7 @@ fn parse_unless_have_deal_damage_cost(after_unless: &str) -> Option<(AbilityCost
                 damage_source: None,
                 excess: None,
             }),
+            constraint: None,
         },
         payer,
     ))
@@ -81358,6 +81360,7 @@ fn parse_unless_have_you_draw_cost(after_unless: &str) -> Option<AbilityCost> {
             count: QuantityExpr::Fixed { value: 1 },
             target: TargetFilter::OriginalController,
         }),
+        constraint: None,
     })
 }
 

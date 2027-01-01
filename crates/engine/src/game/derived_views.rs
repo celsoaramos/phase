@@ -3212,7 +3212,7 @@ fn visible_exile_object_ids(state: &GameState) -> BTreeMap<PlayerId, Vec<ObjectI
 /// resolve it, and its repetition.
 fn unless_draw_cost(state: &GameState) -> Option<UnlessDrawCostView> {
     let WaitingFor::UnlessPayment {
-        cost: AbilityCost::EffectCost { effect },
+        cost: AbilityCost::EffectCost { effect, .. },
         pending_effect,
         repeat,
         ..
@@ -11957,6 +11957,7 @@ mod tests {
                 count,
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         };
         let prompt = |cost: AbilityCost, repeat: Option<u32>| WaitingFor::UnlessPayment {
             player: PlayerId(0),
