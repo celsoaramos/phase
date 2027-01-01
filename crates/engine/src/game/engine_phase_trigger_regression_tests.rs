@@ -3436,6 +3436,7 @@ fn choose_one_of_controller_token_branch_ignores_faced_opponent() {
         Effect::Token {
             enters_blocking: None,
             name: "b_3_3_a_dalek_menace".to_string(),
+            mana_cost: None,
             power: crate::types::ability::PtValue::Fixed(0),
             toughness: crate::types::ability::PtValue::Fixed(0),
             types: vec![],

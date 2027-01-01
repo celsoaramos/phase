@@ -4075,6 +4075,7 @@ fn quantity_ref_contains_input(
         QuantityRef::ZoneCardCount { filter, .. }
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
+        | QuantityRef::CrewHistoryCount { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
         | QuantityRef::TargetCount { filter }
         | QuantityRef::SpellsCastThisGame { filter, .. } => filter.as_ref().is_some_and(|inner| {
@@ -4162,7 +4163,6 @@ fn quantity_ref_contains_input(
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::TimesRegeneratedThisTurn
-        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -4197,6 +4197,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
@@ -16497,11 +16498,21 @@ fn zone_change_record_matches_property(
         // over battlefield objects; a zone-change snapshot is not consulted for
         // "chosen this way" / "the rest" filters. Fail closed.
         | FilterProp::InTrackedSet { .. }
-        // CR 607.2a + CR 400.7: membership in the source's linked exile pile is
-        // a live link-store read of a card in exile; a zone-change snapshot does
-        // not carry it. Fail closed.
-        | FilterProp::ExiledWithSource
         | FilterProp::Other { .. } => false,
+        // CR 607.2a + CR 400.7 + CR 702.72c: a move INTO exile joins the source's
+        // linked pile when the link store holds the card it became there and that
+        // card is still in exile ("when a Faerie is championed with this
+        // creature" — Mistbind Clique). Any other move is not an exile by the
+        // source.
+        FilterProp::ExiledWithSource => {
+            record.to_zone == Zone::Exile
+                && crate::game::players::exiled_by_source_holds(
+                    state,
+                    source.id,
+                    source.trigger_source,
+                    record.object_id,
+                )
+        }
     }
 }
 

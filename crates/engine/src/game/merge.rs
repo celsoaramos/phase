@@ -1282,6 +1282,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::BidLife { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }

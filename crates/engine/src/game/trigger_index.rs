@@ -890,6 +890,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::Proliferate
         | EffectKind::ProliferateTarget
         | EffectKind::EndTheTurn
+        | EffectKind::RestartGame
         | EffectKind::EndCombatPhase
         | EffectKind::Populate
         | EffectKind::Clash

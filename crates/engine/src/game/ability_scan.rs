@@ -1036,6 +1036,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             // read-free: literal name/types/colors/supertypes and enter-state flags
             // express no resolution-time dynamic read.
             name: _,
+            mana_cost: _,
             types: _,
             colors: _,
             tapped: _,
@@ -1507,6 +1508,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         // reveal-or-choose keyword action.
         Effect::Behold { .. } => Axes::NONE,
         Effect::EndTheTurn => Axes::NONE,
+        Effect::RestartGame { .. } => Axes::NONE,
         Effect::EndCombatPhase => Axes::NONE,
         Effect::Vote {
             choices: _,
@@ -1603,10 +1605,14 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             attack_destination,
             tapped: _,
             attach_to: _,
+            enter_with_counters,
         } => match mode {
             ScanMode::Conservative => Axes::CONSERVATIVE,
             ScanMode::LoopFirewall => {
                 let mut acc = scan_target_filter(target, target_ctx, mode);
+                for (_, q) in enter_with_counters {
+                    acc = acc.or(scan_quantity_expr(q, mode));
+                }
                 acc = acc.or(scan_token_attack_destination(attack_destination, mode));
                 acc = acc.or(scan_target_filter(
                     owner,
@@ -4216,7 +4222,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::OpponentSpellsCastSinceLastTurn { player } => {
+        QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { player } => {
             let mut acc = Axes {
                 event: false,
                 sibling: SiblingReads::None,
@@ -7982,6 +7989,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::BidLife { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -10526,6 +10534,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -10985,6 +10994,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -12308,6 +12318,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "Elf Warrior".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],
@@ -12363,6 +12374,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         for (label, build) in [
@@ -12426,6 +12438,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         for (label, build) in [
@@ -16545,6 +16558,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         }
     }
 

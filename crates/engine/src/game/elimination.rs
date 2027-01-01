@@ -4620,11 +4620,25 @@ pub(super) fn end_game(
     winner: Option<PlayerId>,
     events: &mut Vec<GameEvent>,
 ) {
+    close_game(state, winner, events);
+    events.push(GameEvent::GameOver { winner });
+}
+
+/// CR 727.1: a restarted game immediately ends, and no player wins, loses or
+/// draws it, so no `GameEvent::GameOver` announces a result. The game closes as
+/// any ended game does; `GameState::pending_game_restart` tells the match
+/// transition to build the new game instead of scoring this one.
+pub(crate) fn end_game_for_restart(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    close_game(state, None, events);
+}
+
+/// CR 104.1: the shared closing of an ended game: the terminal record, the
+/// end-of-game reveals, the terminal wait, and the end of player control.
+fn close_game(state: &mut GameState, winner: Option<PlayerId>, events: &mut Vec<GameEvent>) {
     state.game_end = Some(GameEnd { winner });
     // CR 702.106e: at the end of the game, every face-down conspiracy card is
     // revealed to all players.
     super::conspiracy::reveal_face_down_conspiracies_at_game_end(state, events);
-    events.push(GameEvent::GameOver { winner });
     state.waiting_for = WaitingFor::GameOver { winner };
     state.pending_cleanup_discards = None;
 

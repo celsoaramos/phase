@@ -972,6 +972,14 @@ pub fn resume_begin_game_abilities(
 
     state.resolving_begin_game_abilities = false;
     crate::game::planechase::reveal_starting_plane(state);
+    // CR 727.4: a restarting effect finishes resolving just before the first
+    // turn's untap step, after the pregame procedure.
+    if state.restart_continuation.is_some() {
+        super::restart::follow_restart_continuation(state, events);
+        if !matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+            return state.waiting_for.clone();
+        }
+    }
     // The pregame conversation is complete before the phase driver crosses the
     // first turn boundary. Install its settled sentinel explicitly, including
     // the common case where there were no beginning-of-game abilities to drain.

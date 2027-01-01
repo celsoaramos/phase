@@ -5739,6 +5739,7 @@ pub(super) fn handle_resolution_choice(
                                         double_faced: None,
                                         attach_to: None,
                                     }),
+                                    enter_with_counters: Vec::new(),
                                 };
                                 crate::game::effects::token_copy::drive_copy_token_batches(
                                     state,

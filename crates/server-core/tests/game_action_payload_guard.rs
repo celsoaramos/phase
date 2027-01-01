@@ -406,6 +406,7 @@ fn rejects_oversized_debug_token_keyword_ast_payload() {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: Vec::new(),
                 subtypes: Vec::new(),
                 supertypes: Vec::new(),

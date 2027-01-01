@@ -2880,6 +2880,7 @@ fn fast_loyalty_owner_resumes_after_replacement_child_trigger_retires() {
         AbilityKind::Spell,
         Effect::Token {
             name: "Soldier Token".into(),
+            mana_cost: None,
             power: engine::types::ability::PtValue::Fixed(1),
             toughness: engine::types::ability::PtValue::Fixed(1),
             types: vec!["Creature".into(), "Soldier".into()],

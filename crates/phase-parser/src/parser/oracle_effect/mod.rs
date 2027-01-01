@@ -15733,6 +15733,120 @@ fn color_pair_descriptions() -> Vec<TargetFilter> {
         .collect()
 }
 
+/// CR 614.15 + CR 608.2c + CR 608.2d: an "instead" override that moves ONE of
+/// the cards the previous instruction announced as targets ("[if <condition>,]
+/// [you may] put one of those cards [with <quality>] onto the battlefield
+/// instead of putting it into your hand" — Back for Seconds). The previous
+/// instruction must move two or more announced targets from one zone to the
+/// destination the override names as replaced.
+///
+/// Returns the choice that replaces the previous instruction's effect and its
+/// continuation: the pick goes to the new destination, and the unpicked targets
+/// keep the replaced one (the choice forwards them as "the rest"). The quality
+/// is a description the pick must match, not a narrowing of the pool, so every
+/// announced target is offered and the unpicked ones all keep their delivery.
+/// "You may" makes the pick optional; declining delivers every card as printed.
+fn counted_instead_delivery(
+    text: &str,
+    previous: &ClauseIr,
+    kind: AbilityKind,
+    optional: bool,
+) -> Option<(Effect, AbilityDefinition)> {
+    type E<'a> = OracleError<'a>;
+    let Effect::ChangeZone {
+        origin: Some(zone),
+        destination: replaced,
+        target: TargetFilter::Typed(_),
+        ..
+    } = &previous.parsed.effect
+    else {
+        return None;
+    };
+    let fragment = previous.source.fragment().unwrap_or_default();
+    let announces_several = extract_exact_target_multi_target(fragment)
+        .or_else(|| lower::first_target_optional_count(fragment))
+        .and_then(|spec| spec.max)
+        .is_some_and(|max| matches!(max, QuantityExpr::Fixed { value } if value >= 2));
+    if !announces_several {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let (rest, _) = (
+        opt((tag::<_, _, E>("if "), take_until(", "), tag(", "))),
+        opt(tag("you may ")),
+        tag("put one of "),
+        alt((tag("those cards"), tag("them"))),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let (rest, quality) = opt(preceded(tag::<_, _, E>(" with "), take_until(" onto ")))
+        .parse(rest)
+        .ok()?;
+    let (_, replaced_named) = all_consuming(preceded(
+        tag::<_, _, E>(" onto the battlefield instead of putting it into "),
+        terminated(
+            alt((
+                value(Zone::Hand, alt((tag("your hand"), tag("its owner's hand")))),
+                value(Zone::Graveyard, tag("your graveyard")),
+            )),
+            opt(tag(".")),
+        ),
+    ))
+    .parse(rest)
+    .ok()?;
+    if replaced_named != *replaced {
+        return None;
+    }
+    // The description the pick must match: "card with <quality>" read by the
+    // shared type-phrase reader, with nothing left over.
+    let description = match quality {
+        Some(quality) => {
+            let phrase = format!("card with {quality}");
+            let (filter, leftover) = super::oracle_target::parse_type_phrase_folding(&phrase);
+            if !leftover.trim().is_empty() {
+                return None;
+            }
+            Some(filter)
+        }
+        None => None,
+    };
+    let choice = Effect::ChooseFromZone {
+        count: 1,
+        zone: *zone,
+        additional_zones: Vec::new(),
+        zone_owner: Default::default(),
+        filter: None,
+        chooser: Default::default(),
+        candidate_source: ZoneChoiceCandidateSource::ParentTargets,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: optional,
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        constraint: description.map(|filter| ChooseFromZoneConstraint::MatchEachFilter {
+            filters: vec![filter],
+        }),
+    };
+    let mut to_battlefield = previous.parsed.effect.clone();
+    let mut keep_delivery = previous.parsed.effect.clone();
+    for (effect, destination) in [
+        (&mut to_battlefield, Zone::Battlefield),
+        (&mut keep_delivery, *replaced),
+    ] {
+        if let Effect::ChangeZone {
+            destination: slot,
+            target,
+            ..
+        } = effect
+        {
+            *slot = destination;
+            *target = TargetFilter::ParentTarget;
+        }
+    }
+    let mut delivery = AbilityDefinition::new(kind, to_battlefield);
+    delivery.sub_ability = Some(Box::new(AbilityDefinition::new(kind, keep_delivery)));
+    Some((choice, delivery))
+}
+
 /// CR 608.2c + CR 608.2d: "For each color pair, choose a card that's exactly
 /// those colors from among them" (Niv-Mizzet Reborn) — one choice among the
 /// revealed cards in which each chosen card stands for a different
@@ -17106,6 +17220,7 @@ fn try_parse_for_each_host_copy_token(
         extra_keywords,
         additional_modifications,
         attach_to: None,
+        enter_with_counters,
     } = token::try_parse_token(copy_lower, copy_original, &mut body_ctx)?
     else {
         return None;
@@ -17129,6 +17244,7 @@ fn try_parse_for_each_host_copy_token(
         extra_keywords,
         additional_modifications,
         attach_to: Some(TargetFilter::ParentTarget),
+        enter_with_counters,
     }))
 }
 
@@ -17146,6 +17262,7 @@ fn try_parse_for_each_copy_token_source(
         extra_keywords,
         additional_modifications,
         attach_to,
+        enter_with_counters,
         ..
     } = body_effect
     else {
@@ -17162,6 +17279,7 @@ fn try_parse_for_each_copy_token_source(
         extra_keywords,
         additional_modifications,
         attach_to,
+        enter_with_counters,
     }))
 }
 
@@ -17242,6 +17360,7 @@ fn try_parse_for_each_target_copy_token(
         extra_keywords,
         additional_modifications,
         attach_to: _,
+        enter_with_counters,
     } = effect
     else {
         return None;
@@ -17258,6 +17377,7 @@ fn try_parse_for_each_target_copy_token(
         extra_keywords,
         additional_modifications,
         attach_to: None,
+        enter_with_counters,
     });
     clause.multi_target = Some(MultiTargetSpec::exact(target_count));
     Some(clause)
@@ -24856,6 +24976,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -31086,6 +31207,7 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
         let effect = match effect {
             Effect::Token {
                 name,
+                mana_cost,
                 power,
                 toughness,
                 types,
@@ -31140,6 +31262,7 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
                 };
                 Effect::Token {
                     name,
+                    mana_cost,
                     power,
                     toughness,
                     types,
@@ -32892,19 +33015,26 @@ fn parse_put_destination_phrase(i: &str) -> OracleResult<'_, Zone> {
 
 /// CR 608.2d: "put that card onto the battlefield or into your hand" (Illuna,
 /// Apex of Wishes) — the controller chooses the zone as the instruction
-/// resolves. A single-object move whose text states two destinations joined by
-/// "or" becomes a choice between the same move to each of them.
+/// resolves. A move of one object, or of the chosen cards together, whose text
+/// states two destinations joined by "or" becomes a choice between the same
+/// move to each of them.
 #[inline(never)]
 fn split_put_destination_choice(clause: &mut ParsedEffectClause, text: &str) {
-    let Effect::ChangeZone {
-        destination,
-        target: TargetFilter::ParentTarget,
-        ..
-    } = &clause.effect
-    else {
-        return;
+    // CR 608.2d: the chosen cards of a look move together ("put the chosen
+    // cards onto the battlefield or into your hand" — Green Sun's Twilight).
+    let (printed, plural) = match &clause.effect {
+        Effect::ChangeZone {
+            destination,
+            target: TargetFilter::ParentTarget,
+            ..
+        } => (*destination, false),
+        Effect::ChangeZoneAll {
+            destination,
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        } => (*destination, true),
+        _ => return,
     };
-    let printed = *destination;
     let lower = text.to_lowercase();
     let Some((first, second)) = nom_primitives::scan_at_word_boundaries(&lower, |i| {
         let (i, first) = parse_put_destination_phrase(i)?;
@@ -32921,15 +33051,20 @@ fn split_put_destination_choice(clause: &mut ParsedEffectClause, text: &str) {
         .into_iter()
         .map(|zone| {
             let mut effect = clause.effect.clone();
-            if let Effect::ChangeZone { destination, .. } = &mut effect {
+            if let Effect::ChangeZone { destination, .. }
+            | Effect::ChangeZoneAll { destination, .. } = &mut effect
+            {
                 *destination = zone;
             }
             let mut def = AbilityDefinition::new(AbilityKind::Spell, effect);
             def.description = Some(
-                match zone {
-                    Zone::Battlefield => "Put it onto the battlefield.",
-                    Zone::Hand => "Put it into your hand.",
-                    _ => "Put it into your graveyard.",
+                match (zone, plural) {
+                    (Zone::Battlefield, false) => "Put it onto the battlefield.",
+                    (Zone::Hand, false) => "Put it into your hand.",
+                    (_, false) => "Put it into your graveyard.",
+                    (Zone::Battlefield, true) => "Put them onto the battlefield.",
+                    (Zone::Hand, true) => "Put them into your hand.",
+                    (_, true) => "Put them into your graveyard.",
                 }
                 .to_string(),
             );
@@ -36902,6 +37037,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::CardsDrawnLastTurn { .. }
             | QuantityRef::TurnStartSnapshot { .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+            | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
             | QuantityRef::BattlefieldEntriesThisTurn { .. }
             | QuantityRef::LandsPlayedThisTurn { .. }
             | QuantityRef::TurnsTaken
@@ -53524,6 +53660,36 @@ fn parse_from_among_total_mv_budget(head: &str) -> Option<u32> {
     (comparator == Comparator::LE).then(|| value.max(0) as u32)
 }
 
+/// CR 205.2a + CR 608.2k: "[up to one] [target] card of the other type" in the
+/// body of a spell-cast trigger whose head names two type alternatives
+/// ("Whenever you cast an instant or sorcery spell from your hand, you may cast
+/// up to one target card of the other type from your graveyard." — Gale,
+/// Waterdeep Prodigy): a card of one of those alternatives that shares no card
+/// type with the triggering spell. Outside such a body "the other type" names
+/// nothing, so the phrase is declined.
+fn parse_card_of_the_other_type(rest: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    let alternatives = ctx
+        .trigger_spell_type_alternatives
+        .as_ref()
+        .filter(|alternatives| alternatives.len() == 2)?;
+    (
+        opt(parse_cast_quantifier_prefix),
+        opt(tag::<_, _, OracleError<'_>>("target ")),
+        tag("card of the other type"),
+    )
+        .parse(rest)
+        .ok()?;
+    Some(TargetFilter::Typed(
+        TypedFilter::new(TypeFilter::AnyOf(alternatives.clone())).properties(vec![
+            FilterProp::SharesQuality {
+                quality: SharedQuality::CardType,
+                reference: Some(Box::new(TargetFilter::TriggeringSource)),
+                relation: SharedQualityRelation::DoesNotShare,
+            },
+        ]),
+    ))
+}
+
 fn strip_cast_target_prefix(rest: &str) -> &str {
     opt(tag::<_, _, OracleError<'_>>("target "))
         .parse(rest)
@@ -55679,13 +55845,18 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // so for inputs of the form "spell from your hand with mana value ..."
     // the mana-value clause is past the type-phrase pos when reached.
     let cast_target_rest = strip_cast_target_prefix(rest);
-    let mut filter = parse_cast_type_list(rest).unwrap_or_else(|| {
-        super::oracle_target::parse_type_phrase_folding_with_ctx(
-            cast_target_rest,
-            &mut ctx.clone_player_antecedents(),
-        )
-        .0
-    });
+    let mut filter = parse_card_of_the_other_type(rest, ctx)
+        .or_else(|| parse_cast_type_list(rest))
+        .unwrap_or_else(|| {
+            // CR 608.2k: "that spell" in the filter ("target card with the
+            // same name as that spell" — Harness the Storm) names the spell
+            // the enclosing trigger condition referred to, so the scoped
+            // context keeps this body's spell-anaphor binding.
+            let mut scoped = ctx.clone_player_antecedents();
+            scoped.spell_anaphor_binding = ctx.effective_spell_anaphor_binding();
+            super::oracle_target::parse_type_phrase_folding_with_ctx(cast_target_rest, &mut scoped)
+                .0
+        });
     if cast_filter_has_typed_leaf(&filter) {
         apply_cast_target_suffixes(&mut filter, rest);
         // CR 400.1 + CR 601.2a: "from your hand or graveyard" (either order)
@@ -56030,7 +56201,14 @@ fn cast_target_is_chosen_graveyard_card(rest: &str, target: &TargetFilter) -> bo
             _ => false,
         }
     }
-    let names_a_target = strip_cast_target_prefix(rest).len() != rest.len();
+    // CR 601.2c + CR 115.1d: "up to one target" names a single chosen card the
+    // same way "target" does; with no card chosen nothing is cast.
+    let names_a_target = (
+        opt(tag::<_, _, OracleError<'_>>("up to one ")),
+        tag("target "),
+    )
+        .parse(rest)
+        .is_ok();
     names_a_target && every_leaf_in_a_graveyard(target)
 }
 
@@ -63422,6 +63600,10 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         Effect::Token {
             enter_with_counters,
             ..
+        }
+        | Effect::CopyTokenOf {
+            enter_with_counters,
+            ..
         } => {
             for (_, count) in enter_with_counters.iter_mut() {
                 count.rebind_event_context_amount(gate_qty);
@@ -63485,6 +63667,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Populate { .. }
         | Effect::Clash
@@ -63493,7 +63676,6 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
         | Effect::CastCopyOfCard { .. }
-        | Effect::CopyTokenOf { .. }
         | Effect::CreateTokenCopyFromPool { .. }
         | Effect::Myriad
         | Effect::Encore
@@ -75694,6 +75876,7 @@ fn parse_effect_chain_ir_body(
             // as `trigger_zone_change`.
             trigger_condition_objects: ctx.trigger_condition_objects,
             trigger_block_subject: ctx.trigger_block_subject,
+            trigger_spell_type_alternatives: ctx.trigger_spell_type_alternatives.clone(),
             departure_subject_noun: ctx.departure_subject_noun,
             prior_trigger_body_object_target: ctx.prior_trigger_body_object_target,
             // CR 701.38a + CR 608.2c: a caller-bound count belongs to the first
@@ -78218,6 +78401,29 @@ fn parse_effect_chain_ir_body(
                 *target = exiled_caused_tracked_set();
             }
         }
+        // CR 614.15 + CR 608.2c + CR 608.2d: "you may put one of those cards
+        // with mana value 4 or less onto the battlefield instead of putting it
+        // into your hand" (Back for Seconds) replaces the delivery of ONE of the
+        // cards the previous instruction returns: the player picks up to one
+        // announced target matching the description for the new destination,
+        // and the rest keep the replaced destination.
+        let is_optional = if condition
+            .as_ref()
+            .is_some_and(AbilityCondition::is_instead_override)
+        {
+            match non_absorbed.first().and_then(|previous| {
+                counted_instead_delivery(normalized_text, previous, kind, is_optional)
+            }) {
+                Some((choice, delivery)) => {
+                    clause.effect = choice;
+                    clause.sub_ability = Some(Box::new(delivery));
+                    false
+                }
+                None => is_optional,
+            }
+        } else {
+            is_optional
+        };
         // CR 701.24c + CR 608.2c: "then shuffle(s) the rest into their library"
         // directly after a `RevealUntil` whose rest pile went into the library
         // shuffles that library — the revealing player's (Transmogrify, Blessed
@@ -87753,6 +87959,7 @@ mod iteration_destination_rebinding_tests {
     fn token_naming(attack_destination: TokenAttackDestination) -> Effect {
         Effect::Token {
             name: "Goblin".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Goblin".to_string()],
@@ -87856,6 +88063,7 @@ mod attack_anaphor_placeholder_rebind_tests {
     fn token_naming(attack_destination: TokenAttackDestination) -> Effect {
         Effect::Token {
             name: "Glimmer".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],

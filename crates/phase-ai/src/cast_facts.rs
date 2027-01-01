@@ -752,6 +752,7 @@ mod tests {
     fn human_token_effect(owner: TargetFilter) -> Effect {
         Effect::Token {
             name: "Human".to_string(),
+            mana_cost: None,
             power: engine::types::ability::PtValue::Fixed(1),
             toughness: engine::types::ability::PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Human".to_string()],

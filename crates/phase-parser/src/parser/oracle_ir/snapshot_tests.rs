@@ -2164,19 +2164,36 @@ fn roll_text_without_typed_roll_die_does_not_consume_result_rows() {
     assert_eq!(roll_die_result_count(&lowered.abilities[0]), None);
 }
 
-/// CR 614.6 + CR 614.15: the native override floor retains the root clause's
-/// resolution metadata while making the unsupported replacement explicit.
+/// CR 207.2c + CR 614.15: an ability-word paragraph that names the delivery it
+/// replaces reads as the next instruction of the paragraph before it, so the
+/// override binds to that delivery and keeps its "you may" as a choice.
 #[test]
-fn caravan_vigil_unbindable_override_retains_optional() {
+fn caravan_vigil_override_binds_to_the_named_delivery() {
     let (_, lowered) = parse_two_layer(
         "Search your library for a basic land card, reveal it, put it into your hand, then shuffle.\nMorbid — You may put that card onto the battlefield instead of putting it into your hand if a creature died this turn.",
         "Caravan Vigil",
         &["Sorcery"],
         &[],
     );
-    let override_def = &lowered.abilities[1];
-    assert_unbindable_override(override_def);
-    assert!(override_def.optional);
+    assert_eq!(lowered.abilities.len(), 1, "{lowered:#?}");
+    let delivery = lowered.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the hand delivery");
+    let override_def = delivery
+        .sub_ability
+        .as_deref()
+        .filter(|node| {
+            node.condition
+                .as_ref()
+                .is_some_and(crate::types::ability::AbilityCondition::is_instead_override)
+        })
+        .expect("the morbid override follows the delivery it replaces");
+    // "You may" chooses between the two destinations; declining still delivers.
+    assert!(matches!(
+        override_def.effect.as_ref(),
+        Effect::ChooseOneOf { branches, .. } if branches.len() == 2
+    ));
 }
 
 /// CR 614.6 + CR 614.15: partial cross-line replacements preserve a parsed

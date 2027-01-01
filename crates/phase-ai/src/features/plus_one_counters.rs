@@ -592,6 +592,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Construct".to_string(),
+                mana_cost: None,
                 power: engine::types::ability::PtValue::Fixed(0),
                 toughness: engine::types::ability::PtValue::Fixed(0),
                 types: vec!["Artifact".to_string(), "Creature".to_string()],

@@ -1655,6 +1655,12 @@ pub struct ParseContext {
     /// Set and reset together with [`Self::trigger_condition_objects`].
     pub trigger_block_subject: Option<crate::types::ability::CombatRelationSubject>,
 
+    /// CR 603.2 + CR 608.2k: the card-type alternatives a "whenever you cast an
+    /// instant or sorcery spell" head names, in printed order. "A card of the
+    /// other type" in the body is an alternative the triggering spell isn't.
+    /// Set and reset together with [`Self::trigger_condition_objects`].
+    pub trigger_spell_type_alternatives: Option<Vec<crate::types::ability::TypeFilter>>,
+
     /// The singular noun named by a proven battlefield-departure trigger.
     pub departure_subject_noun: Option<DepartureSubjectNoun>,
     /// Whether earlier instructions in this trigger body declared an object target.
@@ -1854,6 +1860,7 @@ impl ParseContext {
             // does not describe it.
             trigger_condition_objects: TriggerConditionObjects::Unestablished,
             trigger_block_subject: None,
+            trigger_spell_type_alternatives: None,
             relative_opponent_scope: None,
             departure_subject_noun: None,
             demonstrative_object_ref: self
@@ -1881,6 +1888,7 @@ impl ParseContext {
     pub fn enter_delayed_trigger_body(&mut self) {
         self.trigger_condition_objects = TriggerConditionObjects::Unestablished;
         self.trigger_block_subject = None;
+        self.trigger_spell_type_alternatives = None;
         self.relative_opponent_scope = None;
         self.departure_subject_noun = None;
         if matches!(

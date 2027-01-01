@@ -4821,6 +4821,7 @@ impl ReflexiveGateParent {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }
@@ -5771,6 +5772,7 @@ pub(crate) fn rewrite_those_tokens_from_antecedent(cur: &mut Effect, antecedent:
             tapped,
             extra_keywords,
             additional_modifications,
+            enter_with_counters,
             ..
         } => Some(Effect::CopyTokenOf {
             target: target.clone(),
@@ -5783,6 +5785,7 @@ pub(crate) fn rewrite_those_tokens_from_antecedent(cur: &mut Effect, antecedent:
             extra_keywords: extra_keywords.clone(),
             additional_modifications: additional_modifications.clone(),
             attach_to: None,
+            enter_with_counters: enter_with_counters.clone(),
         }),
         Effect::Token {
             name,
@@ -5800,9 +5803,11 @@ pub(crate) fn rewrite_those_tokens_from_antecedent(cur: &mut Effect, antecedent:
             supertypes,
             static_abilities,
             enter_with_counters,
+            mana_cost,
             ..
         } => Some(Effect::Token {
             name: name.clone(),
+            mana_cost: mana_cost.clone(),
             power: power.clone(),
             toughness: toughness.clone(),
             types: types.clone(),
@@ -21121,6 +21126,7 @@ mod tests {
             AbilityKind::Spell,
             Effect::Token {
                 name: "Soldier".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string(), "Soldier".to_string()],
@@ -22675,6 +22681,7 @@ mod tests {
             AbilityKind::Spell,
             Effect::Token {
                 name: "Warrior".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string(), "Warrior".to_string()],
@@ -24891,6 +24898,7 @@ mod where_x_tests {
     fn apply_where_x_effect_expression_rewrites_token_count_and_pt() {
         let mut effect = Effect::Token {
             name: "Ooze".to_string(),
+            mana_cost: None,
             power: PtValue::Variable("X".to_string()),
             toughness: PtValue::Variable("X".to_string()),
             types: vec!["Creature".to_string(), "Ooze".to_string()],
@@ -25420,6 +25428,7 @@ mod token_anaphor_rewrite_tests {
         };
         let antecedent = Effect::Token {
             name: "Goblin".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Goblin".to_string()],
@@ -25477,6 +25486,7 @@ mod token_anaphor_rewrite_tests {
             extra_keywords: Vec::new(),
             additional_modifications: Vec::new(),
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         let mut cur = Effect::unimplemented("create", "create two of those tokens");
         rewrite_those_tokens_from_antecedent(&mut cur, &antecedent);

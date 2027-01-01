@@ -85510,6 +85510,7 @@ fn nested_chosen_color_is_seen_at_every_depth_of_the_filter_closure() {
 /// its invariant is over the lowered tree, not over this list.
 fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
     match effect {
+        Effect::RestartGame { exempt } => exempt.as_ref().is_some_and(filter_has_chosen_color),
         Effect::BounceAll { target, .. }
         | Effect::DestroyAll { target, .. }
         | Effect::DamageAll { target, .. } => filter_has_chosen_color(target),

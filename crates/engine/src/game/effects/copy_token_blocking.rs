@@ -73,6 +73,7 @@ pub fn resolve(
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         let copy_ability =
             ResolvedAbility::new(copy_effect, vec![], ability.source_id, ability.controller);
