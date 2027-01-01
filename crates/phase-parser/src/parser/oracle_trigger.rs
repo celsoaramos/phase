@@ -4715,6 +4715,16 @@ pub(crate) fn lower_trigger_ir_with_provenance(
             rebind_immediate_parent_target_to_event_target(execute);
             demote_becomes_target_delayed_payloads(execute);
         }
+        // CR 509.3b + CR 509.3d + CR 608.2k: a qualified block trigger names the
+        // other creature of the pair, on either side of the block.
+        if matches!(
+            def.mode,
+            TriggerMode::Blocks | TriggerMode::BlocksOrBecomesBlocked
+        ) && !def.batched
+            && matches!(def.valid_target, Some(TargetFilter::Typed(_)))
+        {
+            rebind_block_partner_anaphors(def.valid_card.as_ref(), execute);
+        }
         // CR 303.4f + CR 608.2k: "Whenever a creature you control attacks alone,
         // you may search your library for an Aura card that could enchant that
         // creature, put it onto the battlefield attached to that creature"
@@ -5834,6 +5844,57 @@ fn rebind_immediate_parent_target_to_event_target(ability: &mut AbilityDefinitio
         }
         node = link.sub_ability.as_deref_mut();
     }
+}
+
+/// CR 509.3b + CR 509.3d + CR 608.2k: in "whenever [subject] blocks or becomes
+/// blocked by a creature", "that creature" is the other creature of the pair.
+/// The event's source is always the BLOCKER, so a `TriggeringSource` anaphor
+/// named the subject itself whenever the subject was the one blocking (Ashmouth
+/// Hound damaged itself, Flailing Drake pumped itself), and "that creature's
+/// controller" named the blocking player (Meglonoth, Assembled Alphas).
+///
+/// A creature's own trigger reads the partner through `ParentTarget`, the
+/// reference its destroy and delayed siblings already use. An Aura's or
+/// Equipment's `ParentTarget` binds to its host, so there the partner is the
+/// event's target (Shield of the Righteous, Barrow-Blade).
+fn rebind_block_partner_anaphors(subject: Option<&TargetFilter>, ability: &mut AbilityDefinition) {
+    match subject {
+        Some(TargetFilter::SelfRef) => {
+            let _ = crate::types::ability_visit::effects_mut::visit_ability_def(
+                ability,
+                &mut |effect| {
+                    crate::parser::oracle_effect::each_target_filter_mut(effect, &mut |filter| {
+                        if matches!(filter, TargetFilter::TriggeringSource) {
+                            *filter = TargetFilter::ParentTarget;
+                        }
+                    });
+                    std::ops::ControlFlow::Continue(())
+                },
+            );
+        }
+        Some(TargetFilter::AttachedTo) => {
+            rebind_immediate_parent_target_to_event_target(ability);
+            // A grant binds through its statics' `affected`, not its target slot.
+            let mut node = Some(&mut *ability);
+            while let Some(link) = node {
+                if let Effect::GenericEffect {
+                    static_abilities,
+                    target: Some(TargetFilter::EventTarget),
+                    ..
+                } = link.effect.as_mut()
+                {
+                    for grant in static_abilities {
+                        if matches!(grant.affected, Some(TargetFilter::ParentTarget)) {
+                            grant.affected = Some(TargetFilter::EventTarget);
+                        }
+                    }
+                }
+                node = link.sub_ability.as_deref_mut();
+            }
+        }
+        _ => return,
+    }
+    rebind_immediate_parent_target_controller_to_event_target_controller(ability);
 }
 
 fn rebind_parent_target_to_event_target_in_effect(effect: &mut Effect) {
