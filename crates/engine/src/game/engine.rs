@@ -16741,11 +16741,18 @@ fn apply_non_priority_pass_action(
         // still make a different declaration, unless a mana tax was already paid.
         (
             WaitingFor::PayCost {
+                player,
                 resume: CostResume::AttackDeclaration { attack },
                 ..
             },
             GameAction::CancelCast,
-        ) if !attack.mana_paid => super::combat::build_declare_attackers_waiting_for(state),
+        ) if !attack.mana_paid => {
+            if attack.blocks.is_empty() {
+                super::combat::build_declare_attackers_waiting_for(state)
+            } else {
+                super::combat::build_declare_blockers_waiting_for(state, *player)
+            }
+        }
         // CR 116.2d: nothing has been paid, so the player may still think better of it.
         (
             WaitingFor::PayCost {

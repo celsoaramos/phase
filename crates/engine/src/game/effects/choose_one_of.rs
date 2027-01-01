@@ -30,6 +30,18 @@ pub fn resolve(
         _ => return Err(EffectError::MissingParam("ChooseOneOf".to_string())),
     };
 
+    // CR 608.2d: a place outside the game with no card to find there is no choice to offer.
+    let branches: Vec<_> = branches
+        .into_iter()
+        .filter(|branch| {
+            !super::search_outside_game::finds_nothing_outside(
+                state,
+                branch,
+                ability.source_id,
+                ability.controller,
+            )
+        })
+        .collect();
     if branches.is_empty() {
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::ChooseOneOf,

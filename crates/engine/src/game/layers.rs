@@ -3789,17 +3789,19 @@ fn evaluate_condition_inner(
             payment,
             count,
             filter,
+            defended,
         } => {
-            super::attack_payments::payment_choices(
-                state,
-                controller,
-                source_id,
-                *payment,
-                filter,
-                &[],
-            )
-            .len()
-                < *count as usize
+            // CR 109.5 + CR 611.3a: the cost is the affected creature's controller's.
+            let creature = context.recipient.unwrap_or(source_id);
+            let payer = state
+                .objects
+                .get(&creature)
+                .map_or(controller, |object| object.controller);
+            // A cost for some attacks only is weighed once the attack is declared.
+            defended.is_none()
+                && !super::attack_payments::can_pay(
+                    state, payer, source_id, creature, *payment, *count, filter,
+                )
         }
         // CR 702.166a: True when an optional additional cost (Bargain) was paid for the
         // spell being cast. `source_id` is the spell whose self-spell `ReduceCost` static
@@ -13310,7 +13312,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::SpecialActionAnyTurn { .. }
-        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor
+        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }

@@ -1027,25 +1027,7 @@ pub(super) fn with_cast_offered_first(
     search.optional = false;
     search.sub_link = SubAbilityLink::SequentialSibling;
     search.context.library_casts_offered.push(card);
-    let offer = AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::CastFromZone {
-            caster: TargetFilter::Controller,
-            target: TargetFilter::SelfRef,
-            without_paying_mana_cost: false,
-            mode: CardPlayMode::Cast,
-            cast_transformed: false,
-            alt_ability_cost: None,
-            constraint: None,
-            duration: None,
-            driver: CastFromZoneDriver::DuringResolution,
-            mana_spend_permission: None,
-            additional_cost: None,
-            cast_cost_modifier: None,
-        },
-    )
-    .optional();
-    let mut offer = crate::game::ability_utils::build_resolved_from_def(&offer, card, player);
+    let mut offer = super::cast_from_zone::offer_during_resolution(card, player, false);
     // The next instruction takes over this one's context, the list of offers included.
     offer.context = search.context.clone();
     offer.sub_ability = Some(Box::new(search));

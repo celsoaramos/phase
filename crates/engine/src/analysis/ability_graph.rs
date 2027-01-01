@@ -1226,6 +1226,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }

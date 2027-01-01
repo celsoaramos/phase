@@ -143,7 +143,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // registry-keyed (SpecialAction is open value space).
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SpecialActionAnyTurn { .. }
-            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering
             // CR 700.5a: runtime enforcement is `devotion::count_devotion`, which
             // adds every functioning increase applying to the counted player.
             // Not registry-keyed.
@@ -5637,6 +5637,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::Learn
         | Effect::NoteManaSpent
         | Effect::SwitchPT { .. }

@@ -272,6 +272,64 @@ pub(crate) fn parse_cast_while_searching(text: &str, lower: &str) -> Option<Stat
     )
 }
 
+/// "All creatures can attack your opponents and planeswalkers your opponents control as though
+/// those creatures had haste." (Frenzied Saddlebrute) — CR 702.10b.
+pub(crate) fn parse_attack_as_though_haste(text: &str, lower: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("all creatures can attack your opponents and "),
+        tag("planeswalkers your opponents control as though those creatures had haste"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::AttackAsThoughHaste)
+            .affected(TargetFilter::Typed(TypedFilter::creature()))
+            .description(text.to_string()),
+    )
+}
+
+/// "If a spell or ability you control would counter a spell, instead exile that spell and you may
+/// play that card without paying its mana cost." (Guile) — CR 614.1a.
+pub(crate) fn parse_exiles_instead_of_countering(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("if a spell or ability you control would counter a spell, "),
+        tag("instead exile that spell and you may play that card "),
+        tag("without paying its mana cost"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::ExilesInsteadOfCountering)
+            .affected(TargetFilter::Controller)
+            .description(text.to_string()),
+    )
+}
+
+/// "Once during each of your turns, you may play a permanent card you own from outside the game or
+/// from your graveyard." (The Holodeck) — CR 601.3b. Read as its graveyard half: nothing is
+/// outside a Commander game (CR 903.11), and the engine plays no card straight from a sideboard.
+pub(crate) fn parse_play_from_outside_or_graveyard(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("once during each of your turns, you may play "),
+        tag("a permanent card you own from outside the game or from your graveyard"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let permission = super::parse_static_line(
+        "Once during each of your turns, you may play a land or cast a permanent spell from your graveyard.",
+    )?;
+    Some(permission.description(text.to_string()))
+}
+
 /// "Space sculptor" (Space Beleren) — CR 702.158a. The card's own short name is the keyword's
 /// first word, so the line may arrive with it replaced.
 pub(crate) fn is_space_sculptor(lower: &str) -> bool {

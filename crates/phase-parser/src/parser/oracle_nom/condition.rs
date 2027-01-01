@@ -15728,6 +15728,27 @@ fn parse_unless_pay_condition(input: &str) -> OracleResult<'_, StaticCondition> 
 /// land" (Exalted Dragon), "you return an enchantment you control to its owner's hand"
 /// (Floodtide Serpent), after "unless".
 fn parse_permanents_paid(input: &str) -> OracleResult<'_, StaticCondition> {
+    if let Ok(paid) = parse_controllers_combat_cost(input) {
+        return Ok(paid);
+    }
+    // Hollow Warrior. That the creature isn't itself in combat is how every tap is paid
+    // (`PermanentPayment::Tap`).
+    let tapped: OracleResult<'_, _> = value(
+        StaticCondition::UnlessPermanentsPaid {
+            payment: PermanentPayment::Tap,
+            count: 1,
+            filter: TargetFilter::Typed(TypedFilter::creature()),
+            defended: None,
+        },
+        (
+            tag("you tap an untapped creature you control "),
+            tag("not declared as an attacking or blocking creature this combat"),
+        ),
+    )
+    .parse(input);
+    if tapped.is_ok() {
+        return tapped;
+    }
     let (rest, payment) = alt((
         value(PermanentPayment::Sacrifice, tag("you sacrifice ")),
         value(PermanentPayment::ReturnToHand, tag("you return ")),
@@ -15743,7 +15764,7 @@ fn parse_permanents_paid(input: &str) -> OracleResult<'_, StaticCondition> {
         return Err(oracle_err(input));
     };
     let rest = match payment {
-        PermanentPayment::Sacrifice => rest,
+        PermanentPayment::Sacrifice | PermanentPayment::Tap | PermanentPayment::Life => rest,
         PermanentPayment::ReturnToHand => {
             let (rest, _) = alt((
                 tag("to its owner's hand"),
@@ -15760,6 +15781,66 @@ fn parse_permanents_paid(input: &str) -> OracleResult<'_, StaticCondition> {
             payment,
             count,
             filter: TargetFilter::Typed(filter),
+            defended: None,
+        },
+    ))
+}
+
+/// CR 508.1h + CR 509.1d: "their controller sacrifices a land of their choice for each green
+/// creature they control that's attacking" (Flooded Woodlands, Reclamation), "their controller
+/// pays 1 life for each blocking creature they control" (Heat Wave) — one payment for each creature
+/// the static ability restricts, which is what the "for each" counts.
+fn parse_controllers_combat_cost(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("their controller ").parse(input)?;
+    let (rest, (payment, count, filter)) = alt((
+        map(
+            (
+                tag("sacrifices "),
+                parse_article,
+                alt((
+                    value(TypeFilter::Land, tag("land")),
+                    value(TypeFilter::Creature, tag("creature")),
+                    value(TypeFilter::Artifact, tag("artifact")),
+                    value(TypeFilter::Permanent, tag("permanent")),
+                )),
+                opt(tag(" of their choice")),
+            ),
+            |(_, _, kind, _)| {
+                (
+                    PermanentPayment::Sacrifice,
+                    1,
+                    TargetFilter::Typed(TypedFilter::new(kind)),
+                )
+            },
+        ),
+        map(
+            nom::sequence::delimited(tag("pays "), parse_number, tag(" life")),
+            |life| (PermanentPayment::Life, life, TargetFilter::Any),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = alt((
+        recognize((
+            tag(" for each "),
+            opt(terminated(parse_color, multispace1)),
+            tag("creature they control that's "),
+            alt((tag("attacking"), tag("blocking"))),
+        )),
+        recognize((
+            tag(" for each "),
+            alt((tag("attacking"), tag("blocking"))),
+            tag(" creature they control"),
+        )),
+        tag(" for each of those creatures"),
+    ))
+    .parse(rest)?;
+    Ok((
+        rest,
+        StaticCondition::UnlessPermanentsPaid {
+            payment,
+            count,
+            filter,
+            defended: None,
         },
     ))
 }

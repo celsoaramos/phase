@@ -3280,6 +3280,7 @@ fn optional_decline_exile_origin(
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }

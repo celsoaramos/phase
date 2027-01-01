@@ -9160,6 +9160,17 @@ pub enum ActiveSearchDecisionAuthority {
     SearcherFallback,
 }
 
+/// CR 723.1 + CR 723.5: [`GameState::command_control`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandControl {
+    pub controller: PlayerId,
+    pub controlled: PlayerId,
+    /// The spell that took control, while it resolves.
+    pub spell: ObjectId,
+    /// The card the controlled player plays, while it resolves as a spell.
+    pub played: ObjectId,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 /// CR 723.5: While one player controls another, the controller makes the
 /// controlled player's choices and decisions.
@@ -19268,6 +19279,13 @@ pub struct AttackPaymentResume {
         crate::game::combat::AttackTarget,
     )>,
     pub bands: Vec<Vec<crate::types::identifiers::ObjectIncarnationRef>>,
+    /// CR 509.1d: the blocks (blocker, attacker) when it is a block declaration that waits,
+    /// whose `attacks` are then empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<(
+        crate::types::identifiers::ObjectIncarnationRef,
+        crate::types::identifiers::ObjectIncarnationRef,
+    )>,
     /// CR 508.1j: a mana tax on the same declaration was already paid, so the
     /// declaration can no longer be taken back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -30258,6 +30276,10 @@ pub enum WaitingFor {
         total_cost: crate::types::mana::ManaCost,
         per_creature: Vec<(ObjectId, crate::types::mana::ManaCost)>,
         pending: CombatTaxPending,
+        /// CR 119.4: the life paid with it ("unless their controller pays 2 life for each of
+        /// those creatures").
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        life: u32,
     },
     /// CR 107.4f + CR 601.2f + CR 601.2h: Caster must approve every Phyrexian shard
     /// that would deduct life — either by choosing between mana and 2 life
@@ -38058,6 +38080,10 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_map")]
     pub planar_die_actions_this_turn: HashMap<PlayerId, u32>,
+    /// CR 723.1: the player another one controls while certain stack objects resolve (Word of
+    /// Command).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_control: Option<CommandControl>,
     /// CR 904.3 / CR 904.4: The archenemy's scheme deck (single-deck Archenemy
     /// option). Front = top; face-down in the command zone (CR 314.2). Schemes
     /// that are set in motion turn face up and stay in the command zone, NOT here.
@@ -48227,6 +48253,7 @@ impl GameState {
             planar_deck: im::Vector::new(),
             planar_controller: None,
             planar_die_actions_this_turn: HashMap::new(),
+            command_control: None,
             scheme_deck: im::Vector::new(),
             archenemy,
             horde_wave_remaining: 0,
@@ -52589,6 +52616,7 @@ impl GameState {
             planar_deck: _,
             planar_controller: _,
             planar_die_actions_this_turn: _,
+            command_control: _,
             scheme_deck: _,
             archenemy: _,
             pending_horde_reveal: _,
@@ -54345,6 +54373,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         planar_deck: _,
         planar_controller: _,
         planar_die_actions_this_turn: _,
+        command_control: _,
         scheme_deck: _,
         archenemy: _,
         // Horde Magic wave/turn bookkeeping: strict-compared in `impl
@@ -55042,6 +55071,7 @@ impl PartialEq for GameState {
             && self.planar_deck == other.planar_deck
             && self.planar_controller == other.planar_controller
             && self.planar_die_actions_this_turn == other.planar_die_actions_this_turn
+            && self.command_control == other.command_control
             && self.scheme_deck == other.scheme_deck
             && self.archenemy == other.archenemy
             && self.horde_wave_remaining == other.horde_wave_remaining

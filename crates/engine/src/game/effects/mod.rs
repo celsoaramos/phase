@@ -168,6 +168,7 @@ pub mod exchange_control;
 // `intensify.rs`, so `intensify.rs` stays implementation-only).
 pub mod aura_swap;
 pub mod cloak;
+pub mod command_player;
 pub mod exchange_life;
 pub mod exchange_life_totals;
 pub mod exchange_stat;
@@ -8590,6 +8591,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -9268,6 +9270,7 @@ impl MovedObjectsSource {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -9773,6 +9776,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -10153,6 +10157,7 @@ fn node_with_entry_modifications(
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::Heist { .. }
         | Effect::HeistExile
         | Effect::HideawayConceal { .. }
@@ -13006,6 +13011,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -14332,6 +14338,7 @@ fn effect_fields_read_filter_population(
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::CollectEvidence { .. }
         | Effect::SetDayNight { .. }
         | Effect::Intensify { .. }
@@ -15373,6 +15380,8 @@ fn static_mode_reads_filter_population(
         | StaticMode::KeepsLastLoyaltyFromDamage
         | StaticMode::ExtraPlanarDie
         | StaticMode::SpaceSculptor
+        | StaticMode::AttackAsThoughHaste
+        | StaticMode::ExilesInsteadOfCountering
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
@@ -19258,6 +19267,7 @@ fn resolve_legacy_effect(
         Effect::AssignSector { creature } => {
             crate::game::sectors::resolve(state, ability, *creature, events)
         }
+        Effect::CommandPlayer => command_player::resolve(state, ability, events),
         Effect::CollectEvidence { .. } => collect_evidence::resolve(state, ability, events),
         Effect::SetLifeTotal { .. } => life::resolve_set_life_total(state, ability, events),
         Effect::ExchangeLifeWithStat { .. } => exchange_life::resolve(state, ability, events),

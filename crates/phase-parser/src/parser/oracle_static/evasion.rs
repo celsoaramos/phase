@@ -3050,6 +3050,7 @@ pub(crate) fn parse_combat_tax_static(tp: &TextPair<'_>, text: &str) -> Option<S
         mode,
         affected,
         base_cost,
+        life,
         scaling,
         defended,
     } = outcome;
@@ -3066,10 +3067,18 @@ pub(crate) fn parse_combat_tax_static(tp: &TextPair<'_>, text: &str) -> Option<S
     // prompt does not walk — which is the moment the gap must be reported.
     attach_gated_condition(
         &mut def,
-        StaticCondition::UnlessPay {
-            cost: base_cost,
-            scaling,
-            defended,
+        match life {
+            Some(count) => StaticCondition::UnlessPermanentsPaid {
+                payment: crate::types::ability::PermanentPayment::Life,
+                count,
+                filter: TargetFilter::Any,
+                defended,
+            },
+            None => StaticCondition::UnlessPay {
+                cost: base_cost,
+                scaling,
+                defended,
+            },
         },
         original,
     );
@@ -3574,7 +3583,17 @@ pub(crate) fn parse_combat_tax_body(input: &str) -> OracleResult<'_, CombatTaxPa
     ))
     .parse(input)?;
 
-    let (input, base_cost) = nom_primitives::parse_mana_cost(input)?;
+    let (input, (base_cost, life)) = alt((
+        map(nom_primitives::parse_mana_cost, |cost| (cost, None)),
+        map(
+            terminated(
+                nom_primitives::parse_number,
+                tag_no_case::<_, _, OracleError<'_>>(" life"),
+            ),
+            |life| (ManaCost::zero(), Some(life)),
+        ),
+    ))
+    .parse(input)?;
 
     // Optional "for each ..." tail → PerAffectedCreature scaling. Attested
     // phrasings in the live catalog:
@@ -3719,6 +3738,7 @@ pub(crate) fn parse_combat_tax_body(input: &str) -> OracleResult<'_, CombatTaxPa
             mode,
             affected,
             base_cost,
+            life,
             scaling,
             defended,
         },

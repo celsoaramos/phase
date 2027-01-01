@@ -93,6 +93,12 @@ pub(super) fn finish_resolving_stack_entry(
 ) {
     let entry = state.resolving_stack_entry.take();
     let firing = state.resolving_trigger_firing.take();
+    // CR 723.1: the played card was the last spell the control was for.
+    if let (Some(command), Some(entry)) = (state.command_control, &entry) {
+        if entry.id == command.played {
+            state.command_control = None;
+        }
+    }
     // CR 608.2n: an owed final part belongs to this carrier and ends with it.
     state.resolving_spell_final_part = None;
     // CR 608.2n: the resolution's object pin ends with its carrier.

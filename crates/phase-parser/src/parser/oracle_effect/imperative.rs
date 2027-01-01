@@ -1656,6 +1656,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }

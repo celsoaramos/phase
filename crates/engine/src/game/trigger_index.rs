@@ -1052,6 +1052,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::OriginalSpell
         | EffectKind::RollPlanarDie
         | EffectKind::AssignSector
+        | EffectKind::CommandPlayer
         | EffectKind::CollectEvidence
         | EffectKind::Endure
         | EffectKind::BlightEffect

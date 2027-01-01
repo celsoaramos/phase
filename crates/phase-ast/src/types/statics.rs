@@ -1798,6 +1798,12 @@ pub enum StaticMode {
     ExtraPlanarDie,
     /// CR 702.158a: "Space sculptor" (Space Beleren): creatures have sector designations.
     SpaceSculptor,
+    /// "All creatures can attack your opponents and planeswalkers your opponents control as though
+    /// those creatures had haste." (Frenzied Saddlebrute) — CR 702.10b, for those attacks only.
+    AttackAsThoughHaste,
+    /// "If a spell or ability you control would counter a spell, instead exile that spell and you
+    /// may play that card without paying its mana cost." (Guile) — CR 614.1a + CR 701.6a.
+    ExilesInsteadOfCountering,
     /// CR 702.142b: Modifies the per-turn activation limit for abilities matching
     /// a keyword tag. E.g., "Creatures you control can boast twice during each of
     /// your turns rather than once" → overrides `OnlyOnceEachTurn` to `MaxTimesEachTurn(2)`
@@ -3279,6 +3285,8 @@ pub enum StaticModeKind {
     KeepsLastLoyaltyFromDamage,
     ExtraPlanarDie,
     SpaceSculptor,
+    AttackAsThoughHaste,
+    ExilesInsteadOfCountering,
     ModifyActivationLimit,
     ActivateAsInstant,
     CantPayCost,
@@ -3504,6 +3512,8 @@ impl StaticMode {
             StaticMode::KeepsLastLoyaltyFromDamage => StaticModeKind::KeepsLastLoyaltyFromDamage,
             StaticMode::ExtraPlanarDie => StaticModeKind::ExtraPlanarDie,
             StaticMode::SpaceSculptor => StaticModeKind::SpaceSculptor,
+            StaticMode::AttackAsThoughHaste => StaticModeKind::AttackAsThoughHaste,
+            StaticMode::ExilesInsteadOfCountering => StaticModeKind::ExilesInsteadOfCountering,
             StaticMode::ModifyActivationLimit { .. } => StaticModeKind::ModifyActivationLimit,
             StaticMode::ActivateAsInstant { .. } => StaticModeKind::ActivateAsInstant,
             StaticMode::CantPayCost { .. } => StaticModeKind::CantPayCost,
@@ -3724,6 +3734,8 @@ impl StaticMode {
             | StaticMode::KeepsLastLoyaltyFromDamage
             | StaticMode::ExtraPlanarDie
             | StaticMode::SpaceSculptor
+            | StaticMode::AttackAsThoughHaste
+            | StaticMode::ExilesInsteadOfCountering
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
             | StaticMode::CantPayCost { .. }
@@ -4126,7 +4138,7 @@ impl Hash for StaticMode {
             // resolver, never used as a HashMap key.
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SpecialActionAnyTurn { .. }
-            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering
             | StaticMode::SuppressTriggers { .. } => {}
             StaticMode::ChoosesCombatDeclaration { declaration } => declaration.hash(state),
             StaticMode::StateBasedActionDoesntApply { action } => action.hash(state),
@@ -4185,6 +4197,8 @@ impl StaticMode {
             | StaticMode::KeepsLastLoyaltyFromDamage
             | StaticMode::ExtraPlanarDie
             | StaticMode::SpaceSculptor
+            | StaticMode::AttackAsThoughHaste
+            | StaticMode::ExilesInsteadOfCountering
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
             | StaticMode::CantPayCost { .. }
@@ -4442,6 +4456,8 @@ impl fmt::Display for StaticMode {
             StaticMode::KeepsLastLoyaltyFromDamage => write!(f, "KeepsLastLoyaltyFromDamage"),
             StaticMode::ExtraPlanarDie => write!(f, "ExtraPlanarDie"),
             StaticMode::SpaceSculptor => write!(f, "SpaceSculptor"),
+            StaticMode::AttackAsThoughHaste => write!(f, "AttackAsThoughHaste"),
+            StaticMode::ExilesInsteadOfCountering => write!(f, "ExilesInsteadOfCountering"),
             StaticMode::ModifyActivationLimit { keyword, new_limit } => {
                 write!(f, "ModifyActivationLimit({keyword},{new_limit})")
             }
@@ -5078,6 +5094,8 @@ impl FromStr for StaticMode {
             "KeepsLastLoyaltyFromDamage" => StaticMode::KeepsLastLoyaltyFromDamage,
             "ExtraPlanarDie" => StaticMode::ExtraPlanarDie,
             "SpaceSculptor" => StaticMode::SpaceSculptor,
+            "AttackAsThoughHaste" => StaticMode::AttackAsThoughHaste,
+            "ExilesInsteadOfCountering" => StaticMode::ExilesInsteadOfCountering,
             s if s.starts_with("SpecialActionAnyTurn(") => s
                 .strip_prefix("SpecialActionAnyTurn(")
                 .and_then(|inner| inner.strip_suffix(')'))

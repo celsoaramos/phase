@@ -14613,6 +14613,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -20756,6 +20757,7 @@ impl Effect {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -21082,6 +21084,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -21724,6 +21727,12 @@ pub enum PermanentPayment {
     Sacrifice,
     /// "Return … to its owner's hand."
     ReturnToHand,
+    /// "Tap an untapped creature you control not declared as an attacking or blocking creature
+    /// this combat" (Hollow Warrior).
+    Tap,
+    /// CR 119.4: life instead of a permanent — "pays 2 life for each of those creatures"
+    /// (Sivitri, Dragon Master), "pays 1 life for each blocking creature" (Heat Wave).
+    Life,
 }
 
 /// Ownership scope for a commander-control condition.
@@ -21771,6 +21780,9 @@ pub enum ConditionContinuation {
     /// `WaitingFor::CombatTaxPayment`; the layer pipeline hard-codes `false`
     /// for [`StaticCondition::UnlessPay`] everywhere else.
     OptionalCostPayment,
+    /// CR 508.1h + CR 509.1d: the same offer for a cost paid with permanents or life
+    /// (`game/attack_payments.rs`).
+    PermanentsOrLifePayment,
     /// CR 601.2f: the in-flight cast (`GameState::pending_cast`), consulted by
     /// `collect_self_spell_cost_modifiers` when computing self-spell cost
     /// modifiers. Outside a cast of the source object these leaves are `false`
@@ -21816,6 +21828,15 @@ impl StaticMode {
             ConditionContinuation::OptionalCostPayment => matches!(
                 self,
                 StaticMode::CantAttack | StaticMode::CantBlock | StaticMode::CantAttackOrBlock
+            ),
+            // CR 508.1h + CR 509.1d: the same round-trip for costs paid with permanents or life,
+            // which `attack_payments` runs for these modes.
+            ConditionContinuation::PermanentsOrLifePayment => matches!(
+                self,
+                StaticMode::CantAttack
+                    | StaticMode::CantBlock
+                    | StaticMode::CantAttackOrBlock
+                    | StaticMode::BlockRestriction { .. }
             ),
             // CR 601.2f: `casting::collect_self_spell_cost_modifiers` reads
             // `state.pending_cast` while a cast of the source object is in
@@ -22231,8 +22252,9 @@ pub enum StaticCondition {
     },
     /// CR 118.12a + CR 508.1h: "unless you sacrifice two Islands" (Leviathan), "unless
     /// you return an enchantment you control to its owner's hand" (Floodtide Serpent) —
-    /// the sibling of [`Self::UnlessPay`] whose cost is `count` permanents of the
-    /// attacking creature's controller, chosen and paid as attackers are declared.
+    /// the sibling of [`Self::UnlessPay`] whose cost is `count` permanents (or that much
+    /// life) of the controller of each creature it affects, chosen and paid as attackers or
+    /// blockers are declared.
     ///
     /// `layers::evaluate_condition` answers whether the restriction holds, that is,
     /// whether that player can't pay.
@@ -22240,6 +22262,9 @@ pub enum StaticCondition {
         payment: PermanentPayment,
         count: u32,
         filter: TargetFilter,
+        /// As on [`Self::UnlessPay`]: the attacks the cost is asked for, when it isn't all.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defended: Option<crate::types::triggers::AttackTargetFilter>,
     },
     /// Condition text that the parser could not yet decompose into a typed variant.
     /// Evaluated permissively (always true) so the static effect still applies.
@@ -22661,8 +22686,9 @@ impl StaticCondition {
             // CR 118.12a: resolved by `WaitingFor::CombatTaxPayment` at
             // attack/block declaration; `layers::evaluate_condition` returns
             // `false` (restriction active) everywhere else.
-            StaticCondition::UnlessPay { .. } | StaticCondition::UnlessPermanentsPaid { .. } => {
-                Some(ConditionContinuation::OptionalCostPayment)
+            StaticCondition::UnlessPay { .. } => Some(ConditionContinuation::OptionalCostPayment),
+            StaticCondition::UnlessPermanentsPaid { .. } => {
+                Some(ConditionContinuation::PermanentsOrLifePayment)
             }
             // CR 702.166a + CR 601.2f: read off `state.pending_cast` for the
             // source object; there is no pending cast outside a cast of it.
@@ -32996,6 +33022,10 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         creature: Option<ObjectId>,
     },
+    /// CR 723.1 + CR 723.5: "You control that player until [this] finishes resolving. … If the
+    /// chosen card is cast as a spell, you control the player while that spell is resolving."
+    /// (Word of Command) — the player is the owner of the chosen card, this effect's object.
+    CommandPlayer,
     /// CR 702.163a: Collect evidence N — exile cards with total mana value N or more from graveyard.
     CollectEvidence {
         #[serde(default = "default_one")]
@@ -39665,6 +39695,7 @@ impl Effect {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -39934,6 +39965,7 @@ impl Effect {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -40624,6 +40656,7 @@ impl Effect {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::ExploreAll { .. }
@@ -41211,6 +41244,7 @@ impl Effect {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::ExploreAll { .. }
@@ -41899,6 +41933,7 @@ impl Effect {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::Intensify { .. }
             | Effect::LoseAllPlayerCounters { .. }
             | Effect::LoseLife { .. }
@@ -42175,6 +42210,7 @@ impl Effect {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::Heist { .. }
             | Effect::HeistExile
             | Effect::HideawayConceal { .. }
@@ -43010,6 +43046,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::CollectEvidence { .. }
             | Effect::BlightEffect { .. }
             | Effect::ExchangeLifeWithStat { .. }
@@ -43390,6 +43427,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -43666,6 +43704,7 @@ impl Effect {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::FreeCastFromZones { .. }
             | Effect::GiftDelivery { .. }
             | Effect::GrantCastingPermission { .. }
@@ -43956,6 +43995,7 @@ impl Effect {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::FreeCastFromZones { .. }
             | Effect::GiftDelivery { .. }
             | Effect::GrantCastingPermission { .. }
@@ -44271,6 +44311,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::OriginalSpell { .. } => "OriginalSpell",
         Effect::RollPlanarDie { .. } => "RollPlanarDie",
         Effect::AssignSector { .. } => "AssignSector",
+        Effect::CommandPlayer => "CommandPlayer",
         Effect::CollectEvidence { .. } => "CollectEvidence",
         Effect::Endure { .. } => "Endure",
         Effect::BlightEffect { .. } => "BlightEffect",
@@ -44549,6 +44590,7 @@ pub enum EffectKind {
     OriginalSpell,
     RollPlanarDie,
     AssignSector,
+    CommandPlayer,
     CollectEvidence,
     Endure,
     BlightEffect,
@@ -44865,6 +44907,7 @@ impl From<&Effect> for EffectKind {
             Effect::OriginalSpell { .. } => EffectKind::OriginalSpell,
             Effect::RollPlanarDie { .. } => EffectKind::RollPlanarDie,
             Effect::AssignSector { .. } => EffectKind::AssignSector,
+            Effect::CommandPlayer => EffectKind::CommandPlayer,
             Effect::CollectEvidence { .. } => EffectKind::CollectEvidence,
             Effect::Endure { .. } => EffectKind::Endure,
             Effect::BlightEffect { .. } => EffectKind::BlightEffect,

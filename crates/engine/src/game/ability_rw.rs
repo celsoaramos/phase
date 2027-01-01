@@ -4249,6 +4249,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::CollectEvidence { .. }
         | Effect::Specialize
         | Effect::SolveCase
@@ -7509,6 +7510,7 @@ fn rw_effect(
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::ChooseAndSacrificeRest { .. }
         | Effect::RememberCard { .. }
         | Effect::NoteManaSpent

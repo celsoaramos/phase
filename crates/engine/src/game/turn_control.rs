@@ -212,7 +212,19 @@ pub fn priority_seat(state: &GameState) -> PlayerId {
         .unwrap_or(state.priority_player)
 }
 
+/// CR 723.1 + CR 723.1a: who controls `player` while the spell now resolving does (Word of Command),
+/// as the newest control there can be.
+fn resolution_command(state: &GameState, player: PlayerId) -> Option<PlayerId> {
+    let command = state.command_control?;
+    let resolving = state.resolving_stack_entry.as_ref()?.id;
+    (command.controlled == player && [command.spell, command.played].contains(&resolving))
+        .then_some(command.controller)
+}
+
 fn effective_authority_for_player(state: &GameState, semantic_player: PlayerId) -> PlayerId {
+    if let Some(controller) = resolution_command(state, semantic_player) {
+        return controller;
+    }
     let Some(controller) = state.turn_decision_controller else {
         return semantic_player;
     };

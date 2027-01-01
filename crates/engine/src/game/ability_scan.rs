@@ -3019,7 +3019,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::Harness
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
-        | Effect::AssignSector { .. } => Axes::NONE,
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer => Axes::NONE,
         Effect::CollectEvidence { amount: _ } => Axes::NONE,
         Effect::Endure { amount, subject } => {
             let mut acc = Axes::NONE;
@@ -6887,7 +6888,11 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes<'_> {
             payment: _,
             count: _,
             filter: _,
-        } => Axes::CONSERVATIVE,
+            defended,
+        } => Axes {
+            history: attack_defended_history(defended.as_ref()),
+            ..Axes::CONSERVATIVE
+        },
         StaticCondition::Unrecognized { text: _ } => Axes::NONE,
         StaticCondition::DuringYourTurn => Axes::NONE,
         StaticCondition::DuringOpponentsTurn => Axes::NONE,
@@ -8173,6 +8178,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::OriginalSpell { .. }
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -9881,6 +9887,8 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::KeepsLastLoyaltyFromDamage
         | StaticMode::ExtraPlanarDie
         | StaticMode::SpaceSculptor
+        | StaticMode::AttackAsThoughHaste
+        | StaticMode::ExilesInsteadOfCountering
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
@@ -10719,6 +10727,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -11156,6 +11165,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }

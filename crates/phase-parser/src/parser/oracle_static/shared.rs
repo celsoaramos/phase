@@ -4385,6 +4385,9 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         .or_else(|| super::cost_mod::parse_cast_while_searching(&stripped, &lower))
         .or_else(|| super::cost_mod::parse_extra_planar_die(&stripped, &lower))
         .or_else(|| super::cost_mod::parse_space_sculptor(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_play_from_outside_or_graveyard(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_exiles_instead_of_countering(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_attack_as_though_haste(&stripped, &lower))
     {
         return vec![def];
     }
@@ -6353,6 +6356,8 @@ pub(crate) struct CombatTaxParse {
     pub(super) mode: StaticMode,
     pub(super) affected: TargetFilter,
     pub(super) base_cost: ManaCost,
+    /// CR 119.4: "pays 2 life" in the place of a mana cost (Sivitri, Dragon Master).
+    pub(super) life: Option<u32>,
     pub(super) scaling: crate::types::ability::UnlessPayScaling,
     /// CR 506.3 + CR 508.1d: Which declared attacks this tax applies to. `None`
     /// for the block side and for tax-attack lines with no explicit defender

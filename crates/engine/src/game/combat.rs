@@ -2394,7 +2394,7 @@ fn validate_attackers_with_cap(
 
         // CR 302.6: Summoning sickness — delegate to the canonical query
         // (folds in Haste + non-creature short-circuits).
-        if has_summoning_sickness(obj) {
+        if too_new_to_attack(state, obj, None) {
             return Err(format!("{:?} has summoning sickness", id));
         }
 
@@ -4981,7 +4981,9 @@ pub(crate) fn combat_tax_relevant_kinds(
 /// without pausing). Returns `Some((total, per_creature))` otherwise — callers pause
 /// with `WaitingFor::CombatTaxPayment`, and the per-creature breakdown drives the
 /// decline branch (which removes taxed creatures from the declaration).
-pub fn compute_combat_tax(
+///
+/// Mana only; [`compute_attack_tax`] and [`compute_block_tax`] add the creatures that cost life.
+fn compute_combat_tax(
     state: &GameState,
     creatures: &[(ObjectId, Option<AttackTarget>)],
     context: crate::types::game_state::CombatTaxContext,
@@ -5279,11 +5281,55 @@ pub fn compute_attack_tax(
 )> {
     let pairs: Vec<(ObjectId, Option<AttackTarget>)> =
         attacks.iter().map(|(id, t)| (*id, Some(*t))).collect();
-    compute_combat_tax(
+    let context = crate::types::game_state::CombatTaxContext::Attacking;
+    let life = super::attack_payments::life_costs(
         state,
-        &pairs,
-        crate::types::game_state::CombatTaxContext::Attacking,
-    )
+        &context,
+        &super::attack_payments::declared_attacks(attacks),
+    );
+    with_life_costs(compute_combat_tax(state, &pairs, context), &life)
+}
+
+/// CR 508.1h + CR 509.1d: a creature whose cost is life is taxed like any other, for no mana;
+/// the amount is [`super::attack_payments::life_owed`].
+#[allow(clippy::type_complexity)]
+fn with_life_costs(
+    mana: Option<(
+        crate::types::mana::ManaCost,
+        Vec<(ObjectId, crate::types::mana::ManaCost)>,
+    )>,
+    life: &[(ObjectId, u32)],
+) -> Option<(
+    crate::types::mana::ManaCost,
+    Vec<(ObjectId, crate::types::mana::ManaCost)>,
+)> {
+    if life.is_empty() {
+        return mana;
+    }
+    let (total, mut per_creature) =
+        mana.unwrap_or_else(|| (crate::types::mana::ManaCost::zero(), Vec::new()));
+    for (creature, _) in life {
+        if !per_creature.iter().any(|(taxed, _)| taxed == creature) {
+            per_creature.push((*creature, crate::types::mana::ManaCost::zero()));
+        }
+    }
+    Some((total, per_creature))
+}
+
+/// CR 119.4 + CR 508.1j: an AI seat pays life for a declaration only while it stays alive.
+fn life_is_affordable(
+    state: &GameState,
+    player: PlayerId,
+    context: crate::types::game_state::CombatTaxContext,
+    declared: &[super::attack_payments::Declared],
+) -> bool {
+    let owed = super::attack_payments::life_owed(state, &context, declared);
+    owed == 0
+        || (super::life_costs::can_pay_life_cost(state, player, owed)
+            && state
+                .players
+                .iter()
+                .any(|seat| seat.id == player && seat.life > owed as i32))
 }
 
 /// CR 509.1c + CR 509.1d: Specialization of `compute_combat_tax` for the block step.
@@ -5307,11 +5353,13 @@ pub fn compute_block_tax(
         .into_iter()
         .map(|blocker| (blocker, None))
         .collect();
-    compute_combat_tax(
+    let context = crate::types::game_state::CombatTaxContext::Blocking;
+    let life = super::attack_payments::life_costs(
         state,
-        &pairs,
-        crate::types::game_state::CombatTaxContext::Blocking,
-    )
+        &context,
+        &super::attack_payments::declared_blocks(assignments),
+    );
+    with_life_costs(compute_combat_tax(state, &pairs, context), &life)
 }
 
 /// CR 611.3a + CR 118.12a: Walk a `StaticCondition` tree to find an embedded
@@ -6025,7 +6073,7 @@ fn creature_must_attack_with_attackable_targets_gated(
         return false;
     }
     // CR 302.6: Summoning sickness — reuse existing helper.
-    if has_summoning_sickness(obj) {
+    if too_new_to_attack(state, obj, None) {
         return false;
     }
     // CR 508.1c beats CR 508.1d: a "can't attack" restriction overrides an
@@ -6585,6 +6633,16 @@ fn attacker_can_attack_target(
         }
     }
 
+    // CR 302.6 + CR 702.10b: a creature offered only as though it had haste has it only for the
+    // attacks the permission names (Frenzied Saddlebrute).
+    if state
+        .objects
+        .get(&attacker_id)
+        .is_some_and(|attacker| too_new_to_attack(state, attacker, Some(target)))
+    {
+        return false;
+    }
+
     // CR 702.3b + CR 508.1c + CR 508.5: a Defender
     // creature's permission may itself be gated on the DEFENDING PLAYER
     // ("can attack players who attacked you..."). The creature-level sites DEFER
@@ -7013,7 +7071,7 @@ fn team_attacker_eligible(
         // second caller reappears.
         && creature_can_attack_despite_defender(state, obj, gates, None)
         && !creature_cant_attack_gated(state, obj_id, gates)
-        && !has_summoning_sickness(obj)
+        && !too_new_to_attack(state, obj, None)
         && passes_attacker_restriction(state, restriction, obj_id)
 }
 
@@ -7550,7 +7608,12 @@ pub fn attack_tax_is_affordable(state: &GameState, attacks: &[(ObjectId, AttackT
     let Some((total_cost, _)) = compute_attack_tax(state, attacks) else {
         return true;
     };
-    super::casting::can_pay_effect_mana_cost_after_auto_tap(
+    life_is_affordable(
+        state,
+        state.active_player,
+        crate::types::game_state::CombatTaxContext::Attacking,
+        &super::attack_payments::declared_attacks(attacks),
+    ) && super::casting::can_pay_effect_mana_cost_after_auto_tap(
         state,
         state.active_player,
         ObjectId(0),
@@ -7570,7 +7633,12 @@ pub fn block_tax_is_affordable(
     let Some((total_cost, _)) = compute_block_tax(state, blocks) else {
         return true;
     };
-    super::casting::can_pay_effect_mana_cost_after_auto_tap(
+    life_is_affordable(
+        state,
+        player,
+        crate::types::game_state::CombatTaxContext::Blocking,
+        &super::attack_payments::declared_blocks(blocks),
+    ) && super::casting::can_pay_effect_mana_cost_after_auto_tap(
         state,
         player,
         ObjectId(0),
@@ -7589,18 +7657,26 @@ pub fn block_tax_is_affordable(
 /// rebuilds the identical declare prompt). Returns `false` outside that prompt.
 pub fn pending_combat_tax_is_affordable(state: &GameState) -> bool {
     let crate::types::game_state::WaitingFor::CombatTaxPayment {
-        player, total_cost, ..
+        player,
+        total_cost,
+        life,
+        ..
     } = &state.waiting_for
     else {
         return false;
     };
-    super::casting::can_pay_effect_mana_cost_after_auto_tap(
-        state,
-        *player,
-        ObjectId(0),
-        total_cost,
-        super::casting::PausedManaPayment::Resumable,
-    )
+    let survives = state
+        .players
+        .iter()
+        .any(|seat| seat.id == *player && (*life == 0 || seat.life > *life as i32));
+    survives
+        && super::casting::can_pay_effect_mana_cost_after_auto_tap(
+            state,
+            *player,
+            ObjectId(0),
+            total_cost,
+            super::casting::PausedManaPayment::Resumable,
+        )
 }
 
 /// CR 508.1d: whether attacking `target` with `creature` alone would incur an
@@ -9212,7 +9288,17 @@ pub fn declare_blockers_for_player(
     events: &mut Vec<GameEvent>,
 ) -> Result<(), String> {
     validate_blockers_for_player(state, player, assignments)?;
+    commit_blockers_for_player(state, player, assignments, events)
+}
 
+/// CR 509.1f-g: the already validated blocks happen. Paying for them can use up what made the
+/// restriction payable, so a declaration that has been paid for isn't judged again.
+pub(super) fn commit_blockers_for_player(
+    state: &mut GameState,
+    player: PlayerId,
+    assignments: &[(ObjectId, ObjectId)],
+    events: &mut Vec<GameEvent>,
+) -> Result<(), String> {
     let combat = state
         .combat
         .as_mut()
@@ -9431,6 +9517,34 @@ pub fn blocking_alone(state: &GameState, object_id: ObjectId) -> bool {
     state.combat.as_ref().is_some_and(|combat| {
         combat.blocker_to_attacker.len() == 1 && combat.blocker_to_attacker.contains_key(&object_id)
     })
+}
+
+/// CR 302.6 + CR 702.10b: whether `attacker` has been its controller's for too short a time to
+/// attack `target`, or, before a target is declared, to attack at all. A creature can have haste
+/// for some attacks only (Frenzied Saddlebrute).
+fn too_new_to_attack(
+    state: &GameState,
+    attacker: &GameObject,
+    target: Option<AttackTarget>,
+) -> bool {
+    has_summoning_sickness(attacker)
+        && !(static_kind_present(state, StaticModeKind::AttackAsThoughHaste)
+            && super::functioning_abilities::battlefield_active_statics(state).any(
+                |(source, definition)| {
+                    definition.mode == StaticMode::AttackAsThoughHaste
+                        && definition_affects(state, source.id, attacker.id, definition)
+                        && players::opponents(state, source.controller)
+                            .into_iter()
+                            .any(|defender| match target {
+                                // CR 310.5: a battle is neither a player nor a planeswalker.
+                                Some(AttackTarget::Battle(_)) => false,
+                                Some(target) => {
+                                    defending_player_for_target(state, target) == Some(defender)
+                                }
+                                None => defender != attacker.controller,
+                            })
+                },
+            ))
 }
 
 /// CR 302.6: Returns true iff this creature can't attack or pay `{T}`/`{Q}`

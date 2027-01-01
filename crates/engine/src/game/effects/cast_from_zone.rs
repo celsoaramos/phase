@@ -960,6 +960,34 @@ fn open_linked_exile_cast_selection(
     Ok(())
 }
 
+/// CR 608.2g: "you may cast this card" in the middle of a resolution — `player` is offered `card`
+/// as an instruction of its own, for its mana cost or for free.
+pub(super) fn offer_during_resolution(
+    card: ObjectId,
+    player: crate::types::player::PlayerId,
+    free: bool,
+) -> ResolvedAbility {
+    let offer = crate::types::ability::AbilityDefinition::new(
+        crate::types::ability::AbilityKind::Spell,
+        Effect::CastFromZone {
+            caster: TargetFilter::Controller,
+            target: TargetFilter::SelfRef,
+            without_paying_mana_cost: free,
+            mode: crate::types::ability::CardPlayMode::Cast,
+            cast_transformed: false,
+            alt_ability_cost: None,
+            constraint: None,
+            duration: None,
+            driver: crate::types::ability::CastFromZoneDriver::DuringResolution,
+            mana_spend_permission: None,
+            additional_cost: None,
+            cast_cost_modifier: None,
+        },
+    )
+    .optional();
+    crate::game::ability_utils::build_resolved_from_def(&offer, card, player)
+}
+
 /// CR 601.2a + CR 118.9: Cast a card from a zone without paying its mana cost.
 ///
 /// Grants a `CastingPermission::ExileWithAltCost` on the target card(s),

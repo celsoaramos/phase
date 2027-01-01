@@ -2952,6 +2952,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::OriginalSpell
         | EffectKind::RollPlanarDie
         | EffectKind::AssignSector
+        | EffectKind::CommandPlayer
         | EffectKind::CollectEvidence
         | EffectKind::Endure
         | EffectKind::BlightEffect

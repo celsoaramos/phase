@@ -15762,6 +15762,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::OriginalSpell { .. }
                 | Effect::RollPlanarDie { .. }
                 | Effect::AssignSector { .. }
+                | Effect::CommandPlayer
                 | Effect::CollectEvidence { .. }
                 | Effect::Endure { .. }
                 | Effect::BlightEffect { .. }

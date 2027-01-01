@@ -126,6 +126,9 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| greatest_revealed_card_changes_targets(&lower, kind))
         .or_else(|| found_lands_shared_with_an_opponent(text, &lower, kind))
         .or_else(|| something_and_chaos_ensues(text, &lower, kind))
+        .or_else(|| commanded_to_play(&lower, kind))
+        .or_else(|| sought_inside_and_outside(text, &lower, kind))
+        .or_else(|| four_names_an_opponent_halves(text, &lower, kind))
         .or_else(|| blocked_only_in_their_sector(&lower, kind))
         .or_else(|| to_the_sector_of_your_choice(text, &lower, kind))
         .or_else(|| draw_for_each_noted_type(text, &lower, kind))
@@ -3249,6 +3252,171 @@ fn something_and_chaos_ensues(
     }
     first.sub_ability = Some(Box::new(step(kind, Effect::ChaosEnsues, None)));
     Some(first)
+}
+
+// ---------------------------------------------------------------------------
+// Searches that reach outside the game
+// ---------------------------------------------------------------------------
+
+/// "Search your library, graveyard, and/or outside the game for an instant or sorcery card you
+/// own, reveal it, and put it into your hand. If you search your library this way, shuffle."
+/// (Invasion of Arcavios) — the search of library and graveyard, with outside the game as one more
+/// place to choose (CR 400.11b), offered only while there is something there.
+fn sought_inside_and_outside(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("search your library, graveyard, and/or outside the game for "),
+        take_until(" you own, reveal it"),
+        tag(" you own, reveal it"),
+        alt((
+            tag(", and put it into your hand. "),
+            tag(". put it into your hand. "),
+        )),
+        tag("if you search your library this way, shuffle"),
+    ))
+    .parse(lower);
+    let (_, (head, sought, ..)) = parsed.ok()?;
+    let sought = &text[head.len()..head.len() + sought.len()];
+    let mut inside = parse_effect_chain(
+        &format!(
+            "Search your library and/or graveyard for {sought}, reveal it, and put it into your hand. If you search your library this way, shuffle."
+        ),
+        kind,
+    );
+    let outside = parse_effect_chain(
+        &format!(
+            "You may reveal {sought} you own from outside the game and put it into your hand."
+        ),
+        kind,
+    );
+    if !matches!(*outside.effect, Effect::SearchOutsideGame { .. }) {
+        return None;
+    }
+    let Effect::ChooseOneOf { branches, .. } = &mut *inside.effect else {
+        return None;
+    };
+    branches.push(outside);
+    Some(inside)
+}
+
+/// "Search your library and/or outside the game for exactly four legendary creature cards you own
+/// with different names, then reveal those cards. An opponent chooses two of them. Put the chosen
+/// cards into your hand and shuffle the rest into your library." (Turtles Forever) — CR 701.23a:
+/// the cards an opponent leaves never left the library.
+fn four_names_an_opponent_halves(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("search your library and/or outside the game for "),
+        take_until(" you own with different names"),
+        tag(" you own with different names"),
+        alt((tag(", then reveal "), tag(". reveal "), tag(" and reveal "))),
+        alt((tag("those cards"), tag("them"))),
+        tag(". an opponent chooses "),
+        nom_primitives::parse_number,
+        tag(" of them. put the chosen cards into your hand"),
+        alt((tag(" and "), tag(". "))),
+        tag("shuffle the rest into your library"),
+    ))
+    .parse(lower);
+    let (_, (head, sought, _, _, _, _, chosen, ..)) = parsed.ok()?;
+    let sought = &text[head.len()..head.len() + sought.len()];
+    let mut search = parse_effect_chain(
+        &format!("Search your library for {sought} with different names and reveal them."),
+        kind,
+    );
+    if !matches!(*search.effect, Effect::SearchLibrary { .. }) {
+        return None;
+    }
+    let shuffle = step(
+        kind,
+        Effect::Shuffle {
+            target: TargetFilter::Controller,
+        },
+        None,
+    );
+    let mut keep = step(
+        kind,
+        move_to(Zone::Hand, TargetFilter::ParentTarget, Some(Zone::Library)),
+        Some(shuffle),
+    );
+    keep.sub_link = SubAbilityLink::ContinuationStep;
+    search.sub_ability = Some(Box::new(step(
+        kind,
+        Effect::ChooseFromZone {
+            count: chosen,
+            zone: Zone::Library,
+            additional_zones: Vec::new(),
+            zone_owner: ZoneOwner::Controller,
+            filter: None,
+            chooser: Chooser::Opponent.into(),
+            candidate_source: ZoneChoiceCandidateSource::Tracked,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: false,
+            selection: Default::default(),
+            constraint: None,
+        },
+        Some(keep),
+    )));
+    Some(search)
+}
+
+// ---------------------------------------------------------------------------
+// Playing another player's hand for them
+// ---------------------------------------------------------------------------
+
+/// "Look at target opponent's hand and choose a card from it. You control that player until ~
+/// finishes resolving. The player plays that card if able. While doing so, … If the chosen card is
+/// cast as a spell, you control the player while that spell is resolving." (Word of Command) —
+/// CR 723.2 + CR 723.5: the player casts it, for its cost and with their own mana, and every choice
+/// is yours. That the mana comes only from lands isn't enforced.
+fn commanded_to_play(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((
+            tag("look at target opponent's hand"),
+            alt((tag(" and "), tag(". "))),
+            tag("choose a card from it"),
+        )),
+        tag(". you control that player until ~ finishes resolving. "),
+        tag("the player plays that card if able. "),
+        tag("while doing so, the player can activate mana abilities only if they're from lands that player controls and only if mana they produce is spent to activate other mana abilities of lands the player controls and/or to play that card. "),
+        tag("if the chosen card is cast as a spell, you control the player while that spell is resolving"),
+    ))
+    .parse(lower);
+    let (_, (look, ..)) = parsed.ok()?;
+    let mut block = parse_effect_chain(look, kind);
+    if !matches!(*block.effect, Effect::RevealHand { .. }) || block.sub_ability.is_some() {
+        return None;
+    }
+    let mut play = step(
+        kind,
+        Effect::CastFromZone {
+            caster: TargetFilter::ParentTargetOwner,
+            target: TargetFilter::ParentTarget,
+            without_paying_mana_cost: false,
+            mode: CardPlayMode::Play,
+            cast_transformed: false,
+            alt_ability_cost: None,
+            constraint: None,
+            duration: None,
+            driver: CastFromZoneDriver::DuringResolution,
+            mana_spend_permission: None,
+            additional_cost: None,
+            cast_cost_modifier: None,
+        },
+        None,
+    );
+    play.sub_link = SubAbilityLink::ContinuationStep;
+    let mut command = step(kind, Effect::CommandPlayer, Some(play));
+    command.sub_link = SubAbilityLink::ContinuationStep;
+    block.sub_ability = Some(Box::new(command));
+    Some(block)
 }
 
 // ---------------------------------------------------------------------------
