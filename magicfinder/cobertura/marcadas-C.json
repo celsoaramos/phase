@@ -359,8 +359,8 @@
    "trechos": [
     "If you don't, return Cosima to the battlefield with X +1/+1 counters on it"
    ],
-   "resultado": "defeito",
-   "nota": "Volta sem os X marcadores +1/+1, e a compra conta os marcadores de viagem do objeto novo (zero)."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec57. Lido e jogado: quando você recusa o marcador de viagem de um terreno que entra, Cosima volta com X marcadores +1/+1 e você compra X cards (X = marcadores de viagem); recusando no primeiro terreno, volta sem marcadores e sem comprar; mesa de 3 jogadores; teste cosima_returns_with_x_counters_and_draws_x_cards."
   },
   {
    "carta": "Crosis, the Purger",
@@ -993,8 +993,8 @@
    "trechos": [
     "Whenever an opponent loses life for the first time during each of their turns, put a +1/+1 counter on Valgavoth and draw a card."
    ],
-   "resultado": "defeito",
-   "nota": "O gatilho já só vale no turno do próprio oponente e uma vez por oponente; o que falta é o \"first time\" pela história do turno: se Valgavoth entra no turno de um oponente que já perdeu vida, a próxima perda ainda dispara (ruling da carta); o motor só conta os disparos."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec57. Lido e jogado: dispara só na primeira perda de vida de cada oponente no turno dele (marcador +1/+1 e compra); entrar depois dessa perda não dispara; mesa de 3 jogadores; teste valgavoth_triggers_on_the_opponents_first_loss_of_their_turn_only."
   },
   {
    "carta": "Venture Forth",
@@ -1048,8 +1048,8 @@
     "At the beginning of your end step, you may exile any number of cards from your graveyard with four or more card types among them.",
     "If you do, put a permanent card from among them onto the battlefield with a finality counter on it."
    ],
-   "resultado": "defeito",
-   "nota": "Exila um card só; falta exilar 'qualquer número de cards com quatro ou mais tipos entre eles' antes de escolher a permanente."
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261231-mec57. Lido e jogado: no fim do turno você exila do cemitério cards com quatro ou mais tipos entre eles e devolve uma permanente do cemitério com finalidade; sem exilar, nada volta; mesa de 3 jogadores; teste winter_exiles_four_card_types_and_returns_a_permanent_with_finality."
   },
   {
    "carta": "Armed with Proof",
