@@ -1997,11 +1997,13 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
         host_reference_timings(&runner, mass[0].1).is_empty(),
         "Mark of Eviction: the mass bounce has no host target slot"
     );
-    // Cocoon's upkeep rider is an honest gap in this PR, leaving only its enters target.
+    // Cocoon: the enters trigger keeps its target; the upkeep rider's "put a
+    // +1/+1 counter on enchanted creature" names the host untargeted, read at
+    // resolution (CR 115.10a).
     assert_eq!(
         host_reference_timings(&runner, cocoon[0].1),
-        vec![TargetChoiceTiming::Stack],
-        "Cocoon: only the enters trigger keeps its target"
+        vec![TargetChoiceTiming::Resolution, TargetChoiceTiming::Stack],
+        "Cocoon: the upkeep rider reads its host at resolution, the enters trigger targets"
     );
 }
 

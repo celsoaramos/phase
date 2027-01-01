@@ -5791,8 +5791,11 @@ fn etrata_granted_turn_face_up_ability_parses() {
 /// guard is constant, so the rider must be an explicit strict-failure gap
 /// (`cant_rider_without_zone_change_antecedent`) instead of a wrong guard.
 ///
-/// Rows (a)–(c) are the class (Temp of the Damned, Cocoon, and a building-block
-/// line whose antecedent is a compound clause). Rows (d)–(f) are boundary
+/// Row (c) is the class (a building-block line whose antecedent is a compound
+/// clause). Rows (a), (b) and (g) are the single-counter removal the rewrite
+/// claims: "remove a [kind] counter from [one object]" succeeds iff one
+/// `CounterRemoved` event occurs, so its rider reads `Not { OptionalEffectPerformed }`
+/// (Temp of the Damned, Cocoon). Rows (d)–(f) are boundary
 /// guards that pass at base: a zone-changing antecedent (Eldrazi Monument), a
 /// `PayCost` antecedent outside the set that keeps the rewrite's performed
 /// signal (Greenbelt Rampager), and a compound antecedent with a zone-changing
@@ -5827,7 +5830,11 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
             .unwrap_or_else(|| panic!("an upkeep trigger with an execute chain: {parsed:#?}"))
     }
 
-    // (a) Temp of the Damned: the rider after `RemoveCounter` is the marker.
+    let performed_cant = AbilityCondition::Not {
+        condition: Box::new(AbilityCondition::effect_performed()),
+    };
+    // (a) Temp of the Damned: the rider after a single-counter `RemoveCounter`
+    // reads the performed signal.
     let temp = parse_oracle_text(
         TEMP_OF_THE_DAMNED,
         "Temp of the Damned",
@@ -5850,11 +5857,13 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     );
     let rider = head.sub_ability.as_deref().expect("Temp's rider");
     assert!(
-        is_marker(rider),
-        "Temp's \"If you can't, sacrifice it\" rider must be the marker: {rider:#?}"
+        matches!(&*rider.effect, Effect::Sacrifice { .. })
+            && rider.condition.as_ref() == Some(&performed_cant),
+        "Temp's \"If you can't, sacrifice it\" rider must read the performed signal: {rider:#?}"
     );
 
-    // (b) Cocoon: the one-chunk compound rider is replaced whole.
+    // (b) Cocoon: every instruction of the compound rider reads the performed
+    // signal.
     let cocoon = parse_oracle_text(
         COCOON,
         "Cocoon",
@@ -5877,9 +5886,11 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     );
     let rider = head.sub_ability.as_deref().expect("Cocoon's rider");
     assert!(
-        is_marker(rider),
-        "Cocoon's rider must be the marker: {rider:#?}"
+        matches!(&*rider.effect, Effect::Sacrifice { .. })
+            && rider.condition.as_ref() == Some(&performed_cant),
+        "Cocoon's rider must read the performed signal: {rider:#?}"
     );
+    assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
     assert!(
         chain(head)
             .iter()
@@ -6027,9 +6038,12 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
         "both instructions parse: {head:#?}"
     );
     assert!(
-        chain(head).iter().any(|def| is_marker(def)),
-        "the rider after a ledger-invisible instruction must be the marker: {head:#?}"
+        chain(head)
+            .iter()
+            .any(|def| def.condition.as_ref() == Some(&performed_cant)),
+        "the rider after the single-counter removal reads the performed signal: {head:#?}"
     );
+    assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
     assert!(
         chain(head)
             .iter()
@@ -6059,8 +6073,9 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     );
     assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
 
-    // (i) Building block: a `then` continuation is one instruction with its
-    // head, so the zone-changing head is retained and keeps the generic guard.
+    // (i) Building block: a `then` continuation ends on the single-counter
+    // removal, so the rider reads whether that removal happened (CR 608.2c)
+    // rather than the generic guard.
     let continuation_mover = parse_oracle_text(
         "At the beginning of your upkeep, exile target creature, then remove a +1/+1 counter from this creature. If you can't, you lose 4 life.",
         "Test Creature",
@@ -6076,8 +6091,8 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     assert!(
         chain(head)
             .iter()
-            .any(|def| def.condition.as_ref() == Some(&generic_cant)),
-        "the rider was lowered generically and reached the predicate: {head:#?}"
+            .any(|def| def.condition.as_ref() == Some(&performed_cant)),
+        "the rider after the counter removal reads its performance: {head:#?}"
     );
     assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
 }

@@ -166,3 +166,93 @@ fn inferno_trap_damage_to_another_player_does_not_count() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Cocoon
+// ---------------------------------------------------------------------------
+
+const COCOON: &str = "Enchant creature you control\nWhen this Aura enters, tap enchanted creature and put three pupa counters on this Aura.\nEnchanted creature doesn't untap during your untap step if this Aura has a pupa counter on it.\nAt the beginning of your upkeep, remove a pupa counter from this Aura. If you can't, sacrifice it, put a +1/+1 counter on enchanted creature, and that creature gains flying.";
+
+/// Three players, at P0's untap step. Cocoon is attached to P0's 2/2 with
+/// `pupa` pupa counters; P1 also has a 2/2, which must stay untouched.
+fn cocoon_upkeep(pupa: u32) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new_n_player(3, 58);
+    s.at_phase(Phase::Untap);
+    let host = s.add_creature(P0, "Larva Bear", 2, 2).id();
+    let bystander = s.add_creature(P1, "Bystander Bear", 2, 2).id();
+    let cocoon = s
+        .add_creature(P0, "Cocoon", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["enchant"], COCOON)
+        .id();
+    s.with_counter(cocoon, CounterType::Generic("pupa".to_string()), pupa);
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&cocoon)
+        .unwrap()
+        .attached_to = Some(AttachTarget::Object(host));
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&host)
+        .unwrap()
+        .attachments
+        .push(cocoon);
+    runner.state_mut().layers_dirty.mark_full();
+    runner.advance_to_upkeep();
+    runner.advance_until_stack_empty();
+    (runner, cocoon, host, bystander)
+}
+
+fn plus_counters(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or_default()
+}
+
+/// CR 122.1 + CR 608.2c: with a pupa counter to remove, the upkeep trigger
+/// removes it and the "If you can't" rider does nothing: Cocoon stays, the
+/// host gets no counter and no flying.
+#[test]
+fn cocoon_with_a_pupa_counter_only_removes_it() {
+    let (runner, cocoon, host, _) = cocoon_upkeep(2);
+    assert_eq!(runner.state().phase, Phase::Upkeep);
+    let aura = &runner.state().objects[&cocoon];
+    assert_eq!(aura.zone, Zone::Battlefield, "Cocoon stays");
+    assert_eq!(
+        aura.counters
+            .get(&CounterType::Generic("pupa".to_string()))
+            .copied(),
+        Some(1),
+        "one pupa counter is removed"
+    );
+    assert_eq!(plus_counters(&runner, host), 0);
+    assert!(!runner.state().objects[&host].has_keyword(&Keyword::Flying));
+}
+
+/// CR 608.2c + CR 113.7a: with no pupa counter left, the removal can't be
+/// done, so Cocoon is sacrificed and the creature it enchanted (as it last
+/// existed) gets a +1/+1 counter and flying. The other player's creature is
+/// untouched.
+#[test]
+fn cocoon_without_pupa_counters_hatches_its_creature() {
+    let (runner, cocoon, host, bystander) = cocoon_upkeep(0);
+    assert_eq!(runner.state().phase, Phase::Upkeep);
+    assert_eq!(
+        runner.state().objects[&cocoon].zone,
+        Zone::Graveyard,
+        "Cocoon is sacrificed"
+    );
+    assert_eq!(plus_counters(&runner, host), 1, "the host gets +1/+1");
+    assert!(
+        runner.state().objects[&host].has_keyword(&Keyword::Flying),
+        "the host gains flying"
+    );
+    assert_eq!(plus_counters(&runner, bystander), 0);
+    assert!(!runner.state().objects[&bystander].has_keyword(&Keyword::Flying));
+}
+

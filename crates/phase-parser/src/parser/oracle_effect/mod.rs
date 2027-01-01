@@ -1549,7 +1549,7 @@ fn rewrite_cant_rider_for_non_zone_change_parent(
             matches!(
                 clause.parsed.effect,
                 Effect::TurnFaceUp { .. } | Effect::PayCost { .. }
-            )
+            ) || removes_exactly_one_counter(&clause.parsed.effect)
         });
     if prev_is_ledger_invisible {
         return Some(AbilityCondition::Not {
@@ -1557,6 +1557,24 @@ fn rewrite_cant_rider_for_non_zone_change_parent(
         });
     }
     condition
+}
+
+/// CR 122.1 + CR 608.2c: "remove a [kind] counter from [one object]" — an
+/// instruction whose whole success is one `CounterRemoved` event, so the
+/// performed signal (`mandatory_parent_effect_performed`) is exact: it
+/// succeeded iff a counter was removed (Cocoon, Temp of the Damned). A
+/// multi-counter or mass removal stays out: CR 609.3 lets it succeed in part,
+/// and "if you can't" after a partial removal is not this yes/no signal.
+fn removes_exactly_one_counter(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::RemoveCounter {
+            counter_type: Some(_),
+            count: QuantityExpr::Fixed { value: 1 },
+            scope: EffectScope::Single,
+            ..
+        }
+    )
 }
 
 /// CR 608.2c: whether a condition is the generic lowering of "if you can't" /
