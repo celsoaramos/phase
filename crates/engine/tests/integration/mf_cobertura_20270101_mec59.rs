@@ -580,3 +580,43 @@ fn cultivator_drone_mana_pays_an_effect_cost_only_when_it_contains_colorless() {
     assert!(restriction.allows(&PaymentContext::Effect(with_c)));
     assert!(!restriction.allows(&PaymentContext::Effect(without_c)));
 }
+
+const POTENTIAL_HORIZON: &str = "If you were the starting player, this land enters tapped.\n{T}, Sacrifice this land: Search your library for a land card with a basic land type, put it onto the battlefield, then shuffle.";
+
+/// Plays Potential Horizon for P0 with `starting` as the game's starting player
+/// and reports whether it entered tapped.
+fn horizon_enters_tapped(starting: PlayerId) -> bool {
+    let mut s = GameScenario::new_n_player(3, 59);
+    s.at_phase(Phase::PreCombatMain);
+    let land = s
+        .add_land_to_hand(P0, "Potential Horizon")
+        .from_oracle_text(POTENTIAL_HORIZON)
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().current_starting_player = starting;
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .expect("the land is played");
+    assert!(on_battlefield(&runner, land));
+    runner.state().objects[&land].tapped
+}
+
+/// CR 614.1d + CR 103.1: "If you were the starting player, this land enters
+/// tapped" taps it only for the starting player; another player's land enters
+/// untapped.
+#[test]
+fn starting_player_land_enters_tapped_only_for_the_starting_player() {
+    assert!(
+        horizon_enters_tapped(P0),
+        "the starting player's land enters tapped"
+    );
+    assert!(
+        !horizon_enters_tapped(P1),
+        "a player who didn't start plays it untapped"
+    );
+    assert!(!horizon_enters_tapped(P2));
+}

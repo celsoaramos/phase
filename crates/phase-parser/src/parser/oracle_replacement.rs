@@ -361,6 +361,14 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "If <game-state condition>, ~ enters tapped" (static-condition gate) ---
+    // CR 614.1d + CR 103.1: Potential Horizon / Rising Chicane / Desert Cenote
+    // ("If you were the starting player, this land enters tapped."). After the
+    // count and X-comparison gates, before the unconditional guard below.
+    if let Some(def) = parse_enters_tapped_if_static_condition(&norm_lower, &text) {
+        return Some(def);
+    }
+
     // --- "You may have ~ enter tapped. If you do, <effect>." (Mariposa Military Base) ---
     // CR 614.1c + CR 614.12: an optional self-entry replacement whose accepting
     // branch also carries the "if you do" consequence.
@@ -5771,6 +5779,51 @@ fn parse_x_comparison_enters_tapped(input: &str) -> OracleResult<'_, (u32, Compa
     Ok((input, (n, comparator)))
 }
 
+/// "if <condition>, [~|it] enters tapped[.]" anchored at the sentence start.
+/// The condition is read by `parse_inner_condition`, the single authority for
+/// game-state conditions, so the gate covers every condition it recognizes.
+fn parse_static_condition_enters_tapped(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (input, _) = tag("if ").parse(input)?;
+    let (input, condition) = parse_inner_condition(input)?;
+    let (input, _) = tag(", ").parse(input)?;
+    let (input, _) = alt((tag("~ "), tag("it "))).parse(input)?;
+    let (input, _) =
+        alt((tag("enters tapped"), tag("enters the battlefield tapped"))).parse(input)?;
+    let (input, _) = opt(char('.')).parse(input)?;
+    let (input, _) = eof(input)?;
+    Ok((input, condition))
+}
+
+/// CR 614.1d: "If <condition>, ~ enters tapped." — the tap replacement applies
+/// only while the condition holds as the permanent enters (Potential Horizon,
+/// Rising Chicane, Desert Cenote: "If you were the starting player", CR 103.1).
+/// The condition lowers through `replacement_condition_from_static`, so a
+/// condition with no replacement carrier declines the whole line instead of
+/// the permanent always entering tapped.
+fn parse_enters_tapped_if_static_condition(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, condition) = parse_static_condition_enters_tapped(norm_lower).ok()?;
+    let condition = replacement_condition_from_static(condition, GatePolarity::OnlyIf)?;
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::SetTapState {
+                    target: TargetFilter::SelfRef,
+                    scope: EffectScope::Single,
+                    state: TapStateChange::Tap,
+                },
+            ))
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string())
+            .condition(condition),
+    )
+}
+
 /// CR 107.3 + CR 614.1d: "If X is N or less/greater, [it] enters tapped" — a
 /// cast-X-comparison ETB tap gate (Slumbering Trudge: "If X is 2 or less, it
 /// enters tapped"). The tap replacement applies only when the cast value of X
@@ -10070,6 +10123,20 @@ fn replacement_condition_from_static(
             GatePolarity::Unless => None,
         },
         // CR 725.1 + CR 301.5a: read live by the static-condition authority.
+        // CR 103.1: starting-player status is fixed for the game, so both
+        // polarities have an exact carrier ("if you weren't the starting player"
+        // is the inverted gate).
+        condition @ StaticCondition::WasStartingPlayer { .. } => {
+            let gate = ReplacementCondition::OnlyIfStatic {
+                condition: Box::new(condition),
+            };
+            Some(match polarity {
+                GatePolarity::OnlyIf => gate,
+                GatePolarity::Unless => ReplacementCondition::Not {
+                    condition: Box::new(gate),
+                },
+            })
+        }
         condition @ (StaticCondition::IsMonarch { .. } | StaticCondition::SourceIsEquipped) => {
             match polarity {
                 GatePolarity::OnlyIf => Some(ReplacementCondition::OnlyIfStatic {
@@ -33125,6 +33192,45 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             }
             other => panic!("Expected UnlessControlsCountMatching, got {other:?}"),
         }
+    }
+
+    /// CR 614.1d + CR 103.1: "If you were the starting player, this land enters
+    /// tapped." (Potential Horizon, Rising Chicane, Desert Cenote) keeps its
+    /// condition: the tap applies only for the starting player. The negated form
+    /// lowers the same gate with the opposite polarity.
+    #[test]
+    fn if_static_condition_enters_tapped_keeps_the_condition() {
+        let def = parse_replacement_line(
+            "If you were the starting player, this land enters tapped.",
+            "Potential Horizon",
+        )
+        .expect("the starting-player gate must parse");
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef));
+        assert!(matches!(
+            *def.execute.as_ref().unwrap().effect,
+            Effect::SetTapState {
+                state: TapStateChange::Tap,
+                ..
+            }
+        ));
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::OnlyIfStatic {
+                condition: Box::new(StaticCondition::WasStartingPlayer {
+                    controller: ControllerRef::You,
+                }),
+            })
+        );
+        let negated = parse_replacement_line(
+            "If you weren't the starting player, this land enters tapped.",
+            "Test Land",
+        )
+        .expect("the negated gate must parse");
+        assert!(
+            negated.condition.is_some() && negated.condition != def.condition,
+            "the negated gate is a different condition: {:?}",
+            negated.condition
+        );
     }
 
     /// CR 614.1d: "If you control N or more other lands, this land enters tapped."
