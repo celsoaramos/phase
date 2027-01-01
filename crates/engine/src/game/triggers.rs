@@ -5970,7 +5970,7 @@ enum DepartureAdmission {
 impl DepartureAdmission {
     fn for_context(context: &TriggerSourceContext) -> Self {
         let mut keys = crate::game::trigger_index::Keys::new();
-        for entry in &context.trigger_entries {
+        for entry in context.trigger_entries.iter() {
             let (entry_keys, unclassified) =
                 crate::game::trigger_index::keys_from_trigger_def(entry.definition());
             if unclassified {
