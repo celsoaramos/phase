@@ -234,12 +234,20 @@ fn target_names_one_object(target: &TargetFilter) -> bool {
 /// moves nothing the head names is not the instruction the head's "this way"
 /// refers to: a play permission over the moved cards, or a draw ("Discard a
 /// card, then draw two cards. When you discard a card this way, …" — Summon:
-/// Kujata). The runtime ledger writer (`keeps_this_way_ledger_for_following_head`)
-/// leaves the moving instruction's ledger in place across both.
+/// Kujata), or a digital seek into the hand, which puts cards into the hand
+/// the way a draw does ("discard a card, then seek a nonland card. When you
+/// discard a card this way, …" — Chomping Mastasaur). The runtime ledger writer
+/// (`keeps_this_way_ledger_for_following_head`) leaves the moving instruction's
+/// ledger in place across all three.
 fn moves_nothing_the_head_names(effect: &Effect) -> bool {
     matches!(
         effect,
-        Effect::GrantCastingPermission { .. } | Effect::Draw { .. }
+        Effect::GrantCastingPermission { .. }
+            | Effect::Draw { .. }
+            | Effect::Seek {
+                destination: Zone::Hand,
+                ..
+            }
     )
 }
 

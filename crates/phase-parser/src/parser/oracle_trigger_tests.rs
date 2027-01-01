@@ -54917,3 +54917,56 @@ fn that_player_facing_a_villainous_choice_is_the_nearest_antecedent() {
         Some(PlayerFilter::ChosenPlayer { index: 0 })
     );
 }
+
+/// CR 601.2a + CR 603.2: a self-cast trigger that names the cast's origin
+/// triggers only for that origin: "from your hand" (Banish into Fable) is the
+/// scoped cast-from-hand check, "from anywhere other than exile" (Rory
+/// Williams) its negation over exile, and the bare form keeps no condition.
+#[test]
+fn self_cast_trigger_reads_the_named_origin() {
+    let scoped = |zone: Zone, owner: Option<ControllerRef>| TriggerCondition::WasCast {
+        zone: Some(zone),
+        controller: Some(ControllerRef::You),
+        owner,
+        nth_spell_this_turn: None,
+    };
+    for (line, condition) in [
+        (
+            "When you cast this spell from your hand, copy it if you control an artifact.",
+            Some(scoped(Zone::Hand, Some(ControllerRef::You))),
+        ),
+        (
+            "When you cast this spell from your graveyard, you gain 2 life.",
+            Some(scoped(Zone::Graveyard, Some(ControllerRef::You))),
+        ),
+        (
+            "When you cast this spell from anywhere other than exile, exile it with three time counters on it. It gains suspend. Then investigate.",
+            Some(TriggerCondition::Not {
+                condition: Box::new(scoped(Zone::Exile, None)),
+            }),
+        ),
+        ("When you cast this spell, draw a card.", None),
+    ] {
+        let def = parse_trigger_line(line, "Origin Probe");
+        assert_eq!(def.mode, TriggerMode::SpellCast, "{line}");
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef), "{line}");
+        assert_eq!(def.condition, condition, "{line}");
+    }
+}
+
+/// CR 113.6 + CR 608.2d: Deathmist Raptor's return is a face-up/face-down
+/// choice whose branches both move the card from the graveyard, so the
+/// trigger functions there.
+#[test]
+fn face_choice_self_return_triggers_from_the_graveyard() {
+    let def = parse_trigger_line(
+        "Whenever a permanent you control is turned face up, you may return this card from your graveyard to the battlefield face up or face down.",
+        "Deathmist Raptor",
+    );
+    assert_eq!(def.mode, TriggerMode::TurnFaceUp);
+    assert_eq!(def.trigger_zones, vec![Zone::Graveyard]);
+    assert!(matches!(
+        def.execute.as_deref().map(|e| &*e.effect),
+        Some(Effect::ChooseOneOf { branches, .. }) if branches.len() == 2
+    ));
+}

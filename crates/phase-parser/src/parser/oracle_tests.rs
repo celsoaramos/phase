@@ -2906,8 +2906,8 @@ fn activation_restriction_list_building_block() {
     for hostile in [
         // A single item belongs to the single-restriction authority.
         "during your turn",
-        // Paradox Kraken: the zone-vs-zone leaf has no grammar.
-        "if there are more cards in your graveyard than your library and only as a sorcery",
+        // A zone-vs-zone leaf against an opponent's zone has no grammar.
+        "if there are more cards in an opponent's graveyard than your library and only as a sorcery",
         // An item outside the restriction grammar.
         "one spark ability per turn, and only as a sorcery",
         // An unknown timing item.
@@ -3081,13 +3081,14 @@ fn restriction_list_with_unparsed_leg_stays_red() {
     );
 }
 
-/// CR 602.5: Paradox Kraken's zone-vs-zone condition has no grammar, so its
-/// whole two-item instruction stays red — the sorcery item is not committed
-/// on its own.
+/// CR 602.5: a zone-vs-zone condition with no grammar keeps the whole
+/// two-item instruction red — the sorcery item is not committed on its own.
 #[test]
-fn paradox_kraken_unparsed_leaf_keeps_whole_list_red() {
+fn zone_vs_zone_unparsed_leaf_keeps_whole_list_red() {
+    // Paradox Kraken's text with the left zone moved to an opponent's
+    // graveyard: that comparison has no grammar (only "your" on both sides).
     let r = parse(
-        "When this card is put into your graveyard from anywhere, conjure a card named Kraken Hatchling into your hand.\n{1}{U}: Return this card from your graveyard to the battlefield. Activate only if there are more cards in your graveyard than your library and only as a sorcery.",
+        "When this card is put into your graveyard from anywhere, conjure a card named Kraken Hatchling into your hand.\n{1}{U}: Return this card from your graveyard to the battlefield. Activate only if there are more cards in an opponent's graveyard than your library and only as a sorcery.",
         "Paradox Kraken",
         &[],
         &["Creature"],
@@ -44960,7 +44961,8 @@ fn spell_replacement_lines_keep_their_routes_and_riders_join_the_spell() {
     assert_eq!(installed.event, ReplacementEvent::Moved);
     assert_eq!(installed.expiry, Some(RestrictionExpiry::EndOfTurn));
 
-    // Durational lead (Plagiarize): the draw replacement route.
+    // Durational lead (Plagiarize): the resolving spell installs the draw
+    // replacement on the player it targets, for the rest of the turn.
     let plagiarize = parse_oracle_text(
         "Until end of turn, if target player would draw a card, instead that player skips that draw and you draw a card.",
         "Plagiarize",
@@ -44969,13 +44971,37 @@ fn spell_replacement_lines_keep_their_routes_and_riders_join_the_spell() {
         &[],
     );
     assert!(
-        plagiarize
-            .replacements
-            .iter()
-            .any(|r| r.event == ReplacementEvent::Draw),
-        "Plagiarize keeps its draw replacement route: {:?}",
+        plagiarize.replacements.is_empty(),
+        "Plagiarize hosts nothing on the card: {:?}",
         plagiarize.replacements
     );
+    let spell = plagiarize.abilities.first().expect("Plagiarize is a spell");
+    assert!(
+        matches!(
+            spell.effect.as_ref(),
+            Effect::TargetOnly {
+                target: TargetFilter::Player
+            }
+        ),
+        "the spell declares the player target: {:?}",
+        spell.effect
+    );
+    let installed =
+        std::iter::successors(spell.sub_ability.as_deref(), |d| d.sub_ability.as_deref())
+            .find_map(|d| match d.effect.as_ref() {
+                Effect::AddTargetReplacement {
+                    replacement,
+                    target: TargetFilter::ParentTarget,
+                } => Some(replacement),
+                _ => None,
+            })
+            .expect("Plagiarize installs its draw replacement on the targeted player");
+    assert_eq!(installed.event, ReplacementEvent::Draw);
+    assert_eq!(installed.expiry, Some(RestrictionExpiry::EndOfTurn));
+    assert!(matches!(
+        installed.execute.as_deref().map(|e| e.effect.as_ref()),
+        Some(Effect::Draw { .. })
+    ));
 
     // Instruction + rider (Blind Fury): both halves on the spell, the doubler
     // installed by the resolution for the stated turn.

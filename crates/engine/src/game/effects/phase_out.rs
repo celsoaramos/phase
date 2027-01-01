@@ -451,9 +451,16 @@ pub(super) fn collect_object_targets(
         }
         _ => {}
     }
+    // CR 608.2c + CR 702.26b: a population drawn from an earlier instruction's
+    // choices ("each permanent ... that wasn't chosen this way phases out" —
+    // Disciple of Caelus Nin) declares no target. The objects the chain carries
+    // forward are that earlier instruction's picks, not this instruction's
+    // targets, so the population is read from the filter alone.
+    let population_only = target.references_tracked_set();
     let from_targets: Vec<ObjectId> = ability
         .targets
         .iter()
+        .filter(|_| !population_only)
         .filter_map(|t| match t {
             TargetRef::Object(id) => Some(*id),
             TargetRef::Player(_) => None,

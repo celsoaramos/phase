@@ -1627,9 +1627,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::TopmostInLibrary { among } => {
                 parts.push(format!("topmost {} in its library", fmt_target(among)))
             }
-            FilterProp::HasActivatedAbility { kind } => match kind {
-                None => parts.push("with an activated ability".into()),
-                Some(kind) => parts.push(format!("with a {kind:?} activated ability")),
+            FilterProp::HasActivatedAbility { kind, tag } => match (kind, tag) {
+                (_, Some(tag)) => parts.push(format!("with a {} ability", tag.keyword_str())),
+                (None, None) => parts.push("with an activated ability".into()),
+                (Some(kind), None) => parts.push(format!("with a {kind:?} activated ability")),
             },
             FilterProp::HasNoAbilities => parts.push("with no abilities".into()),
             FilterProp::CouldBeTargetedByTriggeringSpell => {

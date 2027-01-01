@@ -21200,6 +21200,10 @@ fn apply_choose_objects_selection(
         let seat_of_player_scope = state
             .active_ability_continuation_frame()
             .is_some_and(|frame| frame.pending.player_scope_tail.is_some());
+        // CR 101.4 + CR 608.2c: a later seat repeating the instruction for
+        // another player (stamped when its prompt was raised) joins the set the
+        // earlier seats began, as when the sidecar carries the tail.
+        let repeats_for_another_seat = std::mem::take(&mut state.list_slot_choice_joins_chain_set);
         match eligibility {
             // CR 101.4 + CR 101.4b + CR 608.2c: a "not chosen this way" pick
             // joins the population chosen earlier in this resolution, so a
@@ -21207,7 +21211,7 @@ fn apply_choose_objects_selection(
             Some(crate::types::ability::ObjectSelectionEligibility::NotChosenThisWay) => {
                 effects::publish_tracked_set(state, ids);
             }
-            _ if seat_of_player_scope => {
+            _ if seat_of_player_scope || repeats_for_another_seat => {
                 effects::publish_tracked_set(state, ids);
             }
             // CR 608.2c: Always allocate a fresh tracked set — a player-chosen

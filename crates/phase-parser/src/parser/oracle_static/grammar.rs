@@ -89,6 +89,12 @@ pub(crate) fn lower_rule_static(
                 .affected(affected)
                 .description(description.to_string())
         }
+        RuleStaticPredicate::CantPhaseIn => StaticDefinition::new(StaticMode::CantPhaseIn)
+            .affected(affected)
+            .description(description.to_string()),
+        RuleStaticPredicate::CantPhaseOut => StaticDefinition::new(StaticMode::CantPhaseOut)
+            .affected(affected)
+            .description(description.to_string()),
         RuleStaticPredicate::MustAttack => StaticDefinition::new(StaticMode::MustAttack)
             .affected(affected)
             .description(description.to_string()),
