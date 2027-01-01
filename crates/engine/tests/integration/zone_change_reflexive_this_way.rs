@@ -1233,6 +1233,9 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
 /// draw or a seek in between keeps the earlier instruction's record (Summon: Kujata is claimed), and the
 /// discard-then-draw spells below are claimed too: their reflexive chooses its
 /// own declared target, and "that card" is read only by the damage amount.
+///
+/// (MagicFinder fork, 31/12/2026: this used to pin Chomping Mastasaur, whose "then seek"
+/// now keeps the discard's record; played in `mf_cobertura_20261231_21.rs`.)
 #[test]
 fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
     for (name, text) in [

@@ -1007,6 +1007,7 @@ impl EventObjectSnapshot {
             | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. }
             // CR 108.2 + CR 108.2b: event snapshots retain token status but not whether
             // a nontoken object is a copy, so card representation cannot be reconstructed.
             | FilterProp::RepresentedByCard

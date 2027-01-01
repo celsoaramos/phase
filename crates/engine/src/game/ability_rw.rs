@@ -2909,6 +2909,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -3290,6 +3291,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -4779,6 +4781,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { zone: _ }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource

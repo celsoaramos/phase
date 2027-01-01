@@ -8303,6 +8303,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -14605,6 +14606,10 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         return Some(parsed);
     }
 
+    if let Some(parsed) = parse_cast_ordinal_relative_clause_suffix(trimmed, leading_ws) {
+        return Some(parsed);
+    }
+
     if let Some(parsed) = parse_all_colors_relative_clause_suffix(trimmed, leading_ws) {
         return Some(parsed);
     }
@@ -15224,6 +15229,33 @@ fn parse_mana_type_symbol(input: &str) -> OracleResult<'_, crate::types::mana::M
         value(ManaType::Colorless, tag("{c}")),
     ))
     .parse(input)
+}
+
+/// CR 601.2i: "that's the <ordinal> spell cast this turn" (Second Guess) — the spell's
+/// position among every player's casts. "… spell you cast this turn" counts one
+/// player's casts only and is left unread, like the negated form.
+pub(crate) fn parse_cast_ordinal_relative_clause_suffix(
+    trimmed: &str,
+    leading_ws: usize,
+) -> Option<(Vec<FilterProp>, usize)> {
+    let (after_intro, _, negated) = parse_relative_clause_intro(trimmed)?;
+    if negated {
+        return None;
+    }
+    let (after_article, _) = tag::<_, _, OracleError<'_>>("the ")
+        .parse(after_intro)
+        .ok()?;
+    let (n, after_ordinal) = super::oracle_util::parse_ordinal(after_article)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("spell cast this turn")
+        .parse(after_ordinal)
+        .ok()?;
+    if rest.chars().next().is_some_and(|c| c.is_alphanumeric()) {
+        return None;
+    }
+    Some((
+        vec![FilterProp::NthSpellCastThisTurn { n }],
+        leading_ws + trimmed.len() - rest.len(),
+    ))
 }
 
 fn parse_relative_clause_intro(trimmed: &str) -> Option<(&str, usize, bool)> {
