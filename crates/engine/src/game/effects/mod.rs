@@ -49151,6 +49151,7 @@ mod tests {
                     occasion: Default::default(),
                 },
                 TapStateChange::Untap => GameEvent::PermanentUntapped { object_id: tapped },
+                TapStateChange::Swap => unreachable!("only the two plain states are exercised"),
             };
 
             let mass = node(EffectScope::All);

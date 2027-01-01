@@ -428,6 +428,10 @@ fn redundancy_delta(
         // CR 701.26a/b: mass tap/untap (legacy `TapAll`/`UntapAll`) has no
         // shipped redundancy check.
         | Effect::SetTapState {
+            state: TapStateChange::Swap,
+            ..
+        }
+        | Effect::SetTapState {
             scope: EffectScope::All,
             ..
         }
