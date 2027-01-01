@@ -21843,7 +21843,11 @@ fn try_parse_compound_perpetual_modify_pt(
     let half = |at: usize, len: usize| -> (String, String) {
         let tail = " perpetually gets ";
         (
-            format!("{}{tail}{}", &tp.original[at..at + len], &tp.original[rest_at..]),
+            format!(
+                "{}{tail}{}",
+                &tp.original[at..at + len],
+                &tp.original[rest_at..]
+            ),
             format!("{}{tail}{}", &tp.lower[at..at + len], &tp.lower[rest_at..]),
         )
     };
@@ -21887,9 +21891,18 @@ fn try_parse_compound_perpetual_modify_pt(
 /// honest gap.
 #[inline(never)]
 fn try_parse_mass_perpetual_modify_pt(tp: TextPair) -> Option<ParsedEffectClause> {
+    use crate::types::ability::PerpetualModification;
     let (subject, rest) = split_perpetual_get_clause(tp.lower)?;
     let (rest, (power, toughness)) = nom_primitives::parse_pt_modifier(rest).ok()?;
-    if !(rest.is_empty() || rest == ".") || subject.contains('"') {
+    if !(rest.is_empty() || rest == ".") {
+        return None;
+    }
+    let modification = PerpetualModification::ModifyPowerToughness {
+        power: QuantityExpr::Fixed { value: power },
+        toughness: QuantityExpr::Fixed { value: toughness },
+        keywords: Vec::new(),
+    };
+    if subject.contains('"') {
         return None;
     }
     // Split off the card population: "<type> card(s) in your <zones>".
@@ -21952,11 +21965,7 @@ fn try_parse_mass_perpetual_modify_pt(tp: TextPair) -> Option<ParsedEffectClause
     }
     let edit = |target: TargetFilter| Effect::ApplyPerpetual {
         target,
-        modification: crate::types::ability::PerpetualModification::ModifyPowerToughness {
-            power: QuantityExpr::Fixed { value: power },
-            toughness: QuantityExpr::Fixed { value: toughness },
-            keywords: Vec::new(),
-        },
+        modification: modification.clone(),
         selection: crate::types::ability::PerpetualSelection::All,
     };
     let mut filters = filters.into_iter().rev();
@@ -21972,6 +21981,18 @@ fn try_parse_mass_perpetual_modify_pt(tp: TextPair) -> Option<ParsedEffectClause
         sub_ability: sub,
         ..parsed_clause(head)
     })
+}
+
+/// Parser-as-detector for the trigger condition/effect boundary: true when
+/// `lower` (up to its sentence end) is a whole mass perpetual clause
+/// ("creatures you control and creature cards in your hand, library, and
+/// graveyard perpetually get +1/+1"). Its zone-list commas are not the
+/// boundary, and its type-word head is not a continuation of the condition.
+pub(crate) fn is_mass_perpetual_clause(lower: &str) -> bool {
+    let sentence = take_until::<_, _, OracleError<'_>>(". ")
+        .parse(lower)
+        .map_or(lower, |(_, sentence)| sentence);
+    try_parse_mass_perpetual_modify_pt(TextPair::new(sentence, sentence)).is_some()
 }
 
 /// "hand", "hand and library", "hand, library, and graveyard" — the zones of

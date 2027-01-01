@@ -78,7 +78,9 @@ fn leaf_leap_guide_parses_without_gaps() {
 
 /// `caster` casts a 2/2 "Grizzly Bears" with Leaf-Leap Guide (1/1) on P0's
 /// battlefield. Returns the runner, the Guide and the Bears.
-fn leaf_leap_guide_with(caster: engine::types::player::PlayerId) -> (GameRunner, ObjectId, ObjectId) {
+fn leaf_leap_guide_with(
+    caster: engine::types::player::PlayerId,
+) -> (GameRunner, ObjectId, ObjectId) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let guide = scenario
@@ -177,8 +179,15 @@ fn darigaazs_whelp(kicked: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
         .with_subtypes(vec!["Dragon"])
         .with_mana_cost(ManaCost::generic(6))
         .id();
-    let bear = scenario.add_creature_to_library_top(P0, "Grizzly Bears", 2, 2).id();
-    for color in [ManaColor::Black, ManaColor::Red, ManaColor::Red, ManaColor::Red] {
+    let bear = scenario
+        .add_creature_to_library_top(P0, "Grizzly Bears", 2, 2)
+        .id();
+    for color in [
+        ManaColor::Black,
+        ManaColor::Red,
+        ManaColor::Red,
+        ManaColor::Red,
+    ] {
         scenario.add_basic_land(P0, color);
     }
     let mut runner = scenario.build();
@@ -241,9 +250,25 @@ const LEGION_OF_CLAY: &str = "Creatures you control have trample.\nWhenever one 
 #[test]
 fn mass_perpetual_cards_parse_without_gaps() {
     for (name, keywords, types, oracle) in [
-        ("Legion of Clay", vec![], vec!["Enchantment"], LEGION_OF_CLAY),
-        ("Lae'zel, Primal Warrior", vec!["Double strike"], vec!["Creature"], LAEZEL),
-        ("Stalwart Speartail", vec!["Enrage"], vec!["Creature"], STALWART_SPEARTAIL),
+        (
+            "Legion of Clay",
+            vec![],
+            vec!["Enchantment"],
+            LEGION_OF_CLAY,
+        ),
+        (
+            "Lae'zel, Primal Warrior",
+            vec!["Double strike"],
+            vec!["Creature"],
+            LAEZEL,
+        ),
+        ("Arming Gala", vec![], vec!["Enchantment"], ARMING_GALA),
+        (
+            "Stalwart Speartail",
+            vec!["Enrage"],
+            vec!["Creature"],
+            STALWART_SPEARTAIL,
+        ),
     ] {
         let gaps = gaps_with_keywords(name, &keywords, &types, oracle);
         assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
@@ -319,7 +344,9 @@ fn laezel_grows_other_creatures_and_creature_cards_in_hand() {
         .with_mana_cost(ManaCost::generic(3))
         .id();
     let land_in_hand = scenario.add_land_to_hand(P0, "Forest").id();
-    let in_library = scenario.add_creature_to_library_top(P0, "Craw Wurm", 6, 4).id();
+    let in_library = scenario
+        .add_creature_to_library_top(P0, "Craw Wurm", 6, 4)
+        .id();
     scenario.add_basic_land(P0, ManaColor::Green);
     let mut runner = scenario.build();
     runner.cast(laezel).commit();
@@ -333,7 +360,62 @@ fn laezel_grows_other_creatures_and_creature_cards_in_hand() {
     assert_eq!(base_pt(&runner, laezel), (Some(3), Some(6)));
     assert_eq!(base_pt(&runner, theirs), (Some(3), Some(3)));
     assert_eq!(base_pt(&runner, in_library), (Some(6), Some(4)));
-    assert!(runner.state().objects[&land_in_hand].perpetual_mods.is_empty());
+    assert!(runner.state().objects[&land_in_hand]
+        .perpetual_mods
+        .is_empty());
+}
+
+const ARMING_GALA: &str = "At the beginning of your end step, creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1.";
+
+/// P0's end step with Arming Gala: creatures on P0's battlefield and creature
+/// cards in P0's hand, library and graveyard each grow; the opponent's
+/// creature and the opponent's graveyard creature card do not. Before the
+/// fix the trigger cut its effect at the zone list's comma.
+#[test]
+fn arming_gala_grows_creatures_in_four_zones_but_not_the_opponents() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Arming Gala", ARMING_GALA);
+    let bf = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let hand = scenario
+        .add_creature_to_hand(P0, "Centaur Courser", 3, 3)
+        .id();
+    let library = scenario
+        .add_creature_to_library_top(P0, "Craw Wurm", 6, 4)
+        .id();
+    let graveyard = scenario
+        .add_creature_to_graveyard(P0, "Runeclaw Bear", 2, 2)
+        .id();
+    let theirs = scenario.add_creature(P1, "Hill Giant", 3, 3).id();
+    let their_grave = scenario
+        .add_creature_to_graveyard(P1, "Gray Ogre", 2, 2)
+        .id();
+    let mut runner = scenario.build();
+    // Control first: nothing has grown before the end step.
+    assert_eq!(base_pt(&runner, bf), (Some(2), Some(2)));
+    for _ in 0..4 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        runner.advance_to_end_step();
+        if let WaitingFor::DeclareAttackers { .. } = runner.state().waiting_for {
+            runner
+                .act(GameAction::DeclareAttackers {
+                    attacks: vec![],
+                    bands: vec![],
+                })
+                .expect("no attack");
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::End, "reach guard");
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    assert_eq!(base_pt(&runner, bf), (Some(3), Some(3)));
+    assert_eq!(base_pt(&runner, hand), (Some(4), Some(4)));
+    assert_eq!(base_pt(&runner, library), (Some(7), Some(5)));
+    assert_eq!(base_pt(&runner, graveyard), (Some(3), Some(3)));
+    assert_eq!(base_pt(&runner, theirs), (Some(3), Some(3)));
+    assert_eq!(base_pt(&runner, their_grave), (Some(2), Some(2)));
 }
 
 const STALWART_SPEARTAIL: &str = "Enrage — Whenever this creature is dealt damage, other Dinosaurs you control and Dinosaur cards in your hand and library perpetually get +1/+1.\nWhenever this creature attacks, it deals 1 damage to each creature and each planeswalker.";
@@ -370,12 +452,20 @@ fn stalwart_speartail_enrage_grows_other_dinosaurs() {
         .add_spell_to_hand_from_oracle(P0, "Shock", true, "Shock deals 2 damage to any target.")
         .id();
     let mut runner = scenario.build();
-    runner.cast(shock).free_cast().target_object(speartail).commit();
+    runner
+        .cast(shock)
+        .free_cast()
+        .target_object(speartail)
+        .commit();
     runner.resolve_top();
     answer_prompts(&mut runner);
     runner.resolve_top();
     answer_prompts(&mut runner);
-    assert_eq!(runner.state().objects[&speartail].damage_marked, 2, "reach guard");
+    assert_eq!(
+        runner.state().objects[&speartail].damage_marked,
+        2,
+        "reach guard"
+    );
     assert_eq!(base_pt(&runner, other_dino), (Some(2), Some(2)));
     assert_eq!(base_pt(&runner, hand_dino), (Some(3), Some(3)));
     assert_eq!(base_pt(&runner, library_dino), (Some(5), Some(5)));

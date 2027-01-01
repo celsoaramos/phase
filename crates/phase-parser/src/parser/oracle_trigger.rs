@@ -17537,6 +17537,13 @@ pub(crate) fn find_effect_boundary(lower: &str) -> Option<usize> {
     let mut search_start = 0;
     while let Ok((_, (before, after))) = split_once_on(&lower[search_start..], ", ") {
         let comma_pos = search_start + before.len();
+        // A whole mass perpetual clause ("creatures you control and creature
+        // cards in your hand, library, and graveyard perpetually get +1/+1" —
+        // Arming Gala) opens the effect: its type-word head is the effect's
+        // subject, and the commas of its zone list are not the boundary.
+        if super::oracle_effect::is_mass_perpetual_clause(after.trim_start()) {
+            return Some(comma_pos);
+        }
         if !continues_type_list_final_leg(after)
             && !continues_action_verb_list(&lower[..comma_pos], after)
             && !continues_player_action_list(after)
