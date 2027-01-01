@@ -5372,8 +5372,12 @@ pub(crate) fn deterministic_choice(
         // and single-mana Kicker branches so the AI does not over-commit on
         // multikicker re-prompts (CR 702.33c — they arrive as real Kicker).
         let affordable_mana_cost = |extra_mana: &engine::types::mana::ManaCost| -> bool {
-            let combined =
-                engine::game::restrictions::add_mana_cost(&pending_cast.cost, extra_mana);
+            // CR 601.2b: kickers already declared and not yet paid are not in the
+            // pending cost, so a repeated kicker counts them beside this one.
+            let declared = pending_cast.declared_kickers_to_pay.len();
+            let combined = (0..=declared).fold(pending_cast.cost.clone(), |total, _| {
+                engine::game::restrictions::add_mana_cost(&total, extra_mana)
+            });
             let affordable = engine::game::casting::can_pay_cost_after_auto_tap(
                 state,
                 *player,

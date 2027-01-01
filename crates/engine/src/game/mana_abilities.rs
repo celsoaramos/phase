@@ -6267,7 +6267,7 @@ fn cost_sacrifices_reserved_source(
             && cost_removes_self_from_battlefield(cost))
 }
 
-fn ability_cost_sacrifices_source(cost: &AbilityCost) -> bool {
+pub(super) fn ability_cost_sacrifices_source(cost: &AbilityCost) -> bool {
     match cost {
         AbilityCost::Sacrifice(cost) => {
             matches!(cost.target, TargetFilter::SelfRef)
