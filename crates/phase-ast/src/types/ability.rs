@@ -50399,6 +50399,11 @@ pub enum ReplacementCondition {
     /// Used by Stranglehold ("If a player would begin an extra turn...").
     /// Evaluated by `begin_turn_matcher` against `ProposedEvent::BeginTurn`.
     OnlyExtraTurn,
+    /// CR 500.1 + CR 614.1b: Replacement applies only to the beginning of the
+    /// named step ("If you would begin your draw step, you may skip that step
+    /// instead" — Fasting). Read against `ProposedEvent::BeginPhase::phase`;
+    /// every other event fails it. Whose step it is stays on `valid_player`.
+    BeginsStep { step: Phase },
     /// CR 614.1a + CR 111.1: Gate a `CreateToken` replacement on whether the
     /// proposed event creates a token whose subtypes overlap a fixed set.
     /// Used by Xorn ("if you would create one or more Treasure tokens, …") and
@@ -50574,6 +50579,7 @@ impl ReplacementCondition {
             | Self::EffectCausedPlacement
             | Self::LifeLossFrom { .. }
             | Self::OnlyExtraTurn
+            | Self::BeginsStep { .. }
             | Self::TokenSubtypeMatches { .. }
             | Self::TokenCoreTypeMatches { .. }
             | Self::FirstTokenCreationEachTurn { .. }

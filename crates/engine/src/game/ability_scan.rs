@@ -7682,6 +7682,8 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         // CR 728.1: reads only the life-loss event's own cause.
         ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
         ReplacementCondition::OnlyExtraTurn => Axes::NONE,
+        // CR 614.1b: reads only the proposed step-begin event's phase.
+        ReplacementCondition::BeginsStep { .. } => Axes::NONE,
         ReplacementCondition::TokenSubtypeMatches { subtypes: _ } => Axes::NONE,
         ReplacementCondition::TokenCoreTypeMatches { core_types: _ } => Axes::NONE,
         ReplacementCondition::FirstTokenCreationEachTurn { active_player_req } => {

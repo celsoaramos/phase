@@ -620,3 +620,102 @@ fn starting_player_land_enters_tapped_only_for_the_starting_player() {
     );
     assert!(!horizon_enters_tapped(P2));
 }
+
+// ---------------------------------------------------------------------------
+// Fasting
+// ---------------------------------------------------------------------------
+
+const FASTING: &str = "At the beginning of your upkeep, put a hunger counter on this enchantment. Then destroy this enchantment if it has five or more hunger counters on it.\nIf you would begin your draw step, you may skip that step instead. If you do, you gain 2 life.\nWhen you draw a card, destroy this enchantment.";
+
+/// Three players; P0 in its upkeep with Fasting on the battlefield and cards in
+/// its library. P0 passes priority around the table, which moves the turn
+/// toward its draw step. `answer` is P0's reply to the skip, if one is asked.
+/// Returns the runner and Fasting's id.
+fn fasting_reaches_draw_step(answer: Option<usize>) -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new_n_player(3, 59);
+    s.at_phase(Phase::Upkeep);
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Island");
+    }
+    let fasting = s.add_enchantment_from_oracle(P0, "Fasting", FASTING).id();
+    let mut runner = s.build();
+    for _ in 0..3 {
+        if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+            || runner.state().phase != Phase::Upkeep
+        {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+    if let Some(index) = answer {
+        let WaitingFor::ReplacementChoice { player, .. } = &runner.state().waiting_for else {
+            panic!(
+                "the draw step's skip must be offered, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(*player, P0, "the skip is P0's choice");
+        runner
+            .act(GameAction::ChooseReplacement { index })
+            .expect("the skip answer is accepted");
+    }
+    (runner, fasting)
+}
+
+/// CR 614.1b + CR 614.10 + CR 500.11: accepting Fasting's skip passes over the
+/// draw step — no card drawn, so Fasting isn't destroyed — and "if you do" gains
+/// 2 life; the turn goes on to the main phase.
+#[test]
+fn fasting_skips_the_draw_step_and_gains_two_life() {
+    let (runner, fasting) = fasting_reaches_draw_step(Some(0));
+    let state = runner.state();
+    assert_eq!(state.players[0].life, 22, "if you do, you gain 2 life");
+    assert_eq!(state.players[0].hand.len(), 0, "the draw step never began");
+    assert_eq!(state.players[0].library.len(), 3);
+    assert_eq!(state.phase, Phase::PreCombatMain);
+    assert!(
+        on_battlefield(&runner, fasting),
+        "no draw, so Fasting stays"
+    );
+}
+
+/// Control: declining keeps the draw step — P0 draws, gains nothing, and
+/// Fasting's "When you draw a card" trigger destroys it.
+#[test]
+fn fasting_declined_draws_and_destroys_fasting() {
+    let (mut runner, fasting) = fasting_reaches_draw_step(Some(1));
+    assert_eq!(runner.state().players[0].life, 20);
+    assert_eq!(runner.state().players[0].hand.len(), 1, "the draw happened");
+    runner.resolve_top();
+    assert!(
+        !on_battlefield(&runner, fasting),
+        "drawing destroys Fasting"
+    );
+}
+
+/// Control: the skip is only for its controller's draw step — on P1's turn, P1
+/// draws with no prompt.
+#[test]
+fn fasting_does_not_offer_an_opponents_draw_step() {
+    let mut s = GameScenario::new_n_player(3, 59);
+    s.at_phase(Phase::Upkeep);
+    s.add_card_to_library_top(P1, "Island");
+    s.add_enchantment_from_oracle(P0, "Fasting", FASTING);
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    for _ in 0..3 {
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { .. }
+        ),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(runner.state().players[1].hand.len(), 1, "P1 drew");
+    assert_eq!(runner.state().players[0].life, 20);
+}

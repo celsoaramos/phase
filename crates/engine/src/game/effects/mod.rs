@@ -15193,6 +15193,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::EffectCausedPlacement
         | ReplacementCondition::LifeLossFrom { .. }
         | ReplacementCondition::OnlyExtraTurn
+        | ReplacementCondition::BeginsStep { .. }
         | ReplacementCondition::TokenSubtypeMatches { .. }
         | ReplacementCondition::TokenCoreTypeMatches { .. }
         | ReplacementCondition::FirstTokenCreationEachTurn { .. }

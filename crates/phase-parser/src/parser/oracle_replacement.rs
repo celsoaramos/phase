@@ -21616,6 +21616,12 @@ fn parse_event_substitution_replacement(
         return Some(def);
     }
 
+    // CR 614.1b + CR 614.10: "If you would begin your [step], you may skip that
+    // step instead. If you do, [effect]." (Fasting).
+    if let Some(def) = parse_begin_step_skip_replacement(norm_lower, original_text) {
+        return Some(def);
+    }
+
     // CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]"
     // (Exquisite Archangel, The Golden Throne) — the loss is replaced by the
     // effect after "instead".
@@ -21648,6 +21654,60 @@ fn parse_event_substitution_replacement(
     }
 
     None
+}
+
+/// CR 614.1b + CR 614.10 + CR 500.11: "If you would begin your [step], you may
+/// skip that step instead. If you do, [effect]." (Fasting). The beginning of
+/// the controller's named step is replaced with nothing — the step is skipped —
+/// and accepting the "you may" runs the "if you do" effect, which happens only
+/// when the skip does. Without "you may" the skip is mandatory. A body the
+/// effect parser can't read in full declines the line, so a skip never stands
+/// without what it promises.
+#[inline(never)]
+fn parse_begin_step_skip_replacement(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, (step, optional)) = (
+        tag::<_, _, OracleError<'_>>("if you would begin your "),
+        super::oracle_static::parse_step_name_nom,
+        tag(", "),
+        opt(tag("you may ")),
+        tag("skip that step instead"),
+        opt(char('.')),
+        multispace0,
+    )
+        .map(|(_, step, _, may, _, _, _)| (step, may.is_some()))
+        .parse(norm_lower)
+        .ok()?;
+    let mut def = ReplacementDefinition::new(ReplacementEvent::BeginPhase)
+        .condition(ReplacementCondition::BeginsStep { step })
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    if optional {
+        def = def.mode(ReplacementMode::Optional { decline: None });
+    }
+    if rest.is_empty() {
+        return Some(def);
+    }
+    let (body_lower, _) = tag::<_, _, OracleError<'_>>("if you do, ")
+        .parse(rest)
+        .ok()?;
+    if !optional {
+        return None;
+    }
+    let body = original_text
+        .get(original_text.len().checked_sub(body_lower.len())?..)?
+        .trim()
+        .trim_end_matches('.');
+    if body.is_empty() {
+        return None;
+    }
+    let execute = super::oracle_effect::parse_effect_chain(body, AbilityKind::Spell);
+    if super::oracle::has_unimplemented(&execute) {
+        return None;
+    }
+    Some(def.execute(execute))
 }
 
 /// CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]." The
@@ -33198,6 +33258,44 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
     /// tapped." (Potential Horizon, Rising Chicane, Desert Cenote) keeps its
     /// condition: the tap applies only for the starting player. The negated form
     /// lowers the same gate with the opposite polarity.
+    #[test]
+    fn begin_step_skip_replacement_keeps_step_mode_and_rider() {
+        let def = parse_replacement_line(
+            "If you would begin your draw step, you may skip that step instead. If you do, you gain 2 life.",
+            "Fasting",
+        )
+        .expect("the optional draw-step skip must parse");
+        assert_eq!(def.event, ReplacementEvent::BeginPhase);
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::BeginsStep {
+                step: crate::types::phase::Phase::Draw
+            })
+        );
+        assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+        assert!(matches!(
+            def.mode,
+            ReplacementMode::Optional { decline: None }
+        ));
+        assert!(matches!(
+            *def.execute.as_ref().expect("the if-you-do rider").effect,
+            Effect::GainLife { .. }
+        ));
+        // Control: a mandatory skip of another step carries no rider.
+        let upkeep = parse_replacement_line(
+            "If you would begin your upkeep step, skip that step instead.",
+            "Test Card",
+        )
+        .expect("a mandatory skip parses");
+        assert_eq!(
+            upkeep.condition,
+            Some(ReplacementCondition::BeginsStep {
+                step: crate::types::phase::Phase::Upkeep
+            })
+        );
+        assert!(upkeep.mode.is_mandatory() && upkeep.execute.is_none());
+    }
+
     #[test]
     fn if_static_condition_enters_tapped_keeps_the_condition() {
         let def = parse_replacement_line(
