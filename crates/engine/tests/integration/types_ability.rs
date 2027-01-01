@@ -237,6 +237,7 @@ fn target_filter_mut_is_target_filters_twin() {
     let token = |attach_to: Option<TargetFilter>| Effect::Token {
         enters_blocking: None,
         name: "Spirit".to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(1),
         toughness: PtValue::Fixed(1),
         types: vec!["Creature".to_string()],

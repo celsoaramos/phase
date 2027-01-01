@@ -28583,6 +28583,12 @@ pub enum Effect {
         /// Further noun phrases governed by this instruction's creation verb and owner.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         additional_members: Vec<TokenCreationMember>,
+        /// CR 111.3 + CR 202.1: the mana cost the creating effect defines for
+        /// the token ("Create an Akroma, Angel of Wrath token. (She's a
+        /// {5}{W}{W}{W} legendary 6/6 Angel creature ...)"). `None` = the
+        /// effect defines no mana cost, so the token has none (CR 202.3a).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mana_cost: Option<ManaCost>,
     },
     GainLife {
         #[serde(default = "default_quantity_one")]
@@ -54810,6 +54816,7 @@ mod tests {
     fn goblin_token(attack_destination: TokenAttackDestination) -> Effect {
         Effect::Token {
             name: "Goblin".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Goblin".to_string()],
@@ -58087,6 +58094,7 @@ mod tests {
         // Token and mass-counter vote tally forms bind through the same count slot.
         let token = Effect::Token {
             name: "Treasure".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec!["Artifact".to_string()],
@@ -60563,6 +60571,7 @@ mod tests {
     fn effect_token_roundtrip() {
         let effect = Effect::Token {
             name: "Soldier".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Variable("X".to_string()),
             types: vec!["Creature".to_string(), "Soldier".to_string()],

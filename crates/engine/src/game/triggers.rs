@@ -45122,6 +45122,7 @@ pub mod tests {
                             Effect::Token {
                                 enters_blocking: None,
                                 name: "Illusion".to_string(),
+                                mana_cost: None,
                                 power: crate::types::ability::PtValue::Quantity(
                                     QuantityExpr::Ref {
                                         qty: QuantityRef::PropertyAggregate(

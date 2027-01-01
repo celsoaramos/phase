@@ -1035,6 +1035,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             // read-free: literal name/types/colors/supertypes and enter-state flags
             // express no resolution-time dynamic read.
             name: _,
+            mana_cost: _,
             types: _,
             colors: _,
             tapped: _,
@@ -12266,6 +12267,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "Elf Warrior".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],

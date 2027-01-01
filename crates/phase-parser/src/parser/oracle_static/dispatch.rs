@@ -1477,6 +1477,14 @@ pub(crate) fn parse_static_line_inner(
         return None;
     }
     let lower = text.to_lowercase();
+    // CR 603.1: "[When/Whenever/At] [trigger condition], [effect]" is a triggered
+    // ability, not a static ability, so the static-line authority declines it as
+    // it declines the activated shape above. A token's quoted trigger then reaches
+    // `classify_quoted_inner` (Giant Badger: "Whenever this token blocks, it gets
+    // +2/+2 until end of turn.") instead of losing its trigger condition.
+    if crate::parser::oracle_classifier::has_trigger_prefix(&lower) {
+        return None;
+    }
     let tp = TextPair::new(&text, &lower);
 
     // CR 508.1c + CR 509.1b: "~ can't attack unless <companions> also attack"

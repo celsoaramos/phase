@@ -6535,6 +6535,7 @@ fn rw_effect(
         // ---- Creation (SetMembership, fresh ids) ----
         Effect::Token {
             name: _,
+            mana_cost: _,
             power,
             toughness,
             types,
@@ -9641,6 +9642,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "t".into(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: types.iter().map(|s| s.to_string()).collect(),

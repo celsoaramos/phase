@@ -12597,6 +12597,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         } => (Some(vec![target]), ParentTargetHandling::NotAudited),
         Effect::Token {
             name: _,
+            mana_cost: _,
             power,
             toughness,
             types: _,
@@ -52951,6 +52952,7 @@ mod tests {
         let token_original = Effect::Token {
             enters_blocking: None,
             name: "Treasure".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec!["Artifact".to_string()],
@@ -54483,6 +54485,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Zombie".to_string(),
+                mana_cost: None,
                 power: tracked_pt.clone(),
                 toughness: tracked_pt,
                 types: vec!["Creature".to_string(), "Zombie".to_string()],
@@ -54630,6 +54633,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Zombie".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(2),
                 toughness: PtValue::Fixed(2),
                 types: vec!["Creature".to_string(), "Zombie".to_string()],
@@ -57078,6 +57082,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Salamander Warrior".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(4),
                 toughness: PtValue::Fixed(3),
                 types: vec!["Salamander".to_string(), "Warrior".to_string()],
@@ -61576,6 +61581,7 @@ mod tests {
                 Effect::Token {
                     enters_blocking: None,
                     name: "Treasure".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(0),
                     toughness: PtValue::Fixed(0),
                     types: vec!["Artifact".to_string(), "Treasure".to_string()],
@@ -62578,6 +62584,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Spirit".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(3),
                 toughness: PtValue::Fixed(2),
                 types: vec!["Creature".to_string(), "Spirit".to_string()],
@@ -67899,6 +67906,7 @@ mod tests {
                     attack_destination:
                         crate::types::ability::TokenAttackDestination::ControllerChooses,
                     name: "Fractal".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(0),
                     toughness: PtValue::Fixed(0),
                     types: vec!["Creature".to_string(), "Fractal".to_string()],
@@ -68461,6 +68469,7 @@ mod tests {
             enters_blocking: None,
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Fractal".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec!["Creature".to_string(), "Fractal".to_string()],
@@ -68565,6 +68574,7 @@ mod tests {
             enters_blocking: None,
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Elemental".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Elemental".to_string()],
@@ -68998,6 +69008,7 @@ mod tests {
             enters_blocking: None,
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Soldier".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Soldier".to_string()],
@@ -69373,6 +69384,7 @@ mod tests {
             enters_blocking: None,
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Soldier".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Soldier".to_string()],
@@ -70034,6 +70046,7 @@ mod tests {
             enters_blocking: None,
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Aura".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec!["Enchantment".to_string(), "Aura".to_string()],
@@ -70801,6 +70814,7 @@ mod tests {
                     attack_destination:
                         crate::types::ability::TokenAttackDestination::ControllerChooses,
                     name: "Soldier".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Creature".to_string(), "Soldier".to_string()],
@@ -73213,6 +73227,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Illusion".to_string(),
+                mana_cost: None,
                 power: PtValue::Quantity(QuantityExpr::Ref {
                     qty: QuantityRef::PropertyAggregate(
                         crate::types::ability::PropertyAggregate::new(
@@ -73378,6 +73393,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Illusion".to_string(),
+                mana_cost: None,
                 power: PtValue::Quantity(QuantityExpr::Ref {
                     qty: QuantityRef::PropertyAggregate(
                         crate::types::ability::PropertyAggregate::new(
@@ -74780,6 +74796,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Treasure".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec!["Artifact".to_string(), "Treasure".to_string()],
@@ -77387,6 +77404,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Myr".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec![
@@ -79385,6 +79403,7 @@ mod tests {
         let make_cat = || Effect::Token {
             enters_blocking: None,
             name: "Cat".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Cat".to_string()],
@@ -84873,6 +84892,7 @@ mod resolution_progress_contract_tests {
                     attack_destination:
                         crate::types::ability::TokenAttackDestination::ControllerChooses,
                     name: "Soldier".into(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Creature".into(), "Soldier".into()],

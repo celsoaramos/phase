@@ -10068,3 +10068,157 @@ fn had_counters_gate_reads_an_n_or_more_threshold() {
         Some(TriggerCondition::HadCounters { counter_type: None })
     );
 }
+
+/// CR 111.3 + CR 202.1 + CR 702.16g: a named token defined by its reminder
+/// keeps the reminder's mana cost and reads "protection from black and from
+/// red" as two protection abilities.
+#[test]
+fn nivea_reminder_token_keeps_its_mana_cost() {
+    use crate::types::ability::PtValue;
+    use crate::types::card_type::Supertype;
+    use crate::types::keywords::{Keyword, ProtectionTarget};
+    use crate::types::mana::{ManaColor, ManaCost, ManaCostShard};
+    let parsed = parse(
+        "Whenever a creature you control becomes blocked, you may untap it and remove it from \
+         combat.\n{5}{W}{W}{W}, Sacrifice Nivea: Create an Akroma, Angel of Wrath token. (She's \
+         a {5}{W}{W}{W} legendary 6/6 Angel creature with flying, first strike, vigilance, \
+         trample, haste, and protection from black and from red.)",
+        "Nivea, Beloved Battlemage",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let Effect::Token {
+        name,
+        mana_cost,
+        power,
+        toughness,
+        types,
+        supertypes,
+        keywords,
+        ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("expected a token: {:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(name, "Akroma, Angel of Wrath");
+    assert_eq!(
+        mana_cost,
+        &Some(ManaCost::Cost {
+            shards: vec![ManaCostShard::White; 3],
+            generic: 5,
+        })
+    );
+    assert_eq!((power, toughness), (&PtValue::Fixed(6), &PtValue::Fixed(6)));
+    assert_eq!(types, &["Creature".to_string(), "Angel".to_string()]);
+    assert_eq!(supertypes, &[Supertype::Legendary]);
+    assert_eq!(
+        keywords,
+        &[
+            Keyword::Flying,
+            Keyword::FirstStrike,
+            Keyword::Vigilance,
+            Keyword::Trample,
+            Keyword::Haste,
+            Keyword::Protection(ProtectionTarget::Color(ManaColor::Black)),
+            Keyword::Protection(ProtectionTarget::Color(ManaColor::Red)),
+        ]
+    );
+}
+
+/// A `{0}` reminder keeps the colorless form with no mana cost.
+#[test]
+fn reminder_token_zero_cost_keeps_the_colorless_form() {
+    let lotus = parse(
+        "Create a Black Lotus token. (It's a {0} artifact with \"{T}, Sacrifice this token: \
+         Add three mana of any one color.\")",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let Effect::Token {
+        name, mana_cost, ..
+    } = &*lotus.abilities[0].effect
+    else {
+        panic!("expected a token: {:?}", lotus.abilities[0].effect);
+    };
+    assert_eq!((name.as_str(), mana_cost), ("Black Lotus", &None));
+}
+
+/// CR 603.1: a trigger-shaped line is never a static ability, so a token's
+/// quoted "Whenever this token blocks, it gets +2/+2 until end of turn." keeps
+/// its trigger condition (Greensleeves' Giant Badger) instead of becoming a
+/// permanent +2/+2.
+#[test]
+fn quoted_token_trigger_is_not_read_as_a_static_pump() {
+    use crate::parser::oracle_static::parse_static_line_multi;
+    use crate::types::ability::ContinuousModification;
+    use crate::types::triggers::TriggerMode;
+    assert!(
+        parse_static_line_multi("Whenever ~ blocks, it gets +2/+2 until end of turn.").is_empty()
+    );
+    let parsed = parse(
+        "[+2]: Create a Giant Badger token. (It's a {1}{G}{G} 2/2 Badger creature with \
+         \"Whenever this token blocks, it gets +2/+2 until end of turn.\")",
+        "Greensleeves",
+        &[],
+        &["Planeswalker"],
+        &[],
+    );
+    let Effect::Token {
+        static_abilities, ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("expected a token: {:?}", parsed.abilities[0].effect);
+    };
+    let [grant] = static_abilities.as_slice() else {
+        panic!("expected one grant: {static_abilities:?}");
+    };
+    let [ContinuousModification::GrantTrigger { trigger }] = grant.modifications.as_slice() else {
+        panic!("expected a granted trigger: {grant:?}");
+    };
+    assert_eq!(trigger.mode, TriggerMode::Blocks);
+}
+
+/// CR 111.3 + CR 202.1 + CR 603.1: Thomil's Lord of the Pit token keeps the
+/// reminder's {4}{B}{B}{B} cost and its quoted upkeep trigger.
+#[test]
+fn thomil_lord_of_the_pit_token_keeps_cost_and_upkeep_trigger() {
+    use crate::types::ability::ContinuousModification;
+    use crate::types::mana::{ManaCost, ManaCostShard};
+    use crate::types::triggers::TriggerMode;
+    let parsed = parse(
+        "[−5]: Create a Lord of the Pit token. (It's a {4}{B}{B}{B} 7/7 Demon creature with \
+         flying, trample, and \"At the beginning of your upkeep, sacrifice another creature. If \
+         you can't, this token deals 7 damage to you.\")",
+        "Thomil, the Destroyer",
+        &[],
+        &["Planeswalker"],
+        &[],
+    );
+    let Effect::Token {
+        name,
+        mana_cost,
+        static_abilities,
+        ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("expected a token: {:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(name, "Lord of the Pit");
+    assert_eq!(
+        mana_cost,
+        &Some(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black; 3],
+            generic: 4,
+        })
+    );
+    let [grant] = static_abilities.as_slice() else {
+        panic!("expected one grant: {static_abilities:?}");
+    };
+    let [ContinuousModification::GrantTrigger { trigger }] = grant.modifications.as_slice() else {
+        panic!("expected a granted trigger: {grant:?}");
+    };
+    assert_eq!(trigger.mode, TriggerMode::Phase);
+}

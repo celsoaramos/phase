@@ -4797,6 +4797,7 @@ mod granter_stamp {
         Effect::Token {
             enters_blocking: None,
             name: name.to_string(),
+            mana_cost: None,
             power: pt.clone(),
             toughness: pt,
             types: vec!["Creature".to_string(), name.to_string()],

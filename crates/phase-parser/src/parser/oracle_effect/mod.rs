@@ -30884,6 +30884,7 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
         let effect = match effect {
             Effect::Token {
                 name,
+                mana_cost,
                 power,
                 toughness,
                 types,
@@ -30938,6 +30939,7 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
                 };
                 Effect::Token {
                     name,
+                    mana_cost,
                     power,
                     toughness,
                     types,
@@ -86904,6 +86906,7 @@ mod iteration_destination_rebinding_tests {
     fn token_naming(attack_destination: TokenAttackDestination) -> Effect {
         Effect::Token {
             name: "Goblin".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Goblin".to_string()],
@@ -87007,6 +87010,7 @@ mod attack_anaphor_placeholder_rebind_tests {
     fn token_naming(attack_destination: TokenAttackDestination) -> Effect {
         Effect::Token {
             name: "Glimmer".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],

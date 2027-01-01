@@ -39473,6 +39473,7 @@ fn render_net_reaches_every_nested_description_carrier() {
     token_static.modifications.push(granted("token_static_mod"));
     parsed.abilities.push(carrier(Effect::Token {
         name: "Probe".to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(1),
         toughness: PtValue::Fixed(1),
         types: vec!["Creature".to_string()],

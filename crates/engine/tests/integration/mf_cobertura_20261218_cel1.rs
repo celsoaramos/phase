@@ -50982,3 +50982,92 @@ fn ochre_jelly_three_counters_make_a_copy_with_one() {
 fn ochre_jelly_with_one_counter_does_not_split() {
     assert_eq!(ochre_jelly_split(1), vec![]);
 }
+
+// ---------------------------------------------------------------------------
+// Nivea, Beloved Battlemage — a named token defined only by its reminder text,
+// with the mana cost the reminder gives it.
+// ---------------------------------------------------------------------------
+
+const NIVEA: &str = "Whenever a creature you control becomes blocked, you may untap it and \
+remove it from combat.\n{5}{W}{W}{W}, Sacrifice Nivea: Create an Akroma, Angel of Wrath token. \
+(She's a {5}{W}{W}{W} legendary 6/6 Angel creature with flying, first strike, vigilance, \
+trample, haste, and protection from black and from red.)";
+
+/// CR 111.3 + CR 202.1 + CR 202.2 + CR 702.16g: the Akroma token has the
+/// reminder's characteristics, mana cost {5}{W}{W}{W} (mana value 8), is white
+/// because of that cost, and has protection from black and from red.
+#[test]
+fn nivea_creates_akroma_with_the_reminder_mana_cost() {
+    use engine::types::card_type::{CoreType, Supertype};
+    use engine::types::keywords::{Keyword, ProtectionTarget};
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let nivea = {
+        let mut b = s.add_creature_from_oracle(P0, "Nivea, Beloved Battlemage", 3, 1, NIVEA);
+        b.with_subtypes(vec!["Human", "Wizard", "Warrior"]);
+        b.id()
+    };
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::White,
+            ManaType::White,
+            ManaType::White,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: nivea,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativação aceita");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    assert_eq!(
+        st.objects[&nivea].zone,
+        Zone::Graveyard,
+        "Nivea foi sacrificada"
+    );
+    let tokens: Vec<_> = st
+        .battlefield
+        .iter()
+        .map(|id| &st.objects[id])
+        .filter(|o| o.is_token)
+        .collect();
+    assert_eq!(tokens.len(), 1);
+    let akroma = tokens[0];
+    assert_eq!(akroma.name, "Akroma, Angel of Wrath");
+    assert_eq!((akroma.power, akroma.toughness), (Some(6), Some(6)));
+    assert_eq!(akroma.card_types.supertypes, vec![Supertype::Legendary]);
+    assert_eq!(akroma.card_types.core_types, vec![CoreType::Creature]);
+    assert_eq!(akroma.card_types.subtypes, vec!["Angel".to_string()]);
+    assert_eq!(
+        akroma.mana_cost,
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::White; 3],
+            generic: 5,
+        }
+    );
+    assert_eq!(akroma.mana_cost.mana_value(), 8);
+    assert_eq!(akroma.color, vec![ManaColor::White]);
+    for keyword in [
+        Keyword::Flying,
+        Keyword::FirstStrike,
+        Keyword::Vigilance,
+        Keyword::Trample,
+        Keyword::Haste,
+        Keyword::Protection(ProtectionTarget::Color(ManaColor::Black)),
+        Keyword::Protection(ProtectionTarget::Color(ManaColor::Red)),
+    ] {
+        assert!(akroma.keywords.contains(&keyword), "falta {keyword:?}");
+    }
+}

@@ -20849,6 +20849,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![],
                 subtypes: vec![],
                 supertypes: vec![],
@@ -20910,6 +20911,7 @@ mod tests {
         let token = |attack_destination| Effect::Token {
             enters_blocking: None,
             name: "Glimmer".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],
@@ -20955,6 +20957,7 @@ mod tests {
         let token = |name: &str| Effect::Token {
             enters_blocking: None,
             name: name.to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), name.to_string()],
@@ -22767,6 +22770,7 @@ mod tests {
                 power,
                 toughness,
                 loyalty: None,
+                mana_cost: None,
                 core_types,
                 subtypes: Vec::new(),
                 supertypes: Vec::new(),
@@ -23745,6 +23749,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             Effect::Token {
                 enters_blocking: None,
                 name: "Coverage Token".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string()],
@@ -29547,6 +29552,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 Effect::Token {
                     enters_blocking: None,
                     name: "Rat".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Creature".to_string(), "Rat".to_string()],
@@ -29592,6 +29598,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 Effect::Token {
                     enters_blocking: None,
                     name: "Fractal".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(0),
                     toughness: PtValue::Fixed(0),
                     types: vec!["Creature".to_string(), "Fractal".to_string()],

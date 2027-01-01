@@ -17940,6 +17940,7 @@ fn token_description_to_spec(
             power,
             toughness,
             loyalty: None,
+            mana_cost: None,
             core_types,
             subtypes,
             // CR 205.4a: Carry parsed supertypes (legendary/snow) onto the

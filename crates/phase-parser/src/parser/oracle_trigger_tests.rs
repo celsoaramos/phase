@@ -599,6 +599,7 @@ fn count_gate_rebind_reaches_token_entry_counters_but_not_granted_statics() {
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             enters_blocking: None,
             name: "Fractal".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec!["Creature".to_string(), "Fractal".to_string()],

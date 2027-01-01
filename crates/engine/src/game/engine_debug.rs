@@ -2157,6 +2157,7 @@ mod tests {
             power: Some(0),
             toughness: Some(0),
             loyalty: None,
+            mana_cost: None,
             core_types: vec![CoreType::Creature],
             subtypes: Vec::new(),
             supertypes: Vec::new(),

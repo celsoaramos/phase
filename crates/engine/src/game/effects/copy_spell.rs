@@ -3111,6 +3111,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Monk".to_string(),
+                mana_cost: None,
                 power: crate::types::ability::PtValue::Fixed(1),
                 toughness: crate::types::ability::PtValue::Fixed(1),
                 types: vec![],

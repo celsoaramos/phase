@@ -891,6 +891,7 @@ fn build_mobilize_trigger(qty: &QuantityExpr) -> TriggerDefinition {
 
     let token_effect = Effect::Token {
         name: "Warrior".to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(1),
         toughness: PtValue::Fixed(1),
         types: vec!["Creature".to_string(), "Warrior".to_string()],
@@ -1053,6 +1054,7 @@ fn synthesize_etb_token_attach_keyword(
 
     let token_effect = Effect::Token {
         name: token_name.to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(power),
         toughness: PtValue::Fixed(toughness),
         types,
@@ -4479,6 +4481,7 @@ fn build_fabricate_trigger(n: u32) -> TriggerDefinition {
         AbilityKind::Spell,
         Effect::Token {
             name: "Servo".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec![
@@ -5123,6 +5126,7 @@ fn build_afterlife_trigger(count: u32) -> TriggerDefinition {
     // multicolored).
     let token_effect = Effect::Token {
         name: "Spirit".to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(1),
         toughness: PtValue::Fixed(1),
         types: vec!["Creature".to_string(), "Spirit".to_string()],

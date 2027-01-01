@@ -1925,6 +1925,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Treasure".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec!["Artifact".to_string(), "Treasure".to_string()],

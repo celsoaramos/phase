@@ -11615,6 +11615,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Insect".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string()],
@@ -13838,6 +13839,7 @@ mod tests {
                     power: Some(1),
                     toughness: Some(1),
                     loyalty: None,
+                    mana_cost: None,
                     core_types: vec![CoreType::Creature],
                     subtypes: vec!["Insect".to_string()],
                     supertypes: vec![],

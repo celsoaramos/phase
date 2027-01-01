@@ -5974,6 +5974,7 @@ pub(super) fn parse_search_and_creation_ast(
                 enters_attacking,
                 attack_destination,
                 enters_blocking,
+                mana_cost,
                 ..
             }) => Some(SearchCreationImperativeAst::Token {
                 token: Box::new(TokenDescription {
@@ -5991,6 +5992,7 @@ pub(super) fn parse_search_and_creation_ast(
                     enters_attacking,
                     attack_destination,
                     enters_blocking: enters_blocking.clone(),
+                    mana_cost: mana_cost.clone(),
                 }),
             }),
             _ => None,
@@ -6260,6 +6262,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
         },
         SearchCreationImperativeAst::Token { token } => Effect::Token {
             name: token.name,
+            mana_cost: token.mana_cost,
             power: token.power.unwrap_or(PtValue::Fixed(0)),
             toughness: token.toughness.unwrap_or(PtValue::Fixed(0)),
             types: token.types,
@@ -23947,6 +23950,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 AbilityKind::Spell,
                 Effect::Token {
                     name: "Human Soldier".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec![

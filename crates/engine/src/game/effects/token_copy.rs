@@ -1595,6 +1595,7 @@ fn resolve_predefined_token_display(
             power: token.power,
             toughness: token.toughness,
             loyalty: None,
+            mana_cost: None,
             core_types: token.card_types.core_types.clone(),
             subtypes: token.card_types.subtypes.clone(),
             supertypes: token.card_types.supertypes.clone(),
@@ -5450,6 +5451,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Food".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec!["Artifact".to_string(), "Food".to_string()],

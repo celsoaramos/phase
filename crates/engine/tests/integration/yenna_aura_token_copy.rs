@@ -611,6 +611,7 @@ fn effect_specified_host_raises_no_prompt() {
         .with_ability(Effect::Token {
             enters_blocking: None,
             name: "Wicked Role".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec![

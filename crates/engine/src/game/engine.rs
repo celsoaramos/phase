@@ -28324,6 +28324,7 @@ mod stage2_injector_tests {
                 Effect::Token {
                     enters_blocking: None,
                     name: "Cursed Role".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Enchantment".to_string()],
