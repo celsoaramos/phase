@@ -591,6 +591,8 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     // more than one <type> during their untap steps." Routes to the static
     // parser so it lowers to StaticMode::MaxUntapPerType instead of an effect.
     "can't untap more than",
+    // CR 601.2c: the Flagbearers' requirement on an opponent's targets.
+    "is choosing targets as part of casting",
     "can cast spells only during",
     // CR 602.5 + CR 117.1b: City of Solitude class — combined cast+activate
     // prohibition. The conjunction "and activate abilities" is the
@@ -768,6 +770,11 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
     }
 
     if super::oracle_static::is_unspent_mana_loss_causes_life_loss_static(lower) {
+        return true;
+    }
+
+    // CR 706.2: "after you roll a die, you may …" and its kin change a roll that was made.
+    if super::oracle_static::is_die_adjustment_static(lower) {
         return true;
     }
 
@@ -1356,6 +1363,9 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     }
     // CR 614.1c + CR 613.4b: "As ~ enters, sacrifice any number of … . ~'s power
     // becomes the total power of those …" (Dracoplasm).
+    if super::oracle_replacement::is_as_enters_roll_base_stats(lower) {
+        return true;
+    }
     if super::oracle_replacement::is_as_enters_sacrifice_then_set_pt(lower) {
         return true;
     }

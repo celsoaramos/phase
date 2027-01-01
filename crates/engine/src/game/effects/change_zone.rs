@@ -5778,6 +5778,7 @@ fn resolved_selection_budget(
             | TargetSelectionConstraint::ObjectControllers { .. }
             | TargetSelectionConstraint::SameZoneOwner { .. }
             | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::IncludesOneOf { .. }
             | TargetSelectionConstraint::SharesQualities { .. } => None,
         })
         .collect()

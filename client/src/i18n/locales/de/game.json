@@ -2721,6 +2721,9 @@
     "partitionInstructionRemaining_other": "{{chooser}} wählt einen ({{count}} weitere Spieler nach dir)",
     "pileALabel": "Stapel A:",
     "pileBLabel": "Stapel B:",
+    "pileAFaceDownLabel": "Stapel A (verdeckt):",
+    "pileBFaceUpLabel": "Stapel B (offen):",
+    "chooseTurnFaceUpSubtitle": "Wähle den Stapel, der aufgedeckt wird.",
     "pileAria": "{{name}} — Stapel {{pile}}",
     "pileBadge": "Stapel {{pile}}",
     "chooseTitle": "Wähle einen Stapel",
@@ -2873,7 +2876,17 @@
     "ignore": {
       "title": "Ignore a Roll",
       "subtitle_one": "Choose which of the tied lowest rolls to ignore.",
-      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore."
+      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore.",
+      "anySubtitle": "Wähle {{count}} der Würfe, die ignoriert werden."
+    },
+    "adjust": {
+      "title": "Wurf ändern",
+      "subtitle": "Du hast {{results}} gewürfelt (W{{sides}}).",
+      "shift": "{{from}} in {{to}} ändern",
+      "reroll": "Neu würfeln: {{results}}",
+      "basePower": "{{result}} mit der Basis-Stärke tauschen",
+      "baseToughness": "{{result}} mit der Basis-Widerstandskraft tauschen",
+      "keep": "Ergebnisse behalten"
     },
     "buttons": {
       "ignore": "Ignore this",

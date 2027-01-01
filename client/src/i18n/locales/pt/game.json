@@ -2721,6 +2721,9 @@
     "partitionInstructionRemaining_other": "{{chooser}} escolhe uma ({{count}} jogadores a mais depois de você)",
     "pileALabel": "Pilha A:",
     "pileBLabel": "Pilha B:",
+    "pileAFaceDownLabel": "Pilha A (virada para baixo):",
+    "pileBFaceUpLabel": "Pilha B (virada para cima):",
+    "chooseTurnFaceUpSubtitle": "Escolha a pilha que será virada para cima.",
     "pileAria": "{{name}} — pilha {{pile}}",
     "pileBadge": "Pilha {{pile}}",
     "chooseTitle": "Escolher uma Pilha",
@@ -2873,7 +2876,17 @@
     "ignore": {
       "title": "Ignore a Roll",
       "subtitle_one": "Choose which of the tied lowest rolls to ignore.",
-      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore."
+      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore.",
+      "anySubtitle": "Escolha {{count}} das rolagens para ignorar."
+    },
+    "adjust": {
+      "title": "Mudar a rolagem",
+      "subtitle": "Você rolou {{results}} (d{{sides}}).",
+      "shift": "Mudar {{from}} para {{to}}",
+      "reroll": "Rolar de novo: {{results}}",
+      "basePower": "Trocar {{result}} pelo poder base",
+      "baseToughness": "Trocar {{result}} pela resistência base",
+      "keep": "Manter os resultados"
     },
     "buttons": {
       "ignore": "Ignore this",

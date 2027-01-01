@@ -394,7 +394,7 @@ fn route_activated_modes(
         indices,
     } = choice;
 
-    let target_constraints = target_constraints_from_modal(&modal);
+    let mut target_constraints = target_constraints_from_modal(&modal);
 
     // CR 602.2b + CR 601.2b/c: Activating an ability follows the spell
     // announcement steps, and CR 601.2b announces a mana `{X}` together with the
@@ -488,6 +488,13 @@ fn route_activated_modes(
     );
 
     if !target_slots.is_empty() {
+        super::ability_utils::add_announcement_requirements(
+            state,
+            player,
+            &resolved,
+            &target_slots,
+            &mut target_constraints,
+        );
         // CR 115.1 + CR 701.9b: Random-target modal activated abilities — the
         // game picks each target via `state.rng`. Same auto-resolve shape as the
         // controller-choice degenerate path; routes to push without prompting.

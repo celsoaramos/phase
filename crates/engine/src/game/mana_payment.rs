@@ -4287,6 +4287,9 @@ pub(crate) fn mana_unit_permits_payment_context(
             return false;
         }
     }
+    if !ctx.permits_mana_source(unit.source_id) && !unit.is_convoke_payment() {
+        return false;
+    }
     unit.restrictions.iter().all(|r| r.allows(ctx))
 }
 
@@ -8228,6 +8231,8 @@ mod tests {
     fn spell_meta(cant_spend_mana: bool) -> SpellMeta {
         SpellMeta {
             cant_spend_mana,
+            mana_sources: None,
+            was_kicked: false,
             ..Default::default()
         }
     }
@@ -10077,6 +10082,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -10106,6 +10113,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -10224,6 +10233,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -10252,6 +10263,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -10318,6 +10331,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -10402,6 +10417,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -10418,6 +10435,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -10548,6 +10567,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -10578,6 +10599,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -10631,6 +10654,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -10661,6 +10686,8 @@ mod tests {
             has_x_in_cost: false,
             is_face_down: false,
             cant_spend_mana: false,
+            mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),

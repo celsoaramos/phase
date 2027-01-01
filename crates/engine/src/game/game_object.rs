@@ -2913,6 +2913,36 @@ impl GameObject {
                     }
                 }
             }
+            PerpetualModification::AddCoreTypes {
+                core_types,
+                subtypes,
+            } => {
+                // CR 205.1b + CR 613.1d: adding card types keeps every type and
+                // subtype the object already has. Edit the persistent baseline
+                // (what the layer pass copies from each recalc, as the `Become`
+                // arm does) and the live types, so a card off the battlefield
+                // shows the new type at once.
+                self.sync_missing_base_characteristics();
+                for core_type in core_types {
+                    if !self.base_card_types.core_types.contains(core_type) {
+                        self.base_card_types.core_types.push(*core_type);
+                    }
+                    if !self.card_types.core_types.contains(core_type) {
+                        self.card_types.core_types.push(*core_type);
+                    }
+                }
+                for subtype in subtypes {
+                    for types in [&mut self.base_card_types, &mut self.card_types] {
+                        if !types
+                            .subtypes
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(subtype))
+                        {
+                            types.subtypes.push(subtype.clone());
+                        }
+                    }
+                }
+            }
             PerpetualModification::ModifyCost { mode, amount } => {
                 // CR 601.2f: realize the perpetual self-cost modifier as a
                 // synthetic self-spell `ModifyCost` static. The self-spell cost collector

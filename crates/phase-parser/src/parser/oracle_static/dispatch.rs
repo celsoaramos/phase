@@ -5,8 +5,8 @@ use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
 use super::{
-    anthem::*, cda::*, coin_flip::*, cost_mod::*, evasion::*, keyword_grant::*, loyalty::*,
-    mana_transform::*, restriction::*, same_is_true::*, type_change::*,
+    anthem::*, cda::*, coin_flip::*, cost_mod::*, die_adjustment::*, evasion::*, keyword_grant::*,
+    loyalty::*, mana_transform::*, restriction::*, same_is_true::*, type_change::*,
 };
 use crate::parser::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
 use crate::types::ability::{CardPlayMode, Designation};
@@ -1138,6 +1138,28 @@ pub(crate) fn parse_global_damage_cant_be_prevented(
     )
 }
 
+/// CR 601.2c + CR 602.2b: the Flagbearers' requirement on an opponent's announced targets.
+fn parse_targets_must_include(tp: &TextPair, text: &str) -> Option<StaticDefinition> {
+    let (_, wanted) = all_consuming(nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>(
+            "while an opponent is choosing targets as part of casting a spell they control or \
+             activating an ability they control, that player must choose at least one ",
+        ),
+        take_until(" on the battlefield if able"),
+        (tag(" on the battlefield if able"), opt(tag("."))),
+    ))
+    .parse(tp.lower.trim())
+    .ok()?;
+    let (filter, unread) = parse_type_phrase_folding(wanted);
+    if !matches!(filter, TargetFilter::Typed(_)) || !unread.trim().is_empty() {
+        return None;
+    }
+    Some(
+        StaticDefinition::new(StaticMode::TargetsMustInclude { filter })
+            .description(text.to_string()),
+    )
+}
+
 /// CR 120.3a: "Damage doesn't cause you to lose life." (Archon of Coronation's
 /// gated body).
 fn parse_damage_doesnt_cause_life_loss(tp: &TextPair, text: &str) -> Option<StaticDefinition> {
@@ -1541,6 +1563,12 @@ pub(crate) fn parse_static_line_inner(
     }
     // CR 615.12: "Damage can't be prevented." printed on a permanent.
     if let Some(def) = parse_global_damage_cant_be_prevented(&tp, &text) {
+        return Some(def);
+    }
+    // CR 601.2c: "While an opponent is choosing targets as part of casting a spell they
+    // control or activating an ability they control, that player must choose at least one
+    // <permanent> on the battlefield if able." (the Flagbearers).
+    if let Some(def) = parse_targets_must_include(&tp, &text) {
         return Some(def);
     }
     // CR 120.3 + CR 702.80a + CR 702.90b: "All damage is dealt ... as though its
@@ -2100,6 +2128,10 @@ pub(crate) fn parse_static_line_inner(
 
     // CR 705.3: Edgar's "the first time you flip one or more coins each turn,
     // those coins come up heads and you win those flips."
+    if let Some(result) = try_parse_die_adjustment_static(&text, &lower) {
+        return Some(result);
+    }
+
     if let Some(result) = try_parse_win_first_coin_flip_set_each_turn_static(&text, &lower) {
         return Some(result);
     }

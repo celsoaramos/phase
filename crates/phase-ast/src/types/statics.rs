@@ -673,6 +673,18 @@ fn is_default_exile_cast_grantee(grantee: &ExileCastGrantee) -> bool {
     *grantee == ExileCastGrantee::default()
 }
 
+/// CR 706.2: how a `StaticMode::AdjustDieRolls` changes a die that was just rolled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DieRollAdjustment {
+    /// "increase or decrease the result by 1", one die at a time.
+    ShiftByOne,
+    /// "reroll that die" / "reroll one or more dice you rolled".
+    Reroll,
+    /// "exchange one result with this creature's base power or base toughness", one
+    /// result per roll.
+    ExchangeWithBasePowerOrToughness,
+}
+
 /// CR 118.9 + CR 601.2f: Whether a non-mana cost rider on a graveyard/exile
 /// cast-permission static is an *alternative* cost (paid in lieu of the spell's
 /// mana cost, which is zeroed — CR 118.9) or an *additional* cost (paid on top
@@ -1307,6 +1319,30 @@ impl RevealObligation {
     pub fn is_always(&self) -> bool {
         matches!(self, Self::Always)
     }
+}
+
+/// The words naming a mana type in a serialized static-mode segment.
+const MANA_TYPE_WORDS: [(crate::types::mana::ManaType, &str); 6] = [
+    (crate::types::mana::ManaType::White, "white"),
+    (crate::types::mana::ManaType::Blue, "blue"),
+    (crate::types::mana::ManaType::Black, "black"),
+    (crate::types::mana::ManaType::Red, "red"),
+    (crate::types::mana::ManaType::Green, "green"),
+    (crate::types::mana::ManaType::Colorless, "colorless"),
+];
+
+fn mana_type_word(mana_type: crate::types::mana::ManaType) -> &'static str {
+    MANA_TYPE_WORDS
+        .iter()
+        .find(|(named, _)| *named == mana_type)
+        .map_or("colorless", |(_, word)| word)
+}
+
+fn mana_type_from_word(word: &str) -> Option<crate::types::mana::ManaType> {
+    MANA_TYPE_WORDS
+        .iter()
+        .find(|(_, named)| *named == word)
+        .map(|(mana_type, _)| *mana_type)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2080,6 +2116,12 @@ pub enum StaticMode {
         /// spends the permission.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
+        /// CR 601.3b + CR 702.8a: "If you cast a spell this way, you may cast
+        /// it as though it had flash" (Elsha of the Infinite). The timing
+        /// permission applies only to a spell cast through this grant, the
+        /// same axis `CastWithAlternativeCost::timing_permission` carries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timing_permission: Option<CastTimingPermission>,
     },
     /// CR 702.170a + CR 702.170f: GRANT half of plot-from-library — "The top
     /// card of your library has plot." The top card of the controller's library
@@ -2851,6 +2893,28 @@ pub enum StaticMode {
         )]
         concession: crate::types::ability::ManaSpendPermission,
     },
+    /// CR 706.2 + CR 706.4: the source's controller may change a die roll they just made,
+    /// before anything uses its result — "After you roll a die, you may pay 1 life. If you
+    /// do, increase or decrease the result by 1" (Night Shift of the Living Dead), "Once
+    /// each turn, you may pay {1} to reroll one or more dice you rolled" (Monitor Monitor),
+    /// "you may exchange one result with this creature's base power or base toughness"
+    /// (Vedalken Squirrel-Whacker). Read by `effects::die_adjustment` between the CR 706.6
+    /// ignore choice and the roll's results.
+    AdjustDieRolls {
+        adjustment: DieRollAdjustment,
+        /// "six-sided dice": the only kind of die it changes; any kind when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sides: Option<u8>,
+        /// "If you roll a 3": the only result it changes; any result when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<u8>,
+        /// CR 118.12: what "you may pay …" asks for; free when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost: Option<AbilityCost>,
+        /// "Do this only once each turn." / "Once each turn, …".
+        #[serde(default)]
+        frequency: CastFrequency,
+    },
     /// CR 107.4f: "For each {C} in a cost, you may pay 2 life rather than pay
     /// that mana." Player-scope payment substitution; the indicated color may
     /// be paid as 2 life instead of 1 colored mana, with the same 1-color-or-2-life
@@ -2980,6 +3044,15 @@ pub enum StaticMode {
     /// Runtime: `turns::execute_draw` queues each granted draw after the active
     /// player's (team's) draws, in turn order (CR 121.2c + CR 805.6a).
     DrawsDuringEachOtherPlayersDrawStep,
+    /// CR 601.2c + CR 602.2b: while an opponent of this permanent's controller is
+    /// choosing targets for a spell they cast or an ability they activate, that
+    /// player must choose at least one permanent matching `filter` if able (the
+    /// Flagbearers: "that player must choose at least one Flagbearer on the
+    /// battlefield if able"). Triggered abilities, copies and new targets are not
+    /// announced this way and are free of it.
+    TargetsMustInclude {
+        filter: TargetFilter,
+    },
     /// CR 502.3: "Players can't untap more than `max` `filter` during their
     /// untap steps." A continuous restriction on the untap turn-based action:
     /// while any source with this static is on the battlefield, the active
@@ -3251,6 +3324,7 @@ pub enum StaticModeKind {
     DefilerCostReduction,
     SkipStep,
     SpendManaAsAnyColor,
+    AdjustDieRolls,
     PayLifeAsColoredMana,
     StepEndUnspentMana,
     UnspentManaLossCausesLifeLoss,
@@ -3266,6 +3340,7 @@ pub enum StaticModeKind {
     UntapsDuringEachOtherPlayersUntapStep,
     DrawsDuringEachOtherPlayersDrawStep,
     MaxUntapPerType,
+    TargetsMustInclude,
     EntersWithAdditionalCounters,
     CountersCantBeRemoved,
     CountsAsNamed,
@@ -3475,6 +3550,7 @@ impl StaticMode {
             StaticMode::DefilerCostReduction { .. } => StaticModeKind::DefilerCostReduction,
             StaticMode::SkipStep { .. } => StaticModeKind::SkipStep,
             StaticMode::SpendManaAsAnyColor { .. } => StaticModeKind::SpendManaAsAnyColor,
+            StaticMode::AdjustDieRolls { .. } => StaticModeKind::AdjustDieRolls,
             StaticMode::PayLifeAsColoredMana { .. } => StaticModeKind::PayLifeAsColoredMana,
             StaticMode::StepEndUnspentMana { .. } => StaticModeKind::StepEndUnspentMana,
             StaticMode::UnspentManaLossCausesLifeLoss => {
@@ -3500,6 +3576,7 @@ impl StaticMode {
                 StaticModeKind::DrawsDuringEachOtherPlayersDrawStep
             }
             StaticMode::MaxUntapPerType { .. } => StaticModeKind::MaxUntapPerType,
+            StaticMode::TargetsMustInclude { .. } => StaticModeKind::TargetsMustInclude,
             StaticMode::EntersWithAdditionalCounters { .. } => {
                 StaticModeKind::EntersWithAdditionalCounters
             }
@@ -3655,6 +3732,7 @@ impl StaticMode {
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::SkipStep { .. }
             | StaticMode::SpendManaAsAnyColor { .. }
+            | StaticMode::AdjustDieRolls { .. }
             | StaticMode::PayLifeAsColoredMana { .. }
             | StaticMode::StepEndUnspentMana { .. }
             | StaticMode::UnspentManaLossCausesLifeLoss
@@ -3667,6 +3745,7 @@ impl StaticMode {
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             | StaticMode::EntersWithAdditionalCounters { .. }
             | StaticMode::CountersCantBeRemoved { .. }
@@ -3788,6 +3867,7 @@ impl Hash for StaticMode {
             // CR 502.3: filter is a non-Hash TargetFilter; hash the enum
             // discriminant alongside the cap so creature/artifact/land caps
             // with the same max don't collide.
+            StaticMode::TargetsMustInclude { filter } => std::mem::discriminant(filter).hash(state),
             StaticMode::MaxUntapPerType { filter, max } => {
                 std::mem::discriminant(filter).hash(state);
                 max.hash(state);
@@ -4100,6 +4180,7 @@ impl StaticMode {
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::SkipStep { .. }
             | StaticMode::SpendManaAsAnyColor { .. }
+            | StaticMode::AdjustDieRolls { .. }
             | StaticMode::PayLifeAsColoredMana { .. }
             | StaticMode::StepEndUnspentMana { .. }
             | StaticMode::UnspentManaLossCausesLifeLoss
@@ -4113,6 +4194,7 @@ impl StaticMode {
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             | StaticMode::EntersWithAdditionalCounters { .. }
             | StaticMode::CountersCantBeRemoved { .. }
@@ -4319,6 +4401,9 @@ impl fmt::Display for StaticMode {
                     Some(crate::types::ability::ManaSpendPermission::AnyTypeOrColor) => {
                         write!(f, ",anymana")?;
                     }
+                    Some(crate::types::ability::ManaSpendPermission::AnyColorFrom(input)) => {
+                        write!(f, ",anycolor_from={}", mana_type_word(*input))?;
+                    }
                     None => {}
                 }
                 if matches!(graveyard_destination_replacement, Some(Zone::Exile)) {
@@ -4344,6 +4429,7 @@ impl fmt::Display for StaticMode {
                 enters_modifications: _,
                 enters_with_counter: _,
                 when_used: _,
+                timing_permission: _,
             } => {
                 if *library != ControllerRef::You || mana_spend_permission.is_some() {
                     let payload = serde_json::to_string(&(
@@ -4436,6 +4522,9 @@ impl fmt::Display for StaticMode {
                     }
                     Some(crate::types::ability::ManaSpendPermission::AnyTypeOrColor) => {
                         write!(f, ",anymana")?;
+                    }
+                    Some(crate::types::ability::ManaSpendPermission::AnyColorFrom(input)) => {
+                        write!(f, ",anycolor_from={}", mana_type_word(*input))?;
                     }
                     None => {}
                 }
@@ -4677,6 +4766,7 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::SkipStep { step } => write!(f, "SkipStep({step:?})"),
             StaticMode::SpendManaAsAnyColor { .. } => write!(f, "SpendManaAsAnyColor"),
+            StaticMode::AdjustDieRolls { .. } => write!(f, "AdjustDieRolls"),
             // CR 107.4f: K'rrik-class life-for-color payment substitution.
             StaticMode::PayLifeAsColoredMana { color } => {
                 write!(f, "PayLifeAsColoredMana({color:?})")
@@ -4715,6 +4805,9 @@ impl fmt::Display for StaticMode {
             }
             // CR 502.3: Debug format, one-way (mirrors BlockRestriction). The
             // `filter` carries a TargetFilter, so no from_str reconstruction.
+            StaticMode::TargetsMustInclude { filter } => {
+                write!(f, "TargetsMustInclude({filter:?})")
+            }
             StaticMode::MaxUntapPerType { filter, max } => {
                 write!(f, "MaxUntapPerType({max},{filter:?})")
             }
@@ -5020,7 +5113,10 @@ impl FromStr for StaticMode {
                         } else if rest.contains(&"anycolor") {
                             Some(crate::types::ability::ManaSpendPermission::AnyColor)
                         } else {
-                            None
+                            rest.iter()
+                                .find_map(|seg| seg.strip_prefix("anycolor_from="))
+                                .and_then(mana_type_from_word)
+                                .map(crate::types::ability::ManaSpendPermission::AnyColorFrom)
                         },
                         enters_modifications: Default::default(),
                     }
@@ -5052,6 +5148,7 @@ impl FromStr for StaticMode {
                 enters_modifications: Default::default(),
                 enters_with_counter: None,
                 when_used: None,
+                timing_permission: None,
             },
             s if s.starts_with("TopOfLibraryCastPermission(") => {
                 // Display form: "TopOfLibraryCastPermission(<play_mode>
@@ -5076,6 +5173,7 @@ impl FromStr for StaticMode {
                                 enters_modifications: Default::default(),
                                 enters_with_counter: None,
                                 when_used: None,
+                                timing_permission: None,
                             }
                         },
                     ));
@@ -5101,6 +5199,7 @@ impl FromStr for StaticMode {
                     enters_modifications: Default::default(),
                     enters_with_counter: None,
                     when_used: None,
+                    timing_permission: None,
                 }
             }
             // CR 702.170a grant + CR 702.170f permission markers; both nullary —
@@ -5182,6 +5281,10 @@ impl FromStr for StaticMode {
                         // CR 609.4b: any-color-only spend concession.
                         mana_spend_permission =
                             Some(crate::types::ability::ManaSpendPermission::AnyColor);
+                    } else if let Some(word) = seg.strip_prefix("anycolor_from=") {
+                        // CR 609.4b: any-color concession for one type of mana.
+                        mana_spend_permission = mana_type_from_word(word)
+                            .map(crate::types::ability::ManaSpendPermission::AnyColorFrom);
                     } else if seg == "flash" {
                         // CR 601.3b: cast-as-though-flash concession.
                         grants_flash = true;
@@ -5871,6 +5974,7 @@ mod tests {
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,
+            timing_permission: None,
         };
         assert_eq!(play.to_string().parse::<StaticMode>().unwrap(), play);
     }

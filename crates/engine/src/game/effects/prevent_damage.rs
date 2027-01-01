@@ -3250,7 +3250,7 @@ mod tests {
         );
         let mut root = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(creature)],
             source,

@@ -2193,6 +2193,10 @@ pub enum ActivationTargetFact {
     Object { id: ObjectId, lki: Box<LKISnapshot> },
 }
 
+fn turn_ordinal_is_unrecorded(ordinal: &u32) -> bool {
+    *ordinal == 0
+}
+
 /// Snapshot of a spell's characteristics at cast time for per-turn history queries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpellCastRecord {
@@ -2293,6 +2297,13 @@ pub struct SpellCastRecord {
     /// pre-cast probes and the recorded cast agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared_copy_source: Option<ObjectId>,
+    /// CR 601.2i: the 1-based position of this cast among ALL spells cast this turn,
+    /// whoever cast them. The journals are per player, so the order between two
+    /// players' casts cannot be recovered from them. Written by
+    /// `ledger::record_spell_cast`; 0 = not recorded (live projections, legacy
+    /// payloads), which matches no ordinal.
+    #[serde(default, skip_serializing_if = "turn_ordinal_is_unrecorded")]
+    pub turn_ordinal: u32,
 }
 
 /// Snapshot of a land play's cast-capable origin for per-turn history queries.
@@ -2330,6 +2341,7 @@ impl Default for SpellCastRecord {
             mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             prepared_copy_source: None,
+            turn_ordinal: 0,
             linked_exile: Vec::new(),
         }
     }
@@ -7846,20 +7858,44 @@ pub enum SimultaneousChoiceTerms {
     /// makes the instance's effect happen.
     #[default]
     Unless,
-    /// CR 101.4 + CR 608.2d: the seat must take one of the branches it can take
+    /// CR 101.4 + CR 608.2d: the seat takes one of the branches it can take
     /// ("you and defending player each discard a card or sacrifice a
-    /// permanent"). `branches` are the printed options, in printed order, each
+    /// permanent"), or may decline them all when `taking` is optional. `branches` are the printed options, in printed order, each
     /// paired by index with the same branch of the carrier's `unless_pay.cost`;
     /// they label the seat's branch choice. A seat that can take none takes no
     /// action (CR 101.3), and every action is the effect's own (CR 701.9a).
     Obligation {
         branches: Vec<crate::types::ability::AbilityDefinition>,
+        /// CR 608.2d: whether the seat may take none of the options ("each
+        /// opponent may discard a card or sacrifice a permanent").
+        #[serde(default, skip_serializing_if = "ObligationTaking::is_required")]
+        taking: ObligationTaking,
     },
 }
 
 impl SimultaneousChoiceTerms {
     pub fn is_unless(&self) -> bool {
         matches!(self, Self::Unless)
+    }
+}
+
+/// CR 608.2d: whether a seat of an obligation must take one of the options it
+/// can take, or may take none of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ObligationTaking {
+    /// The seat takes one of the options it can take ("each player discards a
+    /// card or sacrifices a permanent").
+    #[default]
+    Required,
+    /// The seat may decline every option ("each opponent may discard a card or
+    /// sacrifice a permanent"). A seat that takes one accepted the offer, which
+    /// a later "each opponent who didn't" reads.
+    Optional,
+}
+
+impl ObligationTaking {
+    pub fn is_required(&self) -> bool {
+        matches!(self, Self::Required)
     }
 }
 
@@ -18643,11 +18679,21 @@ pub enum PileChooser {
     /// Fates): once every subject has separated, each subject's pile is picked
     /// at random, with no player prompted.
     AtRandom,
+    /// CR 700.3 + CR 608.2c: the player whose objects were separated chooses
+    /// one of those piles ("separate all creatures that player controls into
+    /// two piles and that player chooses one" — Stand or Fall), and no pile is
+    /// acted on until every pile has been chosen.
+    OwnerOfPile,
 }
 
 impl PileChooser {
     fn is_fixed(&self) -> bool {
         matches!(self, Self::Fixed)
+    }
+
+    /// CR 608.2c: every pile is chosen, pile by pile, before any is acted on.
+    pub fn chooses_every_pile_first(&self) -> bool {
+        matches!(self, Self::OpponentOfSubject | Self::OwnerOfPile)
     }
 }
 
@@ -27631,6 +27677,22 @@ pub enum WaitingFor {
         ignorable_indices: Vec<usize>,
         ignore_count: usize,
     },
+    /// CR 706.2: the roller may change the results of the dice they just rolled before
+    /// anything reads them (`StaticMode::AdjustDieRolls`: Night Shift of the Living Dead,
+    /// Monitor Monitor, Vedalken Squirrel-Whacker). Answered by
+    /// `GameAction::ChooseBranch { index }`: 0 leaves the results as they are and any other
+    /// index takes `options[index - 1]`, after which the window opens again while something
+    /// is left to do.
+    DieRollAdjustment {
+        player: PlayerId,
+        sides: u8,
+        /// Every roll of the instruction as it stands, in roll order.
+        results: Vec<u8>,
+        options: Vec<crate::types::resolution::DieRollAdjustmentOption>,
+        /// The sources already used on this roll, with the die each was used on.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        used: Vec<(ObjectId, usize)>,
+    },
     /// CR 701.20e: Waiting for the player to choose which looked-at cards to keep.
     DigChoice {
         /// Player who looks at the cards and makes any selection.
@@ -31028,6 +31090,7 @@ impl WaitingFor {
             WaitingFor::CoinFlipKeepChoice { .. } => "CoinFlipKeepChoice",
             WaitingFor::CoinFlipContinueChoice { .. } => "CoinFlipContinueChoice",
             WaitingFor::DieKeepChoice { .. } => "DieKeepChoice",
+            WaitingFor::DieRollAdjustment { .. } => "DieRollAdjustment",
             WaitingFor::DigChoice { .. } => "DigChoice",
             WaitingFor::DigRestSplitChoice { .. } => "DigRestSplitChoice",
             WaitingFor::SurveilChoice { .. } => "SurveilChoice",
@@ -31208,6 +31271,7 @@ impl WaitingFor {
             | WaitingFor::RedistributeLifeTotals { player, .. }
             | WaitingFor::CoinFlipKeepChoice { player, .. }
             | WaitingFor::DieKeepChoice { player, .. }
+            | WaitingFor::DieRollAdjustment { player, .. }
             | WaitingFor::DigChoice { player, .. }
             | WaitingFor::DigRestSplitChoice { player, .. }
             | WaitingFor::SurveilChoice { player, .. }
@@ -31597,6 +31661,7 @@ impl WaitingFor {
             | WaitingFor::RedistributeLifeTotals { .. }
             | WaitingFor::CoinFlipKeepChoice { .. }
             | WaitingFor::DieKeepChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::DigChoice { .. }
             | WaitingFor::DigRestSplitChoice { .. }
             | WaitingFor::SurveilChoice { .. }
@@ -31823,6 +31888,7 @@ impl WaitingFor {
             | WaitingFor::RedistributeLifeTotals { .. }
             | WaitingFor::CoinFlipKeepChoice { .. }
             | WaitingFor::DieKeepChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::DigChoice { .. }
             | WaitingFor::DigRestSplitChoice { .. }
             | WaitingFor::SurveilChoice { .. }
@@ -36194,6 +36260,12 @@ declare_game_state! {
     #[serde(default)]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub exile_cast_permissions_used: HashSet<ObjectId>,
+    /// CR 706.2: the sources of a once-each-turn `StaticMode::AdjustDieRolls` ("Do this only
+    /// once each turn", Night Shift of the Living Dead) already used this turn. Cleared as
+    /// each turn starts, and for a source that leaves the battlefield (CR 400.7).
+    /// Boxed: rarely populated (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub die_adjusters_used: Option<Box<Vec<ObjectId>>>,
     /// CR 601.2a + CR 401.5: Tracks `OncePerTurn`
     /// `StaticMode::TopOfLibraryCastPermission` sources that have already had a
     /// spell cast through them this turn (Assemble the Players, Johann,
@@ -39857,6 +39929,7 @@ fn visit_waiting_for_chains<'a>(
         | WaitingFor::CoinFlipKeepChoice { .. }
         | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::DieKeepChoice { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::DigChoice { .. }
         | WaitingFor::SurveilChoice { .. }
         | WaitingFor::RevealChoice { .. }
@@ -41420,6 +41493,11 @@ impl PostReplacementDrainStack {
     /// Every drain in this frame, outermost first. Read-only.
     pub(crate) fn drains(&self) -> impl Iterator<Item = &PostReplacementDrain> {
         self.drains.iter()
+    }
+
+    /// Mutable view of every resident drain, outermost first.
+    pub(crate) fn drains_mut(&mut self) -> impl Iterator<Item = &mut PostReplacementDrain> {
+        self.drains.iter_mut()
     }
 
     /// Is there a continuation that has not run yet?
@@ -47943,6 +48021,7 @@ impl GameState {
             exile_play_single_use_consumed: HashSet::new(),
             exile_cast_card_type_budgets: BTreeMap::new(),
             exile_cast_permissions_used: HashSet::new(),
+            die_adjusters_used: None,
             top_of_library_cast_permissions_used: HashSet::new(),
             cards_exiled_with_source_this_turn: HashMap::new(),
             first_card_drawn_this_turn: HashMap::new(),
@@ -52375,6 +52454,7 @@ impl GameState {
             exile_play_single_use_consumed: _,
             exile_cast_card_type_budgets: _,
             exile_cast_permissions_used: _,
+            die_adjusters_used: _,
             top_of_library_cast_permissions_used: _,
             cards_exiled_with_source_this_turn: _,
             first_card_drawn_this_turn: _,
@@ -54074,6 +54154,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         exile_play_single_use_consumed: _,
         exile_cast_card_type_budgets: _,
         exile_cast_permissions_used: _,
+        die_adjusters_used: _,
         top_of_library_cast_permissions_used: _,
         cards_exiled_with_source_this_turn: _,
         first_card_drawn_this_turn: _,
@@ -54844,6 +54925,7 @@ impl PartialEq for GameState {
             && self.exile_play_single_use_consumed == other.exile_play_single_use_consumed
             && self.exile_cast_card_type_budgets == other.exile_cast_card_type_budgets
             && self.exile_cast_permissions_used == other.exile_cast_permissions_used
+            && self.die_adjusters_used == other.die_adjusters_used
             && self.cards_exiled_with_source_this_turn == other.cards_exiled_with_source_this_turn
             && self.first_card_drawn_this_turn == other.first_card_drawn_this_turn
             && self.cards_drawn_this_turn == other.cards_drawn_this_turn
@@ -71759,6 +71841,8 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         next_index: 1,
                         running_total: 1,
                         rolled_any: true,
+                        adjusted: Vec::new(),
+                        continuation: Default::default(),
                         forced_ignored: vec![],
                         chain_root_targets: vec![],
                         trigger_context: Some(context),
@@ -80692,6 +80776,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             prepared_copy_source: None,
+            turn_ordinal: 0,
             from_outside_game: false,
         };
         let json = serde_json::to_string(&original).unwrap();

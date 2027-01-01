@@ -2950,6 +2950,107 @@ pub(super) fn append_remember_card_to_standalone_exiled_choice(def: &mut Ability
     )));
 }
 
+/// CR 608.2c: a repeated process whose zone choice may not name "a card already
+/// chosen for ~" (Forgotten Lore, Shrouded Lore) records every pick on its source
+/// (`RememberRetention::Accumulate`), so each later pass can withhold them through
+/// `TargetFilter::ChosenCard`. After the process, "put the last chosen card into
+/// your hand" reads the latest record: a pass that could offer no card leaves the
+/// earlier pick standing.
+pub(super) fn remember_repeated_zone_choices(def: &mut AbilityDefinition) {
+    use crate::types::ability::{RememberRetention, RememberedAs, RuntimeHandler};
+    let remember = |target, retention| {
+        AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::RememberCard {
+                target,
+                retention,
+                remembered_as: RememberedAs::Chosen,
+            },
+        )
+    };
+    let mut cursor = Some(def);
+    let (mut node, chosen_from) = loop {
+        let Some(node) = cursor.take() else { return };
+        if let Effect::ChooseFromZone {
+            filter: Some(filter),
+            zone,
+            ..
+        } = &*node.effect
+        {
+            if filter_withholds_chosen_cards(filter) {
+                let zone = *zone;
+                break (node, zone);
+            }
+        }
+        cursor = node.sub_ability.as_deref_mut();
+    };
+    let mut record = remember(TargetFilter::ParentTarget, RememberRetention::Accumulate);
+    record.sub_ability = node.sub_ability.take();
+    node.sub_ability = Some(Box::new(record));
+    // The move printed after the directive takes the last pick.
+    let mut after_process = false;
+    while node.sub_ability.is_some() {
+        let next = node.sub_ability.as_deref().expect("checked above");
+        let takes_last_pick = after_process
+            && matches!(
+                &*next.effect,
+                Effect::ChangeZone {
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+            );
+        after_process |= matches!(
+            &*next.effect,
+            Effect::RuntimeHandled {
+                handler: RuntimeHandler::RepeatProcess
+            }
+        );
+        if takes_last_pick {
+            let mut take = node.sub_ability.take().expect("checked above");
+            if let Effect::ChangeZone { destination, .. } = &*take.effect {
+                *take.effect = move_last_chosen_card(chosen_from, *destination);
+            }
+            let mut latest = remember(TargetFilter::None, RememberRetention::KeepLatest);
+            latest.sub_link = take.sub_link;
+            take.sub_link = SubAbilityLink::ContinuationStep;
+            latest.sub_ability = Some(take);
+            node.sub_ability = Some(Box::new(latest));
+            return;
+        }
+        node = node.sub_ability.as_deref_mut().expect("checked above");
+    }
+}
+
+/// "Put the last chosen card into <zone>": a plain move of the recorded card, with
+/// nothing to target or choose.
+fn move_last_chosen_card(origin: Zone, destination: Zone) -> Effect {
+    Effect::ChangeZoneAll {
+        actor: crate::types::ability::LibraryInstructionActor::Controller,
+        origin: Some(origin),
+        destination,
+        target: TargetFilter::ChosenCard,
+        enters_under: None,
+        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position: None,
+        library_shuffle: Default::default(),
+        random_order: false,
+        host_restriction: None,
+    }
+}
+
+/// Whether `filter` excludes the cards recorded on the source (`Not { ChosenCard }`).
+fn filter_withholds_chosen_cards(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Not { filter } => matches!(**filter, TargetFilter::ChosenCard),
+        TargetFilter::And { filters } => filters.iter().any(filter_withholds_chosen_cards),
+        _ => false,
+    }
+}
+
 /// CR 607.2d + CR 608.2c: A standalone battlefield-object choice head
 /// (`Effect::ChooseObjectsIntoTrackedSet`) whose chain reads the pick must
 /// persist it: splice an `Effect::RememberCard` between the choice head and its
@@ -9901,7 +10002,9 @@ pub(super) fn rebind_decline_body_recipient(effect: &mut Effect) {
         | Effect::Mill { target, .. }
         | Effect::LoseUnspentMana { target }
         | Effect::DealDamage { target, .. } => rebind(target),
-        Effect::Token { owner, .. } => rebind(owner),
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
+            rebind(owner)
+        }
         // CR 608.2c: "that player exiles …" in the body is the scoped opponent's
         // own move, so its performer follows the same rebind.
         Effect::ChangeZone { actor, .. } | Effect::ChangeZoneAll { actor, .. } => {
@@ -9990,7 +10093,9 @@ pub(super) fn rebind_subject_only_body_recipient(effect: &mut Effect) {
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
         | Effect::LoseUnspentMana { target } => rebind(target),
-        Effect::Token { owner, .. } => rebind(owner),
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
+            rebind(owner)
+        }
         // CR 109.5: inside "each <scope> who does, <body>", an AddRestriction
         // consequence ("can't attack you … during their next turn" — The Second
         // Doctor, City Hall) affects the SCOPED player. The shared body recognizer
@@ -11059,6 +11164,50 @@ fn damage_recipient_performed_this_way(
     ))
 }
 
+/// CR 608.2d + CR 109.5: "each opponent who didn't" after an offer made to each
+/// player of a scope ("each opponent may discard a card or sacrifice a
+/// permanent … Zoyowa deals 3 damage to each opponent who didn't" — Zoyowa
+/// Lava-Tongue): the recipients are the players who declined it. The offer may
+/// be restated ("who didn't sacrifice a permanent or discard a card this way" —
+/// Osseous Sticktwister). Declines when no offer comes right before.
+fn damage_recipient_declined_offer<'a>(
+    input: &'a str,
+    relation: crate::types::ability::PlayerRelation,
+    offer_scope: Option<&PlayerFilter>,
+) -> OracleResult<'a, PlayerFilter> {
+    if offer_scope.is_none() {
+        return Err(oracle_err(input));
+    }
+    let restated_option = (
+        alt((tag("sacrifice "), tag("discard "))),
+        separated_list1(
+            tag(" "),
+            verify(nom::character::complete::alpha1, |word: &str| {
+                !matches!(word, "or" | "this")
+            }),
+        ),
+    );
+    let (rest, _) = (
+        tag("who didn't"),
+        opt((
+            tag(" "),
+            separated_list1(tag(" or "), restated_option),
+            tag(" this way"),
+        )),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::PerformedActionThisWay {
+                relation: crate::types::ability::PlayerRelation::All,
+                action: crate::types::event_kinds::PlayerActionKind::AcceptedOptionalEffect,
+            }),
+            relation,
+        },
+    ))
+}
+
 pub(super) fn parse_damage_player_scope(
     input: &str,
 ) -> nom::IResult<&str, PlayerFilter, OracleError<'_>> {
@@ -11393,6 +11542,7 @@ pub(crate) fn strip_trailing_duration(text: &str) -> (&str, Option<Duration>) {
         || player_lookback_relative_clause_owns_suffix(lower.as_str())
         || whose_controller_lookback_relative_clause_owns_suffix(lower.as_str())
         || spell_history_relative_clause_owns_suffix(lower.as_str())
+        || cast_ordinal_relative_clause_owns_suffix(lower.as_str())
         || cant_be_activated_clause_owns_tapped_suffix(lower.as_str())
         || combat_history_relative_clause_owns_suffix(lower.as_str())
         || next_main_phase_owns_this_turn_suffix(lower.as_str())
@@ -11749,6 +11899,22 @@ fn spell_history_relative_clause_owns_suffix(input: &str) -> bool {
     )
         .parse(rest)
         .is_ok()
+}
+
+/// CR 601.2i + CR 611.2a: "that's the second spell cast this turn" (Second Guess) owns
+/// its "this turn": it says which spell, not how long the effect lasts. Recognition is
+/// the target grammar's own, and the clause must run to the end of the input.
+fn cast_ordinal_relative_clause_owns_suffix(input: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(input, |i| {
+        match crate::parser::oracle_target::parse_cast_ordinal_relative_clause_suffix(i, 0) {
+            Some((_, consumed)) if consumed == i.len() => Ok(("", ())),
+            _ => Err(nom::Err::Error(OracleError::new(
+                i,
+                nom::error::ErrorKind::Fail,
+            ))),
+        }
+    })
+    .is_some()
 }
 
 /// CR 608.2i + CR 611.2a: a combat-history relative clause ("each creature it
@@ -15463,6 +15629,23 @@ fn bind_granter_damage_subject(lower: &str, effect: &mut Effect) {
     }
 }
 
+/// CR 120.1: "[the] [amount of] damage [already] dealt to it [this turn]" —
+/// the damage records of the object "it" names.
+fn parse_damage_dealt_to_it_this_turn(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            opt(tag("the ")),
+            opt(tag("amount of ")),
+            tag("damage "),
+            opt(tag("already ")),
+            tag("dealt to it"),
+            opt(tag(" this turn")),
+        ),
+    )
+    .parse(input)
+}
+
 fn try_parse_damage_with_remainder_body<'a>(
     text: &'a str,
     lower: &'a str,
@@ -15616,7 +15799,28 @@ fn try_parse_damage_with_remainder_body<'a>(
             {
                 return Some((effect, ""));
             }
-            let qty = recipient_zone_count
+            // CR 120.1 + CR 608.2c: "deals damage to target creature equal to
+            // the damage already dealt to it this turn" (Whipkeeper) — the
+            // pronoun names the declared recipient, the nearest antecedent, so
+            // the count reads the damage records of the target, not the source.
+            let recipient_damage_so_far = (syntax == TargetSyntax::TargetKeyword
+                && recipient_rest.trim().is_empty()
+                && matches!(recipient, TargetFilter::Typed(_))
+                && all_consuming(parse_damage_dealt_to_it_this_turn)
+                    .parse(amount_phrase)
+                    .is_ok())
+            .then(|| QuantityExpr::Ref {
+                qty: QuantityRef::DamageDealtThisTurn {
+                    source: Box::new(TargetFilter::Any),
+                    target: Box::new(TargetFilter::ParentTarget),
+                    aggregate: AggregateFunction::Sum,
+                    group_by: None,
+                    damage_kind: crate::types::ability::DamageKindFilter::Any,
+                    channel: crate::types::ability::DamageChannel::Total,
+                },
+            });
+            let qty = recipient_damage_so_far
+                .or(recipient_zone_count)
                 .or_else(|| match scope {
                     Some(scope) => ctx.with_player_scope(scope, parse_amount),
                     None => parse_amount(ctx),
@@ -15994,11 +16198,19 @@ fn try_parse_damage_with_remainder_body<'a>(
                 .parse(rem)
                 .is_ok()
             {
+                let offer_scope = ctx.chain_prior_offer_scope.clone();
                 let narrowed = damage_player_relation(&player_filter).and_then(|relation| {
                     all_consuming(terminated(
                         preceded(
                             multispace0,
                             alt((
+                                |input| {
+                                    damage_recipient_declined_offer(
+                                        input,
+                                        relation,
+                                        offer_scope.as_ref(),
+                                    )
+                                },
                                 |input| damage_recipient_performed_this_way(input, relation),
                                 |input| super::parse_player_relative_clause(input, relation, ctx),
                             )),

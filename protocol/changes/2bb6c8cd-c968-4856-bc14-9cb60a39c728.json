@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "New pile sources, flagbearer target requirement, mana origin restriction, latest-record retention"
+}

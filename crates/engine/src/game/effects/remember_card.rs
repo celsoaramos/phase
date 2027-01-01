@@ -58,6 +58,11 @@ pub fn resolve(
         return Ok(());
     }
 
+    if matches!(retention, RememberRetention::KeepLatest) {
+        keep_latest_record(state, ability.source_id);
+        return Ok(());
+    }
+
     // CR 608.2c: bind the `TrackedSetId(0)` sentinel to the resolution chain's
     // published pick (the cards chosen by the preceding `ChooseFromZone`).
     let resolved = resolve_tracked_set_sentinel(state, target.clone());
@@ -106,7 +111,7 @@ pub fn resolve(
             // CR 607.1: the linked reader names every object recorded this way
             // (a copied chapter I assimilates two creatures; chapter III returns
             // both), so the record joins the earlier ones.
-            RememberRetention::Accumulate => {}
+            RememberRetention::Accumulate | RememberRetention::KeepLatest => {}
         }
         // `chosen_attributes` is cleared on zone change.
         let record = ChosenAttribute::Card(pin);
@@ -120,6 +125,25 @@ pub fn resolve(
     // effect immediately.
     crate::game::layers::mark_layers_full(state);
     Ok(())
+}
+
+/// CR 608.2c: "the last chosen card" — records are filed in the order the choices
+/// were made, so the last one is the latest choice.
+fn keep_latest_record(state: &mut GameState, source_id: ObjectId) {
+    let Some(source) = state.objects.get_mut(&source_id) else {
+        return;
+    };
+    let latest = source
+        .chosen_attributes
+        .iter()
+        .rposition(|attribute| matches!(attribute, ChosenAttribute::Card(_)));
+    let mut index = 0;
+    source.chosen_attributes.retain(|attribute| {
+        let keep = !matches!(attribute, ChosenAttribute::Card(_)) || Some(index) == latest;
+        index += 1;
+        keep
+    });
+    crate::game::layers::mark_layers_full(state);
 }
 
 /// CR 702.82b + CR 400.7: file every permanent the devour sacrifice took as one

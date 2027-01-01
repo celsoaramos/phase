@@ -2774,6 +2774,27 @@ fn strip_return_choice_constraint(
 /// CR 115.1d + CR 608.2d: a quantified descriptor return owns a resolution
 /// choice, not an announced target count. Keep its cardinality in the clause
 /// text until the return AST can bind it to the aggregate choice.
+/// CR 608.2d: "<each player> chooses up to <count> <objects> they control" is a
+/// resolution-time pick each seat makes in turn, not a target announcement, so
+/// the clause keeps its "up to <count>" for
+/// [`try_parse_choose_scoped_counted_objects`] instead of having the generic
+/// target-cardinality strip lift it into an announce-time `multi_target`.
+pub(super) fn is_scoped_up_to_object_choice(text: &str, ctx: &ParseContext) -> bool {
+    if ctx.clause_player_scope.is_none() {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    let Some((_, rest)) = nom_on_lower(text, &lower, |input| {
+        value((), pair(tag("choose "), tag("up to "))).parse(input)
+    }) else {
+        return false;
+    };
+    let rest = &text[text.len() - rest.len() - "up to ".len()..];
+    let rest_lower = rest.to_ascii_lowercase();
+    let mut probe_ctx = ctx.clone_throwaway();
+    try_parse_choose_scoped_counted_objects(rest, &rest_lower, &mut probe_ctx).is_some()
+}
+
 pub(super) fn aggregate_return_choice_cardinality(
     text: &str,
     ctx: &ParseContext,
@@ -5995,6 +6016,9 @@ pub(super) fn parse_search_and_creation_ast(
                     mana_cost: mana_cost.clone(),
                 }),
             }),
+            Some(named @ Effect::CreateTokenCopyFromPool { .. }) => Some(
+                SearchCreationImperativeAst::TokenNamedAfterCard(Box::new(named)),
+            ),
             _ => None,
         };
     }
@@ -6149,6 +6173,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
         SearchCreationImperativeAst::Unimplemented { gap, fragment } => {
             Effect::unimplemented(gap, fragment)
         }
+        SearchCreationImperativeAst::TokenNamedAfterCard(effect) => *effect,
         SearchCreationImperativeAst::SearchLibrary {
             filter,
             count,
@@ -7563,13 +7588,18 @@ fn try_parse_choose_scoped_counted_objects(
     ctx: &mut ParseContext,
 ) -> Option<ChooseImperativeAst> {
     ctx.clause_player_scope.as_ref()?;
-    let (after_lower, count) = terminated(
-        nom_primitives::parse_number,
-        tag::<_, _, OracleError<'_>>(" "),
+    // CR 608.2d: "up to <count>" bounds the seat's pick from zero to `count`
+    // (Disciple of Caelus Nin: "each player chooses up to five permanents they
+    // control"); the bare count is an exact pick.
+    let (after_lower, (up_to, count)) = (
+        opt(tag::<_, _, OracleError<'_>>("up to ")).map(|up_to| up_to.is_some()),
+        terminated(nom_primitives::parse_number, tag(" ")),
     )
-    .parse(rest_lower)
-    .ok()?;
-    if count < 2 {
+        .parse(rest_lower)
+        .ok()?;
+    // The singular "a <object>" keeps its own reading; "up to one" is the
+    // bounded form of it, which this reader owns.
+    if count < if up_to { 1 } else { 2 } {
         return None;
     }
     let after = &rest[rest.len() - after_lower.len()..];
@@ -7599,15 +7629,19 @@ fn try_parse_choose_scoped_counted_objects(
     if !is_battlefield_object_class_filter(&TargetFilter::Typed(class)) {
         return None;
     }
-    let (min, max, selection) = (count, Some(count), CardSelectionMode::Chosen);
+    let (min, cardinality) = if up_to {
+        (0, ObjectSelectionCardinality::UpTo { count })
+    } else {
+        (count, ObjectSelectionCardinality::Exactly { count })
+    };
     *ctx = tentative;
     Some(ChooseImperativeAst::BattlefieldObject {
         filter,
         min,
-        max,
-        selection,
+        max: Some(count),
+        selection: CardSelectionMode::Chosen,
         chooser: TargetFilter::ScopedPlayer,
-        cardinality: Some(ObjectSelectionCardinality::Exactly { count }),
+        cardinality: Some(cardinality),
     })
 }
 
@@ -21466,6 +21500,27 @@ pub(super) fn parse_imperative_family_ast(
                     }),
                     enters_under: Some(ControllerRef::You),
                 })
+            } else if all_consuming((
+                alt((tag::<_, _, OracleError<'_>>("manifest "), tag("manifests "))),
+                tag("it"),
+                opt(tag(".")),
+            ))
+            .parse(lower.trim())
+            .is_ok()
+            {
+                // CR 701.40a + CR 608.2c: "manifest it" after a seek ("seek a
+                // creature card and manifest it" — Hamza, Might of the Yathan)
+                // manifests the card the earlier instruction found, which it
+                // publishes as the chain's tracked set.
+                Some(ImperativeFamilyAst::Manifest {
+                    target: TargetFilter::Controller,
+                    count: QuantityExpr::Fixed { value: 1 },
+                    from_zone: None,
+                    object_source: Some(TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    }),
+                    enters_under: Some(ControllerRef::You),
+                })
             } else {
                 // CR 701.40a: "manifest a card from your hand" (Scroll of
                 // Fate) — the manifest twin of the cloak from-hand form below:
@@ -21515,11 +21570,33 @@ pub(super) fn parse_imperative_family_ast(
             .parse(trimmed)
             .is_ok();
 
-            if from_hand {
+            // CR 701.58a + CR 608.2c: "cloak it" after a seek ("seek a … card
+            // and cloak it" — Sleuth Instructor) cloaks the card the earlier
+            // instruction found, which it publishes as the chain's tracked set.
+            let cloak_it = all_consuming((
+                alt((tag::<_, _, OracleError<'_>>("cloak "), tag("cloaks "))),
+                tag("it"),
+                opt(tag(".")),
+            ))
+            .parse(trimmed)
+            .is_ok();
+
+            if cloak_it {
+                Some(ImperativeFamilyAst::Cloak {
+                    target: TargetFilter::Controller,
+                    count: QuantityExpr::Fixed { value: 1 },
+                    from_zone: None,
+                    object_source: Some(TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    }),
+                    enters_under: Some(ControllerRef::You),
+                })
+            } else if from_hand {
                 Some(ImperativeFamilyAst::Cloak {
                     target: TargetFilter::Controller,
                     count: QuantityExpr::Fixed { value: 1 },
                     from_zone: Some(Zone::Hand),
+                    object_source: None,
                     // CR 110.2a: the imperative "you" subject cloaks, so the
                     // card enters under the instruction controller's control.
                     enters_under: Some(ControllerRef::You),
@@ -21560,6 +21637,7 @@ pub(super) fn parse_imperative_family_ast(
                         target,
                         count,
                         from_zone: None,
+                        object_source: None,
                         // CR 110.2a: both library-top surfaces are imperative
                         // "you" subjects — the cloaker controls the face-down
                         // entry even when the source is "that player's library"
@@ -24952,6 +25030,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             target,
             count,
             from_zone: Some(zone),
+            object_source: _,
             enters_under,
         } => {
             let mut clause = parsed_clause(Effect::ChooseFromZone {
@@ -25387,12 +25466,13 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         ImperativeFamilyAst::Cloak {
             target,
             count,
+            object_source,
             enters_under,
             ..
         } => Effect::Cloak {
             target,
             count,
-            object_source: None,
+            object_source,
             enters_under,
         },
         // CR 406.3: Turn the exiled card(s) face up (Imprint flip cards).
@@ -34794,8 +34874,8 @@ mod tests {
     ///
     /// Reach guards: Daretti's −6 reaches the same fallback with an empty
     /// remainder, keeps its cross-zone `TargetOnly` and reports nothing;
-    /// Desperate Gambit reaches it with the new instruction "and flip a coin",
-    /// keeps `TargetOnly` and reports nothing. Clockspinning's
+    /// Desperate Gambit's "and flip a coin" is a new instruction, so its head
+    /// is a damage-source choice and reports nothing. Clockspinning's
     /// battlefield-or-exile pool is a regression pin on the special-cased
     /// "permanent or suspended card" target.
     #[test]
@@ -34953,12 +35033,30 @@ mod tests {
             &["Instant".to_string()],
             &[],
         );
+        // CR 609.7a: the coordinated "and flip a coin" no longer hides the
+        // damage-source choice, so the head is that choice, not a target.
         assert!(
             matches!(
                 gambit.abilities[0].effect.as_ref(),
-                Effect::TargetOnly { .. }
+                Effect::ChooseDamageSource { .. }
             ),
-            "Desperate Gambit must reach the TargetOnly fallback: {gambit:#?}"
+            "Desperate Gambit chooses a damage source: {gambit:#?}"
+        );
+        // CR 705.1: the one flip carries both outcomes.
+        let flip = gambit.abilities[0]
+            .sub_ability
+            .as_deref()
+            .expect("the flip follows the choice");
+        assert!(
+            matches!(
+                flip.effect.as_ref(),
+                Effect::FlipCoins {
+                    win_effect: Some(_),
+                    lose_effect: Some(_),
+                    ..
+                }
+            ) && flip.sub_ability.is_none(),
+            "Desperate Gambit flips one coin with both outcomes: {gambit:#?}"
         );
         assert!(
             target_fallback_texts(&gambit).is_empty(),

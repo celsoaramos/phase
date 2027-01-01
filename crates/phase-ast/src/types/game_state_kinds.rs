@@ -116,6 +116,12 @@ pub enum TargetSelectionConstraint {
         qualities: Vec<SharedQuality>,
         relation: SharedQualityRelation,
     },
+    /// CR 601.2c: at least one target is one of `objects` — a requirement a
+    /// permanent puts on another player's announcement ("must choose at least one
+    /// Flagbearer on the battlefield if able"). Never printed on the spell or
+    /// ability itself; added as its targets are announced, and only when a legal
+    /// set of targets can meet it.
+    IncludesOneOf { objects: Vec<ObjectId> },
 }
 
 #[derive(Deserialize)]
@@ -151,6 +157,9 @@ enum TargetSelectionConstraintWire {
         qualities: Vec<SharedQuality>,
         relation: SharedQualityRelation,
     },
+    IncludesOneOf {
+        objects: Vec<ObjectId>,
+    },
 }
 
 impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
@@ -181,6 +190,9 @@ impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
                 comparator,
                 value,
             },
+            TargetSelectionConstraintWire::IncludesOneOf { objects } => {
+                Self::IncludesOneOf { objects }
+            }
             TargetSelectionConstraintWire::SharesQualities {
                 qualities,
                 relation,

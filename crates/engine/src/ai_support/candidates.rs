@@ -1826,6 +1826,18 @@ pub fn candidate_actions_broad_with_probe(
                 )
             })
             .collect(),
+        // CR 706.2: index 0 leaves the roll as it is.
+        WaitingFor::DieRollAdjustment {
+            player, options, ..
+        } => (0..=options.len())
+            .map(|index| {
+                candidate(
+                    GameAction::ChooseBranch { index },
+                    TacticalClass::Selection,
+                    Some(*player),
+                )
+            })
+            .collect(),
         WaitingFor::ChooseOneOfBranch {
             player, branches, ..
         } => (0..branches.len())

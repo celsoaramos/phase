@@ -940,6 +940,10 @@ pub enum PerPlayerScope {
     /// ability. CR 601.2c: an "up to N" selection may be empty, which disposes
     /// the iteration immediately.
     TargetedPlayers,
+    /// CR 109.5 + CR 115.1: the ability's controller and every player chosen as
+    /// a `Player` target of it ("you and target player … you each control" —
+    /// Juxtapose). A controller who targets themself is walked once.
+    ControllerAndTargetedPlayers,
 }
 
 /// CR 400.1 + CR 608.2c: Which player's zone supplies cards for a direct
@@ -1344,6 +1348,12 @@ pub enum ChooseFromZoneConstraint {
     /// "from a single graveyard" (Night Soil), as each card in a graveyard is
     /// in its owner's graveyard. The engine validates it on submission.
     SameOwner,
+    /// CR 608.2d + CR 701.12a: two players control the chosen permanents, the
+    /// same number each — "choose any number of creatures target player
+    /// controls. Choose the same number of creatures another target player
+    /// controls" (Cultural Exchange) — or none are chosen. The engine
+    /// validates it on submission.
+    SameNumberPerController,
 }
 
 /// Serialize a `Fixed` quantity as its bare number and any other quantity in
@@ -2800,6 +2810,9 @@ pub enum DieResultCount {
     Parity { parity: Parity },
     /// "if any of those results was N or higher": how many results reached N.
     AtLeast { value: u8 },
+    /// "the first result" / "the second result" (Elvish Impersonators): the value of
+    /// that roll itself, by zero-based roll order, or 0 when it wasn't made.
+    Nth { index: u8 },
 }
 
 /// CR 706.4 + CR 603.2c: whose die results a [`QuantityRef::DieRollResults`]
@@ -2826,6 +2839,9 @@ impl DieResultCount {
     pub fn count(self, results: &[i32]) -> i32 {
         let matching = |pred: &dyn Fn(i32) -> bool| results.iter().filter(|&&r| pred(r)).count();
         let n = match self {
+            DieResultCount::Nth { index } => {
+                return results.get(usize::from(index)).copied().unwrap_or(0)
+            }
             DieResultCount::All => results.len(),
             DieResultCount::Distinct => {
                 let mut seen: Vec<i32> = Vec::with_capacity(results.len());
@@ -2949,24 +2965,14 @@ pub enum DieRollIgnoreRule {
     /// auto-pick with no card to validate it — the same policy that makes the
     /// parser reject "that many dice plus N" for N > 1. If a card ever prints
     /// it, add the leaf and the matching `alt()` arm together.
-    ///
-    /// The same policy retired the former `PlayerChoice` ("and ignore one")
-    /// leaf. A corpus query for the exact grammar the parser accepted —
-    /// `instead roll that many dice plus one and ignore one` — returns ZERO
-    /// cards, and each nearby printing needs work this leaf did not do:
-    /// Ichor Elixir is planar (CR 706.7), Krark's Other Thumb uses neither the
-    /// "that many dice plus one" count form nor the " and ignore one" tail,
-    /// Probability Flux is a duration-bounded ANY-player form the
-    /// controller-scoped antecedent does not match, and Bamboozling Beeble /
-    /// Squid Fire Knight are one-shot targeted activated abilities whose
-    /// chooser is the ability's CONTROLLER, not the roller — a distinction
-    /// `WaitingFor::DieKeepChoice` cannot express, since it carries one
-    /// `player` who both rolls and ignores. Keeping the leaf also forced
-    /// `ignore_outcome_for_rules` to model a mixed `[Lowest, PlayerChoice]`
-    /// run, and that path dropped the `Lowest` forcing — offering the roller a
-    /// set that let them KEEP a roll CR 706.6 requires them to ignore. Whoever
-    /// prints the first real card here needs the chooser axis designed first.
     Lowest,
+    /// "and you choose one of those rolls to ignore" (Bamboozling Beeble): any roll, picked
+    /// by the controller of the effect rather than by the roller. `chooser` is bound when
+    /// the replacement applies to a roll.
+    Chosen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chooser: Option<PlayerId>,
+    },
 }
 
 /// CR 706.6: The result of applying a run of die-roll ignore rules to a set of
@@ -3048,6 +3054,7 @@ impl DieRollIgnoreRule {
         // documents why that case needs a prompt rather than a silent pick.
         let extreme = match self {
             DieRollIgnoreRule::Lowest => naturals.iter().min(),
+            DieRollIgnoreRule::Chosen { .. } => return (0..naturals.len()).collect(),
         };
         let Some(&extreme) = extreme else {
             return Vec::new();
@@ -3100,8 +3107,15 @@ impl DieRollIgnoreRule {
     /// one pass over the sorted naturals rather than by accumulating each rule's
     /// tied set into a union — the N lowest rolls are one determined set, and
     /// only the tie AT the Nth boundary is a genuine player decision.
+    ///
+    /// A `Chosen` rule isn't part of it: that pick is a prompt of its own, for another
+    /// player, once these rolls are out.
     pub fn ignore_outcome_for_rules(rules: &[Self], naturals: &[u8]) -> DieRollIgnoreOutcome {
-        let ignore_count = rules.len().min(naturals.len());
+        let ignore_count = rules
+            .iter()
+            .filter(|rule| matches!(rule, Self::Lowest))
+            .count()
+            .min(naturals.len());
         if ignore_count == 0 {
             return DieRollIgnoreOutcome::default();
         }
@@ -6930,6 +6944,10 @@ pub enum ManaSpendPermission {
     /// pays a colorless (`{C}`) requirement. Like `AnyColor`, it never changes
     /// the mana actually spent (CR 609.4b), and never pays `{S}`.
     AnyTypeOrColor,
+    /// CR 609.4b: `AnyColor` for one type of mana only — "spend colorless mana as
+    /// though it were mana of any color" (Abstruse Appropriation). Every other mana
+    /// pays only what it is.
+    AnyColorFrom(crate::types::mana::ManaType),
 }
 
 /// CR 609.4b: Physical input and allowed substitution for a payment.
@@ -6975,12 +6993,14 @@ impl AbilityDefinition {
 impl ManaSpendPermission {
     /// CR 118.14 + CR 609.4b: May any mana pay a `required` mana type under this
     /// permission? "Any type" includes colorless (CR 106.1b); "any color" does
-    /// not (CR 106.1a). The single payment-time projection of the permission:
+    /// not (CR 106.1a). `AnyColorFrom` relaxes only one type of mana, so not any
+    /// mana may. The single payment-time projection of the permission:
     /// it decides eligibility, never the type of mana actually spent.
     pub const fn allows_payment_as(self, required: crate::types::mana::ManaType) -> bool {
         match self {
             Self::AnyColor => !matches!(required, crate::types::mana::ManaType::Colorless),
             Self::AnyTypeOrColor => true,
+            Self::AnyColorFrom(_) => false,
         }
     }
 
@@ -6992,7 +7012,15 @@ impl ManaSpendPermission {
             (Self::AnyColor, Self::AnyColor) => Self::AnyColor,
             (Self::AnyColor, Self::AnyTypeOrColor)
             | (Self::AnyTypeOrColor, Self::AnyColor)
-            | (Self::AnyTypeOrColor, Self::AnyTypeOrColor) => Self::AnyTypeOrColor,
+            | (Self::AnyTypeOrColor, Self::AnyTypeOrColor)
+            | (Self::AnyTypeOrColor, Self::AnyColorFrom(_))
+            | (Self::AnyColorFrom(_), Self::AnyTypeOrColor) => Self::AnyTypeOrColor,
+            (Self::AnyColor, Self::AnyColorFrom(_)) | (Self::AnyColorFrom(_), Self::AnyColor) => {
+                Self::AnyColor
+            }
+            // Two single-type concessions have no common carrier; the first stands,
+            // which never allows a payment neither of them would.
+            (Self::AnyColorFrom(input), Self::AnyColorFrom(_)) => Self::AnyColorFrom(input),
         }
     }
 
@@ -9039,6 +9067,12 @@ pub enum FilterProp {
     CastThisTurn {
         caster: ControllerRef,
     },
+    /// CR 601.2i + CR 707.10: the candidate is the Nth spell cast this turn, counting
+    /// every player's casts ("the second spell cast this turn", Second Guess). The
+    /// position is fixed as the spell becomes cast; an uncast copy has none.
+    NthSpellCastThisTurn {
+        n: u32,
+    },
     /// CR 508.1b: Matches attacking creatures, optionally scoped by which player
     /// the creature is attacking.
     Attacking {
@@ -9879,6 +9913,13 @@ pub enum FilterProp {
     TopOfGraveyard {
         among: Box<TargetFilter>,
     },
+    /// CR 401.2: Matches the card in a library that is topmost among the cards
+    /// there matching `among` — no card above it matches `among` too. "The
+    /// topmost creature card in your library" (Dalkovan Outrider). A library
+    /// is ordered from the top (index 0) down.
+    TopmostInLibrary {
+        among: Box<TargetFilter>,
+    },
     /// CR 602.1 + CR 113.3b: Matches objects that have at least one activated
     /// ability ("nonlands with activated abilities", The Enigma Jewel's Craft
     /// materials). `kind: Some(k)` narrows to activated abilities of that
@@ -9887,6 +9928,11 @@ pub enum FilterProp {
     HasActivatedAbility {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<ActivatedAbilityKind>,
+        /// CR 702.177a + CR 602.1: `Some(tag)` narrows to an activated ability
+        /// that comes from that keyword ("with an exhaust ability" — Sala, Deck
+        /// Boss), read off the ability's `ability_tag`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tag: Option<AbilityTag>,
     },
     /// CR 113.1 + CR 113.3: Matches objects that currently have no abilities:
     /// no keyword, activated, triggered, replacement, or static abilities.
@@ -10049,6 +10095,7 @@ impl FilterProp {
             | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -10149,6 +10196,7 @@ impl FilterProp {
             | FilterProp::TopOfLibrary
             | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -11383,6 +11431,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -11498,6 +11547,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11676,6 +11726,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -11791,6 +11842,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -12026,6 +12078,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -12138,6 +12191,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::TopOfLibrary
             | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -12396,6 +12450,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -12789,6 +12844,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -12901,6 +12957,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -13376,6 +13433,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -15700,6 +15758,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::NonToken
         | FilterProp::RepresentedByCard
         | FilterProp::ControllerChoseLabel { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::Blocking
@@ -15792,6 +15851,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -16166,6 +16226,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::Devotion { .. }
@@ -18189,6 +18250,13 @@ pub enum QuantityRef {
     /// the source spell/object at announcement (CR 601.2 / 702.33 / 702.51).
     /// Used to size a reflexive "choose up to that many" modal (CR 700.2d).
     TimesCostPaidThisResolution,
+    /// CR 608.2c + CR 602.5b: how many times THIS printed ability has resolved
+    /// (`Resolved`) or been activated (`Activated`) this turn — "where X is the
+    /// number of times this ability has resolved this turn" (Bronze Cudgels).
+    /// Reads the per-ability ledgers that
+    /// `AbilityCondition::AbilityUseCountThisTurn` gates on; an ability with no
+    /// printed index reads 0.
+    AbilityUseCountThisTurn { tally: AbilityUseTally },
     /// CR 106.3 + CR 601.2h: Mana spent to cast a spell, parameterized by
     /// which cast object is being measured and which spent-mana metric is
     /// needed. Covers total amount, distinct colors, and source-qualified
@@ -18512,6 +18580,7 @@ impl QuantityRef {
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
+            | QuantityRef::AbilityUseCountThisTurn { .. }
             | QuantityRef::ManaSpentToCast { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
@@ -18701,6 +18770,7 @@ impl QuantityRef {
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
+            | QuantityRef::AbilityUseCountThisTurn { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
@@ -18836,6 +18906,7 @@ impl QuantityRef {
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
+            | QuantityRef::AbilityUseCountThisTurn { .. }
             | QuantityRef::ManaSpentToCast { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
@@ -20119,6 +20190,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::AdditionalCostPaymentCount | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::ConvokedCreatureCount | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::VoteCount { .. }
         | QuantityRef::VotesReceived { .. } => ObjectScopeRead::Unscoped,
@@ -26399,6 +26471,10 @@ pub enum RememberRetention {
     /// affected, so each record joins the earlier ones ("the Borg assimilated
     /// with this Saga" after a copied chapter I — The Best of Both Worlds).
     Accumulate,
+    /// CR 608.2c: records nothing (`target` is unread); drops every accumulated
+    /// record but the latest, so what follows reads "the last chosen card" of a
+    /// repeated process that remembered each one (Forgotten Lore).
+    KeepLatest,
 }
 
 impl RememberRetention {
@@ -27574,6 +27650,20 @@ pub enum PerpetualModification {
         toughness: i32,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         keywords: Vec<crate::types::keywords::Keyword>,
+    },
+    /// Digital-only Alchemy (no CR entry for "perpetually"; the type change
+    /// itself is CR 205.1b): "[object] perpetually becomes a/an [card types]"
+    /// — adds core card types to the card's persistent type baseline, keeping
+    /// every type and subtype it already had (Turbocharged Escape: "It
+    /// perpetually becomes an artifact creature" on a chosen Vehicle). Only
+    /// permanent card types are produced by the parser; a subtype in the
+    /// phrase fails the clause closed.
+    AddCoreTypes {
+        core_types: Vec<crate::types::card_type::CoreType>,
+        /// Subtypes added with the card types ("a Robot artifact in addition
+        /// to its other types", Prototype X-8). Empty for the bare form.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        subtypes: Vec<String>,
     },
     /// Digital-only Alchemy (no CR entry for "perpetually"; the cost change itself
     /// is CR 601.2f): "[card] perpetually gains \"This spell costs {N} less/more to
@@ -29458,6 +29548,12 @@ pub enum Effect {
         /// at random).
         #[serde(default, skip_serializing_if = "PileLayout::is_two_chosen")]
         layout: PileLayout,
+        /// CR 700.3: who puts each subject's objects into piles — the subject
+        /// itself (Make an Example) or the ability's controller ("separate all
+        /// creatures that player controls into two piles" — Fight or Flight,
+        /// Stand or Fall).
+        #[serde(default, skip_serializing_if = "PilePartitioner::is_subject")]
+        partitioner: PilePartitioner,
     },
     /// CR 613.4d: Switch a creature's power and toughness. Applied in layer 7d.
     SwitchPT {
@@ -29614,6 +29710,9 @@ pub enum Effect {
         owner: TargetFilter,
         /// Additional filter applied to the hydrated face beyond "is a creature
         /// card" (the pool is already creature-only). Defaults to `Any`.
+        /// CR 111.11: `Named` instead names the one card whose characteristics the
+        /// token has, whatever its type ("Create a Feroz's Ban token."); `mv`,
+        /// `mv_bound` and `selection` are then unread.
         #[serde(default = "default_target_filter_any")]
         type_filter: TargetFilter,
         /// CR 202.3: comparator relating a candidate's mana value to `mv_bound`.
@@ -33217,6 +33316,13 @@ pub fn counter_battlefield_rider(
 /// CR 115.1 + CR 702.26a: True when a `PhaseOut`/`PhaseIn` filter denotes a
 /// population to expand at resolution rather than a single declared target.
 pub fn phase_out_or_in_filter_is_mass(filter: &TargetFilter) -> bool {
+    // CR 608.2c + CR 702.26b: a population drawn from an earlier instruction's
+    // choices ("each permanent ... that wasn't chosen this way phases out" —
+    // Disciple of Caelus Nin) is read when that instruction has been followed,
+    // so it is expanded at resolution and never announced as a target.
+    if filter.references_tracked_set() {
+        return true;
+    }
     match filter {
         TargetFilter::Controller | TargetFilter::Player | TargetFilter::ScopedPlayer => true,
         TargetFilter::Typed(tf) => {
@@ -33505,10 +33611,15 @@ pub fn extract_target_filter_from_effect(effect: &Effect) -> Option<&TargetFilte
     // broadcast recipient that must not mint a slot. When `amount` is `All`
     // (Fog, Sewers of Estark), it is an untargeted mass prevention effect that must
     // not mint a slot.
+    // CR 115.1c + CR 115.4: `TargetOnly` exists only to declare a target, so
+    // its `Any` is the "any target" pool of a printed "choose any target"
+    // (Heretic's Punishment: "Choose any target, then mill three cards"), a
+    // player-chosen slot over creatures, planeswalkers, battles and players.
     if effect.target_filter() == Some(&TargetFilter::Any)
         && !matches!(
             effect,
             Effect::DealDamage { .. }
+                | Effect::TargetOnly { .. }
                 | Effect::EachSourceDealsDamage { .. }
                 | Effect::PreventDamage {
                     recipient_scope: EffectScope::Single,
@@ -35149,6 +35260,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -35355,6 +35467,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -35463,6 +35576,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -35659,6 +35773,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -35778,6 +35893,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -36504,6 +36620,38 @@ pub enum PileSource {
     /// face-down cards exiled this way and pile B the face-up ones. The
     /// facing is what names each pile in the card's text.
     ExiledThisWayByFacing,
+    /// CR 700.3 + CR 701.20e: the controller looks at the top `count` cards of
+    /// their library and separates them "into a face-down pile and a face-up
+    /// pile" (Riddles in the Dark). Pile A is the face-down pile, which only the
+    /// controller knows; pile B is shown to every player once separated.
+    LookedAtLibraryTop { count: u32 },
+    /// CR 700.3 + CR 406.3: earlier instructions of the same resolution exiled
+    /// two piles the same way, one after the other (Hostile Negotiations), so
+    /// there is no partition step. The controller looks at both before the pile
+    /// choice. Pile A is the first `first_pile` cards exiled
+    /// this way and pile B the rest. The order they were exiled in is all that
+    /// tells the piles apart.
+    ExiledThisWayInOrder { first_pile: u32 },
+    /// CR 404.1 + CR 700.3: the cards in the subject's own graveyard that match
+    /// the object filter ("Separate all creature cards in your graveyard into
+    /// two piles" — Death or Glory).
+    Graveyard,
+}
+
+/// CR 700.3: who separates a subject's objects into piles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PilePartitioner {
+    /// Each subject separates the objects it controls or owns.
+    #[default]
+    Subject,
+    /// The ability's controller separates each subject's objects.
+    Controller,
+}
+
+impl PilePartitioner {
+    pub fn is_subject(&self) -> bool {
+        matches!(self, Self::Subject)
+    }
 }
 
 /// Default pile source is Battlefield (backward-compatible with Make an Example).
@@ -36596,6 +36744,12 @@ pub enum VoterScope {
     /// graveyard and separate them into two piles. An opponent chooses one of
     /// those piles."). Pile separation only — never a voter set.
     Controller,
+    /// CR 700.3: the one player the enclosing scope names — the
+    /// player whose turn it is in a "that player" trigger ("At the beginning of
+    /// combat on each opponent's turn, separate all creatures that player
+    /// controls into two piles" — Fight or Flight). Pile separation only —
+    /// never a voter set.
+    ScopedPlayer,
     /// CR 115.1 + CR 701.38c: the controller and the player the ability
     /// targets each make one choice ("You and target opponent each secretly
     /// choose 1, 2, or 3" — Expert-Level Safe). A choice, not a vote, so
@@ -44477,8 +44631,13 @@ pub enum ActivationRestriction {
     BeforeCombatDamage,
     OnlyOnceEachTurn,
     OnlyOnce,
+    /// CR 602.5b: "Activate no more than twice each turn" / "Activate no more
+    /// times each turn than the number of snow Swamps you control" (Withering
+    /// Wisps) — the per-turn activation limit, read as the ability is
+    /// activated. A fixed limit is `Fixed`; old card data stored it as a bare
+    /// integer, which `QuantityExpr` still reads.
     MaxTimesEachTurn {
-        count: u8,
+        count: QuantityExpr,
     },
     RequiresCondition {
         condition: Option<ParsedCondition>,
@@ -44607,6 +44766,12 @@ pub enum CastingRestriction {
     /// Parameterized over the allowed mana colors for paying {X}.
     SpendOnlyOnX {
         colors: Vec<ManaColor>,
+    },
+    /// CR 106.3 + CR 601.2h: "Spend only mana produced by <permanents> to cast
+    /// this spell." (Imperiosaur, Myr Superion). Restricts how the cost is paid,
+    /// never when the spell may be cast.
+    SpendOnlyManaProducedBy {
+        source: TargetFilter,
     },
     /// CR 107.3a + CR 601.2b: a bound the value of X the caster announces for
     /// this spell's {X} must meet — `X <comparator> bound`. "X can't be greater

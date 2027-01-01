@@ -2721,6 +2721,9 @@
     "partitionInstructionRemaining_other": "{{chooser}} wybiera jeden ({{count}} graczy więcej po tobie)",
     "pileALabel": "Stos A:",
     "pileBLabel": "Stos B:",
+    "pileAFaceDownLabel": "Stos A (zakryty):",
+    "pileBFaceUpLabel": "Stos B (odkryty):",
+    "chooseTurnFaceUpSubtitle": "Wybierz stos, który zostanie odkryty.",
     "pileAria": "{{name}} — stos {{pile}}",
     "pileBadge": "Stos {{pile}}",
     "chooseTitle": "Wybierz stos",
@@ -2873,7 +2876,17 @@
     "ignore": {
       "title": "Ignore a Roll",
       "subtitle_one": "Choose which of the tied lowest rolls to ignore.",
-      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore."
+      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore.",
+      "anySubtitle": "Wybierz {{count}} z rzutów do zignorowania."
+    },
+    "adjust": {
+      "title": "Zmień rzut",
+      "subtitle": "Wynik rzutu: {{results}} (k{{sides}}).",
+      "shift": "Zmień {{from}} na {{to}}",
+      "reroll": "Rzuć ponownie: {{results}}",
+      "basePower": "Zamień {{result}} z bazową siłą",
+      "baseToughness": "Zamień {{result}} z bazową wytrzymałością",
+      "keep": "Zachowaj wyniki"
     },
     "buttons": {
       "ignore": "Ignore this",

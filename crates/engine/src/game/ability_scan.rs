@@ -663,6 +663,7 @@ fn scan_target_selection_constraint(c: &TargetSelectionConstraint, mode: ScanMod
         TargetSelectionConstraint::ObjectControllers { relation: _ } => Axes::NONE,
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => Axes::NONE,
         TargetSelectionConstraint::Total {
             property,
@@ -1545,6 +1546,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             pile_source: _,
             unchosen_pile_effect,
             layout: _,
+            partitioner: _,
         } => {
             let mut acc = Axes::CONSERVATIVE
                 .or(scan_target_filter(object_filter, target_ctx, mode))
@@ -4490,6 +4492,15 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             measure: _,
         } => Axes::NONE,
         QuantityRef::ConvokedCreatureCount => Axes::NONE,
+        // CR 608.2c + CR 602.5b: the per-ability use ledgers of this turn.
+        QuantityRef::AbilityUseCountThisTurn { .. } => Axes {
+            event: false,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
         QuantityRef::TimesCostPaidThisResolution => Axes {
             event: true,
             sibling: SiblingReads::None,
@@ -7078,8 +7089,10 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -9768,6 +9781,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         StaticMode::ExileCastPermission { extra_cost, .. } => {
             cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode)
         }
+        StaticMode::AdjustDieRolls { cost, .. } => cost_opt(cost.as_ref(), mode),
         StaticMode::PerTurnCastLimit { spell_filter, .. } => census_opt(spell_filter, mode),
         StaticMode::SuppressTriggers {
             source_filter,
@@ -9782,6 +9796,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantSacrifice { filter, who: _ }
         | StaticMode::AttachmentRestriction { filter }
         | StaticMode::BlockRestriction { filter }
+        | StaticMode::TargetsMustInclude { filter }
         | StaticMode::MaxUntapPerType { filter, .. } => census(filter, mode),
         StaticMode::MustBeBlocked { by: filter, .. }
         | StaticMode::MustBeBlockedByAll { blockers: filter } => census_opt(filter, mode),

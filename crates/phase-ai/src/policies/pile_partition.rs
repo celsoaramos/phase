@@ -115,7 +115,10 @@ impl TacticalPolicy for PilePartitionPolicy {
             }
             PileSource::RevealedFromLibraryTop { .. }
             | PileSource::ExiledThisWay
-            | PileSource::ExiledThisWayByFacing => intrinsic_value(ctx.state, id),
+            | PileSource::ExiledThisWayByFacing
+            | PileSource::Graveyard
+            | PileSource::LookedAtLibraryTop { .. }
+            | PileSource::ExiledThisWayInOrder { .. } => intrinsic_value(ctx.state, id),
         };
 
         // CR 700.3a: pile B is `eligible \ pile_a`, so `value(B) = total - a`

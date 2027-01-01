@@ -2450,6 +2450,8 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // open-ended "cards exiled with ~" filter for sources without a per-turn
     // cap.
     state.exile_cast_permissions_used.clear();
+    // CR 706.2: "Once each turn" changes to a die roll are available again.
+    state.die_adjusters_used = None;
     // CR 601.2a + CR 401.5: Reset per-turn TopOfLibraryCastPermission
     // once-per-turn tracking (Assemble the Players, Johann, Apprentice Sorcerer).
     state.top_of_library_cast_permissions_used.clear();
@@ -4967,6 +4969,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
+        | StaticMode::AdjustDieRolls { .. }
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss
@@ -4980,6 +4983,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+        | StaticMode::TargetsMustInclude { .. }
         | StaticMode::MaxUntapPerType { .. }
         | StaticMode::EntersWithAdditionalCounters { .. }
         | StaticMode::CountersCantBeRemoved { .. }

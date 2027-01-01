@@ -2568,6 +2568,7 @@ pub(super) fn handles(waiting_for: &WaitingFor) -> bool {
             | WaitingFor::RedistributeLifeTotals { .. }
             | WaitingFor::CoinFlipKeepChoice { .. }
             | WaitingFor::DieKeepChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::ManifestDreadChoice { .. }
             | WaitingFor::CastOffer {
                 kind: CastOfferKind::Discover { .. },
@@ -4361,30 +4362,6 @@ pub(super) fn handle_resolution_choice(
                     EngineError::InvalidAction("No active die-roll frame to resume".to_string())
                 })?;
 
-            // CR 706.4 + CR 608.2: `apply()` clears `die_result_this_resolution`
-            // on every action boundary, and `stack.rs` clears it at further
-            // reset points, so the context the roll was made in is gone by the
-            // time this handler runs. Restore it from the frame BEFORE
-            // `resume_after_ignore` (which then overwrites it per-survivor and
-            // finally with the survivors' aggregate), and restore `prev` only
-            // AFTER the continuation drain so a chained sub_ability reads the
-            // aggregate. Save/restore rather than a bare clear keeps this
-            // re-entrant, mirroring the `ChooseFromZone` trigger-context
-            // round-trip.
-            //
-            // SCOPE: this covers the `QuantityRef::EventContextAmount` cascade
-            // in `game/quantity.rs`. It does NOT cover
-            // `snapshot_resolution_context_quantity`
-            // (`game/effects/effect.rs`), which reads the events slice and never
-            // consults this field — that path is carried by emission ordering.
-            let prev_die_result = state.die_result_this_resolution;
-            let entry_publication = state.die_result_publication;
-            // CR 608.2c + CR 400.7e: restore the owning event channels before
-            // any selected table row or dependent continuation executes.
-            let trigger_snapshot = pending.trigger_context.as_ref().map(|context| {
-                crate::game::triggers::push_resolving_trigger_context(state, context)
-            });
-            state.die_result_this_resolution = pending.die_result;
             // CR 706.6: the roller only ever chose among the TIED rolls. Any
             // roll the rules determined must go (a stacked "ignore the lowest"
             // run over `[4, 7, 7]` forces the 4) was never offered, so union it
@@ -4394,45 +4371,70 @@ pub(super) fn handle_resolution_choice(
             ignore_indices.extend_from_slice(&pending.forced_ignored);
             ignore_indices.sort_unstable();
             ignore_indices.dedup();
-            let next = crate::game::effects::roll_die::resume_after_ignore(
+            // CR 706.6: the player who picked may not be the one who rolled.
+            let roller = pending.roller;
+            let wf = resume_parked_die_roll(
                 state,
+                roller,
                 pending,
-                ignore_indices,
                 events,
-                // CR 608.2c: suspension-resume paths have no ability in
-                // scope; the parked frame's targets feed the modifier read
-                // through the parked-targets channel.
-                None,
-            );
-            // CR 608.2c: drain under the owner before restoring the caller.
-            let result = next.map(|next| match next {
-                // Re-suspended on yet another branch choice: the frame re-parked
-                // itself with the cursor advanced, so leave the restored context
-                // in place for that continuation to read. Restoring `prev` here
-                // would wipe the surviving-dice aggregate out from under the
-                // re-parked frame. Matches `drain_active_die_roll`.
-                effects::ResolutionProgress::Waiting => state.waiting_for.clone(),
-                effects::ResolutionProgress::Queued => {
-                    finish_with_continuation(state, player, events)
-                }
-                effects::ResolutionProgress::Complete => {
-                    effects::roll_die::publish_completed_result_to_parent(state);
-                    let wf = finish_with_continuation(state, player, events);
-                    state.die_result_this_resolution = prev_die_result;
-                    wf
-                }
-            });
-            let exit_die = if result.is_ok() {
-                state.die_result_this_resolution
-            } else {
-                state.die_result_publication = entry_publication;
-                prev_die_result
+                |state, pending, events| {
+                    // CR 608.2c: suspension-resume paths have no ability in
+                    // scope; the parked frame's targets feed the modifier read
+                    // through the parked-targets channel.
+                    effects::die_adjustment::settle(state, pending, ignore_indices, events, None)
+                },
+            )?;
+            ResolutionChoiceOutcome::WaitingFor(wf)
+        }
+        (
+            WaitingFor::DieRollAdjustment {
+                player,
+                options,
+                used,
+                ..
+            },
+            GameAction::ChooseBranch { index },
+        ) => {
+            let choice = match index.checked_sub(1) {
+                None => None,
+                Some(option) => Some(options.get(option).cloned().ok_or_else(|| {
+                    EngineError::InvalidAction(format!("No change to the roll at index {index}"))
+                })?),
             };
-            if let Some(snapshot) = trigger_snapshot {
-                crate::game::triggers::restore_trigger_event_context(state, snapshot);
-            }
-            state.die_result_this_resolution = exit_die;
-            let wf = result.map_err(|error| EngineError::InvalidAction(error.to_string()))?;
+            let mut pending = state
+                .take_active_die_roll_frame()
+                .map_err(|error| EngineError::InvalidAction(error.to_string()))?
+                .ok_or_else(|| {
+                    EngineError::InvalidAction("No active die-roll frame to resume".to_string())
+                })?;
+            let wf = match choice {
+                // CR 706.2: the results stand.
+                None => resume_parked_die_roll(
+                    state,
+                    player,
+                    pending,
+                    events,
+                    |state, pending, events| {
+                        let ignored = pending.forced_ignored.clone();
+                        effects::die_adjustment::finish(state, pending, ignored, events, None)
+                    },
+                )?,
+                Some(choice) => {
+                    effects::die_adjustment::apply(state, player, &mut pending, &choice, events)?;
+                    let mut used = used;
+                    choice.record_use(&mut used);
+                    resume_parked_die_roll(
+                        state,
+                        player,
+                        pending,
+                        events,
+                        |state, pending, events| {
+                            effects::die_adjustment::reopen(state, pending, used, events)
+                        },
+                    )?
+                }
+            };
             ResolutionChoiceOutcome::WaitingFor(wf)
         }
         (
@@ -6668,6 +6670,13 @@ pub(super) fn handle_resolution_choice(
                 .copied()
                 .filter(|id| !seen.contains(id))
                 .collect();
+            effects::separate_piles::show_face_up_pile(
+                state,
+                player,
+                pile_source,
+                &pile_b_vec,
+                events,
+            );
             // CR 700.3a: with more than two piles, the subject sets aside one
             // pile at a time from what is left; the last pile is the rest.
             match effects::separate_piles::set_aside_pile(
@@ -6724,9 +6733,10 @@ pub(super) fn handle_resolution_choice(
                 .map_err(|e| EngineError::InvalidAction(format!("pile sub-effect: {e:?}")))?;
                 let active = state.active_player;
                 ResolutionChoiceOutcome::WaitingFor(finish_with_continuation(state, active, events))
-            } else if chooser_rule == crate::types::game_state::PileChooser::OpponentOfSubject {
-                let Ok(next) = effects::separate_piles::open_opponent_pile_choice(
+            } else if chooser_rule.chooses_every_pile_first() {
+                let Ok(next) = effects::separate_piles::open_next_pile_choice(
                     state,
+                    chooser_rule,
                     completed,
                     crate::im::Vector::new(),
                     effects::separate_piles::PileChoiceTail {
@@ -6782,10 +6792,11 @@ pub(super) fn handle_resolution_choice(
             // CR 608.2c: "For each player, one of their piles is chosen … Destroy
             // all lands in the chosen piles. Tap all lands in the other piles." —
             // every pile is chosen before any is acted on.
-            if chooser_rule == crate::types::game_state::PileChooser::OpponentOfSubject {
+            if chooser_rule.chooses_every_pile_first() {
                 decided.push_back((current, pile));
-                let decided = match effects::separate_piles::open_opponent_pile_choice(
+                let decided = match effects::separate_piles::open_next_pile_choice(
                     state,
+                    chooser_rule,
                     pending,
                     decided,
                     effects::separate_piles::PileChoiceTail {
@@ -6823,10 +6834,11 @@ pub(super) fn handle_resolution_choice(
                         EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
                     })?;
                 }
-                effects::separate_piles::publish_other_pile(
+                effects::separate_piles::publish_pile_for_following_instructions(
                     state,
                     source_id,
                     pile_source,
+                    &chosen_pile_effect,
                     unchosen_pile_effect.as_deref(),
                     &decided,
                 );
@@ -6861,10 +6873,11 @@ pub(super) fn handle_resolution_choice(
                     EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
                 })?;
             }
-            effects::separate_piles::publish_other_pile(
+            effects::separate_piles::publish_pile_for_following_instructions(
                 state,
                 source_id,
                 pile_source,
+                &chosen_pile_effect,
                 unchosen_pile_effect.as_deref(),
                 &[(current, pile)],
             );
@@ -13229,6 +13242,75 @@ fn record_own_player_choice(
         }
         None => {}
     }
+}
+
+/// CR 706.4 + CR 608.2: resume a die roll that was waiting for its roller, in the
+/// resolution context it was made in, and then what waits on its results. `settle` decides
+/// how the roll goes on from the answer.
+fn resume_parked_die_roll(
+    state: &mut GameState,
+    player: crate::types::player::PlayerId,
+    pending: crate::types::resolution::PendingDieRoll,
+    events: &mut Vec<GameEvent>,
+    settle: impl FnOnce(
+        &mut GameState,
+        crate::types::resolution::PendingDieRoll,
+        &mut Vec<GameEvent>,
+    ) -> Result<effects::ResolutionProgress, crate::types::ability::EffectError>,
+) -> Result<WaitingFor, EngineError> {
+    // CR 706.4 + CR 608.2: `apply()` clears `die_result_this_resolution`
+    // on every action boundary, and `stack.rs` clears it at further
+    // reset points, so the context the roll was made in is gone by the
+    // time this handler runs. Restore it from the frame BEFORE
+    // `resume_after_ignore` (which then overwrites it per-survivor and
+    // finally with the survivors' aggregate), and restore `prev` only
+    // AFTER the continuation drain so a chained sub_ability reads the
+    // aggregate. Save/restore rather than a bare clear keeps this
+    // re-entrant, mirroring the `ChooseFromZone` trigger-context
+    // round-trip.
+    //
+    // SCOPE: this covers the `QuantityRef::EventContextAmount` cascade
+    // in `game/quantity.rs`. It does NOT cover
+    // `snapshot_resolution_context_quantity`
+    // (`game/effects/effect.rs`), which reads the events slice and never
+    // consults this field — that path is carried by emission ordering.
+    let prev_die_result = state.die_result_this_resolution;
+    let entry_publication = state.die_result_publication;
+    // CR 608.2c + CR 400.7e: restore the owning event channels before
+    // any selected table row or dependent continuation executes.
+    let trigger_snapshot = pending
+        .trigger_context
+        .as_ref()
+        .map(|context| crate::game::triggers::push_resolving_trigger_context(state, context));
+    state.die_result_this_resolution = pending.die_result;
+    let next = settle(state, pending, events);
+    // CR 608.2c: drain under the owner before restoring the caller.
+    let result = next.map(|next| match next {
+        // Re-suspended on yet another branch choice: the frame re-parked
+        // itself with the cursor advanced, so leave the restored context
+        // in place for that continuation to read. Restoring `prev` here
+        // would wipe the surviving-dice aggregate out from under the
+        // re-parked frame. Matches `drain_active_die_roll`.
+        effects::ResolutionProgress::Waiting => state.waiting_for.clone(),
+        effects::ResolutionProgress::Queued => finish_with_continuation(state, player, events),
+        effects::ResolutionProgress::Complete => {
+            effects::roll_die::publish_completed_result_to_parent(state);
+            let wf = finish_with_continuation(state, player, events);
+            state.die_result_this_resolution = prev_die_result;
+            wf
+        }
+    });
+    let exit_die = if result.is_ok() {
+        state.die_result_this_resolution
+    } else {
+        state.die_result_publication = entry_publication;
+        prev_die_result
+    };
+    if let Some(snapshot) = trigger_snapshot {
+        crate::game::triggers::restore_trigger_event_context(state, snapshot);
+    }
+    state.die_result_this_resolution = exit_die;
+    result.map_err(|error| EngineError::InvalidAction(error.to_string()))
 }
 
 /// CR 705.1 + CR 705.2 + CR 608.2c: resume the active coin-flip frame with

@@ -303,6 +303,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // Runtime enforcement is in
             // casting.rs::player_mana_spend_permission_for_optional_spell.
             | StaticMode::SpendManaAsAnyColor { .. }
+            | StaticMode::AdjustDieRolls { .. }
             // CR 121.6: CantDraw carries `who` (controller vs all_players) —
             // runtime enforcement is in game/effects/draw.rs::allowed_draw_count.
             | StaticMode::CantDraw { .. }
@@ -339,6 +340,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // turns.rs::max_untap_subset_prompt (→ WaitingFor::ChooseUntapSubset),
             // with turns.rs::execute_untap_with_choices keeping a cap clamp as a
             // safety net. Parameterized — no registry entry; coverage support here.
+            | StaticMode::TargetsMustInclude { .. }
             | StaticMode::MaxUntapPerType { .. }
             // CR 509.1a + CR 509.1b: ExtraBlockers carries the additional-blocker
             // count (Yare, Brave the Sands). Runtime enforcement is in
@@ -1054,6 +1056,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::WasPlayed => parts.push("was played".into()),
             FilterProp::CastFromZone { zone } => parts.push(format!("cast from {zone:?}")),
+            FilterProp::NthSpellCastThisTurn { n } => {
+                parts.push(format!("spell #{n} cast this turn"))
+            }
             FilterProp::CastThisTurn { caster } => {
                 parts.push(format!("cast this turn ({})", fmt_controller(caster)))
             }
@@ -1606,9 +1611,13 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::TopOfGraveyard { among } => {
                 parts.push(format!("topmost {} in its graveyard", fmt_target(among)))
             }
-            FilterProp::HasActivatedAbility { kind } => match kind {
-                None => parts.push("with an activated ability".into()),
-                Some(kind) => parts.push(format!("with a {kind:?} activated ability")),
+            FilterProp::TopmostInLibrary { among } => {
+                parts.push(format!("topmost {} in its library", fmt_target(among)))
+            }
+            FilterProp::HasActivatedAbility { kind, tag } => match (kind, tag) {
+                (_, Some(tag)) => parts.push(format!("with a {} ability", tag.keyword_str())),
+                (None, None) => parts.push("with an activated ability".into()),
+                (Some(kind), None) => parts.push(format!("with a {kind:?} activated ability")),
             },
             FilterProp::HasNoAbilities => parts.push("with no abilities".into()),
             FilterProp::CouldBeTargetedByTriggeringSpell => {
@@ -2741,6 +2750,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::ConvokedCreatureCount => "creatures that convoked this spell".into(),
         QuantityRef::TimesCostPaidThisResolution => {
             "times the repeated optional cost was paid this resolution".into()
+        }
+        QuantityRef::AbilityUseCountThisTurn { tally } => {
+            format!("times this ability was used this turn ({tally:?})")
         }
         QuantityRef::ManaSpentToCast { scope, metric } => match metric {
             // CR 106.3: the per-color leaf names a concrete color, so render it
@@ -13626,6 +13638,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
@@ -14357,6 +14370,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         }
         QuantityRef::ConvokedCreatureCount => ("ConvokedCreatureCount", Handled),
         QuantityRef::TimesCostPaidThisResolution => ("TimesCostPaidThisResolution", Handled),
+        QuantityRef::AbilityUseCountThisTurn { .. } => ("AbilityUseCountThisTurn", Handled),
         QuantityRef::ManaSpentToCast { .. } => ("ManaSpentToCast", Handled),
         QuantityRef::EventContextSourceCostX => ("EventContextSourceCostX", Handled),
         QuantityRef::EventContextSourceModesChosen => ("EventContextSourceModesChosen", Handled),
@@ -15919,6 +15933,14 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     .iter()
                     .any(|r| matches!(r, crate::types::ability::CastingRestriction::SpendOnlyOnX { .. }))
                     && crate::parser::oracle_casting::extract_spend_only_on_x_prefix(line).is_some())
+                // CR 106.3: "Spend only mana produced by …" is parsed to
+                // CastingRestriction::SpendOnlyManaProducedBy { source }.
+                || (face.casting_restrictions.iter().any(|r| {
+                    matches!(
+                        r,
+                        crate::types::ability::CastingRestriction::SpendOnlyManaProducedBy { .. }
+                    )
+                }) && lower.starts_with("spend only mana produced by "))
                 // CR 107.3a + CR 601.2b: "X can't be greater than …" is parsed to
                 // CastingRestriction::AnnouncedXBound { comparator: LE, .. }.
                 || (face.casting_restrictions.iter().any(|r| {
@@ -16186,6 +16208,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             // on the verb phrase; the type filter half is the reused TargetFilter
             // and is validated by parser tests.
             StaticMode::MaxUntapPerType { .. } => effective_lower.contains("can't untap more than"),
+            StaticMode::TargetsMustInclude { .. } => {
+                effective_lower.contains("is choosing targets")
+            }
             // CR 301.5 + CR 303.4: positive "can be attached only to {filter}"
             // restriction. Anchor on the verb phrase; the filter half is the
             // reused TargetFilter and is validated by parser tests.
@@ -18152,24 +18177,25 @@ mod tests {
         }
     }
 
-    /// CR 611.2c + CR 608.2e: the printed scoped producers whose seat template
-    /// isn't an allowlisted shape (a per-seat choice, a retained following
-    /// node, a single-object control head, or a population that drops the
-    /// selected recipient: Scrambleverse's random choice) fail closed: coverage
-    /// marks them unsupported, and Zidane doesn't trigger on their changes.
+    /// CR 611.2c + CR 608.2e: scoped producers whose seat template isn't an
+    /// allowlisted shape (a per-seat choice, a retained following node, a
+    /// single-object control head, or a population no printed producer has) fail
+    /// closed: coverage marks them unsupported, and Zidane doesn't trigger on
+    /// their changes. No printed card is one today, so the text here is synthetic.
     #[test]
-    fn printed_scoped_producers_off_the_allowlist_are_unsupported() {
+    fn scoped_producers_off_the_allowlist_are_unsupported() {
         // Inniaz, the Gale Force left this list: its handoff now parses as one
         // per-player choice by the controller followed by a single `GiveControl`
         // to each object's seat neighbor, with no player-scoped fan-out.
         // Aminatou, the Fateshifter left it too: its −6 parses as one mass
         // control change whose recipient is each permanent's seat neighbor
-        // against the chosen direction.
+        // against the chosen direction. Scrambleverse left it as well: its random
+        // choice assigns each permanent its player, and one `GiveControl` hands
+        // every permanent to the player chosen for it.
         for (name, types, text) in [(
-            "Scrambleverse",
+            "Off-Allowlist Producer",
             "Sorcery",
-            "For each nonland permanent, choose a player at random. Then each player gains \
-                 control of each permanent for which they were chosen. Untap those permanents.",
+            "Each player gains control of all tapped lands they own.",
         )] {
             let parsed =
                 crate::parser::parse_oracle_text(text, name, &[], &[types.to_string()], &[]);
@@ -25028,7 +25054,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         );
     }
 
-    /// Unrecognized spend-only lines (like "Spend only mana produced by basic lands to cast this spell")
+    /// Unrecognized spend-only lines (like "Spend only mana from snow sources to cast this spell")
     /// must not be swallowed by a generic "spend only " prefix check when SpendOnlyOnX does not match.
     ///
     /// Tests both the `check_silent_drops` pipeline guard and the discriminating `audit_card_lines`
@@ -25042,7 +25068,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         use crate::types::mana::ManaColor;
 
         const UNRECOGNIZED_ORACLE: &str =
-            "Spend only mana produced by basic lands to cast this spell.\nDraw two cards.";
+            "Spend only mana from snow sources to cast this spell.\nDraw two cards.";
 
         let mut unrecognized_face = make_face();
         // Give face SpendOnlyOnX to prove that having a SpendOnlyOnX restriction does NOT
@@ -25084,7 +25110,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             unrecognized_findings.iter().any(|f| matches!(
                 f,
                 SemanticFinding::SilentDrop { oracle_line }
-                    if oracle_line == "Spend only mana produced by basic lands to cast this spell."
+                    if oracle_line == "Spend only mana from snow sources to cast this spell."
             )),
             "Unrecognized spend-only line must be emitted as SilentDrop by audit_card_lines: {unrecognized_findings:?}"
         );
@@ -25123,6 +25149,23 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             supported_findings.is_empty(),
             "Supported SpendOnlyOnX card should have no semantic findings: {supported_findings:?}"
         );
+
+        // 4. "Spend only mana produced by …" (Imperiosaur) is covered only when the face
+        // carries its restriction.
+        const PRODUCED_BY: &str = "Spend only mana produced by basic lands to cast this spell.";
+        let dropped = |face: &CardFace| {
+            audit_card_lines(PRODUCED_BY, face).iter().any(|f| {
+                matches!(f, SemanticFinding::SilentDrop { oracle_line } if oracle_line == PRODUCED_BY)
+            })
+        };
+        let mut produced_by_face = make_face();
+        assert!(dropped(&produced_by_face));
+        produced_by_face
+            .casting_restrictions
+            .push(CastingRestriction::SpendOnlyManaProducedBy {
+                source: TargetFilter::Any,
+            });
+        assert!(!dropped(&produced_by_face));
     }
 
     #[test]
@@ -26056,6 +26099,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(payload("separate_unchosen")),
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
             ),
             AbilityDefinition::new(

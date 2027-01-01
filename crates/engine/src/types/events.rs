@@ -1006,6 +1006,7 @@ impl EventObjectSnapshot {
             | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. }
             // CR 108.2 + CR 108.2b: event snapshots retain token status but not whether
             // a nontoken object is a copy, so card representation cannot be reconstructed.
             | FilterProp::RepresentedByCard
@@ -1055,6 +1056,7 @@ impl EventObjectSnapshot {
             | FilterProp::TopOfLibrary
             | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             // CR 903.3: needs the live deck-pool commander registry (owner-scoped),
             // not the subject snapshot. Parsed only inside mana-spend SPELL filters

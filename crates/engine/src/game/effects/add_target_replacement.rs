@@ -584,6 +584,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::DungeonsCompleted
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::TargetCount { .. }

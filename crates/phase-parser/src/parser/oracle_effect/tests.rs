@@ -11584,22 +11584,44 @@ fn effect_counter_unless_rejects_unparsed_dynamic_x_tail() {
     );
 }
 
+/// CR 118.12a + CR 201.2a: a trigger-relative {X} unless rider (Cephalid
+/// Shrine) counts the cards in every graveyard sharing a name with the
+/// triggering spell, so the counter carries the dynamic payment instead of
+/// degrading to a plain counter.
 #[test]
-fn effect_counter_unless_rejects_that_player_unparsed_dynamic_x_tail() {
+fn effect_counter_unless_reads_that_player_same_name_dynamic_x_tail() {
     let text = "counter that spell unless that player pays {X}, where X is the number of cards in all graveyards with the same name as the spell";
     let def = parse_effect_chain(text, AbilityKind::Spell);
-    let Effect::Unimplemented { name, .. } = def.effect.as_ref() else {
+    assert!(
+        matches!(def.effect.as_ref(), Effect::Counter { .. }),
+        "{:?}",
+        def.effect
+    );
+    let unless_pay = def.unless_pay.expect("the {X} payment rides the counter");
+    let AbilityCost::ManaDynamic {
+        quantity:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::ObjectCount {
+                        filter: TargetFilter::Typed(filter),
+                    },
+            },
+        ..
+    } = &unless_pay.cost
+    else {
         panic!(
-            "unparsed trigger-relative X unless rider must not become a plain counter: {:?}",
-            def.effect
+            "expected a graveyard name census, got {:?}",
+            unless_pay.cost
         );
     };
-    assert_eq!(name, "unless_payment");
-    assert!(
-        def.unless_pay.is_none(),
-        "unparsed trigger-relative X unless rider must not attach a partial cost: {:?}",
-        def.unless_pay
-    );
+    assert!(filter.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::SharesQuality {
+            quality: crate::types::ability::SharedQuality::Name,
+            reference: Some(r),
+            ..
+        } if **r == TargetFilter::TriggeringSource
+    )));
 }
 
 #[test]
@@ -67609,18 +67631,44 @@ fn search_for_survivors_opponent_chooses_at_random_in_your_graveyard() {
     );
 }
 
-/// Forgotten Lore / Shrouded Lore — "Target opponent chooses a card in your
-/// graveyard." `parse_target` lowers "target opponent" to the same bare
-/// opponent filter as "an opponent", but the subject carries a target slot:
-/// the chooser is a chosen TARGET, not "an opponent of the controller's
-/// choice", and `Chooser::Opponent` cannot represent that binding. The
-/// chooser rebind is therefore gated on `subject.target.is_none()`, and the
-/// targeted form must keep its honest `Unimplemented` fall-through rather
-/// than silently collapsing the target identity.
+/// CR 601.2c + CR 608.2d: "Target opponent chooses a card in your graveyard."
+/// (Forgotten Lore, Shrouded Lore) announces the opponent as the target, and that
+/// opponent chooses from the controller's graveyard as the spell resolves.
 #[test]
-fn target_opponent_chooses_in_your_graveyard_keeps_honest_fall_through() {
+fn target_opponent_chooses_in_your_graveyard_announces_the_chooser() {
     let def = parse_effect_chain(
         "target opponent chooses a card in your graveyard.",
+        AbilityKind::Spell,
+    );
+    let Effect::TargetOnly { target } = &*def.effect else {
+        panic!("the opponent is the announced target, got {:?}", def.effect);
+    };
+    assert!(target.denotes_player_target(), "{target:?}");
+    let choice = def.sub_ability.as_deref().expect("the nested choice");
+    assert!(
+        matches!(
+            &*choice.effect,
+            Effect::ChooseFromZone {
+                count: 1,
+                zone: Zone::Graveyard,
+                zone_owner: crate::types::ability::ZoneOwner::Controller,
+                chooser: ZoneChoiceChooser::Opponent,
+                candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+                ..
+            }
+        ),
+        "{:?}",
+        choice.effect
+    );
+}
+
+/// "Target PLAYER chooses …" may name the controller, which
+/// `ZoneChoiceChooser::Opponent` cannot represent, so it keeps its honest
+/// `Unimplemented` fall-through.
+#[test]
+fn target_player_chooses_in_your_graveyard_keeps_honest_fall_through() {
+    let def = parse_effect_chain(
+        "target player chooses a card in your graveyard.",
         AbilityKind::Spell,
     );
     // Multi-authority: `"choose"` here is a CATEGORY key minted by this honesty gate,
@@ -67629,7 +67677,7 @@ fn target_opponent_chooses_in_your_graveyard_keeps_honest_fall_through() {
     // decode it — otherwise a later consumer would read the gate's key as a verdict.
     assert!(
         matches!(*def.effect, Effect::Unimplemented { ref name, .. } if name == "choose"),
-        "the targeted chooser form must stay on the honesty gate, got {:?}",
+        "got {:?}",
         def.effect
     );
     assert_eq!(
@@ -85020,6 +85068,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -85134,6 +85183,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -89342,19 +89392,25 @@ fn a_cast_this_way_gate_defers_a_consequence_but_never_a_casting_property() {
     // live before the cast and cannot be deferred past it (Brilliant Ultimatum).
     // Not CR 601.2a: that arm is about effects making a spell GAIN ABILITIES,
     // which is not what an alternative cost does.
-    let property = parse_effect_chain(
-        "Exile the top five cards of your library. An opponent separates those cards into two \
-         piles. You may play lands and cast spells from one of those piles. If you cast a \
-         spell this way, you cast it without paying its mana cost.",
-        AbilityKind::Spell,
-    );
+    // The synthetic wording without "play lands and" leaves the sentence to the
+    // general reading; the printed one is read together with its pile.
+    let [printed, property] = ["play lands and cast", "cast"].map(|verbs| {
+        parse_effect_chain(
+            &format!(
+                "Exile the top five cards of your library. An opponent separates those cards \
+                 into two piles. You may {verbs} spells from one of those piles. If you cast a \
+                 spell this way, you cast it without paying its mana cost."
+            ),
+            AbilityKind::Spell,
+        )
+    });
     // REACH GUARD for the negative assertion below. Without it the assertion also
     // passes when the sentence never lowered at all, which would make it green
     // for the wrong reason.
     //
-    // MEASURED, and NOT the obvious "no `Unimplemented` anywhere": this chain
-    // legitimately carries two, for "An opponent separates those cards into two
-    // piles" and "play lands" — neither is the sentence under test. What has to
+    // MEASURED, and NOT the obvious "no `Unimplemented` anywhere": the synthetic
+    // chain legitimately carries one, for "An opponent separates those cards into
+    // two piles", which is not the sentence under test. What has to
     // be present is the CONSEQUENT itself, and it lowers to the free-cast
     // property of the granted cast: `CastFromZone { target: ParentTarget,
     // without_paying_mana_cost: true }`. That is exactly the shape
@@ -89363,7 +89419,7 @@ fn a_cast_this_way_gate_defers_a_consequence_but_never_a_casting_property() {
     fn carries_the_free_cast_property(def: &AbilityDefinition) -> bool {
         fn walk(def: &AbilityDefinition) -> bool {
             if let Effect::CastFromZone {
-                target: TargetFilter::ParentTarget,
+                target: TargetFilter::ParentTarget | TargetFilter::ExiledBySource,
                 without_paying_mana_cost: true,
                 ..
             } = &*def.effect
@@ -89376,13 +89432,14 @@ fn a_cast_this_way_gate_defers_a_consequence_but_never_a_casting_property() {
         walk(def)
     }
     assert!(
-        carries_the_free_cast_property(&property),
+        carries_the_free_cast_property(&printed) && carries_the_free_cast_property(&property),
         "reach guard: \"you cast it without paying its mana cost\" must still lower to the \
          free-cast property of the granted cast, or the negative assertion below proves \
          nothing"
     );
     assert!(
-        !wraps_a_spell_cast_delayed_trigger(&property),
+        !wraps_a_spell_cast_delayed_trigger(&printed)
+            && !wraps_a_spell_cast_delayed_trigger(&property),
         "\"you cast it without paying its mana cost\" describes HOW the cast happens \
          (CR 601.2) and must not be deferred past it"
     );
@@ -90524,6 +90581,7 @@ fn counter_gate_rebind_reaches_separate_into_piles_both_sides() {
             event_context_put_counter(TargetFilter::Any),
         ))),
         layout: Default::default(),
+        partitioner: crate::types::ability::PilePartitioner::Subject,
     };
     rebind_event_context_amount_counts(&mut effect, &gate_qty);
     let Effect::SeparateIntoPiles {
@@ -99924,10 +99982,11 @@ fn emblem_clause_with_single_kind_concession_keeps_unrepresentable_gap() {
 
 /// CR 609.4b: the rider modifies the grant it FOLLOWS. Without a cast grant
 /// directly before it nothing is folded and the clause is the standalone
-/// concession gap. A concession narrower than "mana" after a grant ("colorless
-/// mana as though …", Abstruse Appropriation; "mana from snow sources as though
-/// …", Draugr Necromancer's wording) is an honest gap: the grant lowers, the
-/// rider is `Unimplemented`, and the grant is never widened to every mana.
+/// concession gap. A concession for one type of mana ("colorless mana as though
+/// …", Abstruse Appropriation) folds as that type's own permission; one for a kind
+/// of source ("mana from snow sources as though …", Draugr Necromancer's wording)
+/// is an honest gap: the grant lowers, the rider is `Unimplemented`, and the grant
+/// is never widened to every mana.
 #[test]
 fn mana_spend_rider_folds_nothing_without_a_matching_grant() {
     let without_grant = parse_effect_chain(
@@ -99952,66 +100011,83 @@ fn mana_spend_rider_folds_nothing_without_a_matching_grant() {
         "no board-wide static: {effects:?}"
     );
 
-    for narrower in [
+    let one_type = parse_effect_chain(
         "Exile target nonland permanent. You may cast that card for as long as it remains \
          exiled, and you may spend colorless mana as though it were mana of any color to cast \
          that spell.",
-        "You may cast spells from among cards in exile your opponents own with ice counters on \
-         them, and you may spend mana from snow sources as though it were mana of any color to \
-         cast those spells.",
-    ] {
-        let chain = parse_effect_chain(narrower, AbilityKind::Spell);
-        let effects = collect_chain_effects(&chain);
-        let widened = effects.iter().any(|effect| match effect {
-            Effect::CastFromZone {
-                mana_spend_permission,
-                ..
-            } => mana_spend_permission.is_some(),
+        AbilityKind::Spell,
+    );
+    let effects = collect_chain_effects(&one_type);
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
             Effect::GrantCastingPermission {
-                permission:
-                    CastingPermission::PlayFromExile {
-                        mana_spend_permission,
-                        ..
-                    },
+                permission: CastingPermission::PlayFromExile {
+                    mana_spend_permission: Some(ManaSpendPermission::AnyColorFrom(
+                        crate::types::mana::ManaType::Colorless
+                    )),
+                    ..
+                },
                 ..
-            } => mana_spend_permission.is_some(),
-            _ => false,
-        });
-        assert!(
-            !widened,
-            "a concession narrower than \"mana\" must not widen the grant: {effects:?}"
-        );
-        assert!(
-            effects.iter().any(|effect| matches!(
-                effect,
-                Effect::CastFromZone {
+            }
+        )),
+        "colorless mana alone is relaxed: {effects:?}"
+    );
+
+    let narrower = "You may cast spells from among cards in exile your opponents own with ice \
+                    counters on them, and you may spend mana from snow sources as though it \
+                    were mana of any color to cast those spells.";
+    let chain = parse_effect_chain(narrower, AbilityKind::Spell);
+    let effects = collect_chain_effects(&chain);
+    let widened = effects.iter().any(|effect| match effect {
+        Effect::CastFromZone {
+            mana_spend_permission,
+            ..
+        } => mana_spend_permission.is_some(),
+        Effect::GrantCastingPermission {
+            permission:
+                CastingPermission::PlayFromExile {
+                    mana_spend_permission,
+                    ..
+                },
+            ..
+        } => mana_spend_permission.is_some(),
+        _ => false,
+    });
+    assert!(
+        !widened,
+        "a concession narrower than \"mana\" must not widen the grant: {effects:?}"
+    );
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::CastFromZone {
+                mana_spend_permission: None,
+                ..
+            } | Effect::GrantCastingPermission {
+                permission: CastingPermission::PlayFromExile {
                     mana_spend_permission: None,
                     ..
-                } | Effect::GrantCastingPermission {
-                    permission: CastingPermission::PlayFromExile {
-                        mana_spend_permission: None,
-                        ..
-                    },
-                    ..
-                }
-            )),
-            "the grant the rider follows still lowers, without a concession: {effects:?}"
-        );
-        assert!(
-            effects.iter().any(|effect| matches!(
-                effect,
-                Effect::Unimplemented { name, .. }
-                    if name == UNREPRESENTABLE_MANA_SPEND_CONCESSION_GAP
-            )),
-            "the single-kind rider after a grant is an honest gap, not a static: {effects:?}"
-        );
-        assert!(
-            !effects
-                .iter()
-                .any(|effect| matches!(effect, Effect::GenericEffect { .. })),
-            "no bare board-wide static survives: {effects:?}"
-        );
-    }
+                },
+                ..
+            }
+        )),
+        "the grant the rider follows still lowers, without a concession: {effects:?}"
+    );
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Unimplemented { name, .. }
+                if name == UNREPRESENTABLE_MANA_SPEND_CONCESSION_GAP
+        )),
+        "the single-kind rider after a grant is an honest gap, not a static: {effects:?}"
+    );
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::GenericEffect { .. })),
+        "no bare board-wide static survives: {effects:?}"
+    );
 }
 
 /// CR 609.4b: a single-kind concession with NO cast grant before it
@@ -100165,11 +100241,14 @@ fn mana_spend_rider_grammar() {
             "Mana of any color can be spent to cast that spell",
             Some(Concession(ManaSpendPermission::AnyColor)),
         ),
-        // Narrower than "mana": reported as a single kind.
+        // One type of mana: the concession carries it.
         (
             "you may spend colorless mana as though it were mana of any color to cast that spell",
-            Some(SingleKind),
+            Some(Concession(ManaSpendPermission::AnyColorFrom(
+                crate::types::mana::ManaType::Colorless,
+            ))),
         ),
+        // Narrower than "mana" by its source: reported as a single kind.
         (
             "you may spend mana from snow sources as though it were mana of any color to cast \
              those spells",
@@ -103649,7 +103728,6 @@ fn perpetual_pt_unmodelable_subject_or_amount_is_unimplemented() {
         "Creature cards in your graveyard perpetually get +X/+X, where X is the number of lands you control.",
         "Creatures you control perpetually get +1/+1.",
         "Creatures you control and creature cards in your hand perpetually get +1/+1.",
-        "The topmost creature card in your library perpetually gets +1/+1.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
@@ -103658,6 +103736,41 @@ fn perpetual_pt_unmodelable_subject_or_amount_is_unimplemented() {
             def.effect
         );
     }
+}
+
+/// CR 401.2: "the topmost creature card in your library perpetually gets
+/// +1/+1" (Dalkovan Outrider) names ONE card — the first creature card from
+/// the top — through `FilterProp::TopmostInLibrary`, edited as an untargeted
+/// population with the fixed delta.
+#[test]
+fn perpetual_pt_topmost_library_card_is_modeled() {
+    let def = parse_effect_chain(
+        "The topmost creature card in your library perpetually gets +1/+1.",
+        AbilityKind::Spell,
+    );
+    let Effect::ApplyPerpetual {
+        target: TargetFilter::Typed(typed),
+        modification:
+            PerpetualModification::ModifyPowerToughness {
+                power, toughness, ..
+            },
+        selection: crate::types::ability::PerpetualSelection::All,
+    } = def.effect.as_ref()
+    else {
+        panic!("expected an untargeted perpetual edit: {:?}", def.effect);
+    };
+    assert_eq!(*power, QuantityExpr::Fixed { value: 1 });
+    assert_eq!(*toughness, QuantityExpr::Fixed { value: 1 });
+    assert!(typed.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::InZone {
+            zone: Zone::Library
+        }
+    )));
+    assert!(typed
+        .properties
+        .iter()
+        .any(|prop| matches!(prop, FilterProp::TopmostInLibrary { .. })));
 }
 
 /// CR 120.3 + CR 608.2f: "each A and each B" object-type lists name ONE set of
@@ -110858,6 +110971,52 @@ mod bare_pronoun_after_object_creation_tests {
                 serde_json::json!({ "type": "DeclaredPlayer", "group": group })
             };
             assert_eq!(*reference, expected, "{text}: {json}");
+        }
+    }
+
+    /// CR 608.2d + CR 109.5: "each opponent who didn't" after an offer to each opponent
+    /// names the opponents who declined it, bare or with the offer restated.
+    #[test]
+    fn damage_to_each_opponent_who_didnt_reads_the_declined_offer() {
+        for text in [
+            "Each opponent may discard a card or sacrifice a permanent of their choice. Row deals 3 damage to each opponent who didn't.",
+            "Each opponent may sacrifice a nonland permanent of their choice or discard a card. Then Row deals 2 damage to each opponent who didn't sacrifice a permanent or discard a card this way.",
+        ] {
+            let json = chain_json(text);
+            let mut damage = Vec::new();
+            effect_nodes(&json, "DamageEachPlayer", &mut damage);
+            assert_eq!(damage.len(), 1, "reach guard: the damage node: {text}: {json}");
+            assert_eq!(
+                damage[0]["player_filter"],
+                serde_json::json!({
+                    "type": "AllExcept",
+                    "exclude": {
+                        "type": "PerformedActionThisWay",
+                        "relation": { "type": "All" },
+                        "action": "AcceptedOptionalEffect"
+                    },
+                    "relation": { "type": "Opponent" }
+                }),
+                "{text}: {json}"
+            );
+            assert_eq!(json[0]["optional"], true, "the offer stays a may: {text}: {json}");
+        }
+    }
+
+    /// Without an offer right before it, "who didn't" names no one and fails closed.
+    #[test]
+    fn damage_to_each_opponent_who_didnt_without_an_offer_fails_closed() {
+        for text in [
+            "Each opponent discards a card. Row deals 3 damage to each opponent who didn't.",
+            "Row deals 3 damage to each opponent who didn't.",
+        ] {
+            let json = chain_json(text);
+            let mut damage = Vec::new();
+            effect_nodes(&json, "DamageEachPlayer", &mut damage);
+            assert!(damage.is_empty(), "{text}: {json}");
+            let mut gaps = Vec::new();
+            effect_nodes(&json, "Unimplemented", &mut gaps);
+            assert!(!gaps.is_empty(), "the clause stays a gap: {text}: {json}");
         }
     }
 
@@ -130950,4 +131109,393 @@ fn announce_locked_where_x_count_slot_reads_the_announced_x() {
     };
     assert_ne!(*count, x, "an unlocked count is bound in the slot");
     assert!(unlocked.announced_x.is_none());
+}
+
+/// CR 115.1c + CR 115.4 + CR 608.2c: "Choose any target, then … ~ deals damage
+/// to that permanent or player" — the damage names the target the designation
+/// declared, not a player chosen anew (Heretic's Punishment). Without a
+/// designation earlier in the ability, the recipient is left as read.
+#[test]
+fn damage_to_that_permanent_or_player_binds_the_designated_target() {
+    let def = parse_effect_chain(
+        "Choose any target, then mill three cards. ~ deals damage to that permanent or player equal to the greatest mana value among the milled cards.",
+        AbilityKind::Activated,
+    );
+    assert_eq!(
+        *def.effect,
+        Effect::TargetOnly {
+            target: TargetFilter::Any
+        }
+    );
+    let mill = def.sub_ability.as_deref().expect("mill follows");
+    assert!(
+        matches!(&*mill.effect, Effect::Mill { .. }),
+        "{:?}",
+        mill.effect
+    );
+    let damage = mill.sub_ability.as_deref().expect("damage follows");
+    let Effect::DealDamage { target, amount, .. } = &*damage.effect else {
+        panic!("{:?}", damage.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTargetSlot { index: 0 });
+    assert_eq!(damage.declares_chosen_group, None);
+    assert!(
+        matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(_)
+            }
+        ),
+        "{amount:?}"
+    );
+
+    // Erratic Explosion: the reveal in between names other cards, and the
+    // damage still reads the declared slot.
+    let erratic = parse_effect_chain(
+        "Choose any target. Reveal cards from the top of your library until you reveal a nonland card. ~ deals damage equal to that card's mana value to that permanent or player.",
+        AbilityKind::Spell,
+    );
+    let reveal = erratic.sub_ability.as_deref().expect("reveal follows");
+    let damage = reveal.sub_ability.as_deref().expect("damage follows");
+    let Effect::DealDamage { target, .. } = &*damage.effect else {
+        panic!("{:?}", damage.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTargetSlot { index: 0 });
+
+    let undesignated = parse_effect_chain(
+        "Mill three cards. ~ deals 2 damage to that permanent or player.",
+        AbilityKind::Activated,
+    );
+    let damage = undesignated.sub_ability.as_deref().expect("damage follows");
+    let Effect::DealDamage { target, .. } = &*damage.effect else {
+        panic!("{:?}", damage.effect);
+    };
+    assert!(
+        !matches!(
+            target,
+            TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
+        ),
+        "{target:?}"
+    );
+}
+
+/// CR 120.1 + CR 608.2c: "deals damage to target creature equal to the damage
+/// already dealt to it this turn" (Whipkeeper) — "it" is the declared
+/// recipient, so the count reads that target's damage records. A recipient
+/// that is not a declared object target leaves the pronoun's ordinary reading.
+#[test]
+fn damage_equal_to_damage_dealt_to_it_reads_the_declared_recipient() {
+    use crate::types::ability::{DamageChannel, DamageKindFilter};
+
+    let def = parse_effect_chain(
+        "~ deals damage to target creature equal to the damage already dealt to it this turn.",
+        AbilityKind::Activated,
+    );
+    let Effect::DealDamage { amount, target, .. } = &*def.effect else {
+        panic!("{:?}", def.effect);
+    };
+    assert!(matches!(target, TargetFilter::Typed(_)), "{target:?}");
+    assert_eq!(
+        *amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::DamageDealtThisTurn {
+                source: Box::new(TargetFilter::Any),
+                target: Box::new(TargetFilter::ParentTarget),
+                aggregate: AggregateFunction::Sum,
+                group_by: None,
+                damage_kind: DamageKindFilter::Any,
+                channel: DamageChannel::Total,
+            }
+        }
+    );
+
+    let each = parse_effect_chain(
+        "~ deals damage to each opponent equal to the damage already dealt to it this turn.",
+        AbilityKind::Activated,
+    );
+    assert!(
+        !format!("{:?}", each.effect).contains("ParentTarget"),
+        "{:?}",
+        each.effect
+    );
+}
+
+/// CR 101.4 + CR 608.2c + CR 109.5: "Each player with the highest number loses
+/// that much life. If you are one of those players, …" (Menacing Ogre) — "that
+/// much" is each such player's own chosen number, and the gate asks whether
+/// you are among the players the clause before named. With no earlier player
+/// scope, "those players" has no antecedent and the gate is not read.
+#[test]
+fn one_of_those_players_gate_reads_the_prior_player_scope() {
+    let def = parse_effect_chain(
+        "Each player secretly chooses a number. Then those numbers are revealed. Each player with the highest number loses that much life. If you are one of those players, draw a card.",
+        AbilityKind::Spell,
+    );
+    let lose = def
+        .sub_ability
+        .as_deref()
+        .and_then(|reveal| reveal.sub_ability.as_deref())
+        .expect("reveal then life loss");
+    let Effect::LoseLife { amount, .. } = &*lose.effect else {
+        panic!("{:?}", lose.effect);
+    };
+    assert_eq!(
+        *amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::PlayerChosenNumber {
+                player: PlayerScope::ScopedPlayer,
+            }
+        }
+    );
+    let scope = lose.player_scope.clone().expect("highest-number scope");
+    let draw = lose.sub_ability.as_deref().expect("gated draw");
+    assert!(
+        matches!(&*draw.effect, Effect::Draw { .. }),
+        "{:?}",
+        draw.effect
+    );
+    assert_eq!(
+        draw.condition,
+        Some(AbilityCondition::ScopedPlayerMatches { filter: scope })
+    );
+
+    let bare = parse_effect_chain(
+        "If you are one of those players, draw a card.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !format!("{bare:?}").contains("ScopedPlayerMatches"),
+        "{bare:?}"
+    );
+}
+
+/// CR 201.4a + CR 205.2a: the characteristic of "choose a <characteristic> card
+/// name" — one card type, one negated card type, or negated card types that
+/// must all hold. A supertype or a list mixing a plain type has no single type
+/// filter and is refused.
+#[test]
+fn card_name_choice_characteristic_reads_card_type_lists() {
+    use crate::types::ability::TypeFilter;
+    let read = |text: &str| {
+        super::parse_open_card_name_choice(text)
+            .ok()
+            .filter(|(rest, _)| rest.is_empty())
+            .map(|(_, characteristic)| characteristic)
+    };
+    assert_eq!(
+        read("an artifact card name"),
+        Some(Some(TypeFilter::Artifact))
+    );
+    assert_eq!(
+        read("a nonland card name"),
+        Some(Some(TypeFilter::Non(Box::new(TypeFilter::Land))))
+    );
+    assert_eq!(
+        read("a nonartifact, nonland card name"),
+        Some(Some(TypeFilter::Non(Box::new(TypeFilter::AnyOf(vec![
+            TypeFilter::Artifact,
+            TypeFilter::Land,
+        ])))))
+    );
+    assert_eq!(
+        read("a noncreature, nonland card name"),
+        Some(Some(TypeFilter::Non(Box::new(TypeFilter::AnyOf(vec![
+            TypeFilter::Creature,
+            TypeFilter::Land,
+        ])))))
+    );
+    assert_eq!(read("a card name"), Some(None));
+    assert_eq!(read("any card name"), Some(None));
+    assert_eq!(read("a nonbasic land card name"), None);
+    assert_eq!(read("a creature, nonland card name"), None);
+}
+
+/// CR 602.5b: "Activate no more times each turn than <quantity>" (Withering
+/// Wisps) records a per-turn activation limit read from the game; "no more
+/// than twice each turn" keeps its fixed limit.
+#[test]
+fn activation_limit_each_turn_reads_a_quantity() {
+    use crate::types::ability::ActivationRestriction;
+    let limits = |oracle: &str| {
+        let parsed = parse_oracle_text(oracle, "Probe", &[], &["Enchantment".to_string()], &[]);
+        parsed.abilities[0]
+            .activation_restrictions
+            .iter()
+            .filter_map(|r| match r {
+                ActivationRestriction::MaxTimesEachTurn { count } => Some(count.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let dynamic = limits(
+        "{B}: ~ deals 1 damage to each player. Activate no more times each turn than the number of snow Swamps you control.",
+    );
+    assert!(
+        matches!(
+            dynamic.as_slice(),
+            [QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { .. }
+            }]
+        ),
+        "{dynamic:?}"
+    );
+    assert_eq!(
+        limits("{B}: ~ deals 1 damage to each player. Activate no more than twice each turn."),
+        vec![QuantityExpr::Fixed { value: 2 }]
+    );
+}
+
+/// CR 608.2c + CR 701.20a: a trailing "if you revealed it this way" after an
+/// optional reveal gates the instruction on the reveal (Fisher's Talent), the
+/// same gate the leading "If you revealed it this way," form builds; the
+/// following "Then draw a card" stays unconditional.
+#[test]
+fn trailing_revealed_it_this_way_gates_on_the_optional_reveal() {
+    let text = "At the beginning of your upkeep, look at the top card of your library. You may reveal it if it's a land card. Create a 1/1 blue Fish creature token if you revealed it this way. Then draw a card.";
+    for leading in [false, true] {
+        let text = if leading {
+            text.replace(
+                "Create a 1/1 blue Fish creature token if you revealed it this way.",
+                "If you revealed it this way, create a 1/1 blue Fish creature token.",
+            )
+        } else {
+            text.to_string()
+        };
+        let parsed = parse_oracle_text(
+            &text,
+            "Fisher Probe",
+            &[],
+            &["Enchantment".to_string()],
+            &[],
+        );
+        let mut node = parsed.triggers[0].execute.as_deref();
+        let mut token = None;
+        let mut draw = None;
+        while let Some(def) = node {
+            match def.effect.as_ref() {
+                Effect::Token { .. } => token = Some(def),
+                Effect::Draw { .. } => draw = Some(def),
+                _ => {}
+            }
+            node = def.sub_ability.as_deref();
+        }
+        let token = token.expect("the Fish token instruction");
+        assert_eq!(
+            token.condition,
+            Some(AbilityCondition::effect_performed()),
+            "leading={leading}"
+        );
+        assert_eq!(draw.expect("the draw").condition, None, "leading={leading}");
+    }
+}
+
+/// CR 608.2d + CR 708.3 + CR 708.2a: "return ... to the battlefield face up
+/// or face down" (Deathmist Raptor) is a choice between the face-up return
+/// and the face-down return (vanilla 2/2 profile), both moving the same
+/// object; a plain face-down return stays a single face-down `ChangeZone`.
+#[test]
+fn entry_face_choice_offers_face_up_or_face_down_return() {
+    let def = parse_effect_chain(
+        "return this card from your graveyard to the battlefield face up or face down",
+        AbilityKind::Spell,
+    );
+    let Effect::ChooseOneOf {
+        branches, chooser, ..
+    } = &*def.effect
+    else {
+        panic!("expected a face choice, got {:?}", def.effect);
+    };
+    assert_eq!(*chooser, PlayerFilter::Controller);
+    let faces: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::ChangeZone {
+                origin,
+                destination,
+                target,
+                face_down_profile,
+                ..
+            } => {
+                assert_eq!(*origin, Some(Zone::Graveyard));
+                assert_eq!(*destination, Zone::Battlefield);
+                assert_eq!(*target, TargetFilter::SelfRef);
+                face_down_profile.clone()
+            }
+            other => panic!("expected a battlefield return, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        faces,
+        vec![
+            None,
+            Some(crate::types::ability::FaceDownProfile::vanilla_2_2())
+        ]
+    );
+
+    let control = parse_effect_chain(
+        "return this card from your graveyard to the battlefield face down",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*control.effect,
+        Effect::ChangeZone {
+            face_down_profile: Some(_),
+            ..
+        }
+    ));
+}
+
+/// CR 608.2d: "each player chooses up to <count> <objects> they control" is a
+/// resolution-time pick each seat makes in turn, bounded from zero to `count`,
+/// not an announce-time target slot. Reverting the strip exemption returns the
+/// `TargetOnly` root with an up-to `multi_target`, where only the controller
+/// announces.
+#[test]
+fn scoped_up_to_object_choice_is_a_resolution_time_pick() {
+    // Synthetic minimal pair on the quantifier: the exact count already lowers
+    // to a per-seat pick, so the up-to form must reach the same head.
+    for (oracle, cardinality, min) in [
+        (
+            "Each player chooses up to six lands they control. Destroy all lands that weren't chosen this way.",
+            ObjectSelectionCardinality::UpTo { count: 6 },
+            0,
+        ),
+        (
+            "Each player chooses six lands they control. Destroy all lands that weren't chosen this way.",
+            ObjectSelectionCardinality::Exactly { count: 6 },
+            6,
+        ),
+        (
+            "Each player chooses up to one creature they control. Destroy all creatures that weren't chosen this way.",
+            ObjectSelectionCardinality::UpTo { count: 1 },
+            0,
+        ),
+    ] {
+        let parsed = sorcery(oracle, "Scoped pick");
+        let root = &parsed.abilities[0];
+        let Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::ScopedPlayer,
+            filter: TargetFilter::Typed(filter),
+            min: got_min,
+            cardinality: Some(got),
+            ..
+        } = root.effect.as_ref()
+        else {
+            panic!("{oracle}: expected a per-seat pick, got {:?}", root.effect);
+        };
+        assert_eq!(*got, cardinality, "{oracle}");
+        assert_eq!(*got_min, min, "{oracle}");
+        assert_eq!(filter.controller, Some(ControllerRef::ScopedPlayer));
+        assert_eq!(root.player_scope, Some(PlayerFilter::All));
+        assert!(root.multi_target.is_none(), "{oracle}: no announced targets");
+    }
+    // Control: the singular "a creature" keeps its own zone-choice reading.
+    let single = sorcery(
+        "Each player chooses a creature they control. Destroy all creatures that weren't chosen this way.",
+        "Scoped single",
+    );
+    assert!(!matches!(
+        single.abilities[0].effect.as_ref(),
+        Effect::ChooseObjectsIntoTrackedSet { .. }
+    ));
 }

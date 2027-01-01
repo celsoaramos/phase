@@ -3976,6 +3976,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
+        | StaticMode::AdjustDieRolls { .. }
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss
@@ -3990,6 +3991,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+        | StaticMode::TargetsMustInclude { .. }
         | StaticMode::MaxUntapPerType { .. }
         | StaticMode::EntersWithAdditionalCounters { .. }
         | StaticMode::CountsAsNamed { .. }
@@ -8184,6 +8186,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
+        | StaticMode::AdjustDieRolls { .. }
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss
@@ -8198,6 +8201,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+        | StaticMode::TargetsMustInclude { .. }
         | StaticMode::MaxUntapPerType { .. }
         | StaticMode::EntersWithAdditionalCounters { .. }
         | StaticMode::CountsAsNamed { .. }
@@ -15128,7 +15132,9 @@ mod tests {
             &mut state,
             751,
             0,
-            vec![ActivationRestriction::MaxTimesEachTurn { count: 2 }],
+            vec![ActivationRestriction::MaxTimesEachTurn {
+                count: crate::types::ability::QuantityExpr::Fixed { value: 2 },
+            }],
         );
         let per_game = battlefield_creature_with_restrictions(
             &mut state,

@@ -3,6 +3,8 @@ use crate::types::ability::{
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
+use crate::types::identifiers::ObjectId;
+use crate::types::player::PlayerId;
 
 /// CR 701.20: Reveal a specific object to all players.
 ///
@@ -76,40 +78,8 @@ pub fn resolve(
                 card_ids: object_ids,
                 card_names,
             }),
-            // CR 701.20e: looking shows the card only to the specified player —
-            // the instruction's controller (and whoever controls them, CR 723.4). It is
-            // recorded as that player's knowledge of this exact object, which is
-            // what lets them see a face-down permanent another player controls
-            // (CR 708.5 forbids it otherwise); nothing is published to the table.
             CardDisclosure::Look => {
-                state.remember_card_identities(
-                    crate::game::turn_control::decision_audience_for_player(
-                        state,
-                        ability.controller,
-                    ),
-                    &object_ids,
-                );
-                // CR 406.3: once a player is allowed to look at a card exiled
-                // face down, they may keep looking at it while it stays in
-                // exile — and, per CR 406.3b, cast it if a permission lets them
-                // cast from among those cards ("Look at the cards in the other
-                // pile. You may cast a spell from among them" — Abstract
-                // Performance). The look link is that standing permission.
-                for &id in &object_ids {
-                    if state.objects.get(&id).is_some_and(|obj| {
-                        obj.zone == crate::types::zones::Zone::Exile && obj.face_down
-                    }) {
-                        crate::game::exile_links::push_look_link(
-                            state,
-                            id,
-                            ability.source_id,
-                            crate::types::game_state::LookGrant::Player {
-                                player: ability.controller,
-                            },
-                            ability.controller,
-                        );
-                    }
-                }
+                look_at(state, ability.controller, ability.source_id, &object_ids)
             }
         }
     }
@@ -123,13 +93,50 @@ pub fn resolve(
     Ok(())
 }
 
+/// CR 701.20e: looking shows the cards only to the specified player — the
+/// instruction's controller (and whoever controls them, CR 723.4). It is recorded
+/// as that player's knowledge of these exact objects, which is what lets them see a
+/// face-down permanent another player controls (CR 708.5 forbids it otherwise);
+/// nothing is published to the table.
+pub(crate) fn look_at(
+    state: &mut GameState,
+    controller: PlayerId,
+    source_id: ObjectId,
+    cards: &[ObjectId],
+) {
+    state.remember_card_identities(
+        crate::game::turn_control::decision_audience_for_player(state, controller),
+        cards,
+    );
+    // CR 406.3: once a player is allowed to look at a card exiled
+    // face down, they may keep looking at it while it stays in
+    // exile — and, per CR 406.3b, cast it if a permission lets them
+    // cast from among those cards ("Look at the cards in the other
+    // pile. You may cast a spell from among them" — Abstract
+    // Performance). The look link is that standing permission.
+    for &id in cards {
+        if state
+            .objects
+            .get(&id)
+            .is_some_and(|obj| obj.zone == crate::types::zones::Zone::Exile && obj.face_down)
+        {
+            crate::game::exile_links::push_look_link(
+                state,
+                id,
+                source_id,
+                crate::types::game_state::LookGrant::Player { player: controller },
+                controller,
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::game::zones::create_object;
     use crate::types::ability::TargetRef;
     use crate::types::identifiers::CardId;
-    use crate::types::player::PlayerId;
     use crate::types::zones::Zone;
 
     #[test]

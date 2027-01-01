@@ -577,6 +577,7 @@ pub(crate) fn spell_cast_record_for(
         // live candidate seam projects the linked copy while it still waits in
         // exile, and that object can only be cast as a prepare spell.
         prepared_copy_source: obj.prepared_copy_source,
+        turn_ordinal: 0,
     }
 }
 
@@ -1905,12 +1906,16 @@ fn activation_restriction_applies(
                     gates,
                 )
         }
-        // CR 602.5b: Per-turn activation count limit (e.g. "Activate only twice each turn").
+        // CR 602.5b: Per-turn activation count limit ("Activate no more than twice
+        // each turn"), or a limit read from the game as the ability is activated
+        // ("no more times each turn than the number of snow Swamps you control").
         ActivationRestriction::MaxTimesEachTurn { count } => {
-            key.as_ref()
+            let limit = crate::game::quantity::resolve_quantity(state, count, player, source_id);
+            let activated = key
+                .as_ref()
                 .and_then(|key| state.activated_abilities_this_turn.get(key).copied())
-                .unwrap_or(0)
-                < u32::from(*count)
+                .unwrap_or(0);
+            u32::try_from(limit).is_ok_and(|limit| activated < limit)
         }
         // CR 201.5a + CR 602.5c: the condition reads the granter stamped on the ability being activated.
         ActivationRestriction::RequiresCondition { condition } => {
@@ -2043,7 +2048,8 @@ fn casting_restriction_applies(
         CastingRestriction::CantSpendMana => true,
         // CR 601.2b / CR 601.2h: "Spend only ... on X" restricts how the cost is paid,
         // never when. Always satisfied here; enforced in the mana-payment path.
-        CastingRestriction::SpendOnlyOnX { .. } => true,
+        CastingRestriction::SpendOnlyOnX { .. }
+        | CastingRestriction::SpendOnlyManaProducedBy { .. } => true,
         // CR 107.3a + CR 601.2b: a bound on the announced X, never a timing gate;
         // enforced where the announcement's legal range is computed.
         CastingRestriction::AnnouncedXBound { .. } => true,
@@ -2115,6 +2121,7 @@ fn restriction_permits_cast_origin(
         | CastingRestriction::RequiresCondition { .. }
         | CastingRestriction::CantSpendMana
         | CastingRestriction::SpendOnlyOnX { .. }
+        | CastingRestriction::SpendOnlyManaProducedBy { .. }
         | CastingRestriction::AnnouncedXBound { .. } => true,
     }
 }
@@ -5097,6 +5104,7 @@ mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                turn_ordinal: 0,
             }]),
         );
 
@@ -5138,6 +5146,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
                 crate::types::game_state::SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -5157,6 +5166,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
                 crate::types::game_state::SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -5176,6 +5186,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
             ]),
         );

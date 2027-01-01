@@ -309,6 +309,80 @@ fn declared_target_controller_chooser(
     }
 }
 
+/// CR 608.2c + CR 608.2d: the objects "for each nonland permanent, choose a player at
+/// random" (Scrambleverse) repeats over, when the next instruction reads who was chosen
+/// for each. The game answers without a prompt, so all of them are settled here at once.
+fn random_assignment_members(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    choice_type: &ChoiceType,
+) -> Option<Vec<crate::types::identifiers::ObjectId>> {
+    let Some(crate::types::ability::QuantityExpr::Ref {
+        qty: crate::types::ability::QuantityRef::ObjectCount { filter },
+    }) = &ability.repeat_for
+    else {
+        return None;
+    };
+    let reads_assignment = ability.sub_ability.as_deref().is_some_and(|next| {
+        matches!(
+            next.effect,
+            Effect::GiveControl {
+                target: crate::types::ability::TargetFilter::ChoiceAssignment { .. },
+                ..
+            }
+        )
+    });
+    (choice_type.chooses_player() && reads_assignment).then(|| {
+        crate::game::quantity::object_count_matching_ids(
+            state,
+            filter,
+            &crate::game::filter::FilterContext::from_ability(ability),
+            ability.source_id,
+        )
+    })
+}
+
+/// CR 608.2c + CR 608.2d: pick a player at random for each of `members`, recording each pick
+/// as that object's. "Those permanents" in later instructions are the members.
+fn assign_random_players(
+    state: &mut GameState,
+    ability: &mut ResolvedAbility,
+    choice_type: &ChoiceType,
+    members: Vec<crate::types::identifiers::ObjectId>,
+    events: &mut Vec<GameEvent>,
+) {
+    ability.repeat_for = None;
+    for &member in &members {
+        let options = compute_options(
+            state,
+            choice_type,
+            ability.controller,
+            ability.source_id,
+            ability.trigger_source.as_ref(),
+            ability.source_incarnation,
+            &ability.context.prior_player_choices,
+        );
+        // CR 609.3: with no player left to choose, this object gets none.
+        if options.is_empty() {
+            break;
+        }
+        let index = state
+            .rng
+            .draw(RandomDraw::Outcome)
+            .random_range(0..options.len());
+        if let Ok(player) = options[index].parse::<u8>() {
+            ability.bind_pending_choice_member(member);
+            ability.record_prior_player_choice(PlayerId(player));
+        }
+    }
+    super::publish_fresh_tracked_set(state, members);
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::from(&ability.effect),
+        source_id: ability.source_id,
+        subject: None,
+    });
+}
+
 pub(crate) fn resolve_random_in_chain(
     state: &mut GameState,
     ability: &mut ResolvedAbility,
@@ -326,6 +400,11 @@ pub(crate) fn resolve_random_in_chain(
         } => (choice_type.clone(), *persist),
         _ => return false,
     };
+
+    if let Some(members) = random_assignment_members(state, ability, &choice_type) {
+        assign_random_players(state, ability, &choice_type, members, events);
+        return true;
+    }
 
     let options = compute_options(
         state,

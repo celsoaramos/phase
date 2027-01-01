@@ -131,6 +131,8 @@ fn spell_meta(types: &[&str]) -> SpellMeta {
         has_x_in_cost: false,
         is_face_down: false,
         cant_spend_mana: false,
+        mana_sources: None,
+        was_kicked: false,
         spend_only_on_x_colors: None,
         spend_only_on_x_generic_count: 0,
         caster_relation: Default::default(),

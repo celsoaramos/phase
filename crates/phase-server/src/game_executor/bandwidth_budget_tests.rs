@@ -707,6 +707,7 @@ impl ScriptedGame {
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
             | WaitingFor::FirstDrawRevealChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }

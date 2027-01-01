@@ -41,7 +41,7 @@ pub fn resolve_and_apply_ledger_edit(
 pub fn record_spell_cast(
     state: &mut GameState,
     player: PlayerId,
-    record: SpellCastRecord,
+    mut record: SpellCastRecord,
 ) -> Result<CastOccurrence, ResolvedLedgerEditReplayInvariantError> {
     let expected_turn_history_len = history_len(
         state
@@ -55,6 +55,8 @@ pub fn record_spell_cast(
             .get(&player)
             .map_or(0, |history| history.len()),
     )?;
+    // CR 601.2i: this cast is the next one of the turn, across every player.
+    record.turn_ordinal = u32::from(state.spells_cast_this_turn) + 1;
     resolve_and_apply_ledger_edit(
         state,
         ResolvedLedgerEdit::SpellCast {

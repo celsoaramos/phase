@@ -2906,8 +2906,8 @@ fn activation_restriction_list_building_block() {
     for hostile in [
         // A single item belongs to the single-restriction authority.
         "during your turn",
-        // Paradox Kraken: the zone-vs-zone leaf has no grammar.
-        "if there are more cards in your graveyard than your library and only as a sorcery",
+        // A zone-vs-zone leaf against an opponent's zone has no grammar.
+        "if there are more cards in an opponent's graveyard than your library and only as a sorcery",
         // An item outside the restriction grammar.
         "one spark ability per turn, and only as a sorcery",
         // An unknown timing item.
@@ -3081,13 +3081,14 @@ fn restriction_list_with_unparsed_leg_stays_red() {
     );
 }
 
-/// CR 602.5: Paradox Kraken's zone-vs-zone condition has no grammar, so its
-/// whole two-item instruction stays red — the sorcery item is not committed
-/// on its own.
+/// CR 602.5: a zone-vs-zone condition with no grammar keeps the whole
+/// two-item instruction red — the sorcery item is not committed on its own.
 #[test]
-fn paradox_kraken_unparsed_leaf_keeps_whole_list_red() {
+fn zone_vs_zone_unparsed_leaf_keeps_whole_list_red() {
+    // Paradox Kraken's text with the left zone moved to an opponent's
+    // graveyard: that comparison has no grammar (only "your" on both sides).
     let r = parse(
-        "When this card is put into your graveyard from anywhere, conjure a card named Kraken Hatchling into your hand.\n{1}{U}: Return this card from your graveyard to the battlefield. Activate only if there are more cards in your graveyard than your library and only as a sorcery.",
+        "When this card is put into your graveyard from anywhere, conjure a card named Kraken Hatchling into your hand.\n{1}{U}: Return this card from your graveyard to the battlefield. Activate only if there are more cards in an opponent's graveyard than your library and only as a sorcery.",
         "Paradox Kraken",
         &[],
         &["Creature"],
@@ -25369,17 +25370,25 @@ fn mana_spend_restriction_colors_without_x_curly_apostrophe() {
     );
 }
 
-// CR 106.6: Volshe Tideturner is deferred with the `Kicked` follow-up — its
-// three-clause disjunction fails on the first fragment ("an instant"), so the
-// clause stays a loud gap rather than silently dropping the kicked branch.
+// CR 106.6 + CR 702.33d: Volshe Tideturner — the type union "an instant or
+// sorcery spell" is one clause beside "a kicked spell", and a kicked spell is a
+// property of the cast, never a spell type.
 #[test]
-fn mana_spend_restriction_volshe_trailing_disjunction_stays_gap() {
+fn mana_spend_restriction_volshe_type_union_beside_a_kicked_spell() {
     use crate::parser::oracle_effect::mana::parse_mana_spend_restriction;
+    use crate::types::ability::ManaSpendRestriction;
+    use crate::types::mana::SpellProperty;
     assert_eq!(
         parse_mana_spend_restriction(
             "spend this mana only to cast an instant or sorcery spell or a kicked spell"
         ),
-        None
+        Some((
+            vec![ManaSpendRestriction::Any(vec![
+                ManaSpendRestriction::SpellType("Instant or Sorcery".to_string()),
+                ManaSpendRestriction::SpellProperty(SpellProperty::Kicked),
+            ])],
+            vec![]
+        ))
     );
 }
 
@@ -39461,6 +39470,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         pile_source: crate::types::ability::PileSource::Battlefield,
         unchosen_pile_effect: Some(Box::new(ability("piles_unchosen"))),
         layout: Default::default(),
+        partitioner: crate::types::ability::PilePartitioner::Subject,
     }));
     tags.extend(["piles_chosen", "piles_unchosen"]);
 
@@ -41211,42 +41221,31 @@ fn divergent_transformations_repeats_reveal_until_and_scoped_shuffle_per_target(
 }
 
 /// CR 701.24c + CR 608.2c: a subject-elided "then shuffles the rest into their
-/// library" names a rest pile only its antecedent defines. After an
-/// exile-until (Wand of Wonder: the exiled misses) or a hand choice
+/// library" names a rest pile only its antecedent defines. After a hand choice
 /// (Worldpurge: the unchosen hand cards) that pile is NOT in the library, so a
-/// bare `Shuffle` would silently drop the move. Both keep the explicit
-/// `shuffle` gap until the rest-pile move is represented.
+/// bare `Shuffle` would silently drop the move. It keeps the explicit
+/// `shuffle` gap until the rest-pile move is represented. (After an exile-until,
+/// Wand of Wonder's exiled misses are moved back: mf_cobertura_20261231_dan6.)
 #[test]
 fn third_person_rest_shuffle_without_library_rest_pile_stays_an_explicit_gap() {
-    for (name, oracle, types) in [
-        (
-            "Wand of Wonder",
-            "{4}, {T}: Roll a d20. Each opponent exiles cards from the top of their library until they exile an instant or sorcery card, then shuffles the rest into their library. You may cast up to X instant and/or sorcery spells from among cards exiled this way without paying their mana costs.\n1—9 | X is one.\n10—19 | X is two.\n20 | X is three.",
-            "Artifact",
-        ),
-        (
-            "Worldpurge",
-            "Return all permanents to their owners' hands. Each player chooses up to seven cards in their hand, then shuffles the rest into their library. Each player loses all unspent mana.",
-            "Sorcery",
-        ),
-    ] {
-        let parsed = parse(oracle, name, &[], &[types], &[]);
-        let defs = reveal_chain_defs(&parsed.abilities[0]);
-        assert!(
-            defs.iter().any(|d| matches!(
-                &*d.effect,
-                Effect::Unimplemented { name, description: Some(text) }
-                    if name == "shuffle" && text.contains("shuffles the rest")
-            )),
-            "{name} must keep the explicit `shuffle` gap, got {defs:?}"
-        );
-        assert!(
-            !defs
-                .iter()
-                .any(|d| matches!(&*d.effect, Effect::Shuffle { .. })),
-            "{name} must not claim a bare library Shuffle, got {defs:?}"
-        );
-    }
+    let name = "Worldpurge";
+    let oracle = "Return all permanents to their owners' hands. Each player chooses up to seven cards in their hand, then shuffles the rest into their library. Each player loses all unspent mana.";
+    let parsed = parse(oracle, name, &[], &["Sorcery"], &[]);
+    let defs = reveal_chain_defs(&parsed.abilities[0]);
+    assert!(
+        defs.iter().any(|d| matches!(
+            &*d.effect,
+            Effect::Unimplemented { name, description: Some(text) }
+                if name == "shuffle" && text.contains("shuffles the rest")
+        )),
+        "{name} must keep the explicit `shuffle` gap, got {defs:?}"
+    );
+    assert!(
+        !defs
+            .iter()
+            .any(|d| matches!(&*d.effect, Effect::Shuffle { .. })),
+        "{name} must not claim a bare library Shuffle, got {defs:?}"
+    );
 }
 
 /// Printed Oracle text of M'Odo, the Gnarled Oracle (MTGJSON AtomicCards / Scryfall).
@@ -44952,7 +44951,8 @@ fn spell_replacement_lines_keep_their_routes_and_riders_join_the_spell() {
     assert_eq!(installed.event, ReplacementEvent::Moved);
     assert_eq!(installed.expiry, Some(RestrictionExpiry::EndOfTurn));
 
-    // Durational lead (Plagiarize): the draw replacement route.
+    // Durational lead (Plagiarize): the resolving spell installs the draw
+    // replacement on the player it targets, for the rest of the turn.
     let plagiarize = parse_oracle_text(
         "Until end of turn, if target player would draw a card, instead that player skips that draw and you draw a card.",
         "Plagiarize",
@@ -44961,13 +44961,37 @@ fn spell_replacement_lines_keep_their_routes_and_riders_join_the_spell() {
         &[],
     );
     assert!(
-        plagiarize
-            .replacements
-            .iter()
-            .any(|r| r.event == ReplacementEvent::Draw),
-        "Plagiarize keeps its draw replacement route: {:?}",
+        plagiarize.replacements.is_empty(),
+        "Plagiarize hosts nothing on the card: {:?}",
         plagiarize.replacements
     );
+    let spell = plagiarize.abilities.first().expect("Plagiarize is a spell");
+    assert!(
+        matches!(
+            spell.effect.as_ref(),
+            Effect::TargetOnly {
+                target: TargetFilter::Player
+            }
+        ),
+        "the spell declares the player target: {:?}",
+        spell.effect
+    );
+    let installed =
+        std::iter::successors(spell.sub_ability.as_deref(), |d| d.sub_ability.as_deref())
+            .find_map(|d| match d.effect.as_ref() {
+                Effect::AddTargetReplacement {
+                    replacement,
+                    target: TargetFilter::ParentTarget,
+                } => Some(replacement),
+                _ => None,
+            })
+            .expect("Plagiarize installs its draw replacement on the targeted player");
+    assert_eq!(installed.event, ReplacementEvent::Draw);
+    assert_eq!(installed.expiry, Some(RestrictionExpiry::EndOfTurn));
+    assert!(matches!(
+        installed.execute.as_deref().map(|e| e.effect.as_ref()),
+        Some(Effect::Draw { .. })
+    ));
 
     // Instruction + rider (Blind Fury): both halves on the spell, the doubler
     // installed by the resolution for the stated turn.

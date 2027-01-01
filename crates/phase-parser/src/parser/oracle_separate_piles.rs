@@ -31,10 +31,14 @@ use crate::parser::oracle_nom::error::OracleError;
 use crate::parser::oracle_nom::primitives::parse_number;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::types::ability::{
-    AbilityDefinition, AbilityKind, AggregateFunction, ControllerRef, Effect, EffectScope,
-    LibraryPosition, PileLayout, PilePick, PileSource, PlayerScope, QuantityExpr, TargetFilter,
-    TypeFilter, TypedFilter, VoterScope,
+    AbilityDefinition, AbilityKind, AggregateFunction, CardPlayMode, CardSelectionMode,
+    CastFromZoneDriver, ContinuousModification, ControllerRef, Duration, Effect, EffectScope,
+    FilterProp, LibraryPosition, PileLayout, PilePartitioner, PilePick, PileSource, PlayerScope,
+    QuantityExpr, ResolutionCastWindow, StaticDefinition, SubAbilityLink, TargetFilter, TypeFilter,
+    TypedFilter, VoterScope, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneOwner,
 };
+use crate::types::identifiers::TrackedSetId;
+use crate::types::statics::StaticMode;
 use crate::types::zones::{EtbTapState, Zone};
 
 use super::oracle_effect::parse_effect_chain_with_context_and_provenance;
@@ -64,12 +68,21 @@ pub(crate) fn parse_separate_into_piles_ir(
     kind: AbilityKind,
     ctx: &ParseContext,
 ) -> Option<PileIr> {
+    if let Some((effect, then)) = try_parse_pile_choice_restricts_combat(text, kind) {
+        return Some(
+            PileIr::new(effect)
+                .with_then(Some(then))
+                .with_source(text)
+                .with_context(ctx),
+        );
+    }
     // Try the reveal-from-library shape first (Fact or Fiction family).
     let mut history = Vec::new();
     let effect = try_parse_reveal_separate(text, kind)
         .or_else(|| try_parse_target_player_separate(text, kind))
         .or_else(|| try_parse_each_player_separate(text, kind))
         .or_else(|| try_parse_each_player_separate_pick_at_random(text, kind))
+        .or_else(|| try_parse_controller_separates_graveyard(text, kind))
         .or_else(|| {
             // Fall through to the battlefield partition shape (Make an Example family).
             let (rest, partition_subject) = parse_separates_line(text)?;
@@ -124,6 +137,7 @@ pub(crate) fn parse_separate_into_piles_ir(
                 pile_source: crate::types::ability::PileSource::Battlefield,
                 unchosen_pile_effect: None,
                 layout: PileLayout::default(),
+                partitioner: PilePartitioner::Subject,
             })
         })?;
 
@@ -157,6 +171,21 @@ fn try_parse_target_player_separate(text: &str, kind: AbilityKind) -> Option<Eff
     .parse(text);
     let (rest, object_filter) = res.ok()?;
     let rest = rest.trim_start_matches('.').trim_start();
+    // CR 700.3 + CR 608.2c: "Destroy all creatures in the pile of that player's
+    // choice. They can't be regenerated." (Do or Die) — the target player picks
+    // the pile and the instruction itself acts on that pile's members.
+    if let Some(chosen_pile_effect) = parse_target_player_chosen_pile_instruction(rest, kind) {
+        return Some(Effect::SeparateIntoPiles {
+            partition_subject: VoterScope::TargetPlayerByController,
+            object_filter,
+            chooser: PlayerScope::Target,
+            chosen_pile_effect: Box::new(chosen_pile_effect),
+            pile_source: PileSource::Battlefield,
+            unchosen_pile_effect: None,
+            layout: PileLayout::default(),
+            partitioner: PilePartitioner::Subject,
+        });
+    }
     // "That player <verb> all <noun> in the pile of their choice." — the verb
     // clause is parsed by the chain parser once the pile tail is removed.
     let res: nom::IResult<&str, &str, OracleError<'_>> = nom::sequence::terminated(
@@ -190,7 +219,31 @@ fn try_parse_target_player_separate(text: &str, kind: AbilityKind) -> Option<Eff
         pile_source: PileSource::Battlefield,
         unchosen_pile_effect: None,
         layout: PileLayout::default(),
+        partitioner: PilePartitioner::Subject,
     })
+}
+
+/// CR 700.3 + CR 608.2c: "<Mass instruction> in the pile of that player's
+/// choice[. They can't be regenerated.]" — the imperative form of the target
+/// player's pile choice. The mass instruction is lowered to its per-member form
+/// by [`parse_mass_pile_disposition`]; a trailing rider sentence folds into it.
+fn parse_target_player_chosen_pile_instruction(
+    text: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let res: nom::IResult<&str, &str, OracleError<'_>> = nom::sequence::terminated(
+        nom::bytes::complete::take_until(" in the pile of that player's choice"),
+        (tag(" in the pile of that player's choice"), opt(tag("."))),
+    )
+    .parse(text);
+    let (rider, instruction) = res.ok()?;
+    let rider = rider.trim().trim_end_matches('.');
+    let clause = if rider.is_empty() {
+        instruction.to_string()
+    } else {
+        format!("{instruction}. {rider}")
+    };
+    parse_mass_pile_disposition(&clause, kind)
 }
 
 /// CR 700.3 + CR 102.2 + CR 608.2c: "Each player separates all [permanents] they
@@ -245,6 +298,7 @@ fn try_parse_each_player_separate(text: &str, kind: AbilityKind) -> Option<Effec
         pile_source: PileSource::Battlefield,
         unchosen_pile_effect: Some(Box::new(parse_mass_pile_disposition(other, kind)?)),
         layout: PileLayout::default(),
+        partitioner: PilePartitioner::Subject,
     })
 }
 
@@ -302,7 +356,247 @@ fn try_parse_each_player_separate_pick_at_random(text: &str, kind: AbilityKind) 
             count,
             pick: PilePick::AtRandom,
         },
+        partitioner: PilePartitioner::Subject,
     })
+}
+
+/// CR 700.3 + CR 608.2c + CR 508.1c / CR 509.1b: "[For each defending player,]
+/// separate all <creatures> that player controls into two piles [and that
+/// player chooses one]. Only <creatures> in <the chosen pile(s) | the pile of
+/// their choice> can <attack|block> this turn." (Fight or Flight, Stand or
+/// Fall). The controller separates the objects of "that player" — the player
+/// the trigger names, or each defending player (CR 802.2: every opponent of
+/// the attacking player) — and that player picks one of their piles; every
+/// object not in a chosen pile, including one that becomes a creature later
+/// (CR 611.2c), can't attack or block this turn.
+fn try_parse_pile_choice_restricts_combat(
+    text: &str,
+    kind: AbilityKind,
+) -> Option<(Effect, AbilityDefinition)> {
+    // "that player chooses one" after the separation, or "the pile of their
+    // choice" in the restriction: exactly one of them names the chooser.
+    #[derive(Clone, Copy, PartialEq)]
+    enum ChosenPileRef {
+        Chosen,
+        OfTheirChoice,
+    }
+    let res: nom::IResult<&str, (Option<&str>, &str, Option<&str>), OracleError<'_>> = (
+        opt(tag_no_case("for each defending player, ")),
+        nom::sequence::delimited(
+            tag_no_case("separate all "),
+            nom::bytes::complete::take_until(" that player controls into two piles"),
+            tag(" that player controls into two piles"),
+        ),
+        opt(tag(" and that player chooses one")),
+    )
+        .parse(text);
+    let (rest, (each_defending, population, chooses_one)) = res.ok()?;
+    let res: nom::IResult<&str, (&str, ChosenPileRef, StaticMode), OracleError<'_>> = (
+        nom::sequence::delimited(
+            (
+                tag("."),
+                nom::character::complete::multispace0,
+                tag_no_case("only "),
+            ),
+            nom::bytes::complete::take_until(" in the "),
+            tag(" in "),
+        ),
+        alt((
+            value(
+                ChosenPileRef::OfTheirChoice,
+                tag("the pile of their choice"),
+            ),
+            value(
+                ChosenPileRef::Chosen,
+                alt((tag("the chosen piles"), tag("the chosen pile"))),
+            ),
+        )),
+        nom::sequence::delimited(
+            tag(" can "),
+            alt((
+                value(StaticMode::CantAttack, tag("attack")),
+                value(StaticMode::CantBlock, tag("block")),
+            )),
+            (tag(" this turn"), opt(tag("."))),
+        ),
+    )
+        .parse(rest);
+    let (after, (restricted, pile_ref, mode)) = res.ok()?;
+    if !after.trim().is_empty() {
+        return None;
+    }
+    // The chooser is named once: by "and that player chooses one" before "the
+    // chosen pile(s)", or by "the pile of their choice" alone.
+    let names_chooser = match pile_ref {
+        ChosenPileRef::Chosen => chooses_one.is_some(),
+        ChosenPileRef::OfTheirChoice => chooses_one.is_none(),
+    };
+    if !names_chooser {
+        return None;
+    }
+    let (object_filter, tail) = parse_type_phrase_folding(population);
+    if !tail.trim().is_empty() || !matches!(object_filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let (restricted_filter, tail) = parse_type_phrase_folding(restricted);
+    let TargetFilter::Typed(mut restricted_typed) = restricted_filter else {
+        return None;
+    };
+    if !tail.trim().is_empty() {
+        return None;
+    }
+    // CR 608.2c: the chosen piles are the set the pile choice publishes.
+    restricted_typed.properties.push(FilterProp::Not {
+        prop: Box::new(FilterProp::InTrackedSet {
+            id: TrackedSetId(0),
+        }),
+    });
+    let restriction = StaticDefinition::new(mode.clone())
+        .affected(TargetFilter::Typed(restricted_typed))
+        .modifications(vec![ContinuousModification::AddStaticMode {
+            mode: mode.clone(),
+        }])
+        .description(match mode {
+            StaticMode::CantAttack => "can't attack".to_string(),
+            _ => "can't block".to_string(),
+        });
+    let mut then = AbilityDefinition::new(
+        kind,
+        Effect::GenericEffect {
+            static_abilities: vec![restriction],
+            duration: Some(Duration::UntilEndOfTurn),
+            target: None,
+            end_cost: None,
+        },
+    );
+    then.duration = Some(Duration::UntilEndOfTurn);
+    let effect = Effect::SeparateIntoPiles {
+        partition_subject: if each_defending.is_some() {
+            VoterScope::EachOpponent
+        } else {
+            VoterScope::ScopedPlayer
+        },
+        object_filter,
+        chooser: PlayerScope::ScopedPlayer,
+        // The choice itself does nothing to the chosen pile; the restriction
+        // that follows reads it.
+        chosen_pile_effect: Box::new(AbilityDefinition::new(kind, Effect::NoOp)),
+        pile_source: PileSource::Battlefield,
+        unchosen_pile_effect: None,
+        layout: PileLayout::default(),
+        partitioner: PilePartitioner::Controller,
+    };
+    Some((effect, then))
+}
+
+/// CR 404.1 + CR 700.3 + CR 608.2d: "Separate all <cards> in your graveyard into
+/// two piles. <Move> the pile of <chooser>'s choice and <move> the other
+/// <destination>." (Death or Glory). The controller separates the cards in
+/// their own graveyard; the named player picks the pile the first instruction
+/// moves, and the second instruction moves the other pile.
+fn try_parse_controller_separates_graveyard(text: &str, kind: AbilityKind) -> Option<Effect> {
+    let res: nom::IResult<&str, &str, OracleError<'_>> = nom::sequence::delimited(
+        tag_no_case("separate all "),
+        nom::bytes::complete::take_until(" in your graveyard into two piles"),
+        (
+            tag(" in your graveyard into two piles"),
+            opt(tag(".")),
+            nom::character::complete::multispace0,
+        ),
+    )
+    .parse(text);
+    let (rest, population) = res.ok()?;
+    let (object_filter, tail) = parse_type_phrase_folding(population);
+    if !tail.trim().is_empty() || !matches!(object_filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let res: nom::IResult<&str, ((Zone, PlayerScope), (Zone, ())), OracleError<'_>> = (
+        |i| parse_pile_move(i, parse_pile_of_choice),
+        nom::sequence::preceded(tag_no_case(" and "), |i| {
+            parse_pile_move(i, parse_the_other_pile)
+        }),
+    )
+        .parse(rest);
+    let (after, ((chosen_zone, chooser), (other_zone, ()))) = res.ok()?;
+    if !after.trim_start_matches('.').trim().is_empty() {
+        return None;
+    }
+    Some(Effect::SeparateIntoPiles {
+        partition_subject: VoterScope::Controller,
+        object_filter,
+        chooser,
+        chosen_pile_effect: Box::new(AbilityDefinition::new(
+            kind,
+            make_change_zone_effect(chosen_zone),
+        )),
+        pile_source: PileSource::Graveyard,
+        unchosen_pile_effect: Some(Box::new(AbilityDefinition::new(
+            kind,
+            make_change_zone_effect(other_zone),
+        ))),
+        layout: PileLayout::default(),
+        partitioner: PilePartitioner::Subject,
+    })
+}
+
+/// CR 608.2d + CR 700.3: "the pile of an opponent's choice" / "the pile of your
+/// choice" — the pile the named player picks. An opponent's pick is made by an
+/// opponent the controller chooses.
+fn parse_pile_of_choice(input: &str) -> nom::IResult<&str, PlayerScope, OracleError<'_>> {
+    nom::sequence::preceded(
+        tag_no_case("the pile of "),
+        alt((
+            value(
+                PlayerScope::Opponent {
+                    aggregate: AggregateFunction::Max,
+                },
+                tag_no_case("an opponent's choice"),
+            ),
+            value(PlayerScope::Controller, tag_no_case("your choice")),
+        )),
+    )
+    .parse(input)
+}
+
+/// "the other" / "the rest": the pile not picked.
+fn parse_the_other_pile(input: &str) -> nom::IResult<&str, (), OracleError<'_>> {
+    value((), alt((tag_no_case("the other"), tag_no_case("the rest")))).parse(input)
+}
+
+/// CR 700.3b: a zone move said of a pile, which moves each card of it: "exile
+/// <pile>", "return <pile> to the battlefield" or "to your hand", "put <pile>
+/// into your hand" or "into your graveyard".
+fn parse_pile_move<'a, O>(
+    input: &'a str,
+    pile: fn(&'a str) -> nom::IResult<&'a str, O, OracleError<'a>>,
+) -> nom::IResult<&'a str, (Zone, O), OracleError<'a>> {
+    alt((
+        nom::sequence::preceded(tag_no_case("exile "), pile).map(|o| (Zone::Exile, o)),
+        nom::sequence::preceded(
+            tag_no_case("return "),
+            (
+                pile,
+                alt((
+                    value(Zone::Battlefield, tag_no_case(" to the battlefield")),
+                    value(Zone::Hand, tag_no_case(" to your hand")),
+                    value(Zone::Hand, tag_no_case(" to their owner's hand")),
+                )),
+            ),
+        )
+        .map(|(o, zone)| (zone, o)),
+        nom::sequence::preceded(
+            tag_no_case("put "),
+            (
+                pile,
+                alt((
+                    value(Zone::Hand, tag_no_case(" into your hand")),
+                    value(Zone::Graveyard, tag_no_case(" into your graveyard")),
+                )),
+            ),
+        )
+        .map(|(o, zone)| (zone, o)),
+    ))
+    .parse(input)
 }
 
 /// CR 700.3 + CR 608.2c: "Destroy all lands" / "Tap all lands", said of a pile,
@@ -471,6 +765,7 @@ fn try_parse_reveal_separate(text: &str, kind: AbilityKind) -> Option<Effect> {
         pile_source: PileSource::RevealedFromLibraryTop { count },
         unchosen_pile_effect,
         layout: PileLayout::default(),
+        partitioner: PilePartitioner::Subject,
     })
 }
 
@@ -667,8 +962,26 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
                 pile_source: PileSource::ExiledThisWay,
                 unchosen_pile_effect: Some(Box::new(unchosen_effect)),
                 layout: PileLayout::default(),
+                partitioner: PilePartitioner::Subject,
             },
         ));
+    }
+    if let Some(play) = parse_play_from_one_pile(rest, kind) {
+        let mut separate = AbilityDefinition::new(
+            kind,
+            Effect::SeparateIntoPiles {
+                partition_subject,
+                object_filter: TargetFilter::Any,
+                chooser: PlayerScope::Controller,
+                chosen_pile_effect: Box::new(AbilityDefinition::new(kind, Effect::NoOp)),
+                pile_source: PileSource::ExiledThisWay,
+                unchosen_pile_effect: None,
+                layout: PileLayout::default(),
+                partitioner: PilePartitioner::Subject,
+            },
+        );
+        separate.sub_ability = Some(Box::new(play));
+        return Some(separate);
     }
     // Fall back to the standard "Put one pile into your [zone] and the
     // other into your [zone]." disposition (shared with Fact or Fiction).
@@ -691,10 +1004,53 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
                 pile_source: PileSource::ExiledThisWay,
                 unchosen_pile_effect,
                 layout: PileLayout::default(),
+                partitioner: PilePartitioner::Subject,
             },
         ));
     }
     None
+}
+
+/// CR 608.2g + CR 305.1: "You may play lands and cast spells from one of those
+/// piles. If you cast a spell this way, you cast it without paying its mana cost."
+/// (Brilliant Ultimatum) — the pile you choose is played from while the ability
+/// resolves, one card at a time; nothing lingers afterwards.
+fn parse_play_from_one_pile(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            // The chunks arrive without their connectives.
+            tag_no_case("you may play lands "),
+            opt(tag_no_case("and ")),
+            tag_no_case("cast spells from one of those piles"),
+            opt(tag(".")),
+            tag(" "),
+            tag_no_case("if you cast a spell this way, you cast it without paying its mana cost"),
+            opt(tag(".")),
+            nom::combinator::eof,
+        ),
+    )
+    .parse(text.trim());
+    res.ok()?;
+    Some(AbilityDefinition::new(
+        kind,
+        Effect::CastFromZone {
+            target: TargetFilter::ExiledBySource,
+            caster: TargetFilter::Controller,
+            without_paying_mana_cost: true,
+            mode: CardPlayMode::Play,
+            cast_transformed: false,
+            alt_ability_cost: None,
+            constraint: None,
+            duration: None,
+            driver: CastFromZoneDriver::ResolutionWindow {
+                bounds: ResolutionCastWindow::default(),
+            },
+            mana_spend_permission: None,
+            additional_cost: None,
+            cast_cost_modifier: None,
+        },
+    ))
 }
 
 /// CR 700.3 + CR 608.2c: does this chain chunk open the controller-partition
@@ -727,7 +1083,9 @@ fn parse_opponent_chooses_pile_sentence(input: &str) -> Option<&str> {
     let res: nom::IResult<&str, (), OracleError<'_>> = value(
         (),
         (
-            tag_no_case("an opponent chooses one of those piles"),
+            tag_no_case("an opponent chooses one of "),
+            alt((tag_no_case("those"), tag_no_case("the"))),
+            tag_no_case(" piles"),
             opt(tag(".")),
             nom::character::complete::multispace0,
         ),
@@ -746,7 +1104,14 @@ fn try_parse_controller_separates_exiled(
     text: &str,
     kind: AbilityKind,
 ) -> Option<AbilityDefinition> {
-    let rest = parse_opponent_chooses_pile_sentence(parse_controller_separates_sentence(text)?)?;
+    opponent_chooses_disposed_pile(parse_controller_separates_sentence(text)?, kind)
+}
+
+/// "An opponent chooses one of those piles. Put that pile into your <zone> and
+/// the other into your <zone>." — the choice and disposition that follow the
+/// controller's separation.
+fn opponent_chooses_disposed_pile(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let rest = parse_opponent_chooses_pile_sentence(text)?;
     let (chosen_zone, unchosen_zone) = parse_pile_disposition_sentence(rest.trim_start())?;
     Some(AbilityDefinition::new(
         kind,
@@ -766,21 +1131,33 @@ fn try_parse_controller_separates_exiled(
                 make_unchosen_pile_effect(unchosen_zone),
             ))),
             layout: PileLayout::default(),
+            partitioner: PilePartitioner::Subject,
         },
     ))
 }
 
 /// CR 700.3 + CR 701.20a + CR 608.2d: "Reveal the top <N> cards of your library and separate
 /// them into two piles. An opponent chooses one of those piles. Put that pile into your <zone>
-/// and the other into your <zone>." (Intrude on the Mind) — the controller partitions the
+/// and the other into your <zone>." (Intrude on the Mind), or the same after looking at them and separating them into a face-down
+/// and a face-up pile (Riddles in the Dark) — the controller partitions the
 /// revealed cards and an opponent chooses. The four clauses must be whole; instructions after
 /// them are the caller's.
 pub(crate) fn try_parse_controller_separates_revealed(
     text: &str,
     kind: AbilityKind,
 ) -> Option<Effect> {
-    let (rest, count) = parse_reveal_top_sentence(text)?;
-    let def = try_parse_controller_separates_exiled(rest, kind)?;
+    let (def, pile_source) = if let Some((rest, count)) = parse_reveal_top_sentence(text) {
+        (
+            try_parse_controller_separates_exiled(rest, kind)?,
+            PileSource::RevealedFromLibraryTop { count },
+        )
+    } else {
+        let (rest, count) = parse_look_and_face_piles_sentence(text)?;
+        (
+            opponent_chooses_disposed_pile(rest, kind)?,
+            PileSource::LookedAtLibraryTop { count },
+        )
+    };
     match *def.effect {
         Effect::SeparateIntoPiles {
             partition_subject,
@@ -789,15 +1166,17 @@ pub(crate) fn try_parse_controller_separates_revealed(
             chosen_pile_effect,
             unchosen_pile_effect,
             layout,
+            partitioner,
             ..
         } => Some(Effect::SeparateIntoPiles {
             partition_subject,
             object_filter,
             chooser,
             chosen_pile_effect,
-            pile_source: PileSource::RevealedFromLibraryTop { count },
+            pile_source,
             unchosen_pile_effect,
             layout,
+            partitioner,
         }),
         _ => None,
     }
@@ -815,17 +1194,23 @@ pub(crate) fn try_parse_faced_piles_choice(
     disposition: &str,
     kind: AbilityKind,
 ) -> Option<Effect> {
-    let res: nom::IResult<&str, (), OracleError<'_>> = value(
-        (),
-        (
-            tag_no_case("an opponent chooses one of those piles"),
-            opt(tag(".")),
-        ),
-    )
-    .parse(choice.trim());
-    let (rest, ()) = res.ok()?;
-    if !rest.trim().is_empty() {
+    if !parse_opponent_chooses_pile_sentence(choice.trim())?.is_empty() {
         return None;
+    }
+    // "Put that pile into your hand and the other into your graveyard." (Hostile
+    // Negotiations) disposes of both piles.
+    if let Some(mut def) = opponent_chooses_disposed_pile(
+        &format!(
+            "{}. {}",
+            choice.trim().trim_end_matches('.'),
+            disposition.trim()
+        ),
+        kind,
+    ) {
+        if let Effect::SeparateIntoPiles { pile_source, .. } = &mut *def.effect {
+            *pile_source = PileSource::ExiledThisWayByFacing;
+        }
+        return Some(*def.effect);
     }
     let res: nom::IResult<&str, (), OracleError<'_>> =
         value((), tag_no_case("put that pile into your ")).parse(disposition.trim());
@@ -844,7 +1229,160 @@ pub(crate) fn try_parse_faced_piles_choice(
         pile_source: PileSource::ExiledThisWayByFacing,
         unchosen_pile_effect: None,
         layout: PileLayout::default(),
+        partitioner: PilePartitioner::Subject,
     })
+}
+
+/// CR 701.20e + CR 700.3: "Look at the top <N> cards of your library and separate
+/// them into a face-down pile and a face-up pile." (Riddles in the Dark) —
+/// returns the remainder and the count. The two halves may arrive as
+/// separate chain chunks joined by a period.
+fn parse_look_and_face_piles_sentence(input: &str) -> Option<(&str, u32)> {
+    let res: nom::IResult<&str, &str, OracleError<'_>> =
+        tag_no_case("look at the top ").parse(input);
+    let (rest, _) = res.ok()?;
+    let (rest, count) = parse_number(rest).ok()?;
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case(" cards of your library"),
+            alt((tag_no_case(" and "), tag(". "))),
+            tag_no_case("separate them into a face-down pile and a face-up pile"),
+            opt(tag(".")),
+            nom::character::complete::multispace0,
+        ),
+    )
+    .parse(rest);
+    let (rest, ()) = res.ok()?;
+    Some((rest, count))
+}
+
+/// CR 700.3 + CR 608.2c + CR 608.2d: "Reveal the top <N> cards of your library and
+/// separate them into two piles. An opponent chooses one of those piles. Put a
+/// card from the chosen pile into your hand, then put all other cards revealed
+/// this way on the bottom of your library in any order." (Truth or Tale). The
+/// separation has no disposition of its own: the chosen pile is the population
+/// the controller then picks one card from.
+pub(crate) fn try_parse_pick_from_chosen_pile(
+    text: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let (rest, count) = parse_reveal_top_sentence(text)?;
+    let rest = parse_controller_separates_sentence(rest)?;
+    let rest = parse_opponent_chooses_pile_sentence(rest)?;
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case("put a card from the chosen pile into your hand"),
+            alt((tag_no_case(", then "), tag(". "))),
+            tag_no_case(
+                "put all other cards revealed this way on the bottom of your library in any order",
+            ),
+            opt(tag(".")),
+            nom::combinator::eof,
+        ),
+    )
+    .parse(rest.trim());
+    res.ok()?;
+
+    let mut separate = AbilityDefinition::new(
+        kind,
+        Effect::SeparateIntoPiles {
+            layout: PileLayout::default(),
+            partitioner: PilePartitioner::Subject,
+            partition_subject: VoterScope::Controller,
+            object_filter: TargetFilter::Any,
+            chooser: PlayerScope::Opponent {
+                aggregate: AggregateFunction::Max,
+            },
+            chosen_pile_effect: Box::new(AbilityDefinition::new(kind, Effect::NoOp)),
+            pile_source: PileSource::RevealedFromLibraryTop { count },
+            unchosen_pile_effect: None,
+        },
+    );
+    let mut pick = AbilityDefinition::new(
+        kind,
+        Effect::ChooseFromZone {
+            count: 1,
+            zone: Zone::Library,
+            additional_zones: Vec::new(),
+            zone_owner: ZoneOwner::Controller,
+            filter: None,
+            chooser: ZoneChoiceChooser::Controller,
+            candidate_source: ZoneChoiceCandidateSource::Tracked,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: false,
+            selection: CardSelectionMode::Chosen,
+            constraint: None,
+        },
+    );
+    let mut take = AbilityDefinition::new(kind, make_change_zone_effect(Zone::Hand));
+    // CR 401.4: the other revealed cards are the ones still in the library.
+    let mut rest_to_bottom = AbilityDefinition::new(
+        kind,
+        Effect::ChangeZoneAll {
+            actor: crate::types::ability::LibraryInstructionActor::Controller,
+            origin: Some(Zone::Library),
+            destination: Zone::Library,
+            target: TargetFilter::LastRevealed,
+            enters_under: None,
+            enter_tapped: EtbTapState::Unspecified,
+            enters_attacking: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            face_down_profile: None,
+            library_position: Some(LibraryPosition::Bottom),
+            library_shuffle: Default::default(),
+            random_order: false,
+            host_restriction: None,
+        },
+    );
+    rest_to_bottom.sub_link = SubAbilityLink::SequentialSibling;
+    take.sub_ability = Some(Box::new(rest_to_bottom));
+    pick.sub_ability = Some(Box::new(take));
+    separate.sub_ability = Some(Box::new(pick));
+    Some(separate)
+}
+
+/// CR 700.3 + CR 701.20e + CR 406.3: "Look at the cards in each pile, then turn a
+/// pile of your choice face up." (Hostile Negotiations) — the controller looks at
+/// both piles this ability exiled face down, one after the other, and picks the
+/// one to turn face up. `first_pile` is the number of cards the first exile
+/// instruction put into its pile.
+pub(crate) fn try_parse_turn_a_pile_face_up(
+    text: &str,
+    first_pile: u32,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case("look at the cards in each pile, then turn a pile of your choice face up"),
+            opt(tag(".")),
+            nom::combinator::eof,
+        ),
+    )
+    .parse(text.trim());
+    res.ok()?;
+    Some(AbilityDefinition::new(
+        kind,
+        Effect::SeparateIntoPiles {
+            layout: PileLayout::default(),
+            partitioner: PilePartitioner::Subject,
+            partition_subject: VoterScope::Controller,
+            object_filter: TargetFilter::Any,
+            chooser: PlayerScope::Controller,
+            chosen_pile_effect: Box::new(AbilityDefinition::new(
+                kind,
+                Effect::TurnFaceUp {
+                    target: TargetFilter::ParentTarget,
+                },
+            )),
+            pile_source: PileSource::ExiledThisWayInOrder { first_pile },
+            unchosen_pile_effect: None,
+        },
+    ))
 }
 
 /// CR 701.20e + CR 406.3 + CR 608.2c: "Look at the cards in the other pile."
@@ -1031,6 +1569,155 @@ mod tests {
             assert!(
                 try_parse_each_player_separate_pick_at_random(declined, AbilityKind::Spell)
                     .is_none(),
+                "{declined:?}"
+            );
+        }
+    }
+
+    /// CR 700.3 + CR 608.2c + CR 508.1c / CR 509.1b: the controller separates
+    /// the creatures "that player" (the trigger's player, or each defending
+    /// player) controls, that player picks a pile, and the creatures outside
+    /// the chosen piles can't attack or block this turn. The chooser must be
+    /// named exactly once ("and that player chooses one" with "the chosen
+    /// pile(s)", or "the pile of their choice" alone); otherwise it declines.
+    #[test]
+    fn controller_separates_that_players_creatures_and_restricts_combat() {
+        for (text, subject, mode) in [
+            (
+                "Separate all creatures that player controls into two piles. Only creatures in the pile of their choice can attack this turn.",
+                VoterScope::ScopedPlayer,
+                StaticMode::CantAttack,
+            ),
+            (
+                "For each defending player, separate all creatures that player controls into two piles and that player chooses one. Only creatures in the chosen piles can block this turn.",
+                VoterScope::EachOpponent,
+                StaticMode::CantBlock,
+            ),
+        ] {
+            let Some((
+                Effect::SeparateIntoPiles {
+                    partition_subject,
+                    chooser,
+                    chosen_pile_effect,
+                    pile_source,
+                    unchosen_pile_effect,
+                    partitioner,
+                    ..
+                },
+                then,
+            )) = try_parse_pile_choice_restricts_combat(text, AbilityKind::Spell)
+            else {
+                panic!("{text:?} must parse");
+            };
+            assert_eq!(partition_subject, subject, "{text:?}");
+            assert_eq!(chooser, PlayerScope::ScopedPlayer, "{text:?}");
+            assert_eq!(partitioner, PilePartitioner::Controller, "{text:?}");
+            assert_eq!(pile_source, PileSource::Battlefield, "{text:?}");
+            assert!(matches!(*chosen_pile_effect.effect, Effect::NoOp), "{text:?}");
+            assert!(unchosen_pile_effect.is_none(), "{text:?}");
+            let Effect::GenericEffect {
+                static_abilities,
+                duration,
+                ..
+            } = &*then.effect
+            else {
+                panic!("{text:?}: {:?}", then.effect);
+            };
+            assert_eq!(*duration, Some(Duration::UntilEndOfTurn), "{text:?}");
+            let [restriction] = static_abilities.as_slice() else {
+                panic!("{text:?}: {static_abilities:?}");
+            };
+            assert_eq!(restriction.mode, mode, "{text:?}");
+            let Some(TargetFilter::Typed(affected)) = &restriction.affected else {
+                panic!("{text:?}: {:?}", restriction.affected);
+            };
+            assert!(affected.properties.contains(&FilterProp::Not {
+                prop: Box::new(FilterProp::InTrackedSet {
+                    id: TrackedSetId(0)
+                }),
+            }));
+        }
+        for text in [
+            // The chooser named twice, or not at all.
+            "Separate all creatures that player controls into two piles and that player chooses one. Only creatures in the pile of their choice can attack this turn.",
+            "Separate all creatures that player controls into two piles. Only creatures in the chosen pile can attack this turn.",
+            // Another instruction after the restriction.
+            "Separate all creatures that player controls into two piles. Only creatures in the pile of their choice can attack this turn. Draw a card.",
+        ] {
+            assert!(
+                try_parse_pile_choice_restricts_combat(text, AbilityKind::Spell).is_none(),
+                "{text:?}"
+            );
+        }
+    }
+
+    /// CR 404.1 + CR 700.3 + CR 608.2d: the caster separates the cards of a
+    /// type in their graveyard; "the pile of <chooser>'s choice" picks the
+    /// pile the first move acts on and "the other" goes where the second move
+    /// says. The population, chooser and both destinations are read.
+    #[test]
+    fn controller_separates_graveyard_cards_and_moves_each_pile() {
+        let opponent = PlayerScope::Opponent {
+            aggregate: AggregateFunction::Max,
+        };
+        for (text, filter, chooser, chosen, other) in [
+            (
+                "Separate all creature cards in your graveyard into two piles. Exile the pile of an opponent's choice and return the other to the battlefield.",
+                TypeFilter::Creature,
+                opponent.clone(),
+                Zone::Exile,
+                Zone::Battlefield,
+            ),
+            (
+                "Separate all land cards in your graveyard into two piles. Return the pile of your choice to your hand and exile the rest.",
+                TypeFilter::Land,
+                PlayerScope::Controller,
+                Zone::Hand,
+                Zone::Exile,
+            ),
+        ] {
+            let Some(Effect::SeparateIntoPiles {
+                partition_subject,
+                object_filter,
+                chooser: parsed_chooser,
+                chosen_pile_effect,
+                pile_source,
+                unchosen_pile_effect,
+                ..
+            }) = try_parse_controller_separates_graveyard(text, AbilityKind::Spell)
+            else {
+                panic!("{text:?} must parse");
+            };
+            assert_eq!(partition_subject, VoterScope::Controller, "{text:?}");
+            assert_eq!(pile_source, PileSource::Graveyard, "{text:?}");
+            assert_eq!(parsed_chooser, chooser, "{text:?}");
+            let TargetFilter::Typed(typed) = &object_filter else {
+                panic!("{text:?}: {object_filter:?}");
+            };
+            assert!(typed.type_filters.contains(&filter), "{text:?}: {typed:?}");
+            let destination = |def: &AbilityDefinition| match &*def.effect {
+                Effect::ChangeZone {
+                    destination,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                } => *destination,
+                other => panic!("{text:?}: {other:?}"),
+            };
+            assert_eq!(destination(&chosen_pile_effect), chosen, "{text:?}");
+            assert_eq!(
+                destination(unchosen_pile_effect.as_deref().expect("the other pile moves")),
+                other,
+                "{text:?}"
+            );
+        }
+        // A rider after the moves, or a pile not picked by a player, is not
+        // this shape.
+        for declined in [
+            "Separate all creature cards in your graveyard into two piles. Exile the pile of an opponent's choice and return the other to the battlefield. Draw a card.",
+            "Separate all creature cards in your graveyard into two piles. Exile one pile and return the other to the battlefield.",
+        ] {
+            assert!(
+                try_parse_controller_separates_graveyard(declined, AbilityKind::Spell).is_none(),
                 "{declined:?}"
             );
         }
@@ -1360,5 +2047,43 @@ mod parent_controller_population_tests {
                     if reference.as_ref() == &TargetFilter::ParentTarget
             )));
         }
+    }
+
+    /// CR 700.3 + CR 608.2c: the imperative target-player pile form — the
+    /// instruction names the pile "of that player's choice" and a rider
+    /// sentence folds into its per-member form; the Liliana −6 sentence and a
+    /// pile with no instruction stay outside it.
+    #[test]
+    fn target_player_chosen_pile_instruction_lowers_to_its_member_form() {
+        let parsed = parse_target_player_chosen_pile_instruction(
+            "Destroy all creatures in the pile of that player's choice. They can't be regenerated.",
+            AbilityKind::Spell,
+        )
+        .expect("the destroy instruction acts on the chosen pile");
+        assert!(matches!(
+            parsed.effect.as_ref(),
+            Effect::Destroy {
+                target: TargetFilter::ParentTarget,
+                cant_regenerate: true,
+            }
+        ));
+        let plain = parse_target_player_chosen_pile_instruction(
+            "Tap all creatures in the pile of that player's choice.",
+            AbilityKind::Spell,
+        )
+        .expect("a rider is optional");
+        assert!(matches!(
+            plain.effect.as_ref(),
+            Effect::SetTapState {
+                target: TargetFilter::ParentTarget,
+                scope: EffectScope::Single,
+                ..
+            }
+        ));
+        assert!(parse_target_player_chosen_pile_instruction(
+            "That player sacrifices all permanents in the pile of their choice.",
+            AbilityKind::Spell,
+        )
+        .is_none());
     }
 }

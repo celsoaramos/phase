@@ -1865,6 +1865,7 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // "you may spend mana of any type to cast [filtered] spells" — opt-in
             // mana substitution, inherently optional by the "you may" surface.
             | StaticMode::SpendManaAsAnyColor { .. }
+            | StaticMode::AdjustDieRolls { .. }
             // CR 602.5a + CR 702.10c: "You may activate abilities of X as though those
             // creatures had haste" — lifts the summoning-sickness gate on {T}/{Q}
             // activated abilities; the permission is opt-in by the "you may" surface.
@@ -6326,6 +6327,65 @@ fn distributed_x_cost_if_is_only_if_marker(stripped: &str, evidence: &UnitEviden
     !has_other_if
 }
 
+/// Three "if" clauses that state no condition of their own, each with the typed carrier
+/// that says the same thing:
+///
+/// - CR 601.2c: "must choose at least one Flagbearer on the battlefield if able"
+///   (Coalition Honor Guard) — `StaticMode::TargetsMustInclude`;
+/// - CR 118.9: "if you cast a spell this way, you cast it without paying its mana cost"
+///   (Brilliant Ultimatum) — a free `Effect::CastFromZone`;
+/// - CR 608.2d: "if two or more permanents a player controls are tied for greatest, their
+///   controller chooses one of them" (Juxtapose) — a choice among those with the greatest
+///   value, made by their controller.
+///
+/// Text-scoped: any other bare "if" of the unit still reports.
+fn restated_if_is_only_if_marker(stripped: &str, evidence: &UnitEvidence) -> bool {
+    let must_include =
+        evidence.any_static_mode(|mode| matches!(mode, StaticMode::TargetsMustInclude { .. }));
+    let free_cast = evidence.any_effect(|effect| {
+        matches!(
+            effect,
+            Effect::CastFromZone {
+                without_paying_mana_cost: true,
+                ..
+            }
+        )
+    });
+    let controller_picks = evidence.any_effect(|effect| {
+        matches!(
+            effect,
+            Effect::ChooseFromZone {
+                chooser: crate::types::ability::ZoneChoiceChooser::OwningPlayer,
+                filter: Some(_),
+                ..
+            }
+        )
+    });
+    let mut residual = stripped.to_string();
+    let mut restated = false;
+    for (carried, clause) in [
+        (must_include, "on the battlefield if able"),
+        (
+            free_cast,
+            "if you cast a spell this way, you cast it without paying its mana cost",
+        ),
+        (
+            controller_picks,
+            "if two or more permanents a player controls are tied for greatest, their controller chooses one of them",
+        ),
+    ] {
+        // allow-noncombinator: swallow detector marker scan on classified text
+        if carried && residual.contains(clause) {
+            residual = residual.replace(clause, "");
+            restated = true;
+        }
+    }
+    let has_other_if = residual.contains(" if ") // allow-noncombinator: swallow detector marker scan on classified text
+        && !residual.contains(" as if ") // allow-noncombinator: swallow detector marker scan on classified text
+        && !residual.contains(" even if "); // allow-noncombinator: swallow detector marker scan on classified text
+    restated && !has_other_if
+}
+
 // ── Detector G: Condition_If ────────────────────────────────────────────
 
 /// CR 707.9b: the copy modification removes Legendary. The printed guard
@@ -6454,6 +6514,9 @@ fn detect_condition_if(
     // your graveyard") implicit in the sub_ability's relationship to the
     // parent effect.
     if any_ability_has_exile_parent_rider(parsed) {
+        return;
+    }
+    if restated_if_is_only_if_marker(cleaned, evidence) {
         return;
     }
     // CR 903.4b + CR 607.2p: "If ~ is your commander, choose a color before the game begins"
@@ -12915,6 +12978,27 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         );
 
         assert!(!has_swallowed_detector(&parsed, "Condition_If"));
+    }
+
+    /// The clause each carrier restates is not a swallowed condition; an "if" beside it is.
+    #[test]
+    fn condition_if_accepts_clauses_another_field_restates() {
+        const FLAGBEARER: &str = "While an opponent is choosing targets as part of casting a spell they control or activating an ability they control, that player must choose at least one Flagbearer on the battlefield if able.";
+        for (name, text, types) in [
+            ("Coalition Honor Guard", FLAGBEARER, "Creature"),
+            ("Brilliant Ultimatum", "Exile the top five cards of your library. An opponent separates those cards into two piles. You may play lands and cast spells from one of those piles. If you cast a spell this way, you cast it without paying its mana cost.", "Sorcery"),
+            ("Juxtapose", "You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them.", "Sorcery"),
+        ] {
+            let parsed = parse_named(text, name, &[types]);
+            assert!(
+                !has_swallowed_detector(&parsed, "Condition_If"),
+                "{name}: {:?}",
+                parsed.parse_warnings
+            );
+        }
+        // Text-scoped: beside a restated "if", a bare "if" of its own still reports.
+        let gated = parse_named("You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them. If the moon is made of cheese, you gain 2 life.", "Juxtapose", &["Sorcery"]);
+        assert!(has_swallowed_detector(&gated, "Condition_If"));
     }
 
     /// CR 509.1c: "must be blocked if able" riders are represented by

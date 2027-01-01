@@ -1331,6 +1331,7 @@ const PARTITION_FIXTURES: Record<
   CoinFlipKeepChoice: NO_TARGET_REF_LEGAL_SET,
   CoinFlipContinueChoice: NO_TARGET_REF_LEGAL_SET,
   DieKeepChoice: NO_TARGET_REF_LEGAL_SET,
+  DieRollAdjustment: NO_TARGET_REF_LEGAL_SET,
   DigChoice: NO_TARGET_REF_LEGAL_SET,
   DigRestSplitChoice: NO_TARGET_REF_LEGAL_SET,
   SurveilChoice: NO_TARGET_REF_LEGAL_SET,

@@ -3415,6 +3415,14 @@ fn handle_decide_kicker_cost(
 
     pending.ability.context.additional_cost_paid = true;
     pending.ability.context.kickers_paid.push(variant);
+    // CR 702.33d: the spell is kicked from this declaration on. The mana payment
+    // runs with the pending cast out of `state`, so mana usable "only to cast kicked
+    // spells" reads it from the spell itself.
+    if let Some(spell) = state.objects.get_mut(&pending.object_id) {
+        spell
+            .kickers_paid
+            .clone_from(&pending.ability.context.kickers_paid);
+    }
     // CR 601.2b + CR 601.2f + CR 702.33d: Kicker is declared before total cost is
     // locked in. Recompute now so "kicked spell" cost reducers see the paid kicker
     // through `state.pending_cast` before mana payment.
@@ -5038,6 +5046,19 @@ pub(super) fn continue_deferred_target_selection(
         }
         return finish_unprompted_spell_declaration(state, player, pending, events);
     }
+    // A settled replay of already announced targets is not announced again.
+    let requirements_before = pending.target_constraints.len();
+    if resume_target_prefix.is_none() {
+        super::ability_utils::add_announcement_requirements(
+            state,
+            player,
+            &pending.ability,
+            &target_slots,
+            &mut pending.target_constraints,
+        );
+    }
+    let fresh_progress =
+        fresh_progress.filter(|_| pending.target_constraints.len() == requirements_before);
     // CR 115.1 + CR 701.9b: Random-target abilities short-circuit to RNG-driven
     // selection here too. The deferred-selection path is reached after additional
     // costs are paid; the random pick still uses `state.rng`.
@@ -21391,6 +21412,9 @@ fn option_allowed_for_context(
     let Some(ctx) = payment_context else {
         return true;
     };
+    if !ctx.permits_mana_source(opt.object_id) {
+        return false;
+    }
     opt.restrictions
         .iter()
         .all(|restriction| restriction.allows(ctx))

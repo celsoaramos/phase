@@ -135,6 +135,7 @@ pub mod deal_damage;
 pub mod delayed_trigger;
 pub mod destroy;
 pub mod detain;
+pub(crate) mod die_adjustment;
 pub mod dig;
 pub mod discard;
 pub mod discover;
@@ -8077,6 +8078,7 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             //      `GenericEffect` static registration must not run before those
             //      events exist — it would snapshot a permanent +0/+0.
             | WaitingFor::DieKeepChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::DigChoice { .. }
             // CR 608.2d + CR 608.2c: a Telling Time-class remainder split is a
             // choice the effect offers, which "the player announces while
@@ -12667,6 +12669,18 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
             ),
             ParentTargetHandling::NotAudited,
         ),
+        // CR 121.1 + CR 608.2c: a fixed number of cards drawn by a player the
+        // declined action did not produce ("Then draw a card.") happens whether
+        // or not that action did; a count read from the resolution may name its
+        // result, so only a literal count is audited.
+        Effect::Draw { count, target } => (
+            count.is_literal().then(|| vec![target]),
+            if target.is_context_ref() {
+                ParentTargetHandling::NamesNoObject
+            } else {
+                ParentTargetHandling::NotAudited
+            },
+        ),
         Effect::GainLife { amount: _, player } => (
             Some(vec![player]),
             if player.is_context_ref() {
@@ -12742,7 +12756,6 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::ResumeDamageBatch { .. }
         | Effect::EachDealsDamageEqualToPower { .. }
         | Effect::EachSourceDealsDamage { .. }
-        | Effect::Draw { .. }
         | Effect::PairWith { .. }
         | Effect::Destroy { .. }
         | Effect::Regenerate { .. }
@@ -14930,6 +14943,7 @@ fn perpetual_modification_reads_filter_population(
         }
         PerpetualModification::GrantKeywords { keywords }
         | PerpetualModification::Become { keywords, .. } => has_keywords(keywords),
+        PerpetualModification::AddCoreTypes { .. } => false,
         PerpetualModification::GrantAbility { modifications } => {
             modifications.iter().any(|grant| match grant {
                 PerpetualGrantModification::AddKeyword { keyword } => {
@@ -15238,6 +15252,7 @@ fn static_mode_reads_filter_population(
         StaticMode::ExileCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
+        StaticMode::AdjustDieRolls { cost, .. } => cost.as_ref().is_some_and(has_cost),
         StaticMode::PerTurnCastLimit { spell_filter, .. } => {
             spell_filter.as_ref().is_some_and(has_filter)
         }
@@ -15268,7 +15283,9 @@ fn static_mode_reads_filter_population(
             spell_filter.as_ref().is_some_and(has_filter)
                 || activation_source_filter.as_ref().is_some_and(has_filter)
         }
-        StaticMode::MaxUntapPerType { filter, .. } => has_filter(filter),
+        StaticMode::MaxUntapPerType { filter, .. } | StaticMode::TargetsMustInclude { filter } => {
+            has_filter(filter)
+        }
         // Filter-free: nothing to read.
         StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
@@ -16982,7 +16999,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
 /// class as `Draw`/`Discard`/`Mill`/`Token` — not a separate pattern.
 fn effect_has_iteration_bound_recipient(effect: &Effect) -> bool {
     let recipient = match effect {
-        Effect::Token { owner, .. } => owner,
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => owner,
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
@@ -17528,10 +17545,10 @@ pub(crate) fn fan_out_control_boundary(template: &ResolvedAbility) -> FanOutCont
 /// Each entry partitions the action's members by recipient on its own (each
 /// seat takes what that seat owns), so a seat's population is exactly what the
 /// printed text hands that seat. A population that drops the selected
-/// recipient (Scrambleverse's "for which they were chosen") would publish
-/// changes no printed instruction makes, so such producers stay unsupported
-/// (CR 608.2c, CR 608.2e). Aminatou's −6 is not a fan-out: it parses as one
-/// mass change with a per-object recipient.
+/// recipient would publish changes no printed instruction makes, so such
+/// producers stay unsupported (CR 608.2c, CR 608.2e). Aminatou's −6 and
+/// Scrambleverse are not fan-outs: each parses as one mass change with a
+/// per-object recipient.
 pub(crate) fn allowlisted_fan_out_control_populations() -> [TargetFilter; 4] {
     use crate::types::ability::{ControllerRef, FilterProp, TypedFilter};
     let owned_by_seat = || FilterProp::Owned {
@@ -20165,6 +20182,12 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
             return true;
         }
     }
+    // CR 701.12a: an exchange has two subjects and so no primary target filter.
+    if let Effect::ExchangeControl { target_a, target_b } = effect {
+        if filter_references_tracked_set(target_a) || filter_references_tracked_set(target_b) {
+            return true;
+        }
+    }
     // CR 607.1d: a triggered ability this effect grants whose "the exiled card"
     // names what this resolution exiled (Timothar's Bat, Hofri Ghostforge's copy
     // token) reads the chain's set when it is granted.
@@ -20192,12 +20215,18 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
         } if grants_created_exile_reader(additional_modifications) => return true,
         _ => {}
     }
-    if let Effect::ChangeZoneAll { target, .. } = effect {
+    if let Effect::ChangeZoneAll { target, .. }
+    | Effect::DestroyAll { target, .. }
+    | Effect::PhaseOut { target } = effect
+    {
         // CR 608.2c: a mass zone move can consume the selected set through a
         // typed property as well as a bare `TrackedSet` leg. In particular,
         // "exile the rest" uses `Not(InTrackedSet)` inside its typed filter;
         // the search choice must publish its chosen set before this effect
         // resolves or that complement would include the chosen cards too.
+        // CR 701.8a + CR 702.26b: likewise "destroy all other permanents"
+        // (Urza's Sylex) and "all permanents ... that weren't chosen this way
+        // phase out" (Disciple of Caelus Nin) after each player's choice.
         if filter_references_tracked_set(target)
             || filter_properties_reference_tracked_membership(target)
         {
@@ -20206,6 +20235,23 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
     }
     if let Effect::PutCounterAll { target, .. } = effect {
         if filter_references_tracked_set(target) {
+            return true;
+        }
+    }
+    // CR 701.40a + CR 701.58a + CR 608.2c: "seek a … card and manifest/cloak
+    // it" (Hamza, Might of the Yathan; Sleuth Instructor) turns face down the
+    // cards the earlier instruction published, read through `object_source`
+    // (kept off `target_filter()`, so it needs its own arm).
+    if let Effect::Manifest {
+        object_source: Some(source),
+        ..
+    }
+    | Effect::Cloak {
+        object_source: Some(source),
+        ..
+    } = effect
+    {
+        if filter_references_tracked_set(source) {
             return true;
         }
     }
@@ -21808,6 +21854,11 @@ fn keeps_this_way_ledger_for_following_head(ability: &ResolvedAbility) -> bool {
             ability.effect,
             Effect::GrantCastingPermission { .. }
                 | Effect::Draw { .. }
+                // A digital seek into the hand moves cards like a draw does.
+                | Effect::Seek {
+                    destination: crate::types::zones::Zone::Hand,
+                    ..
+                }
                 | Effect::CastFromZone {
                     driver: crate::types::ability::CastFromZoneDriver::LingeringPermission { .. },
                     ..
@@ -27233,7 +27284,7 @@ fn extract_event_context_filter(effect: &Effect) -> Option<&TargetFilter> {
             target: Some(ref filter),
             ..
         } => filter,
-        Effect::Token { owner, .. } => owner,
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => owner,
         Effect::RevealTop { player, .. } => player,
         Effect::ExileTop { player, .. } => player,
         // CR 119.3 + CR 603.7c: LoseLife with event-context target (e.g., TriggeringPlayer
@@ -28702,6 +28753,7 @@ fn target_choice_positions_read_created_referent(
             | TargetSelectionConstraint::ObjectControllers { relation: _ }
             | TargetSelectionConstraint::SameZoneOwner { zone: _ }
             | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::IncludesOneOf { .. }
             | TargetSelectionConstraint::SharesQualities { .. } => false,
         });
     let modal_reads = modal.is_some_and(
@@ -33549,10 +33601,20 @@ fn resolve_chain_body(
         // A tail the sidecar carries reads the sidecar's own record instead.
         let seats_extend_clause_set = remaining_seats_join_clause_set
             && !after_scope_owned_by_sidecar
-            && matches!(
-                scoped_template.effect,
-                Effect::SearchLibrary { .. } | Effect::ChangeZone { .. }
-            );
+            && match &scoped_template.effect {
+                Effect::SearchLibrary { .. } | Effect::ChangeZone { .. } => true,
+                // CR 101.4 + CR 608.2c: a seat choice of an object "that hasn't
+                // been chosen this way" continues the population chosen earlier
+                // in this resolution ("Choose a nonland permanent …, then each
+                // other player chooses one … that hasn't been chosen this way" —
+                // Fortunate Few), so the clause extends that set instead of
+                // starting its own.
+                Effect::ChooseObjectsIntoTrackedSet { eligibility, .. } => !matches!(
+                    eligibility,
+                    Some(crate::types::ability::ObjectSelectionEligibility::NotChosenThisWay)
+                ),
+                _ => false,
+            };
 
         if should_collect_player_scope_sacrifice_choices(&scoped_template) {
             progress = start_player_scope_sacrifice_choices(
@@ -42073,82 +42135,12 @@ pub fn evaluate_condition(
             tally,
             comparator,
             n,
-        } => {
-            if let Some(idx) = ability.ability_index {
-                let count = match tally {
-                    AbilityUseTally::Resolved => state
-                        .ability_resolutions_this_turn
-                        .get(&(ability.source_id, idx))
-                        .copied()
-                        .unwrap_or(0),
-                    // CR 602.5c + CR 608.2b: the activation budget is per
-                    // acquisition, read off the ANNOUNCED carrier — the live
-                    // board may have moved since (a cost exiled the source,
-                    // Dress Down removed the text) while resolution proceeds
-                    // on the announced identity. Falls back to a live
-                    // re-derivation for carriers that predate announcement
-                    // capture; an unresolvable slot reads a missing entry
-                    // as count 0.
-                    //
-                    // CR 400.7 + CR 608.2h: the announced incarnation selects
-                    // the table. When the source never left, the live journal
-                    // is authoritative (the Dress Down case keeps its live
-                    // entry). When the source left after announcing (a blink
-                    // above the resolving ability), the live journal was
-                    // migrated at the exit boundary and now holds the
-                    // successor's independent history — so the resolving
-                    // ability reads the departed turn tally tagged with its
-                    // announced incarnation, never the live entry. A reader
-                    // with no announcement capture (spell, copy, old save)
-                    // names only the live population. A missing entry reads
-                    // 0 either way.
-                    AbilityUseTally::Activated => {
-                        let key = ability.announced_usage_key.as_deref().cloned().or_else(|| {
-                            crate::game::restrictions::ability_usage_key(
-                                state,
-                                ability.source_id,
-                                idx,
-                            )
-                        });
-                        match key {
-                            None => 0,
-                            Some(key) => match ability.announced_source_incarnation {
-                                None => state
-                                    .activated_abilities_this_turn
-                                    .get(&key)
-                                    .copied()
-                                    .unwrap_or(0),
-                                Some(announced) => {
-                                    let current = state
-                                        .objects
-                                        .get(&ability.source_id)
-                                        .map(|obj| obj.incarnation);
-                                    if current == Some(announced) {
-                                        state
-                                            .activated_abilities_this_turn
-                                            .get(&key)
-                                            .copied()
-                                            .unwrap_or(0)
-                                    } else {
-                                        state
-                                            .departed_activated_abilities_this_turn
-                                            .get(&(key, announced))
-                                            .copied()
-                                            .unwrap_or(0)
-                                    }
-                                }
-                            },
-                        }
-                    }
-                };
-                comparator.evaluate(
-                    crate::game::arithmetic::u32_to_i32_saturating(count),
-                    crate::game::arithmetic::u32_to_i32_saturating(*n),
-                )
-            } else {
-                false
-            }
-        }
+        } => ability_use_count_this_turn(state, ability, *tally).is_some_and(|count| {
+            comparator.evaluate(
+                crate::game::arithmetic::u32_to_i32_saturating(count),
+                crate::game::arithmetic::u32_to_i32_saturating(*n),
+            )
+        }),
         AbilityCondition::SourceLacksKeyword { keyword } => state
             .objects
             .get(&ability.source_id)
@@ -42353,9 +42345,112 @@ fn scoped_player_matches_filter(
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::ControlsCount { .. }
-        | PlayerFilter::TrackedSetPossessor { .. }
-        | PlayerFilter::PlayerAttribute { .. } => false,
+        | PlayerFilter::TrackedSetPossessor { .. } => false,
+        // CR 608.2c + CR 109.5: "if you are one of those players" after "each
+        // player with the highest number …" (Menacing Ogre) — the candidate
+        // satisfies the relation and its own scalar compares to `value`, read
+        // exactly as the `player_scope` iteration reads it for that player.
+        PlayerFilter::PlayerAttribute {
+            relation,
+            attr,
+            comparator,
+            value,
+        } => {
+            let Some(player) = state.players.iter().find(|p| p.id == candidate) else {
+                return false;
+            };
+            crate::game::players::matches_relation(state, candidate, controller, *relation) && {
+                let threshold = crate::game::quantity::resolve_quantity_with_ctx(
+                    state,
+                    value,
+                    controller,
+                    crate::game::quantity::QuantityContext {
+                        scoped_player: Some(candidate),
+                        ..crate::game::quantity::QuantityContext::new(ability.source_id)
+                    },
+                );
+                candidate_player_scalar_with_state(state, player, controller, attr)
+                    .is_some_and(|lhs| comparator.evaluate(lhs, threshold))
+            }
+        }
     }
+}
+
+/// CR 608.2c + CR 602.5b: how many times THIS printed ability has resolved or
+/// been activated this turn — the count read by "if this is the second time
+/// this ability has resolved this turn" (Omnath, Locus of Creation), "if this
+/// ability has been activated four or more times this turn" (Dragon Whelp) and
+/// "where X is the number of times this ability has resolved this turn"
+/// (Bronze Cudgels). `None` for an ability with no printed index
+/// (synthesized/runtime-only abilities), which no ledger tracks.
+pub(crate) fn ability_use_count_this_turn(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    tally: AbilityUseTally,
+) -> Option<u32> {
+    let idx = ability.ability_index?;
+    Some(match tally {
+        AbilityUseTally::Resolved => state
+            .ability_resolutions_this_turn
+            .get(&(ability.source_id, idx))
+            .copied()
+            .unwrap_or(0),
+        // CR 602.5c + CR 608.2b: the activation budget is per
+        // acquisition, read off the ANNOUNCED carrier — the live
+        // board may have moved since (a cost exiled the source,
+        // Dress Down removed the text) while resolution proceeds
+        // on the announced identity. Falls back to a live
+        // re-derivation for carriers that predate announcement
+        // capture; an unresolvable slot reads a missing entry
+        // as count 0.
+        //
+        // CR 400.7 + CR 608.2h: the announced incarnation selects
+        // the table. When the source never left, the live journal
+        // is authoritative (the Dress Down case keeps its live
+        // entry). When the source left after announcing (a blink
+        // above the resolving ability), the live journal was
+        // migrated at the exit boundary and now holds the
+        // successor's independent history — so the resolving
+        // ability reads the departed turn tally tagged with its
+        // announced incarnation, never the live entry. A reader
+        // with no announcement capture (spell, copy, old save)
+        // names only the live population. A missing entry reads
+        // 0 either way.
+        AbilityUseTally::Activated => {
+            let key = ability.announced_usage_key.as_deref().cloned().or_else(|| {
+                crate::game::restrictions::ability_usage_key(state, ability.source_id, idx)
+            });
+            match key {
+                None => 0,
+                Some(key) => match ability.announced_source_incarnation {
+                    None => state
+                        .activated_abilities_this_turn
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(0),
+                    Some(announced) => {
+                        let current = state
+                            .objects
+                            .get(&ability.source_id)
+                            .map(|obj| obj.incarnation);
+                        if current == Some(announced) {
+                            state
+                                .activated_abilities_this_turn
+                                .get(&key)
+                                .copied()
+                                .unwrap_or(0)
+                        } else {
+                            state
+                                .departed_activated_abilities_this_turn
+                                .get(&(key, announced))
+                                .copied()
+                                .unwrap_or(0)
+                        }
+                    }
+                },
+            }
+        }
+    })
 }
 
 fn event_outcome_was_won_by_controller(event: &GameEvent, controller: PlayerId) -> bool {
@@ -49886,6 +49981,18 @@ mod tests {
             DRAW,
             r#"{"type":"DestroyAll","target":{"type":"LastCreated"}}"#
         ));
+        // Draw (Fisher's Talent's "Then draw a card."): a fixed draw by a player
+        // the gate did not produce survives; a count read from the resolution
+        // may name the gated result and is refused.
+        assert!(survives(DOUBLE_TARGET, DRAW));
+        assert!(survives(
+            DOUBLE_TARGET,
+            r#"{"type":"Draw","count":{"type":"Fixed","value":2},"target":{"type":"Opponent"}}"#
+        ));
+        assert!(!survives(
+            DOUBLE_TARGET,
+            r#"{"type":"Draw","count":{"type":"Ref","qty":{"type":"CardsExiledBySource"}},"target":{"type":"Controller"}}"#
+        ));
         // Token (Witch's Mark): a fixed, ability-free token on its own target.
         // Its printed host is "up to one target creature you control", carried
         // by the ability's `multi_target` (not by the effect) and announced as
@@ -50006,7 +50113,6 @@ mod tests {
         // Unaudited shapes are refused even when every filter they show is a
         // declared target (the deny-list mutation admits these).
         for unaudited in [
-            DRAW,
             r#"{"type":"DiscardCard","count":1,"target":{"type":"ParentTarget"}}"#,
             r#"{"type":"GrantCastingPermission","permission":{"type":"PlayFromExile","duration":"UntilEndOfTurn","granted_to":0},"target":{"type":"TrackedSet","id":0}}"#,
             r#"{"type":"Pump","power":{"type":"Fixed","value":1},"toughness":{"type":"Fixed","value":0},"target":{"type":"ParentTarget"}}"#,
@@ -69071,6 +69177,7 @@ mod tests {
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: None,
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
             ),
             (
@@ -69086,6 +69193,7 @@ mod tests {
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(payload()),
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
             ),
             (
@@ -69731,6 +69839,7 @@ mod tests {
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: None,
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 }),
             ),
             (
@@ -83975,6 +84084,8 @@ mod entry_observation_settlement_tests {
                     next_index: 0,
                     running_total: 0,
                     rolled_any: false,
+                    adjusted: Vec::new(),
+                    continuation: Default::default(),
                     forced_ignored: Vec::new(),
                     chain_root_targets: Vec::new(),
                     trigger_context: None,

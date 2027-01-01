@@ -43,7 +43,7 @@ use crate::parser::oracle_util::parse_subtype;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
-    AggregateFunction, AttachmentReferent, BlockPairDirection, CardTypeSetSource,
+    AbilityUseTally, AggregateFunction, AttachmentReferent, BlockPairDirection, CardTypeSetSource,
     CastManaObjectScope, CastManaSpentMetric, ColorTallyUnit, CombatRelation,
     CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
     DamageGroupKey, DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet,
@@ -2788,7 +2788,7 @@ fn parse_this_way_anaphor(input: &str) -> OracleResult<'_, Option<TargetFilter>>
 /// - post-nominal participle: `[the ]<noun> <participle> this way`
 /// - pre-nominal adjective:   `{those|the} exiled <noun>`
 ///
-/// The pre-nominal shape stays exile-only, exactly as before, and is reachable
+/// The pre-nominal shape reads only "exiled" and "milled", and is reachable
 /// ONLY behind an aggregate prefix ("the total power of …"), where it is
 /// unambiguous. It must never be offered as a bare referent: outside that
 /// context "the exiled card" is claimed by two OTHER referents — the
@@ -2797,13 +2797,18 @@ fn parse_this_way_anaphor(input: &str) -> OracleResult<'_, Option<TargetFilter>>
 /// craft it"). See [`parse_this_way_anaphor`] for the bare-referent form.
 fn parse_tracked_set_anaphor(input: &str) -> OracleResult<'_, Option<TargetFilter>> {
     alt((
-        // Pre-nominal: "those exiled cards" / "the exiled cards". Unchanged;
-        // no agent position exists in this shape, so it yields no restriction.
+        // Pre-nominal: "those exiled cards" / "the exiled cards"; no agent
+        // position exists in this shape, so it yields no restriction.
+        // CR 701.17a: "the milled cards" (Heretic's Punishment: "the greatest
+        // mana value among the milled cards") names the cards an earlier mill
+        // instruction of the same ability put into the graveyard — mill
+        // publishes them as the chain set (`ThisWayCause::Milled`). Unlike
+        // "exiled", "milled" has no persistent linked pool to collide with.
         value(
             None,
             (
                 alt((tag("those "), tag("the "))),
-                tag("exiled "),
+                alt((tag("exiled "), tag("milled "))),
                 parse_tracked_set_noun,
             ),
         ),
@@ -3434,6 +3439,7 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // with the other this-turn zone-change counts.
             parse_number_of_cards_put_into_graveyard_from_anywhere_this_turn,
             parse_number_of_times_you_chose_a_mode,
+            parse_number_of_times_this_ability_was_used,
         )),
         parse_tokens_created_this_turn_tail,
         parse_distinct_colors_among_tail,
@@ -3494,6 +3500,11 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // CR 402.1: "cards in the hand of the {player|opponent} with the
             // {most|fewest} cards in hand" (Adamaro P/T CDA class).
             parse_number_of_cards_in_hand_of_extremum_player,
+            // CR 201.2a: the named-like-spell census precedes the generic zone
+            // counts, which would stop short of its name qualifier (Cephalid
+            // Shrine: "the number of cards in all graveyards with the same name
+            // as the spell").
+            parse_cards_in_zone_named_like_triggering_spell,
             parse_number_of_cards_in_target_zone,
             parse_number_of_cards_in_all_players_hands,
             parse_number_of_cards_in_zone,
@@ -4557,6 +4568,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -4663,6 +4675,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -8705,7 +8718,10 @@ fn parse_cards_in_zone_named_like_triggering_spell(input: &str) -> OracleResult<
     let (rest, (zone, scope)) = parse_scoped_zone_ref(rest)?;
     let (rest, reference) = preceded(
         tag(" with the same name as "),
-        value(TargetFilter::TriggeringSource, tag("that spell")),
+        value(
+            TargetFilter::TriggeringSource,
+            alt((tag("that spell"), tag("the spell"))),
+        ),
     )
     .parse(rest)?;
     let count = zone_cards_named_like(zone, scope, reference).ok_or_else(|| oracle_err(input))?;
@@ -10782,6 +10798,22 @@ fn parse_number_of_times_you_chose_a_mode(input: &str) -> OracleResult<'_, Quant
     let (rest, _) = tag("times you chose a mode").parse(input)?;
     let (rest, _) = opt(tag(" for that spell")).parse(rest)?;
     Ok((rest, QuantityRef::EventContextSourceModesChosen))
+}
+
+/// CR 608.2c + CR 602.5b: "[the number of] times this ability has resolved
+/// this turn" (Bronze Cudgels) / "… has been activated this turn" — the
+/// resolving ability's own use count from the per-ability ledgers.
+fn parse_number_of_times_this_ability_was_used(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, tally) = preceded(
+        tag("times this ability has "),
+        alt((
+            value(AbilityUseTally::Resolved, tag("resolved")),
+            value(AbilityUseTally::Activated, tag("been activated")),
+        )),
+    )
+    .parse(input)?;
+    let (rest, _) = tag(" this turn").parse(rest)?;
+    Ok((rest, QuantityRef::AbilityUseCountThisTurn { tally }))
 }
 
 /// CR 701.21a: "[type] you['ve] sacrificed this turn" in a "for each" context →
@@ -13128,6 +13160,44 @@ mod tests {
             }
             other => panic!("expected craft-material power aggregate, got {other:?}"),
         }
+    }
+
+    /// CR 701.17a + CR 608.2c: "the milled cards" behind an aggregate head
+    /// ("the greatest mana value among the milled cards" — Heretic's
+    /// Punishment) names the cards the earlier mill published as the chain
+    /// set; the bare noun phrase, with no aggregate head, is not a quantity.
+    #[test]
+    fn aggregate_over_the_milled_cards_reads_the_chain_set() {
+        use crate::types::ability::TrackedAnaphorSource;
+
+        for (phrase, function) in [
+            (
+                "the greatest mana value among the milled cards",
+                AggregateFunction::Max,
+            ),
+            (
+                "the total power of the milled cards",
+                AggregateFunction::Sum,
+            ),
+        ] {
+            let (rest, q) = parse_quantity_ref(phrase)
+                .unwrap_or_else(|e| panic!("{phrase:?} should parse: {e:?}"));
+            assert_eq!(rest, "", "{phrase:?}");
+            let QuantityRef::PropertyAggregate(aggregate) = q else {
+                panic!("{phrase:?}: {q:?}");
+            };
+            assert_eq!(aggregate.function(), function, "{phrase:?}");
+            assert_eq!(
+                *aggregate.source(),
+                crate::types::ability::CardTypeSetSource::TrackedSet {
+                    set: TrackedAnaphorSource::ChainSet,
+                    caused_by: None,
+                    filter: None,
+                },
+                "{phrase:?}"
+            );
+        }
+        assert!(parse_quantity_ref("the milled cards").is_err());
     }
 
     /// CR 608.2c + CR 208.1: the "this way" anaphor in "the total power of the
@@ -16411,6 +16481,10 @@ mod tests {
         for phrase in [
             "cards in all graveyards with the same name as that spell",
             "cards in your graveyard with the same name as that spell",
+            // Cephalid Shrine names the triggering spell "the spell", in the
+            // "the number of" form an unless-{X} payment reads.
+            "the number of cards in all graveyards with the same name as the spell",
+            "the number of cards in your graveyard with the same name as that spell",
         ] {
             let (rest, qty) = parse_quantity_ref(phrase).unwrap();
             assert_eq!(rest, "", "{phrase}");
@@ -18175,6 +18249,37 @@ mod tests {
         let (rest, q) = parse_quantity_ref("the number of times you chose a mode").unwrap();
         assert_eq!(rest, "");
         assert_eq!(q, QuantityRef::EventContextSourceModesChosen);
+    }
+
+    /// CR 608.2c + CR 602.5b: "the number of times this ability has resolved
+    /// this turn" (Bronze Cudgels) and "… has been activated this turn" read the
+    /// ability's own use ledgers; "this ability has resolved" with no
+    /// "this turn" window is not read.
+    #[test]
+    fn parse_number_of_times_this_ability_was_used_this_turn() {
+        let (rest, q) =
+            parse_quantity_ref("the number of times this ability has resolved this turn").unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            q,
+            QuantityRef::AbilityUseCountThisTurn {
+                tally: AbilityUseTally::Resolved
+            }
+        );
+        let (rest, q) =
+            parse_quantity_ref("the number of times this ability has been activated this turn")
+                .unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            q,
+            QuantityRef::AbilityUseCountThisTurn {
+                tally: AbilityUseTally::Activated
+            }
+        );
+        assert!(!matches!(
+            parse_quantity_ref("the number of times this ability has resolved"),
+            Ok(("", QuantityRef::AbilityUseCountThisTurn { .. }))
+        ));
     }
 
     #[test]

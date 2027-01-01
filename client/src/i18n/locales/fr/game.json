@@ -2721,6 +2721,9 @@
     "partitionInstructionRemaining_other": "{{chooser}} en choisit un ({{count}} joueurs de plus après vous)",
     "pileALabel": "Tas A :",
     "pileBLabel": "Tas B :",
+    "pileAFaceDownLabel": "Tas A (face cachée) :",
+    "pileBFaceUpLabel": "Tas B (face visible) :",
+    "chooseTurnFaceUpSubtitle": "Choisissez le tas à retourner face visible.",
     "pileAria": "{{name}} — tas {{pile}}",
     "pileBadge": "Tas {{pile}}",
     "chooseTitle": "Choisir un tas",
@@ -2873,7 +2876,17 @@
     "ignore": {
       "title": "Ignore a Roll",
       "subtitle_one": "Choose which of the tied lowest rolls to ignore.",
-      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore."
+      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore.",
+      "anySubtitle": "Choisissez {{count}} des jets à ignorer."
+    },
+    "adjust": {
+      "title": "Modifier le jet",
+      "subtitle": "Vous avez obtenu {{results}} (d{{sides}}).",
+      "shift": "Changer {{from}} en {{to}}",
+      "reroll": "Relancer : {{results}}",
+      "basePower": "Échanger {{result}} avec la force de base",
+      "baseToughness": "Échanger {{result}} avec l'endurance de base",
+      "keep": "Garder les résultats"
     },
     "buttons": {
       "ignore": "Ignore this",

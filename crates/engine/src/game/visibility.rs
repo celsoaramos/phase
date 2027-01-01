@@ -193,6 +193,7 @@ fn redact_paid_cast_cleanup_authority(waiting_for: &mut WaitingFor) {
         | WaitingFor::RedistributeLifeTotals { .. }
         | WaitingFor::CoinFlipKeepChoice { .. }
         | WaitingFor::DieKeepChoice { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::DigChoice { .. }
         | WaitingFor::DigRestSplitChoice { .. }
         | WaitingFor::SurveilChoice { .. }
@@ -6479,6 +6480,7 @@ fn redact_spell_cast_record(record: &mut crate::types::game_state::SpellCastReco
         spell_object_id,
         // An id-only link kept as-is; stable-id tracking is out of scope.
         prepared_copy_source: _,
+        turn_ordinal: _,
     } = record;
     *name = HIDDEN_CARD_NAME.to_string();
     *spell_object_id = None;
@@ -17557,6 +17559,7 @@ mod tests {
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,
+            timing_permission: None,
         });
         def.affected = Some(TargetFilter::Any);
         def

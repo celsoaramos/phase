@@ -301,6 +301,9 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         // CR 404.2: whether a card is topmost among matches depends on the
         // cards above it.
         FilterProp::TopOfGraveyard { .. } => true,
+        // CR 401.2: whether a card is topmost among matches depends on the
+        // cards above it.
+        FilterProp::TopmostInLibrary { .. } => true,
         // CR 603.4: "shares a quality with" a reference set is population
         // dependent ONLY when a reference filter is present — the reference set
         // is battlefield-derived. The multi-target group-share form
@@ -348,6 +351,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -1051,6 +1055,7 @@ fn filter_prop_characteristic_reads_at(
         // object it is on), and layer 2 rewrites that (CR 613.1b). An immutable
         // right operand does not make the relation immutable.
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Owned { .. }
         | FilterProp::ExiledBy { .. }
         // CR 110.2: the entry controller is fixed history, but its `ControllerRef`
@@ -1126,6 +1131,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::InZone { .. }
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
         | FilterProp::AttachedTo { to: AttachmentReferent::Recipient }
@@ -1305,6 +1311,8 @@ fn entered_object_perturbs_filter_prop(
         // CR 404.2: an object entering the battlefield joins no graveyard.
         FilterProp::CardsAbove { .. } => false,
         FilterProp::TopOfGraveyard { .. } => false,
+        // CR 401.2: an object entering the battlefield joins no library.
+        FilterProp::TopmostInLibrary { .. } => false,
         // The entered object's name joins the comparison set, so any entry
         // matching the inner filter changes the "different name than each X"
         // membership for pre-existing objects. No inner filter ⇒ conservatively
@@ -1371,6 +1379,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -3548,6 +3557,7 @@ fn filter_prop_contains_input(
             | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -3660,6 +3670,7 @@ fn filter_prop_contains_input(
             | FilterProp::TopOfLibrary
             | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -4139,6 +4150,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -4562,8 +4574,10 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -5080,6 +5094,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -5194,6 +5209,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -7952,6 +7968,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { zone: _ }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -8061,6 +8078,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11416,6 +11434,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -11524,6 +11543,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::TopOfLibrary
             | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -12069,6 +12089,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Spell-cast records snapshot keywords but not
         // all ability lists, so "no abilities" cannot be proven here.
@@ -12094,6 +12115,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
             !record.from_outside_game && record.from_zone == *zone
         }
         FilterProp::CastThisTurn { .. } => false,
+        FilterProp::NthSpellCastThisTurn { n } => record.turn_ordinal == *n,
         FilterProp::WasPlayed => true,
         // CR 601.2a + CR 400.11: see the live-spell arm; outside the game is no zone.
         FilterProp::InZone { zone: required } => {
@@ -14102,6 +14124,12 @@ fn matches_filter_prop(
             owned_axis_admits(state, source, caster, occurrence.caster)
                 && crate::game::ledger::cast_occurrence_is_current(state, occurrence, object_id)
         }),
+        // CR 601.2i + CR 707.10: the position was fixed when the spell became cast, so a
+        // later cast does not move it; an uncast copy has no occurrence.
+        FilterProp::NthSpellCastThisTurn { n } => obj.cast_occurrence.is_some_and(|occurrence| {
+            crate::game::ledger::spell_cast_record_at(state, occurrence, object_id)
+                .is_some_and(|record| record.turn_ordinal == *n)
+        }),
         // CR 508.1b: Attacking creatures may be scoped by defending player
         // relation ("attacking", "attacking you", "attacking your opponents").
         FilterProp::Attacking { defender, scope } => state.combat.as_ref().is_some_and(|combat| {
@@ -14385,11 +14413,12 @@ fn matches_filter_prop(
         // synthesized from a keyword (equip, cycling, …), optionally narrowed
         // to one `ActivatedAbilityKind` — the classification the
         // activated-ability grant already uses.
-        FilterProp::HasActivatedAbility { kind } => obj.abilities.iter().any(|ability| {
+        FilterProp::HasActivatedAbility { kind, tag } => obj.abilities.iter().any(|ability| {
             ability.kind == crate::types::ability::AbilityKind::Activated
                 && kind.is_none_or(|kind| {
                     crate::types::event_kinds::ActivatedAbilityKind::of_definition(ability) == kind
                 })
+                && tag.is_none_or(|tag| ability.ability_tag == Some(tag))
         }),
         FilterProp::HasManaAbility => {
             obj.abilities
@@ -14461,6 +14490,29 @@ fn matches_filter_prop(
                 && !pile
                     .iter()
                     .skip(index + 1)
+                    .any(|above| matches_target_filter(state, *above, among, &nested_ctx))
+        }
+        // CR 401.2: a library is ordered from the top (index 0), so this card
+        // is topmost among `among` when it matches `among` and no card before
+        // it in the library does.
+        FilterProp::TopmostInLibrary { among } => {
+            if obj.zone != Zone::Library {
+                return false;
+            }
+            let pile = state.library_of(obj.owner);
+            let Some(index) = pile.iter().position(|id| *id == object_id) else {
+                return false;
+            };
+            let nested_ctx = match source.controller {
+                Some(controller) => {
+                    FilterContext::from_source_with_controller(source.id, controller)
+                }
+                None => FilterContext::from_source(state, source.id),
+            };
+            matches_target_filter(state, object_id, among, &nested_ctx)
+                && !pile
+                    .iter()
+                    .take(index)
                     .any(|above| matches_target_filter(state, *above, among, &nested_ctx))
         }
         // CR 113.1 + CR 113.3: "no abilities" means no keyword abilities and
@@ -15681,7 +15733,7 @@ fn zone_change_record_matches_property(
         FilterProp::RepresentedByCard => false,
         // CR 305.1 + CR 601.2a: zone-change snapshots carry cast/play provenance
         // when the object was cast or played — not mere zone moves (reanimate).
-        FilterProp::CastThisTurn { .. } => false,
+        FilterProp::CastThisTurn { .. } | FilterProp::NthSpellCastThisTurn { .. } => false,
         FilterProp::WasPlayed => {
             record.played_from_zone.is_some() || record.cast_from_zone.is_some()
         }
@@ -16306,6 +16358,7 @@ fn zone_change_record_matches_property(
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
         // ability lists, so "no abilities" cannot be proven here.
@@ -21935,6 +21988,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            turn_ordinal: 0,
         };
         let filter = TargetFilter::Typed(
             TypedFilter::creature()
@@ -22055,6 +22109,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            turn_ordinal: 0,
         };
         let non_x_record = SpellCastRecord {
             has_x_in_cost: false,
@@ -22241,6 +22296,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            turn_ordinal: 0,
         };
         let exile_record = SpellCastRecord {
             from_zone: Zone::Exile,
@@ -28155,7 +28211,7 @@ mod tests {
         // The leaf carries only the locally-propagated most-recent target (B).
         let mut leaf = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(b)],
             source,
@@ -29178,7 +29234,7 @@ mod tests {
         let creature = add_creature(&mut state, PlayerId(0), "Your Creature");
         let mut root = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(creature)],
             source,
@@ -30939,6 +30995,7 @@ mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                turn_ordinal: 0,
             }
         };
 
@@ -31599,6 +31656,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            turn_ordinal: 0,
         };
         let dragon_filter = make_subtype_filter("Dragon");
         let plains_filter = make_subtype_filter("Plains");
@@ -33287,8 +33345,10 @@ mod characteristic_read_classification_tests {
             | FilterProp::TopOfLibrary
             | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
+            | FilterProp::NthSpellCastThisTurn { .. }
             | FilterProp::Named { .. }
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget

@@ -1375,6 +1375,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -1488,6 +1489,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::SameName
@@ -4092,6 +4094,47 @@ pub(crate) fn effective_spell_keyword_instances(
     keywords
 }
 
+/// CR 106.3 + CR 601.2h: the permanents whose mana may pay for a spell that prints "Spend only
+/// mana produced by <permanents> to cast this spell". A source that has left the battlefield
+/// with its mana still in the pool ("Sacrifice this creature: Add {B}") counts as it last
+/// existed there; a card whose mana ability works from another zone never was one.
+fn permitted_mana_sources(
+    state: &GameState,
+    caster: PlayerId,
+    spell: &GameObject,
+) -> Option<HashSet<ObjectId>> {
+    let filter = spell
+        .casting_restrictions
+        .iter()
+        .find_map(|restriction| match restriction {
+            crate::types::ability::CastingRestriction::SpendOnlyManaProducedBy { source } => {
+                Some(source)
+            }
+            _ => None,
+        })?;
+    let ctx = super::filter::FilterContext::from_source(state, spell.id);
+    let live = state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| super::filter::matches_target_filter(state, *id, filter, &ctx));
+    let departed = state
+        .players
+        .iter()
+        .filter(|player| player.id == caster)
+        .flat_map(|player| player.mana_pool.units())
+        .map(|unit| unit.source_id)
+        .filter(|id| {
+            !state.battlefield.contains(id)
+                && state.lki_cache.get(id).is_some_and(|lki| {
+                    super::filter::matches_target_filter_on_departed_battlefield_lki(
+                        state, *id, lki, filter, &ctx,
+                    )
+                })
+        });
+    Some(live.chain(departed).collect())
+}
+
 pub(super) fn build_spell_meta(
     state: &GameState,
     caster: PlayerId,
@@ -4144,6 +4187,15 @@ pub(super) fn build_spell_meta(
         cant_spend_mana: obj
             .casting_restrictions
             .contains(&crate::types::ability::CastingRestriction::CantSpendMana),
+        mana_sources: permitted_mana_sources(state, caster, obj),
+        // CR 601.2b + CR 702.33d: kicker is declared before mana is paid, and the
+        // cast in progress carries the declaration until the spell is finalized.
+        was_kicked: match state.pending_cast.as_ref() {
+            Some(pending) if pending.object_id == object_id => {
+                !pending.ability.context.kickers_paid.is_empty()
+            }
+            _ => !obj.kickers_paid.is_empty(),
+        },
         spend_only_on_x_colors,
         spend_only_on_x_generic_count,
         // CR 903.3 + CR 903.3d / CR 108.3: ownership and commander designation
@@ -7560,6 +7612,11 @@ fn as_though_flash_permission(
     static_grant
         || transient_spell_grants(state, caster, spell_obj, origin_zone, fused)
             .contains(&&StaticMode::CastWithFlash)
+        // CR 601.3b + CR 702.8a: a top-of-library permission whose "this way"
+        // rider lets the spell be cast as though it had flash (Elsha of the
+        // Infinite) — only for the top card it authorizes.
+        || matching_top_of_library_grants(state, caster, spell_obj, CardPlayMode::Cast, None, None)
+            .any(|grant| grant.timing_permission == Some(CastTimingPermission::AsThoughHadFlash))
         || state.pending_next_spell_modifiers.iter().any(|entry| {
             entry.player == caster
                 && matches!(entry.modifier, NextSpellModifier::CastAsThoughFlash)
@@ -8638,6 +8695,9 @@ pub(crate) struct TopOfLibraryGrant<'a> {
     /// CR 607.2h: the permission's linked "When you do" trigger (The Fourth
     /// Doctor), part of the elected terms the latch keeps.
     pub(crate) when_used: Option<&'a crate::types::ability::AbilityDefinition>,
+    /// CR 601.3b + CR 702.8a: the permission's "you may cast it as though it
+    /// had flash" rider (Elsha of the Infinite).
+    pub(crate) timing_permission: Option<CastTimingPermission>,
 }
 
 impl<'a> TopOfLibraryGrant<'a> {
@@ -8755,6 +8815,7 @@ fn top_of_library_grants(
                 enters_modifications,
                 enters_with_counter,
                 when_used,
+                timing_permission,
             } = mode
             else {
                 return None;
@@ -8784,6 +8845,7 @@ fn top_of_library_grants(
                 enters_modifications,
                 enters_with_counter: enters_with_counter.as_ref(),
                 when_used: when_used.as_deref(),
+                timing_permission: *timing_permission,
             })
         })
 }
@@ -17803,6 +17865,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::WasPlayed
                 | FilterProp::CastFromZone { .. }
                 | FilterProp::CastThisTurn { .. }
+                | FilterProp::NthSpellCastThisTurn { .. }
                 | FilterProp::Attacking { .. }
                 | FilterProp::Blocking
                 | FilterProp::BlockingSource
@@ -17911,6 +17974,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::TopOfLibrary
                 | FilterProp::CardsAbove { .. }
                 | FilterProp::TopOfGraveyard { .. }
+                | FilterProp::TopmostInLibrary { .. }
                 | FilterProp::HasActivatedAbility { .. }
                 | FilterProp::HasNoAbilities
                 | FilterProp::Named { .. }
@@ -25755,7 +25819,7 @@ fn continue_with_prepared(
         &mut target_slots,
     );
     if !target_slots.is_empty() {
-        let target_constraints = prepared
+        let mut target_constraints = prepared
             .ability_def
             .as_ref()
             .map(|ability| ability.target_constraints.clone())
@@ -25925,6 +25989,13 @@ fn continue_with_prepared(
             }
         }
 
+        super::ability_utils::add_announcement_requirements(
+            state,
+            player,
+            &resolved,
+            &target_slots,
+            &mut target_constraints,
+        );
         if let Some(targets) =
             auto_select_targets_for_ability(state, &resolved, &target_slots, &target_constraints)?
         {
@@ -38873,7 +38944,7 @@ fn activate_with_cost_carrier(
     // sets how many it has (`deferred_target_selection`). Stated once and
     // carried onto every target-bearing pending activation built below, as the
     // modal sibling (`engine_modes::route_activated_modes`) carries its modes'.
-    let target_constraints = ability_def.target_constraints.clone();
+    let mut target_constraints = ability_def.target_constraints.clone();
 
     // CR 602.2b + CR 601.2b-i: announcement-only choices are resolved before
     // entering the shared target-before-cost boundary below.
@@ -39599,6 +39670,13 @@ fn activate_with_cost_carrier(
             pending.deferred_target_selection = true;
             return casting_costs::begin_deferred_target_selection(state, player, pending, events);
         }
+        super::ability_utils::add_announcement_requirements(
+            state,
+            player,
+            &resolved,
+            &target_slots,
+            &mut target_constraints,
+        );
         if let Some(targets) =
             auto_select_targets_for_ability(state, &resolved, &target_slots, &target_constraints)?
         {
@@ -40250,6 +40328,10 @@ pub fn handle_cancel_cast(
     clear_cast_scoped_creature_type_choice(state, pending.object_id);
     if pending.activation_ability_index.is_none() {
         super::casting_costs::withdraw_legacy_spell_graveyard_replacement(state, pending.object_id);
+        // CR 733.1: the kicker declaration is reversed with the cast.
+        if let Some(spell) = state.objects.get_mut(&pending.object_id) {
+            spell.kickers_paid.clear();
+        }
     }
 
     let convoked_creatures = if pending.convoked_creatures.is_empty() {
@@ -41244,6 +41326,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. } => false,
         // CR 903.8: a per-commander count reads the target only through an
@@ -41688,8 +41771,10 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
@@ -45223,6 +45308,7 @@ mod castable_zone_authority_tests {
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,
+            timing_permission: None,
         });
         def.affected = Some(crate::types::ability::TargetFilter::Any);
         def

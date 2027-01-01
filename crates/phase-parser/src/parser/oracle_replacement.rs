@@ -215,6 +215,9 @@ fn parse_replacement_line_inner(
     if let Some(Ok(def)) = as_enters_roll_enters_with_outcome(&norm_lower) {
         return Some(def.description(text.to_string()));
     }
+    if let Some(def) = parse_as_enters_roll_base_stats(&norm_lower) {
+        return Some(def.description(text.to_string()));
+    }
     if is_line_owned_enters_with_clause(&norm_lower) {
         return None;
     }
@@ -715,6 +718,12 @@ fn parse_replacement_line_inner(
     });
     if let Some((draw_scope, threshold)) = draw_antecedent {
         let def = parse_draw_replacement_with_provenance(&text, &normalized, &lower, draw_scope)?;
+        // CR 608.2h: a targeted drawer is bound only by a resolving install
+        // (`parse_turn_scoped_target_draw_install`); hosted on the card it
+        // would watch no one.
+        if def.value.valid_player == Some(ReplacementPlayerScope::InstallTarget) {
+            return None;
+        }
         *history = def.history;
         let def = def.value;
         // CR 121.2a: the single composition step for a count-form antecedent's
@@ -2644,16 +2653,9 @@ fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<Replacem
         // form is printed — every card matching this antecedent ends
         // " and ignore the lowest roll" (Barbarian Class, Pixie Guide, Wyll).
         //
-        // Neither " and ignore the highest roll" nor " and ignore one" gets an
-        // arm, for the same reason as the `plus N` gate above: a Scryfall
-        // corpus check returns ZERO cards for the exact grammar this parser
-        // accepts, and an unprinted form is better left an honest
-        // `Unimplemented` gap than shipped as speculative surface. The nearest
-        // "ignore one" printings each need work this arm would not do — see
-        // `DieRollIgnoreRule::Lowest` for the per-card derivation, including
-        // the controller-vs-roller chooser axis that Bamboozling Beeble and
-        // Squid Fire Knight require and `WaitingFor::DieKeepChoice` cannot yet
-        // express.
+        // " and ignore the highest roll" and a roller's own " and ignore one" get no arm: no
+        // card prints them with this antecedent. "you choose one of those rolls to ignore"
+        // is the one-shot form (`parse_next_roll_plus_one_you_ignore`).
         let (i, rule) = value(
             DieRollIgnoreRule::Lowest,
             tag(" and ignore the lowest roll"),
@@ -2696,6 +2698,62 @@ fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<Replacem
     // `roll_die.rs`.
     def.die_ignore_rule = Some(rule);
     Some(def)
+}
+
+/// CR 706.6 + CR 614.1a: "The next time target player would roll one or more dice this
+/// turn, instead they roll that many dice plus one and you choose one of those rolls to
+/// ignore." (Bamboozling Beeble; Squid Fire Knight: ", then you choose") — a one-shot
+/// replacement of that player's next roll whose ignored die the ability's controller picks.
+///
+/// The player is announced by the instruction the replacement is installed from.
+pub(crate) fn parse_next_roll_plus_one_you_ignore(
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("the next time target player would roll one or more dice "),
+        tag("this turn, instead they roll that many dice plus one"),
+        alt((tag(" and "), tag(", then "))),
+        tag("you choose one of those rolls to ignore"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let mut replacement =
+        ReplacementDefinition::new(ReplacementEvent::RollDice).execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::RollDie {
+                count: QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount,
+                    }),
+                    offset: 1,
+                },
+                sides: 0,
+                results: vec![],
+                modifier: None,
+                ignore: None,
+            },
+        ));
+    replacement.valid_player = Some(ReplacementPlayerScope::InstallTarget);
+    replacement.die_ignore_rule = Some(DieRollIgnoreRule::Chosen { chooser: None });
+    replacement.consume_on_apply = true;
+    replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    Some(
+        AbilityDefinition::new(
+            kind,
+            Effect::TargetOnly {
+                target: TargetFilter::Player,
+            },
+        )
+        .sub_ability(AbilityDefinition::new(
+            kind,
+            Effect::AddTargetReplacement {
+                replacement: Box::new(replacement),
+                target: TargetFilter::ParentTarget,
+            },
+        )),
+    )
 }
 
 /// CR 614.1a + CR 701.45: Assemble-count replacement effects.
@@ -3921,6 +3979,92 @@ fn parse_as_enters_roll_dice_counters(
             .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),
+    )
+}
+
+/// Whether [`parse_as_enters_roll_base_stats`] reads this line; the router's gate.
+pub(crate) fn is_as_enters_roll_base_stats(lower: &str) -> bool {
+    parse_as_enters_roll_base_stats(lower).is_some()
+}
+
+/// CR 614.1c + CR 706.4 + CR 613.4b: "As ~ enters, roll a six-sided die twice. Its base
+/// power becomes the first result and its base toughness becomes the second result."
+/// (Elvish Impersonators, Vedalken Squirrel-Whacker) — both rolls are part of the entry,
+/// and each result sets one of the entering creature's base values for good.
+fn parse_as_enters_roll_base_stats(norm_lower: &str) -> Option<ReplacementDefinition> {
+    let (residue, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((tag("~ enters, "), tag("this creature enters, "))),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let roll_text = first_sentence(residue).trim();
+    let tail = residue[roll_text.len()..].trim_start_matches('.').trim();
+    let (_, single) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" twice"),
+        tag(" twice"),
+    ))
+    .parse(roll_text)
+    .ok()?;
+    all_consuming((
+        alt((
+            tag::<_, _, OracleError<'_>>("its"),
+            tag("~'s"),
+            tag("this creature's"),
+        )),
+        tag(
+            " base power becomes the first result and its base toughness becomes the second result",
+        ),
+        opt(tag(".")),
+    ))
+    .parse(tail)
+    .ok()?;
+
+    let mut roll = parse_effect_chain(single, AbilityKind::Spell);
+    if roll.sub_ability.is_some() || !is_mandatory_unconditional_node(&roll) {
+        return None;
+    }
+    let Effect::RollDie {
+        count,
+        results,
+        modifier: None,
+        ignore: None,
+        ..
+    } = &mut *roll.effect
+    else {
+        return None;
+    };
+    if !results.is_empty() || *count != (QuantityExpr::Fixed { value: 1 }) {
+        return None;
+    }
+    *count = QuantityExpr::Fixed { value: 2 };
+    let result = |index| QuantityExpr::Ref {
+        qty: QuantityRef::DieRollResults {
+            count: crate::types::ability::DieResultCount::Nth { index },
+            rolls: Default::default(),
+        },
+    };
+    let mut set_stats = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::GenericEffect {
+            static_abilities: vec![StaticDefinition::continuous()
+                .affected(TargetFilter::SelfRef)
+                .modifications(vec![
+                    ContinuousModification::SetPowerDynamic { value: result(0) },
+                    ContinuousModification::SetToughnessDynamic { value: result(1) },
+                ])],
+            duration: Some(Duration::Permanent),
+            target: None,
+            end_cost: None,
+        },
+    );
+    set_stats.duration = Some(Duration::Permanent);
+    roll.sub_ability = Some(Box::new(set_stats));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(roll)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield),
     )
 }
 
@@ -11203,6 +11347,54 @@ fn parse_turn_scoped_target_lifegain_negation(lower: &str, description: &str) ->
     })
 }
 
+/// CR 614.1a + CR 611.2a + CR 121.6: "Until end of turn, if target player would
+/// draw a card, instead that player skips that draw and <effect>." (Plagiarize).
+/// The resolving spell targets the drawer and installs, for the rest of the
+/// turn, a draw replacement scoped to that player; every one of their draws
+/// that turn is replaced, not only the next. The replacement body is read by
+/// the shared draw-replacement lowering, so the skip conjunct and the
+/// substitute follow the printed static class (Notion Thief).
+///
+/// Returns the byte length of the target-declaring head ("until end of turn,
+/// if target player") with the replacement it installs; the caller declares
+/// the player target and binds the replacement to it.
+pub(crate) fn parse_turn_scoped_target_draw_install(
+    text: &str,
+) -> Option<(usize, ReplacementDefinition)> {
+    let lower = text.to_lowercase();
+    let (after_window, _) = tag::<_, _, OracleError<'_>>("until end of turn, ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (after_subject, _) = (tag::<_, _, OracleError<'_>>("if "), tag("target player"))
+        .parse(after_window)
+        .ok()?;
+    let (_, _) = tag::<_, _, OracleError<'_>>(" would draw a card, ")
+        .parse(after_subject)
+        .ok()?;
+    // allow-noncombinator: structural offset into the original-case text (the
+    // `text.len() - rest.len()` idiom) so the body keeps its printed casing.
+    let body = &text[text.len() - after_window.len()..];
+    let lowered = parse_draw_replacement_with_provenance(
+        body,
+        body,
+        after_window,
+        DrawReplacementScope::IndividualDraw,
+    )?;
+    let mut replacement = lowered.value;
+    if replacement.valid_player != Some(ReplacementPlayerScope::InstallTarget)
+        || replacement
+            .execute
+            .as_deref()
+            .is_some_and(crate::parser::oracle::has_unimplemented)
+    {
+        return None;
+    }
+    // CR 514.2: "until end of turn" ends with the cleanup step.
+    replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    replacement.description = Some(text.to_string());
+    Some((lower.len() - after_subject.len(), replacement))
+}
+
 /// CR 614.1a + CR 700.4 + CR 514.2: "If a creature [an opponent controls] would
 /// die this turn, exile it instead." (Malicious Malfunction, Flaying Tendrils,
 /// Malicious Eclipse). The sentence without "this turn" is the printed static
@@ -15660,6 +15852,11 @@ fn apply_draw_player_scope(lower: &str, def: &mut ReplacementDefinition) {
         def.valid_player = Some(ReplacementPlayerScope::Opponent);
     } else if nom_primitives::scan_contains(lower, "a player would draw") {
         def.valid_player = Some(ReplacementPlayerScope::AnyPlayer);
+    } else if nom_primitives::scan_contains(lower, "target player would draw") {
+        // CR 115.1 + CR 608.2h: the player the creating spell targets; bound
+        // when a resolving effect installs the replacement. A printed static
+        // has no install to bind it, so the card-hosted route declines it.
+        def.valid_player = Some(ReplacementPlayerScope::InstallTarget);
     }
     // else: "you would draw" → valid_player stays None (controller-only).
 }

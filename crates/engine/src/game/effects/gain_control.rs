@@ -109,7 +109,7 @@ fn carried_boundary(state: &GameState, ability: &ResolvedAbility) -> Option<Inst
 pub(crate) fn exchange_boundary(
     state: &GameState,
     ability: &ResolvedAbility,
-    members: [ObjectId; 2],
+    members: impl IntoIterator<Item = ObjectId>,
 ) -> InstructionBoundary {
     carried_boundary(state, ability).unwrap_or_else(|| {
         InstructionBoundary::Own(capture_control_change_instruction(state, members))

@@ -2,8 +2,8 @@ use std::{borrow::Cow, num::NonZeroU8, ops::ControlFlow};
 
 use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use nom::branch::alt;
-use nom::bytes::complete::{tag, take_till, take_until, take_while};
-use nom::character::complete::{anychar, multispace0};
+use nom::bytes::complete::{tag, tag_no_case, take_till, take_until, take_while};
+use nom::character::complete::{alpha1, anychar, digit1, multispace0};
 use nom::combinator::{all_consuming, map, not, opt, recognize, value};
 use nom::multi::{many1, separated_list1};
 use nom::sequence::{delimited, preceded, terminated};
@@ -3276,6 +3276,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -8386,6 +8387,10 @@ fn attach_following_die_result_table(
         return start_line;
     }
 
+    if let Some(next_line) = attach_rows_that_define_x(ir, lines, start_line) {
+        return next_line;
+    }
+
     let pending_tracked_set = pending_tracked_set_before_roll(&ir.body.clauses, false);
     let (branches, next_line) = parse_die_result_branches_ir(
         lines,
@@ -8399,6 +8404,78 @@ fn attach_following_die_result_table(
     }
     ir.die_results = branches;
     next_line
+}
+
+/// CR 706.3a + CR 107.3k: a results table whose rows only say what X is ("1—9 | X is
+/// one.") for the instructions after the roll ("Roll a d20. … You may cast up to X …
+/// spells …" — Wand of Wonder). Those instructions follow the roll in the order written,
+/// so each row carries them whole with its own number in place of X, and nothing is left
+/// after the table. `None` leaves the table to the ordinary row collector.
+fn attach_rows_that_define_x(
+    ir: &mut AbilityIr,
+    lines: &[&str],
+    start_line: usize,
+) -> Option<usize> {
+    let lower = ir.source_text.to_lowercase();
+    let (_, (before, _)) = (
+        recognize((
+            take_until::<_, _, OracleError<'_>>("roll a d"),
+            tag("roll a d"),
+            digit1,
+        )),
+        tag(". "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let instructions = &ir.source_text[before.len() + ". ".len()..];
+    let roll = ir
+        .body
+        .clauses
+        .iter()
+        .position(|clause| matches!(clause.parsed.effect, Effect::RollDie { .. }))?;
+
+    let mut rows = Vec::new();
+    let mut next_line = start_line;
+    while let Some((min, max, text)) = lines
+        .get(next_line)
+        .and_then(|line| super::oracle_effect::imperative::try_parse_die_result_line(line.trim()))
+    {
+        let (_, number) = all_consuming(delimited(
+            tag_no_case::<_, _, OracleError<'_>>("x is "),
+            alpha1,
+            opt(tag(".")),
+        ))
+        .parse(text.trim())
+        .ok()?;
+        nom_parse_number(number).ok()?;
+        let mut stated = String::new();
+        let mut rest = instructions;
+        while let Ok((after, (head, _))) =
+            (take_until::<_, _, OracleError<'_>>(" X "), tag(" X ")).parse(rest)
+        {
+            stated.push_str(head);
+            stated.push(' ');
+            stated.push_str(number);
+            stated.push(' ');
+            rest = after;
+        }
+        if stated.is_empty() {
+            return None;
+        }
+        stated.push_str(rest);
+        rows.push(super::oracle_ir::effect_chain::DieResultBranchIr {
+            min,
+            max,
+            effect: Box::new(parse_ability_ir_standalone(&stated, AbilityKind::Spell)),
+        });
+        next_line += 1;
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    ir.body.clauses.truncate(roll + 1);
+    ir.die_results = rows;
+    Some(next_line)
 }
 
 /// Produce an `OracleDocIr` from Oracle text — the IR-production half of the
@@ -17552,6 +17629,37 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
             continue 'parse_constraints;
         }
 
+        // CR 602.5b: "Activate no more times each turn than <quantity>" (Withering
+        // Wisps: "… than the number of snow Swamps you control") — a per-turn
+        // activation limit read from the game as the ability is activated.
+        if let Some((offset, (), rest)) =
+            scan_last_at_word_boundaries_with_offset(lower.as_str(), |i| {
+                value(
+                    (),
+                    (
+                        tag("activate "),
+                        opt(tag("this ability ")),
+                        tag("no more times each turn than "),
+                    ),
+                )
+                .parse(i)
+            })
+        {
+            let quantity = rest.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+            if let Some(count) = crate::parser::oracle_quantity::parse_cda_quantity(quantity) {
+                constraints
+                    .restrictions
+                    .push(ActivationRestriction::MaxTimesEachTurn { count });
+                remaining = remaining[..offset]
+                    .trim_end_matches(|c: char| c == '.' || c == ',' || c.is_whitespace())
+                    .to_string();
+                if remaining.trim().is_empty() {
+                    break;
+                }
+                continue;
+            }
+        }
+
         if let Some((prefix_len, suffix_len)) = strip_activated_constraint_suffix(
             &lower,
             &[
@@ -17565,7 +17673,9 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
                 .to_string();
             constraints
                 .restrictions
-                .push(ActivationRestriction::MaxTimesEachTurn { count: 2 });
+                .push(ActivationRestriction::MaxTimesEachTurn {
+                    count: QuantityExpr::Fixed { value: 2 },
+                });
             if lower[..prefix_len].trim().is_empty() {
                 break;
             }
@@ -17585,7 +17695,9 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
                 .to_string();
             constraints
                 .restrictions
-                .push(ActivationRestriction::MaxTimesEachTurn { count: 3 });
+                .push(ActivationRestriction::MaxTimesEachTurn {
+                    count: QuantityExpr::Fixed { value: 3 },
+                });
             if lower[..prefix_len].trim().is_empty() {
                 break;
             }
@@ -18385,6 +18497,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: None,
                 layout: Default::default(),
+                partitioner: crate::types::ability::PilePartitioner::Subject,
             },
         );
         assert!(
@@ -18402,6 +18515,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: Some(Box::new(failure())),
                 layout: Default::default(),
+                partitioner: crate::types::ability::PilePartitioner::Subject,
             },
         );
         assert!(
@@ -18480,6 +18594,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: Some(Box::new(clean())),
                 layout: Default::default(),
+                partitioner: crate::types::ability::PilePartitioner::Subject,
             },
         );
         assert!(!has_unimplemented(&separate), "SeparateIntoPiles");
@@ -18554,6 +18669,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 pile_source: PileSource::Battlefield,
                 unchosen_pile_effect: Some(payload("unchosen")),
                 layout: Default::default(),
+                partitioner: crate::types::ability::PilePartitioner::Subject,
             },
             Effect::RevealFromHand {
                 filter: TargetFilter::Any,
