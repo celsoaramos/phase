@@ -116,6 +116,7 @@ impl TacticalPolicy for PilePartitionPolicy {
             PileSource::RevealedFromLibraryTop { .. }
             | PileSource::ExiledThisWay
             | PileSource::ExiledThisWayByFacing
+            | PileSource::Graveyard
             | PileSource::LookedAtLibraryTop { .. }
             | PileSource::ExiledThisWayInOrder { .. } => intrinsic_value(ctx.state, id),
         };

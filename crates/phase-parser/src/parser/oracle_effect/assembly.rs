@@ -2014,6 +2014,89 @@ fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&Ab
     }
 }
 
+/// CR 101.4 + CR 608.2c: "Each player with the highest number loses that much
+/// life" (Menacing Ogre). The clause iterates the players whose secretly
+/// chosen number equals the highest one, and "that much" names that number:
+/// each such player's own chosen number. Bound only when an earlier
+/// instruction of the same ability had the players choose a number, so a
+/// "that much" fed by a trigger event keeps its event reading.
+fn bind_that_much_to_scoped_chosen_number(
+    def: &mut AbilityDefinition,
+    prior: &[AbilityDefinition],
+) {
+    let Some(PlayerFilter::PlayerAttribute {
+        attr, comparator, ..
+    }) = &def.player_scope
+    else {
+        return;
+    };
+    let chosen = QuantityRef::PlayerChosenNumber {
+        player: PlayerScope::ScopedPlayer,
+    };
+    if **attr != chosen || *comparator != Comparator::EQ {
+        return;
+    }
+    let players_chose_a_number = prior.iter().any(|d| {
+        matches!(
+            &*d.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::NumberRange { .. },
+                ..
+            }
+        )
+    });
+    if !players_chose_a_number {
+        return;
+    }
+    if let Some(amount) = scalar_amount_mut(def.effect.as_mut()) {
+        amount.rebind_event_context_amount(&chosen);
+    }
+}
+
+/// CR 115.1 + CR 608.2c: "Choose any target, then mill three cards. ~ deals
+/// damage to that permanent or player …" (Heretic's Punishment). When an
+/// earlier instruction of the same ability only designated a target that may
+/// be a permanent or a player, "that permanent or player" names that target:
+/// the damage goes to the target chosen as the ability was put on the stack,
+/// never to a player chosen anew. When the designation is the ability's first
+/// declared target, the damage reads that declared slot from the chain root, so
+/// an instruction in between that names other objects ("Reveal cards … until
+/// you reveal a nonland card" — Erratic Explosion) does not take its place.
+fn bind_damage_to_designated_target(def: &mut AbilityDefinition, prior: &[AbilityDefinition]) {
+    let Effect::DealDamage { target, .. } = def.effect.as_mut() else {
+        return;
+    };
+    if !matches!(target, TargetFilter::Or { .. })
+        || !super::names_chosen_permanent_or_player(target)
+    {
+        return;
+    }
+    let designates_permanent_or_player = |filter: &TargetFilter| match filter {
+        TargetFilter::Any => true,
+        TargetFilter::Or { filters } => {
+            filters.contains(&TargetFilter::Player)
+                && filters.iter().any(|leg| *leg != TargetFilter::Player)
+        }
+        _ => false,
+    };
+    let Some(position) = prior.iter().position(|prev| {
+        matches!(&*prev.effect, Effect::TargetOnly { target } if designates_permanent_or_player(target))
+    }) else {
+        return;
+    };
+    // CR 608.2c: the designation is declared slot 0 when nothing before it
+    // declares a target.
+    let first_declared = prior[..position].iter().all(|prev| {
+        crate::types::ability::extract_target_filter_from_effect(&prev.effect).is_none()
+    });
+    *target = if first_declared {
+        TargetFilter::ParentTargetSlot { index: 0 }
+    } else {
+        TargetFilter::ParentTarget
+    };
+    def.declares_chosen_group = None;
+}
+
 /// CR 608.2d + CR 122.1: "Choose a counter on target permanent [or player].
 /// Put/Give … counter of that kind …" (Ichormoon Gauntlet, Animation Module).
 /// The declared-target sentence lowers to a `TargetOnly` designation: it binds
@@ -4335,6 +4418,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         bind_that_many_to_chosen_number(&mut def, defs.last());
         bind_that_many_to_chosen_targets_gate(&mut def, clause_ir.condition.as_ref());
         insert_counter_kind_choice_after_target_designation(&mut defs, &def);
+        bind_damage_to_designated_target(&mut def, &defs);
         if let Some(prev) = defs.last() {
             if def.sub_link == SubAbilityLink::ContinuationStep
                 && prev.sub_ability.is_none()
@@ -4841,6 +4925,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         } else if let Some(scope) = per_seat_reveal_follow_up_scope(&def, defs.last()) {
             def.player_scope = Some(scope);
         }
+        bind_that_much_to_scoped_chosen_number(&mut def, &defs);
         // CR 101.4 + CR 800.4: Stamp the turn-order override from the chunk's
         // "Starting with you, " prefix (Join Forces). The iteration site reads
         // this via `players::apnap_order_from(state, starting_with, controller)`

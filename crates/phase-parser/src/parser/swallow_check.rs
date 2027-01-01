@@ -13115,6 +13115,9 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         let plain = parse_named("Draw a card.", "Divination", &["Sorcery"]);
         let bare = UnitEvidence::of(&plain);
         assert!(!super::restated_if_is_only_if_marker(clause, &bare, &plain));
+        // Text-scoped: beside a restated "if", a bare "if" of its own still reports.
+        let gated = parse_named("You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them. If the moon is made of cheese, you gain 2 life.", "Juxtapose", &["Sorcery"]);
+        assert!(has_swallowed_detector(&gated, "Condition_If"));
     }
 
     /// CR 509.1c: "must be blocked if able" riders are represented by

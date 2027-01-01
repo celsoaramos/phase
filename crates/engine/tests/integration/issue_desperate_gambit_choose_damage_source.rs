@@ -38,7 +38,7 @@ fn source_damage_to_player(source: ObjectId, amount: i32) -> ResolvedAbility {
     )
 }
 
-const DESPERATE_GAMBIT: &str = "Choose a source you control. Flip a coin. If you win the flip, \
+const DESPERATE_GAMBIT: &str = "Choose a source you control and flip a coin. If you win the flip, \
     the next time that source would deal damage this turn, it deals double that damage instead. \
     If you lose the flip, the next time it would deal damage this turn, prevent that damage.";
 

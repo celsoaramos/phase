@@ -226,7 +226,9 @@ pub fn resolve(
             // `actor != player` except on the controller's own labeling step).
             VoterScope::ControllerLabels => true,
             // Pile-separation scopes, never a voter set: no one votes.
-            VoterScope::TargetPlayerByController | VoterScope::Controller => false,
+            VoterScope::TargetPlayerByController
+            | VoterScope::ScopedPlayer
+            | VoterScope::Controller => false,
         })
         .collect();
     if voters_in_order.is_empty() {
@@ -256,6 +258,7 @@ pub fn resolve(
             VoterScope::AllPlayers
             | VoterScope::AnOpponent
             | VoterScope::TargetPlayerByController
+            | VoterScope::ScopedPlayer
             | VoterScope::Controller => (pid, votes_per_session_for(state, pid)),
         })
         .map(|(pid, mut allotment)| {
@@ -293,6 +296,7 @@ pub fn resolve(
         | VoterScope::EachOpponent
         | VoterScope::AnOpponent
         | VoterScope::TargetPlayerByController
+        | VoterScope::ScopedPlayer
         | VoterScope::Controller
         | VoterScope::ControllerAndTargetPlayer => VoteActor::SubjectActs,
     };

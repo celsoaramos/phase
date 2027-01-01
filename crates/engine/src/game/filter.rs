@@ -4216,6 +4216,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -28320,7 +28321,7 @@ mod tests {
         // The leaf carries only the locally-propagated most-recent target (B).
         let mut leaf = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(b)],
             source,
@@ -29343,7 +29344,7 @@ mod tests {
         let creature = add_creature(&mut state, PlayerId(0), "Your Creature");
         let mut root = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(creature)],
             source,
