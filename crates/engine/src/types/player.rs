@@ -233,11 +233,6 @@ pub struct Player {
     /// conditions (I Bask in Your Silent Awe).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub opponent_spells_cast_since_own_last_turn: u32,
-    /// CR 503.1a: the game moments (timestamp counter) this player's two most
-    /// recent upkeeps began, the older first. "Since your last upkeep" in an
-    /// ability of the current upkeep reads from the older one.
-    #[serde(default, skip_serializing_if = "is_no_upkeep")]
-    pub upkeeps_began_at: [Option<u64>; 2],
     /// CR 120.2a + CR 603.4: Combat damage dealt to this player since this
     /// player's last turn ended. Bumped in `deal_damage` whenever combat damage
     /// is dealt to the player, reset with the spells window in
@@ -245,6 +240,11 @@ pub struct Player {
     /// damage since your last turn" (Marchesa, Resolute Monarch).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub combat_damage_taken_since_own_last_turn: u32,
+    /// CR 503.1a: the game moments (timestamp counter) this player's two most
+    /// recent upkeeps began, the older first. "Since your last upkeep" in an
+    /// ability of the current upkeep reads from the older one.
+    #[serde(default, skip_serializing_if = "is_no_upkeep")]
+    pub upkeeps_began_at: [Option<u64>; 2],
     /// CR 121.1 + CR 504.1: Number of cards this player has drawn during the
     /// current step. Reset on every step transition (`turns.rs::advance_phase`)
     /// and at turn start (`start_next_turn`). Used by
@@ -385,8 +385,8 @@ impl Default for Player {
             cards_drawn_last_turn: 0,
             noncombat_damage_taken_last_turn: false,
             opponent_spells_cast_since_own_last_turn: 0,
-            upkeeps_began_at: [None; 2],
             combat_damage_taken_since_own_last_turn: 0,
+            upkeeps_began_at: [None; 2],
             cards_drawn_this_step: 0,
             speed: None,
             speed_trigger_used_this_turn: false,

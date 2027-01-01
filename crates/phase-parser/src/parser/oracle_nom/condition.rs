@@ -980,10 +980,10 @@ fn parse_event_history_conditions(input: &str) -> OracleResult<'_, StaticConditi
         parse_source_attacked_last_turn,
         // CR 702.82b: "<self> devoured a <quality>" (Hellkite Hatchling).
         parse_source_devoured,
-        parse_source_history_claim,
-        parse_source_regenerated_this_turn,
         // CR 702.122c: "a <quality> crewed it this turn" (Adrestia).
         parse_quality_crewed_source_this_turn,
+        parse_source_history_claim,
+        parse_source_regenerated_this_turn,
         parse_source_didnt_this_turn,
         parse_was_cast_condition,
         parse_entered_this_turn,

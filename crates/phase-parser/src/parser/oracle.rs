@@ -14442,9 +14442,10 @@ fn demote_unreached_granter_references(parsed: &mut ParsedAbilities) {
 /// `QuantityRef` evaluates live membership, and a departed crewer is a new
 /// object that matches no ledger record. The bare relation ("for each creature
 /// that crewed it this turn", Luxurious Locomotive) reads the ledger itself
-/// (`QuantityRef::CrewHistoryCount`, which carries no filter and so is never
-/// caught here); every definition still holding a filtered population lowers to
-/// the unsupported residual rather than undercounting.
+/// (`QuantityRef::CrewHistoryCount`, whose optional filter describes the other
+/// end as it was at payment time and never names the crew relation, so it is
+/// not caught here); every definition still holding a filtered population
+/// lowers to the unsupported residual rather than undercounting.
 ///
 /// Reached on the serialized tree so every nesting position (effect counts,
 /// conditions, sub-abilities, granted statics) is covered by one walk; each

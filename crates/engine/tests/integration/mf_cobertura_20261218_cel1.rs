@@ -51317,13 +51317,13 @@ fn marchesa_upkeep(bear_attacks: bool) -> (usize, i32) {
     let mut hand_at_p0_draw = None;
     for _ in 0..200 {
         let st = runner.state();
-        if st.active_player == P0 && st.turn_number > start_turn {
-            if st.phase == Phase::Draw || st.phase == Phase::PreCombatMain {
-                if st.stack.is_empty() {
-                    hand_at_p0_draw = Some((hand_size(&runner, P0), life(&runner, P0)));
-                    break;
-                }
-            }
+        if st.active_player == P0
+            && st.turn_number > start_turn
+            && (st.phase == Phase::Draw || st.phase == Phase::PreCombatMain)
+            && st.stack.is_empty()
+        {
+            hand_at_p0_draw = Some((hand_size(&runner, P0), life(&runner, P0)));
+            break;
         }
         let action = match st.waiting_for.clone() {
             WaitingFor::DeclareAttackers { .. } if st.active_player == P1 && bear_attacks => {

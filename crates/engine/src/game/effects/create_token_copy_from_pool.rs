@@ -166,7 +166,10 @@ fn draw_face_from_pool(
     mv: Comparator,
     bound: i32,
     selection: crate::types::ability::CardSelectionMode,
-) -> Option<(CardFace, Option<Arc<crate::game::game_object::BackFaceData>>)> {
+) -> Option<(
+    CardFace,
+    Option<Arc<crate::game::game_object::BackFaceData>>,
+)> {
     // CR 707.2 + CR 202.3: the draw source. Cloning the handle is an `Arc`
     // bump; it also releases the borrow on `state` so `state.rng` is free below.
     let Some(db) = state.card_db.clone() else {

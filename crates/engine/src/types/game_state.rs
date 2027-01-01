@@ -35340,9 +35340,10 @@ declare_game_state! {
     /// name by the same player do NOT re-arm (reminder: "After you **first**
     /// resolve a spell with this name"). Entries are never cleared — Paradigm
     /// is a once-per-name-per-player gate for the game. Assign when WotC
-    /// publishes SOS CR update.
+    /// publishes SOS CR update. Boxed because `GameState` has a stack budget
+    /// (`game_state_size.rs`) and the list is empty in nearly every game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub paradigm_primed: Vec<ParadigmPrime>,
+    pub paradigm_primed: Box<Vec<ParadigmPrime>>,
 
     /// CR 603.7: Delayed triggered abilities waiting to fire.
     #[serde(default)]
@@ -47965,7 +47966,7 @@ impl GameState {
             pending_trigger_order: None,
             consumed_before_priority_trigger_events: Vec::new(),
             exile_links: Vec::new(),
-            paradigm_primed: Vec::new(),
+            paradigm_primed: Box::default(),
             delayed_triggers: Vec::new(),
             tracked_object_sets: im::HashMap::new(),
             next_tracked_set_id: 1,
