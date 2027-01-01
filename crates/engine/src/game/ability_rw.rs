@@ -2013,6 +2013,7 @@ fn legacy_target_constraint(c: &TargetSelectionConstraint) -> bool {
         | TargetSelectionConstraint::ObjectControllers { relation: _ }
         | TargetSelectionConstraint::SameZoneOwner { .. }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::MinimumDistinctCategories { .. }
         | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => false,
     }
@@ -2456,6 +2457,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::EnergyPaidOrLostThisTurn
         | QuantityRef::ControllerEnergy
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::AttackedThisTurn { .. }
@@ -4644,6 +4646,13 @@ fn characteristic_source_read(source: &CardTypeSetSource) -> RwProfile {
         // records; it does not describe reading the record afterwards.
         CardTypeSetSource::TurnJournal { journal, .. } => match journal {
             TurnJournalKind::SpellsCast => reads_player_of(StateKind::JournalCast),
+            // CR 701.21a: a sacrifice moves the permanent to its owner's
+            // graveyard; mirrors `QuantityRef::SacrificedThisTurn`'s read.
+            TurnJournalKind::PermanentsSacrificed => {
+                let mut p = board_membership_read(&TargetFilter::Any);
+                p.reads_membership_zones = ZoneSpan::one(Zone::Graveyard);
+                p
+            }
         },
         // CR 608.2c + CR 115.1: the resolving ability's announcement-bound
         // targets (CR 601.2c), read by identity with an LKI fallback. Reports
@@ -5416,6 +5425,7 @@ fn rw_target_constraint(c: &TargetSelectionConstraint) -> RwProfile {
         TargetSelectionConstraint::ObjectControllers { relation: _ } => RwProfile::empty(),
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::MinimumDistinctCategories { .. }
         | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => RwProfile::empty(),
         TargetSelectionConstraint::Total {
@@ -7867,6 +7877,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // `reads_member_bound`; classifying the reader the same way keeps the
         // CR 603.3b same-event ordering gate fail-closed for the producer/consumer
         // pair, exactly as for the object-axis `ChosenNumber` sibling.
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::CostXPaid

@@ -663,6 +663,7 @@ fn scan_target_selection_constraint(c: &TargetSelectionConstraint, mode: ScanMod
         TargetSelectionConstraint::ObjectControllers { relation: _ } => Axes::NONE,
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::MinimumDistinctCategories { .. }
         | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => Axes::NONE,
         TargetSelectionConstraint::Total {
@@ -3343,6 +3344,7 @@ fn scan_pending_enters(rider: &PendingEntersModifications, mode: ScanMode) -> Ax
         modifications,
         cast_filter,
         duration,
+        enter_tapped: _,
     } = rider;
     let mut acc = modifications.iter().fold(Axes::NONE, |acc, m| {
         acc.or(scan_continuous_modification(m, mode))
@@ -4357,6 +4359,10 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         // cannot grow across loop iterations. The only axis it can contribute is
         // whatever its player scope carries.
         QuantityRef::PlayerChosenNumber { player } => scan_player_scope(player),
+        // CR 119.4 + CR 608.2c: the life paid at this resolution's instructions.
+        // The ledger restarts with every top-level resolution, so it cannot grow
+        // across loop iterations; only its player scope can contribute an axis.
+        QuantityRef::LifePaidThisWay { player } => scan_player_scope(player),
         QuantityRef::AttackedThisTurn { scope, filter } => {
             let mut acc = Axes::history_of(HistoryMember::AttackerDeclarationsThisTurn);
             acc = acc.or(scan_count_scope(scope));
@@ -8607,7 +8613,7 @@ fn scan_ability_cost(cost: &AbilityCost, mode: ScanMode) -> Axes<'_> {
             base,
         } => scan_target_filter(target, FilterReadContext::SnapshotOrEvent, mode)
             .or(scan_ability_cost(base, mode)),
-        AbilityCost::EffectCost { effect } => scan_effect(effect, mode),
+        AbilityCost::EffectCost { effect, .. } => scan_effect(effect, mode),
         // Fixed / bounded / structural costs: no dynamic board read (a
         // board-reading tap/exile aggregate that varies the *reduction* is caught
         // by the cost-keyword classifier, not here).
@@ -9807,6 +9813,9 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         StaticMode::MayLookAtTopOfLibrary { library } => scan_controller_ref(library),
         // CR 607.2e: the mode itself names only a zone and a property.
         StaticMode::NoteAsPutInto { .. } => Axes::NONE,
+        // CR 702.85b: the filter types a card exiled by the cascade, not a
+        // live-board population.
+        StaticMode::AsYouCascadePutOntoBattlefield { .. } => Axes::NONE,
         StaticMode::ExileCastPermission { extra_cost, .. } => {
             cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode)
         }

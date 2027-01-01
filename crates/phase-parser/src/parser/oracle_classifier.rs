@@ -633,6 +633,8 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "can't search libraries",
     "cannot search libraries",
     "may not search libraries",
+    // CR 602.1 + CR 702.29a: Stabilizer — cycling-ability prohibition.
+    "can't cycle cards",
     // CR 603.2g + CR 603.6a + CR 700.4: Torpor Orb / Hushbringer trigger suppression.
     "don't cause abilities to trigger",
     "skip your ",
@@ -768,6 +770,12 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
     // CR 604.1 + CR 607.2e: "Note the [property] of each [card] as it's put
     // into [zone]" (Bell Borca, Spectral Sergeant) is a static ability.
     if super::oracle_static::is_note_as_put_into_static(lower) {
+        return true;
+    }
+
+    // CR 702.85b: "As you cascade, …" (Averna, the Chaos Bloom) is a static
+    // ability that changes how its controller cascades.
+    if super::oracle_static::is_as_you_cascade_static(lower) {
         return true;
     }
 

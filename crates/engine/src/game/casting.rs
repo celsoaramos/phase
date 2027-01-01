@@ -46,9 +46,9 @@ use crate::types::mana::{
 use crate::types::player::PlayerId;
 use crate::types::resolved_commands::ManaPaymentRecipient;
 use crate::types::statics::{
-    ActivationExemption, AdditionalCostTaxAction, CastFreeOrigin, CastFrequency,
-    CastingProhibitionCondition, CostModifyMode, CostReductionReach, ExileCardPool, ExileCastCost,
-    ExileCastGrantee, ExileCastTiming, GraveyardPermissionPool, PermissionCastLimit,
+    ActivatedAbilityClass, ActivationExemption, AdditionalCostTaxAction, CastFreeOrigin,
+    CastFrequency, CastingProhibitionCondition, CostModifyMode, CostReductionReach, ExileCardPool,
+    ExileCastCost, ExileCastGrantee, ExileCastTiming, GraveyardPermissionPool, PermissionCastLimit,
     ProhibitionScope, StaticMode, StaticModeKind,
 };
 use crate::types::zones::{CastProvenance, ExileCostSourceZone, Zone};
@@ -3955,7 +3955,10 @@ pub(crate) fn effective_spell_keywords(
 }
 
 /// CR 702.119a-b: The active Emerge keyword supplies both the mana cost and
-/// permanent quality for its required sacrifice cost.
+/// permanent quality for its required sacrifice cost. A granted emerge whose
+/// cost "is equal to its mana cost" (Herigast, Erupting Nullkite) carries the
+/// `SelfManaCost` placeholder, concretized here against the spell's own mana
+/// cost (CR 601.2f) so no reader sees the placeholder.
 fn effective_emerge_cost(
     state: &GameState,
     caster: PlayerId,
@@ -3966,6 +3969,11 @@ fn effective_emerge_cost(
         .find_map(|keyword| match keyword {
             Keyword::Emerge(cost) => Some(cost),
             _ => None,
+        })
+        .map(|mut cost| {
+            cost.mana_cost =
+                super::keywords::resolve_keyword_mana_cost(state, object_id, &cost.mana_cost);
+            cost
         })
 }
 
@@ -17549,6 +17557,107 @@ pub(super) fn collect_imposed_additional_cast_costs(
     }
 
     costs
+}
+
+/// CR 118.8 + CR 602.2b + CR 605.1a: every additional cost a functioning static
+/// applies to `player` activating `ability_def` of `source_id` ("Mana abilities
+/// of this land cost an additional 1 life to activate." — Thran Portal). Each
+/// applying static contributes its own cost, so two such statics add two
+/// payments.
+pub(crate) fn collect_imposed_additional_activation_costs(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_def: &AbilityDefinition,
+) -> Vec<AbilityCost> {
+    // CR 604.1: O(1) presence gate — no ImposeAdditionalCost static, no tax.
+    if !static_kind_present(state, StaticModeKind::ImposeAdditionalCost) {
+        return Vec::new();
+    }
+    let mut costs = Vec::new();
+    for (static_source, def) in super::functioning_abilities::game_functioning_statics(state) {
+        let StaticMode::ImposeAdditionalCost {
+            cost,
+            action: AdditionalCostTaxAction::Activate { abilities },
+            ..
+        } = &def.mode
+        else {
+            continue;
+        };
+        let class_applies = match abilities {
+            // CR 605.1a: only an activated mana ability pays a mana-ability tax.
+            ActivatedAbilityClass::Mana => super::mana_abilities::is_mana_ability(ability_def),
+        };
+        if !class_applies {
+            continue;
+        }
+        if def.active_zones.is_empty() {
+            if static_source.zone != Zone::Battlefield {
+                continue;
+            }
+        } else if !def.active_zones.contains(&static_source.zone) {
+            continue;
+        }
+        let affects_source = match def.affected.as_ref() {
+            // CR 201.5: "this land" names the object the static is on, and only it.
+            None | Some(TargetFilter::SelfRef) => static_source.id == source_id,
+            Some(filter) => super::filter::matches_target_filter(
+                state,
+                source_id,
+                filter,
+                &super::filter::FilterContext::from_source(state, static_source.id),
+            ),
+        };
+        if !affects_source {
+            continue;
+        }
+        if def.condition.as_ref().is_some_and(|condition| {
+            !super::layers::evaluate_condition(state, condition, player, static_source.id)
+        }) {
+            continue;
+        }
+        costs.push(cost.clone());
+    }
+    costs
+}
+
+/// CR 601.2f + CR 602.2b: `cost` with the imposed additional costs joined to
+/// it, for a total cost paid as one activation.
+pub(crate) fn with_imposed_additional_costs(
+    cost: Option<AbilityCost>,
+    additional: Vec<AbilityCost>,
+) -> Option<AbilityCost> {
+    if additional.is_empty() {
+        return cost;
+    }
+    let mut costs: Vec<AbilityCost> = match cost {
+        None => Vec::new(),
+        Some(AbilityCost::Composite { costs }) => costs,
+        Some(cost) => vec![cost],
+    };
+    costs.extend(additional);
+    Some(match costs.len() {
+        1 => costs.pop().expect("one cost"),
+        _ => AbilityCost::Composite { costs },
+    })
+}
+
+/// CR 118.8 + CR 602.2b: `ability_def` as `player` activates it from
+/// `source_id`, its cost including every imposed additional activation cost.
+pub(crate) fn with_imposed_activation_costs<'a>(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_def: &'a AbilityDefinition,
+) -> std::borrow::Cow<'a, AbilityDefinition> {
+    let additional =
+        collect_imposed_additional_activation_costs(state, player, source_id, ability_def);
+    if additional.is_empty() {
+        return std::borrow::Cow::Borrowed(ability_def);
+    }
+    let mut taxed = ability_def.clone();
+    taxed.cost = with_imposed_additional_costs(taxed.cost.take(), additional);
+    std::borrow::Cow::Owned(taxed)
 }
 
 /// Test-only isolation wrapper: production callers thread a
@@ -34701,8 +34810,9 @@ fn activation_cost_for_affordability(
 /// equip costs from card-data export into `AbilityCost::OneOf`.
 fn normalize_activation_cost(cost: AbilityCost) -> AbilityCost {
     match cost {
-        AbilityCost::EffectCost { effect } => {
-            disjunctive_effect_cost_as_one_of(&effect).unwrap_or(AbilityCost::EffectCost { effect })
+        AbilityCost::EffectCost { effect, constraint } => {
+            disjunctive_effect_cost_as_one_of(&effect)
+                .unwrap_or(AbilityCost::EffectCost { effect, constraint })
         }
         AbilityCost::Composite { costs } => AbilityCost::Composite {
             costs: costs.into_iter().map(normalize_activation_cost).collect(),
@@ -40918,11 +41028,13 @@ fn apply_cost_reduction(
 /// reduction of creatures' activated abilities). A mana ability is activated
 /// like any other ability, so the same modifiers price it, under the same
 /// caster-optimal default order as [`apply_cost_reduction`]. It has no target
-/// (CR 605.1a), so no modifier waits for one. `None` when no modifier changes
-/// the printed cost.
+/// (CR 605.1a), so no modifier waits for one. `total_cost` is the activation's
+/// total cost before modifiers, imposed additional costs included (CR 118.8,
+/// [`with_imposed_activation_costs`]). `None` when no modifier changes it.
 pub(crate) fn modified_mana_ability_cost(
     state: &GameState,
     ability_def: &AbilityDefinition,
+    total_cost: Option<&AbilityCost>,
     player: PlayerId,
     source_id: ObjectId,
 ) -> Option<AbilityCost> {
@@ -40936,7 +41048,7 @@ pub(crate) fn modified_mana_ability_cost(
     if modifiers.raise_total == 0 && modifiers.reductions.is_empty() {
         return None;
     }
-    let base = ability_def.cost.as_ref()?;
+    let base = total_cost?;
     let folded = fold_activation_cost(
         base,
         modifiers.raise_total,
@@ -41349,6 +41461,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::CombatDamageTakenSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
+        | QuantityRef::LifePaidThisWay { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -44524,6 +44637,7 @@ fn cant_be_activated_static_hits(
         ref source_filter,
         ref exemption,
         ref kind,
+        ref keyword,
     } = def.mode
     else {
         return false;
@@ -44547,6 +44661,12 @@ fn cant_be_activated_static_hits(
         {
             return false;
         }
+    }
+    // CR 602.1 + CR 702.29a: The keyword axis. "Players can't cycle cards"
+    // (Stabilizer) blocks only the activated abilities a keyword stands for,
+    // read from the tag the ability carries from its keyword definition.
+    if keyword.is_some_and(|tag| activating_ability.ability_tag != Some(tag)) {
+        return false;
     }
     // CR 602.5: The permanent-axis — does the object whose ability is being
     // activated match the static's filter? `ControllerRef` is resolved against

@@ -1108,14 +1108,17 @@ impl TriggerCollectionSession {
             TriggerCollectionOperation::PrepareEventBatch { events } => {
                 super::layers::flush_layers(state);
                 reconcile_off_zone_keyword_triggers(state);
+                reconcile_off_zone_granted_triggers(state);
                 observe_object_taps(state, &events);
                 observe_object_counter_placements(state, &events);
+                observe_life_losses(state, &events);
                 observe_creatures_exploited(state, &events);
                 None
             }
             TriggerCollectionOperation::ObserveEventBatch { events } => {
                 observe_object_taps(state, &events);
                 observe_object_counter_placements(state, &events);
+                observe_life_losses(state, &events);
                 observe_creatures_exploited(state, &events);
                 None
             }
@@ -3415,6 +3418,100 @@ fn reconcile_off_zone_keyword_triggers(state: &mut GameState) {
     }
 }
 
+fn is_plain_grant_producer(producer: &TriggerGrantProducerKey) -> bool {
+    matches!(producer, TriggerGrantProducerKey::Granted { .. })
+}
+
+/// Reconciles the plain triggered abilities that continuous effects grant to
+/// cards in the zones the layer pass does not own, before trigger matching.
+/// CR 611.2a + CR 613.1f + CR 113.6b: a resolved effect can give a card in
+/// exile or a graveyard a triggered ability that functions there — the "if ~
+/// is exiled" trigger an exiled Cosima, God of the Voyage gains, the "when the
+/// last time counter is removed from this card, if it's exiled" trigger of
+/// Alaundo the Seer's exiled card. The layer pass materializes grants only on
+/// the battlefield, in hand and on the stack (`layers::layer_pass_materializes_keywords`),
+/// so without this pass such a trigger is never on its card.
+///
+/// Each grant is keyed by the same producer identity the layer pass gives a
+/// battlefield grant (`TriggerGrantProducerKey::Granted`) and kept only where
+/// the trigger functions in the card's zone. The grant effects are gathered
+/// once for the whole pass. A card with no candidate and no plain grant is not
+/// touched, and a card whose rebuilt list equals what it holds is not written.
+fn reconcile_off_zone_granted_triggers(state: &mut GameState) {
+    let effects = crate::game::off_zone_characteristics::gather_trigger_grant_effects(state);
+    let object_ids = [Zone::Graveyard, Zone::Exile, Zone::Command]
+        .into_iter()
+        .filter(|zone| !crate::game::layers::layer_pass_materializes_keywords(*zone))
+        .flat_map(|zone| super::targeting::zone_object_ids(state, zone))
+        .collect::<Vec<_>>();
+    let mut staged = Vec::new();
+    for object_id in object_ids {
+        let Some(obj) = state.objects.get(&object_id) else {
+            continue;
+        };
+        let candidates = if effects.is_empty() {
+            Vec::new()
+        } else {
+            crate::game::off_zone_characteristics::off_zone_granted_triggers(
+                state, object_id, &effects,
+            )
+            .into_iter()
+            .filter(|(_, definition)| trigger_definition_functions_in_zone(definition, obj.zone))
+            .map(|(origin, definition)| {
+                (
+                    TriggerGrantProducerKey::Granted {
+                        origin,
+                        output_index: 0,
+                    },
+                    definition,
+                )
+            })
+            .collect::<Vec<_>>()
+        };
+        let holds_plain_grant = obj.trigger_definitions.iter_all().any(|entry| {
+            matches!(
+                entry.occurrence,
+                TriggerDefinitionOccurrenceRef::Granted { .. }
+            )
+        });
+        if candidates.is_empty() && !holds_plain_grant {
+            continue;
+        }
+        let mut occurrence_state = obj.trigger_occurrence_state.clone();
+        let granted = occurrence_state
+            .reconcile_trigger_entries_matching(candidates, is_plain_grant_producer)
+            .expect(
+                "off-zone trigger grant producers must be distinct and allocator capacity checked",
+            );
+        let rebuilt = || {
+            obj.trigger_definitions
+                .iter_all()
+                .filter(|entry| {
+                    !matches!(
+                        entry.occurrence,
+                        TriggerDefinitionOccurrenceRef::Granted { .. }
+                    )
+                })
+                .chain(granted.iter())
+        };
+        if occurrence_state == obj.trigger_occurrence_state
+            && rebuilt().eq(obj.trigger_definitions.iter_all())
+        {
+            continue;
+        }
+        let trigger_definitions = rebuilt().cloned().collect::<Vec<TriggerEntry>>();
+        staged.push((object_id, occurrence_state, trigger_definitions));
+    }
+    for (object_id, occurrence_state, trigger_definitions) in staged {
+        let obj = state
+            .objects
+            .get_mut(&object_id)
+            .expect("staged off-zone trigger recipient must remain addressable");
+        obj.trigger_occurrence_state = occurrence_state;
+        obj.trigger_definitions = trigger_definitions.into();
+    }
+}
+
 /// Project a currently functioning source through the same owned source
 /// snapshot authority used for a zone-change record. The synthetic `to` is
 /// never emitted as an event; it only lets the existing snapshot constructor
@@ -3821,6 +3918,7 @@ pub(crate) fn latch_logical_zone_change_group_immediately_after(
 ) {
     super::layers::flush_layers(state);
     reconcile_off_zone_keyword_triggers(state);
+    reconcile_off_zone_granted_triggers(state);
 
     let retained_events: Vec<&GameEvent> = group
         .all_origin_occurrences
@@ -7252,6 +7350,41 @@ fn observe_object_counter_placements(state: &mut GameState, events: &[GameEvent]
             }
         }
     }
+}
+
+/// CR 119.3 + CR 603.2: bump each player's life-loss OCCURRENCE count once per
+/// batch in which they lost life. Simultaneous losses (combat damage from several
+/// sources, one effect that drains a player twice) arrive in one batch and count
+/// as one occurrence, so the first loss of the turn reads 1 for every `LifeChanged`
+/// of that batch. Runs from the same `collect_pending_triggers` chokepoint as the
+/// tap and counter siblings, before trigger matching.
+fn observe_life_losses(state: &mut GameState, events: &[GameEvent]) {
+    let mut bumped: HashSet<PlayerId> = HashSet::new();
+    for event in events {
+        if let GameEvent::LifeChanged {
+            player_id, amount, ..
+        } = event
+        {
+            if *amount < 0 && bumped.insert(*player_id) {
+                if let Some(player) = state.players.iter_mut().find(|p| p.id == *player_id) {
+                    player.life_loss_occurrences_this_turn =
+                        player.life_loss_occurrences_this_turn.saturating_add(1);
+                }
+            }
+        }
+    }
+}
+
+/// CR 119.3 + CR 603.2: whether the life loss that `player` just had is the first
+/// life-loss occurrence of their turn — read from the turn's history, not from the
+/// trigger's own firings, so a source that arrives after the player already lost
+/// life this turn does not treat a later loss as the first.
+fn is_first_life_loss_this_turn(state: &GameState, player: PlayerId) -> bool {
+    state
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .is_some_and(|p| p.life_loss_occurrences_this_turn == 1)
 }
 
 /// CR 702.110b: Record exploit occurrences this turn for resolution-time riders.
@@ -13527,13 +13660,14 @@ pub(crate) fn retire_departed_controller_contexts(
 }
 
 /// CR 603.10: the game as it was immediately before an event, with layers
-/// flushed and off-zone keyword triggers reconciled: the authority that
+/// flushed and off-zone keyword and granted triggers reconciled: the authority that
 /// look-back triggers read their sources from. Shared by the logical
 /// zone-change owner and the player-leaves-game procedure.
 fn immediately_before_projection(state: &GameState) -> GameState {
     let mut immediately_before_state = state.clone();
     super::layers::flush_layers(&mut immediately_before_state);
     reconcile_off_zone_keyword_triggers(&mut immediately_before_state);
+    reconcile_off_zone_granted_triggers(&mut immediately_before_state);
     immediately_before_state
 }
 
@@ -18660,21 +18794,26 @@ fn trigger_source_matches_doubler_filter(
 pub(crate) fn active_trigger_doublers(
     state: &GameState,
 ) -> Vec<crate::types::events::LatchedTriggerDoubler> {
+    // CR 603.2d: each DoubleTriggers static is its own doubling effect, so an
+    // object carrying two (its printed one plus one a resolved effect granted
+    // it, e.g. Lwaxana Troi, Charming Guest) contributes two doublers.
     state
         .battlefield
         .iter()
-        .filter_map(|&obj_id| {
-            let obj = state.objects.get(&obj_id)?;
-            let doubler = super::functioning_abilities::active_static_definitions(state, obj)
-                .find(|sd| matches!(sd.mode, StaticMode::DoubleTriggers { .. }))?;
-            let StaticMode::DoubleTriggers { cause } = &doubler.mode else {
-                unreachable!("filter above guarantees DoubleTriggers");
-            };
-            Some(crate::types::events::LatchedTriggerDoubler {
-                source: trigger_source_context_for_latch(state, obj),
-                cause: cause.clone(),
-                affected: doubler.affected.clone(),
-            })
+        .filter_map(|obj_id| state.objects.get(obj_id))
+        .flat_map(|obj| {
+            super::functioning_abilities::active_static_definitions(state, obj)
+                .filter_map(|doubler| match &doubler.mode {
+                    StaticMode::DoubleTriggers { cause } => {
+                        Some(crate::types::events::LatchedTriggerDoubler {
+                            source: trigger_source_context_for_latch(state, obj),
+                            cause: cause.clone(),
+                            affected: doubler.affected.clone(),
+                        })
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
         })
         .collect()
 }
@@ -21180,6 +21319,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // an unrelated resolution's numbers or none, so the two legs cannot agree.
         // The `player` payload is irrelevant to that verdict: the ledger itself is
         // resolution-scoped whichever player the scope selects.
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         // CR 701.38: the vote tally is published by the resolution that ran the
         // vote block.
@@ -24201,7 +24341,10 @@ fn check_trigger_constraint_with_ref(
                 Some(GameEvent::LifeChanged { player_id, .. }) => *player_id,
                 _ => return false,
             };
-            if opponent_id == controller || !super::players::is_turn_player(state, opponent_id) {
+            if opponent_id == controller
+                || !super::players::is_turn_player(state, opponent_id)
+                || !is_first_life_loss_this_turn(state, opponent_id)
+            {
                 return false;
             }
             let Some(key) = ledger_ref else {
@@ -24417,6 +24560,7 @@ fn matched_trigger_constraint_allows_admission(
             };
             *player_id != matched.pending.controller
                 && super::players::is_turn_player(state, *player_id)
+                && is_first_life_loss_this_turn(state, *player_id)
                 && matched.ledger_ref.as_ref().is_none_or(|key| {
                     !state
                         .triggers_fired_this_turn_per_opponent
@@ -41972,6 +42116,9 @@ pub mod tests {
             batched: false,
             constraint: Some(TriggerConstraint::OncePerOpponentPerTurn),
         };
+        // CR 119.3 + CR 603.2: the batch observer has recorded the opponent's
+        // first life-loss occurrence of the turn before triggers are matched.
+        state.players[opponent.0 as usize].life_loss_occurrences_this_turn = 1;
         let before = state.clone();
         let mut session = TriggerCollectionSession::transactional(
             TriggerCollectionOverlay::default(),
@@ -51226,6 +51373,9 @@ pub mod tests {
         ));
 
         state.active_player = opponent;
+        // CR 119.3 + CR 603.2: the batch observer has recorded this loss as the
+        // opponent's first life-loss occurrence of their turn.
+        state.players[opponent.0 as usize].life_loss_occurrences_this_turn = 1;
         assert!(check_trigger_constraint(
             &state,
             &trig_def,

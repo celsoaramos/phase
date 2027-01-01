@@ -3262,6 +3262,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
@@ -14742,7 +14743,7 @@ fn demote_lifetimes_in_ability(def: &mut AbilityDefinition) {
 /// chain. Wildcard-free for the same reason as the walks above.
 fn demote_lifetimes_in_cost(cost: &mut AbilityCost) {
     match cost {
-        AbilityCost::EffectCost { effect } => demote_lifetimes_in_effect(effect),
+        AbilityCost::EffectCost { effect, .. } => demote_lifetimes_in_effect(effect),
         AbilityCost::Mana { .. }
         | AbilityCost::ManaDynamic { .. }
         | AbilityCost::Tap

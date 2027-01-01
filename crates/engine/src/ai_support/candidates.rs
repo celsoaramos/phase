@@ -12058,6 +12058,7 @@ mod tests {
             player: PlayerId(0),
             source_id: ObjectId(100),
             cards: vec![a, b],
+            destination: Zone::Library,
             clear_markers: Vec::new(),
             emit_reveal_until_resolved: None,
             reveal_until_hit_snapshot: None,

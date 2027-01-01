@@ -3392,6 +3392,7 @@ fn try_parse_subject_restriction_clause(
             // CR 606.2: "<subject>'s activated abilities can't be activated"
             // (Dovin Baan, Xathrid Gorgon) is not kind-narrowed.
             kind: None,
+            keyword: None,
         };
         return Some(ParsedEffectClause {
             history: Vec::new(),

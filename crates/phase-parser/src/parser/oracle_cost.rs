@@ -1233,6 +1233,7 @@ fn parse_untap_chosen_cost(lower: &str) -> Option<AbilityCost> {
             scope: EffectScope::Single,
             state: TapStateChange::Untap,
         }),
+        constraint: None,
     };
     Some(match count {
         1 => leg,
@@ -2152,6 +2153,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                 },
                 player: recipient,
             }),
+            constraint: None,
         };
     }
 
@@ -2197,6 +2199,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                 reveal: true,
                 cardinality: crate::types::ability::ObjectSelectionCardinality::SINGLE,
             }),
+            constraint: None,
         };
     }
 
@@ -2417,7 +2420,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
         def.effect.as_ref(),
         crate::types::ability::Effect::Unimplemented { .. }
     ) {
-        return AbilityCost::EffectCost { effect: def.effect };
+        return effect_cost_with_printed_constraint(text, def.effect);
     }
 
     AbilityCost::Unimplemented {
@@ -2426,6 +2429,40 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
 }
 
 /// CR 113.6m + CR 118.3: a cost that moves the source out of a named zone
+/// CR 118.3 + CR 400.3: wrap the effect-parsed cost, carrying the printed
+/// "from a single graveyard" relation the effect parser has no slot for ("Put
+/// two cards from a single graveyard on the bottom of their owner's library" —
+/// Jötun Grunt): the chosen cards share an owner. The relation is kept only
+/// where the chosen-object payment enforces it; anywhere else the cost stays an
+/// honest gap rather than silently dropping the relation.
+fn effect_cost_with_printed_constraint(
+    text: &str,
+    effect: Box<crate::types::ability::Effect>,
+) -> AbilityCost {
+    let names_single_graveyard =
+        nom_primitives::scan_at_word_boundaries(&text.to_lowercase(), |i| {
+            tag::<_, _, OracleError<'_>>("from a single graveyard").parse(i)
+        })
+        .is_some();
+    if !names_single_graveyard {
+        return AbilityCost::EffectCost {
+            effect,
+            constraint: None,
+        };
+    }
+    let cost = AbilityCost::EffectCost {
+        effect,
+        constraint: Some(Box::new(ChooseFromZoneConstraint::SameOwner)),
+    };
+    if cost.chosen_object_effect_zone() == Some(Zone::Graveyard) {
+        cost
+    } else {
+        AbilityCost::Unimplemented {
+            description: text.to_string(),
+        }
+    }
+}
+
 /// functions only from that zone; `PutAtLibraryPosition` carries no origin, so
 /// the explicit-origin form is a strict failure until it does.
 ///
@@ -6357,6 +6394,40 @@ mod tests {
     }
 
     #[test]
+    fn cost_put_two_cards_from_a_single_graveyard_requires_one_owner() {
+        // Jötun Grunt's cumulative upkeep cost, verbatim: two cards out of any
+        // graveyard, both out of the same one, so they share an owner
+        // (CR 118.3 + CR 400.3). The "your graveyard" sibling carries no
+        // relation.
+        let AbilityCost::EffectCost { effect, constraint } = parse_oracle_cost(
+            "Put two cards from a single graveyard on the bottom of their owner's library",
+        ) else {
+            panic!("expected an effect cost");
+        };
+        assert_eq!(
+            constraint.as_deref(),
+            Some(&ChooseFromZoneConstraint::SameOwner)
+        );
+        let crate::types::ability::Effect::PutAtLibraryPosition {
+            target: TargetFilter::Typed(typed),
+            count: QuantityExpr::Fixed { value: 2 },
+            position: crate::types::ability::LibraryPosition::Bottom,
+            ..
+        } = effect.as_ref()
+        else {
+            panic!("expected two cards to the bottom of a library, got {effect:?}");
+        };
+        assert_eq!(typed.controller, None, "any player's graveyard");
+
+        let AbilityCost::EffectCost { constraint, .. } =
+            parse_oracle_cost("Put two cards from your graveyard on the bottom of your library")
+        else {
+            panic!("expected an effect cost");
+        };
+        assert_eq!(constraint, None, "one named graveyard needs no relation");
+    }
+
+    #[test]
     fn cost_exile_from_a_single_graveyard_requires_one_owner() {
         // Night Soil's cost phrase, verbatim: the cards come out of any
         // graveyard, all out of the same one, so they share an owner. The
@@ -7996,6 +8067,7 @@ mod tests {
                     TypedFilter::default().controller(ControllerRef::Opponent),
                 ),
             }),
+            constraint: None,
         }
     }
 
@@ -8028,6 +8100,7 @@ mod tests {
                     }),
                 },
             }),
+            constraint: None,
         };
         for text in [
             "have each other player gain 6 life",
@@ -8081,7 +8154,7 @@ mod tests {
             .iter()
             .find(|c| matches!(c, AbilityCost::EffectCost { .. }))
             .unwrap_or_else(|| panic!("expected an EffectCost leg: {navigator:?}"));
-        let AbilityCost::EffectCost { effect } = leg else {
+        let AbilityCost::EffectCost { effect, .. } = leg else {
             unreachable!()
         };
         assert_eq!(
@@ -8150,6 +8223,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::SelfRef,
             }),
+            constraint: None,
         };
         assert_eq!(self_counter.player_recipient_cost(), None);
         let you_gain = AbilityCost::EffectCost {
@@ -8157,6 +8231,7 @@ mod tests {
                 amount: QuantityExpr::Fixed { value: 3 },
                 player: TargetFilter::Controller,
             }),
+            constraint: None,
         };
         assert_eq!(you_gain.player_recipient_cost(), None);
         assert_eq!(

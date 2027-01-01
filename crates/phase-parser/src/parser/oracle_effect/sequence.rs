@@ -1950,6 +1950,36 @@ fn parse_revealed_not_put_remainder(input: &str) -> OracleResult<'_, RevealedNot
     ))
 }
 
+/// CR 608.2c + CR 701.20a + CR 401.4: an instruction of its own that puts a reveal's
+/// cards still in the library on the bottom ("then puts all cards revealed this way
+/// that weren't put onto the battlefield on the bottom of their library" — Warp
+/// World). Later instructions, not the reveal, moved the other cards, so the pile is
+/// the revealed cards the library still holds, and every one of them goes: this is a
+/// mass move, not the reveal's rest pile. Returns whether the pile is put in a random
+/// order (CR 400.5); otherwise each owner arranges their own cards (CR 401.4), which
+/// is also what "in any order" says.
+pub(super) fn parse_revealed_not_put_library_bottom(input: &str) -> OracleResult<'_, bool> {
+    let (i, _) = opt(tag("then ")).parse(input)?;
+    let (i, _) = parse_reveal_until_put_verb(i)?;
+    let (i, _) = parse_reveal_until_whole_pile_ref(i)?;
+    let (i, _) = (tag(" that "), parse_werent, tag(" put ")).parse(i)?;
+    let (i, _) = parse_reveal_until_kept_zone_phrase(i)?;
+    let (i, _) = (
+        tag(" on the bottom of "),
+        parse_partition_owner_possessive,
+        tag("library"),
+    )
+        .parse(i)?;
+    let (i, random) = opt(alt((
+        value(true, tag(" in a random order")),
+        value(false, tag(" in any order")),
+    )))
+    .parse(i)?;
+    let random = random.unwrap_or(false);
+    let (i, _) = (opt(tag(".")), eof).parse(i)?;
+    Ok((i, random))
+}
+
 /// Whole-line dig continuation "put the rest on the bottom of <owner's> library
 /// [in a random order | in any order]" following a `Dig` or `ChooseFromZone`.
 ///
@@ -10924,14 +10954,14 @@ pub(super) fn apply_clause_continuation(
                 // emit the placement as a later chain instruction over the revealed set.
                 let has_intervening_instruction = target_idx + 1 < defs.len();
                 // CR 404.3: the owner may arrange cards put into their graveyard at
-                // the same time. A pile the owner orders (Mind Funeral's "That player
-                // puts all cards revealed this way into their graveyard"), or one
-                // displaced past an intervening instruction, needs an ordering prompt
-                // this instruction does not own; rather than delivering in arbitrary
-                // engine order, keep the shape honest as an unsupported gap.
-                let owner_orders_graveyard =
-                    destination == Zone::Graveyard && rest_order == DigRestOrder::PlayerChoice;
-                if has_intervening_instruction || owner_orders_graveyard {
+                // the same time. A pile folded into the reveal (Mind Funeral's "That
+                // player puts all cards revealed this way into their graveyard")
+                // carries `rest_order` to the reveal, whose whole-pile delivery asks
+                // the owner for that order. A pile displaced past an intervening
+                // instruction is a later chain instruction with no ordering prompt
+                // of its own; rather than delivering in arbitrary engine order, keep
+                // that shape honest as an unsupported gap.
+                if has_intervening_instruction {
                     if destination == Zone::Graveyard {
                         if let Effect::RevealUntil {
                             matched_disposition,
@@ -14480,6 +14510,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 source_filter: TargetFilter::SelfRef,
                 exemption: Default::default(),
                 kind: None,
+                keyword: None,
             };
             Some(ContinuationAst::CounterSourceStatic {
                 source_static: Box::new(StaticDefinition::continuous().modifications(vec![
@@ -16460,6 +16491,14 @@ pub(crate) fn try_parse_same_is_true_continuation(text: &str) -> Option<Vec<Keyw
     }
 }
 
+/// CR 608.2c: "do the same for " — the imperative and the third-person form a
+/// player-scoped chain keeps once its subject is read ("Each player puts all
+/// artifact, creature, and land cards revealed this way onto the battlefield,
+/// then does the same for enchantment cards" — Warp World).
+fn do_the_same_for(input: &str) -> OracleResult<'_, &str> {
+    preceded(alt((tag("does"), tag("do"))), tag(" the same for ")).parse(input)
+}
+
 /// CR 608.2c: Parse a counter-class keyword-list continuation —
 /// "Repeat this process for <keyword list>." (Kathril, Aspect Warper) or
 /// "Do the same for <keyword list>." (Super-Adaptoid). Returns the keyword
@@ -16477,7 +16516,7 @@ pub(super) fn try_parse_repeat_process_for_keywords(text: &str) -> Option<Vec<Ke
     let (keywords, rest) = nom_on_lower(text, &lower, |i| {
         let (i, _) = alt((
             tag::<_, _, OracleError<'_>>("repeat this process for "),
-            tag("do the same for "),
+            do_the_same_for,
         ))
         .parse(i)?;
         parse_keyword_list(i)
@@ -16583,7 +16622,7 @@ pub(super) fn try_parse_do_the_same_for_type(text: &str) -> Option<Vec<TypeFilte
     let lower = text.to_lowercase();
     let ((), rest) = nom_on_lower(text, &lower, |i| {
         let (i, _) = opt(tag("then ")).parse(i)?;
-        let (i, _) = tag::<_, _, OracleError<'_>>("do the same for ").parse(i)?;
+        let (i, _) = do_the_same_for(i)?;
         Ok((i, ()))
     })?;
     let (filter, remainder) = parse_type_phrase_folding(rest.trim().trim_end_matches('.').trim());
@@ -16613,7 +16652,7 @@ pub(super) fn try_parse_do_the_same_for_subtype_list(text: &str) -> Option<Vec<T
     let lower = text.to_lowercase();
     let (subtypes, _) = nom_on_lower(text, &lower, |i| {
         let (i, _) = opt(tag("then ")).parse(i)?;
-        let (i, _) = tag::<_, _, OracleError<'_>>("do the same for ").parse(i)?;
+        let (i, _) = do_the_same_for(i)?;
         let (i, subtypes) = separated_list1(
             alt((
                 tag(", and/or "),
@@ -16646,7 +16685,7 @@ fn parse_subtype_token(input: &str) -> OracleResult<'_, String> {
 fn starts_do_the_same_for_type_before_then(text: &str) -> bool {
     let lower = text.to_lowercase();
     let Ok((_, type_text)) = preceded(
-        tag::<_, _, OracleError<'_>>("do the same for "),
+        do_the_same_for,
         terminated(take_until(", then "), tag(", then ")),
     )
     .parse(lower.as_str()) else {
@@ -20312,8 +20351,10 @@ mod tests {
 
         // Refusals; the paired positives are the accepted shapes above.
         for text in [
-            // CR 401.4: an owner-ordered library remainder has no prompt here
-            // (Warp World's unstated order; Morphic Tide's "in any order").
+            // CR 401.4: an owner-ordered library remainder is not this combinator's
+            // (Warp World's unstated order; Morphic Tide's "in any order"): it is
+            // `parse_revealed_not_put_library_bottom`'s, which moves the
+            // leftover cards with each owner arranging their own.
             "then put all cards revealed this way that weren't put onto the battlefield on the bottom of your library.",
             "then put all cards revealed this way that weren't put onto the battlefield on the bottom of their library in any order.",
             // The rest subject is `parse_revealed_remainder_clause`'s.
@@ -20321,6 +20362,53 @@ mod tests {
         ] {
             assert_eq!(parts(text), None, "{text}");
         }
+    }
+
+    /// CR 608.2c + CR 401.4: "puts all cards revealed this way that weren't put
+    /// onto the battlefield on the bottom of their library", with the order
+    /// unstated or "in any order" (owners arrange) or "in a random order".
+    #[test]
+    fn revealed_not_put_library_bottom_reads_the_order_and_refuses_other_zones() {
+        let bottom = |text: &str| {
+            parse_revealed_not_put_library_bottom(text)
+                .ok()
+                .map(|(_, r)| r)
+        };
+        for text in [
+            "then puts all cards revealed this way that weren't put onto the battlefield on the bottom of their library.",
+            "puts all cards revealed this way that weren't put onto the battlefield on the bottom of their library",
+            "then put all cards revealed this way that weren't put onto the battlefield on the bottom of your library in any order.",
+        ] {
+            assert_eq!(bottom(text), Some(false), "{text}");
+        }
+        assert_eq!(
+            bottom("then put all cards revealed this way that weren't put onto the battlefield on the bottom of your library in a random order."),
+            Some(true)
+        );
+        for text in [
+            "then put all cards revealed this way that weren't put onto the battlefield into your graveyard.",
+            "then put all cards revealed this way that weren't put onto the battlefield on top of your library.",
+            "then put all cards revealed this way that weren't put onto the battlefield on the bottom of your library. draw a card.",
+        ] {
+            assert_eq!(bottom(text), None, "{text}");
+        }
+    }
+
+    /// CR 608.2c: "does the same for" repeats the prior instruction for another
+    /// type; the third-person "does" reads like "do".
+    #[test]
+    fn do_the_same_for_reads_both_verb_forms() {
+        for text in [
+            "does the same for enchantment cards",
+            "do the same for enchantment cards",
+        ] {
+            assert_eq!(
+                do_the_same_for(text).ok().map(|(rest, _)| rest),
+                Some("enchantment cards"),
+                "{text}"
+            );
+        }
+        assert!(do_the_same_for("does the same to enchantment cards").is_err());
     }
 
     /// CR 608.2c + CR 701.20a: detection fires against the RAW reveal — the

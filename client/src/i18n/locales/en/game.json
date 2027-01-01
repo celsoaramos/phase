@@ -2106,6 +2106,12 @@
       "subtitle_one": "Put {{count}} revealed card on the bottom of your library",
       "subtitle_other": "Put {{count}} revealed cards on the bottom of your library, in any order",
       "hint": "Drag to reorder · position 1 ends up on top of this pile"
+    },
+    "revealUntilGraveyard": {
+      "title": "Order the cards for your graveyard",
+      "subtitle_one": "Put {{count}} revealed card into your graveyard",
+      "subtitle_other": "Put {{count}} revealed cards into your graveyard, in the order you choose",
+      "hint": "Drag to reorder · position 1 ends up on top of your graveyard"
     }
   },
   "specializeColor": {

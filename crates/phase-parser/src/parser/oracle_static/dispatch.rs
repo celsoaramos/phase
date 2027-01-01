@@ -11,6 +11,7 @@ use super::{
 use crate::parser::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
 use crate::types::ability::{CardPlayMode, Designation};
 use crate::types::statics::{ExtraVoteObligation, ProhibitionScope};
+use crate::types::zones::EtbTapState;
 use nom::combinator::peek;
 
 /// CR 604.1 + CR 607.2e: routing gate for "Note the [property] of each
@@ -68,6 +69,45 @@ fn parse_note_as_put_into(lower: &str, text: &str) -> Option<StaticDefinition> {
         StaticDefinition::new(StaticMode::NoteAsPutInto { zone, property })
             .affected(TargetFilter::Typed(typed))
             .description(text.to_string()),
+    )
+}
+
+/// CR 702.85b: routing gate for "As you cascade, …" — an action the
+/// permanent's controller may take during each cascade. Routes only;
+/// `parse_as_you_cascade` decides whether the whole line parses.
+pub(crate) fn is_as_you_cascade_static(lower: &str) -> bool {
+    tag::<_, _, OracleError<'_>>("as you cascade, ")
+        .parse(lower)
+        .is_ok()
+}
+
+/// CR 702.85b: "As you cascade, you may put a <type> card from among the
+/// exiled cards onto the battlefield [tapped]." (Averna, the Chaos Bloom).
+fn parse_as_you_cascade(lower: &str, text: &str) -> Option<StaticDefinition> {
+    const FROM_AMONG: &str = " from among the exiled cards onto the battlefield";
+    let lower = lower.trim_end_matches('.');
+    let (rest, (_, _, type_phrase, _, enter_tapped)) = (
+        tag::<_, _, OracleError<'_>>("as you cascade, "),
+        tag("you may put "),
+        take_until(FROM_AMONG),
+        tag(FROM_AMONG),
+        alt((
+            value(EtbTapState::Tapped, tag(" tapped")),
+            value(EtbTapState::Unspecified, eof),
+        )),
+    )
+        .parse(lower)
+        .ok()?;
+    let (filter, type_rest) = parse_type_phrase_folding(type_phrase);
+    if !rest.is_empty() || !type_rest.is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    Some(
+        StaticDefinition::new(StaticMode::AsYouCascadePutOntoBattlefield {
+            filter,
+            enter_tapped,
+        })
+        .description(text.to_string()),
     )
 }
 
@@ -1624,7 +1664,8 @@ pub(crate) fn parse_static_line_inner(
     // Use word-boundary scans only on phrases that start a token; numeric life amounts
     // sit immediately before "life" without a leading space ("3 life to cast").
     if nom_primitives::scan_contains(tp.lower, "cost an additional")
-        && nom_primitives::scan_contains(tp.lower, "life to cast")
+        && (nom_primitives::scan_contains(tp.lower, "life to cast")
+            || nom_primitives::scan_contains(tp.lower, "life to activate"))
     {
         if let Some(def) = try_parse_impose_additional_cost(&text, &lower) {
             return Some(def);
@@ -3762,6 +3803,13 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // --- "<subject> can't cycle cards" ---
+    // CR 602.1 + CR 702.29a: Stabilizer — the cycling abilities are prohibited
+    // for the subject via the keyword axis (`keyword = Some(Cycling)`).
+    if let Some(def) = parse_subject_cant_cycle(&tp, &text) {
+        return Some(def);
+    }
+
     // --- "~ can be attached only to {filter}" ---
     // CR 301.5 + CR 303.4 + CR 701.3a: Positive attachment restriction on an
     // Aura/Equipment — the source can only attach to a host matching the parsed
@@ -3833,6 +3881,7 @@ pub(crate) fn parse_static_line_inner(
             exemption,
             // CR 606.2: self-reference form blocks any activated ability.
             kind: None,
+            keyword: None,
         })
         .affected(TargetFilter::SelfRef)
         .description(text.to_string());
@@ -4250,6 +4299,12 @@ pub(crate) fn parse_static_line_inner(
     // CR 604.1 + CR 607.2e: "Note the [property] of each [card] as it's put
     // into [zone]." (Bell Borca, Spectral Sergeant).
     if let Some(def) = parse_note_as_put_into(tp.lower, &text) {
+        return Some(def);
+    }
+
+    // CR 702.85b: "As you cascade, you may put a land card from among the
+    // exiled cards onto the battlefield tapped." (Averna, the Chaos Bloom).
+    if let Some(def) = parse_as_you_cascade(tp.lower, &text) {
         return Some(def);
     }
 

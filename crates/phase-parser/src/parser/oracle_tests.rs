@@ -5791,8 +5791,11 @@ fn etrata_granted_turn_face_up_ability_parses() {
 /// guard is constant, so the rider must be an explicit strict-failure gap
 /// (`cant_rider_without_zone_change_antecedent`) instead of a wrong guard.
 ///
-/// Rows (a)–(c) are the class (Temp of the Damned, Cocoon, and a building-block
-/// line whose antecedent is a compound clause). Rows (d)–(f) are boundary
+/// Row (c) is the class (a building-block line whose antecedent is a compound
+/// clause). Rows (a), (b) and (g) are the single-counter removal the rewrite
+/// claims: "remove a [kind] counter from [one object]" succeeds iff one
+/// `CounterRemoved` event occurs, so its rider reads `Not { OptionalEffectPerformed }`
+/// (Temp of the Damned, Cocoon). Rows (d)–(f) are boundary
 /// guards that pass at base: a zone-changing antecedent (Eldrazi Monument), a
 /// `PayCost` antecedent outside the set that keeps the rewrite's performed
 /// signal (Greenbelt Rampager), and a compound antecedent with a zone-changing
@@ -5827,7 +5830,11 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
             .unwrap_or_else(|| panic!("an upkeep trigger with an execute chain: {parsed:#?}"))
     }
 
-    // (a) Temp of the Damned: the rider after `RemoveCounter` is the marker.
+    let performed_cant = AbilityCondition::Not {
+        condition: Box::new(AbilityCondition::effect_performed()),
+    };
+    // (a) Temp of the Damned: the rider after a single-counter `RemoveCounter`
+    // reads the performed signal.
     let temp = parse_oracle_text(
         TEMP_OF_THE_DAMNED,
         "Temp of the Damned",
@@ -5850,11 +5857,13 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     );
     let rider = head.sub_ability.as_deref().expect("Temp's rider");
     assert!(
-        is_marker(rider),
-        "Temp's \"If you can't, sacrifice it\" rider must be the marker: {rider:#?}"
+        matches!(&*rider.effect, Effect::Sacrifice { .. })
+            && rider.condition.as_ref() == Some(&performed_cant),
+        "Temp's \"If you can't, sacrifice it\" rider must read the performed signal: {rider:#?}"
     );
 
-    // (b) Cocoon: the one-chunk compound rider is replaced whole.
+    // (b) Cocoon: every instruction of the compound rider reads the performed
+    // signal.
     let cocoon = parse_oracle_text(
         COCOON,
         "Cocoon",
@@ -5877,9 +5886,11 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     );
     let rider = head.sub_ability.as_deref().expect("Cocoon's rider");
     assert!(
-        is_marker(rider),
-        "Cocoon's rider must be the marker: {rider:#?}"
+        matches!(&*rider.effect, Effect::Sacrifice { .. })
+            && rider.condition.as_ref() == Some(&performed_cant),
+        "Cocoon's rider must read the performed signal: {rider:#?}"
     );
+    assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
     assert!(
         chain(head)
             .iter()
@@ -6027,9 +6038,12 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
         "both instructions parse: {head:#?}"
     );
     assert!(
-        chain(head).iter().any(|def| is_marker(def)),
-        "the rider after a ledger-invisible instruction must be the marker: {head:#?}"
+        chain(head)
+            .iter()
+            .any(|def| def.condition.as_ref() == Some(&performed_cant)),
+        "the rider after the single-counter removal reads the performed signal: {head:#?}"
     );
+    assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
     assert!(
         chain(head)
             .iter()
@@ -6059,8 +6073,9 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     );
     assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
 
-    // (i) Building block: a `then` continuation is one instruction with its
-    // head, so the zone-changing head is retained and keeps the generic guard.
+    // (i) Building block: a `then` continuation ends on the single-counter
+    // removal, so the rider reads whether that removal happened (CR 608.2c)
+    // rather than the generic guard.
     let continuation_mover = parse_oracle_text(
         "At the beginning of your upkeep, exile target creature, then remove a +1/+1 counter from this creature. If you can't, you lose 4 life.",
         "Test Creature",
@@ -6076,8 +6091,8 @@ fn generic_cant_rider_after_zone_ledger_invisible_antecedents_is_a_strict_failur
     assert!(
         chain(head)
             .iter()
-            .any(|def| def.condition.as_ref() == Some(&generic_cant)),
-        "the rider was lowered generically and reached the predicate: {head:#?}"
+            .any(|def| def.condition.as_ref() == Some(&performed_cant)),
+        "the rider after the counter removal reads its performance: {head:#?}"
     );
     assert!(!chain(head).iter().any(|def| is_marker(def)), "{head:#?}");
 }
@@ -12724,7 +12739,7 @@ fn land_grant_reveal_hand_alternative_cost_option() {
     );
     assert!(matches!(
         r.casting_options[0].cost,
-        Some(AbilityCost::EffectCost { ref effect })
+        Some(AbilityCost::EffectCost { ref effect, .. })
             if matches!(**effect, Effect::RevealHand { .. })
     ));
     assert!(matches!(
@@ -13054,6 +13069,7 @@ fn spell_casting_option_parses_invigorate_swapped_order_alternative_cost() {
                         .controller(crate::types::ability::ControllerRef::Opponent)
                 ),
             }),
+            constraint: None,
         })
     );
 
@@ -14527,7 +14543,7 @@ fn ability_word_prefixed_activated_ability_preserves_restrictions() {
     assert_eq!(ability.kind, AbilityKind::Activated);
     assert!(matches!(
         ability.cost.as_ref(),
-        Some(AbilityCost::EffectCost { effect })
+        Some(AbilityCost::EffectCost { effect, .. })
             if matches!(effect.as_ref(), Effect::PutAtLibraryPosition { .. })
     ));
     assert!(matches!(
@@ -37710,6 +37726,7 @@ fn demote_net_reaches_every_ability_carrier() {
                 lose_effect: None,
                 flipper: TargetFilter::Controller,
             }),
+            constraint: None,
         }
     }
     fn refused_unless_pay() -> crate::types::ability::UnlessPayModifier {
@@ -39203,6 +39220,7 @@ fn render_net_reaches_every_nested_description_carrier() {
                 modifications: vec![granted("add_pending_enters")],
                 cast_filter: None,
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
         }));
     tags.push("add_pending_enters");
@@ -39408,6 +39426,7 @@ fn render_net_reaches_every_nested_description_carrier() {
                     modifications: vec![granted("grant_casting_permission")],
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
                 mana_spend_permission: None,
                 cast_cost_modifier: None,
@@ -39648,6 +39667,7 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                     modifications: vec![marked()],
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
             },
         ),
@@ -39682,6 +39702,7 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                         modifications: vec![marked()],
                         cast_filter: None,
                         duration: None,
+                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     },
                     mana_spend_permission: None,
                     cast_cost_modifier: None,
@@ -47865,4 +47886,53 @@ fn each_opponent_dealt_combat_damage_this_game_by_a_named_creature() {
         "{source:?}"
     );
     assert!(matches!(&*execute.effect, Effect::LoseLife { .. }));
+}
+
+/// CR 508.1a: Halls of Mist — "Creatures that attacked during their
+/// controller's last turn can't attack." The relative clause is the
+/// last-turn attack history of each creature's own controller
+/// (`AttackedDuringControllersLastTurn`), the same prop the source-subject
+/// condition reads (Giant Turtle); "its controller's" is the singular form.
+#[test]
+fn halls_of_mist_subject_reads_attacked_during_controllers_last_turn() {
+    const HALLS_OF_MIST: &str = "Cumulative upkeep {1} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nCreatures that attacked during their controller's last turn can't attack.";
+    let r = parse_oracle_text(
+        HALLS_OF_MIST,
+        "Halls of Mist",
+        &["Cumulative upkeep".to_string()],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    let expected = Some(TargetFilter::Typed(
+        TypedFilter::creature().properties(vec![FilterProp::AttackedDuringControllersLastTurn]),
+    ));
+    assert!(
+        r.statics
+            .iter()
+            .any(|s| s.mode == StaticMode::CantAttack && s.affected == expected),
+        "expected CantAttack over last-turn attackers, got {:?}",
+        r.statics
+    );
+    assert!(
+        r.abilities
+            .iter()
+            .all(|a| !matches!(&*a.effect, Effect::Unimplemented { .. })),
+        "{:?}",
+        r.abilities
+    );
+    let singular = parse_oracle_text(
+        "Each creature that attacked during its controller's last turn can't attack.",
+        "Test Enchantment",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(
+        singular
+            .statics
+            .iter()
+            .any(|s| s.mode == StaticMode::CantAttack && s.affected == expected),
+        "{:?}",
+        singular.statics
+    );
 }

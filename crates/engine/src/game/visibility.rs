@@ -14917,6 +14917,7 @@ mod tests {
                     ],
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
                 member_pool: vec![hand_candidate],
                 per_owner: None,

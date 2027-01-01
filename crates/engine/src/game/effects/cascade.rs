@@ -1,11 +1,20 @@
+use crate::game::filter::{matches_target_filter, FilterContext};
+use crate::game::functioning_abilities::{battlefield_active_statics, static_kind_present};
 use crate::game::zone_pipeline::{self, BatchMoveResult, ZoneMoveRequest};
-use crate::types::ability::{Effect, EffectError, EffectKind, LibraryPosition, ResolvedAbility};
+use crate::types::ability::{
+    Effect, EffectError, EffectKind, LibraryInstructionActor, LibraryPosition, ResolvedAbility,
+    RuntimeHandler, TargetFilter,
+};
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
 use crate::types::game_state::RandomDraw;
-use crate::types::game_state::{BatchCompletion, CastOfferKind, GameState, WaitingFor};
+use crate::types::game_state::{
+    BatchCompletion, CastOfferKind, GameState, PendingContinuation, WaitingFor,
+};
 use crate::types::identifiers::ObjectId;
-use crate::types::zones::Zone;
+use crate::types::player::PlayerId;
+use crate::types::statics::{StaticMode, StaticModeKind};
+use crate::types::zones::{EtbTapState, Zone};
 
 /// CR 702.85a: Cascade — when you cast a spell with cascade, exile cards from
 /// the top of your library until you exile a nonland card whose mana value is
@@ -70,7 +79,7 @@ pub fn resolve(
 /// choice, so the next top card and the cascade tail cannot run early.
 pub(crate) fn continue_exile_loop(
     state: &mut GameState,
-    controller: crate::types::player::PlayerId,
+    controller: PlayerId,
     source_id: ObjectId,
     source_mv: u32,
     exiled_misses: Vec<ObjectId>,
@@ -82,7 +91,15 @@ pub(crate) fn continue_exile_loop(
         .find(|player| player.id == controller)
         .and_then(|player| state.library_of(player.id).front().copied())
     else {
-        return finish_without_hit(state, controller, source_id, exiled_misses, events);
+        return finish_exile_loop(
+            state,
+            controller,
+            source_id,
+            source_mv,
+            exiled_misses,
+            None,
+            events,
+        );
     };
 
     zone_pipeline::move_objects_simultaneously_then(
@@ -108,7 +125,7 @@ pub(crate) fn continue_exile_loop(
 /// card still on top ends the loop defensively just as the former raw loop did.
 pub(crate) fn complete_exile_loop_step(
     state: &mut GameState,
-    controller: crate::types::player::PlayerId,
+    controller: PlayerId,
     source_id: ObjectId,
     source_mv: u32,
     mut exiled_misses: Vec<ObjectId>,
@@ -124,7 +141,15 @@ pub(crate) fn complete_exile_loop_step(
                 state.library_of(player.id).front().copied() == Some(current_card)
             });
         return if current_card_is_still_top {
-            finish_without_hit(state, controller, source_id, exiled_misses, events)
+            finish_exile_loop(
+                state,
+                controller,
+                source_id,
+                source_mv,
+                exiled_misses,
+                None,
+                events,
+            )
         } else {
             continue_exile_loop(
                 state,
@@ -146,13 +171,13 @@ pub(crate) fn complete_exile_loop_step(
         !is_land && mana_value < source_mv
     });
     if is_hit {
-        return finish_with_hit(
+        return finish_exile_loop(
             state,
             controller,
             source_id,
             source_mv,
             exiled_misses,
-            current_card,
+            Some(current_card),
             events,
         );
     }
@@ -168,12 +193,216 @@ pub(crate) fn complete_exile_loop_step(
     )
 }
 
+/// CR 702.85b: The exiling is finished. Before the cast offer (or, with no
+/// hit, before the exiled cards go to the bottom of the library), the
+/// controller takes each action an "as you cascade" ability of a permanent
+/// they control lets them take.
+fn finish_exile_loop(
+    state: &mut GameState,
+    controller: PlayerId,
+    source_id: ObjectId,
+    source_mv: u32,
+    exiled_misses: Vec<ObjectId>,
+    hit_card: Option<ObjectId>,
+    events: &mut Vec<GameEvent>,
+) -> BatchMoveResult {
+    let pending_actions = as_you_cascade_sources(state, controller);
+    offer_as_you_cascade_actions(
+        state,
+        controller,
+        source_id,
+        source_mv,
+        exiled_misses,
+        hit_card,
+        pending_actions,
+        events,
+    )
+}
+
+/// CR 702.85b: the permanents whose "as you cascade" abilities apply to a
+/// cascade by `controller`, in battlefield order.
+fn as_you_cascade_sources(state: &GameState, controller: PlayerId) -> Vec<ObjectId> {
+    if !static_kind_present(state, StaticModeKind::AsYouCascadePutOntoBattlefield) {
+        return Vec::new();
+    }
+    battlefield_active_statics(state)
+        .filter(|(source, def)| {
+            source.controller == controller
+                && matches!(def.mode, StaticMode::AsYouCascadePutOntoBattlefield { .. })
+        })
+        .map(|(source, _)| source.id)
+        .collect()
+}
+
+/// CR 702.85b: the "as you cascade" action of `action_source`, read now: the
+/// permanent must still be on the battlefield under `controller`'s control
+/// with the ability functioning.
+fn as_you_cascade_action(
+    state: &GameState,
+    action_source: ObjectId,
+    controller: PlayerId,
+) -> Option<(TargetFilter, EtbTapState)> {
+    battlefield_active_statics(state).find_map(|(source, def)| match &def.mode {
+        StaticMode::AsYouCascadePutOntoBattlefield {
+            filter,
+            enter_tapped,
+        } if source.id == action_source && source.controller == controller => {
+            Some((filter.clone(), *enter_tapped))
+        }
+        _ => None,
+    })
+}
+
+fn still_exiled(state: &GameState, id: ObjectId) -> bool {
+    state
+        .objects
+        .get(&id)
+        .is_some_and(|object| object.zone == Zone::Exile)
+}
+
+/// CR 702.85b + CR 608.2d: offer the next pending "as you cascade" action that
+/// has a card to act on, parking the rest of the cascade behind the choice; with
+/// none left, finish the cascade (CR 702.85a).
+#[allow(clippy::too_many_arguments)]
+fn offer_as_you_cascade_actions(
+    state: &mut GameState,
+    controller: PlayerId,
+    source_id: ObjectId,
+    source_mv: u32,
+    mut exiled_misses: Vec<ObjectId>,
+    hit_card: Option<ObjectId>,
+    mut pending_actions: Vec<ObjectId>,
+    events: &mut Vec<GameEvent>,
+) -> BatchMoveResult {
+    // CR 400.7: a card an action put onto the battlefield is a new object, no
+    // longer one of the cards exiled this way; it is neither cast nor put on
+    // the bottom of the library.
+    exiled_misses.retain(|id| still_exiled(state, *id));
+    let hit_card = hit_card.filter(|id| still_exiled(state, *id));
+    while !pending_actions.is_empty() {
+        let action_source = pending_actions.remove(0);
+        let Some((filter, enter_tapped)) = as_you_cascade_action(state, action_source, controller)
+        else {
+            continue;
+        };
+        let context = FilterContext::from_source(state, action_source);
+        let candidates: Vec<ObjectId> = exiled_misses
+            .iter()
+            .copied()
+            .chain(hit_card)
+            .filter(|id| matches_target_filter(state, *id, &filter, &context))
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        let resume = ResolvedAbility::new(
+            Effect::RuntimeHandled {
+                handler: RuntimeHandler::ResumeCascade {
+                    cascade_source: source_id,
+                    hit_card,
+                    exiled_misses,
+                    source_mv,
+                    pending_actions,
+                },
+            },
+            vec![],
+            source_id,
+            controller,
+        );
+        // CR 702.85b + CR 110.2: "you may put … onto the battlefield" — the
+        // chosen card enters under the control of the player who put it there.
+        let mut put = ResolvedAbility::new(
+            Effect::ChangeZone {
+                actor: LibraryInstructionActor::Controller,
+                library_shuffle: Default::default(),
+                origin: Some(Zone::Exile),
+                destination: Zone::Battlefield,
+                target: TargetFilter::ParentTarget,
+                owner_library: false,
+                enter_transformed: false,
+                enters_under: None,
+                enter_tapped,
+                enters_attacking: false,
+                up_to: false,
+                enter_with_counters: Vec::new(),
+                conditional_enter_with_counters: Vec::new(),
+                face_down_profile: None,
+                enters_modified_if: None,
+            },
+            vec![],
+            action_source,
+            controller,
+        );
+        put.sub_ability = Some(Box::new(resume));
+        state.park_ability_continuation(PendingContinuation::new(Box::new(put), state));
+        // CR 608.2d: "you may" — choosing no card declines the action.
+        state.waiting_for = WaitingFor::ChooseFromZoneChoice {
+            prior_choices: Default::default(),
+            player: controller,
+            cards: candidates,
+            count: 1,
+            up_to: true,
+            constraint: None,
+            source_id: action_source,
+            reciprocal_role: None,
+        };
+        return BatchMoveResult::Done;
+    }
+    match hit_card {
+        Some(hit_card) => finish_with_hit(
+            state,
+            controller,
+            source_id,
+            source_mv,
+            exiled_misses,
+            hit_card,
+            events,
+        ),
+        None => finish_without_hit(state, controller, source_id, exiled_misses, events),
+    }
+}
+
+/// CR 702.85b: continue a cascade whose "as you cascade" action was just
+/// taken or declined (`RuntimeHandler::ResumeCascade`).
+pub(crate) fn resume(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let Effect::RuntimeHandled {
+        handler:
+            RuntimeHandler::ResumeCascade {
+                cascade_source,
+                hit_card,
+                exiled_misses,
+                source_mv,
+                pending_actions,
+            },
+    } = &ability.effect
+    else {
+        return Err(EffectError::InvalidParam(
+            "Expected ResumeCascade".to_string(),
+        ));
+    };
+    let _ = offer_as_you_cascade_actions(
+        state,
+        ability.controller,
+        *cascade_source,
+        *source_mv,
+        exiled_misses.clone(),
+        *hit_card,
+        pending_actions.clone(),
+        events,
+    );
+    Ok(())
+}
+
 /// CR 702.85a: After the first eligible card is delivered to exile, expose the
 /// cast offer exactly once. Declined or rejected casts bottom this hit together
 /// with the carried miss pile in `engine_resolution_choices`/`casting_costs`.
 fn finish_with_hit(
     state: &mut GameState,
-    controller: crate::types::player::PlayerId,
+    controller: PlayerId,
     source_id: ObjectId,
     source_mv: u32,
     exiled_misses: Vec<ObjectId>,
@@ -201,7 +430,7 @@ fn finish_with_hit(
 /// settles into the randomly ordered Library-bottom batch.
 fn finish_without_hit(
     state: &mut GameState,
-    controller: crate::types::player::PlayerId,
+    controller: PlayerId,
     source_id: ObjectId,
     exiled_misses: Vec<ObjectId>,
     events: &mut Vec<GameEvent>,

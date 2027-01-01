@@ -421,6 +421,9 @@ pub(super) enum CharacteristicView<'a> {
     Lki(&'a crate::types::game_state::LKISnapshot),
     AttackDeclaration(Box<crate::types::game_state::AttackDeclarationRecord>),
     SpellRecord(&'a crate::types::game_state::SpellCastRecord),
+    /// CR 701.21a: a sacrifice-journal record, read as the permanent was
+    /// sacrificed.
+    ZoneChange(&'a crate::types::game_state::ZoneChangeRecord),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -430,6 +433,9 @@ enum CharacteristicMember {
     AttackDeclaration {
         event_index: usize,
         record_index: usize,
+    },
+    Sacrificed {
+        journal_index: usize,
     },
 }
 
@@ -441,6 +447,7 @@ impl<'a> CharacteristicView<'a> {
             CharacteristicView::Lki(lki) => &lki.card_types,
             CharacteristicView::AttackDeclaration(record) => &record.lki.card_types,
             CharacteristicView::SpellRecord(record) => &record.core_types,
+            CharacteristicView::ZoneChange(record) => &record.core_types,
         }
     }
 
@@ -451,6 +458,7 @@ impl<'a> CharacteristicView<'a> {
             CharacteristicView::Lki(lki) => &lki.subtypes,
             CharacteristicView::AttackDeclaration(record) => &record.lki.subtypes,
             CharacteristicView::SpellRecord(record) => &record.subtypes,
+            CharacteristicView::ZoneChange(record) => &record.subtypes,
         }
     }
 
@@ -461,6 +469,7 @@ impl<'a> CharacteristicView<'a> {
             CharacteristicView::Lki(lki) => &lki.colors,
             CharacteristicView::AttackDeclaration(record) => &record.lki.colors,
             CharacteristicView::SpellRecord(record) => &record.colors,
+            CharacteristicView::ZoneChange(record) => &record.colors,
         }
     }
 
@@ -501,6 +510,12 @@ impl<'a> CharacteristicView<'a> {
                 Some(u32_to_i32_saturating(record.mana_value))
             }
             (CharacteristicView::SpellRecord(_), ObjectProperty::ManaSymbolCount(_)) => None,
+            (CharacteristicView::ZoneChange(record), ObjectProperty::Power) => record.power,
+            (CharacteristicView::ZoneChange(record), ObjectProperty::Toughness) => record.toughness,
+            (CharacteristicView::ZoneChange(record), ObjectProperty::ManaValue) => {
+                Some(u32_to_i32_saturating(record.mana_value))
+            }
+            (CharacteristicView::ZoneChange(_), ObjectProperty::ManaSymbolCount(_)) => None,
         }
     }
 }
@@ -933,6 +948,31 @@ fn visit_characteristic_leaf<'s>(
                                 excludes_current,
                             );
                         }
+                    }
+                }
+            }
+            // CR 701.21a: the per-turn sacrifice journal for the scoped
+            // players, read from each record's sacrifice-time snapshot — the
+            // permanent is in the graveyard now and may have left it.
+            TurnJournalKind::PermanentsSacrificed => {
+                let players: Vec<PlayerId> = scoped_players(state, scope, ctx, controller)
+                    .map(|player| player.id)
+                    .collect();
+                for (journal_index, record) in
+                    state.sacrificed_permanents_this_turn.iter().enumerate()
+                {
+                    let in_scope = players.contains(&record.controller);
+                    let matches = filter.as_ref().is_none_or(|filter| {
+                        matches_target_filter_on_zone_change_record(
+                            state, record, filter, filter_ctx,
+                        )
+                    });
+                    if in_scope && matches {
+                        visit(
+                            CharacteristicMember::Sacrificed { journal_index },
+                            CharacteristicView::ZoneChange(record),
+                            false,
+                        );
                     }
                 }
             }
@@ -1710,6 +1750,7 @@ fn target_constraint_is_cast_stable_for_pre_cast(constraint: &TargetSelectionCon
         | TargetSelectionConstraint::ObjectControllers { relation: _ }
         | TargetSelectionConstraint::SameZoneOwner { .. }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::MinimumDistinctCategories { .. }
         | TargetSelectionConstraint::IncludesOneOf { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => true,
     }
@@ -1805,6 +1846,7 @@ pub fn casting_permission_is_cast_stable_for_pre_cast(permission: &CastingPermis
                 modifications,
                 cast_filter,
                 duration,
+                enter_tapped: _,
             } = enters_with_modifications;
             constraint
                 .as_ref()
@@ -2868,6 +2910,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -3313,6 +3356,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -3689,6 +3733,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         // CR 508.1: declaration-time attacker snapshots.
         | QuantityRef::AttackedThisTurn { .. }
@@ -4026,6 +4071,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -5444,6 +5490,8 @@ pub(crate) fn reduce_property_values(
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => values.max().unwrap_or(0),
         AggregateFunction::Min => values.min().unwrap_or(0),
         AggregateFunction::Sum => values.sum(),
+        // CR 120.1: how many values there are, not what they are.
+        AggregateFunction::Count => usize_to_i32_saturating(values.count()),
     }
 }
 
@@ -6674,6 +6722,8 @@ fn resolve_ref(
                     .map(HashSet::len)
                     .min()
                     .map_or(0, usize_to_i32_saturating),
+                // The number of distinct buckets (qualities present).
+                AggregateFunction::Count => usize_to_i32_saturating(buckets.len()),
                 AggregateFunction::Sum => {
                     let unique_objects: HashSet<ObjectId> = buckets
                         .values()
@@ -7652,6 +7702,7 @@ fn resolve_ref(
                             per_player.max().unwrap_or(total)
                         }
                         AggregateFunction::Min => per_player.min().unwrap_or(total),
+                        AggregateFunction::Count => usize_to_i32_saturating(per_player.count()),
                     }
                 }
                 // CR 120.10: only the damage dealt BEYOND lethal — "the amount of
@@ -8308,6 +8359,18 @@ fn resolve_ref(
             ability,
             |p| u32_to_i32_saturating(p.life_gained_this_turn),
         ),
+        // CR 119.4 + CR 608.2c: the life each player paid at this resolution's
+        // "pay any amount of life" instructions, over every pass of a repeated
+        // process (Plague of Vermin's "for each 1 life they paid this way").
+        QuantityRef::LifePaidThisWay { player } => resolve_per_player_history_scalar(
+            state,
+            player,
+            controller,
+            ctx,
+            targets,
+            ability,
+            |p| u32_to_i32_saturating(state.life_paid_this_way(p.id)),
+        ),
         // CR 121.1 + CR 800.4i + CR 102.3: draw history keeps departed opponents,
         // but a teammate's draws are not an opponent's.
         QuantityRef::CardsDrawnThisTurn { player } => resolve_per_player_history_scalar(
@@ -8486,6 +8549,7 @@ fn resolve_ref(
                 }
                 AggregateFunction::Min => vals.min().unwrap_or(0),
                 AggregateFunction::Sum => vals.sum(),
+                AggregateFunction::Count => usize_to_i32_saturating(vals.count()),
             }
         }
         // CR 120.1 + CR 120.9 + CR 603.4: Damage dealt this turn matching the
@@ -9427,6 +9491,9 @@ fn aggregate_per_group<'a, K: Eq + std::hash::Hash>(
         }
         AggregateFunction::Min => totals.values().copied().min(),
         AggregateFunction::Sum => Some(totals.values().copied().sum()),
+        // CR 120.1: the number of distinct groups — with `group_by: SourceId`,
+        // how many different sources dealt the matching damage (Inferno Trap).
+        AggregateFunction::Count => Some(u32::try_from(totals.len()).unwrap_or(u32::MAX)),
     };
     aggregated.map(u32_to_i32_saturating).unwrap_or(0)
 }
@@ -12330,6 +12397,8 @@ where
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => values.max().unwrap_or(0),
         AggregateFunction::Min => values.min().unwrap_or(0),
         AggregateFunction::Sum => values.sum(),
+        // CR 120.1: how many values there are, not what they are.
+        AggregateFunction::Count => usize_to_i32_saturating(values.count()),
     }
 }
 
@@ -12458,6 +12527,7 @@ where
     match aggregate {
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => values.max().unwrap_or(0),
         AggregateFunction::Min => values.min().unwrap_or(0),
+        AggregateFunction::Count => usize_to_i32_saturating(values.count()),
         // CR 107.1: Individually representable tallies can overflow when summed.
         AggregateFunction::Sum => sum_saturating_i32(values),
     }

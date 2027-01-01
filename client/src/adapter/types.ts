@@ -1128,7 +1128,7 @@ export type PayCostKind =
   // CR 118.3 + CR 702.24a: choose the object an effect-as-cost acts on, one
   // choice per repetition. `chosen` holds the earlier choices and `legs` how
   // many the whole payment takes; `effect` is opaque pass-through.
-  | { type: "EffectOnChosen"; effect: unknown; chosen?: ObjectId[]; legs: number };
+  | { type: "EffectOnChosen"; effect: unknown; chosen?: ObjectId[]; legs: number; constraint?: unknown };
 
 // CR 701.59a: resumption context after a `CollectEvidenceChoice`. The frontend
 // reads only the tag; the inner payload is opaque pass-through.
@@ -2905,6 +2905,9 @@ export type TargetSelectionConstraint =
   // CR 115.1 + CR 601.2c: one target per member of a category (card type,
   // CR 205.2a; color, CR 105.1). Legality comes in `current_legal_targets`.
   | { type: "DistinctCategoryMembers"; category: "Color" | "CardType" }
+  // CR 608.2d: the chosen cards have at least `minimum` distinct card types
+  // (CR 205.2a) or colors (CR 105.1) among them. The engine validates it.
+  | { type: "MinimumDistinctCategories"; category: "Color" | "CardType"; minimum: number }
   // CR 115.1 + CR 601.2c: the chosen object targets must share (or must not
   // share) a value of every listed quality. Legality comes in
   // `current_legal_targets`.
@@ -3367,7 +3370,7 @@ export type WaitingFor =
   | { type: "ScryChoice"; data: { player: PlayerId; cards: ObjectId[] } }
   | { type: "RippleRevealChoice"; data: { player: PlayerId; source_id: ObjectId; count: number } }
   | { type: "RippleBottomOrder"; data: { player: PlayerId; source_id: ObjectId; cards: ObjectId[]; final_cast?: ObjectId | null } }
-  | { type: "RevealUntilBottomOrder"; data: { player: PlayerId; source_id: ObjectId; cards: ObjectId[]; clear_markers?: ObjectId[]; emit_reveal_until_resolved?: ObjectId | null; reveal_until_hit_snapshot?: unknown } }
+  | { type: "RevealUntilBottomOrder"; data: { player: PlayerId; source_id: ObjectId; cards: ObjectId[]; destination?: Zone; clear_markers?: ObjectId[]; emit_reveal_until_resolved?: ObjectId | null; reveal_until_hit_snapshot?: unknown } }
   | { type: "DigBottomOrder"; data: { player: PlayerId; source_id: ObjectId; cards: ObjectId[] } }
   | { type: "ArrangePlanarDeckTopChoice"; data: { player: PlayerId; cards: ObjectId[]; keep_on_top: number } }
   | { type: "RedistributeLifeTotals"; data: { player: PlayerId; options: { assignment: [PlayerId, number][] }[] } }

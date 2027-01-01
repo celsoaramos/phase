@@ -7199,6 +7199,7 @@ fn legacy_equip_effect_cost_one_of_is_legal_without_mana_when_discard_available(
             ],
             kind: ChooseOneOfKind::Ordinary,
         }),
+        constraint: None,
     };
     let source = create_colorless_tap_activated_source(
         &mut state,
@@ -21789,6 +21790,7 @@ fn graveyard_cast_this_way_enters_with_type_grant_rider() {
                 }],
                 cast_filter: None,
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
         },
         vec![],
@@ -22240,6 +22242,7 @@ fn exact_permission_does_not_inherit_sibling_permanent_modification() {
                         modifications: enters_with_modifications,
                         cast_filter: None,
                         duration: None,
+                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     },
                     mana_spend_permission: None,
                     cast_cost_modifier: None,
@@ -22339,6 +22342,7 @@ fn resolution_cast_request_mods_apply_exactly_once() {
                     modifications: mods,
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
                 cost: ResolutionCastCost::Free,
             },
@@ -22475,6 +22479,7 @@ fn resolution_request_mods_do_not_leak_from_sibling_permission() {
                         modifications: vec![ContinuousModification::AddKeyword { keyword }],
                         cast_filter: None,
                         duration: None,
+                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     },
                     mana_spend_permission: None,
                     cast_cost_modifier: None,
@@ -35367,6 +35372,7 @@ fn add_cant_be_activated_source(
             exemption: ActivationExemption::None,
             // CR 606.2: Karn/Clarion family is not kind-narrowed.
             kind: None,
+            keyword: None,
         }));
     id
 }
@@ -35512,6 +35518,7 @@ fn cant_be_activated_selfref_blocks_only_this_permanent() {
                 source_filter: TargetFilter::SelfRef,
                 exemption: ActivationExemption::None,
                 kind: None,
+                keyword: None,
             }));
         Arc::make_mut(&mut obj.abilities).push(
             crate::types::ability::AbilityDefinition::new(
@@ -36080,6 +36087,7 @@ fn pithing_needle_blocks_named_non_mana_ability_but_not_mana_ability() {
                 source_filter: TargetFilter::HasChosenName,
                 exemption: ActivationExemption::ManaAbilities,
                 kind: None,
+                keyword: None,
             }));
     }
 
@@ -36165,6 +36173,7 @@ fn cant_be_activated_bool_and_sources_drivers_agree() {
                 source_filter: TargetFilter::HasChosenName,
                 exemption: ActivationExemption::ManaAbilities,
                 kind: None,
+                keyword: None,
             }));
         needles.push(needle);
     }
@@ -54636,6 +54645,7 @@ fn plot_special_action_bypasses_activated_ability_prohibitions() {
                     source_filter: TargetFilter::HasChosenName,
                     exemption: ActivationExemption::ManaAbilities,
                     kind: None,
+                    keyword: None,
                 }));
         }
         let plot_def = state.objects[&plot_card].abilities[0].clone();
@@ -57219,6 +57229,7 @@ fn resolve_graveyard_paid_grant_with_gains_rider(
                     }],
                     cast_filter,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
             },
             vec![],
@@ -61317,7 +61328,7 @@ fn land_grant_alt_cost_offered_with_no_lands_in_hand() {
     assert!(
         matches!(
             land_grant_offered_cost(&state, PlayerId(0), land_grant),
-            Some(AbilityCost::EffectCost { ref effect })
+            Some(AbilityCost::EffectCost { ref effect, .. })
                 if matches!(**effect, Effect::RevealHand { .. })
         ),
         "no land cards in hand meets the gate; reveal-hand alt-cost must be offered"

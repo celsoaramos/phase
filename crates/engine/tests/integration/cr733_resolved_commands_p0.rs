@@ -275,6 +275,23 @@ fn authority_matrix() -> Value {
             }],
             "composition_policy": "set when the process starts, taken when it ends."
         }));
+    // The compressed P0 snapshot also predates the life paid "this way" by each
+    // player over a repeated process (Plague of Vermin): each pass's payment adds
+    // to the payer's total, and the record resets with the top-level resolution.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "life_paid_this_way",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::ledger::apply_resolved_ledger_edit (P2, new)",
+            "command_family": "Ledgers and once-per-* facts",
+            "command_scopes": [{
+                "family": "Ledgers and once-per-* facts",
+                "scope": "the life each player paid during the current repeated process."
+            }],
+            "composition_policy": "keyed per player; each payment adds to its payer's total, reset per top-level resolution."
+        }));
     // The compressed P0 snapshot also predates the restart of a game (CR 727).
     // The restarting effect records the restart as it ends the game, and the
     // match flow takes the record when it builds the new game; the new game

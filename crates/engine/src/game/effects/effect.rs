@@ -603,6 +603,7 @@ fn off_battlefield_grant_recipient(
                 m,
                 ContinuousModification::GrantAbility { .. }
                     | ContinuousModification::GrantStaticAbility { .. }
+                    | ContinuousModification::GrantTrigger { .. }
             )
         })
     {

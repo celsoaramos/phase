@@ -80,6 +80,7 @@ pub(crate) fn lower_rule_static(
                 exemption: ActivationExemption::None,
                 // CR 606.2: not kind-narrowed — blocks any activated ability.
                 kind: None,
+                keyword: None,
             })
             .affected(affected)
             .description(description.to_string())

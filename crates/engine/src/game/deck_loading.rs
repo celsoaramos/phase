@@ -2791,10 +2791,10 @@ fn load_decks(state: &mut GameState, payload: &DeckPayload, registration: Regist
         let player = PlayerId(seat as u8);
         let previous = registration.previous_pool(player);
         let kept = registration.kept_registration(player);
-        let registered = |current: &Arc<Vec<DeckEntry>>,
-                          field: fn(&PlayerDeckPool) -> &Arc<Vec<DeckEntry>>| {
-            kept.map_or_else(|| Arc::clone(current), |pool| Arc::clone(field(pool)))
-        };
+        let registered =
+            |current: &Arc<Vec<DeckEntry>>, field: fn(&PlayerDeckPool) -> &Arc<Vec<DeckEntry>>| {
+                kept.map_or_else(|| Arc::clone(current), |pool| Arc::clone(field(pool)))
+            };
         if let Some(seat) = state.players.iter_mut().find(|seat| seat.id == player) {
             if previous.is_some_and(|pool| pool.registered_sticker_sheets.is_none()) {
                 // Older matches retained only the exact active selection.
@@ -2822,7 +2822,9 @@ fn load_decks(state: &mut GameState, payload: &DeckPayload, registration: Regist
             current_companion: companion,
             registered_commander: registered(&commander, |pool| &pool.registered_commander),
             current_commander: commander,
-            registered_signature_spell: registered(&signature, |pool| &pool.registered_signature_spell),
+            registered_signature_spell: registered(&signature, |pool| {
+                &pool.registered_signature_spell
+            }),
             current_signature_spell: signature,
             registered_planar_deck: if let Some(pool) = kept {
                 Arc::clone(&pool.registered_planar_deck)

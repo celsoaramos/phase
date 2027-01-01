@@ -430,7 +430,7 @@ fn navigator_short_on_mana_is_read_out_not_offered() {
     assert!(
         costs.iter().any(|leg| matches!(
             leg,
-            AbilityCost::EffectCost { effect }
+            AbilityCost::EffectCost { effect, .. }
                 if matches!(
                     effect.as_ref(),
                     Effect::SetTapState { state: TapStateChange::Untap, .. }

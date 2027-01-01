@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "AbilityCost::EffectCost and PayCostKind::EffectOnChosen carry an optional choice constraint (Jötun Grunt: two cards from a single graveyard); an older peer would drop the relation and offer unrelated cards"
+}

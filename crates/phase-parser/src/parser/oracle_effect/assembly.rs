@@ -46,6 +46,7 @@ use super::lower::{
     apply_where_x_to_latest_def, attach_alt_ability_cost_to_previous_play_from_exile,
     attach_cast_cost_modifier_to_previous_play_from_exile,
     attach_cast_cost_modifier_to_prior_cast_from_zone,
+    attach_enters_tapped_to_prior_cast_from_zone,
     attach_graveyard_redirect_rider_to_previous_play_from_exile,
     attach_graveyard_redirect_rider_to_prior_cast_from_zone,
     attach_graveyard_redirect_rider_to_prior_free_cast_from_zones,
@@ -62,8 +63,8 @@ use super::lower::{
     fold_exile_resolving_rider, fold_search_choose_type_conditional_destination,
     fold_token_it_has_grants_into_token_statics, gate_other_revealed_card_on_multiplayer_reveal,
     gate_reflexive_rider_on_declined_optional_target, inherit_this_way_cause_from_antecedent,
-    is_exile_until_hit_bottom_cleanup, is_land_enters_tapped_rider,
-    is_linked_exile_cast_bottom_cleanup, is_stable_branch_amount,
+    is_cast_grant_enters_tapped_rider, is_exile_until_hit_bottom_cleanup,
+    is_land_enters_tapped_rider, is_linked_exile_cast_bottom_cleanup, is_stable_branch_amount,
     nest_whenever_this_turn_token_cleanup_delayed_trigger,
     normalize_exile_until_hit_bottom_cleanup, normalize_linked_exile_cast_bottom_cleanup,
     order_joined_damage_prevention_rider_before_its_damage,
@@ -4324,6 +4325,14 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             prev_boundary = clause_ir.boundary;
             continue;
         }
+        // CR 614.1d + CR 608.2c: "If you do, it enters tapped." after a play
+        // grant (Kaldring, the Rimestaff) rides that grant, not a clause.
+        if is_cast_grant_enters_tapped_rider(clause_ir)
+            && attach_enters_tapped_to_prior_cast_from_zone(&mut defs)
+        {
+            prev_boundary = clause_ir.boundary;
+            continue;
+        }
 
         // Non-absorbed, non-special followup continuation — apply it to the
         // previous defs before building this clause's def (`Emit.followup`).
@@ -5174,6 +5183,11 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         if let Some(constraint) =
             parse_total_target_constraint(clause_ir.source.fragment().unwrap_or_default())
         {
+            def = def.target_constraint(constraint);
+        }
+        if let Some(constraint) = super::lower::parse_minimum_distinct_category_constraint(
+            clause_ir.source.fragment().unwrap_or_default(),
+        ) {
             def = def.target_constraint(constraint);
         }
         if let Some(constraint) = super::lower::parse_equal_quality_target_constraint(
@@ -6710,12 +6724,10 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // where the runtime cannot hand control to the chosen player.
     super::fail_closed_chosen_recipient_gain_control(&mut result);
 
-    // CR 115.1c + CR 608.2d: "Target opponent chooses a permanent they control
-    // and returns it..." needs a resolution-time choice by the announced
-    // opponent. The generic target parser produces a TargetOnly permanent plus
-    // Bounce; refuse the whole shape until that lowering lands (Teferi,
-    // Temporal Pilgrim -12 follow-up), so no object target is announced.
-    refuse_unsupported_target_opponent_choice(&mut result);
+    // CR 115.1 + CR 608.2d: "Target opponent chooses a permanent they control
+    // and returns it..." announces only the opponent, who chooses while the
+    // return resolves.
+    lower_target_player_choice_and_return(&mut result);
 
     // CR 115.1 + CR 601.2c: a player target named only by a later clause's
     // condition (Tithe) is announced as the spell is cast.
@@ -7014,15 +7026,30 @@ fn declare_condition_named_player_target(root: &mut AbilityDefinition) {
     slot.sub_ability = Some(Box::new(gated));
 }
 
-fn refuse_unsupported_target_opponent_choice(def: &mut AbilityDefinition) {
-    let is_target_opponent_permanent = matches!(
-        &*def.effect,
+/// CR 115.1 + CR 608.2c + CR 608.2d: "Target opponent chooses a permanent they
+/// control and returns it to its owner's hand" (Teferi, Temporal Pilgrim -12).
+/// The opponent is the only target; the permanent is chosen by that player as
+/// the instruction resolves, so no object is announced and hexproof or shroud
+/// can't stop the choice. The generic target reader leaves a caster-announced
+/// permanent (`TargetOnly` with a `TargetOpponent` controller) plus the return.
+/// This re-forms that shape: the root announces the player, and the choice and
+/// the return are the target player's own instructions, scoped to that player
+/// (`PlayerFilter::TargetPlayer`), whose copy of the chain chooses among the
+/// permanents they control (`ControllerRef::ScopedPlayer`).
+fn lower_target_player_choice_and_return(def: &mut AbilityDefinition) {
+    let player_target = match &*def.effect {
         Effect::TargetOnly {
             target: TargetFilter::Typed(filter),
-        } if filter.controller == Some(ControllerRef::TargetOpponent)
-            && filter.type_filters.contains(&TypeFilter::Permanent)
-    );
-    let bounces_parent = def.sub_ability.as_deref().is_some_and(|sub| {
+        } if filter.type_filters.contains(&TypeFilter::Permanent) => match filter.controller {
+            Some(ControllerRef::TargetOpponent) => Some(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::Opponent),
+            )),
+            Some(ControllerRef::TargetPlayer) => Some(TargetFilter::Player),
+            _ => None,
+        },
+        _ => None,
+    };
+    let returns_the_choice = def.sub_ability.as_deref().is_some_and(|sub| {
         matches!(
             &*sub.effect,
             Effect::Bounce {
@@ -7031,26 +7058,38 @@ fn refuse_unsupported_target_opponent_choice(def: &mut AbilityDefinition) {
             }
         )
     });
-    if is_target_opponent_permanent && bounces_parent {
-        let description =
-            "Target opponent chooses a permanent they control and returns it to its owner's hand."
-                .to_string();
-        // Drop the executable return itself; promote any later sequential
-        // siblings so the independently unsupported shuffle remains visible.
-        let later = def
-            .sub_ability
-            .as_deref_mut()
-            .and_then(|bounce| bounce.sub_ability.take());
-        *def.effect =
-            Effect::unimplemented("target-opponent permanent choice", description.as_str());
-        def.sub_ability = later;
+    if let (Some(player_target), true) = (player_target, returns_the_choice) {
+        let kind = def.kind;
+        let mut choice = std::mem::replace(
+            def,
+            AbilityDefinition::new(
+                kind,
+                Effect::TargetOnly {
+                    target: player_target,
+                },
+            ),
+        );
+        // The printed text stays on the node that now heads the chain.
+        def.description = choice.description.take();
+        if let Effect::TargetOnly {
+            target: TargetFilter::Typed(filter),
+        } = &mut *choice.effect
+        {
+            filter.controller = Some(ControllerRef::ScopedPlayer);
+        }
+        choice.target_choice_timing = crate::types::ability::TargetChoiceTiming::Resolution;
+        choice.player_scope = Some(PlayerFilter::TargetPlayer);
+        if let Some(bounce) = choice.sub_ability.as_deref_mut() {
+            bounce.player_scope = Some(PlayerFilter::TargetPlayer);
+        }
+        def.sub_ability = Some(Box::new(choice));
         return;
     }
     if let Some(sub) = def.sub_ability.as_deref_mut() {
-        refuse_unsupported_target_opponent_choice(sub);
+        lower_target_player_choice_and_return(sub);
     }
     if let Some(otherwise) = def.else_ability.as_deref_mut() {
-        refuse_unsupported_target_opponent_choice(otherwise);
+        lower_target_player_choice_and_return(otherwise);
     }
 }
 

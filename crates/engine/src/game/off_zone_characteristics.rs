@@ -653,10 +653,23 @@ fn off_zone_keyword_effect_applies(
     zone: Zone,
     effect: &ActiveContinuousEffect,
 ) -> bool {
-    // CR 611.2c: For transient continuous effects with a fixed affected set
-    // (broadcast effects from resolution), the affected set is determined at
-    // resolution time and does not change. Off-zone keyword evaluation must
-    // respect this fixed set.
+    supports_off_zone_keyword_query(&effect.modification)
+        && off_zone_ability_effect_reaches(state, object_id, zone, effect)
+}
+
+/// Whether one gathered Layer-6 effect reaches `object_id` in `zone`, whatever
+/// the ability it adds: its fixed affected set, if any, holds the object, its
+/// affected filter matches the object in that zone and its condition, if any,
+/// holds for it. The recipient half shared by the off-zone keyword query and
+/// the off-zone granted-trigger query, so the two cannot disagree on who an
+/// effect reaches.
+fn off_zone_ability_effect_reaches(
+    state: &GameState,
+    object_id: ObjectId,
+    zone: Zone,
+    effect: &ActiveContinuousEffect,
+) -> bool {
+    // CR 611.2c: a broadcast effect's affected set was fixed at resolution.
     if let Some(ref fixed_set) = effect.fixed_affected_set {
         let in_fixed_set = fixed_set.iter().any(|incarnation_ref| {
             state
@@ -671,7 +684,6 @@ fn off_zone_keyword_effect_applies(
     let condition_controller = active_effect_condition_controller(state, effect);
     let ctx = FilterContext::from_source_with_controller(effect.source_id, condition_controller);
     effect.layer == Layer::Ability
-        && supports_off_zone_keyword_query(&effect.modification)
         && matches_off_zone_keyword_recipient(state, object_id, zone, &effect.affected_filter, &ctx)
         && effect.condition.as_ref().is_none_or(|condition| {
             evaluate_condition_with_recipient(
@@ -682,6 +694,52 @@ fn off_zone_keyword_effect_applies(
                 object_id,
             )
         })
+}
+
+/// CR 611.2a + CR 613.1f: every active continuous effect that grants a plain
+/// triggered ability (`GrantTrigger`), gathered once for a whole off-zone
+/// reconcile. An expanded "has all triggered abilities of" grant names a
+/// provider on the battlefield and stays with the layer pass.
+pub(crate) fn gather_trigger_grant_effects(state: &GameState) -> Vec<ActiveContinuousEffect> {
+    let (effects, _) = collect_shared_active_continuous_effects_matching(state, |modification| {
+        matches!(modification, ContinuousModification::GrantTrigger { .. })
+    });
+    effects
+        .into_iter()
+        .filter(|effect| effect.expanded_trigger_provider.is_none())
+        .collect()
+}
+
+/// CR 611.2a + CR 613.1f + CR 113.6b: the triggered abilities that `effects`
+/// (from [`gather_trigger_grant_effects`]) grant to `object_id` outside the
+/// battlefield, each with the exact producer that supplied it. A resolved
+/// effect can give a card in exile or a graveyard a triggered ability that
+/// functions there ("exile Cosima. If you do, it gains 'Whenever a land you
+/// control enters, if Cosima is exiled, …'"; Alaundo the Seer's exiled card).
+/// The layer pass owns no such zone (`layers::layer_pass_materializes_keywords`),
+/// so these grants are served from the same recipient check the off-zone
+/// keyword query uses.
+pub(crate) fn off_zone_granted_triggers(
+    state: &GameState,
+    object_id: ObjectId,
+    effects: &[ActiveContinuousEffect],
+) -> Vec<(
+    TriggerProducerOrigin,
+    crate::types::ability::TriggerDefinition,
+)> {
+    let Some(obj) = state.objects.get(&object_id) else {
+        return Vec::new();
+    };
+    effects
+        .iter()
+        .filter(|effect| off_zone_ability_effect_reaches(state, object_id, obj.zone, effect))
+        .filter_map(|effect| {
+            let ContinuousModification::GrantTrigger { trigger } = &effect.modification else {
+                return None;
+            };
+            Some((effect.trigger_producer_origin.clone()?, (**trigger).clone()))
+        })
+        .collect()
 }
 
 /// CR 613.1f + CR 611.3b: Could ANY currently-active SHARED continuous effect

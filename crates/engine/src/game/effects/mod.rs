@@ -13552,6 +13552,7 @@ fn effect_fields_read_filter_population(
             modifications,
             cast_filter,
             duration,
+            enter_tapped: _,
         } = rider;
         modifications.iter().any(has_modification)
             || cast_filter.as_ref().is_some_and(has_filter)
@@ -14410,7 +14411,7 @@ fn ability_cost_reads_filter_population(
             }
             AbilityCost::PerCounter { target, base, .. } => has_filter(target) || recurse(base),
             // An effect paid as the cost is performed now.
-            AbilityCost::EffectCost { effect } => effect_reads_filter_population(effect, leaf),
+            AbilityCost::EffectCost { effect, .. } => effect_reads_filter_population(effect, leaf),
             AbilityCost::Mana { .. }
             | AbilityCost::ManaDynamic { .. }
             | AbilityCost::Tap
@@ -15417,6 +15418,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
         | StaticMode::NoteAsPutInto { .. }
+        | StaticMode::AsYouCascadePutOntoBattlefield { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -19218,6 +19220,10 @@ fn resolve_legacy_effect(
         Effect::SkipNextTurn { .. } => skip_next_turn::resolve(state, ability, events),
         Effect::Double { .. } => double::resolve(state, ability, events),
         Effect::ModifyAnnouncedX { .. } => modify_announced_x::resolve(state, ability, events),
+        // CR 702.85b: the rest of a cascade, after its "as you cascade" action.
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::ResumeCascade { .. },
+        } => cascade::resume(state, ability, events),
         Effect::RuntimeHandled { .. } => Ok(()), // Handled by dedicated engine path
         Effect::Learn => learn::resolve(state, ability, events),
         Effect::BlightEffect { .. } => blight::resolve(state, ability, events),
@@ -28878,6 +28884,7 @@ fn target_choice_positions_read_created_referent(
             | TargetSelectionConstraint::ObjectControllers { relation: _ }
             | TargetSelectionConstraint::SameZoneOwner { zone: _ }
             | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::MinimumDistinctCategories { .. }
             | TargetSelectionConstraint::IncludesOneOf { .. }
             | TargetSelectionConstraint::SharesQualities { .. } => false,
         });
@@ -29345,6 +29352,30 @@ fn pin_resolution_exile_batch(ability: &mut ResolvedAbility, batch: &[ObjectInca
             }
         }
     }
+}
+
+/// CR 608.2c + CR 701.24d: "Each player shuffles all permanents they own into
+/// their library, then reveals that many cards" (Warp World). The owners'
+/// terminal shuffle runs as its own fan-out over the moved cards' owners
+/// between the move that counted each player's cards and the "that many"
+/// consumer. A shuffle counts nothing, so the completed fan-out hands that
+/// per-player table on to the consumer, which then installs its own result.
+fn is_owner_shuffle_count_bridge(ability: &ResolvedAbility) -> bool {
+    matches!(
+        ability.player_scope,
+        Some(PlayerFilter::TrackedSetPossessor {
+            caused_by: Some(ThisWayCause::OwnerLibraryShuffleSubject),
+            ..
+        })
+    ) && matches!(
+        ability.effect,
+        Effect::Shuffle {
+            target: TargetFilter::ScopedPlayer,
+        }
+    ) && ability
+        .sub_ability
+        .as_deref()
+        .is_some_and(|sub| effect_consumes_event_context_amount(&sub.effect))
 }
 
 fn effect_consumes_event_context_amount(effect: &Effect) -> bool {
@@ -31649,12 +31680,15 @@ fn resolve_ability_chain_with_root_result(
                     // doesn't reach the flip can't satisfy the gate on a prior
                     // iteration's stale result.
                     state.resolution_coin_flip = None;
-                    // CR 705.2 + CR 608.2c: the same boundary for "each player
-                    // whose coin comes up tails" — a player's flip of a prior
-                    // round is not a flip of this one (Mana Clash).
-                    state.player_actions_this_way.retain(|(_, action)| {
-                        !matches!(action, PlayerActionKind::FlippedCoin { .. })
-                    });
+                    // CR 705.2 + CR 119.4 + CR 608.2c: the same boundary for
+                    // "each player whose coin comes up tails" and "until no one
+                    // pays life" — a player's flip or payment of a prior round is
+                    // not one of this round (Mana Clash, Plague of Vermin). The
+                    // amounts paid stay in `life_paid_this_way`: "they paid this
+                    // way" sums every round.
+                    state
+                        .player_actions_this_way
+                        .retain(|(_, action)| !action.is_per_pass());
                     // CR 608.2c: intra-loop boundary — a `RepeatDirectiveReached`
                     // predicate reads only THIS pass's directive. Every pass
                     // (first entry, driver re-entry, paused-pass drain) passes
@@ -32380,6 +32414,9 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     state.repeated_process = None;
     state.settled_discards_this_way = None;
     state.die_rolls_this_way = None;
+    // CR 119.4 + CR 608.2c: "life they paid this way" reads only the payments
+    // of this resolution.
+    state.life_paid_this_way = None;
     // CR 120.1 + CR 608.2c: "dealt damage this way" reads only the damage this
     // resolution deals.
     state.damage_this_way_from = state.damage_dealt_this_turn.len();
@@ -34029,6 +34066,10 @@ fn resolve_chain_body(
         // fallback that follows. Every other non-moving node keeps the
         // ordinary reset (a linked-exile permission reader, CR 406.6).
         let ledger_before_fan_out = state.last_zone_changed_ids.clone();
+        // CR 608.2c + CR 701.24d: see `is_owner_shuffle_count_bridge`.
+        let bridged_counts_by_player = is_owner_shuffle_count_bridge(ability)
+            .then(|| state.last_effect_counts_by_player.clone())
+            .filter(|counts| !counts.is_empty());
         // CR 608.2f (F1): a gated bare-token fan-out resolves as one
         // simultaneous action (one compound event, one pipeline run), so a
         // consumed one-shot converts every seat. Declined shapes — and any
@@ -34288,6 +34329,9 @@ fn resolve_chain_body(
         );
         finish_player_scope_reveal_if_complete(state, events);
         if !paused {
+            if let Some(counts) = bridged_counts_by_player {
+                state.last_effect_counts_by_player = counts;
+            }
             // CR 608.2e: this `player_scope` clause has completed. Clear its
             // frozen values before running any following instruction; if the
             // tail is another `player_scope` clause, that recursive entry will
@@ -35610,12 +35654,7 @@ fn resolve_chain_body(
 
     // Skip no-op unimplemented/runtime-handled effects, and a random
     // `Effect::Choose` already resolved above by `resolve_random_in_chain`.
-    if !random_choice_resolved
-        && !matches!(
-            ability.effect,
-            Effect::Unimplemented { .. } | Effect::RuntimeHandled { .. }
-        )
-    {
+    if !random_choice_resolved && !ability.effect.is_inert_in_chain() {
         let hydrated = hydrate_event_context_targets(state, ability);
         let effective = hydrated.as_ref();
 
@@ -39962,7 +40001,7 @@ pub(crate) fn resolved_unless_cost(
             if n > 0
                 && matches!(
                     base.as_ref(),
-                    AbilityCost::EffectCost { effect } if matches!(effect.as_ref(), Effect::Draw { .. })
+                    AbilityCost::EffectCost { effect, .. } if matches!(effect.as_ref(), Effect::Draw { .. })
                 )
             {
                 (base.as_ref().clone(), Some(n))
@@ -42816,7 +42855,7 @@ fn resolve_unless_payers(
 /// is, so no per-leg allocation is needed; non-fixed quantities fall back to the
 /// concrete expansion.
 pub(crate) fn repeated_draw_check_cost(base: &AbilityCost, count: u32) -> AbilityCost {
-    if let AbilityCost::EffectCost { effect } = base {
+    if let AbilityCost::EffectCost { effect, .. } = base {
         if let Effect::Draw { count: qty, target } = effect.as_ref() {
             // CR 614.17b + CR 702.24a: carry the whole unsigned repetition into
             // the admission check. `count as i32` wrapped to a negative value
@@ -42837,6 +42876,7 @@ pub(crate) fn repeated_draw_check_cost(base: &AbilityCost, count: u32) -> Abilit
                     count: total,
                     target: target.clone(),
                 }),
+                constraint: None,
             };
         }
     }
@@ -42933,7 +42973,7 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
         // counter placement once for every age counter. Scaling its quantity
         // keeps it a single deterministic effect-cost payment, so the shared
         // counter replacement pipeline sees the complete payment at once.
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::PutCounter {
                 counter_type,
                 count,
@@ -42944,6 +42984,7 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
                     count: count.scaled_by(n),
                     target: TargetFilter::SelfRef,
                 }),
+                constraint: None,
             },
             // CR 702.24a: "pay [cost] for each age counter" is N separate payments of the printed draw instruction, so
             // repetition is the Composite's arity. CR 121.2a: each leg keeps its printed size, so an instruction-level
@@ -42972,6 +43013,7 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
                 *colors = colors.repeat(n as usize);
                 AbilityCost::EffectCost {
                     effect: Box::new(scaled_effect),
+                    constraint: None,
                 }
             }
             _ => AbilityCost::Composite {
@@ -56166,6 +56208,7 @@ mod tests {
                             count: QuantityExpr::Fixed { value: 1 },
                             target: TargetFilter::Controller,
                         }),
+                        constraint: None,
                     }),
                 },
                 payer,
@@ -58404,6 +58447,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value },
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         };
         let base = draw(1);
         assert_eq!(
@@ -70949,6 +70993,7 @@ mod tests {
                         source_filter,
                         exemption: ActivationExemption::None,
                         kind: None,
+                        keyword: None,
                     })
                 })),
             ),
@@ -71316,6 +71361,7 @@ mod tests {
                                 modifications: vec![],
                                 cast_filter: Some(filter),
                                 duration: None,
+                                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                             },
                         mana_spend_permission: None,
                         cast_cost_modifier: None,
@@ -71334,6 +71380,7 @@ mod tests {
                             modifications: vec![],
                             cast_filter: Some(filter),
                             duration: None,
+                            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                         },
                     }
                 })),
@@ -87397,6 +87444,7 @@ mod replacement_action_continuation_tests {
             Effect::PayCost {
                 cost: AbilityCost::EffectCost {
                     effect: Box::new(draw(1).effect),
+                    constraint: None,
                 },
                 scale: None,
                 payer: TargetFilter::Controller,
@@ -89415,10 +89463,11 @@ mod repeat_admission_tests {
                 count,
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         };
         let fixed = repeated_draw_check_cost(&draw(QuantityExpr::Fixed { value: 1 }), 1 << 31);
         match fixed {
-            AbilityCost::EffectCost { effect } => match effect.as_ref() {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
                 Effect::Draw {
                     count: QuantityExpr::Fixed { value },
                     ..
@@ -89435,7 +89484,7 @@ mod repeat_admission_tests {
             1 << 31,
         );
         match non_fixed {
-            AbilityCost::EffectCost { effect } => match effect.as_ref() {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
                 Effect::Draw {
                     count: QuantityExpr::Multiply { factor, .. },
                     ..
