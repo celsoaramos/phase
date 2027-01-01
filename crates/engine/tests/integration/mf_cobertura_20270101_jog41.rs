@@ -1,7 +1,7 @@
 //! Cobertura 01/01, faixa A (jogadores e escolhas), bloco 41: a peça "o jogador
 //! ativa uma habilidade de mana de cada terreno que controla", a perda da mana
 //! não gasta e "a mana perdida desta forma", jogadas pelo motor com o texto
-//! Oracle verbatim.
+//! Oracle verbatim (Drain Power e Pygmy Hippo).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
@@ -12,10 +12,13 @@ use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 
+use engine::types::attack_target::AttackTarget;
 
 const P2: PlayerId = PlayerId(2);
 
 const DRAIN_POWER: &str = "Target player activates a mana ability of each land they control. Then that player loses all unspent mana and you add the mana lost this way.";
+
+const PYGMY_HIPPO: &str = "Whenever this creature attacks and isn't blocked, you may have defending player activate a mana ability of each land they control and lose all unspent mana. If you do, this creature assigns no combat damage this turn and at the beginning of your next main phase this turn, you add an amount of {C} equal to the amount of mana that player lost this way.";
 
 const DUAL_LAND: &str = "{T}: Add {W} or {U}.";
 
@@ -253,4 +256,102 @@ fn drain_power_on_yourself_leaves_opponents_alone() {
         0,
         "nothing was lost, so nothing is added"
     );
+}
+
+struct HippoTable {
+    runner: GameRunner,
+    hippo: ObjectId,
+    forest: ObjectId,
+    island: ObjectId,
+    bystander_land: ObjectId,
+}
+
+fn hippo_table() -> HippoTable {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let hippo = scenario
+        .add_creature_from_oracle(P0, "Pygmy Hippo", 2, 2, PYGMY_HIPPO)
+        .id();
+    let forest = scenario.add_basic_land(P1, ManaColor::Green);
+    let island = scenario.add_basic_land(P1, ManaColor::Blue);
+    // An idle defender so the declare-blockers prompt appears; it blocks nothing.
+    scenario.add_creature(P1, "Idle Bystander", 1, 1);
+    let bystander_land = scenario.add_basic_land(P2, ManaColor::Red);
+    HippoTable {
+        runner: scenario.build(),
+        hippo,
+        forest,
+        island,
+        bystander_land,
+    }
+}
+
+/// Attacks P1 with the Hippo, declares no blockers, answers the "you may" with
+/// `accept`, and plays on until P0's postcombat main phase with an empty stack.
+fn attack_unblocked(t: &mut HippoTable, accept: bool) {
+    for _ in 0..80 {
+        let state = t.runner.state();
+        let at_post_combat = state.phase == Phase::PostCombatMain && state.stack.is_empty();
+        match state.waiting_for.clone() {
+            WaitingFor::Priority { .. } if at_post_combat => return,
+            WaitingFor::Priority { .. } => act(&mut t.runner, GameAction::PassPriority),
+            WaitingFor::DeclareAttackers { .. } => act(
+                &mut t.runner,
+                GameAction::DeclareAttackers {
+                    attacks: vec![(t.hippo, AttackTarget::Player(P1))],
+                    bands: vec![],
+                },
+            ),
+            WaitingFor::DeclareBlockers { .. } => act(
+                &mut t.runner,
+                GameAction::DeclareBlockers {
+                    assignments: vec![],
+                },
+            ),
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                assert_eq!(player, P0, "the Hippo's controller decides");
+                act(&mut t.runner, GameAction::DecideOptionalEffect { accept });
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the turn did not reach the postcombat main phase");
+}
+
+/// CR 605.3 + CR 106.4 + CR 603.7a: o jogador defensor ativa os terrenos e perde
+/// toda a mana não gasta ({G} e {U}); o Hippo não causa dano de
+/// combate e, no início da fase principal seguinte, o controlador adiciona {C}
+/// igual à mana perdida. O terceiro jogador não é tocado.
+#[test]
+fn pygmy_hippo_drains_the_defender_and_adds_colorless_later() {
+    let mut t = hippo_table();
+    attack_unblocked(&mut t, true);
+    let r = &t.runner;
+    assert!(
+        tapped(r, t.forest) && tapped(r, t.island),
+        "the defender's lands were activated"
+    );
+    assert_eq!(pool_total(r, P1), 0, "the defender lost all unspent mana");
+    assert_eq!(seat(r, P1).life, 20, "the Hippo assigned no combat damage");
+    assert_eq!(
+        pool(r, P0, ManaType::Colorless),
+        2,
+        "two mana were lost, so the controller adds {{C}}{{C}}"
+    );
+    assert!(
+        !tapped(r, t.bystander_land),
+        "the other opponent is untouched"
+    );
+}
+
+/// Controle: recusando o "you may", nada é ativado, o Hippo causa dano normalmente
+/// e nenhuma mana é adicionada.
+#[test]
+fn pygmy_hippo_declined_deals_damage_and_adds_nothing() {
+    let mut t = hippo_table();
+    attack_unblocked(&mut t, false);
+    let r = &t.runner;
+    assert!(!tapped(r, t.forest) && !tapped(r, t.island));
+    assert_eq!(seat(r, P1).life, 18, "the Hippo dealt its combat damage");
+    assert_eq!(pool_total(r, P0), 0, "no mana is added");
 }

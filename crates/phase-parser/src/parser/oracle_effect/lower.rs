@@ -12743,9 +12743,15 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
             // the next main phase this turn" (Vivien's Stampede) fires ONCE, at
             // whichever main phase begins first, and lapses at cleanup. It was
             // read as a recurring "at the beginning of every phase" trigger.
+            // "Your next main phase this turn" names the same one-shot (Pygmy
+            // Hippo): only the active player's creatures attack (CR 508.1).
             value(
                 next_main_phase_this_turn_condition(),
-                tag("at the beginning of the next main phase this turn, "),
+                (
+                    tag("at the beginning of "),
+                    alt((tag("the "), tag("your "))),
+                    tag("next main phase this turn, "),
+                ),
             ),
             // CR 511.2 + CR 603.7a: bare "at end of combat, …" prefix — the
             // companion of the existing suffix arm in `strip_temporal_suffix`.

@@ -5587,7 +5587,12 @@ fn try_parse_whenever_this_turn_from<'a>(
     // Fork (MagicFinder) — CR 603.7b: "at the beginning of the next main
     // phase this turn" is a ONE-SHOT delayed trigger (the next-event arm in
     // `lower.rs`), not a multi-fire window over every phase.
-    if tag::<_, _, OracleError<'_>>("at the beginning of the next main phase this turn")
+    // "Your next main phase this turn" names the same one-shot (Pygmy Hippo).
+    if (
+        tag::<_, _, OracleError<'_>>("at the beginning of "),
+        alt((tag("the "), tag("your "))),
+        tag("next main phase this turn"),
+    )
         .parse(tp.lower)
         .is_ok()
     {
@@ -50755,6 +50760,14 @@ enum CarriedPlayerSubject {
         filter: TargetFilter,
         lifetime: CarryLifetime,
     },
+    /// CR 608.2c: the causee of a causative "have <player> <verb> … and <verb>
+    /// …" — one "have" governs every bare verb of its list ("you may have
+    /// defending player activate a mana ability of each land they control and
+    /// lose all unspent mana", Pygmy Hippo). Unlike a printed subject, whose
+    /// continuations are conjugated ("… and loses …"), the causee's continuations
+    /// are bare infinitives, so only this carry lets a bare verb inherit. It
+    /// names the player without declaring a target and ends at the sentence.
+    Causee { filter: TargetFilter },
 }
 
 /// `Declared`'s reference; a `static` so `reference` can lend it.
@@ -50814,7 +50827,7 @@ impl CarriedPlayerSubject {
         match self {
             Self::Declared => &DECLARED_REFERENCE,
             Self::TargetPopulation => &TARGET_POPULATION_MEMBER,
-            Self::Reference { filter, .. } => filter,
+            Self::Reference { filter, .. } | Self::Causee { filter } => filter,
         }
     }
 
@@ -50968,6 +50981,22 @@ fn sentence_chooser_before(earlier: &[ClauseChunk], ctx: &ParseContext) -> Optio
 /// `CarriedPlayerSubject`, i.e. the chain will re-supply it to a subjectless
 /// continuation split off after it. Probes a throwaway context because subject
 /// parsing may record target state on it.
+/// CR 608.2c: the causee a causative "have <player> <verb> …" chunk names, when
+/// it is a non-controller player context reference ("defending player", "that
+/// player"). A targeted causee, the controller ("have you …") and an object
+/// causee ("have target creature …") establish no bare-verb carry.
+fn causative_player_causee(text: &str, ctx: &ParseContext) -> Option<CarriedPlayerSubject> {
+    let lower = text.to_lowercase();
+    let ((), rest) = nom_on_lower(text, &lower, |i| value((), tag("have ")).parse(i))?;
+    let application = subject::parse_leading_subject_application(rest, &mut ctx.clone_throwaway())?;
+    let causee = application.affected;
+    (application.target.is_none()
+        && causee != TargetFilter::Controller
+        && causee.is_context_ref()
+        && target_filter_can_target_player(&causee))
+    .then_some(CarriedPlayerSubject::Causee { filter: causee })
+}
+
 fn head_carries_player_subject(head: &str, ctx: &ParseContext) -> bool {
     subject::parse_leading_subject_application(head, &mut ctx.clone_throwaway())
         .as_ref()
@@ -75986,8 +76015,13 @@ fn parse_effect_chain_ir_body(
         let continues_elided_subject = leading_subject_application.is_none()
             && player_scope.is_none()
             && (chunk_continues_anchored_subject(&text)
-                || (carried_player == Some(CarriedPlayerSubject::TargetPopulation)
-                    && !is_optional
+                || (matches!(
+                    carried_player,
+                    Some(
+                        CarriedPlayerSubject::TargetPopulation
+                            | CarriedPlayerSubject::Causee { .. }
+                    )
+                ) && !is_optional
                     && subject::find_predicate_start(&text) == Some(0)));
         let inherited_player_subject = carried_player.clone().filter(|_| continues_elided_subject);
         let inherited_search_actor = search_actor_carry.filter(|_| {
@@ -76047,6 +76081,8 @@ fn parse_effect_chain_ir_body(
                         .filter(CarriedPlayerSubject::persists_across_sentences)
                 })
             };
+        } else if let Some(causee) = causative_player_causee(&text, ctx) {
+            carried_player = Some(causee);
         } else if !continues_elided_subject {
             carried_player = carried_player.filter(CarriedPlayerSubject::persists_across_sentences);
         }

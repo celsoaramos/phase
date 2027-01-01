@@ -110880,7 +110880,8 @@ mod carried_player_reference_tests {
             let expected = match carry {
                 CarriedPlayerSubject::Declared => TargetFilter::ParentTargetController,
                 CarriedPlayerSubject::TargetPopulation => TargetFilter::ScopedPlayer,
-                CarriedPlayerSubject::Reference { filter, .. } => filter.clone(),
+                CarriedPlayerSubject::Reference { filter, .. }
+                | CarriedPlayerSubject::Causee { filter } => filter.clone(),
             };
             assert!(matches!(
                 lib,
@@ -131638,5 +131639,72 @@ fn mana_lost_this_way_follows_the_unspent_loss() {
         ),
         "{:?}",
         add.effect
+    );
+}
+
+fn unblocked_trigger_body(body: &str) -> AbilityDefinition {
+    let text = format!("Whenever this creature attacks and isn't blocked, {body}");
+    let parsed = parse_oracle_text(&text, "Causee", &[], &["Creature".to_string()], &[]);
+    parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("trigger body")
+        .clone()
+}
+
+/// CR 608.2c: one causative "have <player>" governs every bare verb of its list,
+/// so "… and lose …" is the causee's instruction too. Control: a printed "you"
+/// names the controller, not the causee.
+#[test]
+fn causative_have_carries_the_causee_to_bare_verbs() {
+    let body = unblocked_trigger_body("you may have defending player draw a card and lose 2 life.");
+    let lose = body.sub_ability.as_deref().expect("loss clause");
+    assert!(
+        matches!(
+            lose.effect.as_ref(),
+            Effect::LoseLife {
+                target: Some(TargetFilter::DefendingPlayer { .. }),
+                ..
+            }
+        ),
+        "{:?}",
+        lose.effect
+    );
+    let control =
+        unblocked_trigger_body("you may have defending player draw a card and you gain 2 life.");
+    let gain = control.sub_ability.as_deref().expect("gain clause");
+    assert!(
+        !matches!(
+            gain.effect.as_ref(),
+            Effect::GainLife {
+                player: TargetFilter::DefendingPlayer { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        gain.effect
+    );
+}
+
+/// CR 603.7a: "<effect> and at the beginning of the next end step, <effect>" — the
+/// delayed trigger wraps only what follows its head; the earlier effect happens now.
+#[test]
+fn and_joined_delayed_head_wraps_only_its_own_body() {
+    let body = unblocked_trigger_body(
+        "you gain 2 life and at the beginning of the next end step, you draw a card.",
+    );
+    assert!(
+        matches!(body.effect.as_ref(), Effect::GainLife { .. }),
+        "{:?}",
+        body.effect
+    );
+    let delayed = body.sub_ability.as_deref().expect("delayed trigger");
+    let Effect::CreateDelayedTrigger { effect, .. } = delayed.effect.as_ref() else {
+        panic!("{:?}", delayed.effect);
+    };
+    assert!(
+        matches!(effect.effect.as_ref(), Effect::Draw { .. }),
+        "{:?}",
+        effect.effect
     );
 }
