@@ -1048,6 +1048,18 @@ fn proposed_events(
                     object_id: *id,
                     applied: Default::default(),
                 },
+                TapStateChange::Swap
+                    if board.objects.get(id).is_some_and(|object| object.tapped) =>
+                {
+                    ProposedEvent::Untap {
+                        object_id: *id,
+                        applied: Default::default(),
+                    }
+                }
+                TapStateChange::Swap => ProposedEvent::Tap {
+                    object_id: *id,
+                    applied: Default::default(),
+                },
             })
             .collect(),
         _ => Vec::new(),

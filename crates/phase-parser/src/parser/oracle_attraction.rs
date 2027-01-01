@@ -3,7 +3,7 @@
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_while1};
 use nom::character::complete::multispace0;
-use nom::combinator::{map, opt, value};
+use nom::combinator::{all_consuming, map, opt, value};
 use nom::sequence::preceded;
 use nom::Parser;
 
@@ -75,6 +75,11 @@ pub(crate) fn parse_attraction_visit_triggers(
             continue;
         }
         let lower = trimmed.to_ascii_lowercase();
+        if let Some((trigger, last)) = parse_modal_visit(lines, idx, &lower, card_name) {
+            triggers.push((idx, trigger));
+            consumed.extend(idx..=last);
+            continue;
+        }
         if is_attraction_visit_line(&lower) {
             if let Some(trigger) = parse_visit_trigger_with_provenance(trimmed, card_name) {
                 triggers.push((idx, trigger));
@@ -83,6 +88,60 @@ pub(crate) fn parse_attraction_visit_triggers(
         }
     }
     (triggers, consumed)
+}
+
+/// CR 700.2b + CR 702.159a: "Visit — Choose one." over bulleted modes (Balloon Stand) is a
+/// modal triggered ability; the modes are read by the grammar every other modal trigger
+/// uses, under the visit event. Returns the trigger and the last line it takes.
+fn parse_modal_visit(
+    lines: &[&str],
+    idx: usize,
+    lower: &str,
+    card_name: &str,
+) -> Option<(Lowered<TriggerDefinition>, usize)> {
+    parse_visit_line_header(lower).ok()?;
+    let header = strip_visit_effect_text(lower)?;
+    nom_parse_lower(header, |input| {
+        value(
+            (),
+            all_consuming((tag("choose one"), opt(alt((tag("."), tag(" —")))))),
+        )
+        .parse(input)
+    })?;
+    let is_mode = |line: &str| {
+        tag::<_, _, nom::error::Error<&str>>("•")
+            .parse(line)
+            .is_ok()
+    };
+    let modes: Vec<&str> = lines[idx + 1..]
+        .iter()
+        .map(|line| line.trim())
+        .take_while(|line| is_mode(line))
+        .collect();
+    if modes.len() < 2 {
+        return None;
+    }
+    let block = format!(
+        "Whenever you draw a card, choose one —\n{}",
+        modes.join("\n")
+    );
+    let parsed = super::oracle::parse_oracle_text(&block, card_name, &[], &[], &[]);
+    let [trigger] = parsed.triggers.as_slice() else {
+        return None;
+    };
+    if !parsed.abilities.is_empty() {
+        return None;
+    }
+    let mut visit = TriggerDefinition::new(TriggerMode::VisitAttraction)
+        .valid_card(crate::types::ability::TargetFilter::SelfRef);
+    visit.execute = trigger.execute.clone();
+    Some((
+        Lowered {
+            value: visit,
+            history: Default::default(),
+        },
+        idx + modes.len(),
+    ))
 }
 
 fn is_attraction_visit_line(lower: &str) -> bool {

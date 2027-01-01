@@ -636,6 +636,16 @@ pub(crate) fn nth_qualified_spell_grant(
     if !nom_primitives::scan_contains(subject_lower, "you cast ") {
         return None;
     }
+    // CR 601.2a: "the first spell you cast during each of your turns with mana value 2 or
+    // greater" (TARDIS Bay) prints the quality after the window; it is the same spell as
+    // "… with mana value 2 or greater during each of your turns".
+    let reordered =
+        nom_primitives::split_once_on(subject_lower, " during each of your turns with ")
+            .ok()
+            .map(|(_, (spell, quality))| {
+                format!("{spell} with {quality} during each of your turns")
+            });
+    let subject_lower = reordered.as_deref().unwrap_or(subject_lower);
     let NthQualifiedSpell::Supported {
         filter,
         timing,

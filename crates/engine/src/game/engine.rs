@@ -21272,7 +21272,8 @@ fn apply_choose_objects_selection(
             // selection yields an empty fresh set (size 0).
             Some(
                 crate::types::ability::ObjectSelectionEligibility::RemovableCounter { .. }
-                | crate::types::ability::ObjectSelectionEligibility::CouldHostSource,
+                | crate::types::ability::ObjectSelectionEligibility::CouldHostSource
+                | crate::types::ability::ObjectSelectionEligibility::BlockableByTarget,
             )
             | None => {
                 effects::publish_fresh_tracked_set(state, ids);

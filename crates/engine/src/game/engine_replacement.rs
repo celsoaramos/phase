@@ -6745,6 +6745,7 @@ pub(crate) fn is_entry_event_of(event: &GameEvent, source_id: ObjectId) -> bool 
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
         | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
@@ -6924,6 +6925,7 @@ fn parked_event_holds(parked: &GameEvent, event: &GameEvent) -> bool {
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
         | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
@@ -7380,6 +7382,7 @@ fn parked_entry_is_of_incarnation(event: &GameEvent, entrant: ObjectIncarnationR
             | GameEvent::SagaChapterAbilityResolved { .. }
             | GameEvent::ObjectIntensified { .. }
             | GameEvent::Evolved { .. }
+            | GameEvent::Mentored { .. }
             | GameEvent::Trained { .. }
             | GameEvent::UnTellPerformed { .. }
             | GameEvent::PhraseSaid { .. }
@@ -7874,6 +7877,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
             | GameEvent::SagaChapterAbilityResolved { .. }
             | GameEvent::ObjectIntensified { .. }
             | GameEvent::Evolved { .. }
+            | GameEvent::Mentored { .. }
             | GameEvent::Trained { .. }
             | GameEvent::UnTellPerformed { .. }
             | GameEvent::PhraseSaid { .. }
@@ -8050,6 +8054,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
         | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }

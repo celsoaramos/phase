@@ -939,6 +939,12 @@ pub struct ObjectHistory {
     /// CR 702.47c: the names of the cards spliced onto it as it was last cast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spliced_names: Vec<String>,
+    /// CR 702.132a: the other player who spent mana to cast this spell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assisted_by: Option<PlayerId>,
+    /// CR 107.4h: the colors of the mana from snow sources spent to cast this spell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snow_colors_spent: Vec<ManaColor>,
     /// CR 508.1b: whether it was declared attacking a battle this turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attacked_battle_this_turn: bool,

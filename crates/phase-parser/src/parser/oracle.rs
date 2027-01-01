@@ -8947,6 +8947,10 @@ fn parse_normalized_oracle_ir(
     // find nothing to replace and strategy 5 is short-circuited by its
     // `!result.contains('~')` guard, making re-entry an idempotent no-op.
     // allow-noncombinator: structural physical-line framing for source anchors, not Oracle phrase dispatch.
+    let first_spell_rider = split_first_spell_rider(normalized_oracle_text);
+    let normalized_oracle_text = first_spell_rider
+        .as_deref()
+        .unwrap_or(normalized_oracle_text);
     let source_lines: Vec<&str> = normalized_oracle_text.split('\n').collect();
     let document_view = mask_multiline_reminder_text(normalized_oracle_text);
     // allow-noncombinator: structural physical-line framing of the byte-preserving parser view.
@@ -14471,6 +14475,7 @@ fn parse_oracle_pipeline(
     let mut raw_lowered = capture_stages.then(|| parsed.clone());
     render_granting_self_descriptions(&mut parsed, card_name);
     fold_delayed_token_riders(&mut parsed);
+    link_token_departures(&mut parsed);
     demote_unbound_delayed_sweeps(&mut parsed);
     demote_unenforceable_replacement_lifetimes(&mut parsed);
     demote_unsupported_composite_counter_choice_costs(&mut parsed);
@@ -15567,6 +15572,81 @@ fn fold_token_riders_in(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 603.2: "The first spell you cast during each of your turns has assist. When you cast
+/// that spell, if another player spent mana to cast it, you and that player each draw a
+/// card." (Yume, Chronicler of Valor) is a static ability and a triggered ability in one
+/// paragraph. The triggered one stands alone once "that spell" is spelled out.
+fn split_first_spell_rider(text: &str) -> Option<String> {
+    let (_, (before, after)) = super::oracle_nom::primitives::split_once_on(
+        text,
+        ". When you cast that spell, if another player spent mana to cast it, you and that player each draw a card.",
+    )
+    .ok()?;
+    let line = before.rsplit_once('\n').map_or(before, |(_, line)| line);
+    tag::<_, _, OracleError<'_>>("The first spell you cast during each of your turns has ")
+        .parse(line)
+        .ok()?;
+    Some(format!(
+        "{before}.\nWhenever you cast your first spell during each of your turns, if another player spent mana to cast it, you and that other player each draw a card.{after}"
+    ))
+}
+
+/// CR 607.2 + CR 603.7a: "When this enchantment leaves the battlefield, exile the token.
+/// When the token leaves the battlefield, sacrifice this enchantment." (Dance of Many)
+/// printed as abilities of their own name the token the enters ability made. Each becomes
+/// the delayed trigger that ability creates with the token, the form Stangg prints
+/// ("Exile that token when ~ leaves the battlefield. …").
+fn link_token_departures(parsed: &mut ParsedAbilities) {
+    fn leaves_with_nothing_else(trigger: &TriggerDefinition) -> Option<&Effect> {
+        let execute = trigger.execute.as_deref()?;
+        execute.sub_ability.is_none().then_some(&*execute.effect)
+    }
+    let exiles = parsed.triggers.iter().position(|trigger| {
+        trigger.mode == TriggerMode::LeavesBattlefield
+            && trigger.valid_card == Some(TargetFilter::SelfRef)
+            && matches!(
+                leaves_with_nothing_else(trigger),
+                Some(Effect::ChangeZone {
+                    destination: Zone::Exile,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                })
+            )
+    });
+    let sacrifices = parsed.triggers.iter().position(|trigger| {
+        matches!(
+            &trigger.mode,
+            TriggerMode::Unknown(head)
+                if head.eq_ignore_ascii_case("when the token leaves the battlefield")
+        ) && matches!(
+            leaves_with_nothing_else(trigger),
+            Some(Effect::Sacrifice {
+                target: TargetFilter::SelfRef,
+                ..
+            })
+        )
+    });
+    let maker = parsed.triggers.iter().position(|trigger| {
+        matches!(
+            leaves_with_nothing_else(trigger),
+            Some(Effect::CopyTokenOf { .. } | Effect::Token { .. })
+        )
+    });
+    let (Some(exiles), Some(sacrifices), Some(maker)) = (exiles, sacrifices, maker) else {
+        return;
+    };
+    let Some(execute) = parsed.triggers[maker].execute.as_deref_mut() else {
+        return;
+    };
+    let linked = super::oracle_effect::token_and_source_leave_together(execute.kind);
+    execute.sub_ability = Some(Box::new(linked));
+    let mut index = 0;
+    parsed.triggers.retain(|_| {
+        index += 1;
+        index - 1 != exiles && index - 1 != sacrifices
+    });
+}
+
 fn token_rider_statics(node: &AbilityDefinition) -> Option<Vec<StaticDefinition>> {
     let Effect::GenericEffect {
         static_abilities,
@@ -15947,6 +16027,7 @@ fn render_delayed_condition_descriptions(
         | D::AtNextPhaseForPlayer { .. }
         | D::AtBeginningOfAddedPhase { .. }
         | D::AtBeginningOfGrantedTurn { .. }
+        | D::AtNextPhaseOf { .. }
         | D::WhenLeavesPlay { .. }
         | D::WhenDies { .. }
         | D::WhenLeavesPlayFiltered { .. }

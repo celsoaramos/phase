@@ -178,6 +178,7 @@ pub(crate) use cost_mod::{
 pub(crate) use counter_ceiling::is_counter_ceiling_static;
 pub(crate) use die_adjustment::is_die_adjustment_static;
 pub(crate) use dispatch::is_as_you_cascade_static;
+pub(crate) use dispatch::is_every_color_word_static;
 pub(crate) use dispatch::is_note_as_put_into_static;
 pub(crate) use evasion::{
     classify_block_exception, is_conditional_attack_requirement_static_candidate,

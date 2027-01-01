@@ -2025,6 +2025,12 @@ pub enum GameEvent {
     Trained {
         object_id: ObjectId,
     },
+    /// CR 702.134c: a mentor ability whose source is `mentor` and whose target is
+    /// `student` resolved.
+    Mentored {
+        mentor: ObjectId,
+        student: ObjectId,
+    },
     /// Un-card gesture (no CR entry): `player` performed `tell` from the
     /// Un-actions menu. Drives client animations and opens Gotcha windows.
     UnTellPerformed {

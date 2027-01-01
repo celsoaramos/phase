@@ -48995,7 +48995,15 @@ impl GameState {
         if removed {
             self.layers_dirty.mark_full();
         }
-        removed
+        // CR 116.2c: the same payment may instead stop a delayed trigger.
+        let waiting = self.delayed_triggers.len();
+        self.delayed_triggers.retain(|delayed| {
+            !delayed
+                .kind
+                .stopping_permission()
+                .is_some_and(|(_, permission)| permission.group == group)
+        });
+        removed || self.delayed_triggers.len() != waiting
     }
 
     /// Register a transient continuous effect and mark layers dirty.
@@ -50683,6 +50691,7 @@ impl GameState {
                 | GameEvent::SagaChapterAbilityResolved { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Mentored { .. }
                 | GameEvent::Trained { .. }
                 | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
@@ -51084,6 +51093,7 @@ impl GameState {
                 | GameEvent::SagaChapterAbilityResolved { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Mentored { .. }
                 | GameEvent::Trained { .. }
                 | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
@@ -51279,6 +51289,7 @@ impl GameState {
                 | GameEvent::CounterAdded { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Mentored { .. }
                 | GameEvent::Trained { .. }
                 | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }

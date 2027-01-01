@@ -565,6 +565,18 @@ fn fixup_bare_noun_continuations(costs: &mut [AbilityCost]) {
                 }
                 let verb = last_verb.unwrap();
                 let lower = description.to_lowercase();
+                // CR 107.1c: "sacrifice this artifact and any number of creatures you
+                // control" (Sword of the Ages, Emrakul's Evangel) — the same verb, with
+                // its own count choice.
+                let any_number: OracleResult<'_, &str> =
+                    tag("any number of ").parse(lower.as_str());
+                if matches!(verb, PrecedingVerb::Sacrifice) && any_number.is_ok() {
+                    let cost = parse_single_cost(&format!("Sacrifice {description}"));
+                    if matches!(cost, AbilityCost::Sacrifice(_)) {
+                        costs[i] = cost;
+                    }
+                    continue;
+                }
                 // CR 601.2b + CR 701.9a: a discard continuation is terminal. Either
                 // the whole segment is one article-led "<article> [<type>] card"
                 // leg, or it stays an honest `Unimplemented` (never falling through
@@ -2625,6 +2637,22 @@ pub(crate) fn parse_discard_cost_body(text: &str, body: &str) -> Option<AbilityC
         return Some(AbilityCost::Discard {
             count: QuantityExpr::Fixed { value: 1 },
             filter: None,
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            self_scope: crate::types::ability::DiscardSelfScope::FromHand,
+        });
+    }
+    // CR 121.1: "Discard the last card you drew this turn" (Jandor's Ring).
+    if all_consuming(tag::<_, _, E<'_>>("the last card you drew this turn"))
+        .parse(body)
+        .is_ok()
+    {
+        return Some(AbilityCost::Discard {
+            count: QuantityExpr::Fixed { value: 1 },
+            filter: Some(TargetFilter::Typed(TypedFilter::card().properties(vec![
+                FilterProp::CardActionThisTurn {
+                    action: crate::types::ability::ThisTurnCardAction::LastDrawn,
+                },
+            ]))),
             selection: crate::types::ability::CardSelectionMode::Chosen,
             self_scope: crate::types::ability::DiscardSelfScope::FromHand,
         });

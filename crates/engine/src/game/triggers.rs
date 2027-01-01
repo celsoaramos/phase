@@ -1431,6 +1431,13 @@ pub fn apply_resolved_delayed_trigger(
     state: &mut GameState,
     command: &ResolvedDelayedTriggerCommand,
 ) -> Result<(), ResolvedDelayedTriggerReplayInvariantError> {
+    // CR 116.2c: the trigger may carry a permission group the allocator already
+    // drew; a replay must not draw the same name again.
+    if let Some((_, permission)) = command.trigger.kind.stopping_permission() {
+        state.next_end_effect_group_id = state
+            .next_end_effect_group_id
+            .max(permission.group.0.saturating_add(1));
+    }
     let found = state.delayed_triggers.len();
     if found != command.expected_installed_count {
         return Err(
@@ -2824,6 +2831,13 @@ fn trigger_firing_groups(
     // context the check needs.
     let grouped = groups_simultaneous_occurrences(trig_def);
     let conditions_checked_per_member = grouped || damage_conditions_checked_per_member(trig_def);
+    // CR 509.3b + CR 603.2: "whenever a creature blocks a creature with lesser power" (No
+    // Quarter) compares the two creatures of each block; the declaration holds them all.
+    let compares_a_pair =
+        matches!(
+            trig_def.mode,
+            TriggerMode::Blocks | TriggerMode::BecomesBlocked
+        ) && matches!(trig_def.condition, Some(TriggerCondition::EventTime { .. }));
     if !conditions_checked_per_member
         && !is_player_led_attackers_declared(trig_def)
         && !matches!(
@@ -2831,6 +2845,7 @@ fn trigger_firing_groups(
             TriggerMode::Attacks | TriggerMode::YouAttackUnblocked
         )
         && step_players.is_none()
+        && !compares_a_pair
         && !conditions.hold(state, controller, source_context, event)
     {
         return Vec::new();
@@ -3735,6 +3750,7 @@ pub(crate) fn look_back_control_change_listener_exists(state: &GameState) -> boo
                 | Cond::AtNextPhaseForPlayer { .. }
                 | Cond::AtBeginningOfAddedPhase { .. }
                 | Cond::AtBeginningOfGrantedTurn { .. }
+                | Cond::AtNextPhaseOf { .. }
                 | Cond::WhenLeavesPlay { .. }
                 | Cond::WhenLeavesPlayFiltered { .. }
                 | Cond::WhenDies { .. }
@@ -13437,6 +13453,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
         | GameEvent::Trained { .. }
+        | GameEvent::Mentored { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }
@@ -21833,7 +21850,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => filter_binding_diverges(filter, reader),
+        | FilterProp::AttachmentMatches { filter, .. } => filter_binding_diverges(filter, reader),
         // CR 701.3a: the filter-matched host axis resolves its host set from the
         // RESOLVING ability (the parent target) or from the trigger event
         // (`TriggeringSource`), so it diverges exactly when the nested filter
@@ -22650,6 +22667,7 @@ fn false_gate_consumes_one_shot(condition: &DelayedTriggerCondition) -> bool {
         // CR 603.7b: a bound added phase begins once.
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
         // CR 603.7b: a bound granted turn's step begins once.
+        | DelayedTriggerCondition::AtNextPhaseOf { .. }
         | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
         // A concrete `ObjectId`: the same single-occurrence argument as a
         // bound-single-object filter, already resolved to one object.
@@ -23892,6 +23910,9 @@ fn delayed_trigger_event_with_index(
                 .find(|(_, e)| matches!(e, GameEvent::PhaseChanged { phase: p } if p == phase))
                 .map(|(idx, event)| (idx, event.clone()))
         }
+        // `effects::delayed_trigger::resolve` installs it as an
+        // `AtNextPhaseForPlayer` trigger for the player it names.
+        DelayedTriggerCondition::AtNextPhaseOf { .. } => None,
         // CR 603.7a + CR 500.6: the bound added phase begins. Its first step
         // `phase` begins while its unit is the innermost inserted unit in
         // progress (`turns::take_scheduled_successor` records the unit as it
@@ -25058,6 +25079,39 @@ pub(crate) fn recheck_trigger_condition_with_source(
         trigger_event,
         TriggerConditionTiming::Resolution,
     )
+}
+
+/// CR 702.132a: the other player who spent mana to cast the spell of `event`.
+pub(crate) fn event_spell_helper(state: &GameState, event: &GameEvent) -> Option<PlayerId> {
+    let GameEvent::SpellCast { object_id, .. } = event else {
+        return None;
+    };
+    state.objects.get(object_id)?.history.as_ref()?.assisted_by
+}
+
+/// CR 701.21a + CR 400.7: whether the move in `event` was a sacrifice. A
+/// sacrifice is recorded as it begins, stamped with the turn's zone-change
+/// position, so it names this departure only when the same object made no other
+/// one in between (it may have come back and left again this turn).
+fn event_object_was_sacrificed(state: &GameState, event: &GameEvent) -> bool {
+    let GameEvent::ZoneChanged { record, .. } = event else {
+        return false;
+    };
+    let departure = record.turn_zone_change_index;
+    state
+        .sacrificed_permanents_this_turn
+        .iter()
+        .filter(|sacrifice| sacrifice.object_id == record.object_id)
+        .map(|sacrifice| sacrifice.turn_zone_change_index)
+        .filter(|begun| *begun <= departure)
+        .max()
+        .is_some_and(|begun| {
+            !state.zone_changes_this_turn.iter().any(|other| {
+                other.object_id == record.object_id
+                    && other.from_zone == Some(Zone::Battlefield)
+                    && (begun..departure).contains(&other.turn_zone_change_index)
+            })
+        })
 }
 
 /// CR 601.2h + CR 702.119a: whether `sacrificed` went as `caster` was casting a spell
@@ -26310,6 +26364,12 @@ fn evaluate_trigger_condition_with_source(
                     controller,
                 )
             })
+        }
+        TriggerCondition::TriggeringSpellAssisted => trigger_event
+            .and_then(|event| event_spell_helper(state, event))
+            .is_some(),
+        TriggerCondition::EventObjectSacrificed => {
+            trigger_event.is_some_and(|event| event_object_was_sacrificed(state, event))
         }
         // CR 122.1: "if you put a counter on a permanent this turn"
         TriggerCondition::CounterAddedThisTurn => state

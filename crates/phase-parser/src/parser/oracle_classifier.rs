@@ -752,7 +752,9 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
-    if super::oracle_static::is_space_sculptor(lower) {
+    if super::oracle_static::is_space_sculptor(lower)
+        || super::oracle_static::is_every_color_word_static(lower)
+    {
         return true;
     }
 
@@ -1333,7 +1335,8 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     // (`parse_as_enters_exile_action`). CR 702.33d: the mill may be gated on
     // "if it was kicked, " (Monstrous War-Leech).
     if (
-        tag::<_, _, OracleError<'_>>("as "),
+        opt(tag::<_, _, OracleError<'_>>("imprint — ")),
+        tag("as "),
         alt((
             tag("~ enters, "),
             tag("this creature enters, "),

@@ -709,7 +709,7 @@ mod resolution_cast_face_policy_serde_tests {
 /// structurally distinct entry (holder-relative matching, "if you have a
 /// boon" membership, the boon-only embedded-condition gate), not a flag on
 /// an ordinary entry — hence a typed axis rather than a bool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum DelayedTriggerKind {
     /// DEFAULT — an ordinary CR 603.7 delayed trigger. Every pre-existing
     /// entry is this variant.
@@ -718,6 +718,13 @@ pub enum DelayedTriggerKind {
     /// Digital-only Alchemy (no CR entry): a one-time boon installed by
     /// `Effect::CreateBoon`.
     Boon,
+    /// CR 116.2c: an ordinary trigger `payer` may stop before it fires by
+    /// paying the permission's cost as a special action ("… at the beginning of
+    /// their next draw step unless they pay {2} before that step").
+    PayableBeforehand {
+        payer: PlayerId,
+        permission: super::game_state::EndEffectPermission,
+    },
 }
 
 impl DelayedTriggerKind {
@@ -729,8 +736,20 @@ impl DelayedTriggerKind {
     }
 
     /// True for a one-time boon entry.
-    pub fn is_boon(self) -> bool {
+    pub fn is_boon(&self) -> bool {
         matches!(self, DelayedTriggerKind::Boon)
+    }
+
+    /// CR 116.2c: who may pay to stop this trigger, and under which permission.
+    pub fn stopping_permission(
+        &self,
+    ) -> Option<(PlayerId, &super::game_state::EndEffectPermission)> {
+        match self {
+            DelayedTriggerKind::PayableBeforehand { payer, permission } => {
+                Some((*payer, permission))
+            }
+            DelayedTriggerKind::Ordinary | DelayedTriggerKind::Boon => None,
+        }
     }
 }
 

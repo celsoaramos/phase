@@ -1044,6 +1044,7 @@ fn phase_opens_with_triggers(state: &GameState, player: PlayerId, phase: Phase) 
                             && (def.valid_target.is_none() || delayed.controller == player)
                     }),
                 DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+                | DelayedTriggerCondition::AtNextPhaseOf { .. }
                 | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
                 | DelayedTriggerCondition::WhenLeavesPlay { .. }
                 | DelayedTriggerCondition::WhenDies { .. }

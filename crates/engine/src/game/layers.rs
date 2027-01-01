@@ -6091,7 +6091,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::TargetsOnly { filter: f }
         | FilterProp::Targets { filter: f }
         | FilterProp::AbilitySourceMatches { filter: f }
-        | FilterProp::AttachmentMatches { filter: f } => target_filter_reads_life_total(f),
+        | FilterProp::AttachmentMatches { filter: f, .. } => target_filter_reads_life_total(f),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`,
         // so a life-reading host predicate is routed the same way.
         FilterProp::AttachedTo {
@@ -13329,6 +13329,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::MustAttackDefender { .. }
         | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+        | StaticMode::MustAttackIfAttacks { .. }
         | StaticMode::MustBlock
         | StaticMode::MustBlockAttacker { .. }
         | StaticMode::CantDraw { .. }
@@ -13336,6 +13337,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::DoubleTriggers { .. }
         | StaticMode::IgnoreHexproof
         | StaticMode::ExtraBlockers { .. }
+        | StaticMode::ExtraBlockersEqualTo { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw { .. }

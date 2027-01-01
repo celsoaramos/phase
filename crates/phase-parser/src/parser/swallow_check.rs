@@ -7382,6 +7382,7 @@ fn detect_condition_if(
                 | StaticMode::MustAttackDefender { .. }
                 | StaticMode::MustAttackIfControllerAttacks
                 | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+                | StaticMode::MustAttackIfAttacks { .. }
                 | StaticMode::MustBlock
                 | StaticMode::MustBeBlocked { .. }
                 | StaticMode::MustBeBlockedByExactly { .. }

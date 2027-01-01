@@ -2279,7 +2279,9 @@ fn parse_as_enters_exile_action(
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
     let (action_text, _) = (
-        tag::<_, _, OracleError<'_>>("as "),
+        // CR 207.2c: "Imprint" is an ability word (Dermotaxi).
+        opt(tag::<_, _, OracleError<'_>>("imprint — ")),
+        tag("as "),
         alt((
             tag("~ enters, "),
             tag("this creature enters, "),
@@ -9877,6 +9879,14 @@ pub(crate) fn parse_whenever_you_cast_enters_with_trigger(
     let text = strip_reminder_text(text);
     let normalized = replace_self_refs(&text, card_name);
     let norm_lower = normalized.to_lowercase();
+    // CR 603.4 + CR 107.4h: "if {S} of any of that spell's colors was spent to cast it"
+    // (Boreal Outrider) is a condition on the spell, read beside the rest of the line.
+    const PAID_WITH_SNOW: &str = ", if {s} of any of that spell's colors was spent to cast it";
+    let (norm_lower, paid_with_snow) =
+        match nom_primitives::split_once_on(&norm_lower, PAID_WITH_SNOW) {
+            Ok((_, (before, after))) => (format!("{before}{after}"), true),
+            Err(_) => (norm_lower, false),
+        };
 
     let (mut replacement, constraint, prelude) =
         parse_whenever_you_cast_enters_with(&norm_lower, &text)?;
@@ -9908,6 +9918,17 @@ pub(crate) fn parse_whenever_you_cast_enters_with_trigger(
         .execute(execute)
         .description(text.to_string());
     trigger.constraint = constraint;
+    if paid_with_snow {
+        trigger.condition = Some(
+            crate::types::ability::TriggerCondition::EventObjectMatchesFilter {
+                filter: TargetFilter::Typed(TypedFilter::card().properties(vec![
+                    FilterProp::History {
+                        claim: crate::types::ability::ObjectHistoryClaim::PaidWithSnowOfItsColors,
+                    },
+                ])),
+            },
+        );
+    }
     Some(trigger)
 }
 

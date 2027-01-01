@@ -709,13 +709,12 @@ pub fn record_sacrifice(
     let Some(obj) = state.objects.get(&object_id) else {
         return;
     };
-    state
-        .sacrificed_permanents_this_turn
-        .push_back(obj.snapshot_for_zone_change(
-            object_id,
-            Some(Zone::Battlefield),
-            Zone::Graveyard,
-        ));
+    let mut record =
+        obj.snapshot_for_zone_change(object_id, Some(Zone::Battlefield), Zone::Graveyard);
+    // The position the sacrificed permanent's own move will take, or one before
+    // it when a replacement moved something else first.
+    record.turn_zone_change_index = state.zone_changes_this_turn.len();
+    state.sacrificed_permanents_this_turn.push_back(record);
     if obj.card_types.core_types.contains(&CoreType::Artifact) {
         state
             .players_who_sacrificed_artifact_this_turn

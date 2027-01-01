@@ -18056,10 +18056,11 @@ fn enter_tapped_commute_class(effect: &Effect) -> Option<CommuteClass> {
             target: TargetFilter::SelfRef,
             scope: EffectScope::Single,
             state,
-        } => Some(match state {
-            TapStateChange::Tap => CommuteClass::EnterTapped,
-            TapStateChange::Untap => CommuteClass::EnterUntapped,
-        }),
+        } => match state {
+            TapStateChange::Tap => Some(CommuteClass::EnterTapped),
+            TapStateChange::Untap => Some(CommuteClass::EnterUntapped),
+            TapStateChange::Swap => None,
+        },
         _ => None,
     }
 }
@@ -18460,10 +18461,11 @@ fn candidate_materiality(
                 // `enter_tapped_commute_class` (it does not constrain `target`),
                 // preserving the pre-existing `execute`-path behavior; the shared
                 // helper is used for the stricter `decline`-branch classification.
-                enter_tapped_commute = Some(match state {
-                    TapStateChange::Tap => CommuteClass::EnterTapped,
-                    TapStateChange::Untap => CommuteClass::EnterUntapped,
-                });
+                enter_tapped_commute = match state {
+                    TapStateChange::Tap => Some(CommuteClass::EnterTapped),
+                    TapStateChange::Untap => Some(CommuteClass::EnterUntapped),
+                    TapStateChange::Swap => None,
+                };
             }
             // ETB-counter replacements (`PutCounter`) only *append* to
             // `enter_with_counters`, so they never conflict. `Effect::Choose`

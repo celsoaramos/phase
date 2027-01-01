@@ -2071,6 +2071,8 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::HasCounters { .. }
         | TriggerCondition::CounterAddedThisTurn
         | TriggerCondition::SacrificedWhileCastingEmergeSpell
+        | TriggerCondition::EventObjectSacrificed
+        | TriggerCondition::TriggeringSpellAssisted
         | TriggerCondition::SourceIsTapped
         | TriggerCondition::SourceMatchesFilter { .. }
         | TriggerCondition::NoSpellsCastLastTurn
@@ -2761,7 +2763,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => legacy_target_filter(filter),
+        | FilterProp::AttachmentMatches { filter, .. } => legacy_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => legacy_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -3116,7 +3118,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => member_bound_target_filter(filter),
+        | FilterProp::AttachmentMatches { filter, .. } => member_bound_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => member_bound_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -8382,7 +8384,9 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         TriggerCondition::HasCounters { .. } => reads_src_of(StateKind::ObjectCounters),
         TriggerCondition::CounterAddedThisTurn => reads_board_of(StateKind::ObjectCounters),
         // Settled as the source was sacrificed; nothing that resolves later writes it.
-        TriggerCondition::SacrificedWhileCastingEmergeSpell => RwProfile::empty(),
+        TriggerCondition::SacrificedWhileCastingEmergeSpell
+        | TriggerCondition::EventObjectSacrificed
+        | TriggerCondition::TriggeringSpellAssisted => RwProfile::empty(),
         // CR 603.3b: Mirrors `CounterAddedThisTurn` — reads the
         // `counter_added_this_turn` board ledger. This is the fail-open CR 603.3b
         // fix: it must declare a board read here, NOT land in the terminal

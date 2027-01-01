@@ -93,6 +93,7 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::ChangesZone | TriggerMode::Evolve => silent_as_entry(match_changes_zone),
         TriggerMode::Evolved => silent(match_evolved),
         TriggerMode::Trains => silent(match_trains),
+        TriggerMode::Mentored => silent(match_mentors),
         TriggerMode::GotchaSaid => silent(match_gotcha_said),
         TriggerMode::Touched => silent(match_touched),
         TriggerMode::ChangesZoneAll => silent_as_entry(match_changes_zone_all),
@@ -300,7 +301,6 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         | TriggerMode::ClaimPrize
         | TriggerMode::Devoured
         | TriggerMode::Forage
-        | TriggerMode::Mentored
         | TriggerMode::Proliferate
         | TriggerMode::SeekAll
         | TriggerMode::VisitAttraction => silent(match_visit_attraction),
@@ -711,7 +711,6 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         TriggerMode::Devoured,
         TriggerMode::Forage,
         // TriggerMode::GiveGift — moved to real matcher below
-        TriggerMode::Mentored,
         // TriggerMode::Mutates — moved to real matcher below
         TriggerMode::SeekAll,
         // TriggerMode::SetInMotion — moved to real matcher above
@@ -745,6 +744,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     // evolve ability's resolution actually put one or more +1/+1 counters on it.
     r.insert(TriggerMode::Evolved, match_evolved);
     r.insert(TriggerMode::Trains, match_trains);
+    r.insert(TriggerMode::Mentored, match_mentors);
     r.insert(TriggerMode::GotchaSaid, match_gotcha_said);
     r.insert(TriggerMode::Touched, match_touched);
 
@@ -777,6 +777,8 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         AbilityTag::Exhaust,
         AbilityTag::Outlast,
         AbilityTag::PowerUp,
+        AbilityTag::Embalm,
+        AbilityTag::Eternalize,
     ] {
         r.insert(
             TriggerMode::KeywordAbilityActivated(tag),
@@ -1479,6 +1481,9 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::CreatureDestroyed { object_id, .. }
         | GameEvent::Evolved { object_id }
         | GameEvent::Trained { object_id }
+        | GameEvent::Mentored {
+            student: object_id, ..
+        }
         | GameEvent::PermanentSacrificed { object_id, .. }
         | GameEvent::ControllerChanged { object_id, .. }
         | GameEvent::PermanentTapped { object_id, .. }
@@ -3639,6 +3644,17 @@ pub(super) fn match_evolved(
     } else {
         false
     }
+}
+
+/// CR 702.134c: "whenever [a creature] mentors a creature".
+pub(super) fn match_mentors(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    matches!(event, GameEvent::Mentored { mentor, .. }
+        if valid_card_matches(trigger, state, *mentor, source_context))
 }
 
 /// CR 702.149c: "whenever this creature trains".

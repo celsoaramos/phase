@@ -6666,7 +6666,7 @@ fn build_mentor_trigger() -> TriggerDefinition {
         },
     ];
 
-    let execute = AbilityDefinition::new(
+    let mut execute = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::PutCounter {
             counter_type: CounterType::Plus1Plus1,
@@ -6675,6 +6675,8 @@ fn build_mentor_trigger() -> TriggerDefinition {
         },
     )
     .description("Mentor — put a +1/+1 counter on a lesser-power attacker".to_string());
+    // CR 702.134c: its resolution is the event "mentors a creature".
+    execute.ability_tag = Some(AbilityTag::Mentor);
 
     TriggerDefinition::new(TriggerMode::Attacks)
         .valid_card(TargetFilter::SelfRef)
@@ -8148,6 +8150,10 @@ pub fn synthesize_modular(face: &mut CardFace) {
     // twice on a face needs two `Fixed(2)` replacements; running synthesis
     // again must not add a third.
     for &n in &modular_values {
+        // "Modular—Sunburst" prints no number: sunburst puts the counters on.
+        if n == 0 {
+            continue;
+        }
         let needed = modular_values.iter().filter(|m| **m == n).count();
         let existing = face
             .replacements

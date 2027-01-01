@@ -658,7 +658,7 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
         // in the `unclassified` bucket. No key of its own.
         GameEvent::SagaChapterAbilityResolved { .. } => {}
         GameEvent::Evolved { .. } => {}
-        GameEvent::Trained { .. } => {}
+        GameEvent::Trained { .. } | GameEvent::Mentored { .. } => {}
         GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }

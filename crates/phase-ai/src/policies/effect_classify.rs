@@ -2904,6 +2904,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::DoubleTriggers { .. }
         | StaticMode::IgnoreHexproof
         | StaticMode::ExtraBlockers { .. }
+        | StaticMode::ExtraBlockersEqualTo { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw { .. }
@@ -2958,6 +2959,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+        | StaticMode::MustAttackIfAttacks { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
@@ -3028,10 +3030,12 @@ fn static_mode_is_bound_to_combat(mode: &StaticMode) -> bool {
             | StaticMode::MustAttackAwayFromSource
             | StaticMode::MustAttackIfControllerAttacks
             | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+            | StaticMode::MustAttackIfAttacks { .. }
             | StaticMode::Goaded
             | StaticMode::MustBlock
             | StaticMode::MustBlockAttacker { .. }
             | StaticMode::ExtraBlockers { .. }
+            | StaticMode::ExtraBlockersEqualTo { .. }
             | StaticMode::BlockRestriction { .. }
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantBeBlocked

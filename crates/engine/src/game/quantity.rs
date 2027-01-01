@@ -8243,17 +8243,24 @@ fn resolve_ref(
                         .filter_map(|player| state.spells_cast_this_turn_by_player.get(&player.id))
                         .map(|list| match filter {
                             None => list.len(),
-                            Some(filter) => list
-                                .iter()
-                                .filter(|record| {
-                                    spell_record_matches_filter(
-                                        record,
-                                        filter,
-                                        controller,
-                                        &state.all_creature_types,
-                                    )
-                                })
-                                .count(),
+                            Some(filter) => {
+                                let (rest, names) = revealed_names_to_share(state, filter);
+                                let filter = rest.as_ref().unwrap_or(filter);
+                                list.iter()
+                                    .filter(|record| {
+                                        names.as_ref().is_none_or(|names| {
+                                            names
+                                                .iter()
+                                                .any(|name| record.name.eq_ignore_ascii_case(name))
+                                        }) && spell_record_matches_filter(
+                                            record,
+                                            filter,
+                                            controller,
+                                            &state.all_creature_types,
+                                        )
+                                    })
+                                    .count()
+                            }
                         })
                         .sum(),
                 )
@@ -9288,6 +9295,40 @@ fn scoped_players<'a>(
     controller: PlayerId,
 ) -> impl Iterator<Item = &'a crate::types::player::Player> + 'a {
     scoped_players_matching(state, scope, ctx, controller, false)
+}
+
+/// CR 201.2: a filter over cast spells that asks for the name of the card just revealed
+/// ("with the same name as that card", Grim Reminder), as the rest of the filter and the
+/// names that satisfy it. A cast record holds no object to compare with, only its name.
+fn revealed_names_to_share(
+    state: &GameState,
+    filter: &TargetFilter,
+) -> (Option<TargetFilter>, Option<Vec<String>>) {
+    let asks = |property: &FilterProp| {
+        matches!(
+            property,
+            FilterProp::SharesQuality {
+                quality: crate::types::ability::SharedQuality::Name,
+                reference: Some(reference),
+                ..
+            } if matches!(reference.as_ref(), TargetFilter::LastRevealed)
+        )
+    };
+    let TargetFilter::Typed(typed) = filter else {
+        return (None, None);
+    };
+    if !typed.properties.iter().any(asks) {
+        return (None, None);
+    }
+    let mut rest = typed.clone();
+    rest.properties.retain(|property| !asks(property));
+    let names = state
+        .last_revealed_ids
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .map(|object| object.name.clone())
+        .collect();
+    (Some(TargetFilter::Typed(rest)), Some(names))
 }
 
 /// CR 800.4i: `scoped_players` for an action-history read that "can find actions

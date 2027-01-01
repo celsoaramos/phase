@@ -478,6 +478,9 @@ pub enum ObjectSelectionEligibility {
     /// CR 301.5c + CR 701.3a: only an object the ability's source "could be attached
     /// to" (Grifter's Blade).
     CouldHostSource,
+    /// CR 509.1b + CR 101.2: only an attacking creature that the ability's target
+    /// could block.
+    BlockableByTarget,
 }
 
 #[cfg(test)]
@@ -2694,6 +2697,10 @@ pub enum TextSubstitutionSpec {
     /// one after the other: the source keeps the replaced one and the last answer replaces it
     /// (Artificial Evolution).
     ChosenCreatureTypes,
+    /// CR 612.2: every color word becomes the color word chosen for the static
+    /// ability's source (Swirl the Mists). Read from the source each time the text
+    /// layer applies, never latched.
+    EveryColorWordToSourceChoice,
 }
 
 impl TextSubstitution {
@@ -7918,6 +7925,14 @@ impl DelayedTriggerPlayerBinding {
     }
 }
 
+/// CR 116.2c: a payment `payer` may make as a special action, any time they have
+/// priority until the delayed trigger fires, to stop it from triggering.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeforehandPayment {
+    pub cost: ManaCost,
+    pub payer: TargetFilter,
+}
+
 /// When a delayed triggered ability fires (CR 603.7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -7945,6 +7960,17 @@ pub enum DelayedTriggerCondition {
             skip_serializing_if = "DelayedTriggerPlayerBinding::is_controller"
         )]
         binding: DelayedTriggerPlayerBinding,
+    },
+    /// CR 603.7a: "at the beginning of their next upkeep" for a player named by
+    /// reference (Plague Reaver's target) — fires at `player`'s next `phase`.
+    /// Read at creation; `effects::delayed_trigger::resolve` installs an
+    /// `AtNextPhaseForPlayer` trigger for the player it names.
+    AtNextPhaseOf {
+        phase: Phase,
+        player: TargetFilter,
+        /// CR 116.2c: "… unless they pay {2} before that step" (Glass Asp).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unless_paid_before: Option<BeforehandPayment>,
     },
     /// CR 603.7a + CR 500.6: "at the beginning of that combat" — names the phase
     /// that the preceding instruction of the same resolution added (CR 500.8),
@@ -8076,6 +8102,7 @@ impl DelayedTriggerCondition {
             Self::AtNextPhase { .. }
             | Self::AtNextPhaseForPlayer { .. }
             | Self::AtBeginningOfAddedPhase { .. }
+            | Self::AtNextPhaseOf { .. }
             | Self::AtBeginningOfGrantedTurn { .. } => true,
             Self::WhenLeavesPlay { .. }
             | Self::WhenDies { .. }
@@ -8105,6 +8132,7 @@ impl DelayedTriggerCondition {
             Self::AtNextPhase { .. }
             | Self::AtNextPhaseForPlayer { .. }
             | Self::AtBeginningOfAddedPhase { .. }
+            | Self::AtNextPhaseOf { .. }
             | Self::AtBeginningOfGrantedTurn { .. }
             | Self::WheneverEvent { .. } => None,
         }
@@ -9232,6 +9260,40 @@ pub enum ObjectHistoryClaim {
     /// CR 105.2 + CR 608.2k: "that's exactly that many colors plus one" (Evolving Door)
     /// — exactly `more` colors above those of the object the ability's cost took.
     MoreColorsThanCostPaidObject { more: u32 },
+    /// CR 700.4 + CR 120.1: "a creature dealt damage by this creature this turn died"
+    /// (Krovikan Vampire) — a card whose last move was from the battlefield to the
+    /// graveyard it is in, this turn, as a permanent the ability's source had damaged.
+    DiedDamagedBySource,
+    /// CR 702.22c: "attacking creatures banded with ~" (Urza's Engine) — it attacks in
+    /// the same band as the ability's source.
+    BandedWithSource,
+    /// CR 603.10a: "all Equipment attached to that creature" once that creature has died
+    /// (Rhuk, Hexgold Nabber) — it was attached to the object of the trigger event as that
+    /// object left the battlefield, and hasn't left the battlefield since.
+    WasAttachedToEventObject,
+    /// CR 107.4h + CR 105.2: "{S} of any of that spell's colors was spent to cast it" (Boreal
+    /// Outrider) — mana from a snow source, of a color the spell is.
+    PaidWithSnowOfItsColors,
+    /// CR 608.2k: "those creature cards" (Sword of the Ages) — one of the objects the
+    /// ability's own cost took.
+    PaidForThisAbility,
+}
+
+/// CR 608.2h: when an attachment's host is read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttachmentReading {
+    /// The permanent it is attached to now.
+    #[default]
+    Current,
+    /// Also the permanent it was attached to as it left the battlefield ("if that
+    /// Equipment was attached to a creature, … that creature", Unforge).
+    LastKnown,
+}
+
+impl AttachmentReading {
+    pub fn is_current(&self) -> bool {
+        matches!(self, Self::Current)
+    }
 }
 
 /// Individual filter properties that can be combined in a Typed filter.
@@ -9743,6 +9805,10 @@ pub enum FilterProp {
     /// (Artificer's Hex). [`Self::HasAttachment`] asks only for the kind of attachment.
     AttachmentMatches {
         filter: Box<TargetFilter>,
+        /// CR 608.2h: whether an attachment that has since left the battlefield
+        /// still counts for the permanent it was attached to as it left.
+        #[serde(default, skip_serializing_if = "AttachmentReading::is_current")]
+        reading: AttachmentReading,
     },
     /// CR 105.2: the object shares a color with the most common color among
     /// all permanents on the battlefield, or a color tied for most common
@@ -10885,6 +10951,10 @@ pub enum ThisTurnCardAction {
     /// it is the spell cast from that hand ("spells cast from among cards you
     /// drew this turn", Captain Eberhart).
     Drawn,
+    /// CR 121.1: the card is the last one its owner drew this turn, and still in
+    /// the hand it was drawn into ("the last card you drew this turn", Jandor's
+    /// Ring).
+    LastDrawn,
 }
 
 /// CR 608.2c: Producer-action provenance for a tracked-set member — the keyword
@@ -11658,6 +11728,12 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::PtComparison { value, .. } => {
             quantity_expr_contains_scope(value, ObjectScope::Target)
         }
+        // CR 601.2c: "target creature that target Wall blocked" (Glyph of Delusion) is legal
+        // only beside the Wall chosen before it.
+        FilterProp::CombatRelation {
+            subject: CombatRelationSubject::ParentTarget,
+            ..
+        } => true,
         FilterProp::SharesQuality { reference, .. } => {
             matches!(reference.as_deref(), Some(TargetFilter::ParentTarget))
         }
@@ -11958,7 +12034,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => recurse(filter),
+        | FilterProp::AttachmentMatches { filter, .. } => recurse(filter),
         // CR 608.2c: prop-level combinators.
         FilterProp::Not { prop } => filter_prop_contains(prop, leaf),
         FilterProp::AnyOf { props } => props.iter().any(|p| filter_prop_contains(p, leaf)),
@@ -12312,7 +12388,7 @@ pub fn filter_prop_grammar_any(
             FilterProp::Targets { filter }
             | FilterProp::TargetsOnly { filter }
             | FilterProp::AbilitySourceMatches { filter }
-            | FilterProp::AttachmentMatches { filter } => filter_grammar_any(filter, visit),
+            | FilterProp::AttachmentMatches { filter, .. } => filter_grammar_any(filter, visit),
             // The filter-matched host is part of the filter grammar: its inner
             // filter can itself name a target, event subject or typed quality.
             FilterProp::AttachedTo {
@@ -13043,7 +13119,7 @@ pub fn rewrite_filter_prop<C>(
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => rewrite_filter_props(
+        | FilterProp::AttachmentMatches { filter, .. } => rewrite_filter_props(
             filter,
             rewrite_node,
             rewrite,
@@ -15105,6 +15181,10 @@ pub enum TapStateChange {
     Tap,
     /// CR 701.26b: Rotate the permanent upright (untap it).
     Untap,
+    /// CR 701.26a/b: "simultaneously untap all tapped creatures and tap all
+    /// untapped creatures" (Breaking Wave, Sands of Time) — each permanent goes
+    /// to the other state, read before any of them changed.
+    Swap,
 }
 
 /// CR 709.5f-g: Operation an [`Effect::SetRoomDoorLock`] performs on a door
@@ -15967,7 +16047,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => {
+        | FilterProp::AttachmentMatches { filter, .. } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
         FilterProp::DifferentNameFrom { filter } => {
@@ -23857,6 +23937,44 @@ pub enum RuntimeHandler {
         /// Sources of "as you cascade" actions not yet offered this cascade.
         pending_actions: Vec<ObjectId>,
     },
+    /// CR 506.4 + CR 509.1h: an instruction that changes who blocks whom after
+    /// blockers were declared (`combat::reblock`).
+    Reblock(BlockInstruction),
+    /// CR 702.26: "Simultaneously, all phased-out creatures phase in and all
+    /// creatures with phasing phase out" (Time and Tide), among the permanents
+    /// `filter` describes.
+    PhaseBothWays { filter: TargetFilter },
+    /// CR 508.1d: "Choose two target players. Until your next turn, each creature
+    /// they control attacks the other chosen player each combat if able." (The
+    /// Brothers' War) — for the two players the ability targets.
+    FeudUntilYourNextTurn,
+    /// CR 702.132a: "you and that player each draw a card", that player being the
+    /// one who helped pay for the spell that triggered the ability (Yume).
+    DrawWithSpellHelper,
+    /// CR 701.14a: "If two creatures are put onto the battlefield this way, those
+    /// creatures fight each other" (Guild Feud) — the two the chain's earlier
+    /// instructions put there.
+    ThoseTwoFight,
+}
+
+/// What an instruction does to the blocks already declared this combat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlockInstruction {
+    /// CR 509.1h: "Creatures it was blocking that had become blocked by only that
+    /// creature this combat become unblocked" (False Orders, Ydwen Efreet), for a
+    /// `blocker` an earlier instruction removed from combat.
+    ReleaseBlocked { blocker: TargetFilter },
+    /// CR 509.3b: "it blocks an attacking creature of your choice" (Balduvian
+    /// Warlord) — `blocker` blocks the chosen `attacker`.
+    Block {
+        blocker: TargetFilter,
+        attacker: TargetFilter,
+    },
+    /// "If each of those creatures could be blocked by all creatures that the
+    /// other is blocked by, each creature that's blocking exactly one of those
+    /// attacking creatures stops blocking it and is blocking the other" (General
+    /// Jarkeld), for the two attacking creatures the ability targets.
+    TradeBlockers,
 }
 
 /// Which object a Host/Augment combine effect should merge onto a Host.
@@ -25939,16 +26057,33 @@ impl AbilityCost {
                 target: filter @ TargetFilter::Typed(_),
                 ..
             } if *value >= 1 => Some(filter),
+            // CR 118.3 + CR 607.2a: "put a card exiled with this artifact into its
+            // owner's graveyard" (Jester's Scepter, Void Maw).
+            Effect::ChangeZone {
+                origin: Some(Zone::Exile),
+                destination: Zone::Graveyard,
+                target: filter @ TargetFilter::And { .. },
+                ..
+            } if filter.references_exiled_by_source() => Some(filter),
             _ => None,
         }
     }
 
     /// The zone a chosen-object effect cost's object is chosen from: the zone
-    /// its description names, else the battlefield (a permanent).
+    /// its description names, else the one the effect moves it from, else the
+    /// battlefield (a permanent).
     pub fn chosen_object_effect_zone(&self) -> Option<crate::types::zones::Zone> {
+        let moved_from = match self {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
+                Effect::ChangeZone { origin, .. } => *origin,
+                _ => None,
+            },
+            _ => None,
+        };
         self.chosen_object_effect_filter().map(|filter| {
             filter
                 .extract_in_zone()
+                .or(moved_from)
                 .unwrap_or(crate::types::zones::Zone::Battlefield)
         })
     }
@@ -39223,6 +39358,7 @@ impl Effect {
             DelayedTriggerCondition::AtNextPhase { .. }
             | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
             | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+            | DelayedTriggerCondition::AtNextPhaseOf { .. }
             | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
             | DelayedTriggerCondition::WhenLeavesPlay { .. }
             | DelayedTriggerCondition::WhenNextEvent { .. }
@@ -39507,22 +39643,22 @@ impl Effect {
         ) && extract_target_filter_from_effect(self).is_none()
     }
 
-    /// CR 608.2c: true for the structural "repeat this process" directive
-    /// node (`RuntimeHandled { RepeatProcess }`).
     /// An instruction a resolving chain passes over: an unimplemented clause or
-    /// a runtime-handled marker the engine acts on elsewhere. A cascade's
-    /// `ResumeCascade` continuation (CR 702.85b) is the one runtime payload the
-    /// chain resolves itself.
+    /// a runtime-handled marker the engine acts on elsewhere. Every other runtime
+    /// payload is an instruction the chain resolves itself.
     pub fn is_inert_in_chain(&self) -> bool {
         match self {
             Effect::Unimplemented { .. } => true,
-            Effect::RuntimeHandled { handler } => {
-                !matches!(handler, RuntimeHandler::ResumeCascade { .. })
-            }
+            Effect::RuntimeHandled { handler } => matches!(
+                handler,
+                RuntimeHandler::NinjutsuFamily | RuntimeHandler::RepeatProcess
+            ),
             _ => false,
         }
     }
 
+    /// CR 608.2c: true for the structural "repeat this process" directive
+    /// node (`RuntimeHandled { RepeatProcess }`).
     pub fn is_repeat_directive(&self) -> bool {
         matches!(
             self,
@@ -40496,6 +40632,10 @@ impl Effect {
             // surface their token-creation target as the `owner` filter — the
             // player who creates the token is its owner. The default
             // `TargetFilter::Controller` preserves "you create ..." semantics.
+            //
+            // CR 111.11: so does "target opponent creates a Baneslayer Angel token"
+            // (Balefang); `type_filter` names a card of the format pool, no target.
+            Effect::CreateTokenCopyFromPool { owner, .. } => Some(owner),
             Effect::Token { owner, attach_to, enters_blocking, .. } => enters_blocking
                 .as_ref()
                 .filter(|f| !f.is_context_ref())
@@ -40732,10 +40872,6 @@ impl Effect {
             // CR 311.7: the chaos anchor swap is a non-targeting per-player effect.
             | Effect::SwapChosenLabels { .. }
             | Effect::RevealChosenNumbers { .. }
-            // CR 109.4: owner/type_filter are non-targeting resolution-time
-            // filters; the copy source is chosen from the format pool, not
-            // declared as a target.
-            | Effect::CreateTokenCopyFromPool { .. }
             | Effect::Myriad
             // CR 702.141a: opponents and per-opponent attack binding are chosen
             // by the effect, not declared as targets.
@@ -44339,9 +44475,9 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         // CR 701.26a/b: preserve the four legacy variant labels so diagnostic
         // and coverage tooling that keys on the name keeps reading the same set.
         Effect::SetTapState { scope, state, .. } => match (scope, state) {
-            (EffectScope::Single, TapStateChange::Tap) => "Tap",
+            (EffectScope::Single, TapStateChange::Tap | TapStateChange::Swap) => "Tap",
             (EffectScope::Single, TapStateChange::Untap) => "Untap",
-            (EffectScope::All, TapStateChange::Tap) => "TapAll",
+            (EffectScope::All, TapStateChange::Tap | TapStateChange::Swap) => "TapAll",
             (EffectScope::All, TapStateChange::Untap) => "UntapAll",
         },
         Effect::RemoveCounter { .. } => "RemoveCounter",
@@ -44567,6 +44703,11 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
             RuntimeHandler::NinjutsuFamily => "RuntimeHandled:NinjutsuFamily",
             RuntimeHandler::RepeatProcess => "RuntimeHandled:RepeatProcess",
             RuntimeHandler::ResumeCascade { .. } => "RuntimeHandled:ResumeCascade",
+            RuntimeHandler::Reblock(_) => "RuntimeHandled:Reblock",
+            RuntimeHandler::PhaseBothWays { .. } => "RuntimeHandled:PhaseBothWays",
+            RuntimeHandler::FeudUntilYourNextTurn => "RuntimeHandled:FeudUntilYourNextTurn",
+            RuntimeHandler::DrawWithSpellHelper => "RuntimeHandled:DrawWithSpellHelper",
+            RuntimeHandler::ThoseTwoFight => "RuntimeHandled:ThoseTwoFight",
         },
         Effect::Learn => "Learn",
         Effect::Forage => "Forage",
@@ -44925,9 +45066,13 @@ impl From<&Effect> for EffectKind {
             // CR 701.26a/b: map the parameterized effect back to the four
             // legacy `EffectKind` discriminants (EffectKind stays unchanged).
             Effect::SetTapState { scope, state, .. } => match (scope, state) {
-                (EffectScope::Single, TapStateChange::Tap) => EffectKind::Tap,
+                (EffectScope::Single, TapStateChange::Tap | TapStateChange::Swap) => {
+                    EffectKind::Tap
+                }
                 (EffectScope::Single, TapStateChange::Untap) => EffectKind::Untap,
-                (EffectScope::All, TapStateChange::Tap) => EffectKind::TapAll,
+                (EffectScope::All, TapStateChange::Tap | TapStateChange::Swap) => {
+                    EffectKind::TapAll
+                }
                 (EffectScope::All, TapStateChange::Untap) => EffectKind::UntapAll,
             },
             Effect::RemoveCounter { .. } => EffectKind::RemoveCounter,
@@ -45469,6 +45614,13 @@ pub enum AbilityTag {
     /// context tells "if a modular triggered ability would put ..." (Zabaz, the Glimmerwasp)
     /// who is putting the counters.
     Modular,
+    /// CR 702.134a: This ability is a Mentor keyword's triggered ability, so its
+    /// resolution is reported as the event "[this] mentors [that creature]".
+    Mentor,
+    /// CR 702.128a: This ability originated from an Embalm keyword definition.
+    Embalm,
+    /// CR 702.129a: This ability originated from an Eternalize keyword definition.
+    Eternalize,
 }
 
 impl AbilityTag {
@@ -45492,6 +45644,9 @@ impl AbilityTag {
             AbilityTag::CumulativeUpkeep => "cumulative upkeep",
             AbilityTag::Echo => "echo",
             AbilityTag::Modular => "modular",
+            AbilityTag::Mentor => "mentor",
+            AbilityTag::Embalm => "embalm",
+            AbilityTag::Eternalize => "eternalize",
         }
     }
 
@@ -45513,6 +45668,9 @@ impl AbilityTag {
             "cumulative upkeep" => Some(AbilityTag::CumulativeUpkeep),
             "echo" => Some(AbilityTag::Echo),
             "modular" => Some(AbilityTag::Modular),
+            "mentor" => Some(AbilityTag::Mentor),
+            "embalm" => Some(AbilityTag::Embalm),
+            "eternalize" => Some(AbilityTag::Eternalize),
             _ => None,
         }
     }
@@ -50061,6 +50219,14 @@ pub enum TriggerCondition {
     /// emerge" (Foul Emissary) — as the ability's controller cast a spell that has
     /// emerge, whatever the sacrifice paid for.
     SacrificedWhileCastingEmergeSpell,
+    /// CR 603.4 + CR 701.21a: the permanent whose move to the graveyard is the
+    /// trigger event was sacrificed — "if it wasn't sacrificed" (Urza's Miter)
+    /// is the `Not` of this.
+    EventObjectSacrificed,
+    /// CR 702.132a: "if another player spent mana to cast it" (Yume, Chronicler of
+    /// Valor) — the spell of the trigger event was paid for in part by a player its
+    /// caster chose for assist.
+    TriggeringSpellAssisted,
 
     /// CR 603.4: "if an opponent lost life this turn" / "if that player lost life this turn"
     /// — checks whether a specific player reference lost life (this turn or last turn).
@@ -50495,6 +50661,8 @@ impl TriggerCondition {
             | TriggerCondition::SourceIsFaceDown
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
+            | TriggerCondition::EventObjectSacrificed
+            | TriggerCondition::TriggeringSpellAssisted
             | TriggerCondition::SacrificedWhileCastingEmergeSpell
             | TriggerCondition::LostLifeLastTurn
             | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
@@ -50655,6 +50823,8 @@ impl TriggerCondition {
             | TriggerCondition::SourceIsFaceDown
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
+            | TriggerCondition::EventObjectSacrificed
+            | TriggerCondition::TriggeringSpellAssisted
             | TriggerCondition::SacrificedWhileCastingEmergeSpell
             | TriggerCondition::LostLifeLastTurn
             | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
@@ -53093,6 +53263,8 @@ pub enum CostModifierCasterScope {
     You,
     /// "Spells your opponents cast" — applies only when the caster does not.
     Opponent,
+    /// "Spells enchanted player casts" — applies to the player the source is attached to.
+    EnchantedPlayer,
     /// Unscoped — applies to every caster.
     Any,
 }
@@ -53103,6 +53275,7 @@ pub fn cost_modifier_caster_scope(affected: Option<&TargetFilter>) -> CostModifi
         Some(TargetFilter::Typed(typed)) => match typed.controller {
             Some(ControllerRef::You) => CostModifierCasterScope::You,
             Some(ControllerRef::Opponent) => CostModifierCasterScope::Opponent,
+            Some(ControllerRef::EnchantedPlayer) => CostModifierCasterScope::EnchantedPlayer,
             _ => CostModifierCasterScope::Any,
         },
         _ => CostModifierCasterScope::Any,
@@ -53226,10 +53399,17 @@ impl StaticDefinition {
 
 impl CostModifierCasterScope {
     /// CR 601.2f: does this scope admit `caster`, given who controls the source?
-    pub fn admits(self, caster: PlayerId, source_controller: PlayerId) -> bool {
+    /// `enchanted` is the player the source is attached to (CR 303.4m), if any.
+    pub fn admits(
+        self,
+        caster: PlayerId,
+        source_controller: PlayerId,
+        enchanted: Option<PlayerId>,
+    ) -> bool {
         match self {
             CostModifierCasterScope::You => caster == source_controller,
             CostModifierCasterScope::Opponent => caster != source_controller,
+            CostModifierCasterScope::EnchantedPlayer => enchanted == Some(caster),
             CostModifierCasterScope::Any => true,
         }
     }
@@ -53238,7 +53418,10 @@ impl CostModifierCasterScope {
     /// `PlayerId`-free question deck analysis asks — "would this discount the
     /// spells of the player who controls it?"
     pub fn admits_own_controller(self) -> bool {
-        !matches!(self, CostModifierCasterScope::Opponent)
+        !matches!(
+            self,
+            CostModifierCasterScope::Opponent | CostModifierCasterScope::EnchantedPlayer
+        )
     }
 }
 

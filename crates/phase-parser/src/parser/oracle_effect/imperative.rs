@@ -2593,7 +2593,9 @@ pub(super) fn parse_all_sacrifice<'a>(
     ctx: &mut ParseContext,
 ) -> Option<(QuantityExpr, TargetFilter, &'a str)> {
     let lower = text.to_lowercase();
-    let ((), rest) = nom_on_lower(text, &lower, |input| value((), tag("all ")).parse(input))?;
+    let ((), rest) = nom_on_lower(text, &lower, |input| {
+        value((), alt((tag("all "), tag("each ")))).parse(input)
+    })?;
     let (mut target, rem) = parse_target_with_ctx(rest.trim_start(), ctx);
     if matches!(target, TargetFilter::Any) {
         return None;
@@ -3306,6 +3308,8 @@ pub(super) fn parse_targeted_action_ast(
                             target,
                             multi_target,
                         },
+                        // Only a whole-sentence block builds this one.
+                        TapStateChange::Swap => return None,
                     });
                 }
             }
@@ -3322,6 +3326,7 @@ pub(super) fn parse_targeted_action_ast(
                 target,
                 multi_target,
             },
+            TapStateChange::Swap => return None,
         });
     }
     if let Some((_, rest)) = nom_on_lower(text, lower, |input| value((), tag("goad ")).parse(input))

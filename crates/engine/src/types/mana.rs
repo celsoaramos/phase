@@ -580,6 +580,9 @@ fn ability_tag_rank(value: AbilityTag) -> u8 {
         AbilityTag::CumulativeUpkeep => 10,
         AbilityTag::Echo => 11,
         AbilityTag::Modular => 12,
+        AbilityTag::Mentor => 13,
+        AbilityTag::Embalm => 14,
+        AbilityTag::Eternalize => 15,
     }
 }
 

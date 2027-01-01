@@ -17,6 +17,7 @@ mod multi_target_list;
 mod per_opponent_choice;
 mod search;
 pub(crate) mod sentence_blocks;
+pub(crate) use sentence_blocks::token_and_source_leave_together;
 pub(crate) mod sequence;
 mod split_targets;
 pub(crate) mod subject;
@@ -431,6 +432,7 @@ fn clause_delayed_combat_step(clause: &ClauseIr) -> Option<Phase> {
         DelayedTriggerCondition::AtNextPhase { phase }
         | DelayedTriggerCondition::AtNextPhaseForPlayer { phase, .. }
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { phase, .. }
+        | DelayedTriggerCondition::AtNextPhaseOf { phase, .. }
         | DelayedTriggerCondition::AtBeginningOfGrantedTurn { phase, .. } => {
             Some(*phase).filter(|phase| phase.is_combat())
         }
@@ -5592,6 +5594,9 @@ fn try_parse_whenever_this_turn_from<'a>(
     tp: TextPair<'a>,
     unwindowed: UnwindowedWhenever,
 ) -> Option<(ParsedEffectClause, Option<&'a str>)> {
+    if let Some(each) = rewrite_forced_discards_returned(tp.original) {
+        return forced_discards_returned_clause(&each).map(|clause| (clause, None));
+    }
     let source_text = tp.original;
     // A leading "this turn, " window: the condition then ends at the clause's
     // own effect boundary, and the expiry is the default end of turn. Read
@@ -71197,6 +71202,75 @@ fn parse_extremum_life_player_gains_control(lower: &str) -> Option<PlayerFilter>
     })
 }
 
+/// CR 603.4: whether the trigger effect opens with an "if" that describes the objects the
+/// instruction acts on (Krovikan Vampire), so that it is no condition of the trigger.
+pub(crate) fn block_reads_its_own_if(effect_text: &str) -> bool {
+    sentence_blocks::reads_its_own_if(effect_text)
+}
+
+/// CR 603.2c: "whenever a spell or ability an opponent controls causes you to discard cards this
+/// turn, return those cards from your graveyard to your hand" (Pure Intentions) — said of each
+/// card, as its own event reports it.
+fn rewrite_forced_discards_returned(text: &str) -> Option<String> {
+    let lower = text.trim().to_lowercase();
+    let lowered: OracleResult<'_, _> = all_consuming((
+        tag("whenever a spell or ability an opponent controls causes you to discard cards this turn, return those cards from your graveyard to your hand"),
+        opt(tag(".")),
+    ))
+    .parse(lower.as_str());
+    lowered.is_ok().then(|| {
+        "Whenever a spell or ability an opponent controls causes you to discard a card this turn, return that card from your graveyard to your hand".to_string()
+    })
+}
+
+/// The rewritten text read as the delayed trigger it is: what returns is the card of the
+/// event, not a target.
+fn forced_discards_returned_clause(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let (mut clause, _) = try_parse_whenever_this_turn_from(
+        TextPair::new(text, &lower),
+        UnwindowedWhenever::Delayed,
+    )?;
+    let Effect::CreateDelayedTrigger { effect, .. } = &mut clause.effect else {
+        return None;
+    };
+    let Effect::ChangeZone { target, .. } = effect.effect.as_mut() else {
+        return None;
+    };
+    *target = TargetFilter::TriggeringSource;
+    Some(clause)
+}
+
+/// What a block read as a whole ability says about how its first instruction is carried out,
+/// kept by the clause rather than by the instruction itself.
+#[derive(Default)]
+struct BlockHead {
+    repeat_until: Option<crate::types::ability::RepeatContinuation>,
+    repeat_for: Option<RepeatCount>,
+    optional_for: Option<crate::types::ability::OpponentMayScope>,
+    declares_chosen_group: Option<ChosenGroupId>,
+    optional_player: Option<TargetFilter>,
+    unless_pay: Option<crate::types::ability::UnlessPayModifier>,
+    optional: bool,
+}
+
+impl BlockHead {
+    fn take_from(def: &mut AbilityDefinition) -> Self {
+        Self {
+            repeat_until: def.repeat_until.take(),
+            repeat_for: def.repeat_for.take().map(|count| match def.repeat_timing {
+                RepeatForTiming::SimultaneousInstances => RepeatCount::for_each_prefix(count),
+                RepeatForTiming::Sequential => RepeatCount::sequential(count),
+            }),
+            optional_for: def.optional_for.take(),
+            declares_chosen_group: def.declares_chosen_group.take(),
+            optional_player: def.optional_player.take(),
+            unless_pay: def.unless_pay.take(),
+            optional: def.optional,
+        }
+    }
+}
+
 fn clause_from_pile_def(def: AbilityDefinition) -> ParsedEffectClause {
     ParsedEffectClause {
         sub_ability: def.sub_ability,
@@ -71500,7 +71574,9 @@ fn parse_effect_chain_ir_body(
     if let Some(ir) = parse_exile_top_each_library_with_collection_counter_ir(text, kind, ctx) {
         return ir;
     }
-    if let Some(bidding) = sentence_blocks::try_parse_bidding(text, kind) {
+    if let Some(bidding) = sentence_blocks::try_parse_bidding(text, kind)
+        .or_else(|| sentence_blocks::try_parse_its_own_if(text, kind))
+    {
         return EffectChainIr::single_clause(
             text,
             kind,
@@ -72228,7 +72304,7 @@ fn parse_effect_chain_ir_body(
         // CR 700.3 + CR 608.2c: the pile blocks whose chosen or turned pile is
         // read by the instructions after it (Truth or Tale, Hostile Negotiations).
         // A block that is a repeated process (Helm of Obedience) repeats the whole chain.
-        let block_repeats = std::cell::Cell::new(None);
+        let block_head = std::cell::Cell::new(BlockHead::default());
         let pile_block = pick_from_chosen_pile_clause(&chunks, chunk_idx, normalized_text, kind)
             .map(|clause| (clause, chunk_idx + PICK_FROM_CHOSEN_PILE_CHUNKS - 1))
             .or_else(|| {
@@ -72271,7 +72347,7 @@ fn parse_effect_chain_ir_body(
                 (1..=8).rev().find_map(|count| {
                     let joined = join_pile_chunks(&chunks, chunk_idx, normalized_text, count)?;
                     let mut def = sentence_blocks::try_parse(&joined, kind)?;
-                    block_repeats.set(def.repeat_until.take());
+                    block_head.set(BlockHead::take_from(&mut def));
                     Some((Box::new(clause_from_pile_def(def)), chunk_idx + count - 1))
                 })
             })
@@ -72301,7 +72377,8 @@ fn parse_effect_chain_ir_body(
                 Some((Box::new(clause_from_pile_def(def)), chunks.len() - 1))
             });
         if let Some((clause, last)) = pile_block {
-            if let Some(repeat) = block_repeats.take() {
+            let mut head = block_head.take();
+            if let Some(repeat) = head.repeat_until.take() {
                 pending_repeat_until = Some(repeat);
             }
             ctx.chosen_player_count = ctx
@@ -72318,6 +72395,12 @@ fn parse_effect_chain_ir_body(
                         intrinsic: None,
                     },
                 )
+                .repeat_for(head.repeat_for)
+                .opponent_may_scope(head.optional_for)
+                .declared_player_group(head.declares_chosen_group)
+                .optional_actor(head.optional_player)
+                .unless_pay(head.unless_pay)
+                .is_optional(head.optional)
                 .starting_with(starting_with.clone())
                 .push();
             swallowed_chunk_indices.extend(chunk_idx + 1..=last);
@@ -85834,6 +85917,7 @@ fn temporal_antecedent_is_proven(
         DelayedTriggerCondition::AtNextPhase { .. }
         | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+        | DelayedTriggerCondition::AtNextPhaseOf { .. }
         | DelayedTriggerCondition::WhenLeavesPlay { .. }
         | DelayedTriggerCondition::WhenDies { .. }
         | DelayedTriggerCondition::WhenLeavesPlayFiltered { .. }

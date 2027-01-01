@@ -1723,6 +1723,11 @@ fn parse_target_with_referent<'a>(
             // amassed Army" (Goblin Plate Mail).
             value(TargetFilter::AmassedArmy, parse_amassed_army_phrase),
             parse_assimilated_with_source_reference,
+            // CR 509.3b + CR 509.3d: the two creatures of the block that triggered the
+            // ability, whichever its own source is ("destroy the blocking creature",
+            // No Quarter).
+            value(TargetFilter::TriggeringSource, tag("the blocking creature")),
+            value(TargetFilter::EventTarget, tag("the attacking creature")),
             value(
                 TargetFilter::TriggeringSource,
                 (

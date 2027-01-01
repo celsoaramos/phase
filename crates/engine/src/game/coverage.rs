@@ -260,6 +260,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // declare-attackers validation.
             | StaticMode::MustAttackDefender { .. }
             | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+            | StaticMode::MustAttackIfAttacks { .. }
             // CR 509.1b + CR 702.9b: CanBlockAsThoughReach carries the attacker
             // filter (Dragon Hunter). Enforced in combat.rs block legality.
             | StaticMode::CanBlockAsThoughReach { .. }
@@ -356,6 +357,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // count (Yare, Brave the Sands). Runtime enforcement is in
             // combat.rs::extra_block_limit; the registry only keys Some(1)/None.
             | StaticMode::ExtraBlockers { .. }
+            | StaticMode::ExtraBlockersEqualTo { .. }
             // CR 702.122a / 702.171a / 702.184a: CrewContribution carries the
             // modifier kind + action list (Giant Ox, Hotshot Mechanic). Runtime
             // enforcement is in static_abilities.rs::object_crew_power_contribution.
@@ -1540,6 +1542,15 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                         "was in combat since your last upkeep"
                     }
                     ObjectHistoryClaim::MarkedBySource { .. } => "marked by this source",
+                    ObjectHistoryClaim::DiedDamagedBySource => "died after damage from the source",
+                    ObjectHistoryClaim::BandedWithSource => "banded with the source",
+                    ObjectHistoryClaim::PaidForThisAbility => "paid for the ability",
+                    ObjectHistoryClaim::PaidWithSnowOfItsColors => {
+                        "paid for with snow mana of its colors"
+                    }
+                    ObjectHistoryClaim::WasAttachedToEventObject => {
+                        "was attached to the departed creature"
+                    }
                     ObjectHistoryClaim::AttackedBattleThisTurn => "attacked a battle this turn",
                     ObjectHistoryClaim::Warped => "warped",
                     ObjectHistoryClaim::MoreColorsThanCostPaidObject { .. } => {
@@ -1603,7 +1614,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::AbilitySourceMatches { filter } => {
                 parts.push(format!("from a source that is {}", fmt_target(filter)));
             }
-            FilterProp::AttachmentMatches { filter } => {
+            FilterProp::AttachmentMatches { filter, .. } => {
                 parts.push(format!("with {} attached", fmt_target(filter)));
             }
             FilterProp::SharesColorWithMostCommonColor => {
@@ -3412,6 +3423,9 @@ fn fmt_delayed_condition(cond: &DelayedTriggerCondition) -> String {
                 format!("at that player's next {}", fmt_phase(phase))
             }
         },
+        DelayedTriggerCondition::AtNextPhaseOf { phase, .. } => {
+            format!("at that player's next {}", fmt_phase(phase))
+        }
         DelayedTriggerCondition::AtBeginningOfAddedPhase { phase, .. } => {
             format!("at that added {}", fmt_phase(phase))
         }
@@ -5140,6 +5154,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 Some(ObjectSelectionEligibility::CouldHostSource) => {
                     d.push(("eligibility".into(), "could host the source".to_string()));
                 }
+                Some(ObjectSelectionEligibility::BlockableByTarget) => {
+                    d.push(("eligibility".into(), "the target could block it".to_string()));
+                }
                 None => {}
             }
             if constraint.is_some() {
@@ -6350,6 +6367,8 @@ fn fmt_trigger_condition(
         TC::SacrificedWhileCastingEmergeSpell => {
             "sacrificed while casting a spell with emerge".into()
         }
+        TC::TriggeringSpellAssisted => "another player spent mana to cast it".into(),
+        TC::EventObjectSacrificed => "that permanent was sacrificed".into(),
         TC::LostLifeLastTurn => "lost life last turn".into(),
         TC::OpponentDealtNoncombatDamageLastTurn => {
             "opponent dealt noncombat damage last turn".into()
@@ -6932,6 +6951,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
             }
             crate::types::ability::TextSubstitutionSpec::ChosenCreatureTypes => {
                 "substitute one chosen creature type with another".into()
+            }
+            crate::types::ability::TextSubstitutionSpec::EveryColorWordToSourceChoice => {
+                "substitute every color word with the chosen one".into()
             }
         },
         ContinuousModification::SetRulesText { .. } => "set rules text".into(),
@@ -10635,6 +10657,7 @@ fn delayed_trigger_definitions(effect: &Effect) -> Vec<&TriggerDefinition> {
         DelayedTriggerCondition::AtNextPhase { .. }
         | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+        | DelayedTriggerCondition::AtNextPhaseOf { .. }
         | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
         | DelayedTriggerCondition::WhenLeavesPlay { .. }
         | DelayedTriggerCondition::WhenLeavesPlayFiltered { .. }
@@ -13512,6 +13535,8 @@ fn extract_trigger_condition_features(
         | TriggerCondition::SourceInZone { .. }
         | TriggerCondition::CounterAddedThisTurn
         | TriggerCondition::SacrificedWhileCastingEmergeSpell
+        | TriggerCondition::EventObjectSacrificed
+        | TriggerCondition::TriggeringSpellAssisted
         | TriggerCondition::LostLifeLastTurn
         | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
         | TriggerCondition::ControllerLostLifeLastTurn

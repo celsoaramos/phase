@@ -1032,7 +1032,7 @@ fn filter_prop_characteristic_reads_at(
         FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => {
+        | FilterProp::AttachmentMatches { filter, .. } => {
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 603.4: the shared quality names exactly which characteristic is
@@ -2045,6 +2045,66 @@ fn history_claim_holds(
                 crate::types::ability::CastingPermission::WarpExile { .. }
             )
         }),
+        ObjectHistoryClaim::DiedDamagedBySource => {
+            object.zone == Zone::Graveyard
+                && state
+                    .zone_changes_this_turn
+                    .iter()
+                    .rev()
+                    .find(|change| change.object_id == object.id)
+                    .is_some_and(|change| {
+                        change.from_zone == Some(Zone::Battlefield)
+                            && change.to_zone == Zone::Graveyard
+                            && change.core_types.contains(&CoreType::Creature)
+                    })
+                && state.damage_dealt_this_turn.iter().any(|damage| {
+                    damage.source_id == source
+                        && damage.target == TargetRef::Object(object.id)
+                        && state.objects.get(&source).is_none_or(|source| {
+                            damage
+                                .source_incarnation
+                                .is_none_or(|incarnation| incarnation == source.incarnation)
+                        })
+                })
+        }
+        ObjectHistoryClaim::BandedWithSource => state.combat.as_ref().is_some_and(|combat| {
+            let band = |id: ObjectId| {
+                combat
+                    .attackers
+                    .iter()
+                    .find(|info| info.object_id == id)
+                    .and_then(|info| info.band_id)
+            };
+            object.id != source && band(source).is_some_and(|own| band(object.id) == Some(own))
+        }),
+        ObjectHistoryClaim::WasAttachedToEventObject => {
+            let Some(crate::types::events::GameEvent::ZoneChanged { record, .. }) =
+                &state.current_trigger_event
+            else {
+                return false;
+            };
+            object.zone == Zone::Battlefield
+                && record.attachments.iter().any(|attachment| {
+                    attachment.object_id == object.id
+                        && attachment
+                            .identity
+                            .is_none_or(|identity| identity.incarnation == object.incarnation)
+                })
+        }
+        ObjectHistoryClaim::PaidForThisAbility => ability.is_some_and(|ability| {
+            ability
+                .cost_paid_objects
+                .iter()
+                .any(|paid| paid.object_id() == object.id)
+        }),
+        ObjectHistoryClaim::PaidWithSnowOfItsColors => {
+            object.history.as_ref().is_some_and(|history| {
+                history
+                    .snow_colors_spent
+                    .iter()
+                    .any(|color| object.color.contains(color))
+            })
+        }
         ObjectHistoryClaim::AttackedBattleThisTurn => object
             .history
             .as_ref()
@@ -3566,7 +3626,7 @@ fn filter_prop_contains_input(
             FilterProp::Targets { filter }
             | FilterProp::TargetsOnly { filter }
             | FilterProp::AbilitySourceMatches { filter }
-            | FilterProp::AttachmentMatches { filter } => filter_contains_input(
+            | FilterProp::AttachmentMatches { filter, .. } => filter_contains_input(
                 filter,
                 predicate,
                 raw_reference,
@@ -9427,9 +9487,12 @@ fn filter_inner_for_object(
                             triggering_object,
                             granting_object,
                         );
-                        match source_defending_player(state, &source_ctx, *reading) {
-                            Some(pid) if pid == obj_ctrl => {}
-                            _ => return false,
+                        let defends = match source_defending_player(state, &source_ctx, *reading) {
+                            Some(pid) => pid == obj_ctrl,
+                            None => any_defender_for_spell(state, source_id, obj_ctrl),
+                        };
+                        if !defends {
+                            return false;
                         }
                     }
                     // CR 613.1: "the chosen player controls" — match against the
@@ -12530,6 +12593,19 @@ fn source_defending_player(
     crate::game::combat::attack_defender_cr508(state, source.id, source.trigger_source, reading)
 }
 
+/// CR 508.5a: a spell that refers to a defending player and to no attacking creature (False
+/// Orders, Yare) leaves the choice among the defending players to its controller, who makes it
+/// by what they target.
+fn any_defender_for_spell(state: &GameState, source_id: ObjectId, player: PlayerId) -> bool {
+    state.objects.get(&source_id).is_some_and(|source| {
+        source
+            .card_types
+            .core_types
+            .iter()
+            .any(|core_type| matches!(core_type, CoreType::Instant | CoreType::Sorcery))
+    }) && crate::game::combat::defending_players_in_turn_order(state).contains(&player)
+}
+
 /// Drive the production `ControllerRef::DefendingPlayer` door from the
 /// cross-door agreement fixture in `combat.rs`. Mirrors
 /// `quantity::defending_player_for_quantity_context_for_test` so the fixture
@@ -15339,6 +15415,12 @@ fn matches_filter_prop(
                 ThisTurnCardAction::Discarded => obj.discarded_turn,
                 ThisTurnCardAction::Surveilled => obj.surveilled_turn,
                 ThisTurnCardAction::Drawn => obj.drawn_turn,
+                ThisTurnCardAction::LastDrawn => state
+                    .cards_drawn_this_turn
+                    .get(&obj.owner)
+                    .and_then(|drawn| drawn.last())
+                    .filter(|last| **last == object_id && obj.zone == Zone::Hand)
+                    .and(obj.drawn_turn),
             };
             turn == Some(state.turn_number)
         }
@@ -15513,13 +15595,39 @@ fn matches_filter_prop(
         // object (a card, a permanent, a spell) never matches.
         FilterProp::AbilitySourceMatches { .. } => false,
         // CR 301.5 + CR 303.4: something attached to it matches (Artificer's Hex).
-        FilterProp::AttachmentMatches { filter } => {
+        FilterProp::AttachmentMatches { filter, reading } => {
             let context = match source.ability {
                 Some(ability) => FilterContext::from_ability(ability),
                 None => FilterContext::from_source(state, source.id),
             };
-            phased_in_attachments(state, obj)
-                .any(|attachment| matches_target_filter(state, attachment.id, filter, &context))
+            // CR 608.2h: the object an earlier instruction targeted stays "that Equipment"
+            // where its last known information is read, though it is a new object now.
+            let was_targeted = |id| {
+                !reading.is_current()
+                    && matches!(**filter, TargetFilter::ParentTarget)
+                    && source
+                        .ability
+                        .is_some_and(|ability| ability.targets.contains(&TargetRef::Object(id)))
+            };
+            let matches =
+                |id| was_targeted(id) || matches_target_filter(state, id, filter, &context);
+            phased_in_attachments(state, obj).any(|attachment| matches(attachment.id))
+                || (!reading.is_current()
+                    && state.zone_changes_this_turn.iter().enumerate().any(
+                        |(position, departure)| {
+                            departure.from_zone == Some(Zone::Battlefield)
+                                && departure.attached_to
+                                    == Some(crate::game::game_object::AttachTarget::Object(
+                                        object_id,
+                                    ))
+                                && matches(departure.object_id)
+                                && !state
+                                    .zone_changes_this_turn
+                                    .iter()
+                                    .skip(position + 1)
+                                    .any(|later| later.object_id == departure.object_id)
+                        },
+                    ))
         }
         // CR 105.2: shares a color with the most common color among all
         // permanents, ties included (Barrin's Unmaking, Tsabo's Assassin).

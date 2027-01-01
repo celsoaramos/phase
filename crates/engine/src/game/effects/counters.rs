@@ -2445,6 +2445,15 @@ fn emit_evolved_event_for_counter_addition(
     if *counter_type != CounterType::Plus1Plus1 {
         return;
     }
+    // CR 702.134c: mentoring is the ability's resolution, whatever became of the
+    // counter.
+    if ability.context.ability_tag == Some(AbilityTag::Mentor) {
+        events.push(GameEvent::Mentored {
+            mentor: ability.source_id,
+            student: object_id,
+        });
+        return;
+    }
     let result = match ability.context.ability_tag {
         Some(AbilityTag::Evolve) => GameEvent::Evolved { object_id },
         // CR 702.149c: the same reading for training.

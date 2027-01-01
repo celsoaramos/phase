@@ -1546,6 +1546,27 @@ type CraftMaterials = (
 fn parse_craft_materials(input: &str) -> Option<(&str, CraftMaterials)> {
     let (cost_text, materials_text) = take_until::<_, _, OracleError<'_>>("{").parse(input).ok()?;
     let materials_text = materials_text.trim();
+    // CR 702.167a + CR 205.2a: "two that share a card type" (Eye of Ojer Taq).
+    let sharing: OracleResult<'_, u32> = all_consuming(terminated(
+        nom_primitives::parse_number,
+        tag(" that share a card type"),
+    ))
+    .parse(materials_text);
+    if let Ok((_, count)) = sharing {
+        return Some((
+            cost_text,
+            (
+                craft_materials_any(),
+                CostObjectCount::exactly(count),
+                Some(
+                    crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
+                        qualities: vec![crate::types::ability::SharedQuality::CardType],
+                        relation: crate::types::ability::SharedQualityRelation::Shares,
+                    },
+                ),
+            ),
+        ));
+    }
     if parse_craft_unmodeled_material_clause(materials_text).is_ok() {
         return None;
     }
@@ -2324,6 +2345,12 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
 
     if let Some(kw) = parse_disguise_keyword_line(text) {
         return Some((kw, ""));
+    }
+
+    // CR 702.44c: "Modular—Sunburst" (Arcbound Wanderer) — the sunburst ability puts the
+    // counters on, so modular contributes only its dies ability; no number is printed.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("modular\u{2014}sunburst").parse(text) {
+        return Some((Keyword::Modular(0), rest));
     }
 
     // CR 702.124i: "Partner—[text]" (Character select, Friends forever).
@@ -6812,11 +6839,31 @@ mod tests {
         // Fork: "craft with a dinosaur, a merfolk, a pirate, and a vampire {4}"
         // left this list — the one-of-each matching now models it (see
         // `parse_craft_material_list_needs_one_of_each`).
-        let text = "craft with two that share a card type {6}";
+        let text = "craft with two that share a creature type {6}";
         let parsed = parse_granted_keyword_fragment(text);
         assert!(
             parsed.is_none(),
             "{text} must not parse as an approximate Craft cost, got {parsed:?}"
+        );
+    }
+
+    #[test]
+    fn parse_craft_materials_sharing_a_card_type() {
+        let Some(Keyword::Craft {
+            count, constraint, ..
+        }) = parse_granted_keyword_fragment("craft with two that share a card type {6}")
+        else {
+            panic!("expected craft");
+        };
+        assert_eq!(count, CostObjectCount::exactly(2));
+        assert_eq!(
+            constraint,
+            Some(
+                crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
+                    qualities: vec![crate::types::ability::SharedQuality::CardType],
+                    relation: crate::types::ability::SharedQualityRelation::Shares,
+                }
+            )
         );
     }
 

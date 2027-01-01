@@ -17174,7 +17174,14 @@ fn battlefield_cost_modifier_applies_on_view(
     } else if !definition.active_zones.contains(&source.zone) {
         return false;
     }
-    if !modifier.caster_scope.admits(caster, source.controller) {
+    let enchanted = source
+        .attached_to
+        .as_ref()
+        .and_then(|host| host.as_player());
+    if !modifier
+        .caster_scope
+        .admits(caster, source.controller, enchanted)
+    {
         return false;
     }
     if definition.condition.as_ref().is_some_and(|condition| {
@@ -17476,7 +17483,7 @@ fn collect_battlefield_cost_modifiers(
                     TargetFilter::SpecificPlayer { id } => id,
                     _ => tce.controller,
                 };
-                if !modifier.caster_scope.admits(caster, grantee) {
+                if !modifier.caster_scope.admits(caster, grantee, None) {
                     continue;
                 }
                 let BoardWideCostModifier {
@@ -31709,6 +31716,7 @@ pub(super) fn pay_mana_cost_with_choices_and_resume(
             obj.mana_spent_source_snapshots = source_snapshots;
         }
     }
+    record_snow_colors_spent(state, source_id, &mana_spent_units);
 
     Ok(match remaining_life_payments {
         Some(remaining_life_payments) => ManaCostPayment::Paused {
@@ -31834,6 +31842,7 @@ pub(super) fn pay_mana_cost_from_pool_with_choices(
             obj.mana_spent_source_snapshots = source_snapshots;
         }
     }
+    record_snow_colors_spent(state, source_id, &mana_spent_units);
 
     let actual_mana_spent = mana_spent_units.len() as u32;
     Ok(match remaining_life_payments {
@@ -33183,6 +33192,35 @@ fn resolve_mana_entry_counter_count(
     }
 }
 
+/// CR 107.4h: note the colors of the mana from snow sources that paid for the spell.
+fn record_snow_colors_spent(
+    state: &mut GameState,
+    spell: ObjectId,
+    spent: &[crate::types::mana::ManaUnit],
+) {
+    let mut from_snow = crate::types::mana::ColoredManaCount::default();
+    for unit in spent {
+        let snow = mana_spent_source_snapshot(state, unit).is_some_and(|source| {
+            source
+                .lki
+                .supertypes
+                .contains(&crate::types::card_type::Supertype::Snow)
+        });
+        if snow {
+            from_snow.add_unit(unit);
+        }
+    }
+    let colors: Vec<ManaColor> = ManaColor::ALL
+        .into_iter()
+        .filter(|color| from_snow.get(*color) > 0)
+        .collect();
+    if let Some(spell) = state.objects.get_mut(&spell) {
+        if !colors.is_empty() || spell.history.is_some() {
+            spell.history.get_or_insert_default().snow_colors_spent = colors;
+        }
+    }
+}
+
 /// CR 106.6: When mana with spell grants is spent to cast a spell, apply those
 /// grants to the spell object (e.g., "that spell can't be countered").
 fn apply_mana_spell_grants(
@@ -34482,6 +34520,9 @@ fn alternative_keyword_kind(tag: AbilityTag) -> Option<KeywordKind> {
         | AbilityTag::ClassLevel
         | AbilityTag::CumulativeUpkeep
         | AbilityTag::Modular
+        | AbilityTag::Mentor
+        | AbilityTag::Embalm
+        | AbilityTag::Eternalize
         | AbilityTag::Echo => None,
     }
 }
@@ -42062,7 +42103,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => {
+        | FilterProp::AttachmentMatches { filter, .. } => {
             target_filter_reads_chosen_target(filter, read)
         }
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so
