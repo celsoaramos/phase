@@ -15336,10 +15336,12 @@ pub(super) fn parse_shuffle_ast(
             multi_target: None,
         });
     }
+    // "libraries" is the plural destination ("into their owners' libraries").
     if tag::<_, _, OracleError<'_>>("shuffle")
         .parse(lower)
         .is_err()
-        || !nom_primitives::scan_contains(lower, "library")
+        || !(nom_primitives::scan_contains(lower, "library")
+            || nom_primitives::scan_contains(lower, "libraries"))
     {
         return None;
     }
@@ -15449,7 +15451,7 @@ pub(super) fn parse_shuffle_ast(
         .parse(input)?;
         Ok((input, (target_phrase.to_string(), owner_library)))
     }) {
-        let (target, _) = parse_target(&target_phrase);
+        let (target, target_rest) = parse_target(&target_phrase);
         if !matches!(target, TargetFilter::Any) {
             // CR 701.24c + CR 400.6: a leading "each"/"all" quantifier names a
             // mass population, not one target object. Route it through the
@@ -15461,14 +15463,28 @@ pub(super) fn parse_shuffle_ast(
             )
             .parse(lower)
             .is_ok();
-            // CR 701.24c + CR 400.6: a quantified typed phrase may leave an
-            // unbound remainder ("each card not put onto the battlefield this
-            // way" — Guess Who it Is!) or span owners whose population is not
-            // yet bound (Teferi, Temporal Pilgrim -12). Do not widen it to a
-            // battlefield-wide ChangeZoneAll; park the clause as unsupported.
             if all {
-                return Some(ShuffleImperativeAst::Unimplemented {
-                    text: text.to_string(),
+                // CR 400.3 + CR 701.24c: a fully read typed population whose
+                // controller is bound ("each nonland permanent they control" —
+                // Teferi, Temporal Pilgrim -12) moves as one mass move; each
+                // card goes to its own owner's library and every owner of a
+                // moved card shuffles. A phrase that leaves a remainder ("each
+                // card not put onto the battlefield this way" — Guess Who it
+                // Is!) or names no controller stays unsupported rather than
+                // widening to every such object on the battlefield.
+                let bound_population = target_rest.trim().is_empty()
+                    && matches!(&target, TargetFilter::Typed(filter) if filter.controller.is_some());
+                return Some(if bound_population {
+                    ShuffleImperativeAst::TargetedChangeZoneToLibrary {
+                        target,
+                        origin: None,
+                        all: true,
+                        multi_target: None,
+                    }
+                } else {
+                    ShuffleImperativeAst::Unimplemented {
+                        text: text.to_string(),
+                    }
                 });
             }
             return Some(ShuffleImperativeAst::ChangeZoneToLibrary {

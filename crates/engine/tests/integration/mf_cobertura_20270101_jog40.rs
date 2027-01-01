@@ -382,3 +382,126 @@ fn clear_the_land_each_player_keeps_their_own_lands_and_exiles_their_other_revea
     }
     assert_eq!(owned_on_battlefield(&runner, P2).len(), 2);
 }
+
+const TEFERI: &str = "Whenever you draw a card, put a loyalty counter on Teferi.
+[0]: Draw a card.
+[−2]: Create a 2/2 blue Spirit creature token with vigilance and \"Whenever you draw a card, put a +1/+1 counter on this token.\"
+[−12]: Target opponent chooses a permanent they control and returns it to its owner's hand. Then they shuffle each nonland permanent they control into its owner's library.";
+
+struct TeferiBoard {
+    runner: GameRunner,
+    creature: ObjectId,
+    enchantment: ObjectId,
+    land: ObjectId,
+    borrowed: ObjectId,
+    bystander: ObjectId,
+    mine: ObjectId,
+}
+
+/// P0 controls Teferi with 12 loyalty. P1 controls a creature, an enchantment,
+/// a land, and an artifact P2 owns. P2 controls a creature of its own.
+fn teferi_board() -> TeferiBoard {
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    let teferi = sc
+        .add_planeswalker_from_oracle(P0, "Teferi, Temporal Pilgrim", "Teferi", 12, TEFERI)
+        .id();
+    let creature = sc.add_creature(P1, "P1 Bear", 2, 2).id();
+    let enchantment = sc.add_enchantment_from_oracle(P1, "P1 Totem", "").id();
+    let land = sc.add_land(P1, "P1 Plains").id();
+    let borrowed = sc.add_artifact_from_oracle(P2, "P2 Relic", "").id();
+    let bystander = sc.add_creature(P2, "P2 Bear", 2, 2).id();
+    let mine = sc.add_creature(P0, "P0 Bear", 2, 2).id();
+    let mut runner = sc.build();
+    {
+        // P1 controls the artifact P2 owns (CR 108.4 + CR 110.2).
+        let relic = runner.state_mut().objects.get_mut(&borrowed).unwrap();
+        relic.controller = P1;
+        relic.base_controller = Some(P1);
+    }
+    runner
+        .activate(teferi, 2)
+        .target_players(&[P1])
+        .try_resolve()
+        .expect("activates the −12");
+    TeferiBoard {
+        runner,
+        creature,
+        enchantment,
+        land,
+        borrowed,
+        bystander,
+        mine,
+    }
+}
+
+/// Answers the target opponent's choice with `pick` and resolves the rest.
+fn teferi_resolve_with(board: &mut TeferiBoard, pick: ObjectId) {
+    let WaitingFor::ChooseFromZoneChoice { player, cards, .. } =
+        board.runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the target opponent chooses: {:?}",
+            board.runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1, "the target opponent makes the choice");
+    let mut offered = cards.clone();
+    offered.sort();
+    let mut theirs = vec![
+        board.creature,
+        board.enchantment,
+        board.land,
+        board.borrowed,
+    ];
+    theirs.sort();
+    assert_eq!(
+        offered, theirs,
+        "only the permanents P1 controls are offered"
+    );
+    act(
+        &mut board.runner,
+        GameAction::SelectCards { cards: vec![pick] },
+    );
+    board.runner.advance_until_stack_empty();
+}
+
+/// CR 608.2d + CR 701.24c + CR 400.3: the target opponent chooses their
+/// creature and returns it; then each other nonland permanent they control goes
+/// to its owner's library (the artifact to P2's), while their land stays and no
+/// other player's permanent moves.
+#[test]
+fn teferi_ultimate_returns_the_opponents_choice_and_shuffles_their_other_nonland_permanents() {
+    let mut board = teferi_board();
+    let pick = board.creature;
+    teferi_resolve_with(&mut board, pick);
+    let st = board.runner.state();
+    assert_eq!(st.objects[&board.creature].zone, Zone::Hand);
+    assert_eq!(st.objects[&board.creature].owner, P1);
+    assert_eq!(st.objects[&board.enchantment].zone, Zone::Library);
+    assert!(st.players[1].library.contains(&board.enchantment));
+    assert_eq!(st.objects[&board.borrowed].zone, Zone::Library);
+    assert!(
+        st.players[2].library.contains(&board.borrowed),
+        "a card goes to its owner's library"
+    );
+    assert_eq!(st.objects[&board.land].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&board.bystander].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&board.mine].zone, Zone::Battlefield);
+}
+
+/// Control: when the opponent picks their land, the land returns and every
+/// nonland permanent they control is shuffled away.
+#[test]
+fn teferi_ultimate_lets_the_opponent_return_a_land_instead() {
+    let mut board = teferi_board();
+    let pick = board.land;
+    teferi_resolve_with(&mut board, pick);
+    let st = board.runner.state();
+    assert_eq!(st.objects[&board.land].zone, Zone::Hand);
+    for id in [board.creature, board.enchantment, board.borrowed] {
+        assert_eq!(st.objects[&id].zone, Zone::Library);
+    }
+    assert_eq!(st.objects[&board.bystander].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&board.mine].zone, Zone::Battlefield);
+}
