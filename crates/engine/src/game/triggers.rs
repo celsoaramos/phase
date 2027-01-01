@@ -423,9 +423,9 @@ fn ward_cost_to_ability_cost(ward_cost: &WardCost) -> AbilityCost {
         WardCost::Sacrifice { count, filter } => {
             AbilityCost::Sacrifice(SacrificeCost::count(filter.clone(), *count))
         }
-        // CR 702.21a + CR 701.67: Waterbend ward cost maps to mana payment.
-        // Full tap-to-help semantics deferred to waterbend cost integration.
-        WardCost::Waterbend(mana_cost) => AbilityCost::Mana {
+        // CR 702.21a + CR 701.67a: the payer may tap artifacts and creatures for
+        // the generic mana of a waterbend ward.
+        WardCost::Waterbend(mana_cost) => AbilityCost::Waterbend {
             cost: mana_cost.clone(),
         },
         // CR 702.21a + CR 118.3: A compound ward cost ("Ward—{2}, Pay 2 life.")
@@ -46090,7 +46090,7 @@ pub mod tests {
         // Waterbend
         let waterbend = WardCost::Waterbend(ManaCost::generic(4));
         let result = ward_cost_to_ability_cost(&waterbend);
-        assert!(matches!(result, AbilityCost::Mana { cost } if cost == ManaCost::generic(4)));
+        assert!(matches!(result, AbilityCost::Waterbend { cost } if cost == ManaCost::generic(4)));
 
         // CR 702.21a + CR 118.3: a compound ward cost joins every leg into the
         // AND-composed `Composite` (Captain Howler, Sea Scourge: "Ward—{2},

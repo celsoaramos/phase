@@ -367,9 +367,8 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
         })
     };
     let copies_for_others = || {
-        evidence.any::<FilterProp>(|prop| {
-            matches!(prop, FilterProp::CouldBeTargetedByTriggeringSpell)
-        })
+        evidence
+            .any::<FilterProp>(|prop| matches!(prop, FilterProp::CouldBeTargetedByTriggeringSpell))
     };
     let casts_copies =
         || evidence.any_effect(|effect| matches!(effect, Effect::CastCopyOfCard { .. }));
@@ -521,7 +520,7 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
         ),
         ("if you do, you may cast that card face down", &casts_masked),
         (
-            "be dealt damage, or become tapped, instead it's turned face up",
+            "if the creature that spell becomes as it resolves has not been turned face up and would assign or deal damage, be dealt damage, or become tapped, instead it's turned face up",
             &casts_masked,
         ),
         (

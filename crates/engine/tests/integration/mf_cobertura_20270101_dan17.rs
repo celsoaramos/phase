@@ -6,7 +6,7 @@ use engine::game::deck_loading::DeckEntry;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::turn_control::authorized_submitter_for_player;
 use engine::types::ability::TargetRef;
-use engine::types::actions::{CastChoice, GameAction, OutsideGameSelection};
+use engine::types::actions::{CastChoice, GameAction, OutsideGameSelection, UnlessCostBranch};
 use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType};
 use engine::types::counter::CounterType;
@@ -1743,4 +1743,65 @@ fn loot_the_key_to_everything_opens_one_card_per_type() {
         |_| None,
     );
     assert_eq!(names(&runner, P0, Zone::Exile).len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// The Unagi of Kyoshi Island
+// ---------------------------------------------------------------------------
+
+/// CR 702.21a + CR 701.67a: quem mira a Unagi paga {4} virando artefatos e criaturas, mana ou os
+/// dois; sem pagar tudo, a mágica é anulada.
+#[test]
+fn the_unagi_lets_its_ward_be_paid_by_tapping() {
+    for (helpers, mana_left, resolves) in [(4, 0, true), (2, 2, true), (3, 0, false)] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let unagi = scenario
+            .add_creature(P1, "The Unagi of Kyoshi Island", 5, 5)
+            .from_oracle_text_with_keywords(
+                &["flash", "ward"],
+                "Flash\nWard—Waterbend {4}. (Whenever this creature becomes the target of a spell or ability an opponent controls, counter it unless that player pays {4}. They can tap their artifacts and creatures to help. Each one pays for {1}.)",
+            )
+            .id();
+        for index in 0..helpers {
+            scenario.add_creature(P0, &format!("Quiet Helper {index}"), 1, 1);
+        }
+        let bolt = scenario
+            .add_spell_to_hand_from_oracle(
+                P0,
+                "Quiet Curse",
+                true,
+                "Destroy target creature an opponent controls.",
+            )
+            .id();
+        let mut runner = scenario.build();
+        give(&mut runner, P0, colorless(mana_left));
+        cast(&mut runner, bolt);
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::UnlessPaymentChooseCost { player, costs, .. } => {
+                assert_eq!(*player, P0);
+                Some(GameAction::ChooseUnlessCostBranch {
+                    choice: if resolves {
+                        UnlessCostBranch::Pay {
+                            index: costs.len().min(helpers + 1) - 1,
+                        }
+                    } else {
+                        UnlessCostBranch::Decline
+                    },
+                })
+            }
+            WaitingFor::UnlessPayment { .. } => Some(GameAction::PayUnlessCost { pay: true }),
+            WaitingFor::PayCost { choices, count, .. } => Some(GameAction::SelectCards {
+                cards: choices[..*count].to_vec(),
+            }),
+            _ => None,
+        });
+        let end = if resolves {
+            Zone::Graveyard
+        } else {
+            Zone::Battlefield
+        };
+        assert_eq!(zone(&runner, unagi), end, "{helpers} + {mana_left}");
+    }
 }
