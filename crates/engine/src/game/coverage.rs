@@ -184,6 +184,9 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // `affected`. Runtime enforcement is
             // restrictions.rs::note_object_put_into_zone.
             | StaticMode::NoteAsPutInto { .. }
+            // CR 702.85b: runtime enforcement is
+            // effects/cascade.rs::offer_as_you_cascade_actions.
+            | StaticMode::AsYouCascadePutOntoBattlefield { .. }
             // CR 702.170a grant + CR 702.170f permission: the two nullary
             // plot-from-library markers (Fblthp's L3 "has plot" grant and L4
             // "you may plot nonland cards" permission). The nonland scope is the

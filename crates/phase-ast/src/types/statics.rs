@@ -1675,6 +1675,16 @@ pub enum StaticMode {
         spell_filter: Option<TargetFilter>,
         action: AdditionalCostTaxAction,
     },
+    /// CR 702.85b: "As you cascade, you may put a <filter> card from among the
+    /// exiled cards onto the battlefield [tapped]" (Averna, the Chaos Bloom).
+    /// The controller of this permanent may take the action once each time
+    /// they cascade, after the last card is exiled and before they choose
+    /// whether to cast the hit (or, with no hit, before the exiled cards go to
+    /// the bottom of their library).
+    AsYouCascadePutOntoBattlefield {
+        filter: TargetFilter,
+        enter_tapped: super::zones::EtbTapState,
+    },
     /// CR 601.2b + CR 601.2f: Grants each spell matching the definition's
     /// `affected` filter an additional cost its caster may choose to pay while
     /// casting it — Chorus of the Conclave: "As an additional cost to cast
@@ -3234,6 +3244,7 @@ pub enum StaticModeKind {
     AlternativeKeywordCost,
     ModifyCost,
     ImposeAdditionalCost,
+    AsYouCascadePutOntoBattlefield,
     GrantSpellAdditionalCost,
     ReduceAbilityCost,
     ReduceActionCost,
@@ -3449,6 +3460,9 @@ impl StaticMode {
             StaticMode::AlternativeKeywordCost { .. } => StaticModeKind::AlternativeKeywordCost,
             StaticMode::ModifyCost { .. } => StaticModeKind::ModifyCost,
             StaticMode::ImposeAdditionalCost { .. } => StaticModeKind::ImposeAdditionalCost,
+            StaticMode::AsYouCascadePutOntoBattlefield { .. } => {
+                StaticModeKind::AsYouCascadePutOntoBattlefield
+            }
             StaticMode::GrantSpellAdditionalCost { .. } => StaticModeKind::GrantSpellAdditionalCost,
             StaticMode::ReduceAbilityCost { .. } => StaticModeKind::ReduceAbilityCost,
             StaticMode::ReduceActionCost { .. } => StaticModeKind::ReduceActionCost,
@@ -3657,6 +3671,7 @@ impl StaticMode {
             | StaticMode::AlternativeKeywordCost { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::AsYouCascadePutOntoBattlefield { .. }
             | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
@@ -4022,6 +4037,7 @@ impl Hash for StaticMode {
             // These are never used as HashMap keys (handled by is_data_carrying_static).
             StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::AsYouCascadePutOntoBattlefield { .. }
             | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::CantPayCost { .. }
             | StaticMode::CantSacrifice { .. }
@@ -4105,6 +4121,7 @@ impl StaticMode {
             | StaticMode::AlternativeKeywordCost { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::AsYouCascadePutOntoBattlefield { .. }
             | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
@@ -4314,6 +4331,9 @@ impl fmt::Display for StaticMode {
                 }
             },
             StaticMode::GrantSpellAdditionalCost { .. } => write!(f, "GrantSpellAdditionalCost"),
+            StaticMode::AsYouCascadePutOntoBattlefield { .. } => {
+                write!(f, "AsYouCascadePutOntoBattlefield")
+            }
             StaticMode::ReduceAbilityCost {
                 mode,
                 keyword,

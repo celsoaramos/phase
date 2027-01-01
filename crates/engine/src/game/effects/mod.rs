@@ -15363,6 +15363,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
         | StaticMode::NoteAsPutInto { .. }
+        | StaticMode::AsYouCascadePutOntoBattlefield { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -19152,6 +19153,10 @@ fn resolve_legacy_effect(
         Effect::SkipNextTurn { .. } => skip_next_turn::resolve(state, ability, events),
         Effect::Double { .. } => double::resolve(state, ability, events),
         Effect::ModifyAnnouncedX { .. } => modify_announced_x::resolve(state, ability, events),
+        // CR 702.85b: the rest of a cascade, after its "as you cascade" action.
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::ResumeCascade { .. },
+        } => cascade::resume(state, ability, events),
         Effect::RuntimeHandled { .. } => Ok(()), // Handled by dedicated engine path
         Effect::Learn => learn::resolve(state, ability, events),
         Effect::BlightEffect { .. } => blight::resolve(state, ability, events),
@@ -35472,12 +35477,7 @@ fn resolve_chain_body(
 
     // Skip no-op unimplemented/runtime-handled effects, and a random
     // `Effect::Choose` already resolved above by `resolve_random_in_chain`.
-    if !random_choice_resolved
-        && !matches!(
-            ability.effect,
-            Effect::Unimplemented { .. } | Effect::RuntimeHandled { .. }
-        )
-    {
+    if !random_choice_resolved && !ability.effect.is_inert_in_chain() {
         let hydrated = hydrate_event_context_targets(state, ability);
         let effective = hydrated.as_ref();
 

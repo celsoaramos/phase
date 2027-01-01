@@ -9774,6 +9774,9 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         StaticMode::MayLookAtTopOfLibrary { library } => scan_controller_ref(library),
         // CR 607.2e: the mode itself names only a zone and a property.
         StaticMode::NoteAsPutInto { .. } => Axes::NONE,
+        // CR 702.85b: the filter types a card exiled by the cascade, not a
+        // live-board population.
+        StaticMode::AsYouCascadePutOntoBattlefield { .. } => Axes::NONE,
         StaticMode::ExileCastPermission { extra_cost, .. } => {
             cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode)
         }

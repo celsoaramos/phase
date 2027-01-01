@@ -23383,6 +23383,20 @@ pub enum RuntimeHandler {
     /// `GameState::repeat_process_requested`, which the chain root's
     /// `EffectOutcomeSignal::RepeatDirectiveReached` loop predicate reads.
     RepeatProcess,
+    /// CR 702.85a + CR 702.85b: the rest of a cascade, run once its "as you
+    /// cascade" actions are done — offer to cast `hit_card`, or put the cards
+    /// exiled this way that are still in exile on the bottom of the library.
+    /// Runtime continuation payload: built by the cascade resolver, never
+    /// parsed.
+    ResumeCascade {
+        /// The spell with cascade whose trigger is resolving.
+        cascade_source: ObjectId,
+        hit_card: Option<ObjectId>,
+        exiled_misses: Vec<ObjectId>,
+        source_mv: u32,
+        /// Sources of "as you cascade" actions not yet offered this cascade.
+        pending_actions: Vec<ObjectId>,
+    },
 }
 
 /// Which object a Host/Augment combine effect should merge onto a Host.
@@ -38709,6 +38723,20 @@ impl Effect {
 
     /// CR 608.2c: true for the structural "repeat this process" directive
     /// node (`RuntimeHandled { RepeatProcess }`).
+    /// An instruction a resolving chain passes over: an unimplemented clause or
+    /// a runtime-handled marker the engine acts on elsewhere. A cascade's
+    /// `ResumeCascade` continuation (CR 702.85b) is the one runtime payload the
+    /// chain resolves itself.
+    pub fn is_inert_in_chain(&self) -> bool {
+        match self {
+            Effect::Unimplemented { .. } => true,
+            Effect::RuntimeHandled { handler } => {
+                !matches!(handler, RuntimeHandler::ResumeCascade { .. })
+            }
+            _ => false,
+        }
+    }
+
     pub fn is_repeat_directive(&self) -> bool {
         matches!(
             self,
@@ -43621,6 +43649,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::RuntimeHandled { handler } => match handler {
             RuntimeHandler::NinjutsuFamily => "RuntimeHandled:NinjutsuFamily",
             RuntimeHandler::RepeatProcess => "RuntimeHandled:RepeatProcess",
+            RuntimeHandler::ResumeCascade { .. } => "RuntimeHandled:ResumeCascade",
         },
         Effect::Learn => "Learn",
         Effect::Forage => "Forage",

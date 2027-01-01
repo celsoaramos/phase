@@ -826,3 +826,296 @@ fn plague_of_vermin_parses_the_loop_and_the_per_player_count() {
         nodes.last()
     );
 }
+
+const AVERNA: &str = "As you cascade, you may put a land card from among the exiled cards onto the battlefield tapped. (Do this after the last card is exiled but before deciding whether to cast a nonland card.)";
+
+/// The cards of one cascade by P0 in a three-player game: P0 casts a {2}{R}
+/// sorcery with cascade while `averna_controller` controls Averna. P0's library
+/// holds, from the top, a Forest, a Mountain, then (with `with_hit`) a
+/// two-mana-value instant — the hit — and a card under it.
+struct AvernaCascade {
+    runner: GameRunner,
+    forest: ObjectId,
+    mountain: ObjectId,
+    hit: Option<ObjectId>,
+    under: ObjectId,
+}
+
+fn cascade_with_averna(averna_controller: PlayerId, with_hit: bool) -> AvernaCascade {
+    use engine::types::mana::ManaUnit;
+    let mut sc = GameScenario::new_n_player(3, 53);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(averna_controller, "Averna, the Chaos Bloom", 4, 2, AVERNA);
+    sc.with_mana_pool(
+        P0,
+        (0..3)
+            .map(|_| ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Cascade Sorcery", false, "Cascade")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let under = sc.add_land_to_library_top(P0, "Plains").id();
+    let hit = with_hit.then(|| {
+        sc.add_spell_to_library_top(P0, "Cheap Hit", true)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Red],
+                generic: 1,
+            })
+            .id()
+    });
+    let mountain = sc.add_land_to_library_top(P0, "Mountain").id();
+    let forest = sc.add_land_to_library_top(P0, "Forest").id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    // Everyone passes: the cascade trigger resolves above the spell.
+    for _ in 0..3 {
+        if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    AvernaCascade {
+        runner,
+        forest,
+        mountain,
+        hit,
+        under,
+    }
+}
+
+fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+/// CR 702.85b: after the last card is exiled and before the cast choice, P0
+/// may put one of the exiled land cards onto the battlefield tapped; the land
+/// put there is no longer one of the cards bottomed with the misses.
+#[test]
+fn averna_puts_an_exiled_land_onto_the_battlefield_tapped_before_the_cast_choice() {
+    use engine::types::actions::CastChoice;
+    use engine::types::game_state::CastOfferKind;
+    let AvernaCascade {
+        mut runner,
+        forest,
+        mountain,
+        hit,
+        under,
+    } = cascade_with_averna(P0, true);
+    let hit = hit.unwrap();
+
+    let WaitingFor::ChooseFromZoneChoice {
+        player,
+        cards,
+        count,
+        up_to,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the Averna choice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0);
+    assert_eq!((count, up_to), (1, true), "you may put one land card");
+    let mut offered = cards.clone();
+    offered.sort();
+    let mut lands = vec![forest, mountain];
+    lands.sort();
+    assert_eq!(
+        offered, lands,
+        "only the exiled land cards; not the nonland hit"
+    );
+    assert_eq!(
+        zone_of(&runner, hit),
+        Zone::Exile,
+        "the last card is already exiled"
+    );
+    assert_eq!(
+        zone_of(&runner, under),
+        Zone::Library,
+        "exiling stopped at the hit"
+    );
+
+    act(
+        &mut runner,
+        GameAction::SelectCards {
+            cards: vec![mountain],
+        },
+    );
+    let mountain_now = &runner.state().objects[&mountain];
+    assert_eq!(mountain_now.zone, Zone::Battlefield);
+    assert!(mountain_now.tapped, "the land enters tapped");
+    assert_eq!(mountain_now.controller, P0);
+
+    let WaitingFor::CastOffer {
+        player,
+        kind:
+            CastOfferKind::Cascade {
+                hit_card,
+                exiled_misses,
+                ..
+            },
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the cascade cast offer, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!((player, hit_card), (P0, hit));
+    assert_eq!(exiled_misses, vec![forest], "the Mountain left exile");
+
+    act(
+        &mut runner,
+        GameAction::CascadeChoice {
+            choice: CastChoice::Decline,
+        },
+    );
+    while matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+        && !runner.state().stack.is_empty()
+    {
+        act(&mut runner, GameAction::PassPriority);
+    }
+    assert_eq!(zone_of(&runner, forest), Zone::Library);
+    assert_eq!(zone_of(&runner, hit), Zone::Library);
+    assert_eq!(zone_of(&runner, mountain), Zone::Battlefield);
+    let library = runner.state().library_of(P0).clone();
+    assert_eq!(
+        library.front().copied(),
+        Some(under),
+        "the rest went to the bottom"
+    );
+}
+
+/// CR 702.85b + CR 608.2d: the action is optional; declining it leaves both
+/// lands with the misses.
+#[test]
+fn averna_action_may_be_declined() {
+    use engine::types::game_state::CastOfferKind;
+    let AvernaCascade {
+        mut runner,
+        forest,
+        mountain,
+        ..
+    } = cascade_with_averna(P0, true);
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::ChooseFromZoneChoice { .. }
+    ));
+    act(&mut runner, GameAction::SelectCards { cards: vec![] });
+    let WaitingFor::CastOffer {
+        kind: CastOfferKind::Cascade { exiled_misses, .. },
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the cascade cast offer, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(exiled_misses, vec![forest, mountain]);
+    assert!(runner
+        .state()
+        .battlefield
+        .iter()
+        .all(|id| *id != forest && *id != mountain));
+}
+
+/// CR 702.85b: with no hit, the action still comes after the last card is
+/// exiled, before the exiled cards go to the bottom of the library.
+#[test]
+fn averna_acts_when_the_cascade_finds_no_hit() {
+    let AvernaCascade {
+        mut runner,
+        forest,
+        mountain,
+        under,
+        ..
+    } = cascade_with_averna(P0, false);
+    let WaitingFor::ChooseFromZoneChoice { cards, .. } = runner.state().waiting_for.clone() else {
+        panic!(
+            "expected the Averna choice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(cards.len(), 3, "the whole library was exiled: three lands");
+    assert_eq!(zone_of(&runner, under), Zone::Exile);
+    act(
+        &mut runner,
+        GameAction::SelectCards {
+            cards: vec![forest],
+        },
+    );
+    while matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+        && !runner.state().stack.is_empty()
+    {
+        act(&mut runner, GameAction::PassPriority);
+    }
+    assert_eq!(zone_of(&runner, forest), Zone::Battlefield);
+    assert!(runner.state().objects[&forest].tapped);
+    assert_eq!(zone_of(&runner, mountain), Zone::Library);
+    assert_eq!(zone_of(&runner, under), Zone::Library);
+}
+
+/// CR 702.85b: "as you cascade" is about Averna's controller; an opponent's
+/// Averna gives P0's cascade nothing, and the cast offer comes at once.
+#[test]
+fn an_opponents_averna_does_not_apply_to_your_cascade() {
+    use engine::types::game_state::CastOfferKind;
+    let AvernaCascade {
+        runner,
+        forest,
+        mountain,
+        ..
+    } = cascade_with_averna(P1, true);
+    let WaitingFor::CastOffer {
+        player,
+        kind: CastOfferKind::Cascade { exiled_misses, .. },
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the cascade cast offer, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0);
+    assert_eq!(exiled_misses, vec![forest, mountain]);
+}
+
+#[test]
+fn averna_parses_as_a_cascade_static() {
+    use engine::types::statics::StaticMode;
+    use engine::types::zones::EtbTapState;
+    let parsed = parse_oracle_text(
+        AVERNA,
+        "Averna, the Chaos Bloom",
+        &[],
+        &["Creature".to_string()],
+        &["Elemental".to_string(), "Shaman".to_string()],
+    );
+    assert_eq!(parsed.statics.len(), 1, "{parsed:?}");
+    let StaticMode::AsYouCascadePutOntoBattlefield {
+        filter,
+        enter_tapped,
+    } = &parsed.statics[0].mode
+    else {
+        panic!("{:?}", parsed.statics[0].mode);
+    };
+    assert_eq!(*enter_tapped, EtbTapState::Tapped);
+    assert!(matches!(filter, TargetFilter::Typed(_)), "{filter:?}");
+}

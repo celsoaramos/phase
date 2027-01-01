@@ -769,6 +769,12 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
+    // CR 702.85b: "As you cascade, …" (Averna, the Chaos Bloom) is a static
+    // ability that changes how its controller cascades.
+    if super::oracle_static::is_as_you_cascade_static(lower) {
+        return true;
+    }
+
     if super::oracle_static::is_unspent_mana_loss_causes_life_loss_static(lower) {
         return true;
     }
