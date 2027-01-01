@@ -3515,6 +3515,32 @@ fn next_kicker_option(
     None
 }
 
+/// CR 601.2b + CR 601.2h: one more kicker beside the ones already declared and not yet paid. A
+/// spell with targets declares every kicker before it pays any (Comet Storm), so each new one
+/// is payable only together with those.
+fn cost_with_declared_kickers(pending: &PendingCast, cost: AbilityCost) -> AbilityCost {
+    let Some(AdditionalCost::Kicker { costs, .. }) = &pending.additional_cost_flow else {
+        return cost;
+    };
+    let mut all: Vec<AbilityCost> = pending
+        .declared_kickers_to_pay
+        .iter()
+        .filter_map(|variant| {
+            costs
+                .get(match variant {
+                    KickerVariant::First => 0,
+                    KickerVariant::Second => 1,
+                })
+                .cloned()
+        })
+        .collect();
+    if all.is_empty() {
+        return cost;
+    }
+    all.push(cost);
+    AbilityCost::Composite { costs: all }
+}
+
 fn next_offerable_kicker_option(
     state: &mut GameState,
     player: PlayerId,
@@ -3540,8 +3566,12 @@ fn next_offerable_kicker_option(
         preview.ability.context.additional_cost_paid = true;
         preview.ability.context.kickers_paid.push(variant);
         let prior_pending = state.pending_cast.replace(Box::new(preview));
-        let offerable =
-            additional_cost_declaration_is_offerable(state, player, pending, cost.clone());
+        let offerable = additional_cost_declaration_is_offerable(
+            state,
+            player,
+            pending,
+            cost_with_declared_kickers(pending, cost.clone()),
+        );
         state.pending_cast = prior_pending;
         if offerable? {
             return Ok(Some((variant, cost, repeatability)));
