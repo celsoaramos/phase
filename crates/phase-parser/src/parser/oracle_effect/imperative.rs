@@ -1581,6 +1581,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
             | Effect::ExchangeZones { .. }
+            | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -18174,8 +18175,13 @@ pub(super) fn parse_exile_ast(
         assert_no_compound_remainder(_rem_tail, text);
     }
     // CR 701.5a: "exile target spell" must constrain targeting to the stack,
-    // mirroring parse_counter_ast at line 1218-1219.
-    let target = if nom_primitives::scan_contains(rest_lower, "spell") {
+    // mirroring parse_counter_ast at line 1218-1219. "… mana value than that
+    // spell from an opponent's graveyard" (Saruman of Many Colors) names a spell
+    // the card is compared with, not the card.
+    let target = if nom_primitives::scan_contains(rest_lower, "spell")
+        && (!nom_primitives::scan_contains(rest_lower, "that spell")
+            || crate::parser::oracle_target::target_phrase_mentions_spell_word(rest_lower))
+    {
         super::constrain_filter_to_stack(parsed_target)
     } else {
         parsed_target

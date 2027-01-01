@@ -11404,6 +11404,7 @@ pub(super) fn unsupported_budgeted_keep(
         } => !(up_to && keep_count.is_some_and(|keep| keep > 0)),
         ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
+        | ChooseFromZoneConstraint::DistinctCardTypesOfSpellsCast { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. }
         | ChooseFromZoneConstraint::SameOwner
@@ -13406,7 +13407,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }

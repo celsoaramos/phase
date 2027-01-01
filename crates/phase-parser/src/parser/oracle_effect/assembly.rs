@@ -2836,6 +2836,7 @@ fn is_delayed_source_zone_condition(condition: &StaticCondition) -> bool {
         | StaticCondition::RecipientHasCounters { .. }
         | StaticCondition::ClassLevelGE { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::IsDefendingPlayer { .. }
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
@@ -3121,6 +3122,7 @@ fn optional_decline_exile_origin(
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
         | Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions

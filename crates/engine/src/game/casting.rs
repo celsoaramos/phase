@@ -8019,6 +8019,7 @@ fn holder_bound_condition_is_modeled(condition: &StaticCondition) -> bool {
         | StaticCondition::RecipientHasCounters { .. }
         | StaticCondition::ClassLevelGE { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
@@ -41330,7 +41331,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::DistinctCounterKindsAmong { filter } => {
             target_filter_reads_chosen_target(filter, read)
         }
-        QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => {
             target_filter_reads_chosen_target(filter, read)
         }
         QuantityRef::CounterAddedThisTurn { target, .. } => {

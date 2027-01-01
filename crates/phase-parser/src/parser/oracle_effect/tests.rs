@@ -85642,6 +85642,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
         | Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
         | Effect::SplitBlockers { .. }
         | Effect::OfferFromOutside { .. }
         | Effect::BidLife { .. }

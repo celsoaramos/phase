@@ -3137,6 +3137,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::RedistributeLifeTotals => Axes::NONE,
         Effect::ReverseTurnOrder => Axes::NONE,
         Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
         | Effect::SplitBlockers { .. }
         | Effect::OfferFromOutside { .. } => Axes::NONE,
         // CR 608.2d: a choice between branches reads what its chooser and each branch read.
@@ -3974,6 +3975,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
                 | (ScanMode::Conservative, _, _) => FilterReadContext::LiveBoardCensus,
             };
             scan_target_filter(filter, ctx, mode)
+        }
+        QuantityRef::RepeatedProcessSetSize { filter } => {
+            scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode)
         }
         QuantityRef::ExiledFromHandThisResolution => Axes::NONE,
         // CR 608.2c: the sticker this resolution's put-a-sticker instruction
@@ -6763,6 +6767,7 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes<'_> {
             that_player: false,
         },
         StaticCondition::ClassLevelGE { level: _ } => Axes::NONE,
+        StaticCondition::DefendingPlayerActedLastTurn => Axes::NONE,
         StaticCondition::DefendingPlayerControls { filter } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(
@@ -7673,6 +7678,7 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             acc
         }
         ReplacementCondition::ExceptFirstDrawInDrawStep => Axes::NONE,
+        ReplacementCondition::FirstDrawEachTurn => Axes::NONE,
         ReplacementCondition::IfControlsMatching { filter, minimum: _ } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(
@@ -8072,7 +8078,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -10700,7 +10706,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => FilterReadContext::SnapshotOrEvent,
     }
@@ -11129,7 +11135,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => CensusRole::Relax(RelaxReason::BoundedOrNoPopulation),
     }

@@ -3149,7 +3149,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         }
         QuantityRef::Power { target_slot: crate::types::ability::PowerTargetSlot::Announces(filter), .. }
         | QuantityRef::TargetObjectManaValue { filter }
-        | QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        | QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => {
             target_filter_uses_filter_prop(filter, pred)
         }
         QuantityRef::ZoneCardCount { filter, .. }
@@ -4830,6 +4830,7 @@ fn detect_linked_choice_remember_chosen_object(
             s.affected
                 .as_ref()
                 .is_some_and(filter_references_chosen_card)
+                || static_reads_abilities_of_chosen_card(s)
         })
     });
     let linked_abilities: Vec<OracleItemId> = items
@@ -4841,14 +4842,7 @@ fn detect_linked_choice_remember_chosen_object(
         .map(|item| item.id)
         .or_else(|| linked_abilities.first().copied());
     if let (Some(reader), (chooser, filter, description)) = (reader, chooser) {
-        // CR 608.2d: "you may choose" (Scheming Fence) is an optional choice; the
-        // synthesized selection is mandatory, so the optional form stays an
-        // honest gap rather than forcing a pick.
-        let optional = scan_at_word_boundaries(&description.to_lowercase(), |i| {
-            tag::<_, _, OracleError<'_>>("may choose").parse(i)
-        })
-        .is_some();
-        if chooser != reader && !optional {
+        if chooser != reader {
             relations.push(DocumentRelationIr::LinkedChoice(
                 LinkedChoiceKind::RememberChosenObjectHost {
                     chooser,
@@ -4860,6 +4854,32 @@ fn detect_linked_choice_remember_chosen_object(
             ));
         }
     }
+}
+
+/// CR 607.2d: a static about the remembered object's activated abilities: nobody may activate
+/// them, or this permanent has them (Scheming Fence).
+fn static_reads_abilities_of_chosen_card(def: &StaticDefinition) -> bool {
+    let locks = matches!(
+        &def.mode,
+        StaticMode::CantBeActivated { source_filter, .. }
+            if filter_references_chosen_card(source_filter)
+    );
+    locks
+        || def.modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantAllActivatedAbilitiesOf { source, .. }
+                    if filter_references_chosen_card(source)
+            )
+        })
+}
+
+/// CR 608.2d: "you may choose" (Scheming Fence) lets the chooser pick nothing.
+fn as_enters_choice_is_optional(description: &str) -> bool {
+    scan_at_word_boundaries(&description.to_lowercase(), |i| {
+        tag::<_, _, OracleError<'_>>("may choose").parse(i)
+    })
+    .is_some()
 }
 
 /// CR 607.2d: an activated or triggered ability whose printed text names "the
@@ -6485,13 +6505,14 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
                         Effect::ChooseObjectsIntoTrackedSet {
                             chooser: TargetFilter::Controller,
                             filter: synthesis.filter.clone(),
-                            min: 1,
+                            min: u32::from(!as_enters_choice_is_optional(&synthesis.description)),
                             max: Some(1),
-                            cardinality: Some(
-                                crate::types::ability::ObjectSelectionCardinality::Exactly {
-                                    count: 1,
-                                },
-                            ),
+                            cardinality: (!as_enters_choice_is_optional(&synthesis.description))
+                                .then_some(
+                                    crate::types::ability::ObjectSelectionCardinality::Exactly {
+                                        count: 1,
+                                    },
+                                ),
                             eligibility: None,
                             constraint: None,
                         },
@@ -9464,6 +9485,13 @@ fn parse_normalized_oracle_ir(
                 i += 1;
                 continue;
             }
+        }
+
+        // CR 702.65a: "Aura swap {cost}" (Arcanum Wings) is an activated ability, like equip.
+        if let Some(ability) = try_parse_aura_swap(&line, &lower) {
+            emitter.ability_ir_at_route(item_line, ability, OuterRoute::Activated);
+            i += 1;
+            continue;
         }
 
         // CR 702.122 + CR 602.5b: Crew with a trailing "Activate only once each
@@ -13832,6 +13860,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
         | Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
         | Effect::SplitBlockers { .. }
         | Effect::OfferFromOutside { .. }
         | Effect::RedistributeLifeTotals
@@ -15056,7 +15085,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -16068,6 +16097,50 @@ pub(crate) fn try_parse_equip(line: &str) -> Option<AbilityIr> {
     })
 }
 
+/// CR 702.65a: "Aura swap [cost]" means "[Cost]: You may exchange this permanent with an Aura
+/// card in your hand."
+fn try_parse_aura_swap(line: &str, lower: &str) -> Option<AbilityIr> {
+    let (cost, _) = tag::<_, _, OracleError<'_>>("aura swap ")
+        .parse(lower)
+        .ok()?;
+    let cost = super::oracle_cost::parse_oracle_cost(line[line.len() - cost.len()..].trim());
+    if matches!(cost, AbilityCost::Unimplemented { .. }) {
+        return None;
+    }
+    let mut pick = parsed_clause(Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Hand,
+        additional_zones: Vec::new(),
+        zone_owner: crate::types::ability::ZoneOwner::Controller,
+        filter: Some(TargetFilter::Typed(TypedFilter::new(TypeFilter::Subtype(
+            "Aura".to_string(),
+        )))),
+        chooser: crate::types::ability::Chooser::Controller.into(),
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: true,
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        constraint: None,
+    });
+    pick.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Activated,
+        Effect::AuraSwap,
+    )));
+    Some(AbilityIr {
+        source_text: line.to_string(),
+        body: EffectChainIr::single_clause(line, AbilityKind::Activated, pick, None, None, false),
+        shell: AbilityShellIr {
+            cost: Some(cost),
+            description: Some(line.to_string()),
+            ..AbilityShellIr::default()
+        },
+        die_results: vec![],
+        modal: None,
+        root_transforms: vec![],
+    })
+}
+
 /// Lower native Equip IR for grant/token consumers that are not document emitters.
 pub fn try_parse_equip_lowered(line: &str) -> Option<AbilityDefinition> {
     try_parse_equip(line).map(|ir| lower_ability_ir(&ir))
@@ -16623,6 +16696,8 @@ fn cost_prefix_is_activated(prefix: &str) -> bool {
                 tag("tap"),
                 tag("untap"),
                 tag("put"),
+                // "Reveal your hand: If …, flip ~" (Sasaya, Orochi Ascendant).
+                tag("reveal your hand"),
             )),
         )
         .parse(i)

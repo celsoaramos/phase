@@ -2782,6 +2782,7 @@ pub(crate) fn exile_cost_candidates_within_constraint(
                 .collect()
         }
         ChooseFromZoneConstraint::DistinctCardTypes { .. }
+        | ChooseFromZoneConstraint::DistinctCardTypesOfSpellsCast { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. }

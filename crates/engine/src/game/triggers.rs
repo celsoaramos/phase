@@ -2509,7 +2509,10 @@ fn occurrence_trigger_events(
         // attacked player, each firing bound to its own attacked player. Ordered
         // after the event-source force-block arm, whose attacker demonstrative
         // needs one event per ATTACKER, which this per-player grouping strands.
-        TriggerMode::YouAttack if m::you_attack_binds_attacked_player(trig_def) => {
+        TriggerMode::YouAttack
+            if m::you_attack_binds_attacked_player(trig_def)
+                || m::you_attack_binds_destination(trig_def) =>
+        {
             Some(m::matching_you_attack_events_by_attacked_player(
                 event,
                 trig_def,
@@ -15682,6 +15685,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::ChaosEnsues
                 | Effect::ReverseTurnOrder
                 | Effect::ExchangeZones { .. }
+                | Effect::AuraSwap
                 | Effect::RedistributeLifeTotals
                 | Effect::OpenAttractions { .. }
                 | Effect::RollToVisitAttractions
@@ -21141,7 +21145,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
                 bindings.tracked_set == HypotheticalTrackedSet::Unpublished
             }
         },
-        QuantityRef::FilteredTrackedSetSize { filter, .. } => match reader {
+        QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => match reader {
             BindingReader::DelayedTriggerFireTime => true,
             BindingReader::HypotheticalResolution(bindings) => {
                 bindings.tracked_set == HypotheticalTrackedSet::Unpublished

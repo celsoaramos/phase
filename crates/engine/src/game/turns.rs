@@ -2634,6 +2634,14 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     for player in &mut state.players {
         if window_reset.contains(&player.id) {
             player.opponent_spells_cast_since_own_last_turn = 0;
+            // CR 508.1c: what "during their last turn" asks of this player until their next
+            // turn ends (Arboria). Both ledgers were latched above.
+            player.acted_during_last_turn = player.spells_cast_last_turn > 0
+                || state.battlefield_entries_last_turn.iter().any(|entry| {
+                    entry.controller == player.id
+                        && entry.token_status
+                            != Some(crate::types::game_state::EntryTokenStatus::Token)
+                });
         }
         player.has_drawn_this_turn = false;
         player.lands_played_this_turn = 0;
@@ -3212,7 +3220,9 @@ fn return_as_you_untap(
         .retain(|_| kept.next().unwrap_or(true));
     let requests = returning
         .into_iter()
-        .map(|id| super::zone_pipeline::ZoneMoveRequest::effect(id, crate::types::zones::Zone::Hand, id))
+        .map(|id| {
+            super::zone_pipeline::ZoneMoveRequest::effect(id, crate::types::zones::Zone::Hand, id)
+        })
         .collect();
     let _ = super::zone_pipeline::move_objects_simultaneously(state, requests, events);
 }

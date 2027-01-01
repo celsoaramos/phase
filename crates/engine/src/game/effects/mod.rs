@@ -166,6 +166,7 @@ mod epic_tests;
 pub mod exchange_control;
 // Tests for `intensify` live in a sibling file (declared here, not in
 // `intensify.rs`, so `intensify.rs` stays implementation-only).
+pub mod aura_swap;
 pub mod cloak;
 pub mod exchange_life;
 pub mod exchange_life_totals;
@@ -8521,7 +8522,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Planeswalk
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -9187,6 +9188,7 @@ impl MovedObjectsSource {
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
             | Effect::ExchangeZones { .. }
+            | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -9687,6 +9689,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
         | Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -10200,6 +10203,7 @@ fn node_with_entry_modifications(
         | Effect::RevealUntil { .. }
         | Effect::ReverseTurnOrder
         | Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
         | Effect::RingTemptsYou
         | Effect::Ripple { .. }
         | Effect::RollDie { .. }
@@ -11152,6 +11156,7 @@ fn declined_search_quantity_ref_dependency(
                 )
         }
         QuantityRef::TrackedSetSize
+        | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::FilteredTrackedSetSize {
             caused_by: None, ..
         } => true,
@@ -12911,7 +12916,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -14273,7 +14278,7 @@ fn effect_fields_read_filter_population(
         | Effect::Planeswalk
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -14556,6 +14561,7 @@ fn static_condition_reads_filter_population(
         | StaticCondition::SourceIsBlocking
         | StaticCondition::SourceIsBlocked
         | StaticCondition::IsMonarch { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::IsDefendingPlayer { .. }
         | StaticCondition::HasBoon { .. }
         // CR 122.1f: a player-counter predicate carries no filter or counted
@@ -15195,6 +15201,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::TokenCoreTypeMatches { .. }
         | ReplacementCondition::FirstTokenCreationEachTurn { .. }
         | ReplacementCondition::ExceptFirstDrawInDrawStep
+        | ReplacementCondition::FirstDrawEachTurn
         | ReplacementCondition::ClassLevelGE { .. }
         | ReplacementCondition::DuringUntapStep { step_owner: _ }
         | ReplacementCondition::DuringDrawStep { .. }
@@ -19226,6 +19233,7 @@ fn resolve_legacy_effect(
         Effect::ChaosEnsues => chaos_ensues::resolve(state, ability, events),
         Effect::ReverseTurnOrder => reverse_turn_order::resolve(state, ability, events),
         Effect::ExchangeZones { .. } => exchange_zones::resolve(state, ability, events),
+        Effect::AuraSwap => aura_swap::resolve(state, ability, events),
         Effect::OpenAttractions { .. } | Effect::RollToVisitAttractions => {
             attractions::resolve(state, ability, events)
         }
@@ -20536,7 +20544,9 @@ fn card_type_set_source_references_tracked_set(source: &CardTypeSetSource) -> bo
 /// a future variant could join silently.
 fn quantity_ref_references_tracked_set(qty: &QuantityRef) -> bool {
     match qty {
-        QuantityRef::TrackedSetSize | QuantityRef::FilteredTrackedSetSize { .. } => true,
+        QuantityRef::TrackedSetSize
+        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::RepeatedProcessSetSize { .. } => true,
         // Characteristic-set quantities can nest a tracked set in their source.
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
@@ -22906,7 +22916,8 @@ fn node_counts_tracked_set_cards(node: &ResolvedAbility) -> bool {
     let counts_cards = |quantity: &QuantityExpr| {
         quantity.any_ref(&mut |qty| match qty {
             QuantityRef::TrackedSetSize => true,
-            QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+            QuantityRef::FilteredTrackedSetSize { filter, .. }
+            | QuantityRef::RepeatedProcessSetSize { filter } => {
                 crate::game::quantity::filter_names_cards(filter)
             }
             _ => false,
@@ -33186,6 +33197,8 @@ fn resolve_chain_body(
     let ability = awaited_damage_owned.as_deref().unwrap_or(ability);
     let draw_pinned_owned = pin_draw_continuation_to_chain_set(state, ability);
     let ability = draw_pinned_owned.as_deref().unwrap_or(ability);
+    let bolstered_owned = bolster::with_chosen_creature(state, ability).map(Box::new);
+    let ability = bolstered_owned.as_deref().unwrap_or(ability);
 
     if chosen_target_loop_has_independent_tail(ability) {
         return resolve_chosen_target_loop_then_tail(state, ability, events, depth, payment_choice);

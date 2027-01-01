@@ -2781,6 +2781,28 @@ fn pay_ability_cost_inner(
                         }
                     }
                 }
+                // CR 602.1a + CR 701.20a: "Reveal your hand: …" (Sasaya, Orochi Ascendant) shows
+                // the payer's whole hand, an empty one included, and asks for no card.
+                Effect::RevealHand {
+                    target: TargetFilter::SelfRef | TargetFilter::Controller,
+                    reveal: true,
+                    count: None,
+                    ..
+                } => {
+                    let mut shown = effect.as_ref().clone();
+                    if let Effect::RevealHand {
+                        target,
+                        card_filter,
+                        ..
+                    } = &mut shown
+                    {
+                        *target = TargetFilter::Controller;
+                        *card_filter = TargetFilter::None;
+                    }
+                    let reveal = ResolvedAbility::new(shown, Vec::new(), source_id, player);
+                    super::effects::reveal_hand::resolve(state, &reveal, events)
+                        .map_err(|error| EngineError::InvalidAction(error.to_string()))?;
+                }
                 // CR 118.3 + CR 701.26a: tapping one determined permanent (the granter, or the
                 // permanent the source is attached to) pays only while it is untapped.
                 Effect::SetTapState {

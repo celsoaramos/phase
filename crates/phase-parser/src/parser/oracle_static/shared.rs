@@ -1340,6 +1340,7 @@ impl<'a> ZoneConditionNode<'a> {
             | StaticCondition::RecipientHasCounters { .. }
             | StaticCondition::ClassLevelGE { .. }
             | StaticCondition::DefendingPlayerControls { .. }
+            | StaticCondition::DefendingPlayerActedLastTurn
             | StaticCondition::SourceAttackingAlone
             | StaticCondition::SourceIsAttacking
             | StaticCondition::SourceIsBlocking
@@ -9104,6 +9105,13 @@ pub(crate) fn parse_cant_attack_rule_static_predicate_nom(
     let (rest, defended) = parse_cant_attack_defended_scope_nom(rest)?;
     let defended = if let Some(owner_restriction) = owner_restriction {
         Some(owner_restriction)
+    } else if peek(tag::<_, _, OracleError<'_>>(" unless that player "))
+        .parse(rest)
+        .is_ok()
+    {
+        // CR 508.1c: "a player unless that player …" (Arboria) is asked of whoever is
+        // attacked, by the condition.
+        None
     } else if a_player.is_some() {
         Some(AttackTargetFilter::Player)
     } else {

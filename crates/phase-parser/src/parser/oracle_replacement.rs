@@ -149,6 +149,10 @@ fn parse_replacement_line_inner(
     let normalized = replace_self_refs(&text, card_name);
     let norm_lower = normalized.to_lowercase();
 
+    if let Some(def) = parse_first_draw_each_turn_replacement(&lower, &text) {
+        return Some(def);
+    }
+
     // CR 113.6b: "As long as ~ is in your graveyard, <replacement>" (Dearly
     // Departed) states the zone the replacement functions from. The body is a
     // replacement on OTHER objects; the gate becomes `active_zones`, never a
@@ -10141,6 +10145,7 @@ fn replacement_condition_from_static(
         | StaticCondition::DayNightIs { .. }
         | StaticCondition::RecipientHasCounters { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
@@ -17515,6 +17520,7 @@ fn parse_static_copy_source(input: &str) -> OracleResult<'_, FirstTimeCopySource
         value(TargetFilter::AttachedTo, tag("enchanted permanent")),
         value(TargetFilter::AttachedTo, tag("enchanted creature")),
         value(TargetFilter::AttachedTo, tag("enchanted artifact")),
+        value(TargetFilter::AttachedTo, tag("equipped creature")),
     ))
     .parse(input)?;
     Ok((input, FirstTimeCopySource::Static(host)))
@@ -17582,25 +17588,35 @@ fn parse_first_time_token_copy_of_host_replacement(
     lower: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
-    let ((active_player_req, source), remainder) = nom_on_lower(original_text, lower, |input| {
-        // Axis A — the window, nested under the one shared prefix.
-        let (input, _) = tag("the first time you would create one or more tokens ").parse(input)?;
-        // CR 102.1: the active player is the player whose turn it is, so
-        // "during each of your turns" scopes the window to the controller's own
-        // turns while a bare "each turn" leaves it unscoped.
-        let (input, active_player_req) = alt((
-            value(Some(ControllerRef::You), tag("during each of your turns")),
-            value(None, tag("each turn")),
-        ))
-        .parse(input)?;
-        let (input, _) = tag(", you may instead ").parse(input)?;
+    let ((attached, active_player_req, source), remainder) =
+        nom_on_lower(original_text, lower, |input| {
+            // CR 301.5f: "As long as ~ is attached to a creature, …" (Mirrormind Crown) — an
+            // Equipment on nothing leaves the tokens as they would be.
+            let (input, attached) = opt((
+                tag("as long as "),
+                alt((tag("~"), tag("this equipment"), tag("this aura"))),
+                tag(" is attached to a creature, "),
+            ))
+            .parse(input)?;
+            // Axis A — the window, nested under the one shared prefix.
+            let (input, _) =
+                tag("the first time you would create one or more tokens ").parse(input)?;
+            // CR 102.1: the active player is the player whose turn it is, so
+            // "during each of your turns" scopes the window to the controller's own
+            // turns while a bare "each turn" leaves it unscoped.
+            let (input, active_player_req) = alt((
+                value(Some(ControllerRef::You), tag("during each of your turns")),
+                value(None, tag("each turn")),
+            ))
+            .parse(input)?;
+            let (input, _) = tag(", you may instead ").parse(input)?;
 
-        // Axis B — the copy source.
-        let (input, source) =
-            alt((parse_chosen_copy_source, parse_static_copy_source)).parse(input)?;
-        let (input, _) = opt(char('.')).parse(input)?;
-        Ok((input, (active_player_req, source)))
-    })?;
+            // Axis B — the copy source.
+            let (input, source) =
+                alt((parse_chosen_copy_source, parse_static_copy_source)).parse(input)?;
+            let (input, _) = opt(char('.')).parse(input)?;
+            Ok((input, (attached.is_some(), active_player_req, source)))
+        })?;
 
     if !remainder.trim().is_empty() {
         return None;
@@ -17633,12 +17649,49 @@ fn parse_first_time_token_copy_of_host_replacement(
         }
     };
 
+    let first = ReplacementCondition::FirstTokenCreationEachTurn { active_player_req };
+    let condition = if attached {
+        ReplacementCondition::And {
+            conditions: vec![
+                ReplacementCondition::OnlyIfStatic {
+                    condition: Box::new(StaticCondition::SourceAttachedToCreature),
+                },
+                first,
+            ],
+        }
+    } else {
+        first
+    };
     Some(
         ReplacementDefinition::new(ReplacementEvent::CreateToken)
             .token_owner_scope(ControllerRef::You)
-            .condition(ReplacementCondition::FirstTokenCreationEachTurn { active_player_req })
+            .condition(condition)
             .execute(execute)
             .mode(ReplacementMode::Optional { decline: None })
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1a + CR 121.6b: "The first time you would draw a card each turn, instead
+/// <instructions>" (Scion of Halaster) — the draw is replaced whole, "Then draw a card"
+/// among the instructions included.
+fn parse_first_draw_each_turn_replacement(
+    lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let ((), instead) = nom_on_lower(original_text, lower, |input| {
+        value(
+            (),
+            tag("the first time you would draw a card each turn, instead "),
+        )
+        .parse(input)
+    })?;
+    let execute = crate::parser::oracle_effect::parse_effect_chain(instead, AbilityKind::Spell);
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Draw)
+            .draw_scope(DrawReplacementScope::IndividualDraw)
+            .condition(ReplacementCondition::FirstDrawEachTurn)
+            .execute(execute)
             .description(original_text.to_string()),
     )
 }

@@ -516,6 +516,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::CounterAddedThisTurn { .. }

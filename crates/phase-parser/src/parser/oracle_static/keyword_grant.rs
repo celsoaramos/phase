@@ -929,6 +929,8 @@ enum GrantedAbilityKinds {
     Activated,
     Triggered,
     Loyalty,
+    /// "all activated abilities of <source> except for loyalty abilities" (Scheming Fence).
+    ActivatedExceptLoyalty,
     ActivatedAndTriggered,
 }
 
@@ -988,14 +990,21 @@ fn parse_grant_all_abilities_clause(
     lower: &str,
 ) -> Option<(GrantedAbilityKinds, crate::types::ability::TargetFilter)> {
     let p = lower.trim().trim_end_matches('.').trim();
-    all_consuming((
+    let (_, (_, kinds, source, except_loyalty)) = all_consuming((
         opt(alt((tag::<_, _, OracleError<'_>>("has "), tag("have ")))),
         parse_granted_ability_kinds,
         grant_source_noun_phrase,
+        opt(tag(" except for loyalty abilities")),
     ))
     .parse(p)
-    .ok()
-    .map(|(_, (_, kinds, source))| (kinds, source))
+    .ok()?;
+    match (kinds, except_loyalty) {
+        (kinds, None) => Some((kinds, source)),
+        (GrantedAbilityKinds::Activated, Some(_)) => {
+            Some((GrantedAbilityKinds::ActivatedExceptLoyalty, source))
+        }
+        _ => None,
+    }
 }
 
 /// Splits "<ability grant by reference> and gets <P/T change>" at its "and". `None`
@@ -1138,7 +1147,7 @@ pub(super) fn fold_grant_mana_concession_rider(
         .flat_map(|def| def.modifications.iter().rev())
         .find_map(|modification| match modification {
             ContinuousModification::GrantAllActivatedAbilitiesOf { kind, .. } => {
-                Some(kind.is_none())
+                Some(*kind != Some(ActivatedAbilityKind::Loyalty))
             }
             _ => None,
         });
@@ -1305,6 +1314,21 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
                 ],
             },
             tag("the last chosen card"),
+        ),
+        // CR 607.2d: the permanent chosen as the host entered (Scheming Fence), while it
+        // is one.
+        value(
+            TargetFilter::And {
+                filters: vec![
+                    TargetFilter::ChosenCard,
+                    TargetFilter::Typed(TypedFilter::default().properties(vec![
+                        FilterProp::InZone {
+                            zone: Zone::Battlefield,
+                        },
+                    ])),
+                ],
+            },
+            tag("the chosen permanent"),
         ),
         // CR 401.2 + CR 613.1f: "the top card of your library" (Conspicuous
         // Snoop, after `bind_condition_top_card_anaphor` restates "that card")
@@ -1781,6 +1805,17 @@ pub(super) fn parse_continuous_modifications_for(
                 cap: None,
                 kind: None,
             });
+        }
+        // CR 605.1a + CR 606.2: the three kinds partition activated abilities, so all but
+        // the loyalty ones are the other two.
+        if matches!(kinds, GrantedAbilityKinds::ActivatedExceptLoyalty) {
+            for kind in [ActivatedAbilityKind::Normal, ActivatedAbilityKind::Mana] {
+                mods.push(ContinuousModification::GrantAllActivatedAbilitiesOf {
+                    source: source.clone(),
+                    cap: None,
+                    kind: Some(kind),
+                });
+            }
         }
         // CR 606.1 + CR 606.2: a loyalty grant donates the loyalty abilities
         // (activated abilities with a loyalty symbol in the cost) of the source
@@ -2767,6 +2802,21 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
         if let Some(replacement) =
             crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
                 .filter(|def| def.valid_card == Some(TargetFilter::SelfRef))
+        {
+            return vec![ContinuousModification::GrantReplacement {
+                replacement: Box::new(replacement),
+            }];
+        }
+    }
+
+    // CR 614.1a + CR 121.6b: "The first time you would draw a card each turn, instead …"
+    // granted to another object (Scion of Halaster) — "you" is who controls the gainer.
+    if tag::<_, _, OracleError<'_>>("the first time you would draw a card each turn, ")
+        .parse(lower.trim())
+        .is_ok()
+    {
+        if let Some(replacement) =
+            crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
         {
             return vec![ContinuousModification::GrantReplacement {
                 replacement: Box::new(replacement),

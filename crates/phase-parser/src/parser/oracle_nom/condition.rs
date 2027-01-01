@@ -2868,7 +2868,8 @@ fn parse_attached_predicate_filter<'a>(
     }
 
     // CR 301.5: "enchanted Equipment is attached to a creature" (Artificer's Hex).
-    if let Ok((host, _)) = (tag::<_, _, OracleError<'_>>("attached to "), parse_article).parse(input)
+    if let Ok((host, _)) =
+        (tag::<_, _, OracleError<'_>>("attached to "), parse_article).parse(input)
     {
         let (host, rest) = parse_type_phrase_folding(host);
         if matches!(host, TargetFilter::Typed(_)) {
@@ -5648,14 +5649,13 @@ fn parse_you_have_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
         }
         // CR 603.4 + CR 404.2: Oversold Cemetery's intervening-if predicate
         // counts face-up creature cards in its controller's graveyard.
-        if let Ok((rest, type_filters)) =
-            parse_you_have_typed_cards_in_your_graveyard(after_or_more)
+        if let Ok((rest, (zone, type_filters))) = parse_you_have_typed_cards_in_zone(after_or_more)
         {
             return Ok((
                 rest,
                 make_quantity_ge(
                     QuantityRef::ZoneCardCount {
-                        zone: ZoneRef::Graveyard,
+                        zone,
                         card_types: type_filters,
                         filter: None,
                         scope: CountScope::Controller,
@@ -5701,11 +5701,20 @@ fn parse_you_have_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
     )))
 }
 
-/// CR 404.2: Parse the typed card-count tail of a controller graveyard predicate.
-fn parse_you_have_typed_cards_in_your_graveyard(input: &str) -> OracleResult<'_, Vec<TypeFilter>> {
-    let (rest, type_text) =
-        take_until::<_, _, OracleError<'_>>(" cards in your graveyard").parse(input)?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" cards in your graveyard").parse(rest)?;
+/// CR 404.2 + CR 402.1: Parse the typed card-count tail of a predicate about the
+/// controller's graveyard or hand ("land cards in your hand" — Sasaya, Orochi Ascendant).
+fn parse_you_have_typed_cards_in_zone(input: &str) -> OracleResult<'_, (ZoneRef, Vec<TypeFilter>)> {
+    let (rest, (type_text, zone)) = alt((
+        (
+            take_until::<_, _, OracleError<'_>>(" cards in your graveyard"),
+            value(ZoneRef::Graveyard, tag(" cards in your graveyard")),
+        ),
+        (
+            take_until(" cards in your hand"),
+            value(ZoneRef::Hand, tag(" cards in your hand")),
+        ),
+    ))
+    .parse(input)?;
     let type_filters = parse_zone_card_type_text(type_text.trim());
     if type_filters.is_empty() {
         return Err(nom::Err::Error(nom::error::Error::new(
@@ -5713,7 +5722,7 @@ fn parse_you_have_typed_cards_in_your_graveyard(input: &str) -> OracleResult<'_,
             nom::error::ErrorKind::Fail,
         )));
     }
-    Ok((rest, type_filters))
+    Ok((rest, (zone, type_filters)))
 }
 
 /// CR 122.1: Recognize a named player-counter absence predicate. The caller
@@ -11937,6 +11946,12 @@ fn parse_color_mana_spent_threshold(input: &str) -> OracleResult<'_, StaticCondi
 fn parse_combat_context_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
         parse_defending_player_controls,
+        // CR 508.1c: "creatures can't attack a player unless that player cast a spell or put
+        // a nontoken permanent onto the battlefield during their last turn" (Arboria).
+        value(
+            StaticCondition::DefendingPlayerActedLastTurn,
+            tag("that player cast a spell or put a nontoken permanent onto the battlefield during their last turn"),
+        ),
         value(
             StaticCondition::SourceAttackingAlone,
             (parse_it_is, tag(" attacking alone")),

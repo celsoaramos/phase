@@ -1325,6 +1325,13 @@ pub enum ChooseFromZoneConstraint {
     /// The chosen cards must admit an injective assignment to distinct card types
     /// from the listed categories.
     DistinctCardTypes { categories: Vec<CoreType> },
+    /// CR 205.2a + CR 608.2d: "for each card type among <spells> you've cast this turn"
+    /// (Hurkyl, Master Wizard) — `DistinctCardTypes` whose categories are the types those
+    /// spells had, fixed when the choice is offered, so a pending choice never carries it.
+    DistinctCardTypesOfSpellsCast {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spells: Option<Box<TargetFilter>>,
+    },
     /// CR 608.2d: "for each <description>, choose a card that is <it>" — each
     /// chosen card must stand for a different printed description, given as a
     /// filter over printed object qualities (a color pair, a mana value, a
@@ -12415,7 +12422,8 @@ pub fn quantity_ref_grammar_any(
             ..
         }
         | QuantityRef::TargetObjectManaValue { filter }
-        | QuantityRef::FilteredTrackedSetSize { filter, .. } => filter_grammar_any(filter, visit),
+        | QuantityRef::FilteredTrackedSetSize { filter, .. }
+        | QuantityRef::RepeatedProcessSetSize { filter } => filter_grammar_any(filter, visit),
         QuantityRef::PlayerCount { filter } | QuantityRef::EventContextPlayerCount { filter } => {
             player_filter_grammar_any(filter, visit)
         }
@@ -13329,7 +13337,8 @@ fn rewrite_quantity_ref_filter_props<C>(
             ..
         }
         | QuantityRef::TargetObjectManaValue { filter }
-        | QuantityRef::FilteredTrackedSetSize { filter, .. } => rewrite_filter_props(
+        | QuantityRef::FilteredTrackedSetSize { filter, .. }
+        | QuantityRef::RepeatedProcessSetSize { filter } => rewrite_filter_props(
             filter,
             rewrite_node,
             rewrite,
@@ -14404,7 +14413,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::AbandonScheme
         | Effect::SetSchemeInMotion { .. }
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -16185,7 +16194,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::DistinctColorsAmong { source, .. } => {
             source_has_unsupported_selected_ref_nested(source)
         }
-        QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
         QuantityRef::HandSize { player }
@@ -17711,6 +17720,11 @@ pub enum QuantityRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         destination: Option<Zone>,
     },
+    /// CR 608.2c: the members matching `filter` that every pass so far of the
+    /// repeated process being followed moved, the current pass included ("repeats
+    /// this process until … X cards have been put into their graveyard this way" —
+    /// Helm of Obedience). [`Self::FilteredTrackedSetSize`] reads one pass alone.
+    RepeatedProcessSetSize { filter: Box<TargetFilter> },
     /// CR 608.2c + CR 107.3e + CR 202.3: Reduce a numeric property
     /// over the most recent chain tracked set (sum/max/min), reading the same set as
     /// [`QuantityRef::FilteredTrackedSetSize`] but aggregating a per-member value
@@ -18610,6 +18624,7 @@ impl QuantityRef {
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
             | QuantityRef::FilteredTrackedSetSize { .. }
+            | QuantityRef::RepeatedProcessSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
@@ -18716,7 +18731,7 @@ impl QuantityRef {
 
             // Filter-bearing refs (boxed `TargetFilter`): recurse (auto-deref).
             QuantityRef::TargetObjectManaValue { filter }
-            | QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+            | QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => {
                 filter.references_cost_paid_object()
             }
 
@@ -18934,6 +18949,7 @@ impl QuantityRef {
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
             | QuantityRef::FilteredTrackedSetSize { .. }
+            | QuantityRef::RepeatedProcessSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
@@ -20224,7 +20240,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ObjectCount { .. } | QuantityRef::ObjectCountDistinct { .. }
         | QuantityRef::ObjectCountBySharedQuality { .. } | QuantityRef::CountersOnObjects { .. }
         | QuantityRef::EnteredThisTurn { .. } | QuantityRef::DistinctCounterKindsAmong { .. }
-        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::ZoneCardCount { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. } | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::AttackedThisTurn { .. } | QuantityRef::CounterAddedThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. } | QuantityRef::PropertyAggregate(_)
         | QuantityRef::DistinctCardTypes { .. } | QuantityRef::SharedCardTypes { .. }
@@ -20518,7 +20534,7 @@ impl Effect {
             | Effect::AbandonScheme
             | Effect::SetSchemeInMotion { .. }
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -20841,7 +20857,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Planeswalk
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -21838,6 +21854,11 @@ pub enum StaticCondition {
     DefendingPlayerControls {
         filter: TargetFilter,
     },
+    /// CR 508.1c + CR 508.5: True when the player being attacked cast a spell or put a nontoken
+    /// permanent onto the battlefield during the last turn they took (Arboria). A player who
+    /// has taken no turn has done neither, and an attack on a planeswalker attacks no player, so
+    /// it holds for that one.
+    DefendingPlayerActedLastTurn,
     /// CR 506.5: True when the source creature is the only attacking creature.
     SourceAttackingAlone,
     /// CR 508.1k + CR 506.4: True when the source creature is currently an attacking creature.
@@ -22350,6 +22371,7 @@ impl StaticCondition {
             | StaticCondition::RecipientHasCounters { .. }
             | StaticCondition::ClassLevelGE { .. }
             | StaticCondition::DefendingPlayerControls { .. }
+            | StaticCondition::DefendingPlayerActedLastTurn
             | StaticCondition::SourceAttackingAlone
             | StaticCondition::SourceIsAttacking
             | StaticCondition::SourceIsBlocking
@@ -22510,6 +22532,7 @@ impl StaticCondition {
             | StaticCondition::RecipientHasCounters { .. }
             | StaticCondition::ClassLevelGE { .. }
             | StaticCondition::DefendingPlayerControls { .. }
+            | StaticCondition::DefendingPlayerActedLastTurn
             | StaticCondition::SourceAttackingAlone
             | StaticCondition::SourceIsAttacking
             | StaticCondition::SourceIsBlocking
@@ -22687,6 +22710,7 @@ impl StaticCondition {
             matches!(
                 leaf,
                 StaticCondition::DefendingPlayerControls { .. }
+                    | StaticCondition::DefendingPlayerActedLastTurn
                     | StaticCondition::AnyPlayerAttackedYouLastTurn {
                         scope: AttackedYouScope::AttackedPlayer
                     }
@@ -22788,6 +22812,7 @@ impl StaticCondition {
             | StaticCondition::RecipientHasCounters { .. }
             | StaticCondition::ClassLevelGE { .. }
             | StaticCondition::DefendingPlayerControls { .. }
+            | StaticCondition::DefendingPlayerActedLastTurn
             | StaticCondition::SourceAttackingAlone
             | StaticCondition::SourceIsAttacking
             | StaticCondition::SourceIsBlocking
@@ -22919,6 +22944,7 @@ impl StaticCondition {
             | StaticCondition::RecipientHasCounters { .. }
             | StaticCondition::ClassLevelGE { .. }
             | StaticCondition::DefendingPlayerControls { .. }
+            | StaticCondition::DefendingPlayerActedLastTurn
             | StaticCondition::SourceAttackingAlone
             | StaticCondition::SourceIsAttacking
             | StaticCondition::SourceIsBlocking
@@ -31679,6 +31705,10 @@ pub enum Effect {
         first: Zone,
         second: Zone,
     },
+    /// CR 702.65a + CR 701.12e: exchange this Aura with the Aura card the instruction before
+    /// it chose in its owner's hand; the other one becomes attached to what this one enchants.
+    /// RUNTIME: aura_swap::resolve.
+    AuraSwap,
     /// CR 119.7 + CR 119.8: The controller redistributes any number of players' life
     /// totals — a controller-chosen permutation of the chosen players' life
     /// totals (Reverse the Sands, The Doctor's Tomb). Field-less: "any number of
@@ -35299,7 +35329,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::DistinctCounterKindsAmong { filter } => mode.nested(|| filter_recipient_read(filter)),
-        QuantityRef::FilteredTrackedSetSize { filter, .. } => mode.nested(|| filter_recipient_read(filter)),
+        QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => mode.nested(|| filter_recipient_read(filter)),
         // CR 109.4: a count scoped to the recipient's controller reads the
         // recipient (Ruthless Lawbringer-class "cards in that player's graveyard").
         QuantityRef::ZoneCardCount { filter, scope, .. } => {
@@ -39282,7 +39312,7 @@ impl Effect {
             | Effect::Planeswalk
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -39548,7 +39578,7 @@ impl Effect {
             | Effect::Planeswalk
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -40284,7 +40314,7 @@ impl Effect {
             | Effect::ChaosEnsues
             | Effect::RedistributeLifeTotals
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
             | Effect::AssembleContraptions { .. }
@@ -40867,7 +40897,7 @@ impl Effect {
             | Effect::ChaosEnsues
             | Effect::RedistributeLifeTotals
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
             | Effect::AssembleContraptions { .. }
@@ -40981,6 +41011,7 @@ impl Effect {
     /// an `_ =>` arm.
     pub fn moves_card_to_or_from_library(&self) -> bool {
         match self {
+            Effect::AuraSwap => false,
             // CR 701.12f: the two printed zones are both endpoints.
             Effect::ExchangeZones { first, second } => {
                 [*first, *second].contains(&Zone::Library)
@@ -41902,7 +41933,7 @@ impl Effect {
             | Effect::RevealTop { .. }
             | Effect::RevealUntil { .. }
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::RingTemptsYou
             | Effect::Ripple { .. }
             | Effect::RollToVisitAttractions
@@ -42632,7 +42663,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -42981,7 +43012,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -43366,7 +43397,7 @@ impl Effect {
             | Effect::ChaosEnsues
             | Effect::RedistributeLifeTotals
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::Unimplemented { .. }
             | Effect::VentureInto { .. }
             | Effect::VentureIntoDungeon
@@ -43653,7 +43684,7 @@ impl Effect {
             | Effect::ChaosEnsues
             | Effect::RedistributeLifeTotals
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::Unimplemented { .. }
             | Effect::VentureInto { .. }
             | Effect::VentureIntoDungeon
@@ -43849,6 +43880,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::RedistributeLifeTotals => "RedistributeLifeTotals",
         Effect::ReverseTurnOrder => "ReverseTurnOrder",
         Effect::ExchangeZones { .. } => "ExchangeZones",
+        Effect::AuraSwap => "AuraSwap",
         Effect::OpenAttractions { .. } => "OpenAttractions",
         Effect::RollToVisitAttractions => "RollToVisitAttractions",
         Effect::AssembleContraptions { .. } => "AssembleContraptions",
@@ -44124,6 +44156,7 @@ pub enum EffectKind {
     RedistributeLifeTotals,
     ReverseTurnOrder,
     ExchangeZones,
+    AuraSwap,
     OpenAttractions,
     RollToVisitAttractions,
     AssembleContraptions,
@@ -44419,6 +44452,7 @@ impl From<&Effect> for EffectKind {
             Effect::RedistributeLifeTotals => EffectKind::RedistributeLifeTotals,
             Effect::ReverseTurnOrder => EffectKind::ReverseTurnOrder,
             Effect::ExchangeZones { .. } => EffectKind::ExchangeZones,
+            Effect::AuraSwap => EffectKind::AuraSwap,
             Effect::OpenAttractions { .. } => EffectKind::OpenAttractions,
             Effect::RollToVisitAttractions => EffectKind::RollToVisitAttractions,
             Effect::AssembleContraptions { .. } => EffectKind::AssembleContraptions,
@@ -50278,6 +50312,10 @@ pub enum ReplacementCondition {
     /// step, AND the player has not yet drawn a card during this step
     /// (`cards_drawn_this_step == 0`); otherwise `true` (apply replacement).
     ExceptFirstDrawInDrawStep,
+    /// CR 121.1 + CR 614.1a: "the first time you would draw a card each turn" (Scion of
+    /// Halaster) — the drawing player has drawn nothing yet this turn. CR 614.5 keeps the
+    /// draw inside the replacing instructions from being replaced again.
+    FirstDrawEachTurn,
     /// CR 614.1d: "if you control [N or more] [filter]" — replacement applies only
     /// while the controller has at least `minimum` permanents matching `filter` on
     /// the battlefield. `minimum = 1` covers the singular "if you control a [type]"
@@ -50408,6 +50446,7 @@ impl ReplacementCondition {
             | Self::TokenCoreTypeMatches { .. }
             | Self::FirstTokenCreationEachTurn { .. }
             | Self::ExceptFirstDrawInDrawStep
+            | Self::FirstDrawEachTurn
             | Self::IfControlsMatching { .. }
             | Self::ClassLevelGE { .. }
             | Self::DuringUntapStep { .. }

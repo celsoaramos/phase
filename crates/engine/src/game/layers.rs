@@ -2507,7 +2507,8 @@ fn condition_uses_recipient_context(condition: &StaticCondition) -> bool {
         // CR 508.5: the defending player is resolved from the RECIPIENT (the attacking
         // creature this static applies to), not the source, so this condition is
         // recipient-relative regardless of what its filter reads.
-        StaticCondition::DefendingPlayerControls { .. } => true,
+        StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn => true,
         // CR 508.5: the identity anchor resolves from the recipient attacker
         // exactly like `DefendingPlayerControls`' — recipient-relative
         // regardless of the subject scope.
@@ -2605,7 +2606,8 @@ fn static_condition_uses_object_population(condition: &StaticCondition) -> bool 
         // dependent regardless of whether `filter` is `Some`/`None`.
         StaticCondition::IsPresent { .. } => true,
         // Per-player board-count gate (defending player controls a [filter]).
-        StaticCondition::DefendingPlayerControls { .. } => true,
+        StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn => true,
         // "you control a/your commander" — membership of a commander on the
         // battlefield, board-population dependent.
         StaticCondition::ControlsCommander { .. } => true,
@@ -2766,7 +2768,8 @@ fn static_condition_characteristic_reads_at(
         // CR 508.5: the identity anchor reads the attack target's controller
         // (planeswalker/battle targets), like `DefendingPlayerControls`' —
         // CONTROLLER, not EMPTY.
-        StaticCondition::IsDefendingPlayer { .. } => CharacteristicKinds::CONTROLLER,
+        StaticCondition::IsDefendingPlayer { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn => CharacteristicKinds::CONTROLLER,
         // CR 903.3 + CR 613.1b: commander designation is fixed at deck
         // construction; only the control scope is layer-writable.
         StaticCondition::ControlsCommander { .. }
@@ -2932,6 +2935,8 @@ fn entered_object_perturbs_static_condition(
         StaticCondition::DefendingPlayerControls { filter } => {
             matches_target_filter(state, entered_id, filter, ctx)
         }
+        // Settled when that player's turn ended.
+        StaticCondition::DefendingPlayerActedLastTurn => false,
         // Commander presence — conservatively perturb (a commander entering can
         // flip it; not worth a precise commander membership test here).
         StaticCondition::ControlsCommander { .. } => true,
@@ -3659,6 +3664,22 @@ fn evaluate_condition_inner(
                     None => FilterContext::from_source(state, source_id),
                 };
                 crate::game::filter::player_controls_matching(state, defending, filter, &ctx)
+            })
+        }
+        StaticCondition::DefendingPlayerActedLastTurn => {
+            use crate::game::combat::AttackTarget;
+            let attacking = context.recipient.unwrap_or(source_id);
+            let attacked = match context.declared_attack {
+                Some(AttackTarget::Player(player)) => Some(player),
+                // An attack on a planeswalker or a battle attacks no player.
+                Some(AttackTarget::Planeswalker(_) | AttackTarget::Battle(_)) => return true,
+                None => crate::game::combat::defending_player_for_attacker(state, attacking),
+            };
+            attacked.is_some_and(|defending| {
+                state
+                    .players
+                    .iter()
+                    .any(|player| player.id == defending && player.acted_during_last_turn)
             })
         }
         // CR 506.5: True when the source creature is the only attacking creature.
@@ -5474,7 +5495,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -5807,7 +5828,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
             ..
         }
         | QuantityRef::TargetObjectManaValue { filter }
-        | QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        | QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => {
             target_filter_reads_life_total(filter)
         }
 
@@ -6353,6 +6374,7 @@ fn static_condition_reads_life(condition: &StaticCondition) -> bool {
         | StaticCondition::SourceIsBlocking
         | StaticCondition::SourceIsBlocked
         | StaticCondition::IsMonarch { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::IsDefendingPlayer { .. }
         | StaticCondition::HasBoon { .. }
         // CR 122.1f: poison counters are player state, never a layer-writable
@@ -6475,6 +6497,7 @@ fn static_condition_reads_monarch(condition: &StaticCondition) -> bool {
         | StaticCondition::QuantityComparison { .. }
         | StaticCondition::QuantityQuality { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::SourceMatchesFilter { .. }
         | StaticCondition::TopOfLibraryMatches { .. }
         | StaticCondition::RecipientMatchesFilter { .. } => false,

@@ -2531,7 +2531,8 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             None => "coin flips this way".into(),
         },
         QuantityRef::TrackedSetSize => "cards moved".into(),
-        QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        QuantityRef::FilteredTrackedSetSize { filter, .. }
+        | QuantityRef::RepeatedProcessSetSize { filter } => {
             format!("filtered tracked set ({})", fmt_target(filter))
         }
         QuantityRef::ExiledFromHandThisResolution => "cards exiled from hand this way".into(),
@@ -5631,7 +5632,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::ProcessRadCounters
@@ -6584,6 +6585,9 @@ fn fmt_static_condition(cond: &StaticCondition) -> String {
         SC::ClassLevelGE { level } => format!("class level ≥ {level}"),
         SC::DefendingPlayerControls { filter } => {
             format!("defending player controls {}", fmt_target(filter))
+        }
+        SC::DefendingPlayerActedLastTurn => {
+            "defending player cast a spell or put a nontoken permanent onto the battlefield during their last turn".into()
         }
         SC::SourceAttackingAlone => "source is attacking alone".into(),
         SC::SourceIsAttacking => "source is attacking".into(),
@@ -13604,7 +13608,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -14270,6 +14274,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::CoinFlips { .. } => ("CoinFlips", Handled),
         QuantityRef::TrackedSetSize => ("TrackedSetSize", Handled),
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
+        QuantityRef::RepeatedProcessSetSize { .. } => ("RepeatedProcessSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),
         QuantityRef::LifeLost {
             player: _,
@@ -14585,6 +14590,7 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         // `combat::attacker_can_attack_target` rather than guess. The board census is
         // `filter::player_controls_matching` (CR 109.2 + CR 108.4).
         StaticCondition::DefendingPlayerControls { .. } => ("DefendingPlayerControls", Handled),
+        StaticCondition::DefendingPlayerActedLastTurn => ("DefendingPlayerActedLastTurn", Handled),
         // CR 506.5: resolved by `layers::evaluate_condition_inner` against the live
         // `combat.attackers` set. Every static-condition consumer (layers, combat's
         // `evaluate_condition_with_recipient` callers, `functioning_abilities`)

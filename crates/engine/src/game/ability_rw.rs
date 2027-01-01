@@ -2261,6 +2261,7 @@ fn legacy_static_condition(x: &StaticCondition) -> bool {
         | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
         | StaticCondition::IsPresent { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::HasCounters { .. }
         | StaticCondition::SourceIsTapped
         | StaticCondition::OpponentPoisonAtLeast { .. }
@@ -2440,7 +2441,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         // CR 608.2c: the resolution's placed-sticker record, not a frozen tag.
         | QuantityRef::NameStickerLetterCount {
@@ -3768,7 +3769,7 @@ fn legacy_effect(x: &Effect) -> bool {
         // Payload-less keyword action (reverse turn order, CR 103.1) — no
         // tag-bearing field and reads no per-object state.
         Effect::ReverseTurnOrder => false,
-        Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. } => false,
+        Effect::ExchangeZones { .. } | Effect::AuraSwap | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. } => false,
         Effect::SwapChosenLabels {
             first: _,
             second: _,
@@ -5730,7 +5731,7 @@ fn rw_effect(
         Effect::ChaosEnsues => (ext_write(StateKind::Other), None),
         // CR 103.1: reverse turn order writes global turn-direction state.
         Effect::ReverseTurnOrder => (ext_write(StateKind::Other), None),
-        Effect::ExchangeZones { .. } => (ext_write(StateKind::HandLibrary), None),
+        Effect::ExchangeZones { .. } | Effect::AuraSwap => (ext_write(StateKind::HandLibrary), None),
 
         // ---- Hand / library ----
         Effect::Draw { count, target: _ } => {
@@ -7841,7 +7842,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // carries its own stored value ⇒ refuse batch-T1 (fail-closed).
         QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ChosenNumber
         // CR 101.4 + CR 608.2d: the player-axis chosen-number read. Its producer
         // is a persisting `Effect::Choose`, whose own arm below already declares
@@ -8484,6 +8485,7 @@ fn rw_static_condition(x: &StaticCondition) -> RwProfile {
             None => reads_zone_membership(),
         },
         StaticCondition::DefendingPlayerControls { filter } => board_membership_read(filter),
+        StaticCondition::DefendingPlayerActedLastTurn => RwProfile::empty(),
         StaticCondition::QuantityComparison {
             lhs,
             rhs,

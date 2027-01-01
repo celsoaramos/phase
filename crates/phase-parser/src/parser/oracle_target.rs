@@ -7571,7 +7571,7 @@ pub(crate) fn scope_target_spell_phrase(filter: TargetFilter, phrase: &str) -> T
     scope_spell_targets_to_stack(filter, target_phrase_uses_spell_suffix(phrase))
 }
 
-fn target_phrase_mentions_spell_word(phrase: &str) -> bool {
+pub(crate) fn target_phrase_mentions_spell_word(phrase: &str) -> bool {
     // CR 109.2 + CR 109.2b: the word "spell" makes a head descriptor mean a spell
     // on the stack, but "this spell" / "that spell" is an anaphoric self-reference
     // to the source object inside a relative clause — NOT the target's head

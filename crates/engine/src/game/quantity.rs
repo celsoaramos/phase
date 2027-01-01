@@ -2829,6 +2829,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -3083,6 +3084,7 @@ pub(crate) fn static_condition_uses_unspent_mana(condition: &StaticCondition) ->
         | StaticCondition::RecipientHasCounters { .. }
         | StaticCondition::ClassLevelGE { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
@@ -3274,7 +3276,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -3484,7 +3486,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 608.2c: tracked-set members are addressed by identity and matched live.
-        QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => {
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 201.2 + CR 603.4: dedupe key is a characteristic read of its own.
@@ -3983,7 +3985,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -7725,6 +7727,30 @@ fn resolve_ref(
                 *destination,
                 &filter_ctx,
             )
+        }
+        // CR 608.2c: the finished passes' populations and the current pass's.
+        QuantityRef::RepeatedProcessSetSize { filter } => {
+            let mut members: Vec<ObjectId> = Vec::new();
+            let passes = state
+                .repeated_process
+                .iter()
+                .flat_map(|process| process.passes.iter().copied())
+                .chain(state.chain_tracked_set_id);
+            for set in passes {
+                for &id in state.tracked_object_sets.get(&set).into_iter().flatten() {
+                    if !members.contains(&id)
+                        && crate::game::filter::matches_target_filter(
+                            state,
+                            id,
+                            filter,
+                            &filter_ctx,
+                        )
+                    {
+                        members.push(id);
+                    }
+                }
+            }
+            usize_to_i32_saturating(members.len())
         }
         // CR 400.7 + CR 608.2c: Read the per-resolution counter populated by
         // ChangeZoneAll when it exiles cards from a hand. Used by "draws a card

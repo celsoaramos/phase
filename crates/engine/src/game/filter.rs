@@ -4038,7 +4038,8 @@ fn quantity_ref_contains_input(
             ..
         }
         | QuantityRef::TargetObjectManaValue { filter }
-        | QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        | QuantityRef::FilteredTrackedSetSize { filter, .. }
+        | QuantityRef::RepeatedProcessSetSize { filter } => {
             scalar_filter(filter, object_information_available, slot_context)
                 || filter_contains_input(
                     filter,

@@ -2877,6 +2877,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::RedistributeLifeTotals
         | EffectKind::ReverseTurnOrder
         | EffectKind::ExchangeZones
+        | EffectKind::AuraSwap
         | EffectKind::OpenAttractions
         | EffectKind::RollToVisitAttractions
         | EffectKind::AssembleContraptions

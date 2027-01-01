@@ -1470,6 +1470,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::ChaosEnsues => {}
         Effect::ReverseTurnOrder => {}
         Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
         | Effect::SplitBlockers { .. }
         | Effect::OfferFromOutside { .. } => {}
         Effect::RedistributeLifeTotals => {}

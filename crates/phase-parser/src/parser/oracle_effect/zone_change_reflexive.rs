@@ -27,8 +27,8 @@ use crate::types::zones::Zone;
 /// — the synchronous one and the resume after its player choice — publishes
 /// the zone change `verb` names into the ledger the gate reads. A positive
 /// allowlist of producers each covered by a runtime test on its paused path;
-/// an unlisted producer (a spellbook draft, an exile-until loop, a mill, a
-/// surveil, a mass move) fails closed.
+/// an unlisted producer (a spellbook draft, an exile-until loop, a surveil, a
+/// mass move) fails closed.
 fn publishes_event(effect: &Effect, verb: ThisWayVerb) -> bool {
     match verb {
         ThisWayVerb::Discard => matches!(effect, Effect::Discard { .. }),
@@ -39,8 +39,8 @@ fn publishes_event(effect: &Effect, verb: ThisWayVerb) -> bool {
         ThisWayVerb::EnterBattlefield => {
             matches!(effect, Effect::ChangeZone { .. } | Effect::Dig { .. })
         }
-        ThisWayVerb::Mill
-        | ThisWayVerb::PutIntoGraveyard
+        ThisWayVerb::Mill => matches!(effect, Effect::Mill { .. }),
+        ThisWayVerb::PutIntoGraveyard
         | ThisWayVerb::Destroy
         | ThisWayVerb::Return
         | ThisWayVerb::Counter

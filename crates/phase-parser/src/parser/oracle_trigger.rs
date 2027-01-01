@@ -1756,12 +1756,10 @@ fn attack_rider_source_independent(filter: TargetFilter) -> TargetFilter {
 /// fan-out in `matching_you_attack_events_by_attacked_player` already is the
 /// "one or more" ceiling. The corpus census 2026-12-05 finds 2 cards with this
 /// exact head — Bitter Work ("creatures with power 4 or greater") and Akiri,
-/// Fearless Voyager ("equipped creatures") — both printing "one or more". The
-/// open sibling is Rigo, Streetwise Mentor ("you attack a player or
-/// planeswalker with one or more creatures with power 1 or less"): this tail
-/// does not admit it, because its attacked object is `PlayerOrPlaneswalker`
-/// and `you_attack_binds_attacked_player` deliberately keeps that out of the
-/// per-object fan-out, so covering it is a follow-up, not a one-liner.
+/// Fearless Voyager ("equipped creatures") — both printing "one or more". Rigo,
+/// Streetwise Mentor ("you attack a player or planeswalker with one or more
+/// creatures with power 1 or less") is the sibling whose firing is one per
+/// attacked player or planeswalker (`you_attack_binds_destination`).
 ///
 /// A different threshold ("two or more ...") is not modelled HERE yet, and the
 /// head fails closed as `Unknown` rather than guessing; the matcher can
@@ -1828,6 +1826,12 @@ fn parse_you_attack_head(lower: &str) -> Option<YouAttackTail> {
 /// text still leaves the head unrecognized.
 fn parse_you_attack_player_object(rest: &str) -> OracleResult<'_, AttackTargetFilter> {
     alt((
+        // CR 508.3a: "a player or planeswalker" (Rigo, Streetwise Mentor) — each attacked
+        // player and each attacked planeswalker is a firing of its own.
+        value(
+            AttackTargetFilter::PlayerOrPlaneswalker,
+            tag(" a player or planeswalker"),
+        ),
         value(
             AttackTargetFilter::Player,
             tag::<_, _, OracleError<'_>>(" a player"),
@@ -10507,6 +10511,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::RecipientAttackingOwnerTarget { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
@@ -14991,6 +14996,23 @@ fn try_parse_ability_activation_trigger(lower: &str) -> Option<(TriggerMode, Tri
                     TypedFilter::new(TypeFilter::Planeswalker)
                         .properties(vec![FilterProp::IsChosenPlaneswalkerType]),
                 )),
+            ));
+        }
+        // CR 113.6k + CR 602.2: "of a card in your graveyard" (Neerdiv, Devious Diver) — one
+        // that functions there; where the card was is a fact of the activation.
+        if let Ok((rest, _)) =
+            tag::<_, _, OracleError<'_>>(" of a card in your graveyard").parse(rest)
+        {
+            return Ok((
+                rest,
+                Some(TargetFilter::Typed(TypedFilter::card().properties(vec![
+                    FilterProp::InZone {
+                        zone: Zone::Graveyard,
+                    },
+                    FilterProp::Owned {
+                        controller: ControllerRef::You,
+                    },
+                ]))),
             ));
         }
         // CR 602.1a + CR 205.3j: "of a <subtype> planeswalker" narrows the source
@@ -28758,6 +28780,28 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         def.valid_source = Some(becomes_target_source_filter(ControllerRef::You));
         def.life_amount = amount;
         return Some((TriggerMode::LifeLost, def));
+    }
+
+    // CR 119.3 + CR 120.3f: "whenever a white instant or sorcery spell causes you to gain
+    // life" (Firesong and Sunspeaker).
+    if let Ok((_, spell)) = all_consuming(delimited(
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        take_until(" causes you to gain life"),
+        tag(" causes you to gain life"),
+    ))
+    .parse(lower)
+    {
+        let noun = nom_primitives::parse_article(spell).map_or(spell, |(noun, _)| noun);
+        let (cause, unread) = parse_type_phrase_folding(noun);
+        if unread.trim().is_empty()
+            && matches!(cause, TargetFilter::Typed(_) | TargetFilter::Or { .. })
+        {
+            let mut def = make_base();
+            def.mode = TriggerMode::LifeGained;
+            def.valid_target = Some(TargetFilter::Controller);
+            def.valid_source = Some(cause);
+            return Some((TriggerMode::LifeGained, def));
+        }
     }
 
     if matches!(lower, "whenever you lose life" | "when you lose life") {

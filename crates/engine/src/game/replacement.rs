@@ -10588,6 +10588,13 @@ fn evaluate_replacement_condition(
             }
             _ => false,
         },
+        ReplacementCondition::FirstDrawEachTurn => match event {
+            ProposedEvent::Draw { player_id, .. } => state
+                .players
+                .iter()
+                .any(|p| p.id == *player_id && p.cards_drawn_this_turn == 0),
+            _ => false,
+        },
         // CR 502.3 + CR 502.4 + CR 614.1a + CR 805.4a: untap-step gate with
         // printed step-owner restriction. Permanents untap as a turn-based
         // action during the untap step, and no player receives priority then.

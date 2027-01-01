@@ -52,11 +52,12 @@ use crate::parser::oracle_nom::primitives as nom_primitives;
 use crate::parser::oracle_target::parse_type_phrase_folding;
 use crate::types::ability::{
     AbilityCondition, AbilityDefinition, AbilityKind, AdditionalCostOrigin, BidPrize, BidRivals,
-    CastFromZoneDriver, Chooser, Comparator, ContinuousModification, ControllerRef, DigRestOrder,
-    Effect, EffectOutcomeSignal, FilterProp, LibraryShuffleMode, MultiTargetSpec,
-    ObjectHistoryClaim, ObjectScope, PlayerFilter, PlayerScope, QuantityExpr, QuantityRef,
-    RepeatContinuation, RevealUntilDisposition, SacrificeSelection, SharedQuality, SubAbilityLink,
-    TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
+    CardCopyTemplate, CastFromZoneDriver, Chooser, Comparator, ContinuousModification,
+    ControllerRef, DigRestOrder, DigRestRemainder, DigSource, Effect, EffectOutcomeSignal,
+    EffectScope, FilterProp, LibraryShuffleMode, MultiTargetSpec, ObjectHistoryClaim, ObjectScope,
+    ObjectSelectionCardinality, PlayerFilter, PlayerScope, QuantityExpr, QuantityRef,
+    RepeatContinuation, RevealUntilDisposition, RuntimeHandler, SacrificeSelection, SharedQuality,
+    SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
     ZoneChoiceCandidateSource, ZoneOwner,
 };
 use crate::types::identifiers::TrackedSetId;
@@ -85,6 +86,12 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| one_exiled_one_kept(&lower, kind))
         .or_else(|| blockers_split_in_two(&lower, kind))
         .or_else(|| two_cards_offered(&lower, kind))
+        .or_else(|| echoed_per_namesake(&lower, kind))
+        .or_else(|| suspicion_passed_on(&lower, kind))
+        .or_else(|| milled_until(&lower, kind))
+        .or_else(|| back_with_a_milled_card(&lower, kind))
+        .or_else(|| copies_cast_one_by_one(&lower, kind))
+        .or_else(|| one_buried_one_back(&lower, kind))
     {
         return Some(block);
     }
@@ -103,6 +110,12 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
     .parse(&lower)
     .ok()?;
     Some(block)
+}
+
+/// A block whose head repeats: the clause built from a block has no place for a repetition,
+/// so the head goes one step down.
+fn under_a_head(kind: AbilityKind, def: AbilityDefinition) -> AbilityDefinition {
+    step(kind, Effect::NoOp, Some(def))
 }
 
 fn step(kind: AbilityKind, effect: Effect, next: Option<AbilityDefinition>) -> AbilityDefinition {
@@ -216,17 +229,19 @@ fn shuffle_the_rest_of_hand(kept: Kept, kind: AbilityKind) -> AbilityDefinition 
 // A reveal that also stops after X cards
 // ---------------------------------------------------------------------------
 
+fn sought_type(input: &str) -> OracleResult<'_, TypeFilter> {
+    alt((
+        value(TypeFilter::Artifact, tag("artifact")),
+        value(TypeFilter::Creature, tag("creature")),
+        value(TypeFilter::Land, tag("land")),
+    ))
+    .parse(input)
+}
+
 fn parse_card_type(input: &str) -> OracleResult<'_, TypeFilter> {
     preceded(
         alt((tag("an "), tag("a "))),
-        terminated(
-            alt((
-                value(TypeFilter::Artifact, tag("artifact")),
-                value(TypeFilter::Creature, tag("creature")),
-                value(TypeFilter::Land, tag("land")),
-            )),
-            tag(" card"),
-        ),
+        terminated(sought_type, tag(" card")),
     )
     .parse(input)
 }
@@ -1531,4 +1546,390 @@ fn two_cards_offered(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition
     let mut block = step(kind, Effect::OfferFromOutside { standing: None }, None);
     block.optional = true;
     Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// The land's mana again for each of its namesakes
+// ---------------------------------------------------------------------------
+
+/// "… add an additional one mana of any type that land produced for each other land you
+/// control with the same name as it" (Sasaya's Essence) — CR 106.12a: one mana, of a type
+/// picked anew, for each of them.
+fn echoed_per_namesake(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("add an additional one mana of any type that land produced"),
+        tag(" for each other land you control with the same name as it"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut echo = parse_effect_chain("add one mana of any type that land produced", kind);
+    if !matches!(*echo.effect, Effect::Mana { .. }) {
+        return None;
+    }
+    let tapped = || Box::new(TargetFilter::TriggeringSource);
+    let mut namesakes = TypedFilter::new(TypeFilter::Land).controller(ControllerRef::You);
+    namesakes.properties = vec![
+        FilterProp::DistinctFrom {
+            reference: tapped(),
+        },
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(tapped()),
+            relation: Default::default(),
+        },
+    ];
+    echo.repeat_for = Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(namesakes),
+        },
+    });
+    Some(under_a_head(kind, echo))
+}
+
+// ---------------------------------------------------------------------------
+// Another creature takes the blame
+// ---------------------------------------------------------------------------
+
+/// "You may suspect one of the other creatures. If you do, this creature is no longer
+/// suspected." (Frantic Scapegoat) — CR 608.2d: one of the creatures that entered, chosen as
+/// this resolves.
+fn suspicion_passed_on(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        opt(alt((
+            tag("if ~ is suspected, "),
+            tag("if this creature is suspected, "),
+        ))),
+        opt(tag("you may ")),
+        tag("suspect one of the other creatures. if you do, "),
+        alt((tag("~"), tag("this creature"))),
+        tag(" is no longer suspected"),
+    ))
+    .parse(lower);
+    let (_, (while_suspected, offered, ..)) = parsed.ok()?;
+    let performed = || {
+        Some(AbilityCondition::EffectOutcome {
+            signal: EffectOutcomeSignal::OptionalEffectPerformed,
+        })
+    };
+    let mut cleared = step(
+        kind,
+        Effect::Unsuspect {
+            target: TargetFilter::SelfRef,
+            scope: EffectScope::Single,
+        },
+        None,
+    );
+    cleared.condition = performed();
+    let mut blamed = step(
+        kind,
+        Effect::Suspect {
+            target: TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+            scope: EffectScope::All,
+        },
+        Some(cleared),
+    );
+    blamed.condition = performed();
+    let mut pick = step(
+        kind,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter: TargetFilter::Typed(
+                TypedFilter::creature().properties(vec![FilterProp::TriggerBatchMember]),
+            ),
+            min: 1,
+            max: Some(1),
+            cardinality: Some(ObjectSelectionCardinality::Exactly { count: 1 }),
+            eligibility: None,
+            constraint: None,
+        },
+        Some(blamed),
+    );
+    pick.condition = while_suspected.map(|_| AbilityCondition::SourceMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::Suspected])),
+    });
+    // The trigger itself is offered when its own "you may" was read there.
+    pick.optional = offered.is_some();
+    Some(pick)
+}
+
+// ---------------------------------------------------------------------------
+// Milling one card at a time
+// ---------------------------------------------------------------------------
+
+/// "Target opponent mills a card, then repeats this process until a creature card or X cards
+/// have been put into their graveyard this way, whichever comes first. If one or more
+/// creature cards were put into that graveyard this way, sacrifice this artifact and put one
+/// of them onto the battlefield under your control." (Helm of Obedience)
+///
+/// CR 608.2c + CR 614.6: each pass is a mill of its own, and a card a replacement sent
+/// elsewhere was not put into the graveyard, so the process goes on past it. CR 609.3: it
+/// ends with the library, when a pass can't mill.
+fn milled_until(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    fn sentence(input: &str) -> OracleResult<'_, TypeFilter> {
+        let (input, _) = (
+            tag("target opponent mills a card"),
+            alt((tag(", then "), tag(". then "), tag(". "))),
+            tag("repeats this process until "),
+        )
+            .parse(input)?;
+        let (input, sought) = parse_card_type(input)?;
+        let (input, _) = tag(" or x cards have been put into their graveyard this way, whichever comes first. if one or more ").parse(input)?;
+        let (rest, found) = sought_type(input)?;
+        if sought != found {
+            return Err(oracle_err(input));
+        }
+        let (input, _) = (
+            tag(" cards were put into that graveyard this way, sacrifice "),
+            alt((tag("~"), tag("this artifact"))),
+            clause_joint,
+            opt(tag("and ")),
+            tag("put one of them onto the battlefield under your control"),
+        )
+            .parse(rest)?;
+        Ok((input, sought))
+    }
+    let (_, sought) = all_consuming(sentence).parse(lower).ok()?;
+    let in_graveyard = |sought: TypeFilter| {
+        TargetFilter::Typed(
+            TypedFilter::new(sought).properties(vec![FilterProp::InZone {
+                zone: Zone::Graveyard,
+            }]),
+        )
+    };
+    let found = AbilityCondition::ZoneChangedThisWay {
+        filter: TargetFilter::Typed(TypedFilter::new(sought.clone())),
+        destination: Some(Zone::Graveyard),
+        arrival_controller: None,
+    };
+    let mut put = move_to(
+        Zone::Battlefield,
+        TargetFilter::TrackedSetFiltered {
+            id: TrackedSetId(0),
+            filter: Box::new(in_graveyard(sought)),
+            caused_by: Some(ThisWayCause::Milled),
+        },
+        None,
+    );
+    if let Effect::ChangeZone { enters_under, .. } = &mut put {
+        *enters_under = Some(ControllerRef::You);
+    }
+    let mut put = step(kind, put, None);
+    put.sub_link = SubAbilityLink::ContinuationStep;
+    let mut sacrifice = step(
+        kind,
+        Effect::Sacrifice {
+            target: TargetFilter::SelfRef,
+            count: SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
+            min_count: 0,
+        },
+        Some(put),
+    );
+    sacrifice.condition = Some(found.clone());
+    // The predicate decides whether the process repeats; this marks where it ends.
+    let again = step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::RepeatProcess,
+        },
+        Some(sacrifice),
+    );
+    let goes_on = AbilityCondition::And {
+        conditions: vec![
+            AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::PreviousEffectCount,
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            },
+            AbilityCondition::Not {
+                condition: Box::new(found),
+            },
+            AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::RepeatedProcessSetSize {
+                        filter: Box::new(in_graveyard(TypeFilter::Card)),
+                    },
+                },
+                comparator: Comparator::LT,
+                rhs: QuantityExpr::Ref {
+                    qty: QuantityRef::Variable {
+                        name: "X".to_string(),
+                    },
+                },
+            },
+        ],
+    };
+    let mut mill = parse_effect_chain("target opponent mills a card", kind);
+    if !matches!(*mill.effect, Effect::Mill { .. }) || mill.sub_ability.is_some() {
+        return None;
+    }
+    mill.sub_ability = Some(Box::new(again));
+    mill.repeat_until = Some(RepeatContinuation::WhileCondition {
+        condition: Box::new(goes_on),
+        max_iterations: None,
+    });
+    Some(mill)
+}
+
+// ---------------------------------------------------------------------------
+// The card and one it milled, returned together
+// ---------------------------------------------------------------------------
+
+/// "Return this card to its owner's hand and up to one creature card milled this way to the
+/// battlefield under your control." (Avatar Destiny) — CR 608.2c: one verb, two returns.
+fn back_with_a_milled_card(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((
+            tag("return "),
+            alt((tag("~"), tag("this card"))),
+            tag(" to its owner's hand"),
+        )),
+        clause_joint,
+        opt(tag("return ")),
+        tag("up to one "),
+        sought_type,
+        tag(" card milled this way to the battlefield under your control"),
+    ))
+    .parse(lower);
+    let (_, (own, _, _, _, sought, _)) = parsed.ok()?;
+    let mut own = parse_effect_chain(own, kind);
+    if own.sub_ability.is_some() {
+        return None;
+    }
+    let mut milled = move_to(
+        Zone::Battlefield,
+        TargetFilter::TrackedSetFiltered {
+            id: TrackedSetId(0),
+            filter: Box::new(TargetFilter::Typed(TypedFilter::new(sought))),
+            caused_by: Some(ThisWayCause::Milled),
+        },
+        None,
+    );
+    if let Effect::ChangeZone {
+        enters_under,
+        up_to,
+        ..
+    } = &mut milled
+    {
+        *enters_under = Some(ControllerRef::You);
+        *up_to = true;
+    }
+    own.sub_ability = Some(Box::new(step(kind, milled, None)));
+    Some(own)
+}
+
+// ---------------------------------------------------------------------------
+// Copies of several exiled cards, cast for their costs
+// ---------------------------------------------------------------------------
+
+/// "Exile any number of target … cards from your graveyard. Copy them. You may cast any
+/// number of the copies." (The Tale of Tamiyo) — CR 707.12: each card's copy is created in
+/// exile and cast there, its costs paid, or left to cease to exist (CR 707.12a).
+fn copies_cast_one_by_one(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(terminated(
+        recognize((
+            tag("exile any number of target "),
+            take_until(". copy them"),
+        )),
+        tag(". copy them. you may cast any number of the copies"),
+    ))
+    .parse(lower);
+    let (_, exiled) = parsed.ok()?;
+    let mut exile = parse_effect_chain(exiled, kind);
+    if !matches!(
+        *exile.effect,
+        Effect::ChangeZone {
+            destination: Zone::Exile,
+            ..
+        }
+    ) || exile.sub_ability.is_some()
+    {
+        return None;
+    }
+    let mut cast = parse_effect_chain("you may cast that card", kind);
+    let Effect::CastFromZone { target, driver, .. } = &mut *cast.effect else {
+        return None;
+    };
+    *target = TargetFilter::LastCreated;
+    *driver = CastFromZoneDriver::DuringResolution;
+    cast.optional = true;
+    cast.target_choice_timing = TargetChoiceTiming::Resolution;
+    cast.sub_link = SubAbilityLink::ContinuationStep;
+    let mut copy = step(
+        kind,
+        Effect::CreateCardCopyByName {
+            name: None,
+            template: CardCopyTemplate::Object {
+                of: TargetFilter::ParentTarget,
+            },
+            destination: Zone::Exile,
+            count: QuantityExpr::Fixed { value: 1 },
+        },
+        Some(cast),
+    );
+    copy.repeat_for = Some(QuantityExpr::Ref {
+        qty: QuantityRef::TrackedSetSize,
+    });
+    exile.sub_ability = Some(Box::new(copy));
+    Some(exile)
+}
+
+// ---------------------------------------------------------------------------
+// Two cards looked at, one of them buried
+// ---------------------------------------------------------------------------
+
+/// "Look at the top two cards of your library. Put one of them into your graveyard [and the
+/// other back on top of your library]." (Jace, the Living Guildpact; Scion of Halaster) —
+/// CR 608.2d: one of them, chosen as this resolves. CR 701.20e: a card looked at hasn't left
+/// the library, so the other one stays where it is, named or not.
+fn one_buried_one_back(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        delimited(
+            tag("look at the top "),
+            nom_primitives::parse_number,
+            tag(" cards of your library"),
+        ),
+        clause_joint,
+        opt(tag("then ")),
+        tag("put one of them into your graveyard"),
+        opt((
+            clause_joint,
+            opt(tag("put ")),
+            alt((tag("the other"), tag("the rest"))),
+            tag(" back on top of your library"),
+        )),
+    ))
+    .parse(lower);
+    let (_, (seen, ..)) = parsed.ok()?;
+    Some(step(
+        kind,
+        Effect::Dig {
+            player: TargetFilter::Controller,
+            count: QuantityExpr::Fixed {
+                value: i32::try_from(seen).ok()?,
+            },
+            destination: Some(Zone::Graveyard),
+            keep_count: Some(1),
+            keep_count_expr: None,
+            up_to: false,
+            filter: TargetFilter::Any,
+            rest_destination: None,
+            rest_remainder: DigRestRemainder::StayInLibrary,
+            rest_split_top_count: None,
+            rest_order: DigRestOrder::Preserve,
+            reveal: false,
+            enter_tapped: false,
+            enters_attacking: false,
+            source: DigSource::Library,
+            enter_with_counters: Vec::new(),
+            conditional_enter_with_counters: Vec::new(),
+            second_keep: None,
+            constraint: None,
+            selection: Default::default(),
+        },
+        None,
+    ))
 }

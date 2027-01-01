@@ -225,6 +225,10 @@ pub struct Player {
     /// conditions (I Bask in Your Silent Awe).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub opponent_spells_cast_since_own_last_turn: u32,
+    /// CR 500.1 + CR 508.1c: whether this player cast a spell or put a nontoken permanent onto
+    /// the battlefield during the last turn they took (Arboria). Latched as that turn ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acted_during_last_turn: bool,
     /// CR 503.1a: the game moments (timestamp counter) this player's two most
     /// recent upkeeps began, the older first. "Since your last upkeep" in an
     /// ability of the current upkeep reads from the older one.
@@ -376,6 +380,7 @@ impl Default for Player {
             cards_drawn_last_turn: 0,
             noncombat_damage_taken_last_turn: false,
             opponent_spells_cast_since_own_last_turn: 0,
+            acted_during_last_turn: false,
             upkeeps_began_at: [None; 2],
             counters_lost_this_turn: Vec::new(),
             ventures_this_turn: 0,

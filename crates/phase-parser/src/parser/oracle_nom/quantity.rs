@@ -5318,6 +5318,20 @@ pub fn objects_filter_zone_is_unambiguous(filter: &TargetFilter) -> bool {
     }
 }
 
+/// "[noncreature] spells you've cast this turn" — the filter over those spells, `None` when
+/// any spell counts.
+pub(crate) fn parse_spells_cast_this_turn(input: &str) -> OracleResult<'_, Option<TargetFilter>> {
+    let (rest, source) = parse_turn_journal_source(input)?;
+    match source {
+        CardTypeSetSource::TurnJournal {
+            journal: TurnJournalKind::SpellsCast,
+            scope: CountScope::Controller,
+            filter,
+        } => Ok((rest, filter)),
+        _ => Err(oracle_err(input)),
+    }
+}
+
 /// CR 601.2a + CR 112.1: the per-turn cast journal as a population —
 /// "\[\<qualifier\> \]spell\[s\] you\['ve\] cast this turn".
 ///
