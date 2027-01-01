@@ -268,6 +268,7 @@ mod tests {
                 pile_source: engine::types::ability::PileSource::Battlefield,
                 unchosen_pile_effect: None,
                 layout: Default::default(),
+                partitioner: engine::types::ability::PilePartitioner::Subject,
             },
         );
         main_ability.sub_ability = None;

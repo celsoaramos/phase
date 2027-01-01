@@ -11263,6 +11263,50 @@ fn damage_recipient_performed_this_way(
     ))
 }
 
+/// CR 608.2d + CR 109.5: "each opponent who didn't" after an offer made to each
+/// player of a scope ("each opponent may discard a card or sacrifice a
+/// permanent … Zoyowa deals 3 damage to each opponent who didn't" — Zoyowa
+/// Lava-Tongue): the recipients are the players who declined it. The offer may
+/// be restated ("who didn't sacrifice a permanent or discard a card this way" —
+/// Osseous Sticktwister). Declines when no offer comes right before.
+fn damage_recipient_declined_offer<'a>(
+    input: &'a str,
+    relation: crate::types::ability::PlayerRelation,
+    offer_scope: Option<&PlayerFilter>,
+) -> OracleResult<'a, PlayerFilter> {
+    if offer_scope.is_none() {
+        return Err(oracle_err(input));
+    }
+    let restated_option = (
+        alt((tag("sacrifice "), tag("discard "))),
+        separated_list1(
+            tag(" "),
+            verify(nom::character::complete::alpha1, |word: &str| {
+                !matches!(word, "or" | "this")
+            }),
+        ),
+    );
+    let (rest, _) = (
+        tag("who didn't"),
+        opt((
+            tag(" "),
+            separated_list1(tag(" or "), restated_option),
+            tag(" this way"),
+        )),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::PerformedActionThisWay {
+                relation: crate::types::ability::PlayerRelation::All,
+                action: crate::types::event_kinds::PlayerActionKind::AcceptedOptionalEffect,
+            }),
+            relation,
+        },
+    ))
+}
+
 pub(super) fn parse_damage_player_scope(
     input: &str,
 ) -> nom::IResult<&str, PlayerFilter, OracleError<'_>> {
@@ -15691,6 +15735,23 @@ fn bind_granter_damage_subject(lower: &str, effect: &mut Effect) {
     }
 }
 
+/// CR 120.1: "[the] [amount of] damage [already] dealt to it [this turn]" —
+/// the damage records of the object "it" names.
+fn parse_damage_dealt_to_it_this_turn(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            opt(tag("the ")),
+            opt(tag("amount of ")),
+            tag("damage "),
+            opt(tag("already ")),
+            tag("dealt to it"),
+            opt(tag(" this turn")),
+        ),
+    )
+    .parse(input)
+}
+
 fn try_parse_damage_with_remainder_body<'a>(
     text: &'a str,
     lower: &'a str,
@@ -15844,7 +15905,28 @@ fn try_parse_damage_with_remainder_body<'a>(
             {
                 return Some((effect, ""));
             }
-            let qty = recipient_zone_count
+            // CR 120.1 + CR 608.2c: "deals damage to target creature equal to
+            // the damage already dealt to it this turn" (Whipkeeper) — the
+            // pronoun names the declared recipient, the nearest antecedent, so
+            // the count reads the damage records of the target, not the source.
+            let recipient_damage_so_far = (syntax == TargetSyntax::TargetKeyword
+                && recipient_rest.trim().is_empty()
+                && matches!(recipient, TargetFilter::Typed(_))
+                && all_consuming(parse_damage_dealt_to_it_this_turn)
+                    .parse(amount_phrase)
+                    .is_ok())
+            .then(|| QuantityExpr::Ref {
+                qty: QuantityRef::DamageDealtThisTurn {
+                    source: Box::new(TargetFilter::Any),
+                    target: Box::new(TargetFilter::ParentTarget),
+                    aggregate: AggregateFunction::Sum,
+                    group_by: None,
+                    damage_kind: crate::types::ability::DamageKindFilter::Any,
+                    channel: crate::types::ability::DamageChannel::Total,
+                },
+            });
+            let qty = recipient_damage_so_far
+                .or(recipient_zone_count)
                 .or_else(|| match scope {
                     Some(scope) => ctx.with_player_scope(scope, parse_amount),
                     None => parse_amount(ctx),
@@ -16222,11 +16304,19 @@ fn try_parse_damage_with_remainder_body<'a>(
                 .parse(rem)
                 .is_ok()
             {
+                let offer_scope = ctx.chain_prior_offer_scope.clone();
                 let narrowed = damage_player_relation(&player_filter).and_then(|relation| {
                     all_consuming(terminated(
                         preceded(
                             multispace0,
                             alt((
+                                |input| {
+                                    damage_recipient_declined_offer(
+                                        input,
+                                        relation,
+                                        offer_scope.as_ref(),
+                                    )
+                                },
                                 |input| damage_recipient_performed_this_way(input, relation),
                                 |input| super::parse_player_relative_clause(input, relation, ctx),
                             )),

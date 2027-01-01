@@ -1310,7 +1310,9 @@ fn an_upkeep_library_top_arrangement_is_not_held_while_the_draw_is_ahead() {
             edit: Some(|ability| {
                 ability
                     .activation_restrictions
-                    .push(ActivationRestriction::MaxTimesEachTurn { count: 2 });
+                    .push(ActivationRestriction::MaxTimesEachTurn {
+                        count: engine::types::ability::QuantityExpr::Fixed { value: 2 },
+                    });
             }),
             ..row(
                 "Watchful Automaton, at most twice each turn, pristine upkeep",

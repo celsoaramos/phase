@@ -5951,6 +5951,7 @@ mod tests {
             pile_source: crate::types::ability::PileSource::Battlefield,
             unchosen_pile_effect: None,
             layout: Default::default(),
+            partitioner: crate::types::ability::PilePartitioner::Subject,
         };
         walk_effect(&piles, &mut names);
 

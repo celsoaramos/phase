@@ -90624,6 +90624,7 @@ fn counter_gate_rebind_reaches_separate_into_piles_both_sides() {
             event_context_put_counter(TargetFilter::Any),
         ))),
         layout: Default::default(),
+        partitioner: crate::types::ability::PilePartitioner::Subject,
     };
     rebind_event_context_amount_counts(&mut effect, &gate_qty);
     let Effect::SeparateIntoPiles {
@@ -111020,6 +111021,52 @@ mod bare_pronoun_after_object_creation_tests {
         }
     }
 
+    /// CR 608.2d + CR 109.5: "each opponent who didn't" after an offer to each opponent
+    /// names the opponents who declined it, bare or with the offer restated.
+    #[test]
+    fn damage_to_each_opponent_who_didnt_reads_the_declined_offer() {
+        for text in [
+            "Each opponent may discard a card or sacrifice a permanent of their choice. Row deals 3 damage to each opponent who didn't.",
+            "Each opponent may sacrifice a nonland permanent of their choice or discard a card. Then Row deals 2 damage to each opponent who didn't sacrifice a permanent or discard a card this way.",
+        ] {
+            let json = chain_json(text);
+            let mut damage = Vec::new();
+            effect_nodes(&json, "DamageEachPlayer", &mut damage);
+            assert_eq!(damage.len(), 1, "reach guard: the damage node: {text}: {json}");
+            assert_eq!(
+                damage[0]["player_filter"],
+                serde_json::json!({
+                    "type": "AllExcept",
+                    "exclude": {
+                        "type": "PerformedActionThisWay",
+                        "relation": { "type": "All" },
+                        "action": "AcceptedOptionalEffect"
+                    },
+                    "relation": { "type": "Opponent" }
+                }),
+                "{text}: {json}"
+            );
+            assert_eq!(json[0]["optional"], true, "the offer stays a may: {text}: {json}");
+        }
+    }
+
+    /// Without an offer right before it, "who didn't" names no one and fails closed.
+    #[test]
+    fn damage_to_each_opponent_who_didnt_without_an_offer_fails_closed() {
+        for text in [
+            "Each opponent discards a card. Row deals 3 damage to each opponent who didn't.",
+            "Row deals 3 damage to each opponent who didn't.",
+        ] {
+            let json = chain_json(text);
+            let mut damage = Vec::new();
+            effect_nodes(&json, "DamageEachPlayer", &mut damage);
+            assert!(damage.is_empty(), "{text}: {json}");
+            let mut gaps = Vec::new();
+            effect_nodes(&json, "Unimplemented", &mut gaps);
+            assert!(!gaps.is_empty(), "the clause stays a gap: {text}: {json}");
+        }
+    }
+
     /// CR 115.1 + CR 608.2d: a target opponent narrowed by a relative clause is still one
     /// player, so a following "they may" names that opponent and offers the may to them.
     #[test]
@@ -131109,6 +131156,240 @@ fn announce_locked_where_x_count_slot_reads_the_announced_x() {
     };
     assert_ne!(*count, x, "an unlocked count is bound in the slot");
     assert!(unlocked.announced_x.is_none());
+}
+
+/// CR 115.1c + CR 115.4 + CR 608.2c: "Choose any target, then … ~ deals damage
+/// to that permanent or player" — the damage names the target the designation
+/// declared, not a player chosen anew (Heretic's Punishment). Without a
+/// designation earlier in the ability, the recipient is left as read.
+#[test]
+fn damage_to_that_permanent_or_player_binds_the_designated_target() {
+    let def = parse_effect_chain(
+        "Choose any target, then mill three cards. ~ deals damage to that permanent or player equal to the greatest mana value among the milled cards.",
+        AbilityKind::Activated,
+    );
+    assert_eq!(
+        *def.effect,
+        Effect::TargetOnly {
+            target: TargetFilter::Any
+        }
+    );
+    let mill = def.sub_ability.as_deref().expect("mill follows");
+    assert!(
+        matches!(&*mill.effect, Effect::Mill { .. }),
+        "{:?}",
+        mill.effect
+    );
+    let damage = mill.sub_ability.as_deref().expect("damage follows");
+    let Effect::DealDamage { target, amount, .. } = &*damage.effect else {
+        panic!("{:?}", damage.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTargetSlot { index: 0 });
+    assert_eq!(damage.declares_chosen_group, None);
+    assert!(
+        matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(_)
+            }
+        ),
+        "{amount:?}"
+    );
+
+    // Erratic Explosion: the reveal in between names other cards, and the
+    // damage still reads the declared slot.
+    let erratic = parse_effect_chain(
+        "Choose any target. Reveal cards from the top of your library until you reveal a nonland card. ~ deals damage equal to that card's mana value to that permanent or player.",
+        AbilityKind::Spell,
+    );
+    let reveal = erratic.sub_ability.as_deref().expect("reveal follows");
+    let damage = reveal.sub_ability.as_deref().expect("damage follows");
+    let Effect::DealDamage { target, .. } = &*damage.effect else {
+        panic!("{:?}", damage.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTargetSlot { index: 0 });
+
+    let undesignated = parse_effect_chain(
+        "Mill three cards. ~ deals 2 damage to that permanent or player.",
+        AbilityKind::Activated,
+    );
+    let damage = undesignated.sub_ability.as_deref().expect("damage follows");
+    let Effect::DealDamage { target, .. } = &*damage.effect else {
+        panic!("{:?}", damage.effect);
+    };
+    assert!(
+        !matches!(
+            target,
+            TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
+        ),
+        "{target:?}"
+    );
+}
+
+/// CR 120.1 + CR 608.2c: "deals damage to target creature equal to the damage
+/// already dealt to it this turn" (Whipkeeper) — "it" is the declared
+/// recipient, so the count reads that target's damage records. A recipient
+/// that is not a declared object target leaves the pronoun's ordinary reading.
+#[test]
+fn damage_equal_to_damage_dealt_to_it_reads_the_declared_recipient() {
+    use crate::types::ability::{DamageChannel, DamageKindFilter};
+
+    let def = parse_effect_chain(
+        "~ deals damage to target creature equal to the damage already dealt to it this turn.",
+        AbilityKind::Activated,
+    );
+    let Effect::DealDamage { amount, target, .. } = &*def.effect else {
+        panic!("{:?}", def.effect);
+    };
+    assert!(matches!(target, TargetFilter::Typed(_)), "{target:?}");
+    assert_eq!(
+        *amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::DamageDealtThisTurn {
+                source: Box::new(TargetFilter::Any),
+                target: Box::new(TargetFilter::ParentTarget),
+                aggregate: AggregateFunction::Sum,
+                group_by: None,
+                damage_kind: DamageKindFilter::Any,
+                channel: DamageChannel::Total,
+            }
+        }
+    );
+
+    let each = parse_effect_chain(
+        "~ deals damage to each opponent equal to the damage already dealt to it this turn.",
+        AbilityKind::Activated,
+    );
+    assert!(
+        !format!("{:?}", each.effect).contains("ParentTarget"),
+        "{:?}",
+        each.effect
+    );
+}
+
+/// CR 101.4 + CR 608.2c + CR 109.5: "Each player with the highest number loses
+/// that much life. If you are one of those players, …" (Menacing Ogre) — "that
+/// much" is each such player's own chosen number, and the gate asks whether
+/// you are among the players the clause before named. With no earlier player
+/// scope, "those players" has no antecedent and the gate is not read.
+#[test]
+fn one_of_those_players_gate_reads_the_prior_player_scope() {
+    let def = parse_effect_chain(
+        "Each player secretly chooses a number. Then those numbers are revealed. Each player with the highest number loses that much life. If you are one of those players, draw a card.",
+        AbilityKind::Spell,
+    );
+    let lose = def
+        .sub_ability
+        .as_deref()
+        .and_then(|reveal| reveal.sub_ability.as_deref())
+        .expect("reveal then life loss");
+    let Effect::LoseLife { amount, .. } = &*lose.effect else {
+        panic!("{:?}", lose.effect);
+    };
+    assert_eq!(
+        *amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::PlayerChosenNumber {
+                player: PlayerScope::ScopedPlayer,
+            }
+        }
+    );
+    let scope = lose.player_scope.clone().expect("highest-number scope");
+    let draw = lose.sub_ability.as_deref().expect("gated draw");
+    assert!(
+        matches!(&*draw.effect, Effect::Draw { .. }),
+        "{:?}",
+        draw.effect
+    );
+    assert_eq!(
+        draw.condition,
+        Some(AbilityCondition::ScopedPlayerMatches { filter: scope })
+    );
+
+    let bare = parse_effect_chain(
+        "If you are one of those players, draw a card.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !format!("{bare:?}").contains("ScopedPlayerMatches"),
+        "{bare:?}"
+    );
+}
+
+/// CR 201.4a + CR 205.2a: the characteristic of "choose a <characteristic> card
+/// name" — one card type, one negated card type, or negated card types that
+/// must all hold. A supertype or a list mixing a plain type has no single type
+/// filter and is refused.
+#[test]
+fn card_name_choice_characteristic_reads_card_type_lists() {
+    use crate::types::ability::TypeFilter;
+    let read = |text: &str| {
+        super::parse_open_card_name_choice(text)
+            .ok()
+            .filter(|(rest, _)| rest.is_empty())
+            .map(|(_, characteristic)| characteristic)
+    };
+    assert_eq!(
+        read("an artifact card name"),
+        Some(Some(TypeFilter::Artifact))
+    );
+    assert_eq!(
+        read("a nonland card name"),
+        Some(Some(TypeFilter::Non(Box::new(TypeFilter::Land))))
+    );
+    assert_eq!(
+        read("a nonartifact, nonland card name"),
+        Some(Some(TypeFilter::Non(Box::new(TypeFilter::AnyOf(vec![
+            TypeFilter::Artifact,
+            TypeFilter::Land,
+        ])))))
+    );
+    assert_eq!(
+        read("a noncreature, nonland card name"),
+        Some(Some(TypeFilter::Non(Box::new(TypeFilter::AnyOf(vec![
+            TypeFilter::Creature,
+            TypeFilter::Land,
+        ])))))
+    );
+    assert_eq!(read("a card name"), Some(None));
+    assert_eq!(read("any card name"), Some(None));
+    assert_eq!(read("a nonbasic land card name"), None);
+    assert_eq!(read("a creature, nonland card name"), None);
+}
+
+/// CR 602.5b: "Activate no more times each turn than <quantity>" (Withering
+/// Wisps) records a per-turn activation limit read from the game; "no more
+/// than twice each turn" keeps its fixed limit.
+#[test]
+fn activation_limit_each_turn_reads_a_quantity() {
+    use crate::types::ability::ActivationRestriction;
+    let limits = |oracle: &str| {
+        let parsed = parse_oracle_text(oracle, "Probe", &[], &["Enchantment".to_string()], &[]);
+        parsed.abilities[0]
+            .activation_restrictions
+            .iter()
+            .filter_map(|r| match r {
+                ActivationRestriction::MaxTimesEachTurn { count } => Some(count.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let dynamic = limits(
+        "{B}: ~ deals 1 damage to each player. Activate no more times each turn than the number of snow Swamps you control.",
+    );
+    assert!(
+        matches!(
+            dynamic.as_slice(),
+            [QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { .. }
+            }]
+        ),
+        "{dynamic:?}"
+    );
+    assert_eq!(
+        limits("{B}: ~ deals 1 damage to each player. Activate no more than twice each turn."),
+        vec![QuantityExpr::Fixed { value: 2 }]
+    );
 }
 
 /// CR 608.2c + CR 701.20a: a trailing "if you revealed it this way" after an

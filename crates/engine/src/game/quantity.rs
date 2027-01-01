@@ -2885,6 +2885,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
@@ -3328,6 +3329,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
@@ -3703,6 +3705,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         // CR 903.4: color identity is fixed by the printed card.
         | QuantityRef::ColorsInCommandersColorIdentity
@@ -4037,6 +4040,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
@@ -8834,6 +8838,12 @@ fn resolve_ref(
         // it through the reflexive prompt; it is never read from an object.
         // Sizes the reflexive "choose up to that many" modal cap (CR 700.2d
         // clamps it to mode_count).
+        // CR 608.2c + CR 602.5b: the resolving ability's own use count this turn.
+        QuantityRef::AbilityUseCountThisTurn { tally } => ability
+            .and_then(|ability| {
+                crate::game::effects::ability_use_count_this_turn(state, ability, *tally)
+            })
+            .map_or(0, u32_to_i32_saturating),
         QuantityRef::TimesCostPaidThisResolution => u32_to_i32_saturating(
             state
                 .active_repeated_optional_payment_frame()
@@ -9527,6 +9537,25 @@ fn damage_record_target_matches(
                     let identity = source.identity.reference;
                     return object_id == identity.object_id
                         && record.target_incarnation == Some(identity.incarnation);
+                }
+            }
+            // CR 115.1 + CR 400.7 + CR 608.2c: "the damage already dealt to it
+            // this turn", "it" being the ability's own declared object target
+            // (Whipkeeper). The records are matched against that target as it
+            // is now: an object that left and returned is a new object, which
+            // wasn't dealt the earlier damage. A pinned creation-time target
+            // (a tracked-set continuation) keeps the generic filter reading.
+            if let (TargetFilter::ParentTarget, Some(ability)) = (filter, ability) {
+                if ability.target_incarnations.is_empty() {
+                    return ability
+                        .targets
+                        .iter()
+                        .any(|target| *target == TargetRef::Object(object_id))
+                        && state.objects.get(&object_id).is_some_and(|object| {
+                            record
+                                .target_incarnation
+                                .is_none_or(|incarnation| incarnation == object.incarnation)
+                        });
                 }
             }
             let (live_target_filter, lki_controller) = split_controller_filter(filter);
@@ -26035,7 +26064,7 @@ mod tests {
         state.objects.get_mut(&brute).unwrap().power = Some(5);
         let mut ability = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(brute), TargetRef::Object(brute)],
             source,
@@ -26100,7 +26129,7 @@ mod tests {
         state.objects.get_mut(&brute).unwrap().power = Some(5);
         let mut ability = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(brute), TargetRef::Object(brute)],
             source,
@@ -26229,7 +26258,7 @@ mod tests {
         state.objects.get_mut(&brute).unwrap().power = Some(5);
         let mut ability = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(brute)],
             source,
