@@ -6085,6 +6085,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource

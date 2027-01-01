@@ -11595,6 +11595,7 @@ pub(crate) fn strip_trailing_duration(text: &str) -> (&str, Option<Duration>) {
         || player_lookback_relative_clause_owns_suffix(lower.as_str())
         || whose_controller_lookback_relative_clause_owns_suffix(lower.as_str())
         || spell_history_relative_clause_owns_suffix(lower.as_str())
+        || cast_ordinal_relative_clause_owns_suffix(lower.as_str())
         || cant_be_activated_clause_owns_tapped_suffix(lower.as_str())
         || combat_history_relative_clause_owns_suffix(lower.as_str())
         || next_main_phase_owns_this_turn_suffix(lower.as_str())
@@ -11951,6 +11952,22 @@ fn spell_history_relative_clause_owns_suffix(input: &str) -> bool {
     )
         .parse(rest)
         .is_ok()
+}
+
+/// CR 601.2i + CR 611.2a: "that's the second spell cast this turn" (Second Guess) owns
+/// its "this turn": it says which spell, not how long the effect lasts. Recognition is
+/// the target grammar's own, and the clause must run to the end of the input.
+fn cast_ordinal_relative_clause_owns_suffix(input: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(input, |i| {
+        match crate::parser::oracle_target::parse_cast_ordinal_relative_clause_suffix(i, 0) {
+            Some((_, consumed)) if consumed == i.len() => Ok(("", ())),
+            _ => Err(nom::Err::Error(OracleError::new(
+                i,
+                nom::error::ErrorKind::Fail,
+            ))),
+        }
+    })
+    .is_some()
 }
 
 /// CR 608.2i + CR 611.2a: a combat-history relative clause ("each creature it
