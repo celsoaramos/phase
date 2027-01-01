@@ -59654,12 +59654,11 @@ fn is_exile_effect(effect: &Effect) -> bool {
 /// `ExileResolvingSpellInsteadOfGraveyard`, and `RevealUntil` whose matched
 /// card is kept in exile (`kept_destination: Zone::Exile`).
 ///
-/// KNOWN FOLLOW-UPS (deliberately out of scope for the #4792 fix, separately
-/// tracked — this PR's corpus scan did NOT cover them):
-/// - Saruman of Many Colors: a same-chain plain-targeted `ChangeZone{Exile}`
-///   then copy that parses fine here (kept at `TrackedSet{0}`) but has a
-///   SEPARATE runtime root cause (targeted exile-dest `ChangeZone` never
-///   publishes a tracked set) — needs its own narrow parser refinement + tests.
+/// A same-chain "Copy the exiled card. You may cast the copy" (Saruman of Many
+/// Colors) is folded into one cast copy by `fold_cast_copy_of_card_defs`.
+///
+/// KNOWN FOLLOW-UP (deliberately out of scope for the #4792 fix, separately
+/// tracked — this PR's corpus scan did NOT cover it):
 /// - Watcher for Tomorrow: "put the exiled card" is a `ChangeZoneAll` LTB
 ///   emission site, a THIRD anaphor location this helper's caller does not yet
 ///   route through `resolve_singular_exiled_card_target`.

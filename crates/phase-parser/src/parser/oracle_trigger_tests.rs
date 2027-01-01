@@ -40713,39 +40713,11 @@ fn self_power_counter_on_source_keeps_source_scope() {
     }
 }
 
-/// #5576 (Saruman of Many Colors): the same-chain "exile target … card …
-/// **Copy the exiled card**" reference must bind the copy to
-/// `TargetFilter::ExiledBySource`, not the chain-local `TrackedSet(0)`
-/// sentinel. A plain-targeted `ChangeZone{Exile}` never publishes a tracked
-/// set, so `TrackedSet(0)` resolved to nothing and the copy fell back to a
-/// global scan (wrong card / no copy). Binding to `ExiledBySource` makes the
-/// exile a linked consumer that publishes an `ExileLink` the copy reads.
-///
-/// Discriminator: on `main` the recursively-found CopySpell target is
-/// `{"type":"TrackedSet","id":0}`, so the `ExiledBySource` assertion fails.
+/// #5576 (Saruman of Many Colors): the same-chain "exile target … card … **Copy the exiled
+/// card**. You may cast the copy …" casts a copy of the card this very chain exiled, one
+/// offer, once the mill has happened.
 #[test]
-fn saruman_copy_the_exiled_card_binds_exiled_by_source_not_tracked_set() {
-    fn find_copyspell_targets(v: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
-        match v {
-            serde_json::Value::Object(map) => {
-                if map.get("type").and_then(|t| t.as_str()) == Some("CopySpell") {
-                    if let Some(target) = map.get("target") {
-                        out.push(target.clone());
-                    }
-                }
-                for val in map.values() {
-                    find_copyspell_targets(val, out);
-                }
-            }
-            serde_json::Value::Array(items) => {
-                for val in items {
-                    find_copyspell_targets(val, out);
-                }
-            }
-            _ => {}
-        }
-    }
-
+fn saruman_casts_a_copy_of_the_card_its_own_chain_exiled() {
     let parsed = parse_oracle_text(
         "Ward—Discard an enchantment, instant, or sorcery card.\nWhenever you cast your \
          second spell each turn, each opponent mills two cards. When one or more cards are \
@@ -40762,20 +40734,30 @@ fn saruman_copy_the_exiled_card_binds_exiled_by_source_not_tracked_set() {
         .execute
         .as_ref()
         .expect("Saruman's spell-cast trigger has an execute chain");
-    let json = serde_json::to_value(execute).expect("serialize the execute chain");
-
-    let mut targets = Vec::new();
-    find_copyspell_targets(&json, &mut targets);
+    let milled = execute.sub_ability.as_deref().expect("the reflexive exile");
+    assert!(matches!(
+        &*milled.effect,
+        Effect::ChangeZone {
+            destination: Zone::Exile,
+            ..
+        }
+    ));
+    assert!(milled
+        .condition
+        .as_ref()
+        .is_some_and(AbilityCondition::has_when_you_do_marker));
+    let copied = milled.sub_ability.as_deref().expect("the copy");
+    let Effect::CastCopyOfCard { target, .. } = &*copied.effect else {
+        panic!("expected a cast copy, got {:?}", copied.effect);
+    };
     assert_eq!(
-        targets.len(),
-        1,
-        "exactly one CopySpell in Saruman's chain, got {targets:?}"
-    );
-    assert_eq!(
-        targets[0],
-        serde_json::json!({ "type": "ExiledBySource" }),
-        "Saruman's copy must bind ExiledBySource (was TrackedSet(0)); got {:?}",
-        targets[0]
+        serde_json::to_value(target).expect("serializes"),
+        serde_json::json!({
+            "type": "TrackedSetFiltered",
+            "id": 0,
+            "filter": { "type": "Any" },
+            "caused_by": "Exiled"
+        })
     );
 }
 
@@ -47794,9 +47776,8 @@ fn glava_spell_half_keeps_its_x_qualifier_and_activation_half_is_strict() {
     );
 }
 
-/// Neerdiv: the "or activate an ability of a card in your graveyard" leg is no
-/// longer silently dropped; it surfaces as a strict-failure half while the spell
-/// half keeps the card's graveyard-cast trigger.
+/// Neerdiv: the "or activate an ability of a card in your graveyard" leg is a trigger of
+/// its own, over the cards there, beside the graveyard-cast one.
 #[test]
 fn neerdiv_activation_leg_is_no_longer_dropped() {
     let triggers = cast_or_activate_triggers(NEERDIV, "Neerdiv, Devious Diver", "Creature");
@@ -47836,12 +47817,15 @@ fn neerdiv_activation_leg_is_no_longer_dropped() {
         counter.effect
     );
 
-    assert!(
-        matches!(&triggers[2].mode, TriggerMode::Unknown(text)
-            if text == "Whenever you activate an ability of a card in your graveyard"),
-        "{:?}",
-        triggers[2].mode
-    );
+    let ability_half = &triggers[2];
+    assert_eq!(ability_half.mode, TriggerMode::AbilityActivated);
+    assert_eq!(ability_half.valid_target, Some(TargetFilter::Controller));
+    let Some(TargetFilter::Typed(card)) = &ability_half.valid_card else {
+        panic!("{:?}", ability_half.valid_card);
+    };
+    assert!(card.properties.contains(&FilterProp::InZone {
+        zone: Zone::Graveyard
+    }));
 }
 
 /// Vazi: the "if mana from a Treasure was spent to cast it or activate it"

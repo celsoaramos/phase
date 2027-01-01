@@ -34999,24 +34999,21 @@ fn chained_throatseeker_defending_player_poisoned_gates_the_attack() {
         .is_some_and(StaticCondition::needs_defending_player_anchor));
 }
 
-/// Arboria's turn-history rider is preserved in the AST, but not yet decomposed
-/// into runtime semantics.
+/// CR 508.1c: Arboria's turn-history rider is asked of whoever is attacked, so the
+/// prohibition itself defends no player in particular.
 #[test]
-fn arboria_cant_attack_player_unless_rider_preserved_not_decomposed() {
+fn arboria_cant_attack_player_unless_they_acted_last_turn() {
     let def = parse_static_line(
         "Creatures can't attack a player unless that player cast a spell or put a nontoken permanent onto the battlefield during their last turn.",
     )
     .expect("Arboria should parse");
     assert_eq!(def.mode, StaticMode::CantAttack);
-    let Some(StaticCondition::Not { condition }) = def.condition.as_ref() else {
-        panic!("expected Not(Unrecognized), got {:?}", def.condition);
-    };
-    let StaticCondition::Unrecognized { text } = condition.as_ref() else {
-        panic!("expected preserved unrecognized rider, got {condition:?}");
-    };
+    assert_eq!(def.attack_defended, None);
     assert_eq!(
-        text,
-        "unless that player cast a spell or put a nontoken permanent onto the battlefield during their last turn"
+        def.condition,
+        Some(StaticCondition::Not {
+            condition: Box::new(StaticCondition::DefendingPlayerActedLastTurn),
+        })
     );
 }
 
