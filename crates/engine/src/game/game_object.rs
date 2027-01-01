@@ -3175,10 +3175,20 @@ impl GameObject {
                             // empty (battlefield-default) `active_zones`.
                             // `affected` is forced to `SelfRef` above, so the
                             // mode match alone identifies the self-cost shape.
+                            // The self-scoped mana concession of Alchemy's
+                            // prismatic ("you may spend mana as though it were
+                            // mana of any color to cast this spell") is the
+                            // same kind of ability (CR 113.6e): it modifies
+                            // how this object is cast.
                             if matches!(
                                 mode,
                                 StaticMode::ModifyCost { .. }
                                     | StaticMode::CastWithAlternativeCost { .. }
+                                    | StaticMode::SpendManaAsAnyColor {
+                                        spell_filter: Some(TargetFilter::SelfRef),
+                                        activation_source_filter: None,
+                                        ..
+                                    }
                             ) {
                                 synthetic = synthetic.active_zones(
                                     crate::types::zones::self_spell_cost_mod_active_zones(),

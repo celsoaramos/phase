@@ -21230,6 +21230,13 @@ fn parse_effect_clause_fallback(
     // the ONLY production path that reaches this dispatch — so the text arriving
     // here is already the short bare-keyword form and the peeled condition is
     // reattached at the chunk level.
+    // Digital-only Alchemy: "[subject] perpetually gains prismatic" — the
+    // keyword word for "You may spend mana as though it were mana of any color
+    // to cast this spell." (Agent of Raffine's older Oracle text).
+    if let Some(effect) = try_parse_perpetual_grant_prismatic(tp, ctx) {
+        return parsed_clause(effect);
+    }
+
     if let Some(effect) = try_parse_perpetual_grant_keywords(tp, ctx) {
         return parsed_clause(effect);
     }
@@ -21896,8 +21903,27 @@ fn parse_mixed_perpetual_keyword_rider(rest: &str) -> Option<(Vec<Keyword>, &str
     ))
     .parse(rest)
     .ok()?;
-    sequence::parse_keyword_grant_list(after_and)
-        .or_else(|| parse_perpetual_non_evergreen_keyword(after_and))
+    let evergreen = sequence::parse_keyword_grant_list(after_and)
+        .or_else(|| parse_perpetual_non_evergreen_keyword(after_and));
+    if let Some((_, tail)) = &evergreen {
+        if tail.is_empty() || *tail == "." {
+            return evergreen;
+        }
+    }
+    // A list that ends on a parameterized keyword ("reach, trample, and ward
+    // {2}", Wilson, Majestic Bear) is outside the evergreen vocabulary. Read
+    // it through the token keyword-list grammar, which accepts only a list in
+    // which EVERY fragment is a recognized keyword — an unknown word
+    // ("prismatic") keeps the whole rider declined.
+    let body = after_and.strip_suffix('.').unwrap_or(after_and);
+    if !body.contains('"') {
+        if let Some(keywords) = token::parse_complete_token_keyword_list(body) {
+            if !keywords.is_empty() && !keywords.iter().any(|k| matches!(k, Keyword::Unknown(_))) {
+                return Some((keywords, ""));
+            }
+        }
+    }
+    evergreen
 }
 
 /// "<subject> perpetually get(s) " head used by the gap arm: splits
@@ -22346,7 +22372,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
         let (rest, (power_delta, toughness_delta)) =
             nom_primitives::parse_pt_modifier(rest).ok()?;
         return tail_done(rest).then_some(Effect::ApplyPerpetual {
-            target: TargetFilter::ParentTarget,
+            target: that_card_after_seek(&lower["that ".len()..], ctx),
             modification: crate::types::ability::PerpetualModification::ModifyPowerToughness {
                 power: QuantityExpr::Fixed { value: power_delta },
                 toughness: QuantityExpr::Fixed {
@@ -22383,7 +22409,13 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
             (rest, Vec::new())
         };
         return tail_done(rest).then_some(Effect::ApplyPerpetual {
-            target: TargetFilter::ParentTarget,
+            target: if prior_clause_is_seek(ctx) {
+                TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                }
+            } else {
+                TargetFilter::ParentTarget
+            },
             modification: crate::types::ability::PerpetualModification::ModifyPowerToughness {
                 power: QuantityExpr::Fixed { value: power_delta },
                 toughness: QuantityExpr::Fixed {
@@ -22421,6 +22453,12 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
     .parse(rest)
     .ok()?;
     let (rest, (power_delta, toughness_delta)) = nom_primitives::parse_pt_modifier(rest).ok()?;
+    // Mixed "… and gains [keywords]" rider (Wyll of the Fey Pact: "~
+    // perpetually gets +3/+3 and gains trample"): the self subject is always
+    // bound, so no context gate — same as the explicit-target arm.
+    let (rest, keywords) = parse_mixed_perpetual_keyword_rider(rest)
+        .map(|(keywords, rest)| (rest, keywords))
+        .unwrap_or((rest, Vec::new()));
     tail_done(rest).then_some(Effect::ApplyPerpetual {
         target: TargetFilter::Any,
         modification: crate::types::ability::PerpetualModification::ModifyPowerToughness {
@@ -22428,8 +22466,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
             toughness: QuantityExpr::Fixed {
                 value: toughness_delta,
             },
-            // No printed self-subject inner carries a keyword rider.
-            keywords: Vec::new(),
+            keywords,
         },
         selection: Default::default(),
     })
@@ -22502,7 +22539,7 @@ fn parse_perpetual_self_subject<'a>(
         ))
         .parse(rest)
         .ok()?;
-        return Some((rest, TargetFilter::ParentTarget));
+        return Some((rest, that_card_after_seek(after_that, ctx)));
     }
 
     // Anaphoric back-reference: "it perpetually gains ...".
@@ -22550,6 +22587,12 @@ fn parse_perpetual_self_subject<'a>(
         // rather than a wrong install.
         let target = match counter::counter_anaphor_created_token_binding("it", ctx) {
             Some(target) => target,
+            // CR 608.2c: after a seek the sought card is the chain's published
+            // set — the referent "those cards" names (Circadian Struggle) —
+            // so a bare "it" binds there too (Thought Rattle).
+            None if prior_clause_is_seek(ctx) => TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
             None if ctx.parent_target_available || ctx.chosen_tracked_set_pending() => {
                 TargetFilter::ParentTarget
             }
@@ -22630,6 +22673,33 @@ fn parse_perpetual_self_subject<'a>(
     Some((rest, TargetFilter::Any))
 }
 
+/// CR 608.2c + Alchemy "seek" (digital-only, no CR entry): whether the clause right before
+/// this one in the chain is a seek, whose sought cards the engine publishes as
+/// the chain set (`Effect::publishes_direct_tracked_set`). A following bare
+/// "it" names the sought card, as "that card" already does.
+fn prior_clause_is_seek(ctx: &ParseContext) -> bool {
+    ctx.prior_clause_publishes_tracked_set && ctx.prior_clause_is_seek
+}
+
+/// CR 608.2c: the referent of "that card" in "that card perpetually …". Right
+/// after a seek it is the sought card — the chain's published set, which a
+/// `ParentTarget` never reaches at resolution (Hardened Bonds: "seek a
+/// creature card. That card perpetually gets +1/+1."). Every other noun, and
+/// every other antecedent, keeps the parent target.
+fn that_card_after_seek(after_that: &str, ctx: &ParseContext) -> TargetFilter {
+    if prior_clause_is_seek(ctx)
+        && tag::<_, _, OracleError<'_>>("card ")
+            .parse(after_that)
+            .is_ok()
+    {
+        TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        }
+    } else {
+        TargetFilter::ParentTarget
+    }
+}
+
 /// Cost-grant-only bound pronoun form: "It perpetually gains ...".
 ///
 /// Standalone "it" must not silently fall back to the source. It is accepted
@@ -22641,7 +22711,14 @@ fn parse_bound_it_perpetual_gain_cost_subject<'a>(
     lower: &'a str,
     ctx: &ParseContext,
 ) -> Option<&'a str> {
-    if !(ctx.parent_target_available || ctx.chosen_tracked_set_pending()) {
+    // CR 608.2c: a seek right before ("Seek a Rat card. It perpetually gains
+    // …", Thought Rattle) publishes the sought card as the chain set — the same
+    // antecedent the "That card perpetually …" form binds through
+    // `ParentTarget`.
+    if !(ctx.parent_target_available
+        || ctx.chosen_tracked_set_pending()
+        || prior_clause_is_seek(ctx))
+    {
         return None;
     }
 
@@ -22676,6 +22753,55 @@ fn parse_bound_it_perpetual_gain_cost_subject<'a>(
 fn parse_perpetual_non_evergreen_keyword(input: &str) -> Option<(Vec<Keyword>, &str)> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("storm").parse(input).ok()?;
     Some((vec![Keyword::Storm], rest))
+}
+
+/// Digital-only Alchemy: "[subject] perpetually gains prismatic" — a
+/// perpetual grant of the self-scoped concession "You may spend mana as though
+/// it were mana of any color to cast this spell." (the wording prismatic
+/// replaced on Arena; Agent of Raffine printed it in full). Installed as a
+/// self `SpendManaAsAnyColor` static that functions from hand and the stack
+/// (CR 113.6e). Only the bare word is read: "prismatic and \"…\"" or a keyword
+/// list with prismatic in it stays a gap.
+fn try_parse_perpetual_grant_prismatic(tp: TextPair, ctx: &ParseContext) -> Option<Effect> {
+    // Only antecedents that name the right object are read. "That card /
+    // that duplicate perpetually gains prismatic" after "conjure a duplicate
+    // of target spell" binds `ParentTarget` — the ORIGINAL, not the duplicate
+    // — and a bare "it" that only the trigger event names (The Bloodbile
+    // Swarm's "exile it. It …") is not proven to follow the card to exile.
+    // Both stay gaps rather than install the concession on the wrong card.
+    if tag::<_, _, OracleError<'_>>("that ")
+        .parse(tp.lower)
+        .is_ok()
+    {
+        return None;
+    }
+    if tag::<_, _, OracleError<'_>>("it ").parse(tp.lower).is_ok()
+        && counter::counter_anaphor_created_token_binding("it", ctx).is_none()
+        && !(ctx.parent_target_available || ctx.chosen_tracked_set_pending())
+    {
+        return None;
+    }
+    let (rest, target) = parse_perpetual_self_subject(tp.lower, ctx)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("prismatic").parse(rest).ok()?;
+    if !(rest.is_empty() || rest == ".") {
+        return None;
+    }
+    Some(Effect::ApplyPerpetual {
+        target,
+        modification: crate::types::ability::PerpetualModification::GrantAbility {
+            modifications: vec![
+                crate::types::ability::PerpetualGrantModification::AddStaticMode {
+                    mode: crate::types::statics::StaticMode::SpendManaAsAnyColor {
+                        input_type: None,
+                        spell_filter: Some(TargetFilter::SelfRef),
+                        activation_source_filter: None,
+                        concession: crate::types::ability::ManaSpendPermission::AnyColor,
+                    },
+                },
+            ],
+        },
+        selection: Default::default(),
+    })
 }
 
 fn try_parse_perpetual_grant_keywords(tp: TextPair, ctx: &ParseContext) -> Option<Effect> {
@@ -22830,8 +22956,17 @@ fn try_parse_perpetual_modify_cost(tp: TextPair, ctx: &ParseContext) -> Option<E
         // was written for. Checked first so a genuine chain-created referent
         // always wins; falls through to the existing ParentTarget binding
         // otherwise, leaving every currently-passing case unchanged.
-        let target = counter::counter_anaphor_created_token_binding("it", ctx)
-            .unwrap_or(TargetFilter::ParentTarget);
+        let target = counter::counter_anaphor_created_token_binding("it", ctx).unwrap_or(
+            // CR 608.2c: the sought card is the chain's published set (see
+            // `prior_clause_is_seek`).
+            if prior_clause_is_seek(ctx) {
+                TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                }
+            } else {
+                TargetFilter::ParentTarget
+            },
+        );
         (bound_rest, target)
     } else {
         parse_perpetual_self_subject(tp.lower, ctx)?
@@ -44434,6 +44569,29 @@ fn chain_plural_player_group(clauses: &[ClauseIr]) -> Option<ChosenGroupId> {
 /// Malamet is the standing proof the shape is real —
 /// `lower::rekey_counter_slot_in_chain` must re-key to `Some(0)` precisely
 /// because its condition node has its own local target.
+/// CR 608.2c + CR 112.1: whether the nearest earlier same-chain clause that
+/// names a target declared a stack spell ("Choose target spell.",
+/// Undersimplify). Same walk discipline as `chain_declared_object_target`: a
+/// gating condition blocks, an anaphor already bound to the target passes on.
+fn chain_declares_stack_spell_target(clauses: &[ClauseIr]) -> bool {
+    for prev in clauses.iter().rev() {
+        if prev.condition.as_ref().is_some_and(|condition| {
+            !condition.is_affirmative_reflexive_gate() && !condition.is_casting_condition()
+        }) {
+            return false;
+        }
+        match prev.parsed.effect.target_filter() {
+            Some(TargetFilter::ParentTarget) => continue,
+            Some(TargetFilter::StackSpell) => {
+                return matches!(prev.parsed.effect, Effect::TargetOnly { .. })
+                    || extract_target_filter_from_effect(&prev.parsed.effect).is_some()
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn chain_declared_object_target(clauses: &[ClauseIr]) -> Option<&TargetFilter> {
     chain_declared_object_target_clause(clauses).map(|(_, filter)| filter)
 }
@@ -71457,6 +71615,8 @@ fn parse_effect_chain_ir_body(
         // pushed so far, so none of the body's early `continue` paths can leave
         // a stale antecedent for the next chunk.
         ctx.chain_declared_object_target = chain_declared_object_target(builder.clauses()).cloned();
+        ctx.chain_declared_stack_spell_target = ctx.chain_declared_object_target.is_none()
+            && chain_declares_stack_spell_target(builder.clauses());
         ctx.chain_declared_slots = seeded_declared_slot_registry(
             spell_line_slot_seed.as_ref(),
             chain_declared_slot_registry(builder.clauses()),
@@ -75825,6 +75985,10 @@ fn parse_effect_chain_ir_body(
                 .clauses()
                 .last()
                 .is_some_and(|clause| clause_publishes_tracked_set_from_resolution(&clause.parsed)),
+            prior_clause_is_seek: builder
+                .clauses()
+                .last()
+                .is_some_and(|clause| matches!(clause.parsed.effect, Effect::Seek { .. })),
             // CR 608.2c + CR 400.7: seed the zone published by an earlier
             // "choose card(s) in <zone>" producer so this chunk's "put those
             // cards onto the battlefield" anaphor binds its `TrackedSet` move to
