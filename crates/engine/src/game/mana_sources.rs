@@ -1109,7 +1109,7 @@ fn live_base_mana_output(
     };
     let production_override =
         super::casting_costs::production_override_for_option(&ability.effect, option);
-    live_mana_output_units(
+    let mut units = live_mana_output_units(
         state,
         &ability,
         produced,
@@ -1117,7 +1117,22 @@ fn live_base_mana_output(
         production_override.as_ref(),
         option.object_id,
         source_could_produce_two_or_more_colors.into(),
-    )
+    );
+    // CR 614.1a: the label shows what reaches the pool, as the planned row does.
+    let types = super::replacement::collapse_tapped_production(
+        state,
+        option.object_id,
+        player,
+        has_tap_component(&ability_def.cost),
+        units.iter().map(|unit| unit.mana_type).collect(),
+    );
+    if types.len() < units.len() {
+        units.truncate(types.len());
+        for (unit, mana_type) in units.iter_mut().zip(types) {
+            unit.mana_type = mana_type;
+        }
+    }
+    units
 }
 
 fn live_taps_for_mana_output(
@@ -2900,11 +2915,24 @@ pub(crate) fn gross_mana_output(
     controller: PlayerId,
 ) -> u32 {
     // CR 608.2h + CR 118.3: sized by the cost-paid object that adds the most.
-    sizing_resolutions(state, ability, object_id, controller)
+    let printed = sizing_resolutions(state, ability, object_id, controller)
         .iter()
         .map(|resolved| gross_mana_output_of(state, resolved))
         .max()
-        .unwrap_or(0)
+        .unwrap_or(0);
+    // CR 614.1a: a tap for several mana that a replacement turns into one is
+    // worth that one (Damping Sphere).
+    if printed < 2 || !has_tap_component(&ability.cost) {
+        return printed;
+    }
+    super::replacement::collapse_tapped_production(
+        state,
+        object_id,
+        controller,
+        true,
+        vec![ManaType::Colorless; printed as usize],
+    )
+    .len() as u32
 }
 
 fn gross_mana_output_of(state: &GameState, resolved: &ResolvedAbility) -> u32 {
@@ -5035,6 +5063,7 @@ fn scan_mana_abilities(
             ability,
             payability_mode,
         ) {
+            let row = collapsed_row(state, controller, object_id, ability, row);
             let option = ManaSourceOption {
                 object_id,
                 ability_index: Some(ability_index),
@@ -5051,6 +5080,34 @@ fn scan_mana_abilities(
         }
     }
     options
+}
+
+/// CR 106.12b + CR 614.1a: a row promises what the activation will put in the pool, so a tap
+/// whose two or more mana would become one (Damping Sphere) is planned as that one.
+fn collapsed_row(
+    state: &GameState,
+    controller: PlayerId,
+    object_id: ObjectId,
+    ability: &AbilityDefinition,
+    mut row: SourceRow,
+) -> SourceRow {
+    let Some(types) = row.atomic_combination.take() else {
+        return row;
+    };
+    let printed = types.len();
+    let types = super::replacement::collapse_tapped_production(
+        state,
+        object_id,
+        controller,
+        has_tap_component(&ability.cost),
+        types,
+    );
+    if types.len() < printed {
+        row.mana_type = types[0];
+    } else {
+        row.atomic_combination = Some(types);
+    }
+    row
 }
 
 /// Per-ability source row: either a plain per-color candidate or a full

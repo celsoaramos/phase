@@ -22094,6 +22094,9 @@ fn parse_mana_replacement(norm_lower: &str, original_text: &str) -> Option<Repla
 /// clause must be consumed whole.
 pub(crate) fn parse_tapped_land_mana_rewrite(norm_lower: &str) -> Option<ReplacementDefinition> {
     use crate::types::ability::ReplacedMana;
+    if let Some(collapsed) = parse_collapsed_land_mana(norm_lower) {
+        return Some(collapsed);
+    }
     let (rest, (_, tapper, _)) = (
         opt(tag::<_, _, OracleError<'_>>("if ")),
         alt((
@@ -22143,6 +22146,35 @@ pub(crate) fn parse_tapped_land_mana_rewrite(norm_lower: &str) -> Option<Replace
             })
             .mana_replacement_scope(ManaReplacementScope::TappedForMana)
             .valid_card(TargetFilter::Typed(typed)),
+    )
+}
+
+/// CR 106.12b + CR 614.1a: "If a land is tapped for [two or more ]mana, it produces <mana>
+/// instead of any other type and amount." (Damping Sphere, Contamination) — one mana replaces
+/// the whole production.
+fn parse_collapsed_land_mana(norm_lower: &str) -> Option<ReplacementDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        preceded(
+            tag("if a land is tapped for "),
+            alt((value(2, tag("two or more mana")), value(1, tag("mana")))),
+        ),
+        preceded(
+            tag(", it produces "),
+            alt((parse_braced_mana_type, parse_colorless_mana)),
+        ),
+        tag(" instead of any other type and amount"),
+        opt(char('.')),
+    ))
+    .parse(norm_lower.trim());
+    let (_, (at_least, mana_type, ..)) = parsed.ok()?;
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::ProduceMana)
+            .mana_modification(ManaModification::CollapseTo {
+                mana_type,
+                at_least,
+            })
+            .mana_replacement_scope(ManaReplacementScope::TappedForMana)
+            .valid_card(TargetFilter::Typed(TypedFilter::land())),
     )
 }
 

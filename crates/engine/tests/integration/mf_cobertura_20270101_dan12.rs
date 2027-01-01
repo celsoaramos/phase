@@ -1315,3 +1315,100 @@ fn wheel_of_potential_draws_the_energy_paid() {
         }
     }
 }
+// ---------------------------------------------------------------------------
+// Damping Sphere
+// ---------------------------------------------------------------------------
+
+const SPHERE: &str = "If a land is tapped for two or more mana, it produces {C} instead of any other type and amount.\nEach spell a player casts costs {1} more to cast for each other spell that player has cast this turn.";
+const CONTAMINATION: &str = "At the beginning of your upkeep, sacrifice this enchantment unless you sacrifice a creature.\nIf a land is tapped for mana, it produces {B} instead of any other type and amount.";
+
+fn floating(runner: &GameRunner, player: PlayerId) -> Vec<ManaType> {
+    let mut types: Vec<ManaType> = runner.state().players[usize::from(player.0)]
+        .mana_pool
+        .units()
+        .map(|unit| unit.color)
+        .collect();
+    types.sort_by_key(|color| format!("{color:?}"));
+    types
+}
+
+/// CR 106.12b + CR 614.1a: dois ou mais manas viram um {C}; um só, de qualquer cor, não muda, e
+/// um artefato que dá dois também não. Com Contamination, qualquer quantidade vira um {B}.
+#[test]
+fn damping_sphere_turns_two_or_more_mana_into_one_colorless() {
+    let setups: [(&str, [Vec<ManaType>; 3]); 3] = [
+        (
+            SPHERE,
+            [
+                vec![ManaType::Colorless],
+                vec![ManaType::Green],
+                vec![ManaType::Red; 2],
+            ],
+        ),
+        (
+            CONTAMINATION,
+            [
+                vec![ManaType::Black],
+                vec![ManaType::Black],
+                vec![ManaType::Red; 2],
+            ],
+        ),
+        (
+            "Quiet.",
+            [
+                vec![ManaType::Green; 2],
+                vec![ManaType::Green],
+                vec![ManaType::Red; 2],
+            ],
+        ),
+    ];
+    for (text, expected) in setups {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_artifact_from_oracle(P1, "Quiet Engine", text);
+        let grove = scenario
+            .add_land_from_oracle(P0, "Quiet Grove", "{T}: Add {G}{G}.")
+            .id();
+        let field = scenario
+            .add_land_from_oracle(P0, "Quiet Field", "{T}: Add {G}.")
+            .id();
+        let rock = scenario
+            .add_artifact_from_oracle(P0, "Quiet Rock", "{T}: Add {R}{R}.")
+            .id();
+        let mut runner = scenario.build();
+        for (source, types) in [grove, field, rock].into_iter().zip(expected) {
+            assert!(activate(&mut runner, source, 0));
+            assert_eq!(floating(&runner, P0), types);
+            runner.state_mut().players[0].mana_pool.clear();
+        }
+    }
+}
+
+/// CR 601.2h: o pagamento automático não conta com o segundo mana que o terreno não produz mais.
+#[test]
+fn damping_sphere_leaves_a_two_mana_land_short_of_a_two_mana_spell() {
+    for (present, lands, casts) in [(true, 1, false), (true, 2, true), (false, 1, true)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        if present {
+            scenario.add_artifact_from_oracle(P1, "Damping Sphere", SPHERE);
+        }
+        for index in 0..lands {
+            scenario.add_land_from_oracle(P0, &format!("Quiet Grove {index}"), "{T}: Add {G}{G}.");
+        }
+        let bear = scenario
+            .add_creature_to_hand(P0, "Quiet Bear", 2, 2)
+            .with_mana_cost(mana(2, vec![]))
+            .id();
+        let mut runner = scenario.build();
+        let card_id = runner.state().objects[&bear].card_id;
+        let outcome = runner.act(GameAction::CastSpell {
+            object_id: bear,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        });
+        let paid = outcome.is_ok();
+        assert_eq!(paid, casts);
+    }
+}

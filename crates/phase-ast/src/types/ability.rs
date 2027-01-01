@@ -53087,9 +53087,21 @@ pub enum ManaModification {
     /// installing resolution freezes it into `ReplaceWith`; until then it
     /// produces no change.
     ReplaceWithChosenColor { replaces: ReplacedMana },
+    /// CR 106.12b + CR 614.1a: "it produces {C} instead of any other type and amount" — the
+    /// whole production of `at_least` or more mana becomes one mana of this type
+    /// (Contamination: any amount; Damping Sphere: "for two or more mana").
+    CollapseTo {
+        mana_type: ManaType,
+        #[serde(default = "default_mana_collapse_threshold")]
+        at_least: u32,
+    },
     /// CR 106.12b + CR 614.1a: Multiply the amount of mana produced while
     /// preserving its type and restrictions.
     Multiply { factor: u32 },
+}
+
+fn default_mana_collapse_threshold() -> u32 {
+    1
 }
 
 /// CR 106.1a + CR 106.1b: which produced mana a type-rewriting mana replacement

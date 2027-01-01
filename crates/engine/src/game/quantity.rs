@@ -9593,10 +9593,7 @@ fn damage_record_target_matches(
             // (a tracked-set continuation) keeps the generic filter reading.
             if let (TargetFilter::ParentTarget, Some(ability)) = (filter, ability) {
                 if ability.target_incarnations.is_empty() {
-                    return ability
-                        .targets
-                        .iter()
-                        .any(|target| *target == TargetRef::Object(object_id))
+                    return ability.targets.contains(&TargetRef::Object(object_id))
                         && state.objects.get(&object_id).is_some_and(|object| {
                             record
                                 .target_incarnation
