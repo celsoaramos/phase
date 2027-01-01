@@ -3139,7 +3139,7 @@ fn validate_exact_keep_on_top_selection(
 /// the validation boundary: a foreign id or a duplicate would corrupt the
 /// library `retain`+`insert` (relocating or duplicating a card), so reject both
 /// here. Mirrors the order-agnostic subset semantics of `selection_mismatch`.
-fn validate_keep_on_top_selection(
+pub(crate) fn validate_keep_on_top_selection(
     selection: &[ObjectId],
     looked_at: &[ObjectId],
 ) -> Result<(), EngineError> {

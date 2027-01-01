@@ -195,6 +195,17 @@ impl AiDecisionContract {
                 )
                 .is_ok()
             }
+            // CR 701.22a + CR 701.25a: scry and surveil keep any subset, in any order; the
+            // enumerator issues only none, all and each single card, so keeping two of four
+            // was refused and the seat stopped with no action.
+            (
+                WaitingFor::ScryChoice { player, cards }
+                | WaitingFor::SurveilChoice { player, cards },
+                GameAction::SelectCards { cards: kept },
+            ) if *player == self.semantic_owner => {
+                crate::game::engine_resolution_choices::validate_keep_on_top_selection(kept, cards)
+                    .is_ok()
+            }
             _ => self
                 .candidates
                 .iter()

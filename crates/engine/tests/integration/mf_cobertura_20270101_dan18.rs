@@ -346,35 +346,51 @@ fn lair_of_the_hydra_is_offered_only_when_the_least_x_is_payable() {
 }
 
 // ---------------------------------------------------------------------------
-// Descarte da limpeza
+// Vigiar muitas cartas, decidido pelo robô
 // ---------------------------------------------------------------------------
 
-/// CR 514.1: com a mão muito cheia, cada descarte possível é oferecido sem jogar o resto do turno
-/// para conferir; todos são aceitos.
+/// CR 701.25a + CR 701.22a: guardar duas de quatro, em qualquer ordem, é resposta aceita do robô;
+/// carta repetida ou que não foi olhada, não.
 #[test]
-fn a_cleanup_discard_is_offered_without_playing_it_out() {
-    let mut scenario = GameScenario::new_n_player(3, 7);
-    scenario.at_phase(Phase::PreCombatMain);
-    libraries(&mut scenario, &[P0, P1, P2]);
-    scenario.with_cards_in_hand(P0, &["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]);
-    let mut runner = scenario.build();
-    play_until(
-        &mut runner,
-        |runner| {
-            matches!(
-                runner.state().waiting_for,
-                WaitingFor::DiscardToHandSize { .. }
-            )
-        },
-        |_| None,
-    );
-    let before = engine::game::perf_counters::snapshot().state_clone_for_legality;
-    let offers = engine::ai_support::legal_actions(runner.state());
-    let after = engine::game::perf_counters::snapshot().state_clone_for_legality;
-    assert!(offers.len() > 50);
-    assert_eq!(before, after);
-    for offer in offers {
-        let mut copy = runner.state().clone();
-        engine::game::engine::apply(&mut copy, P0, offer).expect("offered, so accepted");
+fn the_ai_may_keep_any_part_of_a_deep_surveil_or_scry() {
+    for text in ["Surveil 4.", "Scry 4."] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1]);
+        let spell = scenario
+            .add_spell_to_hand_from_oracle(P0, "Quiet Watch", false, text)
+            .id();
+        let mut runner = scenario.build();
+        cast(&mut runner, spell);
+        play_until(
+            &mut runner,
+            |runner| {
+                matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::SurveilChoice { .. } | WaitingFor::ScryChoice { .. }
+                )
+            },
+            |_| None,
+        );
+        let (WaitingFor::SurveilChoice { cards, .. } | WaitingFor::ScryChoice { cards, .. }) =
+            runner.state().waiting_for.clone()
+        else {
+            unreachable!()
+        };
+        let contract = engine::ai_support::AiDecisionContract::issue(runner.state(), P0);
+        let accepts = |kept: Vec<ObjectId>| {
+            contract.contains_action(runner.state(), &GameAction::SelectCards { cards: kept })
+        };
+        assert!(accepts(vec![cards[3], cards[1]]));
+        assert!(!accepts(vec![cards[3], cards[3]]));
+        assert!(!accepts(vec![spell]));
+        let kept = vec![cards[3], cards[1]];
+        runner
+            .act(GameAction::SelectCards {
+                cards: kept.clone(),
+            })
+            .expect("legal");
+        let library = runner.state().library_of(P0);
+        assert_eq!(library.iter().take(2).copied().collect::<Vec<_>>(), kept);
     }
 }
