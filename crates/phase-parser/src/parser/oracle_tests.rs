@@ -46569,9 +46569,17 @@ fn player_scoped_combat_caps_preserve_printed_controls() {
         "[+1]: Until your next turn, creatures can't attack you or planeswalkers you control unless their controller pays 2 life for each of those creatures.\n[−3]: Search your library for a Dragon card, reveal it, put it into your hand, then shuffle.\n[−7]: Destroy all non-Dragon creatures.\nSivitri, Dragon Master can be your commander.",
         "Sivitri, Dragon Master", &[], &["Planeswalker"], &["Sivitri"]
     );
-    assert!(sivitri.abilities.iter().any(|ability| matches!(
-        ability.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "unparsed_quantity"
-    )), "{:?}", sivitri.abilities);
+    // CR 508.1h: the life tax is read, one payment of 2 life for each attacker.
+    let read = format!("{:?}", sivitri.abilities);
+    assert!(!read.contains("Unimplemented"), "{read}");
+    assert!(
+        sivitri.abilities.iter().any(|ability| matches!(
+            ability.effect.as_ref(),
+            Effect::GenericEffect { static_abilities, .. }
+                if format!("{static_abilities:?}").contains("UnlessPermanentsPaid")
+        )),
+        "{read}"
+    );
 }
 
 /// CR 602.1 + CR 607.2d + CR 608.2c: Stalking Leonin. The cost is only the
