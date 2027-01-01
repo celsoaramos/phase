@@ -41919,6 +41919,9 @@ pub mod tests {
             batched: false,
             constraint: Some(TriggerConstraint::OncePerOpponentPerTurn),
         };
+        // CR 119.3 + CR 603.2: the batch observer has recorded the opponent's
+        // first life-loss occurrence of the turn before triggers are matched.
+        state.players[opponent.0 as usize].life_loss_occurrences_this_turn = 1;
         let before = state.clone();
         let mut session = TriggerCollectionSession::transactional(
             TriggerCollectionOverlay::default(),
@@ -51166,6 +51169,9 @@ pub mod tests {
         ));
 
         state.active_player = opponent;
+        // CR 119.3 + CR 603.2: the batch observer has recorded this loss as the
+        // opponent's first life-loss occurrence of their turn.
+        state.players[opponent.0 as usize].life_loss_occurrences_this_turn = 1;
         assert!(check_trigger_constraint(
             &state,
             &trig_def,
