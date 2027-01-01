@@ -35977,6 +35977,17 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub crew_history_this_turn: HashSet<crate::game::crew_payment::CrewHistoryPair>,
+    /// CR 702.122b + CR 702.122c + CR 400.7: the payment-time snapshot of both
+    /// ends of every crew payment this turn, in payment order, written beside
+    /// `crew_history_this_turn` by `crate::game::engine::record_crew_payment`.
+    /// Read by `QuantityRef::CrewHistoryCount` when it carries a filter ("if an
+    /// Assassin crewed it this turn"): the filter is matched against the other
+    /// end as it was when the crew cost was paid. Cleared at turn start. Boxed
+    /// because `GameState` has a stack budget (`game_state_size.rs`): it is
+    /// filled only on a turn in which a Vehicle was crewed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crew_payment_snapshots_this_turn:
+        Box<Vec<crate::game::crew_payment::CrewPaymentSnapshot>>,
     /// CR 701.14a + CR 701.14b: incarnations of creatures that fought this turn,
     /// recorded only when the fight actually happens. Read by
     /// `FilterProp::FoughtThisTurn`. Cleared at turn start.
@@ -38063,9 +38074,10 @@ declare_game_state! {
     /// graveyard when they trigger, so Villain Scheme! can never touch a
     /// live Baxter. At most one entry in practice (a single Baxter exists
     /// and re-dispatch dedupes), but a Vec keeps the fire-on-next shape
-    /// honest. Empty for every non-boss-deck game.
+    /// honest. Empty for every non-boss-deck game. Boxed because `GameState`
+    /// has a stack budget (`game_state_size.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub baxter_set_aside: Vec<ObjectId>,
+    pub baxter_set_aside: Box<Vec<ObjectId>>,
     /// CR 726.1 + CR 726.3: The initiative designation (like monarch — one
     /// player at a time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47905,6 +47917,7 @@ impl GameState {
             crew_activated_this_turn: HashSet::new(),
             crew_resolved_this_turn: HashSet::new(),
             crew_history_this_turn: HashSet::new(),
+            crew_payment_snapshots_this_turn: Box::default(),
             creatures_fought_this_turn: HashSet::new(),
             loyalty_abilities_activated_this_turn: HashMap::new(),
             extra_loyalty_activations_this_turn: HashMap::new(),
@@ -48151,7 +48164,7 @@ impl GameState {
             active_horde_index: 0,
             boss_deck: im::Vector::new(),
             boss_stage: 0,
-            baxter_set_aside: Vec::new(),
+            baxter_set_aside: Box::default(),
             initiative: None,
             combat_prevention_tally: None,
             damage_batch_ledger: None,
@@ -51504,6 +51517,14 @@ impl GameState {
                 },
             );
         }
+        for snapshot in self.crew_payment_snapshots_this_turn.iter_mut() {
+            let mut collect = |object_id: ObjectId, incarnation: &mut u64| {
+                present.entry(object_id).or_default().push(*incarnation);
+            };
+            crew_pair_incarnations(std::slice::from_mut(&mut snapshot.pair), &mut collect);
+            lki_incarnations(&mut snapshot.vehicle, &mut collect);
+            lki_incarnations(&mut snapshot.crewer, &mut collect);
+        }
         for (reference, _) in self
             .modal_modes_chosen_this_turn
             .iter()
@@ -51900,6 +51921,14 @@ impl GameState {
                 );
             },
         );
+        for snapshot in self.crew_payment_snapshots_this_turn.iter_mut() {
+            let mut rank = |object_id: ObjectId, incarnation: &mut u64| {
+                *incarnation = canonical(object_id, *incarnation);
+            };
+            crew_pair_incarnations(std::slice::from_mut(&mut snapshot.pair), &mut rank);
+            lki_incarnations(&mut snapshot.vehicle, &mut rank);
+            lki_incarnations(&mut snapshot.crewer, &mut rank);
+        }
         self.modal_modes_chosen_this_turn = rank_hash_set(
             std::mem::take(&mut self.modal_modes_chosen_this_turn),
             &mut |(reference, _)| rank_incarnation(reference),
@@ -52051,6 +52080,7 @@ impl GameState {
             crew_activated_this_turn: _,
             crew_resolved_this_turn: _,
             crew_history_this_turn: _,
+            crew_payment_snapshots_this_turn: _,
             creatures_fought_this_turn: _,
             modal_modes_chosen_this_turn: _,
             modal_modes_chosen_this_game: _,
@@ -54018,6 +54048,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         crew_activated_this_turn: _,
         crew_resolved_this_turn: _,
         crew_history_this_turn: _,
+        crew_payment_snapshots_this_turn: _,
         creatures_fought_this_turn: _,
         loyalty_abilities_activated_this_turn: _,
         extra_loyalty_activations_this_turn: _,
@@ -54788,6 +54819,7 @@ impl PartialEq for GameState {
             && self.crew_activated_this_turn == other.crew_activated_this_turn
             && self.crew_resolved_this_turn == other.crew_resolved_this_turn
             && self.crew_history_this_turn == other.crew_history_this_turn
+            && self.crew_payment_snapshots_this_turn == other.crew_payment_snapshots_this_turn
             && self.creatures_fought_this_turn == other.creatures_fought_this_turn
             && self.loyalty_abilities_activated_this_turn
                 == other.loyalty_abilities_activated_this_turn

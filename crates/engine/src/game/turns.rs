@@ -2403,6 +2403,7 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state.crew_resolved_this_turn.clear();
     // CR 702.122c: "crewed ... this turn" — the per-turn crew-payment relation.
     state.crew_history_this_turn.clear();
+    state.crew_payment_snapshots_this_turn.clear();
     // CR 701.14a: "fought this turn" is per-turn history.
     state.creatures_fought_this_turn.clear();
     reset_loyalty_activation_counts(state);

@@ -290,6 +290,23 @@ fn authority_matrix() -> Value {
             }],
             "composition_policy": "set by the restarted game's build, taken once just before the first untap step."
         }));
+    // The crew ledger's payment-time snapshots (CR 702.122b) postdate the P0
+    // snapshot too. They are written beside `crew_history_this_turn` by the
+    // same crew-payment authority and cleared with it at turn start.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "crew_payment_snapshots_this_turn",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::ledger::apply_resolved_ledger_edit (P2, new)",
+            "command_family": "Ledgers and once-per-* facts",
+            "command_scopes": [{
+                "family": "Ledgers and once-per-* facts",
+                "scope": "appended beside the crew ledger at crew payment; a turn reset clears only this period ledger."
+            }],
+            "composition_policy": "append in payment order with its crew-ledger pair; cleared with the crew ledger at turn start."
+        }));
     matrix
 }
 

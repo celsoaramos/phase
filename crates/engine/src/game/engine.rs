@@ -23755,7 +23755,8 @@ pub(crate) fn record_crew_resolution(state: &mut GameState, vehicle_id: ObjectId
 
 /// CR 702.122b + CR 702.122c: record that each creature in `paid_creature_ids`
 /// crewed `vehicle_id` — they were tapped to pay its crew cost. Single
-/// authority for writing `GameState::crew_history_this_turn`, called from the
+/// authority for writing `GameState::crew_history_this_turn` and its
+/// payment-time snapshots (`crew_payment_snapshots_this_turn`), called from the
 /// crew announcement right after the tap-for-cost payment. Written at PAYMENT,
 /// not resolution: "crewed by" names the creatures tapped to pay the cost, so a
 /// crew ability that is countered afterwards still leaves the relation. Both
@@ -23774,12 +23775,31 @@ pub(crate) fn record_crew_payment(
     let Some(vehicle) = incarnation(state, vehicle_id) else {
         return;
     };
-    let pairs: Vec<_> = paid_creature_ids
+    let Some(vehicle_lki) = state
+        .objects
+        .get(&vehicle_id)
+        .map(|object| object.snapshot_public_characteristics())
+    else {
+        return;
+    };
+    // CR 702.122b + CR 400.7: each crewer's characteristics as it was tapped
+    // to pay the cost — "an Assassin crewed it" asks what it was then.
+    let snapshots: Vec<_> = paid_creature_ids
         .iter()
-        .filter_map(|&crewer_id| incarnation(state, crewer_id))
-        .map(|crewer| crate::game::crew_payment::CrewHistoryPair { vehicle, crewer })
+        .filter_map(|crewer_id| state.objects.get(crewer_id))
+        .map(|crewer| crate::game::crew_payment::CrewPaymentSnapshot {
+            pair: crate::game::crew_payment::CrewHistoryPair {
+                vehicle,
+                crewer: crate::types::identifiers::ObjectIncarnationRef::from_object(crewer),
+            },
+            vehicle: vehicle_lki.clone(),
+            crewer: crewer.snapshot_public_characteristics(),
+        })
         .collect();
-    state.crew_history_this_turn.extend(pairs);
+    state
+        .crew_history_this_turn
+        .extend(snapshots.iter().map(|snapshot| snapshot.pair));
+    state.crew_payment_snapshots_this_turn.extend(snapshots);
 }
 
 fn handle_crew_activation(

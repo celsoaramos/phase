@@ -2850,6 +2850,16 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         // CR 603.1 + CR 608.2k: what the condition names decides whether a
         // bare "it" in the body can only be the ability's own object.
         trigger_condition_objects: trigger_condition_objects(&cond_lower, &partial_def),
+        // CR 603.2: the type alternatives a spell-cast head names, for "a card
+        // of the other type" in the body.
+        trigger_spell_type_alternatives: (condition == TriggerMode::SpellCast)
+            .then(|| {
+                partial_def
+                    .valid_card
+                    .as_ref()
+                    .and_then(spell_type_alternatives)
+            })
+            .flatten(),
         // CR 509.1g + CR 603.2c: "one of those creatures" names the subject's
         // block partners only under the "by one or more" head.
         trigger_block_subject: (condition == TriggerMode::BlocksOrBecomesBlocked
@@ -25938,6 +25948,40 @@ fn source_block_count_condition(filter: TargetFilter, minimum: i32) -> TriggerCo
         },
     );
     block_partner_count_condition(filter, minimum, CombatRelationSubject::Source)
+}
+
+/// CR 603.2 + CR 205.2a: the card-type alternatives of a spell-cast head that
+/// names two or more bare card types ("an instant or sorcery spell"). A head
+/// with any other restriction on a leg (a color, a controller, a property)
+/// names more than a type, so "the other type" has no clean reading and the
+/// body's phrase is declined.
+fn spell_type_alternatives(spell: &TargetFilter) -> Option<Vec<TypeFilter>> {
+    let TargetFilter::Or { filters } = spell else {
+        return None;
+    };
+    let types = filters
+        .iter()
+        .map(|leg| match leg {
+            TargetFilter::Typed(typed)
+                if typed.controller.is_none() && typed.properties.is_empty() =>
+            {
+                match typed.type_filters.as_slice() {
+                    [single @ (TypeFilter::Creature
+                    | TypeFilter::Land
+                    | TypeFilter::Artifact
+                    | TypeFilter::Enchantment
+                    | TypeFilter::Instant
+                    | TypeFilter::Sorcery
+                    | TypeFilter::Planeswalker
+                    | TypeFilter::Battle
+                    | TypeFilter::Kindred)] => Some(single.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (types.len() >= 2).then_some(types)
 }
 
 /// CR 509.1g: the combat-relation subject a block trigger's own subject is.

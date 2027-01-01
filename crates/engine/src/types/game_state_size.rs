@@ -321,6 +321,11 @@
 //! 16,944 B on x86_64 Linux. Boxing `sideboard_submitted` (24 B → 8 B, filled
 //! only between the games of a match) brings it back to 16,928 B.
 //!
+//! The crew ledger's payment-time snapshots (`crew_payment_snapshots_this_turn`,
+//! `Box<Vec<_>>`, 8 B inline, read by "if an Assassin crewed it this turn")
+//! came with boxing `baxter_set_aside` (24 B → 8 B, filled only in a boss-deck
+//! game), so the type shrinks by 8 B.
+//!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.
 //!

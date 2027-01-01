@@ -2287,14 +2287,19 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             crate::types::ability::NotedSelection::Latest => "the last number noted for it".into(),
         },
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
-        QuantityRef::CrewHistoryCount { relation } => match relation {
-            crate::types::ability::CrewRelation::CrewedSource => {
-                "creatures that crewed it this turn".into()
+        QuantityRef::CrewHistoryCount { relation, filter } => {
+            let other = filter.as_ref().map(fmt_target);
+            match relation {
+                crate::types::ability::CrewRelation::CrewedSource => format!(
+                    "{} that crewed it this turn",
+                    other.unwrap_or_else(|| "creatures".into())
+                ),
+                crate::types::ability::CrewRelation::CrewedBySource => format!(
+                    "{} it crewed this turn",
+                    other.unwrap_or_else(|| "Vehicles".into())
+                ),
             }
-            crate::types::ability::CrewRelation::CrewedBySource => {
-                "Vehicles it crewed this turn".into()
-            }
-        },
+        }
         QuantityRef::PropertyAggregate(aggregate) => {
             let func = match aggregate.function() {
                 AggregateFunction::Max => "max",

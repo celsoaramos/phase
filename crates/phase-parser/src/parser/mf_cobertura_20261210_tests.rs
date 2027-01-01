@@ -9763,3 +9763,129 @@ fn caravan_vigil_may_put_the_found_land_onto_the_battlefield_instead() {
         instead.sub_ability
     );
 }
+
+/// CR 702.122b + CR 702.122c + CR 603.4: Adrestia's attack trigger is gated on
+/// an Assassin having crewed it this turn: an intervening-if over the crew
+/// ledger, read against the crewer as it was when it was tapped, so the whole
+/// trigger (the draw and the type change) is behind it.
+#[test]
+fn adrestia_attack_trigger_is_gated_on_an_assassin_crewer() {
+    use crate::types::ability::{
+        Comparator, CrewRelation, QuantityExpr, QuantityRef, TriggerCondition,
+    };
+    let parsed = parse(
+        "Islandwalk (This creature can't be blocked as long as defending player controls an Island.)\nWhenever Adrestia attacks, if an Assassin crewed it this turn, draw a card. Adrestia becomes an Assassin in addition to its other types until end of turn.\nCrew 1",
+        "Adrestia",
+        &[],
+        &["Legendary", "Artifact"],
+        &["Vehicle"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    let [trigger] = parsed.triggers.as_slice() else {
+        panic!("one trigger: {json}");
+    };
+    let Some(TriggerCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::CrewHistoryCount {
+                        relation: CrewRelation::CrewedSource,
+                        filter: Some(filter),
+                    },
+            },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    }) = &trigger.condition
+    else {
+        panic!("crewed-by-an-Assassin gate: {json}");
+    };
+    assert!(
+        serde_json::to_string(filter).unwrap().contains("Assassin"),
+        "{json}"
+    );
+    let execute = trigger.execute.as_ref().expect("execute");
+    assert!(matches!(&*execute.effect, Effect::Draw { .. }), "{json}");
+    assert!(json.contains("Assassin"), "{json}");
+    assert!(
+        execute.sub_ability.is_some(),
+        "the type change follows: {json}"
+    );
+}
+
+/// CR 205.2a + CR 608.2k + CR 614.1a: Gale's trigger casts up to one target
+/// card of the other type: an instant or sorcery card in your graveyard that
+/// shares no card type with the triggering spell. The spell cast this way is
+/// exiled instead of going to your graveyard.
+#[test]
+fn gale_casts_a_card_of_the_other_type_from_the_graveyard() {
+    use crate::types::ability::{FilterProp, SharedQuality, SharedQualityRelation, TypeFilter};
+    let parsed = parse(
+        "Whenever you cast an instant or sorcery spell from your hand, you may cast up to one target card of the other type from your graveyard. If a spell cast from your graveyard this way would be put into your graveyard, exile it instead.\nChoose a Background (You can have a Background as a second commander.)",
+        "Gale, Waterdeep Prodigy",
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Wizard"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    let [trigger] = parsed.triggers.as_slice() else {
+        panic!("one trigger: {json}");
+    };
+    let execute = trigger.execute.as_ref().expect("execute");
+    let Effect::CastFromZone {
+        target: TargetFilter::Typed(typed),
+        driver,
+        ..
+    } = &*execute.effect
+    else {
+        panic!("a cast from the graveyard: {json}");
+    };
+    // CR 608.2g: the chosen card is cast as the trigger resolves.
+    assert_eq!(
+        *driver,
+        crate::types::ability::CastFromZoneDriver::DuringResolution,
+        "{json}"
+    );
+    assert_eq!(
+        typed.type_filters,
+        vec![TypeFilter::AnyOf(vec![
+            TypeFilter::Instant,
+            TypeFilter::Sorcery
+        ])],
+        "{json}"
+    );
+    assert!(
+        typed.properties.contains(&FilterProp::SharesQuality {
+            quality: SharedQuality::CardType,
+            reference: Some(Box::new(TargetFilter::TriggeringSource)),
+            relation: SharedQualityRelation::DoesNotShare,
+        }),
+        "{json}"
+    );
+    assert!(
+        typed.properties.contains(&FilterProp::InZone {
+            zone: crate::types::zones::Zone::Graveyard
+        }),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"multi_target\""),
+        "up to one target: {json}"
+    );
+    let rider = execute
+        .sub_ability
+        .as_ref()
+        .unwrap_or_else(|| panic!("the exile rider: {json}"));
+    assert!(
+        matches!(
+            &*rider.effect,
+            Effect::ChangeZone {
+                destination: crate::types::zones::Zone::Exile,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{json}"
+    );
+}

@@ -34,10 +34,10 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
     is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentKind, AttachmentReferent,
     AttackedYouScope, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
-    CommanderOwnership, Comparator, ControllerRef, CountScope, CyclingHistoryWindow, DamageChannel,
-    DamageGroupKey, DamageKindFilter, FilterProp, NumberQuality, ObjectProperty, ObjectScope,
-    Parity, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat, PtValueScope,
-    QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, SourceExclusion,
+    CommanderOwnership, Comparator, ControllerRef, CountScope, CrewRelation, CyclingHistoryWindow,
+    DamageChannel, DamageGroupKey, DamageKindFilter, FilterProp, NumberQuality, ObjectProperty,
+    ObjectScope, Parity, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat,
+    PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, SourceExclusion,
     StaticCondition, TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter,
     ZoneRef,
 };
@@ -977,6 +977,8 @@ fn parse_event_history_conditions(input: &str) -> OracleResult<'_, StaticConditi
         parse_source_attacked_last_turn,
         // CR 702.82b: "<self> devoured a <quality>" (Hellkite Hatchling).
         parse_source_devoured,
+        // CR 702.122c: "a <quality> crewed it this turn" (Adrestia).
+        parse_quality_crewed_source_this_turn,
         parse_source_didnt_this_turn,
         parse_was_cast_condition,
         parse_entered_this_turn,
@@ -13225,6 +13227,38 @@ fn parse_source_devoured(input: &str) -> OracleResult<'_, StaticCondition> {
         StaticCondition::QuantityComparison {
             lhs: QuantityExpr::Ref {
                 qty: QuantityRef::Devoured { filter },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
+}
+
+/// CR 702.122b + CR 702.122c + CR 603.4: "a <quality> crewed it this turn" —
+/// at least one object with that quality, as it was when it was tapped to pay
+/// the source Vehicle's crew cost, crewed the source this turn ("if an Assassin
+/// crewed it this turn", Adrestia). The count reads the crew ledger's
+/// payment-time snapshots, so a crewer that has since left the battlefield or
+/// lost the quality still counts.
+fn parse_quality_crewed_source_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, filter) = delimited(
+        alt((tag("an "), tag("a "))),
+        parse_type_phrase_nonempty,
+        (
+            tag(" crewed "),
+            alt((tag("it"), tag("~"), tag("this vehicle"))),
+            tag(" this turn"),
+        ),
+    )
+    .parse(input)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CrewHistoryCount {
+                    relation: CrewRelation::CrewedSource,
+                    filter: Some(filter),
+                },
             },
             comparator: Comparator::GE,
             rhs: QuantityExpr::Fixed { value: 1 },

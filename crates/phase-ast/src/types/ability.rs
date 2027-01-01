@@ -12289,6 +12289,7 @@ pub fn quantity_ref_grammar_any(
         QuantityRef::ZoneCardCount { filter, .. }
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
+        | QuantityRef::CrewHistoryCount { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
         | QuantityRef::SpellsCastThisGame { filter, .. }
         | QuantityRef::TargetCount { filter } => filter
@@ -12341,7 +12342,6 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
-        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -13237,6 +13237,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         QuantityRef::ZoneCardCount { filter, .. }
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
+        | QuantityRef::CrewHistoryCount { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
         | QuantityRef::SpellsCastThisGame { filter, .. }
         | QuantityRef::TargetCount { filter } => filter.as_mut().into_iter().for_each(|inner| {
@@ -13320,7 +13321,6 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
-        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -17354,7 +17354,17 @@ pub enum QuantityRef {
     /// ledger (`GameState::crew_history_this_turn`) by exact incarnation, so a
     /// crewer that has since left the battlefield still counts, which a live
     /// `ObjectCount` over `FilterProp::CrewedThisTurn` cannot do.
-    CrewHistoryCount { relation: CrewRelation },
+    ///
+    /// `filter`, when present, keeps only the pairs whose other end matched it
+    /// as that object was when the crew cost was paid ("if an Assassin crewed
+    /// it this turn", Adrestia): the ledger keeps a payment-time snapshot of
+    /// both ends, so a crewer that has since left the battlefield or stopped
+    /// being an Assassin still counts (CR 702.122b + CR 400.7).
+    CrewHistoryCount {
+        relation: CrewRelation,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<TargetFilter>,
+    },
     /// CR 702.82b + CR 400.7: how many objects matching `filter` the source
     /// devoured ("draw a card for each creature it devoured", Skullmulcher;
     /// "the number of Goblins it devoured", Voracious Dragon). "It devoured"
@@ -18564,6 +18574,7 @@ impl QuantityRef {
             | QuantityRef::AttackedThisTurn { filter, .. }
             | QuantityRef::SpellsCast { filter, .. }
             | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
+            | QuantityRef::CrewHistoryCount { filter, .. }
             | QuantityRef::TargetCount { filter }
             | QuantityRef::SpellsCastThisGame { filter, .. } => filter
                 .as_ref()
@@ -18621,7 +18632,6 @@ impl QuantityRef {
             | QuantityRef::SelfManaValue
             | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
-            | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::TargetZoneCardCount { .. }
             | QuantityRef::Devotion { .. }
             | QuantityRef::CardsExiledBySource { .. }

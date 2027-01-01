@@ -53142,6 +53142,36 @@ fn parse_from_among_total_mv_budget(head: &str) -> Option<u32> {
     (comparator == Comparator::LE).then(|| value.max(0) as u32)
 }
 
+/// CR 205.2a + CR 608.2k: "[up to one] [target] card of the other type" in the
+/// body of a spell-cast trigger whose head names two type alternatives
+/// ("Whenever you cast an instant or sorcery spell from your hand, you may cast
+/// up to one target card of the other type from your graveyard." — Gale,
+/// Waterdeep Prodigy): a card of one of those alternatives that shares no card
+/// type with the triggering spell. Outside such a body "the other type" names
+/// nothing, so the phrase is declined.
+fn parse_card_of_the_other_type(rest: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    let alternatives = ctx
+        .trigger_spell_type_alternatives
+        .as_ref()
+        .filter(|alternatives| alternatives.len() == 2)?;
+    (
+        opt(parse_cast_quantifier_prefix),
+        opt(tag::<_, _, OracleError<'_>>("target ")),
+        tag("card of the other type"),
+    )
+        .parse(rest)
+        .ok()?;
+    Some(TargetFilter::Typed(
+        TypedFilter::new(TypeFilter::AnyOf(alternatives.clone())).properties(vec![
+            FilterProp::SharesQuality {
+                quality: SharedQuality::CardType,
+                reference: Some(Box::new(TargetFilter::TriggeringSource)),
+                relation: SharedQualityRelation::DoesNotShare,
+            },
+        ]),
+    ))
+}
+
 fn strip_cast_target_prefix(rest: &str) -> &str {
     opt(tag::<_, _, OracleError<'_>>("target "))
         .parse(rest)
@@ -55297,13 +55327,15 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // so for inputs of the form "spell from your hand with mana value ..."
     // the mana-value clause is past the type-phrase pos when reached.
     let cast_target_rest = strip_cast_target_prefix(rest);
-    let mut filter = parse_cast_type_list(rest).unwrap_or_else(|| {
-        super::oracle_target::parse_type_phrase_folding_with_ctx(
-            cast_target_rest,
-            &mut ctx.clone_player_antecedents(),
-        )
-        .0
-    });
+    let mut filter = parse_card_of_the_other_type(rest, ctx)
+        .or_else(|| parse_cast_type_list(rest))
+        .unwrap_or_else(|| {
+            super::oracle_target::parse_type_phrase_folding_with_ctx(
+                cast_target_rest,
+                &mut ctx.clone_player_antecedents(),
+            )
+            .0
+        });
     if cast_filter_has_typed_leaf(&filter) {
         apply_cast_target_suffixes(&mut filter, rest);
         // CR 400.1 + CR 601.2a: "from your hand or graveyard" (either order)
@@ -55648,7 +55680,14 @@ fn cast_target_is_chosen_graveyard_card(rest: &str, target: &TargetFilter) -> bo
             _ => false,
         }
     }
-    let names_a_target = strip_cast_target_prefix(rest).len() != rest.len();
+    // CR 601.2c + CR 115.1d: "up to one target" names a single chosen card the
+    // same way "target" does; with no card chosen nothing is cast.
+    let names_a_target = (
+        opt(tag::<_, _, OracleError<'_>>("up to one ")),
+        tag("target "),
+    )
+        .parse(rest)
+        .is_ok();
     names_a_target && every_leaf_in_a_graveyard(target)
 }
 
@@ -74683,6 +74722,7 @@ fn parse_effect_chain_ir_body(
             // as `trigger_zone_change`.
             trigger_condition_objects: ctx.trigger_condition_objects,
             trigger_block_subject: ctx.trigger_block_subject,
+            trigger_spell_type_alternatives: ctx.trigger_spell_type_alternatives.clone(),
             departure_subject_noun: ctx.departure_subject_noun,
             prior_trigger_body_object_target: ctx.prior_trigger_body_object_target,
             // CR 701.38a + CR 608.2c: a caller-bound count belongs to the first

@@ -50508,3 +50508,273 @@ fn caravan_vigil_with_morbid_may_put_the_land_onto_the_battlefield() {
 fn caravan_vigil_with_morbid_may_keep_the_land_in_the_hand() {
     assert_eq!(caravan_vigil(true, false), (Zone::Hand, true));
 }
+
+const ADRESTIA: &str = "Islandwalk (This creature can't be blocked as long as defending player controls an Island.)\nWhenever Adrestia attacks, if an Assassin crewed it this turn, draw a card. Adrestia becomes an Assassin in addition to its other types until end of turn.\nCrew 1";
+
+/// What happens to the crewer between crewing Adrestia and attacking with it.
+#[derive(Clone, Copy)]
+enum AfterCrew {
+    Nothing,
+    /// The crewer dies.
+    Dies,
+    /// The crewer becomes an Assassin (it wasn't one when it was tapped).
+    BecomesAssassin,
+}
+
+/// Crew Adrestia with one creature, attack with it, and return the cards P0
+/// drew during combat and whether Adrestia is an Assassin after the attack.
+fn adrestia(crewer_subtypes: Vec<&str>, after: AfterCrew) -> (usize, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Island", "Island", "Island"]);
+    let adrestia = scenario
+        .add_creature(P0, "Adrestia", 4, 3)
+        .as_artifact()
+        .as_legendary()
+        .with_subtypes(vec!["Vehicle"])
+        .from_oracle_text(ADRESTIA)
+        .id();
+    let crewer = scenario
+        .add_creature(P0, "Crewer", 2, 2)
+        .with_subtypes(crewer_subtypes)
+        .id();
+    let mut runner = scenario.build();
+
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: adrestia,
+            creature_ids: vec![],
+        })
+        .expect("enter crew selection");
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: adrestia,
+            creature_ids: vec![crewer],
+        })
+        .expect("pay the crew cost");
+    runner.advance_until_stack_empty();
+    match after {
+        AfterCrew::Nothing => {}
+        AfterCrew::Dies => {
+            let mut events = Vec::new();
+            engine::game::zones::move_to_zone(
+                runner.state_mut(),
+                crewer,
+                Zone::Graveyard,
+                &mut events,
+            );
+        }
+        AfterCrew::BecomesAssassin => {
+            runner.state_mut().add_transient_continuous_effect(
+                crewer,
+                P0,
+                engine::types::ability::Duration::UntilEndOfTurn,
+                engine::types::ability::TargetFilter::SpecificObject { id: crewer },
+                vec![engine::types::ability::ContinuousModification::AddSubtype {
+                    subtype: "Assassin".to_string(),
+                }],
+                None,
+            );
+            engine::game::layers::flush_layers(runner.state_mut());
+        }
+    }
+    let hand_before = runner.state().players[P0.0 as usize].hand.len();
+
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::EndCombat {
+            break;
+        }
+        match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner
+                    .declare_attackers(&[(adrestia, AttackTarget::Player(P1))])
+                    .expect("Adrestia attacks");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+            }
+            _ => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::EndCombat, "reach: combat ends");
+    let drawn = runner.state().players[P0.0 as usize].hand.len() - hand_before;
+    let assassin = runner.state().objects[&adrestia]
+        .card_types
+        .subtypes
+        .iter()
+        .any(|t| t == "Assassin");
+    (drawn, assassin)
+}
+
+/// CR 702.122b + CR 603.4: crewed by an Assassin, Adrestia's attack trigger
+/// draws a card and makes it an Assassin until end of turn.
+#[test]
+fn adrestia_crewed_by_an_assassin_draws_and_becomes_an_assassin() {
+    assert_eq!(
+        adrestia(vec!["Human", "Assassin"], AfterCrew::Nothing),
+        (1, true)
+    );
+}
+
+/// CR 603.4: crewed by a creature that isn't an Assassin, the ability doesn't
+/// trigger at all: no card, and Adrestia doesn't become an Assassin.
+#[test]
+fn adrestia_crewed_by_a_non_assassin_does_not_trigger() {
+    assert_eq!(adrestia(vec!["Human"], AfterCrew::Nothing), (0, false));
+}
+
+/// CR 702.122b + CR 400.7: the Assassin that crewed it counts even after it
+/// has left the battlefield (ruling).
+#[test]
+fn adrestia_counts_an_assassin_crewer_that_has_since_died() {
+    assert_eq!(
+        adrestia(vec!["Human", "Assassin"], AfterCrew::Dies),
+        (1, true)
+    );
+}
+
+/// CR 702.122b: what counts is the crewer as it was when it was tapped to pay
+/// the crew cost (ruling), so one that becomes an Assassin afterwards doesn't.
+#[test]
+fn adrestia_ignores_a_crewer_that_became_an_assassin_after_crewing() {
+    assert_eq!(
+        adrestia(vec!["Human"], AfterCrew::BecomesAssassin),
+        (0, false)
+    );
+}
+
+const GALE: &str = "Whenever you cast an instant or sorcery spell from your hand, you may cast up to one target card of the other type from your graveyard. If a spell cast from your graveyard this way would be put into your graveyard, exile it instead.\nChoose a Background (You can have a Background as a second commander.)";
+
+/// What Gale's trigger saw and did.
+#[derive(Debug, PartialEq)]
+struct GaleOutcome {
+    /// Names of the legal targets of Gale's trigger.
+    legal: Vec<String>,
+    /// Life P0 gained.
+    gained: i32,
+    /// Zone of the graveyard instant and the graveyard sorcery at the end.
+    grave_instant: Zone,
+    grave_sorcery: Zone,
+}
+
+/// Cast a spell from the hand with Gale out: an instant when `cast_instant`,
+/// else a sorcery. The graveyard holds an instant ("gain 5") and a sorcery
+/// ("gain 3"); Gale's trigger targets the first legal one when `pick`, and the
+/// cast is accepted.
+fn gale(cast_instant: bool, pick: bool) -> GaleOutcome {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario
+        .add_creature(P0, "Gale, Waterdeep Prodigy", 1, 3)
+        .as_legendary()
+        .with_subtypes(vec!["Human", "Wizard"])
+        .from_oracle_text(GALE);
+    let from_hand = scenario
+        .add_spell_to_hand_from_oracle(P0, "Hand Spell", cast_instant, "You gain 1 life.")
+        .with_mana_cost(free())
+        .id();
+    let grave_instant = scenario
+        .add_spell_to_graveyard(P0, "Grave Instant", true)
+        .with_mana_cost(free())
+        .from_oracle_text("You gain 5 life.")
+        .id();
+    let grave_sorcery = scenario
+        .add_spell_to_graveyard(P0, "Grave Sorcery", false)
+        .with_mana_cost(free())
+        .from_oracle_text("You gain 3 life.")
+        .id();
+    let mut runner = scenario.build();
+    let life_before = runner.state().players[P0.0 as usize].life;
+
+    assert!(try_cast(&mut runner, from_hand), "the hand spell is cast");
+    let mut legal = Vec::new();
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TriggerTargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot].legal_targets;
+                legal = slot
+                    .iter()
+                    .filter_map(|t| match t {
+                        TargetRef::Object(id) => Some(st.objects[id].name.clone()),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                GameAction::ChooseTarget {
+                    target: if pick { slot.first().cloned() } else { None },
+                }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("no action at {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("action accepted");
+    }
+    let st = runner.state();
+    GaleOutcome {
+        legal,
+        gained: st.players[P0.0 as usize].life - life_before,
+        grave_instant: st.objects[&grave_instant].zone,
+        grave_sorcery: st.objects[&grave_sorcery].zone,
+    }
+}
+
+/// CR 205.2a + CR 608.2k: an instant cast from the hand lets Gale cast the
+/// sorcery card from the graveyard, never the instant; CR 614.1a: the sorcery
+/// is exiled instead of going back to the graveyard.
+#[test]
+fn gale_instant_from_hand_casts_the_graveyard_sorcery_and_exiles_it() {
+    assert_eq!(
+        gale(true, true),
+        GaleOutcome {
+            legal: vec!["Grave Sorcery".to_string()],
+            gained: 1 + 3,
+            grave_instant: Zone::Graveyard,
+            grave_sorcery: Zone::Exile,
+        }
+    );
+}
+
+/// CR 205.2a: a sorcery cast from the hand offers only the instant card.
+#[test]
+fn gale_sorcery_from_hand_casts_the_graveyard_instant_and_exiles_it() {
+    assert_eq!(
+        gale(false, true),
+        GaleOutcome {
+            legal: vec!["Grave Instant".to_string()],
+            gained: 1 + 5,
+            grave_instant: Zone::Exile,
+            grave_sorcery: Zone::Graveyard,
+        }
+    );
+}
+
+/// CR 603.3d + CR 601.2c: "up to one target" — choosing no target casts nothing.
+#[test]
+fn gale_with_no_target_casts_nothing() {
+    assert_eq!(
+        gale(true, false),
+        GaleOutcome {
+            legal: vec!["Grave Sorcery".to_string()],
+            gained: 1,
+            grave_instant: Zone::Graveyard,
+            grave_sorcery: Zone::Graveyard,
+        }
+    );
+}

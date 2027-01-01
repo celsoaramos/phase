@@ -12,6 +12,7 @@ use crate::game::arithmetic::{
 use crate::game::filter::{
     matches_target_filter, matches_target_filter_on_attack_declaration_record,
     matches_target_filter_on_counter_added_record, matches_target_filter_on_damage_record_source,
+    matches_target_filter_on_lki_snapshot_for_incarnation,
     matches_target_filter_on_zone_change_record, player_matches_target_filter_in_state,
     shared_quality_characteristic_reads, spell_record_matches_filter,
     target_filter_characteristic_reads_at, type_filter_matches, CharacteristicKinds, FilterContext,
@@ -6950,7 +6951,15 @@ fn resolve_ref(
         // other end of the source's pairs includes a crewer that has since left
         // the battlefield. The source is the triggered ability's exact source,
         // else the resolving ability's own, else the live object.
-        QuantityRef::CrewHistoryCount { relation } => {
+        //
+        // With a `filter`, a pair counts only when its other end matched the
+        // filter as it was when the crew cost was paid (CR 702.122b): the
+        // payment-time snapshots, not the object as it is now, so a crewer that
+        // stopped being an Assassin or left the battlefield still counts.
+        QuantityRef::CrewHistoryCount {
+            relation,
+            ref filter,
+        } => {
             let source = ctx
                 .trigger_source
                 .as_ref()
@@ -6967,6 +6976,31 @@ fn resolve_ref(
                         .map(ObjectIncarnationRef::from_object)
                 });
             source.map_or(0, |source| {
+                // The other end of a pair, as an incarnation and as it was at
+                // payment time.
+                let other_end_matches =
+                    |pair: &crate::game::crew_payment::CrewHistoryPair, filter: &TargetFilter| {
+                        state
+                            .crew_payment_snapshots_this_turn
+                            .iter()
+                            .filter(|snapshot| snapshot.pair == *pair)
+                            .any(|snapshot| {
+                                let (other, lki) = match relation {
+                                    CrewRelation::CrewedSource => (pair.crewer, &snapshot.crewer),
+                                    CrewRelation::CrewedBySource => {
+                                        (pair.vehicle, &snapshot.vehicle)
+                                    }
+                                };
+                                matches_target_filter_on_lki_snapshot_for_incarnation(
+                                    state,
+                                    other.object_id,
+                                    lki,
+                                    filter,
+                                    &filter_ctx,
+                                    other.incarnation,
+                                )
+                            })
+                    };
                 let count = state
                     .crew_history_this_turn
                     .iter()
@@ -6974,6 +7008,7 @@ fn resolve_ref(
                         CrewRelation::CrewedSource => pair.vehicle == source,
                         CrewRelation::CrewedBySource => pair.crewer == source,
                     })
+                    .filter(|pair| filter.as_ref().is_none_or(|f| other_end_matches(pair, f)))
                     .count();
                 i32::try_from(count).unwrap_or(i32::MAX)
             })
