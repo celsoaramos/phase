@@ -1633,10 +1633,9 @@
   },
   {
    "carta": "Mavinda, Students' Advocate",
-   "estado": "bloqueada",
-   "grupo": 119,
-   "motivo": "Custo condicional '{8} more if that spell doesn't target a creature you control' na permissão de conjurar do cemitério não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: {8} a mais só sem criatura sua como alvo, e a mágica é exilada; teste mavinda_taxes_spells_that_spare_your_creatures",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Nantuko Slicer",
@@ -2251,10 +2250,9 @@
   },
   {
    "carta": "Urza Assembles the Titans",
-   "estado": "bloqueada",
-   "grupo": 211,
-   "motivo": "Ativar habilidades de lealdade duas vezes no turno ('twice this turn rather than only once') não existe. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o capítulo III dá duas ativações por planeswalker só naquele turno; teste urza_assembles_the_titans_lets_walkers_act_twice",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Conduit of Storms",
@@ -2327,10 +2325,9 @@
   },
   {
    "carta": "Grifter's Blade",
-   "estado": "bloqueada",
-   "grupo": 222,
-   "motivo": "'As this Equipment enters, choose a creature you control it could be attached to. If you do, it enters attached to that creature' não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: entra já presa à criatura escolhida, ou solta se não houver; testes grifters_blade_enters_attached e grifters_blade_enters_alone_without_a_creature",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "B.O.B. (Bevy of Beebles)",
@@ -2446,10 +2443,9 @@
   },
   {
    "carta": "Worldpurge",
-   "estado": "bloqueada",
-   "grupo": 240,
-   "motivo": "'Each player chooses up to seven cards in their hand, then shuffles the rest' e perder mana não usada não existem. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada jogador guarda até sete cartas, contando as que voltaram da mesa; teste worldpurge_keeps_up_to_seven_and_shuffles_the_rest",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Breakthrough",
@@ -2544,10 +2540,9 @@
   },
   {
    "carta": "Judgment of Alexander",
-   "estado": "bloqueada",
-   "grupo": 254,
-   "motivo": "o dano de volta \"Whenever damage from a creature is prevented this way\" com cada criatura comandante não tem gatilho de prevenção",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada comandante seu devolve dano às criaturas que tiveram o dano prevenido; teste judgment_of_alexander_strikes_back_with_commanders",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Cerebral Eruption",
@@ -2592,10 +2587,9 @@
   },
   {
    "carta": "Minamo's Meddling",
-   "estado": "bloqueada",
-   "grupo": 261,
-   "motivo": "Descartar cartas com o mesmo nome de cartas acopladas (splice) à mágica não existe. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: só descarta cartas com o nome de uma unida à mágica; teste minamos_meddling_discards_the_spliced_names",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Game of Chaos",
@@ -3156,10 +3150,9 @@
   },
   {
    "carta": "Monument to Perfection",
-   "estado": "bloqueada",
-   "grupo": 347,
-   "motivo": "Três lacunas: a busca 'a basic, Sphere, or Locus land card' vira um filtro sem restrição (o 'basic' sozinho não entra como alternativa da lista), o 'loses all abilities' no meio da cadeia não é lido, e a restrição 'Activate only if there are nine or more lands with different names among the basic, Sphere, and Locus lands you control' não é reconhecida. A busca hoje acharia qualquer card. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel9"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: conta nove nomes diferentes e busca os três tipos de terreno; testes monument_to_perfection_needs_nine_names e monument_to_perfection_finds_the_three_kinds_of_land",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Blim, Comedic Genius",
@@ -3370,10 +3363,9 @@
   },
   {
    "carta": "Kotose, the Silent Spider",
-   "estado": "bloqueada",
-   "grupo": 387,
-   "motivo": "além da busca recusada (\"that player's\" com \"any number of cards\" só é aceito para dono/controlador do alvo), o embaralhar vira do jogador que disparou e \"play one of the exiled cards … spend mana as though any color\" vira conjurar qualquer card do exílio, sem limite de um e sem jogar terreno",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: exila as cópias das três zonas e deixa jogar uma, com mana de qualquer cor; teste kotose_steals_every_copy_and_plays_one",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Invasion of Arcavios",
@@ -3391,10 +3383,9 @@
   },
   {
    "carta": "Speedbrood Stalker",
-   "estado": "bloqueada",
-   "grupo": 390,
-   "motivo": "o trecho \"Secretly choose a creature or planeswalker that player controls\" não é reconhecido pelo parser (fica sem efeito). (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a escolha secreta vale depois da do oponente, e não custa outra permanente se ela já saiu; testes speedbrood_stalker_takes_its_pick_after_theirs e speedbrood_stalker_loses_a_pick_already_sacrificed",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Ecological Appreciation",
@@ -3601,10 +3592,9 @@
   },
   {
    "carta": "Brazen Cannonade",
-   "estado": "bloqueada",
-   "grupo": 423,
-   "motivo": "'Until end of combat on your next turn, you may play that card' não tem ponto de expiração para permissões de jogar (só desvirar, manutenção, fim de turno e limpeza); a permissão não pode ser concedida com essa duração.",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a carta exilada dura até o fim do combate do seu próximo turno; teste brazen_cannonade_lends_the_card_until_the_next_combat_ends",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Blood of the Martyr",
@@ -4849,10 +4839,9 @@
   },
   {
    "carta": "Leviathan",
-   "estado": "bloqueada",
-   "motivo": "O custo de ataque não-mana \"can't attack unless you sacrifice two Islands\" não existe: o imposto de ataque (CR 508.1d) só carrega custo de mana.",
-   "branch": null,
-   "grupo": 450
+   "estado": "corrigida",
+   "motivo": "lido e jogado: duas Ilhas para desvirar e mais duas para atacar; teste leviathan_eats_islands_to_untap_and_to_attack",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Deliver Unto Evil",
@@ -9911,8 +9900,9 @@
   },
   {
    "carta": "Scaleguard Sentinels",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:enters_with_gate: ~ enters with a +1/+1 counter on it if you revealed a Dragon card or controlled a Dragon as you cast this spell."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: vale o Dragão revelado ou controlado ao conjurar; teste scaleguard_sentinels_remember_the_dragon",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Bell Borca, Spectral Sergeant",
@@ -9940,9 +9930,9 @@
   },
   {
    "carta": "Thought Dissector",
-   "estado": "bloqueada",
-   "motivo": "\"reveals cards from the top of their library until an artifact card or X cards are revealed, whichever comes first\": o revelar-até não tem limite de cartas reveladas (só o filtro de parada), e o sacrifício condicionado a \"if an artifact card is revealed this way\" depende disso",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: para no artefato ou em X cartas; testes thought_dissector_takes_the_artifact_it_finds e thought_dissector_stops_after_x_cards",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Sarkhan the Masterless",
@@ -10006,9 +9996,9 @@
   },
   {
    "carta": "Morality Shift",
-   "estado": "bloqueada",
-   "motivo": "trocar o cemitério inteiro com o grimório (CR 701.12f, troca de duas zonas) não existe no motor; precisaria de um efeito novo de troca de zonas (há só troca de controle e de totais de vida)",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cemitério e grimório trocam inteiros; teste morality_shift_swaps_graveyard_and_library",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Sorin, Ravenous Neonate",
@@ -11074,9 +11064,9 @@
   },
   {
    "carta": "Harness Infinity",
-   "estado": "bloqueada",
-   "motivo": "trocar a mão inteira com o cemitério (CR 701.12f, troca de duas zonas) não existe no motor; precisaria de um efeito novo de troca de zonas (há só troca de controle e de totais de vida)",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: mão e cemitério trocam, mesmo com um deles vazio; teste harness_infinity_exchanges_even_with_an_empty_graveyard",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Word of Command",
@@ -11512,9 +11502,9 @@
   },
   {
    "carta": "Primitive Justice",
-   "estado": "bloqueada",
-   "motivo": "lida errado sem acusar lacuna: o custo adicional vira um só {1}{R} pago uma vez (some o {1}{G} e o \"any number of times\"), as duas repetições contam o total de pagamentos em vez de cada cor separada, e \"and you gain 1 life\" some; falta custo adicional repetível com duas contagens separadas por custo (como multikicker com dois custos)",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada custo adicional é contado à parte, e só o verde dá vida; teste primitive_justice_counts_each_cost_apart",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Meletis Charlatan",
@@ -11931,9 +11921,9 @@
   },
   {
    "carta": "Descent into Madness",
-   "estado": "bloqueada",
-   "motivo": "\"each player exiles X permanents they control and/or cards from their hand\": exilar uma mistura de permanentes e cartas da mão numa só escolha não existe",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada jogador reparte X entre mesa e mão; teste descent_into_madness_eats_hands_and_boards",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Minion of Leshrac",
@@ -13034,8 +13024,9 @@
   },
   {
    "carta": "Samite Ministration",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:damage from a black or red source is prevented this way: damage from a black or red source is prevented this way"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: só dano prevenido de fonte preta ou vermelha dá vida; teste samite_ministration_gains_life_from_black_and_red_sources",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Delif's Cube",
@@ -13647,9 +13638,9 @@
   },
   {
    "carta": "Floodtide Serpent",
-   "estado": "bloqueada",
-   "motivo": "mesmo caso de Exalted Dragon (devolver um encantamento como custo de ataque)",
-   "branch": "card/mf-cobertura-20261226-cel51"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: devolve um encantamento para atacar; teste floodtide_serpent_returns_an_enchantment_to_attack",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Lobotomy",
@@ -13951,9 +13942,9 @@
   },
   {
    "carta": "Exalted Dragon",
-   "estado": "bloqueada",
-   "motivo": "\"can't attack unless you sacrifice a land\": o imposto de combate do motor só aceita custo de mana; custo de sacrificar/devolver/virar na declaração de ataque precisa de um custo genérico no imposto",
-   "branch": "card/mf-cobertura-20261226-cel51"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada uma cobra um terreno para atacar; teste exalted_dragons_each_cost_a_land",
+   "branch": "card/mf-cobertura-20261231-mec57"
   },
   {
    "carta": "Goblin Rock Sled",
