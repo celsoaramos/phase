@@ -131,29 +131,14 @@ pub(crate) fn finish_attraction_open(
     }
 }
 
-/// CR 706.6 + CR 703.4g: Which roll (if any) the roll-to-visit turn-based action
-/// ignores, decided WITHOUT prompting the roller.
+/// CR 706.6 + CR 703.4g: Which rolls the roll-to-visit turn-based action ignores without
+/// prompting the roller.
 ///
-/// The roll-to-visit is a turn-based action (CR 703.4g) with no continuation
-/// frame to suspend into, so this path cannot open
-/// `WaitingFor::DieKeepChoice`. That makes a deterministic pick safe only for
-/// the tied-extreme rules, so the rule is matched rather than blindly taking the
-/// first candidate index:
-///
-/// - `Lowest` (and any future tied-extreme rule): `ignorable_indices` returns
-///   only indices tied at ONE extreme, so every candidate holds the SAME value.
-///   CR 706.6 removes the ROLL and CR 701.52a decides visits per RESULT, so
-///   dropping either of two equal rolls yields an identical set of visits — the
-///   auto-pick cannot change any observable outcome.
-///
-/// `DieRollIgnoreRule` has exactly one leaf today, and it is a tied-extreme
-/// rule, so the auto-pick above is always safe here. A future FREE-choice rule
-/// ("ignore one", where every remaining roll is a legal pick with a DIFFERENT
-/// value) would NOT be: any pick the engine made would silently take a decision
-/// away from the roller, and a different pick visits different Attractions
-/// (CR 701.52a). This path has no way to prompt, so such a rule needs a real
-/// continuation frame here rather than a silent pick — it must not be added to
-/// the enum without one.
+/// - `Lowest`: every candidate is tied at the ONE extreme and so holds the SAME value.
+///   CR 706.6 removes the ROLL and CR 701.52a decides visits per RESULT, so dropping either
+///   of two equal rolls yields an identical set of visits.
+/// - `Chosen`: a pick with observable consequences, made by the effect's controller. It is
+///   left to the die-roll frame (`die_adjustment::settle`), which can prompt.
 fn unprompted_ignored_indices(ignore_rules: &[DieRollIgnoreRule], naturals: &[u8]) -> Vec<usize> {
     // CR 706.6 applies once per instructing effect, so each applied replacement
     // removes one roll from the pool the earlier ones left behind. Every rule is
@@ -166,6 +151,11 @@ fn unprompted_ignored_indices(ignore_rules: &[DieRollIgnoreRule], naturals: &[u8
     for rule in ignore_rules {
         if remaining.is_empty() {
             break;
+        }
+        // CR 706.6: a pick another player makes is a prompt, which the die-roll frame
+        // raises (`die_adjustment::settle`).
+        if matches!(rule, DieRollIgnoreRule::Chosen { .. }) {
+            continue;
         }
         let pool: Vec<u8> = remaining.iter().map(|&index| naturals[index]).collect();
         let Some(&local) = rule.ignorable_indices(&pool).first() else {
@@ -235,8 +225,12 @@ pub fn roll_to_visit_attractions(
     // Only a suspension needs the parked frame; every other outcome finishes inline and must not leave a
     // stale instruction behind for an unrelated later roll to pick up.
     state.pending_die_roll_instruction = None;
-    complete_roll_to_visit(state, player, proposal, events);
-    None
+    // CR 706.2: the roller may be deciding whether to change the result; the parked frame
+    // finishes the roll through `finish_roll_to_visit`.
+    match complete_roll_to_visit(state, player, proposal, events) {
+        Ok(super::effects::ResolutionProgress::Waiting) => Some(state.waiting_for.clone()),
+        _ => None,
+    }
 }
 
 /// CR 701.52a + CR 706.6: Carry out the roll-to-visit once its replacement
@@ -252,7 +246,7 @@ pub(crate) fn complete_roll_to_visit(
     player: PlayerId,
     proposal: roll_die::RollProposal,
     events: &mut Vec<GameEvent>,
-) {
+) -> Result<super::effects::ResolutionProgress, EffectError> {
     let (count, ignore_rules) = match proposal {
         roll_die::RollProposal::Execute {
             count,
@@ -260,11 +254,15 @@ pub(crate) fn complete_roll_to_visit(
         } => (count, ignore_rules),
         // CR 614.6: the roll never happened — nothing is rolled and nothing is
         // visited.
-        roll_die::RollProposal::Prevented => return,
+        roll_die::RollProposal::Prevented => {
+            return Ok(super::effects::ResolutionProgress::Complete)
+        }
         // CR 616.1: the affected player is ordering the competing replacements.
         // The parked frame routes the resume back into this function with the
         // fully-applied proposal; nothing happens until then.
-        roll_die::RollProposal::Suspended => return,
+        roll_die::RollProposal::Suspended => {
+            return Ok(super::effects::ResolutionProgress::Waiting)
+        }
     };
 
     // CR 706.2: roll every die first, collecting NATURAL results — nothing is
@@ -275,26 +273,81 @@ pub(crate) fn complete_roll_to_visit(
     // CR 706.6: the ignore set is computed over the naturals. This path applies
     // no die-roll modifier, so each surviving natural is also its actual result.
     let ignored_indices = unprompted_ignored_indices(&ignore_rules, &naturals);
+    let pending = roll_to_visit_frame(player, naturals, ignore_rules);
+    super::effects::die_adjustment::settle(state, pending, ignored_indices, events, None)
+}
 
+/// CR 701.52a: the roll-to-visit as a die-roll frame: no source, no results table, no
+/// modifier and no resolution context.
+fn roll_to_visit_frame(
+    player: PlayerId,
+    naturals: Vec<u8>,
+    ignore_rules: Vec<DieRollIgnoreRule>,
+) -> crate::types::resolution::PendingDieRoll {
+    crate::types::resolution::PendingDieRoll {
+        source_id: ObjectId(0),
+        controller: player,
+        roller: player,
+        quantity_controller: None,
+        scoped_player: None,
+        targets: Vec::new(),
+        sides: 6,
+        results: naturals,
+        ignore_rules,
+        results_table: Vec::new(),
+        modifier: None,
+        die_result: None,
+        next_index: 0,
+        running_total: 0,
+        rolled_any: false,
+        forced_ignored: Vec::new(),
+        adjusted: Vec::new(),
+        continuation: DieRollContinuation::RollToVisitAttractions,
+        chain_root_targets: Vec::new(),
+        trigger_context: None,
+        illegal_target_slots: Vec::new(),
+        chain_root_target_pins: Vec::new(),
+        declared_capture: None,
+        local_target_pins: Vec::new(),
+        keyed_target_incarnations: Vec::new(),
+        declared_player: None,
+        chain_tracked_set_id: None,
+    }
+}
+
+/// CR 701.52a: report the settled roll-to-visit and visit the Attractions it lights up.
+pub(crate) fn finish_roll_to_visit(
+    state: &mut GameState,
+    pending: &crate::types::resolution::PendingDieRoll,
+    ignored_indices: &[usize],
+    events: &mut Vec<GameEvent>,
+) {
+    let player = pending.roller;
     // CR 706.6: an ignored roll is considered never to have happened — it emits
     // no `DieRolled`, appears in no event payload, and visits nothing.
-    let survivors: Vec<u8> = naturals
-        .into_iter()
+    let rolls: Vec<(u8, u8)> = pending
+        .results
+        .iter()
+        .copied()
         .enumerate()
         .filter(|(index, _)| !ignored_indices.contains(index))
-        .map(|(_, roll)| roll)
+        .map(|(index, natural)| {
+            let result = pending.adjusted.get(index).copied().flatten();
+            (natural, result.unwrap_or(natural))
+        })
         .collect();
+    let survivors: Vec<u8> = rolls.iter().map(|(_, result)| *result).collect();
 
     // CR 706.2: this path does not go through `roll_die::resume_after_ignore`
     // (it has no results table, no modifier, and no resolution context), so it
     // emits the authoritative die-roll event itself, for survivors only.
-    for &roll in &survivors {
+    for (natural, roll) in rolls {
         events.push(GameEvent::DieRolled {
             player_id: player,
             sides: 6,
             result: Some(roll),
             // CR 706.2: the attraction roll carries no modifier.
-            natural: Some(roll),
+            natural: Some(natural),
             pre_entry_source: None,
         });
     }

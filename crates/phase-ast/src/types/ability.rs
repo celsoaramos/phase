@@ -940,6 +940,10 @@ pub enum PerPlayerScope {
     /// ability. CR 601.2c: an "up to N" selection may be empty, which disposes
     /// the iteration immediately.
     TargetedPlayers,
+    /// CR 109.5 + CR 115.1: the ability's controller and every player chosen as
+    /// a `Player` target of it ("you and target player … you each control" —
+    /// Juxtapose). A controller who targets themself is walked once.
+    ControllerAndTargetedPlayers,
 }
 
 /// CR 400.1 + CR 608.2c: Which player's zone supplies cards for a direct
@@ -1344,6 +1348,12 @@ pub enum ChooseFromZoneConstraint {
     /// "from a single graveyard" (Night Soil), as each card in a graveyard is
     /// in its owner's graveyard. The engine validates it on submission.
     SameOwner,
+    /// CR 608.2d + CR 701.12a: two players control the chosen permanents, the
+    /// same number each — "choose any number of creatures target player
+    /// controls. Choose the same number of creatures another target player
+    /// controls" (Cultural Exchange) — or none are chosen. The engine
+    /// validates it on submission.
+    SameNumberPerController,
 }
 
 /// Serialize a `Fixed` quantity as its bare number and any other quantity in
@@ -2800,6 +2810,9 @@ pub enum DieResultCount {
     Parity { parity: Parity },
     /// "if any of those results was N or higher": how many results reached N.
     AtLeast { value: u8 },
+    /// "the first result" / "the second result" (Elvish Impersonators): the value of
+    /// that roll itself, by zero-based roll order, or 0 when it wasn't made.
+    Nth { index: u8 },
 }
 
 /// CR 706.4 + CR 603.2c: whose die results a [`QuantityRef::DieRollResults`]
@@ -2826,6 +2839,9 @@ impl DieResultCount {
     pub fn count(self, results: &[i32]) -> i32 {
         let matching = |pred: &dyn Fn(i32) -> bool| results.iter().filter(|&&r| pred(r)).count();
         let n = match self {
+            DieResultCount::Nth { index } => {
+                return results.get(usize::from(index)).copied().unwrap_or(0)
+            }
             DieResultCount::All => results.len(),
             DieResultCount::Distinct => {
                 let mut seen: Vec<i32> = Vec::with_capacity(results.len());
@@ -2949,24 +2965,14 @@ pub enum DieRollIgnoreRule {
     /// auto-pick with no card to validate it — the same policy that makes the
     /// parser reject "that many dice plus N" for N > 1. If a card ever prints
     /// it, add the leaf and the matching `alt()` arm together.
-    ///
-    /// The same policy retired the former `PlayerChoice` ("and ignore one")
-    /// leaf. A corpus query for the exact grammar the parser accepted —
-    /// `instead roll that many dice plus one and ignore one` — returns ZERO
-    /// cards, and each nearby printing needs work this leaf did not do:
-    /// Ichor Elixir is planar (CR 706.7), Krark's Other Thumb uses neither the
-    /// "that many dice plus one" count form nor the " and ignore one" tail,
-    /// Probability Flux is a duration-bounded ANY-player form the
-    /// controller-scoped antecedent does not match, and Bamboozling Beeble /
-    /// Squid Fire Knight are one-shot targeted activated abilities whose
-    /// chooser is the ability's CONTROLLER, not the roller — a distinction
-    /// `WaitingFor::DieKeepChoice` cannot express, since it carries one
-    /// `player` who both rolls and ignores. Keeping the leaf also forced
-    /// `ignore_outcome_for_rules` to model a mixed `[Lowest, PlayerChoice]`
-    /// run, and that path dropped the `Lowest` forcing — offering the roller a
-    /// set that let them KEEP a roll CR 706.6 requires them to ignore. Whoever
-    /// prints the first real card here needs the chooser axis designed first.
     Lowest,
+    /// "and you choose one of those rolls to ignore" (Bamboozling Beeble): any roll, picked
+    /// by the controller of the effect rather than by the roller. `chooser` is bound when
+    /// the replacement applies to a roll.
+    Chosen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chooser: Option<PlayerId>,
+    },
 }
 
 /// CR 706.6: The result of applying a run of die-roll ignore rules to a set of
@@ -3048,6 +3054,7 @@ impl DieRollIgnoreRule {
         // documents why that case needs a prompt rather than a silent pick.
         let extreme = match self {
             DieRollIgnoreRule::Lowest => naturals.iter().min(),
+            DieRollIgnoreRule::Chosen { .. } => return (0..naturals.len()).collect(),
         };
         let Some(&extreme) = extreme else {
             return Vec::new();
@@ -3100,8 +3107,15 @@ impl DieRollIgnoreRule {
     /// one pass over the sorted naturals rather than by accumulating each rule's
     /// tied set into a union — the N lowest rolls are one determined set, and
     /// only the tie AT the Nth boundary is a genuine player decision.
+    ///
+    /// A `Chosen` rule isn't part of it: that pick is a prompt of its own, for another
+    /// player, once these rolls are out.
     pub fn ignore_outcome_for_rules(rules: &[Self], naturals: &[u8]) -> DieRollIgnoreOutcome {
-        let ignore_count = rules.len().min(naturals.len());
+        let ignore_count = rules
+            .iter()
+            .filter(|rule| matches!(rule, Self::Lowest))
+            .count()
+            .min(naturals.len());
         if ignore_count == 0 {
             return DieRollIgnoreOutcome::default();
         }
@@ -6909,6 +6923,10 @@ pub enum ManaSpendPermission {
     /// pays a colorless (`{C}`) requirement. Like `AnyColor`, it never changes
     /// the mana actually spent (CR 609.4b), and never pays `{S}`.
     AnyTypeOrColor,
+    /// CR 609.4b: `AnyColor` for one type of mana only — "spend colorless mana as
+    /// though it were mana of any color" (Abstruse Appropriation). Every other mana
+    /// pays only what it is.
+    AnyColorFrom(crate::types::mana::ManaType),
 }
 
 /// CR 609.4b: Physical input and allowed substitution for a payment.
@@ -6954,12 +6972,14 @@ impl AbilityDefinition {
 impl ManaSpendPermission {
     /// CR 118.14 + CR 609.4b: May any mana pay a `required` mana type under this
     /// permission? "Any type" includes colorless (CR 106.1b); "any color" does
-    /// not (CR 106.1a). The single payment-time projection of the permission:
+    /// not (CR 106.1a). `AnyColorFrom` relaxes only one type of mana, so not any
+    /// mana may. The single payment-time projection of the permission:
     /// it decides eligibility, never the type of mana actually spent.
     pub const fn allows_payment_as(self, required: crate::types::mana::ManaType) -> bool {
         match self {
             Self::AnyColor => !matches!(required, crate::types::mana::ManaType::Colorless),
             Self::AnyTypeOrColor => true,
+            Self::AnyColorFrom(_) => false,
         }
     }
 
@@ -6971,7 +6991,15 @@ impl ManaSpendPermission {
             (Self::AnyColor, Self::AnyColor) => Self::AnyColor,
             (Self::AnyColor, Self::AnyTypeOrColor)
             | (Self::AnyTypeOrColor, Self::AnyColor)
-            | (Self::AnyTypeOrColor, Self::AnyTypeOrColor) => Self::AnyTypeOrColor,
+            | (Self::AnyTypeOrColor, Self::AnyTypeOrColor)
+            | (Self::AnyTypeOrColor, Self::AnyColorFrom(_))
+            | (Self::AnyColorFrom(_), Self::AnyTypeOrColor) => Self::AnyTypeOrColor,
+            (Self::AnyColor, Self::AnyColorFrom(_)) | (Self::AnyColorFrom(_), Self::AnyColor) => {
+                Self::AnyColor
+            }
+            // Two single-type concessions have no common carrier; the first stands,
+            // which never allows a payment neither of them would.
+            (Self::AnyColorFrom(input), Self::AnyColorFrom(_)) => Self::AnyColorFrom(input),
         }
     }
 
@@ -9858,6 +9886,13 @@ pub enum FilterProp {
     TopOfGraveyard {
         among: Box<TargetFilter>,
     },
+    /// CR 401.2: Matches the card in a library that is topmost among the cards
+    /// there matching `among` — no card above it matches `among` too. "The
+    /// topmost creature card in your library" (Dalkovan Outrider). A library
+    /// is ordered from the top (index 0) down.
+    TopmostInLibrary {
+        among: Box<TargetFilter>,
+    },
     /// CR 602.1 + CR 113.3b: Matches objects that have at least one activated
     /// ability ("nonlands with activated abilities", The Enigma Jewel's Craft
     /// materials). `kind: Some(k)` narrows to activated abilities of that
@@ -10133,6 +10168,7 @@ impl FilterProp {
             | FilterProp::TopOfLibrary
             | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -11482,6 +11518,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11775,6 +11812,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -12122,6 +12160,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::TopOfLibrary
             | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -12885,6 +12924,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -15775,6 +15815,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -27549,6 +27590,20 @@ pub enum PerpetualModification {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         keywords: Vec<crate::types::keywords::Keyword>,
     },
+    /// Digital-only Alchemy (no CR entry for "perpetually"; the type change
+    /// itself is CR 205.1b): "[object] perpetually becomes a/an [card types]"
+    /// — adds core card types to the card's persistent type baseline, keeping
+    /// every type and subtype it already had (Turbocharged Escape: "It
+    /// perpetually becomes an artifact creature" on a chosen Vehicle). Only
+    /// permanent card types are produced by the parser; a subtype in the
+    /// phrase fails the clause closed.
+    AddCoreTypes {
+        core_types: Vec<crate::types::card_type::CoreType>,
+        /// Subtypes added with the card types ("a Robot artifact in addition
+        /// to its other types", Prototype X-8). Empty for the bare form.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        subtypes: Vec<String>,
+    },
     /// Digital-only Alchemy (no CR entry for "perpetually"; the cost change itself
     /// is CR 601.2f): "[card] perpetually gains \"This spell costs {N} less/more to
     /// cast\"" — records a permanent self-referential cast-cost modifier, realized
@@ -29570,6 +29625,9 @@ pub enum Effect {
         owner: TargetFilter,
         /// Additional filter applied to the hydrated face beyond "is a creature
         /// card" (the pool is already creature-only). Defaults to `Any`.
+        /// CR 111.11: `Named` instead names the one card whose characteristics the
+        /// token has, whatever its type ("Create a Feroz's Ban token."); `mv`,
+        /// `mv_bound` and `selection` are then unread.
         #[serde(default = "default_target_filter_any")]
         type_filter: TargetFilter,
         /// CR 202.3: comparator relating a candidate's mana value to `mv_bound`.
@@ -35430,6 +35488,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -35745,6 +35804,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

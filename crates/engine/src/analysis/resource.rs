@@ -3976,6 +3976,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
+        | StaticMode::AdjustDieRolls { .. }
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss
@@ -8184,6 +8185,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
+        | StaticMode::AdjustDieRolls { .. }
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss

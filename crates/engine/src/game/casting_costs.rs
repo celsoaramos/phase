@@ -3415,6 +3415,14 @@ fn handle_decide_kicker_cost(
 
     pending.ability.context.additional_cost_paid = true;
     pending.ability.context.kickers_paid.push(variant);
+    // CR 702.33d: the spell is kicked from this declaration on. The mana payment
+    // runs with the pending cast out of `state`, so mana usable "only to cast kicked
+    // spells" reads it from the spell itself.
+    if let Some(spell) = state.objects.get_mut(&pending.object_id) {
+        spell
+            .kickers_paid
+            .clone_from(&pending.ability.context.kickers_paid);
+    }
     // CR 601.2b + CR 601.2f + CR 702.33d: Kicker is declared before total cost is
     // locked in. Recompute now so "kicked spell" cost reducers see the paid kicker
     // through `state.pending_cast` before mana payment.

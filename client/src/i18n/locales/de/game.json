@@ -2876,7 +2876,17 @@
     "ignore": {
       "title": "Ignore a Roll",
       "subtitle_one": "Choose which of the tied lowest rolls to ignore.",
-      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore."
+      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore.",
+      "anySubtitle": "Wähle {{count}} der Würfe, die ignoriert werden."
+    },
+    "adjust": {
+      "title": "Wurf ändern",
+      "subtitle": "Du hast {{results}} gewürfelt (W{{sides}}).",
+      "shift": "{{from}} in {{to}} ändern",
+      "reroll": "Neu würfeln: {{results}}",
+      "basePower": "{{result}} mit der Basis-Stärke tauschen",
+      "baseToughness": "{{result}} mit der Basis-Widerstandskraft tauschen",
+      "keep": "Ergebnisse behalten"
     },
     "buttons": {
       "ignore": "Ignore this",

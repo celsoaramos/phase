@@ -2876,7 +2876,17 @@
     "ignore": {
       "title": "Ignore a Roll",
       "subtitle_one": "Choose which of the tied lowest rolls to ignore.",
-      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore."
+      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore.",
+      "anySubtitle": "Scegli {{count}} dei lanci da ignorare."
+    },
+    "adjust": {
+      "title": "Cambia il lancio",
+      "subtitle": "Hai ottenuto {{results}} (d{{sides}}).",
+      "shift": "Cambia {{from}} in {{to}}",
+      "reroll": "Rilancia: {{results}}",
+      "basePower": "Scambia {{result}} con la forza base",
+      "baseToughness": "Scambia {{result}} con la costituzione base",
+      "keep": "Mantieni i risultati"
     },
     "buttons": {
       "ignore": "Ignore this",

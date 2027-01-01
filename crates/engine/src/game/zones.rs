@@ -889,6 +889,9 @@ pub(crate) fn apply_zone_exit_cleanup(
         state.alt_cost_grant_permissions_used.remove(&object_id);
         state.exile_play_permissions_used.remove(&object_id);
         state.exile_cast_permissions_used.remove(&object_id);
+        if let Some(used) = &mut state.die_adjusters_used {
+            used.retain(|source| *source != object_id);
+        }
         state
             .top_of_library_cast_permissions_used
             .remove(&object_id);

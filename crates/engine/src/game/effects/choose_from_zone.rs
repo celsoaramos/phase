@@ -253,6 +253,16 @@ pub fn resolve(
         candidate_source,
     )?;
 
+    // CR 608.2d: with one side empty there is nothing to pair, so nothing to choose.
+    let count = if matches!(
+        constraint,
+        Some(ChooseFromZoneConstraint::SameNumberPerController)
+    ) {
+        count.min(largest_equal_halves(state, &cards))
+    } else {
+        count
+    };
+
     if matches!(reciprocal_role, Some(ReciprocalZoneChoiceRole::Consume)) {
         let choosing_player = resolve_chooser(state, ability, chooser)?;
         return present_bound_reciprocal_consumer(state, ability, cards, choosing_player, events);
@@ -2883,6 +2893,9 @@ fn player_in_iteration_scope(
         // disposes immediately and the parked continuation runs with an empty
         // tracked set.
         PerPlayerScope::TargetedPlayers => ability.targets.contains(&TargetRef::Player(player)),
+        PerPlayerScope::ControllerAndTargetedPlayers => {
+            player == ability.controller || ability.targets.contains(&TargetRef::Player(player))
+        }
     }
 }
 
@@ -3123,7 +3136,8 @@ pub(crate) fn fix_choice_constraint_bound(
         ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. }
-        | ChooseFromZoneConstraint::SameOwner => constraint.clone(),
+        | ChooseFromZoneConstraint::SameOwner
+        | ChooseFromZoneConstraint::SameNumberPerController => constraint.clone(),
     })
 }
 
@@ -3187,6 +3201,44 @@ pub fn selection_satisfies_constraint(
                 .collect::<Option<Vec<_>>>();
             owners.is_some_and(|owners| owners.windows(2).all(|pair| pair[0] == pair[1]))
         }
+        Some(ChooseFromZoneConstraint::SameNumberPerController) => {
+            chosen.is_empty() || equal_halves_by_controller(state, chosen).is_some()
+        }
+    }
+}
+
+/// CR 701.12a: `objects` as the two equal groups two players control, or `None` when
+/// they aren't that (one side is missing, larger, or a third player controls some).
+pub(crate) fn equal_halves_by_controller(
+    state: &GameState,
+    objects: &[ObjectId],
+) -> Option<[(PlayerId, Vec<ObjectId>); 2]> {
+    let mut groups: BTreeMap<PlayerId, Vec<ObjectId>> = BTreeMap::new();
+    for id in objects {
+        groups
+            .entry(state.objects.get(id)?.controller)
+            .or_default()
+            .push(*id);
+    }
+    let halves: [(PlayerId, Vec<ObjectId>); 2] =
+        groups.into_iter().collect::<Vec<_>>().try_into().ok()?;
+    (halves[0].1.len() == halves[1].1.len()).then_some(halves)
+}
+
+/// CR 608.2d: the most objects a `SameNumberPerController` choice can hold: twice what
+/// the player who controls fewer of the offered permanents controls.
+fn largest_equal_halves(state: &GameState, cards: &[ObjectId]) -> usize {
+    let mut counts: BTreeMap<PlayerId, usize> = BTreeMap::new();
+    for id in cards {
+        if let Some(object) = state.objects.get(id) {
+            *counts.entry(object.controller).or_default() += 1;
+        }
+    }
+    let mut counts: Vec<usize> = counts.into_values().collect();
+    counts.sort_unstable();
+    match counts[..] {
+        [.., fewer, _] => fewer * 2,
+        _ => 0,
     }
 }
 
@@ -3217,7 +3269,7 @@ pub(crate) fn constraint_admits_selection_of(
         ChooseFromZoneConstraint::TotalManaValue {
             comparator: Comparator::GE | Comparator::GT | Comparator::EQ | Comparator::NE,
             ..
-        }
+        } | ChooseFromZoneConstraint::SameNumberPerController
     );
     fn grow(
         state: &GameState,

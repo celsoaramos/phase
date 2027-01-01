@@ -6151,6 +6151,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -13325,6 +13326,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
+        | StaticMode::AdjustDieRolls { .. }
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss

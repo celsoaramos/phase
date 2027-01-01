@@ -244,6 +244,7 @@ pub fn classify(waiting_for: &WaitingFor, action: &GameAction) -> DecisionKind {
         // CR 706.6: the "ignore the lowest roll" choice is likewise a forced
         // mid-resolution selection; route to the ability catch-all.
         | WaitingFor::DieKeepChoice { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::ActivationCostOneOfChoice { .. }
         // CR 601.2b: choosing an additional cost's mode (e.g. behold a chosen
         // creature type) is a casting-cost-phase step; route to the ability bucket.

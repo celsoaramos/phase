@@ -2,8 +2,8 @@ use std::{borrow::Cow, num::NonZeroU8, ops::ControlFlow};
 
 use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use nom::branch::alt;
-use nom::bytes::complete::{tag, take_till, take_until, take_while};
-use nom::character::complete::{anychar, multispace0};
+use nom::bytes::complete::{tag, tag_no_case, take_till, take_until, take_while};
+use nom::character::complete::{alpha1, anychar, digit1, multispace0};
 use nom::combinator::{all_consuming, map, not, opt, recognize, value};
 use nom::multi::{many1, separated_list1};
 use nom::sequence::{delimited, preceded, terminated};
@@ -8386,6 +8386,10 @@ fn attach_following_die_result_table(
         return start_line;
     }
 
+    if let Some(next_line) = attach_rows_that_define_x(ir, lines, start_line) {
+        return next_line;
+    }
+
     let pending_tracked_set = pending_tracked_set_before_roll(&ir.body.clauses, false);
     let (branches, next_line) = parse_die_result_branches_ir(
         lines,
@@ -8399,6 +8403,78 @@ fn attach_following_die_result_table(
     }
     ir.die_results = branches;
     next_line
+}
+
+/// CR 706.3a + CR 107.3k: a results table whose rows only say what X is ("1—9 | X is
+/// one.") for the instructions after the roll ("Roll a d20. … You may cast up to X …
+/// spells …" — Wand of Wonder). Those instructions follow the roll in the order written,
+/// so each row carries them whole with its own number in place of X, and nothing is left
+/// after the table. `None` leaves the table to the ordinary row collector.
+fn attach_rows_that_define_x(
+    ir: &mut AbilityIr,
+    lines: &[&str],
+    start_line: usize,
+) -> Option<usize> {
+    let lower = ir.source_text.to_lowercase();
+    let (_, (before, _)) = (
+        recognize((
+            take_until::<_, _, OracleError<'_>>("roll a d"),
+            tag("roll a d"),
+            digit1,
+        )),
+        tag(". "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let instructions = &ir.source_text[before.len() + ". ".len()..];
+    let roll = ir
+        .body
+        .clauses
+        .iter()
+        .position(|clause| matches!(clause.parsed.effect, Effect::RollDie { .. }))?;
+
+    let mut rows = Vec::new();
+    let mut next_line = start_line;
+    while let Some((min, max, text)) = lines
+        .get(next_line)
+        .and_then(|line| super::oracle_effect::imperative::try_parse_die_result_line(line.trim()))
+    {
+        let (_, number) = all_consuming(delimited(
+            tag_no_case::<_, _, OracleError<'_>>("x is "),
+            alpha1,
+            opt(tag(".")),
+        ))
+        .parse(text.trim())
+        .ok()?;
+        nom_parse_number(number).ok()?;
+        let mut stated = String::new();
+        let mut rest = instructions;
+        while let Ok((after, (head, _))) =
+            (take_until::<_, _, OracleError<'_>>(" X "), tag(" X ")).parse(rest)
+        {
+            stated.push_str(head);
+            stated.push(' ');
+            stated.push_str(number);
+            stated.push(' ');
+            rest = after;
+        }
+        if stated.is_empty() {
+            return None;
+        }
+        stated.push_str(rest);
+        rows.push(super::oracle_ir::effect_chain::DieResultBranchIr {
+            min,
+            max,
+            effect: Box::new(parse_ability_ir_standalone(&stated, AbilityKind::Spell)),
+        });
+        next_line += 1;
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    ir.body.clauses.truncate(roll + 1);
+    ir.die_results = rows;
+    Some(next_line)
 }
 
 /// Produce an `OracleDocIr` from Oracle text — the IR-production half of the

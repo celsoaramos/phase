@@ -1310,7 +1310,8 @@ export type SpellProperty =
   | "Commander"
   | "NotOwnedByCaster"
   | "NoAbilities"
-  | "WithoutXInManaCost";
+  | "WithoutXInManaCost"
+  | "Kicked";
 
 export type ManaRestriction =
   // "Spend this mana only to cast spells."
@@ -1516,9 +1517,9 @@ export interface TopOfLibraryCastLatch {
   frequency: CastFrequency;
   /** CR 118.9 + CR 601.2f: the permission's alternative or additional cost rider. */
   extra_cost?: CastExtraCost | null;
-  // Mirrors the engine `ManaSpendPermission` enum (fieldless variants,
-  // serialized as bare strings).
-  mana_spend_permission?: "AnyTypeOrColor" | "AnyColor";
+  // Mirrors the engine `ManaSpendPermission` enum (fieldless variants
+  // serialize as bare strings).
+  mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaType };
   enters_modifications?: PendingEntersModifications;
 }
 
@@ -1989,7 +1990,8 @@ export type ChooseFromZoneConstraint =
   | { type: "TotalManaValue"; comparator: string; value: number }
   // Mirrors Rust `SameOwner` (cards from a single graveyard); the engine
   // validates the selected set on submission.
-  | { type: "SameOwner" };
+  | { type: "SameOwner" }
+  | { type: "SameNumberPerController" };
 
 // Mirrors Rust `SharedQualityRelation` (relation among the chosen cards).
 export type SharedQualityRelation = "Shares" | "DoesNotShare";
@@ -3103,10 +3105,10 @@ export type CastOfferKind =
   | {
       type: "GraveyardPaidCast";
       hit_card: ObjectId;
-      // Mirrors the engine `ManaSpendPermission` enum (fieldless variants,
-      // serialized as bare strings). Not consumed by the modal — the paid-cast
+      // Mirrors the engine `ManaSpendPermission` enum (fieldless variants
+      // serialize as bare strings). Not consumed by the modal — the paid-cast
       // copy is fixed — but carried to mirror the serialized shape.
-      mana_spend_permission?: "AnyTypeOrColor" | "AnyColor";
+      mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaType };
       cast_transformed?: boolean;
       // CR 601.2b: an additional mana cost the grant attaches to this cast
       // ("by paying {R}{R} in addition to its other costs", Ogre Battlecaster).
@@ -3294,6 +3296,14 @@ export interface PublicZoneChoice {
   chosen: { id: ObjectId; public_name: string | null } | null;
 }
 
+/** One change on offer to a die roll; dice are indices into the prompt's `results`. */
+export type DieResultChange =
+  | { type: "Increase"; die: number }
+  | { type: "Decrease"; die: number }
+  | { type: "Reroll"; dice: number[] }
+  | { type: "ExchangeWithBasePower"; die: number }
+  | { type: "ExchangeWithBaseToughness"; die: number };
+
 export type WaitingFor =
   | { type: "Priority"; data: { player: PlayerId } }
   | { type: "ResolveAllConsent"; data: { epoch: number; representative: PlayerId } }
@@ -3369,6 +3379,17 @@ export type WaitingFor =
          */
         ignorable_indices: number[];
         ignore_count: number;
+      };
+    }
+  | {
+      /** CR 706.2: the roller may change the results. `ChooseBranch` 0 keeps them; n takes `options[n - 1]`. */
+      type: "DieRollAdjustment";
+      data: {
+        player: PlayerId;
+        sides: number;
+        results: number[];
+        options: { source_id: ObjectId; change: DieResultChange }[];
+        used?: [ObjectId, number][];
       };
     }
   | { type: "DigChoice"; data: { player: PlayerId; cards: ObjectId[]; keep_count: number; up_to?: boolean; selectable_cards?: ObjectId[]; kept_destination?: Zone | null; rest_destination?: Zone | null; constraint?: ChooseFromZoneConstraint | null } }

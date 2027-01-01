@@ -958,7 +958,7 @@ fn resolve_revealed_event(
     card_id: ObjectId,
     events: &mut Vec<GameEvent>,
 ) -> crate::game::boss::HeroEventProgress {
-    let fired = std::mem::take(&mut state.baxter_set_aside);
+    let fired = std::mem::take(&mut *state.baxter_set_aside);
     // The Event moves to its pile through the full zone-change pipeline so
     // replacements consult (a graveyard-replacement exiles would-be discards);
     // a CR 616.1 choice parks the dispatch in `pending_horde_reveal` for the

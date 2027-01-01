@@ -676,6 +676,14 @@ pub struct PendingDieRoll {
     /// forced remainder so the resume path drops both halves together.
     #[serde(default)]
     pub forced_ignored: Vec<usize>,
+    /// CR 706.2 + CR 706.4: results changed after the roll ("increase or decrease the
+    /// result by 1", Night Shift of the Living Dead), by roll index: the value read in
+    /// place of the natural one, before `modifier`. `results` keeps the naturals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adjusted: Vec<Option<u8>>,
+    /// CR 701.52a: which caller finishes the roll once its results are settled.
+    #[serde(default)]
+    pub continuation: DieRollContinuation,
     /// CR 608.2h: the creating ability's chain-root target list, carried
     /// across the CR 706.6 ignore choice AND any mid-loop results-branch
     /// suspension so a counter-gated "that many" nested in a results-table
@@ -846,6 +854,46 @@ pub struct PendingDieRollInstruction {
     /// instruction produces. `None` for frames built without a capture.
     #[serde(default)]
     pub declared_player: Option<crate::game::filter::DeclaredPlayerTarget>,
+}
+
+/// CR 706.2: one change on offer to the results of a die roll
+/// (`WaitingFor::DieRollAdjustment`), with the permanent that offers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DieRollAdjustmentOption {
+    pub source_id: ObjectId,
+    pub change: DieResultChange,
+}
+
+/// CR 706.2: what changes. Dice are indices into the roll's results, in roll order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum DieResultChange {
+    /// "increase … the result by 1".
+    Increase { die: usize },
+    /// "… or decrease the result by 1".
+    Decrease { die: usize },
+    /// "reroll one or more dice you rolled".
+    Reroll { dice: Vec<usize> },
+    /// "exchange one result with this creature's base power".
+    ExchangeWithBasePower { die: usize },
+    /// "… or base toughness".
+    ExchangeWithBaseToughness { die: usize },
+}
+
+impl DieRollAdjustmentOption {
+    /// Records this option's use on the roll. A source changes the same die once, but a
+    /// rerolled die shows a new result, which any of them may change.
+    pub(crate) fn record_use(&self, used: &mut Vec<(ObjectId, usize)>) {
+        match &self.change {
+            DieResultChange::Increase { die }
+            | DieResultChange::Decrease { die }
+            | DieResultChange::ExchangeWithBasePower { die }
+            | DieResultChange::ExchangeWithBaseToughness { die } => {
+                used.push((self.source_id, *die));
+            }
+            DieResultChange::Reroll { dice } => used.retain(|(_, die)| !dice.contains(die)),
+        }
+    }
 }
 
 /// CR 706.1: Which caller finishes a parked die-roll instruction once a CR 616.1
@@ -1388,6 +1436,8 @@ impl DirectChoiceGate {
                 // CR 705.2: the coin-flip frame also owns its run's continue choice.
                 | (Self::CoinFlipKeep, WaitingFor::CoinFlipContinueChoice { .. })
                 | (Self::DieRollKeep, WaitingFor::DieKeepChoice { .. })
+                // CR 706.2: the same frame owns the window to change the results.
+                | (Self::DieRollKeep, WaitingFor::DieRollAdjustment { .. })
                 | (Self::Proliferate, WaitingFor::ProliferateChoice { .. })
                 | (Self::MutateMerge, WaitingFor::MutateMergeChoice { .. })
                 | (Self::CipherEncode, WaitingFor::CipherEncodeChoice { .. })
@@ -15793,6 +15843,8 @@ mod tests {
             next_index: 0,
             running_total: 0,
             rolled_any: false,
+            adjusted: Vec::new(),
+            continuation: Default::default(),
             forced_ignored: vec![],
             chain_root_targets: vec![],
             trigger_context: None,
@@ -16441,6 +16493,8 @@ mod tests {
             next_index: 0,
             running_total: 0,
             rolled_any: false,
+            adjusted: Vec::new(),
+            continuation: Default::default(),
             forced_ignored: vec![],
             chain_root_targets: vec![],
             trigger_context: context,

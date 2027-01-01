@@ -949,35 +949,37 @@ pub fn publish_pile_for_following_instructions(
     unchosen_pile_effect: Option<&crate::types::ability::AbilityDefinition>,
     results: &[(PileResult, crate::types::game_state::PileSide)],
 ) {
-    if matches!(pile_source, PileSource::RevealedFromLibraryTop { .. })
-        && matches!(*chosen_pile_effect.effect, Effect::NoOp)
-        && unchosen_pile_effect.is_none()
-    {
-        let chosen: Vec<ObjectId> = results
+    use crate::types::game_state::PileSide;
+    let undisposed_choice =
+        matches!(*chosen_pile_effect.effect, Effect::NoOp) && unchosen_pile_effect.is_none();
+    let pile = |wants_chosen: bool| -> Vec<ObjectId> {
+        results
             .iter()
-            .flat_map(|(result, side)| match side {
-                crate::types::game_state::PileSide::A => result.pile_a.iter().copied(),
-                crate::types::game_state::PileSide::B => result.pile_b.iter().copied(),
+            .flat_map(|(result, side)| {
+                if (*side == PileSide::A) == wants_chosen {
+                    result.pile_a.iter().copied()
+                } else {
+                    result.pile_b.iter().copied()
+                }
             })
-            .collect();
-        super::publish_fresh_tracked_set(state, chosen);
-        return;
-    }
-    if pile_source != PileSource::ExiledThisWayByFacing || unchosen_pile_effect.is_some() {
-        return;
-    }
-    let other: Vec<ObjectId> = results
-        .iter()
-        .flat_map(|(result, chosen_side)| match chosen_side {
-            crate::types::game_state::PileSide::A => result.pile_b.iter().copied(),
-            crate::types::game_state::PileSide::B => result.pile_a.iter().copied(),
-        })
-        .collect();
+            .collect()
+    };
+    let population = match pile_source {
+        PileSource::RevealedFromLibraryTop { .. } if undisposed_choice => {
+            super::publish_fresh_tracked_set(state, pile(true));
+            return;
+        }
+        // "You may play lands and cast spells from one of those piles" (Brilliant
+        // Ultimatum): the chosen pile is what is played from.
+        PileSource::ExiledThisWay if undisposed_choice => pile(true),
+        PileSource::ExiledThisWayByFacing if unchosen_pile_effect.is_none() => pile(false),
+        _ => return,
+    };
     // The instructions after the choice inherited the last exile's batch as
     // their referent; that batch may be the pile just put away. Rebind every
-    // parked instruction of this source that names the piled cards to the
-    // other pile, pinned to each card's current incarnation (CR 400.7).
-    let occurrences: Vec<_> = other
+    // parked instruction of this source that names the piled cards to that
+    // population, pinned to each card's current incarnation (CR 400.7).
+    let occurrences: Vec<_> = population
         .iter()
         .filter_map(|id| {
             state.objects.get(id).map(|object| {
@@ -1016,7 +1018,7 @@ pub fn publish_pile_for_following_instructions(
     }
     super::publish_fresh_tracked_set_with_causes(
         state,
-        other,
+        population,
         Some(crate::types::ability::ThisWayCause::Exiled),
     );
 }

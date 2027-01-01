@@ -31,11 +31,11 @@ use crate::parser::oracle_nom::error::OracleError;
 use crate::parser::oracle_nom::primitives::parse_number;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::types::ability::{
-    AbilityDefinition, AbilityKind, AggregateFunction, CardSelectionMode, ContinuousModification,
-    ControllerRef, Duration, Effect, EffectScope, FilterProp, LibraryPosition, PileLayout,
-    PilePartitioner, PilePick, PileSource, PlayerScope, QuantityExpr, StaticDefinition,
-    SubAbilityLink, TargetFilter, TypeFilter, TypedFilter, VoterScope, ZoneChoiceCandidateSource,
-    ZoneChoiceChooser, ZoneOwner,
+    AbilityDefinition, AbilityKind, AggregateFunction, CardPlayMode, CardSelectionMode,
+    CastFromZoneDriver, ContinuousModification, ControllerRef, Duration, Effect, EffectScope,
+    FilterProp, LibraryPosition, PileLayout, PilePartitioner, PilePick, PileSource, PlayerScope,
+    QuantityExpr, ResolutionCastWindow, StaticDefinition, SubAbilityLink, TargetFilter, TypeFilter,
+    TypedFilter, VoterScope, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneOwner,
 };
 use crate::types::identifiers::TrackedSetId;
 use crate::types::statics::StaticMode;
@@ -966,6 +966,23 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
             },
         ));
     }
+    if let Some(play) = parse_play_from_one_pile(rest, kind) {
+        let mut separate = AbilityDefinition::new(
+            kind,
+            Effect::SeparateIntoPiles {
+                partition_subject,
+                object_filter: TargetFilter::Any,
+                chooser: PlayerScope::Controller,
+                chosen_pile_effect: Box::new(AbilityDefinition::new(kind, Effect::NoOp)),
+                pile_source: PileSource::ExiledThisWay,
+                unchosen_pile_effect: None,
+                layout: PileLayout::default(),
+                partitioner: PilePartitioner::Subject,
+            },
+        );
+        separate.sub_ability = Some(Box::new(play));
+        return Some(separate);
+    }
     // Fall back to the standard "Put one pile into your [zone] and the
     // other into your [zone]." disposition (shared with Fact or Fiction).
     if let Some((chosen_zone, unchosen_zone)) = parse_pile_disposition_sentence(rest) {
@@ -992,6 +1009,48 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
         ));
     }
     None
+}
+
+/// CR 608.2g + CR 305.1: "You may play lands and cast spells from one of those
+/// piles. If you cast a spell this way, you cast it without paying its mana cost."
+/// (Brilliant Ultimatum) — the pile you choose is played from while the ability
+/// resolves, one card at a time; nothing lingers afterwards.
+fn parse_play_from_one_pile(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            // The chunks arrive without their connectives.
+            tag_no_case("you may play lands "),
+            opt(tag_no_case("and ")),
+            tag_no_case("cast spells from one of those piles"),
+            opt(tag(".")),
+            tag(" "),
+            tag_no_case("if you cast a spell this way, you cast it without paying its mana cost"),
+            opt(tag(".")),
+            nom::combinator::eof,
+        ),
+    )
+    .parse(text.trim());
+    res.ok()?;
+    Some(AbilityDefinition::new(
+        kind,
+        Effect::CastFromZone {
+            target: TargetFilter::ExiledBySource,
+            caster: TargetFilter::Controller,
+            without_paying_mana_cost: true,
+            mode: CardPlayMode::Play,
+            cast_transformed: false,
+            alt_ability_cost: None,
+            constraint: None,
+            duration: None,
+            driver: CastFromZoneDriver::ResolutionWindow {
+                bounds: ResolutionCastWindow::default(),
+            },
+            mana_spend_permission: None,
+            additional_cost: None,
+            cast_cost_modifier: None,
+        },
+    ))
 }
 
 /// CR 700.3 + CR 608.2c: does this chain chunk open the controller-partition

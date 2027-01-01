@@ -55,6 +55,18 @@ pub fn resolve(
         );
     }
 
+    // CR 701.12a: "exchange control of those creatures" — the permanents the choice
+    // before this instruction published.
+    if matches!(target_a, TargetFilter::TrackedSet { .. }) && target_a == target_b {
+        resolve_chosen_groups(state, ability, events);
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::ExchangeControl,
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    }
+
     // Each non-context-ref slot consumes one TargetRef::Object from
     // ability.targets, in declaration order. Context-ref slots (SelfRef,
     // TriggeringSource) are resolved through `targeting::resolved_targets`.
@@ -267,6 +279,78 @@ pub fn resolve(
     });
 
     Ok(())
+}
+
+/// CR 701.12a + CR 701.12b: exchange control of the chain's chosen permanents, which two
+/// players control in equal numbers (Cultural Exchange, Juxtapose): each group goes to
+/// the other player, all at once. Unless every permanent can change hands (one is gone or
+/// phased out, or one side has none), no part of the exchange occurs.
+#[inline(never)]
+fn resolve_chosen_groups(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) {
+    let chosen = state
+        .chain_tracked_set_id
+        .and_then(|id| state.tracked_object_sets.get(&id))
+        .cloned()
+        .unwrap_or_default();
+    let exchangeable = chosen.iter().all(|id| {
+        state
+            .objects
+            .get(id)
+            .is_some_and(|object| object.zone == Zone::Battlefield && object.is_phased_in())
+    });
+    if !exchangeable {
+        return;
+    }
+    let Some([(first, theirs), (second, others)]) =
+        super::choose_from_zone::equal_halves_by_controller(state, &chosen)
+    else {
+        return;
+    };
+    let handoffs: Vec<_> = theirs
+        .into_iter()
+        .map(|id| (id, second))
+        .chain(others.into_iter().map(|id| (id, first)))
+        .collect();
+    let boundary =
+        super::gain_control::exchange_boundary(state, ability, handoffs.iter().map(|(id, _)| *id));
+    let members: Vec<_> = handoffs
+        .iter()
+        .map(|&(id, to)| {
+            (
+                super::gain_control::instruction_member(state, &boundary, id),
+                to,
+            )
+        })
+        .collect();
+    let exchanged = state.add_simultaneous_transient_continuous_effects(
+        ability.source_id,
+        ability.duration.clone().unwrap_or(Duration::Permanent),
+        handoffs
+            .into_iter()
+            .map(|(id, to)| {
+                (
+                    to,
+                    TargetFilter::SpecificObject { id },
+                    vec![ContinuousModification::ChangeController],
+                )
+            })
+            .collect(),
+    );
+    if !exchanged {
+        return;
+    }
+    for (member, to) in members {
+        if let Some(member) = member {
+            super::gain_control::publish_controller_changed(state, events, member, to);
+        }
+    }
+    // CR 608.2c: the next instruction reads who controls what now ("then exchange control
+    // of artifacts the same way", an artifact creature included).
+    crate::game::layers::flush_layers(state);
 }
 
 #[cfg(test)]

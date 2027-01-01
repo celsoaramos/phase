@@ -328,6 +328,7 @@ fn human_response_model(waiting_for: &WaitingFor, semantic_owner: PlayerId) -> H
         | WaitingFor::EmpowerJaceChoice { .. }
         | WaitingFor::MemberOrderChoice { .. }
         | WaitingFor::ChooseOneOfBranch { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::LearnChoice { .. }
         | WaitingFor::ManifestDreadChoice { .. }
         | WaitingFor::BetweenGamesChoosePlayDraw { .. }
@@ -602,6 +603,7 @@ fn classify_waiting_for(waiting_for: &WaitingFor) -> WaitingClassification {
             ..
         }
         | WaitingFor::ChooseOneOfBranch { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::LearnChoice { .. }
         | WaitingFor::ManifestDreadChoice { .. }
         | WaitingFor::BetweenGamesChoosePlayDraw { .. }
@@ -4802,10 +4804,13 @@ fn chosen_set_selection_constraint(
         | Some(ChooseFromZoneConstraint::MatchEachFilter { .. })
         | Some(ChooseFromZoneConstraint::TotalManaValue { .. })
         | Some(ChooseFromZoneConstraint::SharesQualities { .. })
-        | Some(ChooseFromZoneConstraint::SameOwner) => SelectionConstraint::EngineValidatedCount {
-            min: min.min(u32::MAX as usize) as u32,
-            max: max.min(u32::MAX as usize) as u32,
-        },
+        | Some(ChooseFromZoneConstraint::SameOwner)
+        | Some(ChooseFromZoneConstraint::SameNumberPerController) => {
+            SelectionConstraint::EngineValidatedCount {
+                min: min.min(u32::MAX as usize) as u32,
+                max: max.min(u32::MAX as usize) as u32,
+            }
+        }
     }
 }
 
@@ -5681,6 +5686,7 @@ fn selection_projection(
         | WaitingFor::EmpowerJaceChoice { .. }
         | WaitingFor::MemberOrderChoice { .. }
         | WaitingFor::ChooseOneOfBranch { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::LearnChoice { .. }
         | WaitingFor::ManifestDreadChoice { .. }
         | WaitingFor::TriggerTargetSelection { .. }
@@ -6164,6 +6170,7 @@ fn interaction_mana_spell_property(property: SpellProperty) -> InteractionManaSp
         SpellProperty::NotOwnedByCaster => InteractionManaSpellProperty::NotOwnedByCaster,
         SpellProperty::NoAbilities => InteractionManaSpellProperty::NoAbilities,
         SpellProperty::WithoutXInManaCost => InteractionManaSpellProperty::WithoutXInManaCost,
+        SpellProperty::Kicked => InteractionManaSpellProperty::Kicked,
     }
 }
 

@@ -135,6 +135,7 @@ pub mod deal_damage;
 pub mod delayed_trigger;
 pub mod destroy;
 pub mod detain;
+pub(crate) mod die_adjustment;
 pub mod dig;
 pub mod discard;
 pub mod discover;
@@ -8071,6 +8072,7 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             //      `GenericEffect` static registration must not run before those
             //      events exist — it would snapshot a permanent +0/+0.
             | WaitingFor::DieKeepChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::DigChoice { .. }
             // CR 608.2d + CR 608.2c: a Telling Time-class remainder split is a
             // choice the effect offers, which "the player announces while
@@ -14928,6 +14930,7 @@ fn perpetual_modification_reads_filter_population(
         }
         PerpetualModification::GrantKeywords { keywords }
         | PerpetualModification::Become { keywords, .. } => has_keywords(keywords),
+        PerpetualModification::AddCoreTypes { .. } => false,
         PerpetualModification::GrantAbility { modifications } => {
             modifications.iter().any(|grant| match grant {
                 PerpetualGrantModification::AddKeyword { keyword } => {
@@ -15236,6 +15239,7 @@ fn static_mode_reads_filter_population(
         StaticMode::ExileCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
+        StaticMode::AdjustDieRolls { cost, .. } => cost.as_ref().is_some_and(has_cost),
         StaticMode::PerTurnCastLimit { spell_filter, .. } => {
             spell_filter.as_ref().is_some_and(has_filter)
         }
@@ -15266,8 +15270,9 @@ fn static_mode_reads_filter_population(
             spell_filter.as_ref().is_some_and(has_filter)
                 || activation_source_filter.as_ref().is_some_and(has_filter)
         }
-        StaticMode::MaxUntapPerType { filter, .. }
-        | StaticMode::TargetsMustInclude { filter } => has_filter(filter),
+        StaticMode::MaxUntapPerType { filter, .. } | StaticMode::TargetsMustInclude { filter } => {
+            has_filter(filter)
+        }
         // Filter-free: nothing to read.
         StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
@@ -16981,7 +16986,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
 /// class as `Draw`/`Discard`/`Mill`/`Token` — not a separate pattern.
 fn effect_has_iteration_bound_recipient(effect: &Effect) -> bool {
     let recipient = match effect {
-        Effect::Token { owner, .. } => owner,
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => owner,
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
@@ -17527,10 +17532,10 @@ pub(crate) fn fan_out_control_boundary(template: &ResolvedAbility) -> FanOutCont
 /// Each entry partitions the action's members by recipient on its own (each
 /// seat takes what that seat owns), so a seat's population is exactly what the
 /// printed text hands that seat. A population that drops the selected
-/// recipient (Scrambleverse's "for which they were chosen") would publish
-/// changes no printed instruction makes, so such producers stay unsupported
-/// (CR 608.2c, CR 608.2e). Aminatou's −6 is not a fan-out: it parses as one
-/// mass change with a per-object recipient.
+/// recipient would publish changes no printed instruction makes, so such
+/// producers stay unsupported (CR 608.2c, CR 608.2e). Aminatou's −6 and
+/// Scrambleverse are not fan-outs: each parses as one mass change with a
+/// per-object recipient.
 pub(crate) fn allowlisted_fan_out_control_populations() -> [TargetFilter; 4] {
     use crate::types::ability::{ControllerRef, FilterProp, TypedFilter};
     let owned_by_seat = || FilterProp::Owned {
@@ -20156,6 +20161,12 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
     // Filter positions — the effect's primary target filter may be TrackedSet.
     if let Some(filter) = effect.target_filter() {
         if filter_references_tracked_set(filter) {
+            return true;
+        }
+    }
+    // CR 701.12a: an exchange has two subjects and so no primary target filter.
+    if let Effect::ExchangeControl { target_a, target_b } = effect {
+        if filter_references_tracked_set(target_a) || filter_references_tracked_set(target_b) {
             return true;
         }
     }
@@ -27255,7 +27266,7 @@ fn extract_event_context_filter(effect: &Effect) -> Option<&TargetFilter> {
             target: Some(ref filter),
             ..
         } => filter,
-        Effect::Token { owner, .. } => owner,
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => owner,
         Effect::RevealTop { player, .. } => player,
         Effect::ExileTop { player, .. } => player,
         // CR 119.3 + CR 603.7c: LoseLife with event-context target (e.g., TriggeringPlayer
@@ -84033,6 +84044,8 @@ mod entry_observation_settlement_tests {
                     next_index: 0,
                     running_total: 0,
                     rolled_any: false,
+                    adjusted: Vec::new(),
+                    continuation: Default::default(),
                     forced_ignored: Vec::new(),
                     chain_root_targets: Vec::new(),
                     trigger_context: None,

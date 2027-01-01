@@ -20283,12 +20283,12 @@ fn emblem_inner_static_lowers_to_single_persistent_permission() {
     assert_eq!(defs[0].mode, persistent_play_any_color_permission());
 }
 
-/// CR 609.4b: a rider that relaxes one kind of mana only ("spend colorless
-/// mana as though …") has no `ManaSpendPermission` shape; the whole permission
+/// CR 609.4b: a rider that relaxes mana by its source ("spend mana from snow
+/// sources as though …") has no `ManaSpendPermission` shape; the whole permission
 /// declines rather than widen to every mana.
 #[test]
 fn persistent_exile_play_permission_declines_single_kind_rider() {
-    let text = "You may play cards exiled with ~, and you may spend colorless mana as though it were mana of any color to cast those spells.";
+    let text = "You may play cards exiled with ~, and you may spend mana from snow sources as though it were mana of any color to cast those spells.";
     assert!(
         try_parse_persistent_exile_play_permission(text, &text.to_lowercase()).is_none(),
         "a single-kind rider must decline the permission"

@@ -6000,6 +6000,9 @@ pub(super) fn parse_search_and_creation_ast(
                     enters_blocking: enters_blocking.clone(),
                 }),
             }),
+            Some(named @ Effect::CreateTokenCopyFromPool { .. }) => Some(
+                SearchCreationImperativeAst::TokenNamedAfterCard(Box::new(named)),
+            ),
             _ => None,
         };
     }
@@ -6154,6 +6157,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
         SearchCreationImperativeAst::Unimplemented { gap, fragment } => {
             Effect::unimplemented(gap, fragment)
         }
+        SearchCreationImperativeAst::TokenNamedAfterCard(effect) => *effect,
         SearchCreationImperativeAst::SearchLibrary {
             filter,
             count,

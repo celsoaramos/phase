@@ -25370,17 +25370,25 @@ fn mana_spend_restriction_colors_without_x_curly_apostrophe() {
     );
 }
 
-// CR 106.6: Volshe Tideturner is deferred with the `Kicked` follow-up — its
-// three-clause disjunction fails on the first fragment ("an instant"), so the
-// clause stays a loud gap rather than silently dropping the kicked branch.
+// CR 106.6 + CR 702.33d: Volshe Tideturner — the type union "an instant or
+// sorcery spell" is one clause beside "a kicked spell", and a kicked spell is a
+// property of the cast, never a spell type.
 #[test]
-fn mana_spend_restriction_volshe_trailing_disjunction_stays_gap() {
+fn mana_spend_restriction_volshe_type_union_beside_a_kicked_spell() {
     use crate::parser::oracle_effect::mana::parse_mana_spend_restriction;
+    use crate::types::ability::ManaSpendRestriction;
+    use crate::types::mana::SpellProperty;
     assert_eq!(
         parse_mana_spend_restriction(
             "spend this mana only to cast an instant or sorcery spell or a kicked spell"
         ),
-        None
+        Some((
+            vec![ManaSpendRestriction::Any(vec![
+                ManaSpendRestriction::SpellType("Instant or Sorcery".to_string()),
+                ManaSpendRestriction::SpellProperty(SpellProperty::Kicked),
+            ])],
+            vec![]
+        ))
     );
 }
 
@@ -41210,42 +41218,31 @@ fn divergent_transformations_repeats_reveal_until_and_scoped_shuffle_per_target(
 }
 
 /// CR 701.24c + CR 608.2c: a subject-elided "then shuffles the rest into their
-/// library" names a rest pile only its antecedent defines. After an
-/// exile-until (Wand of Wonder: the exiled misses) or a hand choice
+/// library" names a rest pile only its antecedent defines. After a hand choice
 /// (Worldpurge: the unchosen hand cards) that pile is NOT in the library, so a
-/// bare `Shuffle` would silently drop the move. Both keep the explicit
-/// `shuffle` gap until the rest-pile move is represented.
+/// bare `Shuffle` would silently drop the move. It keeps the explicit
+/// `shuffle` gap until the rest-pile move is represented. (After an exile-until,
+/// Wand of Wonder's exiled misses are moved back: mf_cobertura_20261231_dan6.)
 #[test]
 fn third_person_rest_shuffle_without_library_rest_pile_stays_an_explicit_gap() {
-    for (name, oracle, types) in [
-        (
-            "Wand of Wonder",
-            "{4}, {T}: Roll a d20. Each opponent exiles cards from the top of their library until they exile an instant or sorcery card, then shuffles the rest into their library. You may cast up to X instant and/or sorcery spells from among cards exiled this way without paying their mana costs.\n1—9 | X is one.\n10—19 | X is two.\n20 | X is three.",
-            "Artifact",
-        ),
-        (
-            "Worldpurge",
-            "Return all permanents to their owners' hands. Each player chooses up to seven cards in their hand, then shuffles the rest into their library. Each player loses all unspent mana.",
-            "Sorcery",
-        ),
-    ] {
-        let parsed = parse(oracle, name, &[], &[types], &[]);
-        let defs = reveal_chain_defs(&parsed.abilities[0]);
-        assert!(
-            defs.iter().any(|d| matches!(
-                &*d.effect,
-                Effect::Unimplemented { name, description: Some(text) }
-                    if name == "shuffle" && text.contains("shuffles the rest")
-            )),
-            "{name} must keep the explicit `shuffle` gap, got {defs:?}"
-        );
-        assert!(
-            !defs
-                .iter()
-                .any(|d| matches!(&*d.effect, Effect::Shuffle { .. })),
-            "{name} must not claim a bare library Shuffle, got {defs:?}"
-        );
-    }
+    let name = "Worldpurge";
+    let oracle = "Return all permanents to their owners' hands. Each player chooses up to seven cards in their hand, then shuffles the rest into their library. Each player loses all unspent mana.";
+    let parsed = parse(oracle, name, &[], &["Sorcery"], &[]);
+    let defs = reveal_chain_defs(&parsed.abilities[0]);
+    assert!(
+        defs.iter().any(|d| matches!(
+            &*d.effect,
+            Effect::Unimplemented { name, description: Some(text) }
+                if name == "shuffle" && text.contains("shuffles the rest")
+        )),
+        "{name} must keep the explicit `shuffle` gap, got {defs:?}"
+    );
+    assert!(
+        !defs
+            .iter()
+            .any(|d| matches!(&*d.effect, Effect::Shuffle { .. })),
+        "{name} must not claim a bare library Shuffle, got {defs:?}"
+    );
 }
 
 /// Printed Oracle text of M'Odo, the Gnarled Oracle (MTGJSON AtomicCards / Scryfall).

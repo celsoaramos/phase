@@ -129,6 +129,7 @@ export const HANDLED_WAITING_FOR_TYPES: ReadonlySet<WaitingFor["type"]> =
     "CoinFlipKeepChoice",
     "CoinFlipContinueChoice",
     "DieKeepChoice",
+    "DieRollAdjustment",
     "DigChoice",
     "DigRestSplitChoice",
     "SurveilChoice",

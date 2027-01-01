@@ -1383,6 +1383,11 @@ fn collect_conjure_names(effect: &Effect, out: &mut OutsideGameSeeds) {
         // seeded by the `Choose` arm below.
         Effect::CreateCardCopyByName {
             name: Some(name), ..
+        }
+        // CR 111.11: a token created by a card's name reads that card's face.
+        | Effect::CreateTokenCopyFromPool {
+            type_filter: TargetFilter::Named { name },
+            ..
         } => out.paper.push(name.clone()),
         // CR 201.2a + CR 707.12: a CLOSED card-name domain is an Oracle-printed
         // list of cards the ability can materialize (Garth One-Eye's six), so
