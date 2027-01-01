@@ -9858,6 +9858,13 @@ pub enum FilterProp {
     TopOfGraveyard {
         among: Box<TargetFilter>,
     },
+    /// CR 401.2: Matches the card in a library that is topmost among the cards
+    /// there matching `among` — no card above it matches `among` too. "The
+    /// topmost creature card in your library" (Dalkovan Outrider). A library
+    /// is ordered from the top (index 0) down.
+    TopmostInLibrary {
+        among: Box<TargetFilter>,
+    },
     /// CR 602.1 + CR 113.3b: Matches objects that have at least one activated
     /// ability ("nonlands with activated abilities", The Enigma Jewel's Craft
     /// materials). `kind: Some(k)` narrows to activated abilities of that
@@ -10133,6 +10140,7 @@ impl FilterProp {
             | FilterProp::TopOfLibrary
             | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -11482,6 +11490,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11775,6 +11784,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -12122,6 +12132,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::TopOfLibrary
             | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
+            | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -12884,6 +12895,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -15773,6 +15785,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -27535,6 +27548,20 @@ pub enum PerpetualModification {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         keywords: Vec<crate::types::keywords::Keyword>,
     },
+    /// Digital-only Alchemy (no CR entry for "perpetually"; the type change
+    /// itself is CR 205.1b): "[object] perpetually becomes a/an [card types]"
+    /// — adds core card types to the card's persistent type baseline, keeping
+    /// every type and subtype it already had (Turbocharged Escape: "It
+    /// perpetually becomes an artifact creature" on a chosen Vehicle). Only
+    /// permanent card types are produced by the parser; a subtype in the
+    /// phrase fails the clause closed.
+    AddCoreTypes {
+        core_types: Vec<crate::types::card_type::CoreType>,
+        /// Subtypes added with the card types ("a Robot artifact in addition
+        /// to its other types", Prototype X-8). Empty for the bare form.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        subtypes: Vec<String>,
+    },
     /// Digital-only Alchemy (no CR entry for "perpetually"; the cost change itself
     /// is CR 601.2f): "[card] perpetually gains \"This spell costs {N} less/more to
     /// cast\"" — records a permanent self-referential cast-cost modifier, realized
@@ -35404,6 +35431,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -35719,6 +35747,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

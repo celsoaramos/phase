@@ -1607,6 +1607,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::TopOfGraveyard { among } => {
                 parts.push(format!("topmost {} in its graveyard", fmt_target(among)))
             }
+            FilterProp::TopmostInLibrary { among } => {
+                parts.push(format!("topmost {} in its library", fmt_target(among)))
+            }
             FilterProp::HasActivatedAbility { kind, tag } => match (kind, tag) {
                 (_, Some(tag)) => parts.push(format!("with a {} ability", tag.keyword_str())),
                 (None, None) => parts.push("with an activated ability".into()),
