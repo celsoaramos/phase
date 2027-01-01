@@ -131024,7 +131024,7 @@ fn damage_to_that_permanent_or_player_binds_the_designated_target() {
     let Effect::DealDamage { target, amount, .. } = &*damage.effect else {
         panic!("{:?}", damage.effect);
     };
-    assert_eq!(*target, TargetFilter::ParentTarget);
+    assert_eq!(*target, TargetFilter::ParentTargetSlot { index: 0 });
     assert_eq!(damage.declares_chosen_group, None);
     assert!(
         matches!(
@@ -131036,6 +131036,19 @@ fn damage_to_that_permanent_or_player_binds_the_designated_target() {
         "{amount:?}"
     );
 
+    // Erratic Explosion: the reveal in between names other cards, and the
+    // damage still reads the declared slot.
+    let erratic = parse_effect_chain(
+        "Choose any target. Reveal cards from the top of your library until you reveal a nonland card. ~ deals damage equal to that card's mana value to that permanent or player.",
+        AbilityKind::Spell,
+    );
+    let reveal = erratic.sub_ability.as_deref().expect("reveal follows");
+    let damage = reveal.sub_ability.as_deref().expect("damage follows");
+    let Effect::DealDamage { target, .. } = &*damage.effect else {
+        panic!("{:?}", damage.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTargetSlot { index: 0 });
+
     let undesignated = parse_effect_chain(
         "Mill three cards. ~ deals 2 damage to that permanent or player.",
         AbilityKind::Activated,
@@ -131044,7 +131057,13 @@ fn damage_to_that_permanent_or_player_binds_the_designated_target() {
     let Effect::DealDamage { target, .. } = &*damage.effect else {
         panic!("{:?}", damage.effect);
     };
-    assert_ne!(*target, TargetFilter::ParentTarget);
+    assert!(
+        !matches!(
+            target,
+            TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
+        ),
+        "{target:?}"
+    );
 }
 
 /// CR 120.1 + CR 608.2c: "deals damage to target creature equal to the damage

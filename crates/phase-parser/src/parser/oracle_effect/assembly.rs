@@ -2028,7 +2028,10 @@ fn bind_that_much_to_scoped_chosen_number(
 /// earlier instruction of the same ability only designated a target that may
 /// be a permanent or a player, "that permanent or player" names that target:
 /// the damage goes to the target chosen as the ability was put on the stack,
-/// never to a player chosen anew.
+/// never to a player chosen anew. When the designation is the ability's first
+/// declared target, the damage reads that declared slot from the chain root, so
+/// an instruction in between that names other objects ("Reveal cards … until
+/// you reveal a nonland card" — Erratic Explosion) does not take its place.
 fn bind_damage_to_designated_target(def: &mut AbilityDefinition, prior: &[AbilityDefinition]) {
     let Effect::DealDamage { target, .. } = def.effect.as_mut() else {
         return;
@@ -2046,13 +2049,22 @@ fn bind_damage_to_designated_target(def: &mut AbilityDefinition, prior: &[Abilit
         }
         _ => false,
     };
-    let designated = prior.iter().any(|prev| {
+    let Some(position) = prior.iter().position(|prev| {
         matches!(&*prev.effect, Effect::TargetOnly { target } if designates_permanent_or_player(target))
+    }) else {
+        return;
+    };
+    // CR 608.2c: the designation is declared slot 0 when nothing before it
+    // declares a target.
+    let first_declared = prior[..position].iter().all(|prev| {
+        crate::types::ability::extract_target_filter_from_effect(&prev.effect).is_none()
     });
-    if designated {
-        *target = TargetFilter::ParentTarget;
-        def.declares_chosen_group = None;
-    }
+    *target = if first_declared {
+        TargetFilter::ParentTargetSlot { index: 0 }
+    } else {
+        TargetFilter::ParentTarget
+    };
+    def.declares_chosen_group = None;
 }
 
 /// CR 608.2d + CR 122.1: "Choose a counter on target permanent [or player].

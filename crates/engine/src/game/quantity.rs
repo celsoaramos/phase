@@ -25974,7 +25974,7 @@ mod tests {
         state.objects.get_mut(&brute).unwrap().power = Some(5);
         let mut ability = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(brute), TargetRef::Object(brute)],
             source,
@@ -26039,7 +26039,7 @@ mod tests {
         state.objects.get_mut(&brute).unwrap().power = Some(5);
         let mut ability = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(brute), TargetRef::Object(brute)],
             source,
@@ -26166,7 +26166,7 @@ mod tests {
         state.objects.get_mut(&brute).unwrap().power = Some(5);
         let mut ability = ResolvedAbility::new(
             Effect::TargetOnly {
-                target: TargetFilter::Any,
+                target: TargetFilter::ParentTarget,
             },
             vec![TargetRef::Object(brute)],
             source,
