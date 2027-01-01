@@ -305,7 +305,6 @@ face = [
   { key = "clinging mists", class = "wrong_player", clauses = ["Prevent all combat damage that would be dealt this turn.", "Those creatures don't untap during their controller's next untap step."] },
   { key = "closing statement", class = "condition_wrong", clauses = ["This spell costs {2} less to cast during your end step.", "Destroy target creature or planeswalker you don't control."] },
   { key = "cloudform", class = "missing_effect", clauses = ["Manifest the top card of your library and attach this enchantment to it."] },
-  { key = "cocoon", class = "condition_wrong", clauses = ["Enchanted creature doesn't untap during your untap step if this Aura has a pupa counter on it.", "If you can't, sacrifice it, put a +1/+1 counter on enchanted creature, and that creature gains flying."] },
   { key = "codecracker hound", class = "wrong_zone", clauses = ["Put one into your hand and the other into your graveyard."] },
   { key = "cogwork librarian", class = "missing_effect", clauses = ["Draft this card face up.", "As you draft a card, you may draft an additional card from that booster pack.", "If you do, put this card into that booster pack."] },
   { key = "coils of the medusa", class = "dropped_qualifier", clauses = ["Sacrifice this Aura: Destroy all non-Wall creatures blocking enchanted creature."] },

@@ -172,8 +172,9 @@ fn inferno_trap_damage_to_another_player_does_not_count() {
 
 const COCOON: &str = "Enchant creature you control\nWhen this Aura enters, tap enchanted creature and put three pupa counters on this Aura.\nEnchanted creature doesn't untap during your untap step if this Aura has a pupa counter on it.\nAt the beginning of your upkeep, remove a pupa counter from this Aura. If you can't, sacrifice it, put a +1/+1 counter on enchanted creature, and that creature gains flying.";
 
-/// Three players, at P0's untap step. Cocoon is attached to P0's 2/2 with
-/// `pupa` pupa counters; P1 also has a 2/2, which must stay untouched.
+/// Three players, at P0's untap step. Cocoon is attached to P0's tapped 2/2
+/// with `pupa` pupa counters; P1 also has a 2/2, which must stay untouched.
+/// The runner is left in P0's upkeep, after the untap step has run.
 fn cocoon_upkeep(pupa: u32) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
     let mut s = GameScenario::new_n_player(3, 58);
     s.at_phase(Phase::Untap);
@@ -200,6 +201,7 @@ fn cocoon_upkeep(pupa: u32) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
         .unwrap()
         .attachments
         .push(cocoon);
+    runner.state_mut().objects.get_mut(&host).unwrap().tapped = true;
     runner.state_mut().layers_dirty.mark_full();
     runner.advance_to_upkeep();
     runner.advance_until_stack_empty();
@@ -214,13 +216,18 @@ fn plus_counters(runner: &GameRunner, id: ObjectId) -> u32 {
         .unwrap_or_default()
 }
 
-/// CR 122.1 + CR 608.2c: with a pupa counter to remove, the upkeep trigger
-/// removes it and the "If you can't" rider does nothing: Cocoon stays, the
-/// host gets no counter and no flying.
+/// CR 122.1 + CR 608.2c + CR 502.3: with a pupa counter on the Aura, the
+/// enchanted creature stays tapped through the untap step; the upkeep trigger
+/// removes one counter and the "If you can't" rider does nothing: Cocoon
+/// stays, the host gets no counter and no flying.
 #[test]
 fn cocoon_with_a_pupa_counter_only_removes_it() {
     let (runner, cocoon, host, _) = cocoon_upkeep(2);
     assert_eq!(runner.state().phase, Phase::Upkeep);
+    assert!(
+        runner.state().objects[&host].tapped,
+        "the Aura's pupa counter keeps the creature tapped"
+    );
     let aura = &runner.state().objects[&cocoon];
     assert_eq!(aura.zone, Zone::Battlefield, "Cocoon stays");
     assert_eq!(
@@ -242,6 +249,10 @@ fn cocoon_with_a_pupa_counter_only_removes_it() {
 fn cocoon_without_pupa_counters_hatches_its_creature() {
     let (runner, cocoon, host, bystander) = cocoon_upkeep(0);
     assert_eq!(runner.state().phase, Phase::Upkeep);
+    assert!(
+        !runner.state().objects[&host].tapped,
+        "with no pupa counter on the Aura the creature untaps"
+    );
     assert_eq!(
         runner.state().objects[&cocoon].zone,
         Zone::Graveyard,
