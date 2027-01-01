@@ -422,7 +422,8 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let steals_countered =
         || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExilesInsteadOfCountering));
     let commands = || evidence.any_effect(|effect| matches!(effect, Effect::CommandPlayer));
-    let restated: [(&str, &dyn Fn() -> bool); 18] = [
+    let restated: [(&str, &dyn Fn() -> bool); 19] = [
+        ("the player plays that card if able", &commands),
         (
             "while doing so, the player can activate mana abilities only if they're from lands that player controls and only if mana they produce is spent to activate other mana abilities of lands the player controls and/or to play that card",
             &commands,
@@ -4653,7 +4654,12 @@ fn detect_dynamic_qty(
     //   CR 508.1h + CR 509.1d  Ghostly Prison / Propaganda phrase their combat tax with
     //              "for each creature", but it is a typed scaling mode on
     //              `StaticCondition::UnlessPay`, not a `QuantityExpr`.
-    if evidence.any::<UnlessPayScaling>(|s| matches!(s, UnlessPayScaling::PerAffectedCreature)) {
+    // CR 508.1h + CR 509.1d: a cost of permanents or life is always asked for each creature.
+    if evidence.any::<UnlessPayScaling>(|s| matches!(s, UnlessPayScaling::PerAffectedCreature))
+        || evidence.any::<StaticCondition>(|condition| {
+            matches!(condition, StaticCondition::UnlessPermanentsPaid { .. })
+        })
+    {
         return;
     }
     //   CR 118.12a  "unless … pays {cost} for each <kind> counter on <self>" lowers to
