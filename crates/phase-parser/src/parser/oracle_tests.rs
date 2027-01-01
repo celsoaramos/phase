@@ -39196,6 +39196,7 @@ fn render_net_reaches_every_nested_description_carrier() {
                 modifications: vec![granted("add_pending_enters")],
                 cast_filter: None,
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
         }));
     tags.push("add_pending_enters");
@@ -39400,6 +39401,7 @@ fn render_net_reaches_every_nested_description_carrier() {
                     modifications: vec![granted("grant_casting_permission")],
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
                 mana_spend_permission: None,
                 cast_cost_modifier: None,
@@ -39637,6 +39639,7 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                     modifications: vec![marked()],
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
             },
         ),
@@ -39671,6 +39674,7 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                         modifications: vec![marked()],
                         cast_filter: None,
                         duration: None,
+                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     },
                     mana_spend_permission: None,
                     cast_cost_modifier: None,

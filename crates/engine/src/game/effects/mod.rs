@@ -13508,6 +13508,7 @@ fn effect_fields_read_filter_population(
             modifications,
             cast_filter,
             duration,
+            enter_tapped: _,
         } = rider;
         modifications.iter().any(has_modification)
             || cast_filter.as_ref().is_some_and(has_filter)
@@ -71054,6 +71055,7 @@ mod tests {
                                 modifications: vec![],
                                 cast_filter: Some(filter),
                                 duration: None,
+                                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                             },
                         mana_spend_permission: None,
                         cast_cost_modifier: None,
@@ -71072,6 +71074,7 @@ mod tests {
                             modifications: vec![],
                             cast_filter: Some(filter),
                             duration: None,
+                            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                         },
                     }
                 })),

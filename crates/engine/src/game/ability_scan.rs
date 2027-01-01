@@ -3333,6 +3333,7 @@ fn scan_pending_enters(rider: &PendingEntersModifications, mode: ScanMode) -> Ax
         modifications,
         cast_filter,
         duration,
+        enter_tapped: _,
     } = rider;
     let mut acc = modifications.iter().fold(Axes::NONE, |acc, m| {
         acc.or(scan_continuous_modification(m, mode))

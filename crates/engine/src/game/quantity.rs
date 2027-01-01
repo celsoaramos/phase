@@ -1845,6 +1845,7 @@ pub fn casting_permission_is_cast_stable_for_pre_cast(permission: &CastingPermis
                 modifications,
                 cast_filter,
                 duration,
+                enter_tapped: _,
             } = enters_with_modifications;
             constraint
                 .as_ref()

@@ -46,6 +46,7 @@ use super::lower::{
     apply_where_x_to_latest_def, attach_alt_ability_cost_to_previous_play_from_exile,
     attach_cast_cost_modifier_to_previous_play_from_exile,
     attach_cast_cost_modifier_to_prior_cast_from_zone,
+    attach_enters_tapped_to_prior_cast_from_zone,
     attach_graveyard_redirect_rider_to_previous_play_from_exile,
     attach_graveyard_redirect_rider_to_prior_cast_from_zone,
     attach_graveyard_redirect_rider_to_prior_free_cast_from_zones,
@@ -62,8 +63,8 @@ use super::lower::{
     fold_exile_resolving_rider, fold_search_choose_type_conditional_destination,
     fold_token_it_has_grants_into_token_statics, gate_other_revealed_card_on_multiplayer_reveal,
     gate_reflexive_rider_on_declined_optional_target, inherit_this_way_cause_from_antecedent,
-    is_exile_until_hit_bottom_cleanup, is_land_enters_tapped_rider,
-    is_linked_exile_cast_bottom_cleanup, is_stable_branch_amount,
+    is_cast_grant_enters_tapped_rider, is_exile_until_hit_bottom_cleanup,
+    is_land_enters_tapped_rider, is_linked_exile_cast_bottom_cleanup, is_stable_branch_amount,
     nest_whenever_this_turn_token_cleanup_delayed_trigger,
     normalize_exile_until_hit_bottom_cleanup, normalize_linked_exile_cast_bottom_cleanup,
     order_joined_damage_prevention_rider_before_its_damage,
@@ -4187,6 +4188,14 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         }
         if is_land_enters_tapped_rider(clause_ir)
             && attach_land_enters_tapped_to_previous_play_from_exile(&mut defs)
+        {
+            prev_boundary = clause_ir.boundary;
+            continue;
+        }
+        // CR 614.1d + CR 608.2c: "If you do, it enters tapped." after a play
+        // grant (Kaldring, the Rimestaff) rides that grant, not a clause.
+        if is_cast_grant_enters_tapped_rider(clause_ir)
+            && attach_enters_tapped_to_prior_cast_from_zone(&mut defs)
         {
             prev_boundary = clause_ir.boundary;
             continue;

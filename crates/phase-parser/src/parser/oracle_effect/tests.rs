@@ -70629,6 +70629,7 @@ fn cast_this_way_enters_with_finality_counter_rider_parses() {
                 }],
                 cast_filter: None,
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
         },
         "the type tail must lower to AddSubtype(Vampire)"
@@ -71213,6 +71214,7 @@ fn cast_this_way_gains_rider_prefix_and_body_grammar() {
                     TypedFilter::default().with_type(TypeFilter::Creature)
                 )),
                 duration: Some(Box::new(Duration::UntilEndOfTurn)),
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
             "the payload must carry the modifications, quality and stated duration for {text:?}"
         );
@@ -71790,6 +71792,7 @@ fn thundermane_static_route_carries_duration_rider() {
                 TypedFilter::default().with_type(TypeFilter::Creature)
             )),
             duration: Some(Box::new(Duration::UntilEndOfTurn)),
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         },
         "the static must carry the gains rider with its stated duration"
     );
@@ -131230,4 +131233,33 @@ fn scoped_up_to_object_choice_is_a_resolution_time_pick() {
         single.abilities[0].effect.as_ref(),
         Effect::ChooseObjectsIntoTrackedSet { .. }
     ));
+}
+
+/// CR 614.1d + CR 608.2c: "If you do, it enters tapped." after a lingering
+/// play grant (Kaldring, the Rimestaff) rides the grant as its entry rider,
+/// never a clause of its own; the bare grant carries no rider.
+#[test]
+fn play_grant_if_you_do_enters_tapped_rides_the_grant() {
+    let def = parse_effect_chain(
+        "You may play target snow permanent card from your graveyard this turn. If you do, it enters tapped.",
+        AbilityKind::Activated,
+    );
+    assert!(matches!(def.effect.as_ref(), Effect::CastFromZone { .. }));
+    let rider = def
+        .sub_ability
+        .as_deref()
+        .expect("the rider rides the grant");
+    let Effect::AddPendingEntersModifications { rider } = rider.effect.as_ref() else {
+        panic!("expected the entry rider, got {:?}", rider.effect);
+    };
+    assert!(rider.enter_tapped.is_tapped());
+    assert!(rider.modifications.is_empty());
+    assert!(rider.cast_filter.is_none());
+
+    let bare = parse_effect_chain(
+        "You may play target snow permanent card from your graveyard this turn.",
+        AbilityKind::Activated,
+    );
+    assert!(matches!(bare.effect.as_ref(), Effect::CastFromZone { .. }));
+    assert!(bare.sub_ability.is_none());
 }

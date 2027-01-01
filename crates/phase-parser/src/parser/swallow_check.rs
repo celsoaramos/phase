@@ -21527,6 +21527,7 @@ mod detect_condition_if_replacement_exemption_tests {
                     }],
                     cast_filter,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
             },
         );

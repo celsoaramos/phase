@@ -20190,7 +20190,19 @@ fn finalize_cast_with_phyrexian_choices_inner(
         graveyard_enters_mods,
         library_enters_mods,
     ] {
-        if enters_rider_applies(state, object_id, &rider) {
+        if !enters_rider_applies(state, object_id, &rider) {
+            continue;
+        }
+        // CR 614.1d: the rider's "it enters tapped" half (Kaldring, the
+        // Rimestaff) — latched on the spell like the static permission's
+        // enter-tapped rider above, and offered as a CR 616.1 replacement
+        // candidate when the spell resolves onto the battlefield.
+        if rider.enter_tapped.is_tapped() {
+            if let Some(obj) = state.objects.get_mut(&object_id) {
+                obj.cast_permission_enter_tapped = rider.enter_tapped;
+            }
+        }
+        if !rider.modifications.is_empty() {
             state.add_transient_continuous_effect(
                 object_id,
                 player,

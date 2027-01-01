@@ -8881,6 +8881,7 @@ fn try_parse_cast_this_way_enters_rider(lower: &str) -> Option<ParsedEffectClaus
                 // No stated duration: the type tail lasts as long as the
                 // permanent does (CR 611.2a).
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
         },
     )));
@@ -9132,6 +9133,7 @@ pub(crate) fn parse_cast_this_way_gains_rider(
             modifications,
             cast_filter,
             duration: duration.map(Box::new),
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         },
     ))
 }
@@ -73515,6 +73517,7 @@ fn parse_effect_chain_ir_body(
                                     cast_filter: None,
                                     // CR 611.2a: the body's stated duration, if any.
                                     duration: duration.map(Box::new),
+                                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                                 },
                             }),
                             chunk.boundary_after,

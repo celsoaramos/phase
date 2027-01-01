@@ -1068,3 +1068,109 @@ fn stabilizer_absent_cycling_is_offered() {
     assert!(cycling > 0);
     assert!(pump > 0);
 }
+
+// ---------------------------------------------------------------------------
+// Kaldring, the Rimestaff
+// ---------------------------------------------------------------------------
+
+const KALDRING_THE_RIMESTAFF: &str = "{T}: You may play target snow permanent card from your graveyard this turn. If you do, it enters tapped.";
+
+struct KaldringBoard {
+    runner: GameRunner,
+    kaldring: ObjectId,
+    snow_land: ObjectId,
+    snow_creature: ObjectId,
+    hand_land: ObjectId,
+}
+
+/// Three players, P0's precombat main phase. P0 controls Kaldring and two
+/// Islands; its graveyard holds a snow land and a snow creature card ({1}{U});
+/// its hand holds a plain land.
+fn kaldring_board() -> KaldringBoard {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new_n_player(3, 57);
+    s.at_phase(Phase::PreCombatMain);
+    let kaldring = s
+        .add_creature_from_oracle(P0, "Kaldring, the Rimestaff", 3, 2, KALDRING_THE_RIMESTAFF)
+        .id();
+    s.add_basic_land(P0, ManaColor::Blue);
+    s.add_basic_land(P0, ManaColor::Blue);
+    let snow_land = s
+        .add_land_to_graveyard(P0, "Snow-Covered Island")
+        .as_snow()
+        .id();
+    let snow_creature = s
+        .add_creature_to_graveyard(P0, "Rime Walker", 2, 2)
+        .as_snow()
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 1,
+        })
+        .id();
+    let hand_land = s.add_land_to_hand(P0, "Plain Land").id();
+    KaldringBoard {
+        runner: s.build(),
+        kaldring,
+        snow_land,
+        snow_creature,
+        hand_land,
+    }
+}
+
+fn play_land(runner: &mut GameRunner, land: ObjectId) -> Result<(), String> {
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .map(|_| ())
+        .map_err(|err| format!("{err:?}"))
+}
+
+/// CR 614.1d + CR 305.1: a snow land played through Kaldring's permission
+/// enters the battlefield tapped.
+#[test]
+fn kaldring_land_played_from_graveyard_enters_tapped() {
+    let mut b = kaldring_board();
+    activate_and_settle(&mut b.runner, P0, b.kaldring, Some(b.snow_land));
+    play_land(&mut b.runner, b.snow_land).expect("the snow land can be played");
+    let land = &b.runner.state().objects[&b.snow_land];
+    assert_eq!(land.zone, Zone::Battlefield);
+    assert!(land.tapped, "the land played this way enters tapped");
+}
+
+/// CR 614.1d + CR 601.2a: a snow creature cast through Kaldring's permission
+/// enters the battlefield tapped.
+#[test]
+fn kaldring_creature_cast_from_graveyard_enters_tapped() {
+    let mut b = kaldring_board();
+    activate_and_settle(&mut b.runner, P0, b.kaldring, Some(b.snow_creature));
+    give_priority(&mut b.runner, P0);
+    let card_id = b.runner.state().objects[&b.snow_creature].card_id;
+    b.runner
+        .act(GameAction::CastSpell {
+            object_id: b.snow_creature,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the snow creature can be cast from the graveyard");
+    resolve(&mut b.runner);
+    let creature = &b.runner.state().objects[&b.snow_creature];
+    assert_eq!(creature.zone, Zone::Battlefield);
+    assert!(creature.tapped, "the creature cast this way enters tapped");
+}
+
+/// Control: without Kaldring's activation the graveyard land can't be played,
+/// and a land played from hand enters untapped.
+#[test]
+fn kaldring_unused_graveyard_is_closed_and_hand_land_enters_untapped() {
+    let mut b = kaldring_board();
+    assert!(play_land(&mut b.runner, b.snow_land).is_err());
+    play_land(&mut b.runner, b.hand_land).expect("the hand land can be played");
+    let land = &b.runner.state().objects[&b.hand_land];
+    assert_eq!(land.zone, Zone::Battlefield);
+    assert!(!land.tapped);
+    assert_eq!(b.runner.state().objects[&b.snow_land].zone, Zone::Graveyard);
+}

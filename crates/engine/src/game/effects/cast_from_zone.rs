@@ -3890,7 +3890,12 @@ fn record_lingering_permissions(
                     cast_cost_modifier: None,
                     alt_ability_cost: None,
                     without_paying_mana_cost: false,
-                    land_enter_tapped: EtbTapState::Unspecified,
+                    // CR 614.1d + CR 305.1: the rider's "it enters tapped"
+                    // half (Kaldring, the Rimestaff: "You may play target snow
+                    // permanent card … If you do, it enters tapped") reaches
+                    // the land played through this grant too; the cast half
+                    // carries it on `enters_with_modifications`.
+                    land_enter_tapped: enters_with_modifications.enter_tapped,
                 };
 
                 if !obj.casting_permissions.contains(&play_permission) {
@@ -6945,6 +6950,7 @@ mod tests {
                     ],
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
             },
             vec![],
@@ -7239,6 +7245,7 @@ mod tests {
                     ],
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
             },
             vec![],

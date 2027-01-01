@@ -57735,6 +57735,7 @@ mod tests {
                     .with_type(crate::types::ability::TypeFilter::Creature),
             )),
             duration: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         };
         let policy =
             ResolutionCastFacePolicy::new(TargetFilter::Any, ObjectId(7), PlayerId(0), None);
@@ -57874,6 +57875,7 @@ mod tests {
                 }],
                 cast_filter: None,
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
             "a populated legacy offer array must restore as the unconditional rider"
         );

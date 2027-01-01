@@ -3860,6 +3860,7 @@ fn split_if_you_do_gains_rider(
             modifications,
             cast_filter: None,
             duration: duration.map(Box::new),
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         },
     ))
 }

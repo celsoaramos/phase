@@ -1738,6 +1738,87 @@ pub(super) fn attach_land_enters_tapped_to_previous_play_from_exile(
     true
 }
 
+/// CR 614.1d: the "it enters tapped" sentence of a play grant's rider — "You
+/// may play target snow permanent card from your graveyard this turn. If you
+/// do, it enters tapped." (Kaldring, the Rimestaff). The gate restates that the
+/// rider applies only to the card played through the grant.
+fn parses_granted_card_enters_tapped_rider(input: &str) -> bool {
+    all_consuming((
+        opt(tag::<_, _, OracleError<'_>>("if you do, ")),
+        alt((tag("it"), tag("that card"), tag("that permanent"))),
+        tag(" enters tapped"),
+    ))
+    .parse(input)
+    .is_ok()
+}
+
+/// CR 614.1d + CR 608.2c: Detect the "If you do, it enters tapped" rider of a
+/// preceding play/cast grant — a clause gated on the grant being used
+/// (`OptionalEffectPerformed`) whose whole text is the enters-tapped sentence.
+pub(super) fn is_cast_grant_enters_tapped_rider(clause: &ClauseIr) -> bool {
+    if !matches!(
+        clause.condition,
+        Some(AbilityCondition::EffectOutcome {
+            signal: crate::types::ability::EffectOutcomeSignal::OptionalEffectPerformed,
+        })
+    ) {
+        return false;
+    }
+    let lower = clause
+        .source
+        .fragment()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let trimmed = lower.trim().trim_end_matches('.').trim();
+    parses_granted_card_enters_tapped_rider(trimmed)
+}
+
+/// CR 614.1d + CR 608.2c: Fold the "it enters tapped" rider into the preceding
+/// lingering `Effect::CastFromZone` as its entry rider
+/// (`PendingEntersModifications::enter_tapped`), the metadata the grant's
+/// resolver records on the permissions it builds: the cast half latches it on
+/// the spell, the land-play half as `land_enter_tapped`. Only the lingering
+/// driver records riders on permissions; another driver, or a host whose
+/// rider slot already holds a gated or tapped rider, declines and the clause
+/// stays an honest gap.
+pub(super) fn attach_enters_tapped_to_prior_cast_from_zone(defs: &mut [AbilityDefinition]) -> bool {
+    fn walk(def: &mut AbilityDefinition) -> Option<&mut AbilityDefinition> {
+        if matches!(
+            def.effect.as_ref(),
+            Effect::CastFromZone { driver, .. } if driver.is_lingering()
+        ) {
+            return Some(def);
+        }
+        def.sub_ability.as_deref_mut().and_then(walk)
+    }
+    let Some(host) = defs.last_mut().and_then(walk) else {
+        return false;
+    };
+    match host.sub_ability.as_deref_mut() {
+        None => {
+            host.sub_ability = Some(Box::new(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::AddPendingEntersModifications {
+                    rider: crate::types::ability::PendingEntersModifications {
+                        enter_tapped: EtbTapState::Tapped,
+                        ..Default::default()
+                    },
+                },
+            )));
+            true
+        }
+        Some(sub) => match sub.effect.as_mut() {
+            Effect::AddPendingEntersModifications { rider }
+                if rider.cast_filter.is_none() && rider.enter_tapped.is_unspecified() =>
+            {
+                rider.enter_tapped = EtbTapState::Tapped;
+                true
+            }
+            _ => false,
+        },
+    }
+}
+
 /// CR 608.2g + CR 608.2c + CR 400.7j: the single admission gate for the
 /// "cast from among the exiled cards, then put the rest on the bottom" pair.
 /// True when all three hold:

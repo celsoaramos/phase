@@ -39630,6 +39630,7 @@ fn top_of_library_permission_carries_gains_rider() {
             TypedFilter::default().with_type(TypeFilter::Creature),
         )),
         duration: Some(Box::new(Duration::UntilEndOfTurn)),
+        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
     };
     // Standard form (Thundermane Dragon, verbatim line).
     let standard = parse_static_line(
@@ -39811,6 +39812,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
                 TypedFilter::default().with_type(TypeFilter::Creature),
             )),
             duration: Some(Box::new(Duration::UntilEndOfTurn)),
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         },
         enters_with_counter: None,
         when_used: None,

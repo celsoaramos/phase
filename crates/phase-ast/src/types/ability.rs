@@ -28079,6 +28079,16 @@ pub struct PendingEntersModifications {
     /// `Duration::Permanent`). `Some(d)` = "… until end of turn" (Thundermane Dragon).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<Box<Duration>>,
+    /// CR 614.1d: the rider's "enters tapped" half — "You may play target snow
+    /// permanent card from your graveyard this turn. If you do, it enters
+    /// tapped." (Kaldring, the Rimestaff). The permanent the cast spell becomes
+    /// and the land played through the same grant enter the battlefield
+    /// tapped. `Unspecified` when the rider states no tap state.
+    #[serde(
+        default,
+        skip_serializing_if = "super::zones::EtbTapState::is_unspecified"
+    )]
+    pub enter_tapped: super::zones::EtbTapState,
 }
 
 /// CR 614.1c + CR 122.6: a cast permission's "If you cast <quality> spell
@@ -28101,7 +28111,7 @@ impl PendingEntersModifications {
     /// the serde skip predicate so an absent rider keeps the wire shape of a
     /// pre-rider payload.
     pub fn is_empty(&self) -> bool {
-        self.modifications.is_empty()
+        self.modifications.is_empty() && self.enter_tapped.is_unspecified()
     }
 }
 
@@ -28131,6 +28141,7 @@ where
             modifications,
             cast_filter: None,
             duration: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         },
         RiderCompat::Current(rider) => rider,
     })
