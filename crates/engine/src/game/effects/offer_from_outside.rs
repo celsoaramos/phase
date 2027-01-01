@@ -34,9 +34,9 @@ pub fn resolve(
                 if offer.names.contains(&name) {
                     put_into_hand(state, you, &name)?;
                 }
-                return Ok(finished(ability, events));
+                return finished(ability, events);
             }
-            _ => return Ok(finished(ability, events)),
+            _ => return finished(ability, events),
         }
     }
 
@@ -49,7 +49,7 @@ pub fn resolve(
         names.dedup();
         // "Exactly two": with only one name out there, nothing is revealed.
         if names.len() < 2 {
-            return Ok(finished(ability, events));
+            return finished(ability, events);
         }
         names.retain(|name| !offer.names.contains(name));
         ask(
@@ -65,7 +65,7 @@ pub fn resolve(
     let opponents = players::opponents(state, you);
     let opponent = match (offer.opponent, opponents.as_slice()) {
         (Some(opponent), _) => opponent,
-        (None, []) => return Ok(finished(ability, events)),
+        (None, []) => return finished(ability, events),
         (None, [only]) => *only,
         // CR 608.2d: which opponent chooses is up to you.
         (None, _) => {
@@ -94,12 +94,13 @@ pub fn resolve(
     Ok(())
 }
 
-fn finished(ability: &ResolvedAbility, events: &mut Vec<GameEvent>) {
+fn finished(ability: &ResolvedAbility, events: &mut Vec<GameEvent>) -> Result<(), EffectError> {
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::OfferFromOutside,
         source_id: ability.source_id,
         subject: None,
     });
+    Ok(())
 }
 
 /// The cards `player` could still bring in, each with its place in the sideboard.
