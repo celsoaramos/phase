@@ -41983,82 +41983,12 @@ pub fn evaluate_condition(
             tally,
             comparator,
             n,
-        } => {
-            if let Some(idx) = ability.ability_index {
-                let count = match tally {
-                    AbilityUseTally::Resolved => state
-                        .ability_resolutions_this_turn
-                        .get(&(ability.source_id, idx))
-                        .copied()
-                        .unwrap_or(0),
-                    // CR 602.5c + CR 608.2b: the activation budget is per
-                    // acquisition, read off the ANNOUNCED carrier — the live
-                    // board may have moved since (a cost exiled the source,
-                    // Dress Down removed the text) while resolution proceeds
-                    // on the announced identity. Falls back to a live
-                    // re-derivation for carriers that predate announcement
-                    // capture; an unresolvable slot reads a missing entry
-                    // as count 0.
-                    //
-                    // CR 400.7 + CR 608.2h: the announced incarnation selects
-                    // the table. When the source never left, the live journal
-                    // is authoritative (the Dress Down case keeps its live
-                    // entry). When the source left after announcing (a blink
-                    // above the resolving ability), the live journal was
-                    // migrated at the exit boundary and now holds the
-                    // successor's independent history — so the resolving
-                    // ability reads the departed turn tally tagged with its
-                    // announced incarnation, never the live entry. A reader
-                    // with no announcement capture (spell, copy, old save)
-                    // names only the live population. A missing entry reads
-                    // 0 either way.
-                    AbilityUseTally::Activated => {
-                        let key = ability.announced_usage_key.as_deref().cloned().or_else(|| {
-                            crate::game::restrictions::ability_usage_key(
-                                state,
-                                ability.source_id,
-                                idx,
-                            )
-                        });
-                        match key {
-                            None => 0,
-                            Some(key) => match ability.announced_source_incarnation {
-                                None => state
-                                    .activated_abilities_this_turn
-                                    .get(&key)
-                                    .copied()
-                                    .unwrap_or(0),
-                                Some(announced) => {
-                                    let current = state
-                                        .objects
-                                        .get(&ability.source_id)
-                                        .map(|obj| obj.incarnation);
-                                    if current == Some(announced) {
-                                        state
-                                            .activated_abilities_this_turn
-                                            .get(&key)
-                                            .copied()
-                                            .unwrap_or(0)
-                                    } else {
-                                        state
-                                            .departed_activated_abilities_this_turn
-                                            .get(&(key, announced))
-                                            .copied()
-                                            .unwrap_or(0)
-                                    }
-                                }
-                            },
-                        }
-                    }
-                };
-                comparator.evaluate(
-                    crate::game::arithmetic::u32_to_i32_saturating(count),
-                    crate::game::arithmetic::u32_to_i32_saturating(*n),
-                )
-            } else {
-                false
-            }
-        }
+        } => ability_use_count_this_turn(state, ability, *tally).is_some_and(|count| {
+            comparator.evaluate(
+                crate::game::arithmetic::u32_to_i32_saturating(count),
+                crate::game::arithmetic::u32_to_i32_saturating(*n),
+            )
+        }),
         AbilityCondition::SourceLacksKeyword { keyword } => state
             .objects
             .get(&ability.source_id)
@@ -42292,6 +42222,83 @@ fn scoped_player_matches_filter(
             }
         }
     }
+}
+
+/// CR 608.2c + CR 602.5b: how many times THIS printed ability has resolved or
+/// been activated this turn — the count read by "if this is the second time
+/// this ability has resolved this turn" (Omnath, Locus of Creation), "if this
+/// ability has been activated four or more times this turn" (Dragon Whelp) and
+/// "where X is the number of times this ability has resolved this turn"
+/// (Bronze Cudgels). `None` for an ability with no printed index
+/// (synthesized/runtime-only abilities), which no ledger tracks.
+pub(crate) fn ability_use_count_this_turn(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    tally: AbilityUseTally,
+) -> Option<u32> {
+    let idx = ability.ability_index?;
+    Some(match tally {
+        AbilityUseTally::Resolved => state
+            .ability_resolutions_this_turn
+            .get(&(ability.source_id, idx))
+            .copied()
+            .unwrap_or(0),
+        // CR 602.5c + CR 608.2b: the activation budget is per
+        // acquisition, read off the ANNOUNCED carrier — the live
+        // board may have moved since (a cost exiled the source,
+        // Dress Down removed the text) while resolution proceeds
+        // on the announced identity. Falls back to a live
+        // re-derivation for carriers that predate announcement
+        // capture; an unresolvable slot reads a missing entry
+        // as count 0.
+        //
+        // CR 400.7 + CR 608.2h: the announced incarnation selects
+        // the table. When the source never left, the live journal
+        // is authoritative (the Dress Down case keeps its live
+        // entry). When the source left after announcing (a blink
+        // above the resolving ability), the live journal was
+        // migrated at the exit boundary and now holds the
+        // successor's independent history — so the resolving
+        // ability reads the departed turn tally tagged with its
+        // announced incarnation, never the live entry. A reader
+        // with no announcement capture (spell, copy, old save)
+        // names only the live population. A missing entry reads
+        // 0 either way.
+        AbilityUseTally::Activated => {
+            let key = ability.announced_usage_key.as_deref().cloned().or_else(|| {
+                crate::game::restrictions::ability_usage_key(state, ability.source_id, idx)
+            });
+            match key {
+                None => 0,
+                Some(key) => match ability.announced_source_incarnation {
+                    None => state
+                        .activated_abilities_this_turn
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(0),
+                    Some(announced) => {
+                        let current = state
+                            .objects
+                            .get(&ability.source_id)
+                            .map(|obj| obj.incarnation);
+                        if current == Some(announced) {
+                            state
+                                .activated_abilities_this_turn
+                                .get(&key)
+                                .copied()
+                                .unwrap_or(0)
+                        } else {
+                            state
+                                .departed_activated_abilities_this_turn
+                                .get(&(key, announced))
+                                .copied()
+                                .unwrap_or(0)
+                        }
+                    }
+                },
+            }
+        }
+    })
 }
 
 fn event_outcome_was_won_by_controller(event: &GameEvent, controller: PlayerId) -> bool {

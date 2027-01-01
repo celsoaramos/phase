@@ -2857,6 +2857,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
@@ -3296,6 +3297,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
@@ -3669,6 +3671,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         // CR 903.4: color identity is fixed by the printed card.
         | QuantityRef::ColorsInCommandersColorIdentity
@@ -4001,6 +4004,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
@@ -8749,6 +8753,12 @@ fn resolve_ref(
         // it through the reflexive prompt; it is never read from an object.
         // Sizes the reflexive "choose up to that many" modal cap (CR 700.2d
         // clamps it to mode_count).
+        // CR 608.2c + CR 602.5b: the resolving ability's own use count this turn.
+        QuantityRef::AbilityUseCountThisTurn { tally } => ability
+            .and_then(|ability| {
+                crate::game::effects::ability_use_count_this_turn(state, ability, *tally)
+            })
+            .map_or(0, u32_to_i32_saturating),
         QuantityRef::TimesCostPaidThisResolution => u32_to_i32_saturating(
             state
                 .active_repeated_optional_payment_frame()

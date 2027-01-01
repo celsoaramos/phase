@@ -43,7 +43,7 @@ use crate::parser::oracle_util::parse_subtype;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
-    AggregateFunction, AttachmentReferent, BlockPairDirection, CardTypeSetSource,
+    AbilityUseTally, AggregateFunction, AttachmentReferent, BlockPairDirection, CardTypeSetSource,
     CastManaObjectScope, CastManaSpentMetric, ColorTallyUnit, CombatRelation,
     CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
     DamageGroupKey, DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet,
@@ -3439,6 +3439,7 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // with the other this-turn zone-change counts.
             parse_number_of_cards_put_into_graveyard_from_anywhere_this_turn,
             parse_number_of_times_you_chose_a_mode,
+            parse_number_of_times_this_ability_was_used,
         )),
         parse_tokens_created_this_turn_tail,
         parse_distinct_colors_among_tail,
@@ -10787,6 +10788,22 @@ fn parse_number_of_times_you_chose_a_mode(input: &str) -> OracleResult<'_, Quant
     let (rest, _) = tag("times you chose a mode").parse(input)?;
     let (rest, _) = opt(tag(" for that spell")).parse(rest)?;
     Ok((rest, QuantityRef::EventContextSourceModesChosen))
+}
+
+/// CR 608.2c + CR 602.5b: "[the number of] times this ability has resolved
+/// this turn" (Bronze Cudgels) / "… has been activated this turn" — the
+/// resolving ability's own use count from the per-ability ledgers.
+fn parse_number_of_times_this_ability_was_used(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, tally) = preceded(
+        tag("times this ability has "),
+        alt((
+            value(AbilityUseTally::Resolved, tag("resolved")),
+            value(AbilityUseTally::Activated, tag("been activated")),
+        )),
+    )
+    .parse(input)?;
+    let (rest, _) = tag(" this turn").parse(rest)?;
+    Ok((rest, QuantityRef::AbilityUseCountThisTurn { tally }))
 }
 
 /// CR 701.21a: "[type] you['ve] sacrificed this turn" in a "for each" context →
@@ -18218,6 +18235,37 @@ mod tests {
         let (rest, q) = parse_quantity_ref("the number of times you chose a mode").unwrap();
         assert_eq!(rest, "");
         assert_eq!(q, QuantityRef::EventContextSourceModesChosen);
+    }
+
+    /// CR 608.2c + CR 602.5b: "the number of times this ability has resolved
+    /// this turn" (Bronze Cudgels) and "… has been activated this turn" read the
+    /// ability's own use ledgers; "this ability has resolved" with no
+    /// "this turn" window is not read.
+    #[test]
+    fn parse_number_of_times_this_ability_was_used_this_turn() {
+        let (rest, q) =
+            parse_quantity_ref("the number of times this ability has resolved this turn").unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            q,
+            QuantityRef::AbilityUseCountThisTurn {
+                tally: AbilityUseTally::Resolved
+            }
+        );
+        let (rest, q) =
+            parse_quantity_ref("the number of times this ability has been activated this turn")
+                .unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            q,
+            QuantityRef::AbilityUseCountThisTurn {
+                tally: AbilityUseTally::Activated
+            }
+        );
+        assert!(!matches!(
+            parse_quantity_ref("the number of times this ability has resolved"),
+            Ok(("", QuantityRef::AbilityUseCountThisTurn { .. }))
+        ));
     }
 
     #[test]

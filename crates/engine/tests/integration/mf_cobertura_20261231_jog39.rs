@@ -1459,3 +1459,68 @@ fn withering_wisps_counts_only_snow_swamps() {
     assert_eq!(lives(&runner), vec![19, 19, 19]);
     assert_eq!(runner.state().objects[&wall].damage_marked, 1);
 }
+
+// ── Bronze Cudgels ──────────────────────────────────────────────────────────
+
+const BRONZE_CUDGELS: &str = "{2}: Until end of turn, equipped creature gets +X/+0, where X is the number of times this ability has resolved this turn.\nEquip {1}";
+
+/// Three players; P0 controls a 2/2 wearing Bronze Cudgels and another 2/2,
+/// with six colorless mana floating.
+fn cudgels_table() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::game::game_object::AttachTarget;
+    use engine::types::mana::{ManaType, ManaUnit};
+
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    let cudgels = sc
+        .add_artifact_from_oracle(P0, "Bronze Cudgels", BRONZE_CUDGELS)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let bearer = sc.add_creature(P0, "Bearer", 2, 2).id();
+    let other = sc.add_creature(P0, "Bystander", 2, 2).id();
+    sc.with_mana_pool(
+        P0,
+        (0..6)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    let state = runner.state_mut();
+    state.objects.get_mut(&cudgels).unwrap().attached_to = Some(AttachTarget::Object(bearer));
+    state
+        .objects
+        .get_mut(&bearer)
+        .unwrap()
+        .attachments
+        .push(cudgels);
+    state.layers_dirty.mark_full();
+    (runner, cudgels, bearer, other)
+}
+
+fn pump_cudgels(runner: &mut GameRunner, cudgels: ObjectId) {
+    act(
+        runner,
+        GameAction::ActivateAbility {
+            source_id: cudgels,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    runner.advance_until_stack_empty();
+}
+
+/// CR 608.2c + CR 608.2h: each resolution counts itself, so three activations
+/// give +1, +2 and +3 — the equipped creature ends at 8 power while the other
+/// creature keeps its 2.
+#[test]
+fn bronze_cudgels_grows_with_each_resolution_this_turn() {
+    let (mut runner, cudgels, bearer, other) = cudgels_table();
+    pump_cudgels(&mut runner, cudgels);
+    assert_eq!(runner.state().objects[&bearer].power, Some(3));
+    pump_cudgels(&mut runner, cudgels);
+    assert_eq!(runner.state().objects[&bearer].power, Some(5));
+    pump_cudgels(&mut runner, cudgels);
+    assert_eq!(runner.state().objects[&bearer].power, Some(8));
+    assert_eq!(runner.state().objects[&bearer].toughness, Some(2));
+    assert_eq!(runner.state().objects[&other].power, Some(2));
+}
