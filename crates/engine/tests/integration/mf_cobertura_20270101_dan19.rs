@@ -392,13 +392,14 @@ fn reflecting_mirror_pays_twice_the_spells_mana_value() {
 /// CR 115.7a: o sacrifício troca os alvos de uma mágica instantânea ou feitiço.
 #[test]
 fn goblin_flectomancer_changes_the_targets_of_a_spell() {
-    let mut scenario = GameScenario::new_n_player(3, 7);
-    scenario.at_phase(Phase::PreCombatMain);
-    libraries(&mut scenario, &[P0, P1, P2]);
-    let bolt = scenario
-        .add_spell_to_hand_from_oracle(P0, "Small Bolt", true, BOLT)
-        .id();
-    let goblin = scenario
+    for accept in [true, false] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let bolt = scenario
+            .add_spell_to_hand_from_oracle(P0, "Small Bolt", true, BOLT)
+            .id();
+        let goblin = scenario
         .add_creature_from_oracle(
             P0,
             "Goblin Flectomancer",
@@ -407,21 +408,23 @@ fn goblin_flectomancer_changes_the_targets_of_a_spell() {
             "Sacrifice this creature: You may change the targets of target instant or sorcery spell.",
         )
         .id();
-    let mut runner = scenario.build();
-    bolt_at(&mut runner, bolt, target_player(P1));
-    assert!(activate(&mut runner, goblin, 0));
-    settle(&mut runner, |runner| match &runner.state().waiting_for {
-        WaitingFor::TargetSelection { .. } => Some(target(bolt)),
-        WaitingFor::OptionalEffectChoice { .. } => {
-            Some(GameAction::DecideOptionalEffect { accept: true })
-        }
-        WaitingFor::RetargetChoice { .. } => Some(GameAction::RetargetSpell {
-            new_targets: vec![Some(TargetRef::Player(P2))],
-        }),
-        _ => None,
-    });
-    assert_eq!(zone(&runner, goblin), Zone::Graveyard);
-    assert_eq!((runner.life(P1), runner.life(P2)), (20, 17));
+        let mut runner = scenario.build();
+        bolt_at(&mut runner, bolt, target_player(P1));
+        assert!(activate(&mut runner, goblin, 0));
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => Some(target(bolt)),
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept })
+            }
+            WaitingFor::RetargetChoice { .. } => Some(GameAction::RetargetSpell {
+                new_targets: vec![Some(TargetRef::Player(P2))],
+            }),
+            _ => None,
+        });
+        assert_eq!(zone(&runner, goblin), Zone::Graveyard);
+        let lives = if accept { (20, 17) } else { (17, 20) };
+        assert_eq!((runner.life(P1), runner.life(P2)), lives);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -612,6 +615,26 @@ fn tahngarths_glare_lets_the_opponent_arrange_your_library() {
 // Bloqueios
 // ---------------------------------------------------------------------------
 
+/// Se `assignments` é um bloqueio legal de P1; sem bloqueio possível, o jogo nem pergunta.
+fn may_block(runner: &mut GameRunner, assignments: Vec<(ObjectId, ObjectId)>) -> bool {
+    play_until(
+        runner,
+        |runner| {
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::DeclareBlockers { player: P1, .. }
+            ) || runner.state().phase == Phase::PostCombatMain
+        },
+        |_| None,
+    );
+    matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareBlockers { .. }
+    ) && copied(runner)
+        .act(GameAction::DeclareBlockers { assignments })
+        .is_ok()
+}
+
 fn to_blocks(runner: &mut GameRunner, player: PlayerId) {
     play_until(
         runner,
@@ -725,19 +748,31 @@ fn righteous_indignation_grows_the_blocker() {
         .add_creature(P0, "Red Attacker", 2, 2)
         .with_color(vec![ManaColor::Red])
         .id();
-    let blocker = scenario.add_vanilla(P1, 1, 2);
+    let green = scenario
+        .add_creature(P0, "Green Attacker", 2, 2)
+        .with_color(vec![ManaColor::Green])
+        .id();
+    let [blocker, other] = [0; 2].map(|_| scenario.add_vanilla(P1, 1, 2));
     let mut runner = scenario.build();
     to_attack(&mut runner, P0);
-    attack(&mut runner, vec![(red, AttackTarget::Player(P1))]);
+    attack(
+        &mut runner,
+        vec![
+            (red, AttackTarget::Player(P1)),
+            (green, AttackTarget::Player(P1)),
+        ],
+    );
     to_blocks(&mut runner, P1);
     runner
         .act(GameAction::DeclareBlockers {
-            assignments: vec![(blocker, red)],
+            assignments: vec![(blocker, red), (other, green)],
         })
         .expect("blocks");
     play_until(&mut runner, at(P0, Phase::PostCombatMain), |_| None);
     assert_eq!(zone(&runner, red), Zone::Graveyard);
     assert_eq!(zone(&runner, blocker), Zone::Battlefield);
+    assert_eq!(zone(&runner, green), Zone::Battlefield);
+    assert_eq!(zone(&runner, other), Zone::Graveyard);
 }
 
 /// CR 508.1d + CR 502.3: as criaturas do alvo atacam, e as dele não desviram no próximo desvirar
@@ -1122,29 +1157,101 @@ fn kai_winn_and_silverquill_silencer_hear_only_the_chosen_name() {
     }
 }
 
-/// CR 105.2: "tanto vermelha quanto branca" exige as duas cores, e aceita outras além delas.
+/// CR 105.2: "tanto uma cor quanto a outra" exige as duas, e aceita outras além delas. Cada Mimic
+/// tem o seu par, e muda de tamanho só com ele.
 #[test]
-fn battlegate_mimic_needs_both_colors() {
-    for (colors, grows) in [
-        (vec![ManaColor::Red], false),
-        (vec![ManaColor::Red, ManaColor::White], true),
+fn every_two_color_mimic_needs_both_of_its_colors() {
+    use engine::types::keywords::Keyword;
+    use ManaColor::{Black, Blue, Green, Red, White};
+    let mimics = [
         (
-            vec![ManaColor::Red, ManaColor::White, ManaColor::Blue],
-            true,
+            "Battlegate Mimic",
+            "red and white",
+            "4/2",
+            "gains first strike until end of turn",
+            [Red, White],
+            Blue,
+            (4, 2),
+            Some(Keyword::FirstStrike),
         ),
-    ] {
-        let mut scenario = GameScenario::new_n_player(3, 7);
-        scenario.at_phase(Phase::PreCombatMain);
-        libraries(&mut scenario, &[P0, P1, P2]);
-        let mimic = scenario.add_creature_from_oracle(P0, "Battlegate Mimic", 2, 1, "Whenever you cast a spell that's both red and white, this creature has base power and toughness 4/2 until end of turn and gains first strike until end of turn.").id();
-        let spell = scenario
-            .add_creature_to_hand(P0, "Painted Bear", 2, 2)
-            .with_color(colors)
-            .id();
-        let mut runner = scenario.build();
-        cast(&mut runner, spell);
-        settle(&mut runner, |_| None);
-        assert_eq!(runner.state().objects[&mimic].power == Some(4), grows);
+        (
+            "Nightsky Mimic",
+            "white and black",
+            "4/4",
+            "gains flying until end of turn",
+            [White, Black],
+            Blue,
+            (4, 4),
+            Some(Keyword::Flying),
+        ),
+        (
+            "Riverfall Mimic",
+            "blue and red",
+            "3/3",
+            "can't be blocked this turn",
+            [Blue, Red],
+            White,
+            (3, 3),
+            None,
+        ),
+        (
+            "Shorecrasher Mimic",
+            "green and blue",
+            "5/3",
+            "gains trample until end of turn",
+            [Green, Blue],
+            White,
+            (5, 3),
+            Some(Keyword::Trample),
+        ),
+        (
+            "Woodlurker Mimic",
+            "black and green",
+            "4/5",
+            "gains wither until end of turn",
+            [Black, Green],
+            White,
+            (4, 5),
+            Some(Keyword::Wither),
+        ),
+    ];
+    for (name, pair, size, gain, [one, other], third, grown, keyword) in mimics {
+        for (colors, grows) in [
+            (vec![one], false),
+            (vec![other], false),
+            (vec![one, other], true),
+            (vec![one, other, third], true),
+        ] {
+            let mut scenario = GameScenario::new_n_player(3, 7);
+            scenario.at_phase(Phase::PreCombatMain);
+            libraries(&mut scenario, &[P0, P1, P2]);
+            let text = format!("Whenever you cast a spell that's both {pair}, this creature has base power and toughness {size} until end of turn and {gain}.");
+            let mimic = scenario
+                .add_creature_from_oracle(P0, name, 2, 1, &text)
+                .id();
+            let guard = scenario.add_vanilla(P1, 2, 2);
+            let spell = scenario
+                .add_creature_to_hand(P0, "Painted Bear", 2, 2)
+                .with_color(colors)
+                .id();
+            let mut runner = scenario.build();
+            cast(&mut runner, spell);
+            settle(&mut runner, |_| None);
+            let object = &runner.state().objects[&mimic];
+            let now = (object.power.unwrap(), object.toughness.unwrap());
+            assert_eq!(now, if grows { grown } else { (2, 1) }, "{name}");
+            if let Some(keyword) = &keyword {
+                assert_eq!(object.has_keyword(keyword), grows, "{name}");
+                continue;
+            }
+            to_attack(&mut runner, P0);
+            attack(&mut runner, vec![(mimic, AttackTarget::Player(P1))]);
+            assert_eq!(
+                may_block(&mut runner, vec![(guard, mimic)]),
+                !grows,
+                "{name}"
+            );
+        }
     }
 }
 
@@ -1976,49 +2083,54 @@ fn the_brothers_war_sets_two_players_on_each_other() {
 /// CR 702.43a + CR 702.44c: entra com um marcador por cor gasta e, ao morrer, passa os marcadores.
 #[test]
 fn arcbound_wanderer_moves_its_sunburst_counters() {
-    let mut scenario = GameScenario::new_n_player(3, 7);
-    scenario.at_phase(Phase::PreCombatMain);
-    libraries(&mut scenario, &[P0, P1, P2]);
-    let wanderer = scenario
-        .add_creature_to_hand(P0, "Arcbound Wanderer", 0, 0)
-        .as_artifact_creature()
-        .from_oracle_text_with_keywords(&["sunburst"], "Modular—Sunburst")
-        .with_mana_cost(ManaCost::generic(6))
-        .id();
-    let golem = scenario
-        .add_creature(P0, "Plain Golem", 1, 1)
-        .as_artifact_creature()
-        .id();
-    let smash = scenario
-        .add_spell_to_hand_from_oracle(P0, "Smash", true, "Destroy target creature.")
-        .id();
-    let mut runner = scenario.build();
-    give(&mut runner, P0, pool(ManaType::Red, 2));
-    give(&mut runner, P0, pool(ManaType::Blue, 2));
-    give(&mut runner, P0, pool(ManaType::White, 2));
-    cast(&mut runner, wanderer);
-    settle(&mut runner, |_| None);
-    let count = |runner: &GameRunner, id: ObjectId| {
-        runner.state().objects[&id]
-            .counters
-            .get(&CounterType::Plus1Plus1)
-            .copied()
-            .unwrap_or(0)
-    };
-    assert_eq!(count(&runner, wanderer), 3);
-    cast(&mut runner, smash);
-    let mut aims = vec![wanderer, golem];
-    settle(&mut runner, |runner| match &runner.state().waiting_for {
-        WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
-            Some(target(aims.remove(0)))
+    for (colors, counters) in [
+        (vec![ManaType::Red], 1),
+        (vec![ManaType::Red, ManaType::Blue, ManaType::White], 3),
+    ] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let wanderer = scenario
+            .add_creature_to_hand(P0, "Arcbound Wanderer", 0, 0)
+            .as_artifact_creature()
+            .from_oracle_text_with_keywords(&["sunburst"], "Modular—Sunburst")
+            .with_mana_cost(ManaCost::generic(6))
+            .id();
+        let golem = scenario
+            .add_creature(P0, "Plain Golem", 1, 1)
+            .as_artifact_creature()
+            .id();
+        let smash = scenario
+            .add_spell_to_hand_from_oracle(P0, "Smash", true, "Destroy target creature.")
+            .id();
+        let mut runner = scenario.build();
+        for color in &colors {
+            give(&mut runner, P0, pool(*color, 6 / colors.len()));
         }
-        WaitingFor::OptionalEffectChoice { .. } => {
-            Some(GameAction::DecideOptionalEffect { accept: true })
-        }
-        _ => None,
-    });
-    assert_eq!(zone(&runner, wanderer), Zone::Graveyard);
-    assert_eq!(count(&runner, golem), 3);
+        cast(&mut runner, wanderer);
+        settle(&mut runner, |_| None);
+        let count = |runner: &GameRunner, id: ObjectId| {
+            runner.state().objects[&id]
+                .counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        };
+        assert_eq!(count(&runner, wanderer), counters);
+        cast(&mut runner, smash);
+        let mut aims = vec![wanderer, golem];
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                Some(target(aims.remove(0)))
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            _ => None,
+        });
+        assert_eq!(zone(&runner, wanderer), Zone::Graveyard);
+        assert_eq!(count(&runner, golem), counters);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2597,6 +2709,7 @@ fn sentinel_hardens_against_what_it_fights() {
     scenario.at_phase(Phase::PreCombatMain);
     libraries(&mut scenario, &[P0, P1, P2]);
     let beast = scenario.add_vanilla(P0, 5, 4);
+    let bystander = scenario.add_vanilla(P0, 9, 9);
     let sentinel = scenario.add_creature_from_oracle(P1, "Sentinel", 1, 1, "{0}: This creature's base toughness becomes equal to 1 plus the power of target creature blocking or blocked by this creature. (This effect lasts indefinitely.)").id();
     let mut runner = scenario.build();
     blocked_combat(&mut runner, &[beast], vec![(sentinel, beast)]);
@@ -2607,7 +2720,10 @@ fn sentinel_hardens_against_what_it_fights() {
     );
     assert!(activate(&mut runner, sentinel, 0));
     settle(&mut runner, |runner| match &runner.state().waiting_for {
-        WaitingFor::TargetSelection { .. } => Some(target(beast)),
+        WaitingFor::TargetSelection { .. } => {
+            assert!(offered(runner, |a| *a == target(bystander)).is_none());
+            Some(target(beast))
+        }
         _ => None,
     });
     assert_eq!(runner.state().objects[&sentinel].toughness, Some(6));
@@ -2886,31 +3002,54 @@ fn balefang_hands_a_goaded_angel_to_an_opponent() {
 /// CR 702.167a: dois materiais quaisquer não bastam; têm que ter um tipo de card em comum.
 #[test]
 fn eye_of_ojer_taq_crafts_with_a_shared_type() {
-    let mut scenario = GameScenario::new_n_player(3, 7);
-    scenario.at_phase(Phase::PreCombatMain);
-    libraries(&mut scenario, &[P0, P1, P2]);
-    let eye = scenario
-        .add_artifact_to_hand_from_oracle(P0, "Eye of Ojer Taq", "")
-        .from_oracle_text_with_keywords(
-            &["craft"],
-            "{T}: Add one mana of any color.\nCraft with two that share a card type {6}",
-        )
-        .id();
-    let mut runner = scenario.build();
-    cast(&mut runner, eye);
-    settle(&mut runner, |_| None);
-    let craft = runner.state().objects[&eye]
-        .keywords
-        .iter()
-        .find_map(|keyword| match keyword {
-            engine::types::keywords::Keyword::Craft { constraint, .. } => constraint.clone(),
+    for shared in [true, false] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let eye = scenario
+            .add_artifact_to_hand_from_oracle(P0, "Eye of Ojer Taq", "")
+            .from_oracle_text_with_keywords(
+                &["craft"],
+                "{T}: Add one mana of any color.\nCraft with two that share a card type {6}",
+            )
+            .id();
+        let first = scenario
+            .add_creature_to_graveyard(P0, "Old Bear", 2, 2)
+            .id();
+        let second = if shared {
+            scenario
+                .add_creature_to_graveyard(P0, "Old Wolf", 2, 2)
+                .id()
+        } else {
+            scenario.add_spell_to_graveyard(P0, "Old Word", true).id()
+        };
+        let mut runner = scenario.build();
+        cast(&mut runner, eye);
+        settle(&mut runner, |_| None);
+        give(&mut runner, P0, colorless(6));
+        let craft = (0..4).find(|index| {
+            offered(&runner, |action| {
+                matches!(action, GameAction::ActivateAbility { source_id, ability_index, .. }
+                    if *source_id == eye && ability_index == index && *index > 0)
+            })
+            .is_some()
+        });
+        assert_eq!(craft.is_some(), shared);
+        let Some(craft) = craft else {
+            continue;
+        };
+        assert!(activate(&mut runner, eye, craft));
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::PayCost { .. } => Some(GameAction::SelectCards {
+                cards: vec![first, second],
+            }),
             _ => None,
         });
-    assert!(
-        craft.is_some(),
-        "{:?}",
-        runner.state().objects[&eye].keywords
-    );
+        assert_eq!(
+            [first, second].map(|id| zone(&runner, id)),
+            [Zone::Exile; 2]
+        );
+    }
 }
 
 /// CR 107.4h: só mana de fonte da neve, e só de uma cor da mágica.
@@ -3161,5 +3300,116 @@ fn glyph_of_delusion_holds_what_the_wall_blocked() {
         assert_eq!(glyphs(&runner), left);
         assert_eq!(tapped(&runner, attackers[0]), held);
         assert!(!tapped(&runner, attackers[1]));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// "Landwalk of the chosen type"
+// ---------------------------------------------------------------------------
+
+/// CR 702.14c: só não pode ser bloqueada se o defensor tem um terreno da neve do tipo dito; e a
+/// criatura volta para a mão no fim do turno.
+#[test]
+fn barbarian_guides_walks_through_snow_lands_of_the_chosen_type() {
+    for (said, snow, blockable) in [
+        ("Forest", true, false),
+        ("Forest", false, true),
+        ("Island", true, true),
+    ] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let guides = scenario.add_creature_from_oracle(P0, "Barbarian Guides", 1, 2, "{2}{R}, {T}: Choose a land type. Target creature you control gains snow landwalk of the chosen type until end of turn. Return that creature to its owner's hand at the beginning of the next end step.").id();
+        let walker = scenario.add_vanilla(P0, 2, 2);
+        let guard = scenario.add_vanilla(P1, 2, 2);
+        let land = scenario.add_basic_land(P1, ManaColor::Green);
+        let mut runner = scenario.build();
+        if snow {
+            let land = runner.state_mut().objects.get_mut(&land).unwrap();
+            land.card_types.supertypes.push(Supertype::Snow);
+            land.base_card_types = land.card_types.clone();
+        }
+        give(&mut runner, P0, pool(ManaType::Red, 3));
+        assert!(activate(&mut runner, guides, 0));
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => Some(target(walker)),
+            WaitingFor::NamedChoice { .. } => Some(GameAction::ChooseOption {
+                choice: said.to_string(),
+            }),
+            _ => None,
+        });
+        to_attack(&mut runner, P0);
+        attack(&mut runner, vec![(walker, AttackTarget::Player(P1))]);
+        assert_eq!(
+            may_block(&mut runner, vec![(guard, walker)]),
+            blockable,
+            "{said} {snow}"
+        );
+        play_until(&mut runner, at(P1, Phase::Upkeep), |_| None);
+        assert_eq!(zone(&runner, walker), Zone::Hand);
+    }
+}
+
+/// CR 702.14a: o tipo escolhido ao entrar vale para a criatura encantada.
+#[test]
+fn travelers_cloak_walks_the_type_chosen_as_it_entered() {
+    for (said, blockable) in [("Forest", false), ("Island", true)] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let cloak = scenario.add_spell_to_hand_from_oracle(P0, "Traveler's Cloak", false, "Enchant creature\nAs this Aura enters, choose a land type.\nWhen this Aura enters, draw a card.\nEnchanted creature has landwalk of the chosen type.").as_enchantment().with_subtypes(vec!["Aura"]).id();
+        let walker = scenario.add_vanilla(P0, 2, 2);
+        let guard = scenario.add_vanilla(P1, 2, 2);
+        scenario.add_basic_land(P1, ManaColor::Green);
+        let mut runner = scenario.build();
+        cast(&mut runner, cloak);
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => Some(target(walker)),
+            WaitingFor::NamedChoice { .. } => Some(GameAction::ChooseOption {
+                choice: said.to_string(),
+            }),
+            _ => None,
+        });
+        to_attack(&mut runner, P0);
+        attack(&mut runner, vec![(walker, AttackTarget::Player(P1))]);
+        assert_eq!(
+            may_block(&mut runner, vec![(guard, walker)]),
+            blockable,
+            "{said}"
+        );
+    }
+}
+
+/// CR 115.7a: o Dragão manda para outra criatura só a mágica que mira nele, e só nele.
+#[test]
+fn quicksilver_dragon_sends_the_spell_to_another_creature() {
+    for at_dragon in [true, false] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let bolt = scenario
+            .add_spell_to_hand_from_oracle(P0, "Small Bolt", true, BOLT)
+            .id();
+        let dragon = scenario.add_creature_from_oracle(P0, "Quicksilver Dragon", 3, 3, "Flying\n{U}: If target spell has only one target and that target is this creature, change that spell's target to another creature.\nMorph {4}{U}").id();
+        let first = scenario.add_vanilla(P1, 2, 2);
+        let second = scenario.add_vanilla(P2, 2, 2);
+        let mut runner = scenario.build();
+        bolt_at(
+            &mut runner,
+            bolt,
+            target(if at_dragon { dragon } else { first }),
+        );
+        give(&mut runner, P0, pool(ManaType::Blue, 1));
+        assert!(activate(&mut runner, dragon, 0));
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => Some(target(bolt)),
+            WaitingFor::RetargetChoice { .. } => Some(GameAction::RetargetSpell {
+                new_targets: vec![Some(TargetRef::Object(second))],
+            }),
+            _ => None,
+        });
+        assert_eq!(zone(&runner, dragon), Zone::Battlefield);
+        assert_eq!(zone(&runner, second) == Zone::Graveyard, at_dragon);
+        assert_eq!(zone(&runner, first) == Zone::Graveyard, !at_dragon);
     }
 }

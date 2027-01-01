@@ -14733,6 +14733,17 @@ fn apply_continuous_effect_filtered(
         None
     };
 
+    // CR 702.14a: "landwalk of the chosen type" reads the type chosen for the granting source
+    // (Traveler's Cloak, Camato Scout).
+    let chosen_landwalk = match &effect.modification {
+        ContinuousModification::AddKeyword {
+            keyword: crate::types::keywords::Keyword::Landwalk(qualifier),
+        } => state.objects.get(&effect.source_id).and_then(|source| {
+            crate::game::keywords::landwalk_of_chosen_type(qualifier, source.chosen_land_type())
+        }),
+        _ => None,
+    };
+
     // Pre-read chosen keyword from source (avoids borrow conflict in the loop).
     // CR 608.2d + CR 613.1f: When the modification is `RemoveChosenKeyword`,
     // the granting source's `chosen_attributes` carry the typed `Keyword` that
@@ -15113,6 +15124,16 @@ fn apply_continuous_effect_filtered(
             // `Annihilator(_)`, `Cumulative Upkeep(_)`, and any other
             // parameterized keyword variant.
             ContinuousModification::AddKeyword { keyword } => match keyword {
+                crate::types::keywords::Keyword::Landwalk(_) if chosen_landwalk.is_some() => {
+                    grant_keyword_instance(
+                        obj,
+                        crate::types::keywords::Keyword::Landwalk(
+                            chosen_landwalk.clone().unwrap_or_default(),
+                        ),
+                        effect,
+                        0,
+                    );
+                }
                 // CR 702.11d + CR 609.6: When the granted hexproof quality is
                 // "the chosen color" of the granting source, resolve it to the
                 // concrete color before push so the keyword is self-contained

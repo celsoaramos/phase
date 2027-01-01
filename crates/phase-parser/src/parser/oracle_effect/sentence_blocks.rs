@@ -5988,7 +5988,7 @@ fn toughness_from_its_opponent(lower: &str, kind: AbilityKind) -> Option<Ability
                         inner: Box::new(QuantityExpr::Ref {
                             qty: QuantityRef::Power {
                                 scope: ObjectScope::Target,
-                                target_slot: Default::default(),
+                                target_slot: PowerTargetSlot::Announces(Box::new(opponent)),
                             },
                         }),
                         offset: i32::try_from(bonus).ok()?,
@@ -6001,11 +6001,7 @@ fn toughness_from_its_opponent(lower: &str, kind: AbilityKind) -> Option<Ability
         None,
     );
     def.duration = Some(Duration::Permanent);
-    Some(step(
-        kind,
-        Effect::TargetOnly { target: opponent },
-        Some(def),
-    ))
+    Some(def)
 }
 
 // ---------------------------------------------------------------------------
